@@ -114,3 +114,42 @@ fn compare_with_oracle(objects: &[(usize, usize)]) -> Comparison {
     }
     cmp
 }
+
+/// A real full collection over the planted population keeps a rooted small
+/// object and a rooted oversized object, and reclaims a dead neighbour of the
+/// small one.
+#[test]
+fn a_full_collection_keeps_rooted_small_and_oversized_objects() {
+    run_isolated(|| {
+        let planted = unsafe { plant_population() };
+        let big = *planted
+            .iter()
+            .find(|&&u| {
+                let size = unsafe { (*header_from_user_ptr(u as *const u8)).size as usize };
+                size > crate::arena::BLOCK_SIZE
+            })
+            .expect("premise: an oversized object");
+        let small = planted[4321];
+        let mut small_root = string_bits(small);
+        let mut big_root = string_bits(big);
+        js_gc_register_global_root(&mut small_root as *mut u64 as i64);
+        js_gc_register_global_root(&mut big_root as *mut u64 as i64);
+        let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
+            GcTriggerKind::OldGenBytes,
+        ));
+        for user in [small, big] {
+            let header = unsafe { header_from_user_ptr(user as *const u8) };
+            assert_eq!(
+                unsafe { (*header).obj_type },
+                GC_TYPE_STRING,
+                "rooted object {user:#x} must survive the full"
+            );
+            assert!(crate::arena::pointer_in_old_gen(user));
+        }
+        assert_eq!(
+            unsafe { (*header_from_user_ptr(planted[4322] as *const u8)).obj_type },
+            0,
+            "the unrooted neighbour of the rooted small object is swept"
+        );
+    });
+}

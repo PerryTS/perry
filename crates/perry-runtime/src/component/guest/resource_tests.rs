@@ -141,6 +141,28 @@ fn private_capabilities_reject_forgery_wrong_types_and_cross_instance_use() {
     assert!(crate::exception::catch_js_throw(|| live(frame.get(slot))).is_err());
 }
 
+#[test]
+fn staged_resource_owners_and_borrows_survive_actual_moving_gc() {
+    let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    crate::gc::gc_init();
+    let scope = RuntimeHandleScope::new();
+    let _registry = Registry::new(&scope);
+    let mut frame = Frame::allocate_guest_frame();
+    let slot = owned(&mut frame, 4, 7);
+    frame.guard(|f| lower(f, slot, 4, true, false));
+    let before = frame.get(slot).to_bits();
+    crate::gc::gc_collect_minor();
+    assert!(
+        crate::gc::kept_in_place(before, frame.get(slot).to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    frame.guard(commit);
+    assert!(frame.error().is_none());
+    assert_eq!(get(data(frame.get(slot)), STATE), TRANSFERRED);
+}
+
 per_test_global! {
     static DROPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 }
@@ -185,4 +207,134 @@ unsafe extern "C" fn fake_resource(
 }
 unsafe extern "C" fn no_import(_: *mut c_void, _: u32, _: u32, _: u32) -> u32 {
     0
+}
+
+#[test]
+fn exported_payload_survives_transfer_and_gc_then_is_destroyed_exactly_once() {
+    let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    crate::gc::gc_init();
+    let scope = RuntimeHandleScope::new();
+    let _registry = Registry::new(&scope);
+    unsafe {
+        (*context::get(super::super::maybe_registry())).world = serde_json::json!({
+            "imports": [], "exports": [{"resources":{"item":"e4"}}]
+        });
+    }
+    let ops = perry_abi::component_guest::ComponentGuestOps {
+        abi_version: perry_abi::component_guest::GUEST_ABI_VERSION,
+        size: std::mem::size_of::<perry_abi::component_guest::ComponentGuestOps>(),
+        contract: b"{}".as_ptr(),
+        contract_len: 2,
+        import: no_import,
+        resource: fake_resource,
+    };
+    struct Restore(*mut perry_abi::component_guest::ComponentGuestOps);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            super::super::GUEST_OPS.store(self.0, std::sync::atomic::Ordering::Release);
+        }
+    }
+    let _restore = Restore(super::super::GUEST_OPS.swap(
+        (&ops as *const perry_abi::component_guest::ComponentGuestOps).cast_mut(),
+        std::sync::atomic::Ordering::AcqRel,
+    ));
+    DROPS.store(0, std::sync::atomic::Ordering::SeqCst);
+    let object = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+        crate::object::js_object_alloc(0, 0) as i64,
+    ));
+    let label = "rooted payload 🌍";
+    let label = scope.root_nanbox_f64(crate::value::js_nanbox_string(
+        crate::string::js_string_from_bytes(label.as_ptr(), label.len() as u32) as i64,
+    ));
+    set_field(object.get_nanbox_f64(), b"label", label.get_nanbox_f64());
+    let callback = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+        crate::closure::js_closure_alloc(crate::fn_info!(unwind payload_drop, 1), 0) as i64,
+    ));
+    let resource = scope.root_nanbox_f64(payload::js_component_resource_create(
+        9.0,
+        object.get_nanbox_f64(),
+        callback.get_nanbox_f64(),
+    ));
+    let fields = data(resource.get_nanbox_f64());
+    let rep = get(fields, REP) as u32;
+    let handle = get(fields, HANDLE) as u32;
+    let before = object.get_nanbox_f64().to_bits();
+    object.set_nanbox_f64(undefined());
+    label.set_nanbox_f64(undefined());
+    let mut frame = Frame::allocate_guest_frame();
+    let slot = frame.add(resource.get_nanbox_f64());
+    frame.guard(|f| lower(f, slot, 9, true, true));
+    frame.guard(commit);
+    assert!(frame.error().is_none());
+    assert!(
+        crate::exception::catch_js_throw(|| payload::js_component_resource_value(
+            9.0,
+            resource.get_nanbox_f64()
+        ))
+        .is_err()
+    );
+    // A fresh borrowed wrapper models the canonical host calling a guest method.
+    let borrowed = unsafe {
+        perry_component_frame_resource_lift((&mut frame as *mut Frame).cast(), 9, 0, rep, 0)
+    };
+    crate::gc::gc_collect_minor();
+    let value = payload::js_component_resource_value(9.0, frame.get(borrowed));
+    assert!(
+        crate::gc::kept_in_place(value.to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert_eq!(string(field(value, b"label")), "rooted payload 🌍");
+    drop(frame);
+    let mut frame = Frame::allocate_guest_frame();
+    unsafe {
+        fake_resource((&mut frame as *mut Frame).cast(), 9, 1, handle);
+    }
+    assert!(frame.error().is_none());
+    assert_eq!(DROPS.load(std::sync::atomic::Ordering::SeqCst), 1);
+    unsafe {
+        fake_resource((&mut frame as *mut Frame).cast(), 9, 1, handle);
+    }
+    assert!(frame.error().is_some());
+    assert_eq!(DROPS.load(std::sync::atomic::Ordering::SeqCst), 1);
+    drop(frame);
+
+    // A throwing destructor releases its global payload root exactly once and
+    // preserves the original (moving) heap exception through the C frame.
+    object.set_nanbox_f64(crate::value::js_nanbox_pointer(
+        crate::array::js_array_alloc_with_length(2) as i64,
+    ));
+    callback.set_nanbox_f64(crate::value::js_nanbox_pointer(
+        crate::closure::js_closure_alloc(crate::fn_info!(unwind payload_drop_throw, 1), 0) as i64,
+    ));
+    resource.set_nanbox_f64(payload::js_component_resource_create(
+        9.0,
+        object.get_nanbox_f64(),
+        callback.get_nanbox_f64(),
+    ));
+    let handle = get(data(resource.get_nanbox_f64()), HANDLE) as u32;
+    let mut frame = Frame::allocate_guest_frame();
+    let slot = frame.add(resource.get_nanbox_f64());
+    frame.guard(|f| lower(f, slot, 9, true, true));
+    frame.guard(commit);
+    unsafe {
+        fake_resource((&mut frame as *mut Frame).cast(), 9, 1, handle);
+    }
+    assert_eq!(
+        frame.error().unwrap().to_bits(),
+        object.get_nanbox_f64().to_bits()
+    );
+    assert_eq!(DROPS.load(std::sync::atomic::Ordering::SeqCst), 2);
+    drop(frame);
+    let mut retry = Frame::allocate_guest_frame();
+    unsafe {
+        fake_resource((&mut retry as *mut Frame).cast(), 9, 1, handle);
+    }
+    assert!(retry.error().is_some());
+    assert_eq!(
+        DROPS.load(std::sync::atomic::Ordering::SeqCst),
+        2,
+        "throwing destructor must not run twice"
+    );
 }

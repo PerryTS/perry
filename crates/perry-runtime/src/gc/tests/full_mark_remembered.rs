@@ -236,6 +236,34 @@ fn sabotaged_barrier_record_loses_the_cycle_born_parent_young_child() {
 }
 
 #[test]
+fn a_later_store_into_a_traced_old_parent_keeps_dirty_snapshot_coverage() {
+    run_isolated(|| {
+        let (parent, fields) = rooted_old_parent();
+        let (old_child, _) = unsafe { alloc_old_test_object(0) };
+        raw_store(parent, fields, ptr_bits(old_child as usize));
+        let mut state =
+            GcCycleState::new_full(GcTriggerSnapshot::capture(GcTriggerKind::ArenaBytes));
+        state.set_progress_kind(GcProgressKind::NormalIncremental);
+        step_to(&mut state, GcCyclePhase::BlockPersistence);
+        assert!(
+            !crate::arena::remembered_slot_is_set(fields as usize),
+            "premise: the mark visit recorded no young edge on this page"
+        );
+        let child = young_leaf();
+        raw_store(parent, fields, string_bits(child));
+        js_write_barrier_slot(ptr_bits(parent), fields as u64, string_bits(child));
+        step_to(&mut state, GcCyclePhase::Complete);
+        let verify = verify_live_parent(parent);
+        assert!(verify.checked_old_to_young_edges > 0, "premise: {verify:?}");
+        assert_eq!(
+            verify.missing_edges, 0,
+            "late store lost coverage: {verify:?}"
+        );
+        assert_eq!(unsafe { *fields }, string_bits(child));
+    });
+}
+
+#[test]
 fn the_fold_neither_marks_nor_remembers_an_old_weak_holders_target() {
     run_isolated(|| {
         let (parent, fields) = rooted_old_parent();

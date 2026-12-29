@@ -2,6 +2,102 @@ use super::*;
 use crate::gc::{CopyingNurseryTestGuard, GcTriggerThresholdTestGuard, RuntimeHandleScope};
 
 #[test]
+fn homogeneous_message_owns_one_layout_and_keeps_cycles_through_moving_gc() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    crate::gc::register_runtime_handle_root_scanner_for_tests();
+    let keys_scope = RuntimeHandleScope::new();
+    let keys = unsafe {
+        crate::object::static_shapes::canonical_keys_for_names(&[b"id", b"name", b"self"])
+    };
+    let keys = keys_scope.root_raw_mut_ptr(keys.arr());
+    for frozen in [false, true] {
+        let scope = RuntimeHandleScope::new();
+        unsafe {
+            let name = scope.root_nanbox_u64(
+                crate::value::JSValue::string_ptr(crate::string::js_string_from_bytes(
+                    b"repeated string beyond short-string length".as_ptr(),
+                    b"repeated string beyond short-string length".len() as u32,
+                ))
+                .bits(),
+            );
+            const COUNT: usize = 4096;
+            let array = scope.root_raw_mut_ptr(crate::array::js_array_alloc((COUNT + 1) as u32));
+            let mut first = TAG_UNDEFINED;
+            for i in 0..COUNT {
+                let obj = crate::object::alloc_plain::alloc_plain_record_with_keys(
+                    3,
+                    crate::object::ObjectKeys::new(keys.get_raw_mut_ptr(), 3),
+                );
+                let bits = crate::value::JSValue::pointer(obj.cast()).bits();
+                store_thread_object_field(obj, 0, (i as f64).to_bits());
+                store_thread_object_field(obj, 1, name.get_nanbox_u64());
+                store_thread_object_field(obj, 2, bits);
+                if frozen {
+                    crate::object::js_object_freeze(f64::from_bits(bits));
+                }
+                store_thread_array_slot(array.get_raw_mut_ptr(), i, bits);
+                if i == 0 {
+                    first = bits;
+                }
+            }
+            store_thread_array_slot(array.get_raw_mut_ptr(), COUNT, first);
+            let message = serialize_message(
+                crate::value::JSValue::pointer(array.get_raw_const_ptr::<u8>()).bits(),
+                &[],
+                None,
+            )
+            .unwrap();
+            let SerializedValue::Message { data, .. } = &message else {
+                panic!("message codec not used")
+            };
+            assert_eq!(
+                data.shapes.len(),
+                1,
+                "keys belong to the layout, not each record"
+            );
+            assert_eq!(data.strings.len(), 1, "shared strings are message values");
+            assert!(std::mem::size_of::<CloneNode>() <= 24);
+            assert!(std::mem::size_of::<CloneSlot>() == 8);
+            let cloned = scope.root_nanbox_u64(deserialize_nanbox_on_current_thread(&message));
+            assert_ne!(
+                cloned.get_nanbox_u64(),
+                crate::value::JSValue::pointer(array.get_raw_const_ptr::<u8>()).bits()
+            );
+            let before = crate::gc::moved_objects_total();
+            for _ in 0..2 {
+                let _ = crate::gc::gc_collect_minor();
+            }
+            assert!(
+                crate::gc::moved_objects_total() > before,
+                "the witness must move live cells"
+            );
+            let arr = (cloned.get_nanbox_u64() & POINTER_MASK) as *const crate::array::ArrayHeader;
+            let first = crate::array::js_array_get_f64(arr, 0).to_bits();
+            assert_eq!(
+                first,
+                crate::array::js_array_get_f64(arr, COUNT as u32).to_bits()
+            );
+            for i in 0..COUNT {
+                let bits = crate::array::js_array_get_f64(arr, i as u32).to_bits();
+                let obj = (bits & POINTER_MASK) as *const crate::object::ObjectHeader;
+                assert_eq!(
+                    crate::object::js_object_get_field(obj, 0).bits(),
+                    (i as f64).to_bits()
+                );
+                assert_eq!(crate::object::js_object_get_field(obj, 2).bits(), bits);
+            }
+            let obj = (first & POINTER_MASK) as *mut crate::object::ObjectHeader;
+            crate::object::js_object_set_field(obj, 0, crate::value::JSValue::number(99.0));
+            assert_eq!(
+                crate::object::js_object_get_field(obj, 0).bits(),
+                99.0f64.to_bits()
+            );
+        }
+    }
+}
+
+#[test]
 fn message_parsed_arrays_keep_aliases_through_moving_gc() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();

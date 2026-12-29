@@ -705,6 +705,93 @@ extern "C" fn take_resource(
     value.get_nanbox_f64()
 }
 
+#[test]
+fn sync_import_results_remain_rooted_until_their_native_ownership_receipt() {
+    let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    crate::gc::gc_init();
+    let _ops = host::TestOpsGuard::install(&OPS);
+    let scope = RuntimeHandleScope::new();
+    let component = scope.root_nanbox_f64(load(&scope, 42.0));
+    let _lease = EngineLease(
+        context::get(component.get_nanbox_f64()),
+        engine(component.get_nanbox_f64()),
+    );
+    unsafe {
+        let world = &mut (*context::get(component.get_nanbox_f64())).world;
+        world["imports"][0]["functions"][0]["async"] = json!(false);
+        world["imports"][0]["functions"][0]["result"] = json!({"kind":"own","value":"resource"});
+    }
+    let weak = scope.root_nanbox_f64(undefined());
+    let original;
+    {
+        let temporary = RuntimeHandleScope::new();
+        let resource = temporary.root_nanbox_f64(resource::wrap(
+            component.get_nanbox_f64(),
+            "guest:owned-response",
+            true,
+        ));
+        original = resource.get_nanbox_f64().to_bits();
+        weak.set_nanbox_f64(crate::value::js_nanbox_pointer(
+            crate::weakref::js_weakref_new(resource.get_nanbox_f64()) as i64,
+        ));
+        let callback = temporary.root_raw_mut_ptr(crate::closure::js_closure_alloc(
+            crate::fn_info!(take_resource, 0),
+            1,
+        ));
+        crate::closure::js_closure_set_capture_f64(
+            callback.get_raw_mut_ptr(),
+            0,
+            resource.get_nanbox_f64(),
+        );
+        set_field(
+            context::imports(component.get_nanbox_f64()),
+            b"wait",
+            crate::value::js_nanbox_pointer(
+                callback.get_raw_mut_ptr::<crate::closure::ClosureHeader>() as i64,
+            ),
+        );
+    }
+    call(component.get_nanbox_f64(), "run");
+    unsafe {
+        (*engine(component.get_nanbox_f64())).imports = vec![(1, false)];
+        (*engine(component.get_nanbox_f64())).retained = vec![1];
+    }
+    poll::poll_components();
+    crate::gc::gc_collect_minor();
+    let plans = records::get(
+        origin_row(component.get_nanbox_f64(), 1),
+        records::IMPORT_RESULTS,
+    );
+    let plan = records::row(plans, 0);
+    assert!(
+        !value::retention::is_empty(plan),
+        "an import reply is not an ownership commit"
+    );
+    // Inspect the actual managed plan instead of strengthening the weak edge.
+    let list = crate::array::js_array_get_f64(array_pointer(plan).unwrap(), 0);
+    let pair = records::row(list, 0);
+    assert!(
+        crate::gc::kept_in_place(records::get(pair, 0).to_bits(), original),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    unsafe {
+        (*engine(component.get_nanbox_f64())).events = vec![(
+            1,
+            json!({"kind":"lower","created":[],"transferred":[],"guestTransferred":["guest:owned-response"],"asyncTransferred":[]}),
+        )];
+    }
+    poll::poll_components();
+    crate::gc::js_gc_collect();
+    assert!(
+        JSValue::from_bits(crate::weakref::js_weakref_deref(weak.get_nanbox_f64()).to_bits())
+            .is_undefined(),
+        "native ownership receipt must release the response wrapper"
+    );
+    finish_component(component.get_nanbox_f64());
+}
+
 extern "C-unwind" fn admit_before_settlement(
     closure: *const crate::closure::ClosureHeader,
     _: crate::closure::JsThis,

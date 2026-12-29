@@ -131,6 +131,52 @@ fn live_output(capacity: usize) -> Option<usize> {
 }
 
 #[test]
+fn perex_capture_output_itself_moves_during_bounded_construction() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _force = ForcedEvacuationTestGuard::on();
+    register_runtime_handle_root_scanner_for_tests();
+    let scope = RuntimeHandleScope::new();
+    let source = format!("PRE{}POST", "é".repeat(37));
+    let input = subject(&scope, source.as_bytes());
+    assert!(live_output(74).is_none());
+    let mut first = None;
+    let mut observed_move = false;
+    let result = copy_span(
+        &input,
+        Span::new(3, 40).unwrap(),
+        &mut Budget::new(100_000),
+        1000,
+        1,
+        &mut || {
+            if let Some(current) = live_output(74) {
+                if let Some(original) = first {
+                    observed_move |= original != current;
+                } else {
+                    first = Some(current);
+                }
+            }
+            gc_collect_minor();
+            for _ in 0..4 {
+                let _ = crate::string::js_string_from_bytes(b"################".as_ptr(), 16);
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    let result = scope.root_string_ptr(result);
+    assert!(first.is_some() && observed_move);
+    assert_ne!(
+        handle_address::<crate::StringHeader>(&result),
+        first.unwrap()
+    );
+    unsafe {
+        result.with_string_bytes(|bytes| assert_eq!(bytes, "é".repeat(37).as_bytes()));
+    }
+}
+
+#[test]
 fn perex_capture_cancellation_and_limits_release_partial_output_roots() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();

@@ -75,3 +75,41 @@ fn direct_objects_preserve_slot_order_custody_width_and_representation_masks() {
     .join()
     .unwrap();
 }
+
+#[test]
+fn shared_keys_skip_only_an_already_marked_nonforwarded_exact_array() {
+    std::thread::spawn(|| unsafe {
+        let _guard = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let arr = crate::array::js_array_alloc(0);
+        let mut bits = arr as usize as u64;
+        let slot = GcMutableSlot::runtime_root(&mut bits);
+        let header = header_from_user_ptr(arr.cast()) as *mut GcHeader;
+        let original = (*header).gc_flags;
+        for extra in [
+            0,
+            GC_FLAG_MARKED,
+            GC_FLAG_FORWARDED,
+            GC_FLAG_MARKED | GC_FLAG_FORWARDED,
+        ] {
+            (*header).gc_flags =
+                (original & !(GC_FLAG_MARKED | GC_FLAG_FORWARDED)) | (extra & GC_FLAG_FORWARDED);
+            if extra & GC_FLAG_MARKED != 0 {
+                crate::gc::mark_state::set_marked(header);
+            } else {
+                crate::gc::mark_state::clear_marked(header);
+            }
+            assert_eq!(
+                slot.shared_keys_already_marked(bits),
+                extra == GC_FLAG_MARKED
+            );
+            assert!(!GcMutableSlot::new(&mut bits, None).shared_keys_already_marked(bits));
+            assert!(!slot.shared_keys_already_marked(POINTER_TAG | bits));
+            assert!(!slot.shared_keys_already_marked(0));
+        }
+        (*header).gc_flags = original;
+        crate::gc::mark_state::clear_marked(header);
+    })
+    .join()
+    .unwrap();
+}

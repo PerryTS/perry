@@ -246,6 +246,134 @@ fn gap_born_child_stored_between_finalize_and_sweep_survives() {
     }
 }
 
+/// Regression (#6495): the trace must visit EVERY overflow slot of a live
+/// object, even when an old address-keyed mask names fewer slots. Overflow
+/// writes do not all update that mask. Object tracing now follows the shape
+/// and treats every spill slot as Any, so an incomplete legacy mask cannot hide
+/// the child at slot 50.
+#[test]
+fn overflow_slots_beyond_legacy_layout_mask_are_traced() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+
+    let (owner, _fields) = unsafe { alloc_nursery_test_object(1) };
+    js_shadow_slot_set(0, ptr_bits(owner as usize));
+
+    // Plant a legacy layout claim. Object tracing must ignore it.
+    unsafe {
+        let zero: u64 = 0;
+        crate::gc::layout_rebuild_from_slots(owner as *mut u8, &zero as *const u64, 1);
+    }
+    let dummy = young_leaf();
+    for i in 0..49 {
+        crate::gc::layout_note_slot(owner as usize, i, string_bits(dummy));
+    }
+    // Slot 50 holds the only reference to a live string, and no layout note
+    // records it.
+    let child = young_leaf();
+    let mut values = vec![crate::value::TAG_UNDEFINED; 51];
+    values[50] = string_bits(child);
+    for (index, bits) in values.into_iter().enumerate() {
+        crate::object::overflow_set(owner as usize, index, bits);
+    }
+
+    // Age the owner/child block out of the block-persistence window (that
+    // pass would otherwise force-mark the child as a register-holding
+    // candidate and mask the missing trace).
+    let aged_from = crate::arena::general_block_count();
+    let mut filler_blocks = 0usize;
+    while filler_blocks < 7 {
+        for _ in 0..64 {
+            let _ = crate::arena::arena_alloc_gc(4096, 8, GC_TYPE_STRING);
+        }
+        filler_blocks = crate::arena::general_block_count().saturating_sub(aged_from);
+    }
+
+    let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
+    run_cycle_until_phase(&mut state, GcCyclePhase::Sweep);
+    unsafe {
+        let header = header_from_user_ptr(child as *const u8);
+        assert_ne!(
+            u8::from(crate::gc::mark_state::is_marked(header)),
+            0,
+            "a pointer in an overflow slot beyond the layout mask was not \
+             traced: its referent is about to be swept live"
+        );
+    }
+    run_cycle_in_single_unit_steps(&mut state);
+    let _ = state.take_outcome().expect("cycle should complete");
+
+    // Reclaim the filler blocks so later bounded-step tests aren't slowed.
+    let mut cleanup = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
+    run_cycle_in_single_unit_steps(&mut cleanup);
+    let _ = cleanup.take_outcome();
+}
+
+#[test]
+fn full_atomic_finalize_slices_weak_holders_with_tiny_budget() {
+    const HOLDERS: u32 = 8;
+    let _guard = CopyingNurseryTestGuard::new(HOLDERS);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    crate::weakref::test_support::clear_weak_holders();
+
+    for slot in 0..HOLDERS {
+        let target = crate::object::js_object_alloc(0, 0);
+        let weak_ref = crate::weakref::js_weakref_new(f64::from_bits(ptr_bits(target as usize)));
+        js_shadow_slot_set(slot, ptr_bits(weak_ref as usize));
+    }
+
+    // Recent blocks are conservatively persisted for register-held values.
+    // Move the holders/targets outside that window so weak-only targets are
+    // genuinely white at finalization.
+    let aged_from = crate::arena::general_block_count();
+    while crate::arena::general_block_count().saturating_sub(aged_from) < 7 {
+        for _ in 0..64 {
+            let _ = crate::arena::arena_alloc_gc(4096, 8, GC_TYPE_STRING);
+        }
+    }
+
+    let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Direct));
+    run_cycle_until_phase(&mut state, GcCyclePhase::AtomicFinalize);
+    let mut setup_steps = 0usize;
+    while state.atomic_finalize_subphase_for_tests() != Some("weak_processing") {
+        state.step(GcWorkBudget::bounded(1));
+        setup_steps += 1;
+        assert!(setup_steps < 100_000, "weak processing was never reached");
+    }
+
+    let after_first_slice = crate::weakref::test_support::full_weak_processing_work_units();
+    assert_eq!(
+        after_first_slice, 1,
+        "the step that enters weak processing must consume one holder"
+    );
+    state.step(GcWorkBudget::bounded(1));
+    assert_eq!(
+        crate::weakref::test_support::full_weak_processing_work_units(),
+        2,
+        "a one-unit step must consume exactly one additional holder"
+    );
+    assert_eq!(
+        state.atomic_finalize_subphase_for_tests(),
+        Some("weak_processing"),
+        "multiple holders must keep weak processing parked across steps"
+    );
+
+    run_cycle_in_single_unit_steps(&mut state);
+    let _ = state.take_outcome().expect("cycle should complete");
+    assert_eq!(
+        crate::weakref::test_support::full_weak_processing_work_units(),
+        HOLDERS as usize
+    );
+    for slot in 0..HOLDERS {
+        let weak_ref = f64::from_bits(js_shadow_slot_get(slot));
+        assert_eq!(
+            crate::weakref::js_weakref_deref(weak_ref).to_bits(),
+            crate::value::TAG_UNDEFINED,
+            "weak-only target must be tombstoned"
+        );
+    }
+}
+
 #[test]
 fn bounded_full_cycle_preserves_roots_and_reclaims_unreachable_objects() {
     let _guard = CopyingNurseryTestGuard::new(1);

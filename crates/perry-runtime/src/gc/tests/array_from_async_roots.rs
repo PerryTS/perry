@@ -93,3 +93,46 @@ unsafe fn string_text(value: f64) -> String {
     let bytes = crate::string::string_data(header);
     String::from_utf8_lossy(std::slice::from_raw_parts(bytes, len)).into_owned()
 }
+
+#[test]
+fn from_async_result_promise_survives_minors_in_setup_and_between_steps() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    register_runtime_handle_root_scanner_for_tests();
+    GETTER_COPIED_OBJECTS.with(|c| c.set(0));
+
+    unsafe {
+        let scope = RuntimeHandleScope::new();
+        let items = scope.root_nanbox_f64(moving_array_like(&scope));
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+
+        let returned =
+            crate::promise::js_array_from_async(items.get_nanbox_f64(), undefined, undefined);
+        let copied_in_setup = GETTER_COPIED_OBJECTS.with(|c| c.get());
+        assert!(
+            copied_in_setup > 0,
+            "the setup-window getter moved nothing -- the checks below would be vacuous"
+        );
+        let header = (addr_of(returned) as *const u8).sub(crate::gc::GC_HEADER_SIZE)
+            as *const crate::gc::GcHeader;
+        assert_eq!(
+            (*header).gc_flags & crate::gc::GC_FLAG_FORWARDED,
+            0,
+            "Array.fromAsync returned the result promise's pre-collection address"
+        );
+        let returned = scope.root_nanbox_f64(returned);
+
+        crate::promise::js_promise_run_microtasks();
+        assert!(
+            GETTER_COPIED_OBJECTS.with(|c| c.get()) > copied_in_setup,
+            "the between-steps getter moved nothing"
+        );
+
+        let promise = addr_of(returned.get_nanbox_f64()) as *const crate::promise::Promise;
+        assert_eq!((*promise).state, crate::promise::PromiseState::Fulfilled);
+        let result = addr_of((*promise).value) as *const crate::array::ArrayHeader;
+        assert_eq!((*result).length, 2);
+        assert_eq!(string_text(crate::array::js_array_get_f64(result, 0)), "a");
+        assert_eq!(string_text(crate::array::js_array_get_f64(result, 1)), "b");
+    }
+}

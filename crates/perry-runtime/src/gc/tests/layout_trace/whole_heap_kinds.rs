@@ -47,3 +47,38 @@ pub(super) fn assert_whole_heap_kinds() -> usize {
     });
     checked
 }
+
+#[test]
+fn whole_heap_kind_invariant_after_forced_collections() {
+    let _gc = CopyingNurseryTestGuard::new(3);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let mut pointers = crate::array::js_array_alloc(8);
+    for _ in 0..4 {
+        let text = crate::string::js_string_from_bytes(b"heap-kind-child".as_ptr(), 15);
+        pointers =
+            crate::array::js_array_push_f64(pointers, crate::value::js_nanbox_string(text as i64));
+    }
+    let numbers = crate::array::js_array_alloc_with_length(8);
+    let mixed = crate::array::js_array_alloc_with_length(8);
+    crate::array::js_array_set_f64(mixed, 2, crate::value::js_nanbox_pointer(pointers as i64));
+    js_shadow_slot_set(0, ptr_bits(numbers as usize));
+    js_shadow_slot_set(1, ptr_bits(pointers as usize));
+    js_shadow_slot_set(2, ptr_bits(mixed as usize));
+    for collection in 0..3 {
+        let before = gc_collection_count();
+        let trace = collect_minor_trace(GcTriggerKind::Direct);
+        assert!(gc_collection_count() > before);
+        if collection == 0 {}
+        assert!(
+            assert_whole_heap_kinds() >= 3,
+            "the rooted subjects must be checked"
+        );
+    }
+    let before = gc_collection_count();
+    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot {
+        kind: GcTriggerKind::Manual,
+        steps_before: Some(GcStepSnapshot::current()),
+    });
+    assert!(gc_collection_count() > before);
+    assert!(assert_whole_heap_kinds() >= 3);
+}

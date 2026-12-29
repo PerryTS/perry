@@ -274,6 +274,51 @@ fn array_record_rejects_other_brands_and_custom_prototype() {
 }
 
 #[test]
+fn array_symbol_shape_carrier_is_a_rewritten_gc_child() {
+    let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    let _verify = crate::gc::knob_overrides::VerifyEvacuationTestGuard::on();
+    crate::gc::register_runtime_handle_root_scanner_for_tests();
+    unsafe {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let array =
+            scope.root_nanbox_f64(js_nanbox_pointer(crate::array::js_array_alloc(0) as i64));
+        let symbol = scope.root_nanbox_f64(js_nanbox_pointer(crate::symbol::well_known_symbol(
+            "iterator",
+        ) as i64));
+        let string = crate::string::js_string_from_bytes(b"owned-edge".as_ptr(), 10);
+        let string = scope.root_nanbox_f64(crate::value::js_nanbox_string(string as i64));
+        crate::object::own_override::as_builtin_definition(|| {
+            crate::symbol::js_object_set_symbol_property(
+                array.get_nanbox_f64(),
+                symbol.get_nanbox_f64(),
+                string.get_nanbox_f64(),
+            )
+        });
+        let raw = crate::value::js_nanbox_get_pointer(array.get_nanbox_f64()) as usize;
+        let before = super::super::shaped_symbols::owner_object(raw).unwrap() as usize;
+        let cycles = crate::gc::collections_run();
+        crate::gc::gc_collect_minor();
+        assert!(crate::gc::collections_run() > cycles);
+        let raw = crate::value::js_nanbox_get_pointer(array.get_nanbox_f64()) as usize;
+        let after = super::super::shaped_symbols::owner_object(raw).unwrap() as usize;
+        assert!(
+            crate::gc::kept_in_place(before, after),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        assert_eq!(
+            crate::symbol::js_object_get_symbol_property(
+                array.get_nanbox_f64(),
+                symbol.get_nanbox_f64()
+            )
+            .to_bits(),
+            string.get_nanbox_f64().to_bits()
+        );
+    }
+}
+
+#[test]
 fn array_record_next_member_identity_guard() {
     unsafe {
         let _stable = crate::gc::GcSuppressScope::new();

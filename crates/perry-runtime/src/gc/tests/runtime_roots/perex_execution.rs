@@ -66,6 +66,163 @@ fn perex_host_buffers_account_overlap_and_failure() {
 }
 
 #[test]
+fn perex_host_compile_grows_scratch_and_reborrows_a_moving_pattern() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _force = ForcedEvacuationTestGuard::on();
+    register_runtime_handle_root_scanner_for_tests();
+    let scope = RuntimeHandleScope::new();
+    let text = "(a)".repeat(100);
+    let ptr = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);
+    let original = ptr as usize;
+    let observe = scope.root_string_ptr(ptr);
+    let pattern =
+        BoundSubject::new(unsafe { HeapSubject::new(scope.root_string_ptr(ptr)).unwrap() })
+            .unwrap();
+    let before = external_side_live_bytes();
+    let memory = MemoryBudget::new(1 << 20);
+    let mut budget = Budget::new(1_000_000);
+    let mut polls = 0;
+    let program = host::compile(
+        &scope,
+        &pattern,
+        validate_and_canonicalize_flags(""),
+        &mut budget,
+        &memory,
+        1 << 20,
+        &mut || {
+            polls += 1;
+            gc_collect_minor();
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(polls > 2, "must retry at least once before final emission");
+    assert!(
+        crate::gc::kept_in_place(handle_address::<crate::StringHeader>(&observe), original),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        memory.peak_bytes() > 64 * (std::mem::size_of::<Node>() + std::mem::size_of::<Range>())
+    );
+    assert!(budget.remaining() < 1_000_000);
+    assert_eq!(memory.live_bytes(), 0);
+    assert_eq!(external_side_live_bytes(), before);
+    let program = BoundProgram::new(program, &mut budget).unwrap();
+    let input = subject(&scope, "a".repeat(100).as_bytes());
+    let result = host::find(
+        &program,
+        &input,
+        0,
+        CaptureMode::All,
+        &mut budget,
+        &memory,
+        17,
+        &mut host::poll,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(result.full, Span::new(0, 100).unwrap());
+    let captures = result.captures.as_ref().unwrap();
+    assert_eq!(captures.len(), 101);
+    for i in 0..100 {
+        assert_eq!(captures[i + 1], Span::new(i, i + 1));
+    }
+    drop(result);
+    assert_eq!(memory.live_bytes(), 0);
+    assert_eq!(external_side_live_bytes(), before);
+}
+
+#[test]
+fn perex_host_search_preserves_all_captures_and_work_across_growth_and_gc() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _force = ForcedEvacuationTestGuard::on();
+    register_runtime_handle_root_scanner_for_tests();
+    let cases: &[(&str, &str, &[u8], &[Option<(usize, usize)>])] = &[
+        ("(a|(b))+", "", b"ba", &[Some((0, 2)), Some((1, 2)), None]),
+        (r"(?<=(a+))b\1", "", b"aabaa", &[Some((2, 5)), Some((0, 2))]),
+        (
+            r"(?<letter>a)(😀|\ud800)",
+            "u",
+            b"prefix-a\xed\xa0\x80-suffix",
+            &[Some((7, 9)), Some((7, 8)), Some((8, 9))],
+        ),
+        ("(.)", "", "😀".as_bytes(), &[Some((0, 1)), Some((0, 1))]),
+    ];
+    for &(pattern, flags, bytes, expected) in cases {
+        // An empty lookahead keeps the program out of the automaton, so the
+        // evaluator's pauses, growth and relocation are what this exercises.
+        let pattern = format!("{pattern}(?=)");
+        let pattern = pattern.as_str();
+        let mut remaining = None;
+        for quantum in [1, 17, 100_000] {
+            let scope = RuntimeHandleScope::new();
+            let program = compile(&scope, pattern, flags);
+            let program_before = program.with_view(|p| p.words().as_ptr() as usize).unwrap();
+            let input = subject(&scope, bytes);
+            let memory = MemoryBudget::new(1 << 20);
+            let before = external_side_live_bytes();
+            let mut budget = Budget::new(100_000);
+            let cycles = crate::gc::collections_run();
+            let result = host::find(
+                &program,
+                &input,
+                0,
+                CaptureMode::All,
+                &mut budget,
+                &memory,
+                quantum,
+                &mut || {
+                    gc_collect_minor();
+                    for _ in 0..4 {
+                        let _ =
+                            crate::string::js_string_from_bytes(b"################".as_ptr(), 16);
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap()
+            .unwrap();
+            let actual = result.captures.as_ref().unwrap();
+            assert_eq!(actual.len(), expected.len());
+            for (actual, expected) in actual.iter().zip(expected) {
+                assert_eq!(
+                    *actual,
+                    expected.and_then(|(a, b)| Span::new(a, b)),
+                    "{pattern}, q{quantum}"
+                );
+            }
+            assert_eq!(result.full, actual[0].unwrap());
+            assert!(crate::gc::collections_run() > cycles);
+            assert!(
+                crate::gc::kept_in_place(
+                    program_before,
+                    program.with_view(|p| p.words().as_ptr() as usize).unwrap()
+                ),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
+            if let Some(reference) = remaining {
+                assert_eq!(budget.remaining(), reference);
+            } else {
+                remaining = Some(budget.remaining());
+            }
+            // Only the explicitly returned capture slots remain charged.
+            assert_eq!(
+                memory.live_bytes(),
+                actual.len() * std::mem::size_of::<Option<Span>>()
+            );
+            assert!(memory.peak_bytes() > memory.live_bytes());
+            drop(result);
+            assert_eq!(memory.live_bytes(), 0);
+            assert_eq!(external_side_live_bytes(), before);
+        }
+    }
+}
+
+#[test]
 fn perex_host_running_search_survives_reentrant_receiver_recompile() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();

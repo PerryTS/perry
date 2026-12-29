@@ -188,3 +188,87 @@ fn a_dead_lists_family_retires_before_its_node_is_freed() {
         );
     }
 }
+
+/// Q1's invariant: a node outlives every live holder of its array, across
+/// moving collections; and once the array dies, the shape prune retires every
+/// record on the list BEFORE the trie frees (or reuses) its node. This is what
+/// lets the mint trust a carried node without validating it.
+#[test]
+fn a_node_outlives_its_holders_and_dies_after_its_records() {
+    // The guard holds the nursery isolation lock the side-table lock takes.
+    let _guard = crate::gc::CopyingNurseryTestGuard::new(0);
+    crate::gc::register_runtime_handle_root_scanner_for_tests();
+    fresh_tables();
+    unsafe {
+        // A live receiver in the nursery: its shape's carried node must keep
+        // publishing its list while minors move the receiver and fulls run.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let obj = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
+        for name in ["cki_s2_live_a", "cki_s2_live_b", "cki_s2_live_c"] {
+            let k = key(name);
+            obj.with_mut_ptr(|o| crate::object::js_object_set_field_by_name(o, k, 1.0));
+        }
+        let before = obj.with_const_ptr::<crate::ObjectHeader, _>(|o| o as usize);
+        for round in 0..3 {
+            let _ = crate::gc::gc_collect_minor();
+            if round == 1 {
+                crate::gc::js_gc_collect();
+            }
+            let view = obj.with_const_ptr(|o| crate::object::object_keys(o));
+            assert_ne!(
+                view.node(),
+                canonical_keys::NO_NODE,
+                "premise: a canonical list"
+            );
+            assert!(
+                canonical_keys::node_publishes(view.arr(), view.count(), view.node()),
+                "a live holder's node still publishes its list (round {round})"
+            );
+        }
+        let after = obj.with_const_ptr::<crate::ObjectHeader, _>(|o| o as usize);
+        assert!(
+            crate::gc::kept_in_place(before, after),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+
+        // A list held only by a handle: once the handle goes, a full trace
+        // retires its records, then frees its node.
+        let (dead, node, id) = {
+            let held = crate::gc::RuntimeHandleScope::new();
+            let keys = list(&["cki_s2_dying_a", "cki_s2_dying_b"]);
+            let _root = held.root_raw_mut_ptr(keys.as_ptr());
+            let id = shape_descriptor_ensure(keys, 2, 2).unwrap();
+            crate::gc::js_gc_collect();
+            // An uncarried record may retire at any full trace; the list
+            // and its node stay as long as the handle holds the array.
+            assert!(canonical_keys::node_publishes(
+                keys.as_ptr(),
+                2,
+                keys.node()
+            ));
+            (keys.as_ptr() as usize, keys.node(), id)
+        };
+        crate::gc::js_gc_collect();
+        assert!(
+            shape_descriptor_for_word(id).is_none(),
+            "the record retired with its list"
+        );
+        let mut stale = 0;
+        crate::state::state()
+            .shapes
+            .slab()
+            .for_each_handle(|_, record| {
+                let record = &*record;
+                if record.keys as usize == dead || (record.keys_node() == node && record.keys != 0)
+                {
+                    stale += 1;
+                }
+            });
+        assert_eq!(stale, 0, "no record names the dead list or its freed node");
+        assert!(!canonical_keys::node_publishes(
+            dead as *const ArrayHeader,
+            2,
+            node
+        ));
+    }
+}

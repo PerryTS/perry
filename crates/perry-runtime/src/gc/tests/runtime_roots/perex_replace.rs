@@ -300,6 +300,37 @@ fn perex_replace_exact_empty_and_half_pair_literal_positions() {
     );
 }
 
+#[test]
+fn perex_replace_callbacks_observe_completed_global_exec_and_original_input() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _force = ForcedEvacuationTestGuard::on();
+    super::perex_public::register_host_roots();
+    let scope = RuntimeHandleScope::new();
+    let input = text(&scope, b"aba");
+    let re = regex(&scope, b"(?<x>a)(z)?", b"g");
+    put(&re, b"input", input.get_nanbox_f64());
+    put(&re, b"calls", 0.0);
+    let callback = captured(
+        &scope,
+        crate::fn_info!(builtin_callback, 6; with_declared(6)),
+        &re,
+    );
+    let before = input.get_nanbox_f64().to_bits();
+    let result = scope.root_nanbox_f64(crate::regex::js_string_replace_all_js(
+        input.get_nanbox_f64(),
+        re.get_nanbox_f64(),
+        callback.get_nanbox_f64(),
+    ));
+    assert_eq!(bytes(result.get_nanbox_f64()), b"aba");
+    assert_eq!(get(&re, b"calls"), 2.0);
+    assert!(
+        crate::gc::kept_in_place(input.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+}
+
 fn alias_state<'s>(scope: &'s RuntimeHandleScope) -> RuntimeHandle<'s> {
     let state = object(scope);
     let flags = text(scope, b"g");
@@ -393,6 +424,49 @@ fn perex_replace_hooks_preserve_receiver_and_arbitrary_result_before_coercion() 
         replace::string(true, input.get_nanbox_f64(), search.get_nanbox_f64(), 47.0),
         Err(crate::regex::perex_runtime::EngineError::Type(_))
     ));
+}
+
+#[test]
+fn perex_replace_collecting_throw_cleans_native_arguments_and_roots() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _force = ForcedEvacuationTestGuard::on();
+    super::perex_public::register_host_roots();
+    let scope = RuntimeHandleScope::new();
+    let input = text(&scope, b"abc");
+    let search = text(&scope, b"b");
+    let callback = function(
+        &scope,
+        crate::fn_info!(collecting_throw, 3; with_declared(3)),
+    );
+    // A young object whose move proves the throwing callback's collection ran.
+    let previous = object(&scope);
+    // Warm lazy String/Function prototype setup before checking native bytes.
+    let empty = text(&scope, b"none");
+    let _ = crate::regex::js_string_replace_js(
+        input.get_nanbox_f64(),
+        empty.get_nanbox_f64(),
+        search.get_nanbox_f64(),
+    );
+    let roots = RuntimeHandleScope::active_len_for_tests();
+    let live = external_side_live_bytes();
+    let before = previous.get_nanbox_f64().to_bits();
+    let error = crate::exception::catch_js_throw(|| {
+        crate::regex::js_string_replace_js(
+            input.get_nanbox_f64(),
+            search.get_nanbox_f64(),
+            callback.get_nanbox_f64(),
+        )
+    })
+    .unwrap_err();
+    assert_eq!(error, 972.0);
+    assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
+    assert_eq!(external_side_live_bytes(), live);
+    assert!(
+        crate::gc::kept_in_place(previous.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
 }
 
 extern "C" fn primitive_hook_getter(

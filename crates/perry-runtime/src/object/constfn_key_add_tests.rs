@@ -190,6 +190,11 @@ fn cached_constfn_key_add_moves_receiver_and_current_closure() {
     moving_roundtrip("cfmove1", 1);
 }
 
+#[test]
+fn cached_constfn_key_add_long_key_safely_falls_back_after_relocation() {
+    moving_roundtrip("cached_cf_long_moving_method", 0);
+}
+
 fn moving_roundtrip(method_key: &str, expected_cached_stamps: u64) {
     let _guard = gc::CopyingNurseryTestGuard::new(0);
     let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -391,6 +396,18 @@ fn cached_constfn_key_add_preserves_preceding_f64_lane() {
         b.with_mut_ptr(|b_ptr| assert_eq!(current, b_ptr));
         assert_eq!(capture_body(current, closure::JsThis::UNDEFINED), 43.0);
     }
+}
+
+/// M2 (#11680 audit): `publish_key_add_edge` treats every mint as a
+/// collection point for the RECEIVER as well as the closure. A copying minor
+/// after the structural publish (and, in the second run, also after the rep
+/// publish) moves the receiver; the ConstFn prewrite, the SPECIAL stamp and
+/// the convergence must all land on the moved object, and the evacuation
+/// verifier must find no from-space reference.
+#[test]
+fn slow_constfn_key_add_survives_collection_inside_each_publish() {
+    slow_key_add_with_collections("cfslowmv1", 1);
+    slow_key_add_with_collections("cfslowmv2", 2);
 }
 
 fn slow_key_add_with_collections(method_key: &str, collections: u32) {

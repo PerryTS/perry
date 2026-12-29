@@ -98,6 +98,59 @@ fn json_lazy_growth_preserves_holes_and_repeated_mutation_through_owner() {
 }
 
 #[test]
+fn json_lazy_growth_owner_alone_retains_forwarded_array_and_children_across_minor() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuation = ForcedEvacuationTestGuard::on();
+    register_runtime_handle_root_scanner_for_tests();
+    let scope = RuntimeHandleScope::new();
+    unsafe {
+        let owner = scope.root_raw_mut_ptr(owned_small(br#"["heap child survives growth"]"#));
+        let (grown, old_child) =
+            owner.with_mut_ptr(|lazy: *mut crate::json_tape::LazyArrayHeader| {
+                let original = crate::json_tape::force_materialize_lazy(lazy);
+                let mut grown = original;
+                for index in 1..70 {
+                    grown =
+                        crate::array::js_array_push(grown, crate::JSValue::number(index as f64));
+                }
+                assert!(
+ crate::gc::kept_in_place(original, grown),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
+                let old_child = crate::array::js_array_get(grown, 0).bits();
+                assert_eq!(lazy.cast(), original, "materialization is in place");
+                (grown, old_child)
+            });
+        let before = gc_collection_count();
+        let _ = gc_collect_minor_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+        assert!(gc_collection_count() > before);
+        owner.with_mut_ptr(|lazy: *mut crate::json_tape::LazyArrayHeader| {
+            let moved = crate::json_tape::force_materialize_lazy(lazy);
+            assert!(
+ crate::gc::kept_in_place(moved, grown),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
+            let child = crate::json_tape::lazy_get(lazy, 0);
+            assert!(
+ crate::gc::kept_in_place(child.bits(), old_child),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
+            let text = child.as_string_ptr();
+            assert_eq!(
+                std::slice::from_raw_parts(
+                    crate::string::string_data(text),
+                    (*text).byte_len as usize,
+                ),
+                b"heap child survives growth"
+            );
+            assert_eq!(crate::array::js_array_length(lazy.cast()), 70);
+            assert_eq!(crate::json_tape::lazy_get(lazy, 69).as_number(), 69.0);
+        });
+    }
+}
+
+#[test]
 fn json_owned_tape_transfers_exact_storage_and_releases_after_materialization() {
     let _guard = GcTestIsolationGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -148,6 +201,53 @@ fn json_small_tape_keeps_reusable_storage_and_copies_its_result() {
     let array = unsafe { crate::json_tape::force_materialize_lazy(lazy) };
     assert_eq!(unsafe { (*array).length }, 3);
     assert_eq!(crate::json_tape_store::registered_bytes(), before);
+}
+
+#[test]
+fn json_owned_tape_roots_its_blob_through_copied_minor_during_construction() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuation = ForcedEvacuationTestGuard::on();
+    register_runtime_handle_root_scanner_for_tests();
+    let source = br#"["owned-alpha-long","owned-beta-long"]"#;
+    let text = crate::js_string_from_bytes(source.as_ptr(), source.len() as u32);
+    let mut entries = crate::json_tape::build_tape(source).unwrap().entries;
+    entries.reserve(100_000);
+    let bytes = entries.len() * std::mem::size_of::<crate::json_tape::TapeEntry>();
+    let before_bytes = crate::json_tape_store::registered_bytes();
+    let before_gc = gc_collection_count();
+    let hook =
+        JsonTapeSafepointHookGuard::new(crate::json_tape::JsonTapeSafepoint::LazyArrayRooted);
+    let lazy = unsafe { crate::json_tape::alloc_lazy_array_from_scratch(&mut entries, 0, 2, text) };
+    assert_eq!(entries.capacity(), 0);
+    // The header is movable now, so the collection this hook fires inside
+    // relocates it: the hook saw the pre-move address and `alloc_lazy_array`
+    // returns the refreshed one, read back through its own rooted handle.
+    assert!(
+        crate::gc::kept_in_place(hook.fired_ptr(), lazy as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert_eq!(
+        unsafe { (*lazy).magic },
+        crate::json_tape::LAZY_ARRAY_MAGIC,
+        "…and the returned address must be the live header"
+    );
+    assert!(gc_collection_count() > before_gc);
+    assert!(
+        crate::gc::kept_in_place(unsafe { (*lazy).blob_str }, text),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert_eq!(
+        unsafe { crate::json_tape::LazyArrayHeader::blob_bytes(lazy) },
+        source
+    );
+    assert_eq!(
+        crate::json_tape_store::registered_bytes(),
+        before_bytes + bytes
+    );
+    let array = unsafe { crate::json_tape::force_materialize_lazy(lazy) };
+    assert_eq!(unsafe { (*array).length }, 2);
+    assert_eq!(crate::json_tape_store::registered_bytes(), before_bytes);
 }
 
 #[test]
@@ -276,4 +376,55 @@ fn json_lazy_assignment_updates_length_through_the_original_alias() {
     );
     assert_eq!(crate::array::js_array_length(lazy.cast()), 2);
     assert!(unsafe { !crate::json_tape::is_lazy_array(lazy) });
+}
+
+#[test]
+fn json_lazy_assignment_roots_heap_key_and_value_during_materialization() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuation = ForcedEvacuationTestGuard::on();
+    register_runtime_handle_root_scanner_for_tests();
+    let lazy = unsafe { owned_small(b"[1,2,3]") };
+    // The header is movable now, and this test forces an evacuation through
+    // `js_dyn_index_set_strict`. Root it: reading the materialized array off
+    // the pre-collection address afterwards reads poisoned from-space and
+    // faults on the `0xDEADBEEFBAADF0DE` fill.
+    let lazy_scope = RuntimeHandleScope::new();
+    let lazy_handle = lazy_scope.root_raw_mut_ptr(lazy);
+    let key = crate::js_string_from_bytes(b"1".as_ptr(), 1);
+    let bytes = b"owned mutation value survives movement";
+    let stored = crate::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
+    let before = gc_collection_count();
+    let hook =
+        JsonTapeSafepointHookGuard::new(crate::json_tape::JsonTapeSafepoint::ForceLazyArrayRooted);
+    let result = crate::value::js_dyn_index_set_strict(
+        f64::from_bits(ptr_bits(lazy as usize)),
+        f64::from_bits(string_bits(key as usize)),
+        f64::from_bits(string_bits(stored as usize)),
+        1,
+    );
+    hook.fired_ptr();
+    assert!(gc_collection_count() > before);
+    assert!(
+        crate::gc::kept_in_place(result.to_bits(), string_bits(stored as usize)),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    // The header may have moved during the collection above, so read the
+    // materialized backing through the handle's scope rather than pinning a
+    // raw pointer across it (#7341).
+    let array = lazy_handle.with_mut_ptr(|lazy: *mut crate::json_tape::LazyArrayHeader| {
+        crate::array::clean_arr_ptr_mut(lazy.cast())
+    });
+    assert!(!array.is_null());
+    let actual = crate::array::js_array_get(array, 1);
+    assert_eq!(actual.bits(), result.to_bits());
+    assert_eq!(
+        unsafe {
+            std::slice::from_raw_parts(
+                crate::string::string_data(actual.as_string_ptr()),
+                bytes.len(),
+            )
+        },
+        bytes
+    );
 }

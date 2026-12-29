@@ -97,6 +97,42 @@ fn expected_file(count: usize) -> String {
     (0..count).map(|index| format!("{index:04}")).collect()
 }
 
+#[test]
+fn a_long_queue_survives_a_collection_and_drains_in_order() {
+    // Force a moving minor whose only roots are the registered scanners.
+    let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    register_scanners();
+    const COUNT: usize = 2000;
+    let path = std::env::temp_dir().join(format!("perry-write-queue-{}", std::process::id()));
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = queue_writes(&scope, &path, COUNT);
+
+    let before = stream.get_nanbox_u64();
+    crate::gc::gc_collect_minor();
+    assert!(
+        crate::gc::kept_in_place(before, stream.get_nanbox_u64()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+
+    drain_turns();
+    CALLS.with(|calls| {
+        assert!(
+            calls
+                .borrow()
+                .iter()
+                .copied()
+                .eq((0..COUNT).map(|index| (index, false)))
+        )
+    });
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        expected_file(COUNT)
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn a_failing_writev_errors_every_write_in_order() {
@@ -124,5 +160,51 @@ fn a_failing_writev_errors_every_write_in_order() {
             [0, 1, 2, 3, 4, 5].map(|index| (index, true))
         );
     });
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn a_destroy_during_a_write_closes_the_fd_after_it() {
+    let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    register_scanners();
+    let path = std::env::temp_dir().join(format!("perry-write-destroy-{}", std::process::id()));
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = queue_writes(&scope, &path, 3);
+    listen_for_error(&scope, &stream);
+    let request = || {
+        STREAM_REGISTRY.with(|registry| {
+            let registry = registry.borrow();
+            let state = registry.values().next().expect("the stream is open");
+            (state.fd, state.io_pending, state.close_request)
+        })
+    };
+    while !matches!(request(), (Some(_), true, _)) {
+        crate::promise::js_promise_run_microtasks();
+        if !matches!(request(), (Some(_), true, _)) {
+            crate::timer::js_callback_timer_tick();
+        }
+    }
+    call_js_method0(stream.get_nanbox_f64(), b"destroy");
+    let (fd, _, before) = request();
+    assert!(
+        fd.is_some_and(fd_is_registered),
+        "the write still needs the fd"
+    );
+    crate::gc::gc_collect_minor();
+    let (_, _, after) = request();
+    let callback = |request: Option<(f64, f64)>| request.expect("destroy waits").1.to_bits();
+    assert!(
+        crate::gc::kept_in_place(callback(before), callback(after)),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+
+    drain_turns();
+    assert!(!fd.is_some_and(fd_is_registered));
+    assert!(STREAM_REGISTRY.with(|registry| registry.borrow().is_empty()));
+    // The write in flight lands, but its callbacks learn of the destroy.
+    CALLS.with(|calls| assert_eq!(*calls.borrow(), [(0, true), (1, true), (2, true)]));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), expected_file(3));
     std::fs::remove_file(path).unwrap();
 }

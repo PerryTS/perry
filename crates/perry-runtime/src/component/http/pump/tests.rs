@@ -151,6 +151,113 @@ fn reset() {
 }
 
 #[test]
+fn pending_http_owns_movable_js_state_and_preserves_submission_context_and_primary_error() {
+    let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    crate::gc::gc_init();
+    let _engine = host::TestOpsGuard::install(&OPS);
+    reset();
+    let scope = RuntimeHandleScope::new();
+    let token = crate::async_context::AsyncLocalStoragePayload::default();
+    let expected = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+        crate::object::js_object_alloc(0, 0) as i64,
+    ));
+    let imports = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+        crate::object::js_object_alloc(0, 0) as i64,
+    ));
+    let callback = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
+        crate::fn_info!(unwind handler, 0),
+        2,
+    ));
+    crate::closure::js_closure_set_capture_f64(
+        callback.get_raw_mut_ptr(),
+        0,
+        expected.get_nanbox_f64(),
+    );
+    crate::closure::js_closure_set_capture_f64(callback.get_raw_mut_ptr(), 1, token.token() as f64);
+    set_field(
+        imports.get_nanbox_f64(),
+        b"handler",
+        crate::value::js_nanbox_pointer(
+            callback.get_raw_mut_ptr::<crate::closure::ClosureHeader>() as i64,
+        ),
+    );
+    let world = serde_json::json!({"types":{},"imports":[{"name":"","functions":[{"name":"handler","params":[],"result":null}]}]});
+    let component = scope.root_nanbox_f64(context::publish(world, imports.get_nanbox_f64()));
+    unsafe {
+        (*context::get(component.get_nanbox_f64())).host = std::ptr::dangling_mut::<u8>().cast();
+    }
+    let options = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+        crate::object::js_object_alloc(0, 0) as i64,
+    ));
+    let server = scope.root_nanbox_f64(js_component_http_server_new(options.get_nanbox_f64()));
+    assert_eq!(
+        string(field(server.get_nanbox_f64(), b"address")),
+        "127.0.0.1:1234"
+    );
+    for fail_request in [false, true] {
+        crate::async_context::set_store(token.token(), expected.get_nanbox_f64());
+        let promise = scope.root_nanbox_f64(js_component_http_handle(
+            server.get_nanbox_f64(),
+            component.get_nanbox_f64(),
+            crate::value::js_nanbox_string(crate::string::js_string_from_bytes(
+                b"incoming".as_ptr(),
+                8,
+            ) as i64),
+        ));
+        crate::promise::js_promise_mark_internally_handled(
+            JSValue::from_bits(promise.get_nanbox_f64().to_bits())
+                .as_pointer::<crate::promise::Promise>()
+                .cast_mut(),
+        );
+        crate::async_context::set_store(token.token(), 17.0);
+        assert_eq!(pump(), 0);
+        let link = PENDING.with(|queue| queue.borrow()[0]);
+        let before = unsafe { payload::link_event_owner(link) }
+            .unwrap()
+            .to_bits();
+        crate::gc::gc_collect_minor();
+        let after = unsafe { payload::link_event_owner(link) }
+            .unwrap()
+            .to_bits();
+        assert!(
+            crate::gc::kept_in_place(before, after),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        FAIL.store(fail_request, Ordering::Release);
+        READY.store(true, Ordering::Release);
+        assert_eq!(pump(), 0);
+        assert_eq!(crate::async_context::get_store(token.token()), Some(17.0));
+        assert_eq!(pump(), 1);
+        let pointer = JSValue::from_bits(promise.get_nanbox_f64().to_bits())
+            .as_pointer::<crate::promise::Promise>()
+            .cast_mut();
+        assert_eq!(
+            crate::promise::js_promise_state(pointer),
+            if fail_request { 2 } else { 1 }
+        );
+        if fail_request {
+            assert_eq!(
+                crate::promise::js_promise_result(pointer).to_bits(),
+                expected.get_nanbox_f64().to_bits(),
+                "cleanup error must not replace primary object identity"
+            );
+        }
+        READY.store(false, Ordering::Release);
+    }
+    assert_eq!(CALLS.load(Ordering::Acquire), 2);
+    assert_eq!(DROPS.load(Ordering::Acquire), 2);
+    assert_eq!(has_active(), 0);
+    js_component_http_server_close(server.get_nanbox_f64());
+    js_component_http_server_close(server.get_nanbox_f64());
+    crate::async_context::js_async_context_als_clear(token.token());
+    unsafe {
+        (*context::get(component.get_nanbox_f64())).host = std::ptr::null_mut();
+    }
+}
+
+#[test]
 fn closing_listener_cancels_pending_promise_without_entering_guest() {
     cancel_pending(false);
 }

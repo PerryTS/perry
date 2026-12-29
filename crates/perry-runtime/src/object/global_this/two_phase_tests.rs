@@ -140,6 +140,42 @@ fn declared_global_positions_are_the_layout_order() {
     }
 }
 
+/// A moving collection rewrites the global binding slots: under forced
+/// evacuation a minor collection copies the realm global, and both slots name
+/// the copy, so a compiled declared-global read (the slot load at the declared
+/// position) reads the live object, not its from-space copy.
+#[test]
+fn global_binding_slots_name_the_global_after_a_forced_evacuation() {
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            use crate::codegen_abi::{AGENT_PTR_GLOBAL_CORE, AGENT_PTR_GLOBAL_WHOLE};
+            let _copying = crate::gc::CopyingNurseryTestGuard::new(0);
+            let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+            let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+            let _age = crate::gc::pin_tenuring_survivals_for_test(1);
+            let core = global_ptr(fetch_globals::core_realm_for_test());
+            let born = global_ptr(js_get_global_this());
+            assert_eq!(born, core);
+            let _ = crate::gc::gc_collect_minor();
+            let _ = crate::gc::gc_collect_minor();
+            let moved = global_ptr(js_get_global_this());
+            assert!(
+ crate::gc::kept_in_place(moved, born),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
+            for slot in [AGENT_PTR_GLOBAL_CORE, AGENT_PTR_GLOBAL_WHOLE] {
+                let named = crate::agent_ptrs::read(slot) as *mut ObjectHeader;
+                assert_eq!(named, moved, "binding slot {slot} names the moved global");
+                assert_eq!(slot_word(named, "Object"), slot_word(moved, "Object"));
+            }
+            fetch_globals::end_two_phase_for_test();
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 /// The global binding slots (DYNP2 step 5 rule 1): the core slot names the
 /// realm global once phase A has run, the whole slot once the realm is
 /// complete, and both name the moved global after a minor collection

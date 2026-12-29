@@ -190,6 +190,50 @@ fn test_layout_scan_trace_json_counts_pointer_slot_bytes() {
 }
 
 #[test]
+fn test_raw_numeric_array_layout_transfers_on_copying_minor_and_skips_payload() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+
+    let arr = crate::array::js_array_alloc_with_length(4);
+    for i in 0..4 {
+        crate::array::js_array_set_f64(arr, i, (i + 1) as f64 + 0.25);
+    }
+    assert_eq!(crate::array::js_array_mark_numeric_f64_layout(arr), 1);
+    js_shadow_slot_set(0, ptr_bits(arr as usize));
+
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    let after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
+    let header = unsafe { header_from_user_ptr(after as *const u8) };
+
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert!(
+        crate::gc::kept_in_place(after, arr as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(crate::arena::pointer_in_nursery(after));
+    unsafe {
+        assert_ne!((*header)._reserved & GC_ARRAY_RAW_F64_LAYOUT, 0);
+    }
+    assert_eq!(test_layout_pointer_slot_count(after, 4), Some(0));
+    assert_eq!(test_heap_child_slot_count(after as *mut u8), 0);
+    // #10362 changed WHERE this payload stops being scanned, and therefore what
+    // the evidence for it is. The layout-scan counters are charged BY the walk;
+    // a copied raw-numeric array is now not walked at all, so
+    // `raw_numeric_array_slots_skipped` no longer counts it. The subject of this
+    // test is unchanged and in fact stronger — the payload is not scanned — so
+    // it is asserted against the mechanism that now decides it, which is
+    // falsifiable in a way `>= 0` would not be.
+    unsafe {
+        assert!(
+            crate::gc::gc_object_yields_no_child_slots(header),
+            "a copied raw numeric array must be admitted by the zero-slot skip, \
+             which is what now keeps its payload off the scan: reserved={:#x}",
+            (*header)._reserved
+        );
+    }
+}
+
+#[test]
 fn test_layout_mask_small_mixed_array_scans_exact_pointer_slot() {
     clear_marks();
     clear_mark_seeds();

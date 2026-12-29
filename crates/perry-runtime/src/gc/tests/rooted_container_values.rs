@@ -43,6 +43,113 @@ fn register_handle_scanner() {
     );
 }
 
+#[test]
+fn opaque_record_writes_preserve_inline_and_overflow_edges_when_they_move() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    register_handle_scanner();
+    let scope = RuntimeHandleScope::new();
+    let record = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+        crate::object::js_object_alloc_null_proto(0, 0) as i64,
+    ));
+    for i in 0..32 {
+        let name = format!("field{i}");
+        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        {
+            crate::object::js_object_set_field_by_name(
+                crate::value::js_nanbox_get_pointer(record.get_nanbox_f64()) as *mut _,
+                key,
+                f64::from_bits(crate::value::TAG_UNDEFINED),
+            );
+        }
+    }
+    let obj = crate::value::js_nanbox_get_pointer(record.get_nanbox_f64())
+        as *mut crate::object::ObjectHeader;
+    assert!(
+        unsafe { crate::object::object_live_slot_count(obj) } < 31,
+        "premise: field31 must exercise overflow storage"
+    );
+    let children = [
+        scope.root_nanbox_f64(string_value("record-write-inline")),
+        scope.root_nanbox_f64(string_value("record-write-overflow")),
+    ];
+    let before: Vec<_> = children
+        .iter()
+        .map(|child| child.get_nanbox_f64().to_bits())
+        .collect();
+    for (key, child) in [b"field0".as_slice(), b"field31".as_slice()]
+        .into_iter()
+        .zip(&children)
+    {
+        assert_eq!(
+            unsafe {
+                crate::object::js_object_record_set_by_bytes(
+                    obj,
+                    key.as_ptr(),
+                    key.len(),
+                    crate::JSValue::from_bits(child.get_nanbox_f64().to_bits()),
+                )
+            },
+            1
+        );
+    }
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    for ((key, child), old) in [b"field0".as_slice(), b"field31".as_slice()]
+        .into_iter()
+        .zip(&children)
+        .zip(before)
+    {
+        assert!(
+            crate::gc::kept_in_place(child.get_nanbox_f64().to_bits(), old),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        let obj = crate::value::js_nanbox_get_pointer(record.get_nanbox_f64())
+            as *const crate::object::ObjectHeader;
+        let stored =
+            unsafe { crate::object::js_object_record_get_by_bytes(obj, key.as_ptr(), key.len()) };
+        assert_eq!(
+            stored.bits(),
+            child.get_nanbox_f64().to_bits(),
+            "record edge was not rewritten"
+        );
+    }
+}
+
+#[test]
+fn rooted_values_elements_survive_a_collection_that_moved_them() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    register_handle_scanner();
+
+    let scope = RuntimeHandleScope::new();
+    let mut values = RootedValues::new(&scope);
+    let mut before = Vec::new();
+    for i in 0..8 {
+        let name = format!("rooted_values_{i}");
+        let value = string_value(&name);
+        before.push((value.to_bits() & POINTER_MASK) as usize);
+        values.push(value);
+    }
+
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    for (i, old) in before.iter().enumerate() {
+        let value = values.get(i);
+        let new = (value.to_bits() & POINTER_MASK) as usize;
+        assert!(
+            crate::gc::kept_in_place(new, *old),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        unsafe {
+            assert_string_bytes(
+                string_ptr_of(value),
+                format!("rooted_values_{i}").as_bytes(),
+            );
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // End-to-end: `Object.groupBy` / `Map.groupBy` with a collection inside the
 // user callback -- the exact window #7949 names.
@@ -109,5 +216,70 @@ unsafe fn assert_group_contents(group_value: f64, expected: &[usize]) {
             string_ptr_of(element),
             format!("gb_{original_index}").as_bytes(),
         );
+    }
+}
+
+#[test]
+fn object_group_by_items_survive_a_moving_minor_in_the_callback() {
+    let restored_collections_before = crate::gc::collections_run();
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    register_handle_scanner();
+    GROUP_BY_COPIED_OBJECTS.with(|c| c.set(0));
+
+    let scope = RuntimeHandleScope::new();
+    let (items_value, callback) = group_by_inputs(&scope);
+
+    let result = crate::object::js_object_group_by(items_value, callback);
+    let result_handle = scope.root_nanbox_f64(result);
+
+    assert!(
+        crate::gc::collections_run() > restored_collections_before,
+        "page heap: the user code inside the call must run a collection"
+    );
+    unsafe {
+        let even = crate::value::js_get_property(
+            result_handle.get_nanbox_f64(),
+            b"even".as_ptr() as i64,
+            4,
+        );
+        let odd = crate::value::js_get_property(
+            result_handle.get_nanbox_f64(),
+            b"odd".as_ptr() as i64,
+            3,
+        );
+        assert_group_contents(even, &[0, 2, 4]);
+        assert_group_contents(odd, &[1, 3, 5]);
+    }
+}
+
+#[test]
+fn map_group_by_items_survive_a_moving_minor_in_the_callback() {
+    let restored_collections_before = crate::gc::collections_run();
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    register_handle_scanner();
+    GROUP_BY_COPIED_OBJECTS.with(|c| c.set(0));
+
+    let scope = RuntimeHandleScope::new();
+    let (items_value, callback) = group_by_inputs(&scope);
+
+    let result = crate::object::js_map_group_by(items_value, callback);
+    let result_handle = scope.root_nanbox_f64(result);
+
+    assert!(
+        crate::gc::collections_run() > restored_collections_before,
+        "page heap: the user code inside the call must run a collection"
+    );
+    unsafe {
+        let map =
+            (result_handle.get_nanbox_f64().to_bits() & POINTER_MASK) as *mut crate::map::MapHeader;
+        assert_eq!(crate::map::js_map_size(map), 2);
+        let even = crate::map::js_map_get(map, string_value("even"));
+        let map =
+            (result_handle.get_nanbox_f64().to_bits() & POINTER_MASK) as *mut crate::map::MapHeader;
+        let odd = crate::map::js_map_get(map, string_value("odd"));
+        assert_group_contents(even, &[0, 2, 4]);
+        assert_group_contents(odd, &[1, 3, 5]);
     }
 }

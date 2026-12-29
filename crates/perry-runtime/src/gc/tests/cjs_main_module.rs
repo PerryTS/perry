@@ -18,3 +18,41 @@
 
 use super::super::*;
 use super::support::CopyingNurseryTestGuard;
+
+#[test]
+fn placeholder_move_under_forced_evacuation_increments_the_rewrite_counter() {
+    let _nursery = CopyingNurseryTestGuard::new(0);
+    let _evac = knob_overrides::ForcedEvacuationTestGuard::on();
+    let _diag = GcDiagTestGuard::force_on();
+    // `CopyingNurseryTestGuard::new` clears the thread's scanner registry so
+    // this collection sees exactly the roots the test installs -- put the
+    // one under test back.
+    gc_register_mutable_root_scanner(crate::module_require::scan_cjs_main_module_root_mut);
+
+    // The CommonJS support module publishes the entry's record through
+    // `js_cjs_install`; any heap object stands in for it here.
+    let record = crate::value::js_nanbox_pointer(crate::object::js_object_alloc(0, 0) as i64);
+    crate::module_require::js_set_cjs_main_module(record);
+    let before_bits =
+        crate::module_require::test_cjs_main_module_bits().expect("placeholder must be published");
+    let rewrites_before = crate::module_require::test_cjs_main_module_rewrite_count();
+
+    js_gc_collect();
+
+    let after_bits = crate::module_require::test_cjs_main_module_bits()
+        .expect("placeholder must survive the collection");
+    let rewrites_after = crate::module_require::test_cjs_main_module_rewrite_count();
+
+    assert!(
+        crate::gc::kept_in_place(before_bits, after_bits),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        rewrites_after > rewrites_before,
+        "scan_cjs_main_module_root_mut must have counted the rewrite \
+         (before={rewrites_before} after={rewrites_after}); a zero delta \
+         here means the cache stopped following the object it caches -- \
+         the exact regression #10735's identity guarantee depends on never \
+         happening"
+    );
+}

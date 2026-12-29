@@ -64,6 +64,75 @@ extern "C" fn seven(_: *const ClosureHeader, _: JsThis) -> f64 {
 }
 static SEVEN: JsFunctionInfo = JsFunctionInfo::of(seven as JsBody0<ClosureHeader>);
 
+#[test]
+fn a_closure_keeps_one_id_and_marked_strings_round_trip() {
+    let _nursery = gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuation = gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    gc::register_runtime_handle_root_scanner_for_tests();
+
+    let f = closure(&PAIR);
+    let marker = mark(f);
+    let (id, length) = marker
+        .strip_prefix('\u{FDD0}')
+        .unwrap()
+        .split_once(',')
+        .unwrap();
+    assert_eq!(length, "2");
+    let id: i32 = id.parse().unwrap();
+    assert_eq!(roots(f), 1);
+    gc::gc_collect_minor();
+    let moved = super::closure(id).unwrap();
+    assert!(
+        crate::gc::kept_in_place(moved.to_bits(), f.to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert_eq!(mark(moved), marker);
+    assert_eq!(perry_web_ffi_closure(id), moved.to_bits());
+
+    assert_eq!(mark(boxed("\u{FDD0}x")), "\u{FDD0}\u{FDD0}x");
+    assert_eq!(mark(boxed("plain")), "plain");
+    let json = held(unsafe { perry_web_ffi_text(moved.to_bits()) });
+    assert_eq!(json, format!("\"{marker}\""));
+
+    assert_eq!(perry_web_ffi_release(id), 1);
+    assert_eq!(perry_web_ffi_release(id), 0);
+    assert_eq!(roots(moved), 0);
+    assert_eq!(perry_web_ffi_closure(id), value::TAG_UNDEFINED);
+    assert_eq!(call_with(id, &[]).0, 3);
+    assert!(FUNCTIONS.with(|functions| functions.borrow().frames.is_empty()));
+}
+
+#[test]
+fn a_call_passes_this_and_rooted_arguments() {
+    let _nursery = gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuation = gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    gc::register_runtime_handle_root_scanner_for_tests();
+
+    let (id, _) = hand_out(closure(&PAIR)).unwrap();
+    let first = boxed("the first argument, long enough for the heap");
+    perry_web_ffi_arguments();
+    perry_web_ffi_argument(value::TAG_UNDEFINED);
+    perry_web_ffi_argument(first.to_bits());
+    perry_web_ffi_argument(2f64.to_bits());
+    gc::gc_collect_minor();
+    let result = f64::from_bits(perry_web_ffi_call(id));
+    assert_eq!(perry_web_ffi_status(), 0);
+    assert_ne!(result.to_bits(), first.to_bits());
+    assert_eq!(
+        text_of(result),
+        "the first argument, long enough for the heap"
+    );
+
+    let this = f64::from_bits(value::TAG_TRUE);
+    assert_eq!(call_with(id, &[this, 1.0, 2.0]), (0, 2f64.to_bits()));
+    // No `this` and no arguments: both read as `undefined`.
+    assert_eq!(call_with(id, &[]), (0, value::TAG_UNDEFINED));
+    assert_eq!(call_with(0, &[1.0]).0, 3);
+    perry_web_ffi_release(id);
+}
+
 extern "C" fn collecting_name(_: *const ClosureHeader, _: JsThis) -> f64 {
     gc::gc_collect_minor();
     boxed("Moved")

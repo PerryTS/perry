@@ -188,6 +188,49 @@ fn perex_subject_is_marked_only_after_it_validates_with_its_exact_length() {
     );
 }
 
+#[test]
+fn perex_cross_call_marks_survive_moving_collections() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _force = ForcedEvacuationTestGuard::on();
+    super::perex_public::register_host_roots();
+    let scope = RuntimeHandleScope::new();
+    let re = regex(&scope, r"\d+");
+    let input = text(
+        &scope,
+        "ö7 and some text after it, beyond inline".as_bytes(),
+    );
+    assert_eq!(search(&re, &input).unwrap(), Some((1, 2)));
+    let (w, marked) = (witness(&re), validated(&input));
+    assert!(w.is_some() && marked);
+    let (re_before, input_before) = (
+        re.with_const_ptr::<RegExpHeader, _>(|p| p as usize),
+        input.with_const_ptr::<StringHeader, _>(|p| p as usize),
+    );
+    let cycles = crate::gc::collections_run();
+    gc_collect_minor();
+    gc_collect_minor();
+    assert!(crate::gc::collections_run() > cycles);
+    assert!(
+        crate::gc::kept_in_place(
+            input.with_const_ptr::<StringHeader, _>(|p| p as usize),
+            input_before
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(
+            re.with_const_ptr::<RegExpHeader, _>(|p| p as usize),
+            re_before
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert_eq!(witness(&re), w, "the witness moves with its RegExp");
+    assert!(validated(&input), "the mark moves with its string");
+    assert_eq!(search(&re, &input).unwrap(), Some((1, 2)));
+}
+
 /// Debug builds prove a witness is never written under a live view of the
 /// words it describes (#10166).
 #[test]

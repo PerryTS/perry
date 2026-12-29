@@ -103,6 +103,62 @@ fn test_layout_scan_trace_counts_mixed_raw_numeric_object_fields() {
 }
 
 #[test]
+fn test_f64_lanes_move_with_the_shape_on_copying_minor_and_skip_raw_slots() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+
+    let child = young_leaf();
+    let obj = crate::object::js_object_alloc(0, 3);
+    crate::object::js_object_set_field(obj, 0, crate::value::JSValue::number(10.5));
+    crate::object::js_object_set_field(obj, 1, crate::value::JSValue::from_bits(ptr_bits(child)));
+    crate::object::js_object_set_field(obj, 2, crate::value::JSValue::number(-3.25));
+    // Charter step 5: slots 0 and 2 are the shape's `F64` lanes; the shape
+    // moves with the object, so the copy is traced the same way.
+    let shape = unsafe { restamp_with_rep(obj, f64_lanes([0, 2])) };
+    assert_eq!(test_heap_child_slot_count(obj as *mut u8), 1);
+    js_shadow_slot_set(0, ptr_bits(obj as usize));
+
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    let after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
+    let fields = unsafe {
+        (after as *const u8).add(std::mem::size_of::<crate::object::ObjectHeader>()) as *const u64
+    };
+    let first = f64::from_bits(unsafe { *fields.add(0) });
+    let child_after = unsafe { (*fields.add(1) & POINTER_MASK) as usize };
+    let third = f64::from_bits(unsafe { *fields.add(2) });
+
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert!(
+        crate::gc::kept_in_place(after, obj as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(child_after, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(crate::arena::pointer_in_nursery(after));
+    assert!(crate::arena::pointer_in_nursery(child_after));
+    assert_eq!(first, 10.5);
+    assert_eq!(third, -3.25);
+    assert_eq!(
+        unsafe { crate::object::shapes::object_layout_stamp(after as *const _) },
+        LayoutWord(shape),
+        "the copy carries the shape, and with it the F64 lanes"
+    );
+    assert_eq!(test_heap_child_slot_count(after as *mut u8), 1);
+    assert!(
+        trace.layout_scans.masked_pointer_slots_read >= 1,
+        "pointer slot should still be scanned: {:?}",
+        trace.layout_scans
+    );
+    assert!(
+        trace.layout_scans.raw_numeric_object_field_slots_skipped >= 2,
+        "raw numeric object slots should be skipped: {:?}",
+        trace.layout_scans
+    );
+}
+
+#[test]
 fn test_heap_child_iterator_all_f64_lane_object_yields_no_child_slots() {
     clear_marks();
     clear_mark_seeds();

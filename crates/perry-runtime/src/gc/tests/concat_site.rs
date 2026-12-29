@@ -111,3 +111,45 @@ fn test_site_slot_is_filled_once_and_answers_identically() {
     let sso_again = js_string_concat_site_value(sso_table.as_mut_ptr(), short_prefix, 4.0);
     assert_eq!(sso_again.to_bits(), sso.to_bits());
 }
+
+/// A filled slot is a strong root the collector rewrites: after a copied
+/// minor moves the cached string, the slot holds the new address and still
+/// reads the same bytes. Fails if the filling arm loses its
+/// `js_gc_register_global_root` call.
+///
+/// A shadow-stack root holds the same string independently, so the string
+/// is kept alive and moved whether or not the table registered its slot —
+/// the premise cannot pass or fail on the behaviour under test, and a
+/// missing registration fails on the assertion that names it (sabotage-run
+/// while writing this: without the call the slot keeps the pre-move address
+/// while the shadow root shows the new one).
+#[test]
+fn test_filled_slot_is_rewritten_by_a_copied_minor() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let table = fresh_table();
+    let prefix = js_string_from_bytes(b"field_".as_ptr(), 6);
+
+    let handle = js_string_concat_site_value(table.as_mut_ptr(), prefix, 7.0);
+    let old_addr = (handle.to_bits() & POINTER_MASK) as usize;
+    assert_eq!(
+        table[7],
+        handle.to_bits(),
+        "test premise: the slot is filled"
+    );
+    js_shadow_slot_set(0, handle.to_bits());
+
+    let _ = gc_collect_minor();
+
+    let moved_bits = js_shadow_slot_get(0);
+    let new_addr = (moved_bits & POINTER_MASK) as usize;
+    assert!(
+        crate::gc::kept_in_place(new_addr, old_addr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert_eq!(
+        table[7], moved_bits,
+        "the slot must follow the moved string — is the filled slot still \
+         registered as a global root?"
+    );
+    assert_eq!(heap_string_bytes(table[7]), b"field_7");
+}

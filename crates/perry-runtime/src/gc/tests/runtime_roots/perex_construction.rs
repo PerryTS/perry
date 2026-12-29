@@ -317,3 +317,91 @@ extern "C" fn flags_collect_then_return(
     gc_collect_minor();
     js_nanbox_string(crate::string::js_string_from_bytes(b"g".as_ptr(), 1) as i64)
 }
+
+#[test]
+fn perex_constructor_coercion_reacquires_original_pattern_before_successful_compile() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _force = ForcedEvacuationTestGuard::on();
+    super::perex_public::register_host_roots();
+    let scope = RuntimeHandleScope::new();
+    let pattern = text(&scope, b"\xed\xa0\x80");
+    let before = pattern.with_const_ptr(|p: *const StringHeader| p as usize);
+    let flags = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 1));
+    let key = text(&scope, b"toString");
+    let closure = crate::closure::js_closure_alloc_singleton(
+        crate::fn_info!(flags_collect_then_return, 0; with_declared(0)),
+    );
+    flags.with_mut_ptr(|flags| {
+        key.with_const_ptr(|key| {
+            crate::object::js_object_set_field_by_name(
+                flags,
+                key,
+                js_nanbox_pointer(closure as i64),
+            )
+        })
+    });
+    let re = crate::regex::js_regexp_construct(
+        pattern.with_const_ptr(|p: *const StringHeader| js_nanbox_string(p as i64)),
+        boxed::<crate::object::ObjectHeader>(&flags),
+    );
+    let re = scope.root_raw_mut_ptr(re);
+    pattern.with_const_ptr(|p: *const StringHeader| assert!(
+ crate::gc::kept_in_place(p as usize, before),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+));
+    let (p, f, perex) = re.with_const_ptr(|p| crate::regex::test_original_strings_and_program(p));
+    pattern.with_const_ptr(|pattern| assert_eq!(p, pattern));
+    assert_eq!(bytes(f), b"g");
+    assert!(perex);
+    assert_eq!(
+        re.with_const_ptr(|re| pattern.with_const_ptr(|s| crate::regex::js_regexp_test(re, s))),
+        1
+    );
+}
+
+#[test]
+fn perex_constructor_flags_coercion_can_collect_and_throw_without_source_copy() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _force = ForcedEvacuationTestGuard::on();
+    super::perex_public::register_host_roots();
+    let scope = RuntimeHandleScope::new();
+    let pattern = text(&scope, b"pattern");
+    let before = pattern.with_const_ptr(|p: *const StringHeader| p as usize);
+    let flags = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 1));
+    let key = text(&scope, b"toString");
+    let closure = crate::closure::js_closure_alloc_singleton(
+        crate::fn_info!(flags_collect_then_throw, 0; with_declared(0)),
+    );
+    flags.with_mut_ptr(|flags| {
+        key.with_const_ptr(|key| {
+            crate::object::js_object_set_field_by_name(
+                flags,
+                key,
+                js_nanbox_pointer(closure as i64),
+            )
+        })
+    });
+    let roots = RuntimeHandleScope::active_len_for_tests();
+    let live = external_side_live_bytes();
+    assert_eq!(
+        crate::exception::catch_js_throw(|| crate::regex::js_regexp_construct(
+            pattern.with_const_ptr(|p: *const StringHeader| js_nanbox_string(p as i64)),
+            boxed::<crate::object::ObjectHeader>(&flags),
+        ))
+        .unwrap_err(),
+        812.0
+    );
+    pattern.with_const_ptr(|p: *const StringHeader| {
+        assert!(
+ crate::gc::kept_in_place(p as usize, before),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
+        assert_eq!(bytes(p), b"pattern");
+    });
+    assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
+    assert_eq!(external_side_live_bytes(), live);
+}

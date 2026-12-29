@@ -239,6 +239,77 @@ fn constfn_transfer_refuses_rebuilt_numeric_contradiction() {
 }
 
 #[test]
+fn constfn_transfer_final_slots_rewrite_the_actual_closures_on_moving_gc() {
+    crate::gc::initialize_runtime_fixture();
+    let _guard = gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _forced = gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    gc::register_runtime_handle_root_scanner_for_tests();
+    gc::gc_register_mutable_root_scanner(crate::object::scan_object_cache_roots_mut);
+    gc::gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);
+    gc::gc_register_mutable_root_scanner(crate::object::scan_transition_cache_roots_mut);
+    gc::gc_register_mutable_root_scanner(shapes::scan_shape_table_rekey_mut);
+    let previous =
+        gc::set_conservative_stack_scan_override(Some(gc::ConservativeStackScanMode::Disabled));
+    struct Restore(Option<gc::ConservativeStackScanMode>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            gc::set_conservative_stack_scan_override(self.0);
+        }
+    }
+    let _restore = Restore(previous);
+    let scope = gc::RuntimeHandleScope::new();
+    unsafe {
+        let payload = wire();
+        let bits = deserialize_nanbox_on_current_thread(&payload);
+        let array = scope.root_raw_mut_ptr(
+            JSValue::from_bits(bits).as_pointer::<crate::array::ArrayHeader>()
+                as *mut crate::array::ArrayHeader,
+        );
+        let snapshot = || {
+            (0..2)
+                .map(|i| {
+                    let obj = JSValue::from_bits(
+                        array
+                            .with_mut_ptr(|array_ptr| crate::array::js_array_get_f64(array_ptr, i))
+                            .to_bits(),
+                    )
+                    .as_pointer::<crate::object::ObjectHeader>();
+                    let method = crate::object::js_object_get_field(obj as *mut _, 0).bits();
+                    (obj as usize, (method & POINTER_MASK) as usize)
+                })
+                .collect::<Vec<_>>()
+        };
+        let before = snapshot();
+        assert!(
+            before
+                .iter()
+                .all(|(o, c)| crate::arena::pointer_in_nursery(*o)
+                    && crate::arena::pointer_in_nursery(*c)),
+            "premise: exact receiver and closure cells are movable"
+        );
+        gc::gc_collect_minor();
+        let after = snapshot();
+        for (i, (old, new)) in before.iter().zip(&after).enumerate() {
+            assert!(
+                crate::gc::kept_in_place(old.0, new.0),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
+            assert!(
+                crate::gc::kept_in_place(old.1, new.1),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
+            let obj = new.0 as *const crate::object::ObjectHeader;
+            assert_eq!(shapes::object_shape_stamp(obj), LayoutWord(FINAL));
+            assert_eq!(
+                capture_body(new.1 as *const ClosureHeader, closure::JsThis::UNDEFINED),
+                [17.0, 29.0][i]
+            );
+        }
+    }
+}
+
+#[test]
 fn constfn_transfer_does_not_resurrect_a_deprecated_final_body_fact() {
     let _lock = gc::global_side_table_test_lock();
     std::thread::spawn(move || unsafe {
@@ -283,6 +354,263 @@ fn constfn_transfer_does_not_resurrect_a_deprecated_final_body_fact() {
     })
     .join()
     .expect("isolated deprecation agent");
+}
+
+/// The seed outlives a copying collection in the source agent. Startup plain
+/// seeds use immortal canonical keys, so this fixture deliberately passes
+/// nursery keys through the real external class-final mint instead. It tests
+/// the worker seed's ownership contract, not movement of immortal startup keys.
+#[test]
+fn constfn_worker_seed_owns_names_across_source_key_relocation() {
+    crate::gc::initialize_runtime_fixture();
+    const LONG: &[u8] = b"cfseed_lifetime_method";
+    const SHORT: &[u8] = b"n";
+    const NAMES: &[u8] = b"cfseed_lifetime_method\0n\0";
+    const CLASS: u32 = 0x7991;
+    const BASE_ID: u32 = crate::object::static_shapes::fixtures::fixture_word(0x7973);
+    const FINAL_ID: u32 = crate::object::static_shapes::fixtures::fixture_word(0x7974);
+    const NUMBER_REP: u64 = field_rep::REP_F64 << 2;
+
+    unsafe fn names_at(keys: u64) -> Vec<Vec<u8>> {
+        let (slots, len) = crate::object::keys_array_dense_slots(
+            keys as usize as *const crate::array::ArrayHeader,
+        );
+        assert!(!slots.is_null());
+        assert_eq!(len, 2);
+        (0..2)
+            .map(|slot| {
+                let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
+                crate::string::js_string_key_bytes(
+                    JSValue::from_bits((*slots.add(slot)).to_bits()),
+                    &mut scratch,
+                )
+                .expect("each source/worker key must decode")
+                .to_vec()
+            })
+            .collect()
+    }
+    unsafe fn heap_key_at(keys: u64) -> usize {
+        let (slots, len) = crate::object::keys_array_dense_slots(
+            keys as usize as *const crate::array::ArrayHeader,
+        );
+        assert!(!slots.is_null());
+        assert_eq!(len, 2);
+        let bits = (*slots.add(0)).to_bits();
+        assert_eq!(bits & TAG_MASK, STRING_TAG, "long key must be heap encoded");
+        assert!(JSValue::from_bits((*slots.add(1)).to_bits()).is_short_string());
+        (bits & POINTER_MASK) as usize
+    }
+
+    let _guard = gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _forced = gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    gc::register_runtime_handle_root_scanner_for_tests();
+    gc::gc_register_mutable_root_scanner(crate::object::scan_object_cache_roots_mut);
+    gc::gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);
+    gc::gc_register_mutable_root_scanner(crate::object::scan_transition_cache_roots_mut);
+    gc::gc_register_mutable_root_scanner(shapes::scan_shape_table_rekey_mut);
+    let previous =
+        gc::set_conservative_stack_scan_override(Some(gc::ConservativeStackScanMode::Disabled));
+    struct Restore(Option<gc::ConservativeStackScanMode>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            gc::set_conservative_stack_scan_override(self.0);
+        }
+    }
+    let _restore = Restore(previous);
+    let scope = gc::RuntimeHandleScope::new();
+    unsafe {
+        let keys = scope.root_raw_mut_ptr(crate::array::js_array_alloc_key_list(2, true));
+        let long = crate::string::js_string_from_bytes(LONG.as_ptr(), LONG.len() as u32);
+        keys.with_mut_ptr(|keys_ptr| {
+            store_thread_array_slot(keys_ptr, 0, JSValue::string_ptr(long).bits())
+        });
+        keys.with_mut_ptr(|keys_ptr| {
+            store_thread_array_slot(
+                keys_ptr,
+                1,
+                JSValue::try_short_string(SHORT)
+                    .expect("short-key premise")
+                    .bits(),
+            )
+        });
+        assert_eq!(
+            keys.with_mut_ptr::<crate::array::ArrayHeader, _>(|keys_ptr| {
+                static_shapes::fixtures::fixture_object_shape_id_for_class_keys_static(
+                    keys_ptr as usize as u64,
+                    2,
+                    2,
+                    CLASS,
+                    BASE_ID,
+                    NUMBER_REP,
+                )
+            }),
+            BASE_ID
+        );
+        let object = scope.root_raw_mut_ptr(keys.with_mut_ptr(|keys_ptr| {
+            crate::object::js_object_alloc_class_inline_keys_stamped(
+                CLASS, 0, 2, keys_ptr, BASE_ID, NUMBER_REP,
+            )
+        }));
+        let closure = scope.root_raw_mut_ptr(closure::js_closure_alloc(info(), 1));
+        closure.with_mut_ptr(|closure_ptr| {
+            closure::js_closure_set_capture_bits(closure_ptr, 0, 37.0f64.to_bits())
+        });
+        object.with_mut_ptr(|object_ptr| {
+            crate::object::store_object_field_slot(
+                object_ptr,
+                0,
+                closure
+                    .with_mut_ptr::<u8, _>(|closure_ptr| JSValue::object_ptr(closure_ptr))
+                    .bits(),
+            )
+        });
+        object.with_mut_ptr(|object_ptr| {
+            crate::object::store_object_field_slot(object_ptr, 1, 29.0f64.to_bits())
+        });
+        let entries = [static_shapes::ConstFnStaticEntry {
+            slot: 0,
+            info: info(),
+        }];
+        assert_eq!(
+            keys.with_mut_ptr::<crate::array::ArrayHeader, _>(|keys_ptr| {
+                static_shapes::fixtures::fixture_object_final_shape_id_for_class_keys_static_constfn(
+                    keys_ptr as usize as u64,
+                    2,
+                    2,
+                    CLASS,
+                    FINAL_ID,
+                    REP,
+                    entries.as_ptr(),
+                    1,
+                )
+            }),
+            FINAL_ID,
+            "production mint must publish the real external final carrier"
+        );
+        let finalized = object.with_mut_ptr::<crate::object::ObjectHeader, _>(|object_ptr| {
+            static_shapes::js_object_finalize_constfn_static(
+                object_ptr as usize as u64,
+                FINAL_ID,
+                NAMES.as_ptr(),
+                NAMES.len() as u32,
+                2,
+                2,
+                CLASS,
+                REP,
+                entries.as_ptr(),
+                1,
+            )
+        }) as usize as *const crate::object::ObjectHeader;
+        assert_eq!(shapes::object_shape_stamp(finalized), LayoutWord(FINAL_ID));
+        let before = shapes::shape_descriptor_for_word(LayoutWord(FINAL_ID)).unwrap();
+        let before_heap_key = heap_key_at(before.keys);
+        assert!(
+            crate::arena::pointer_in_nursery(before.keys as usize),
+            "premise: external record's source key list must be nursery movable"
+        );
+        assert!(
+            crate::arena::pointer_in_nursery(before_heap_key),
+            "premise: the long key bytes must be nursery movable"
+        );
+        assert_eq!(names_at(before.keys), vec![LONG.to_vec(), SHORT.to_vec()]);
+        assert_eq!(before.rep, REP);
+        assert_eq!(
+            before.constfn_infos(),
+            &[shapes::ConstFnSlotInfo {
+                slot: 0,
+                info: info() as usize as u64
+            }]
+        );
+
+        let seed = shapes::worker_shape_seed();
+        let payload = serialize_nanbox_for_thread(JSValue::pointer(finalized.cast()).bits());
+        assert!(matches!(
+            &payload,
+            SerializedValue::Object {
+                final_constfn: Some(_),
+                ..
+            }
+        ));
+        // This is the lifetime window: the Rust-owned seed already exists, but
+        // no receiving worker has installed it. Neither saved old address is
+        // dereferenced after collection.
+        gc::gc_collect_minor();
+        let after = shapes::shape_descriptor_for_word(LayoutWord(FINAL_ID)).unwrap();
+        assert!(
+            crate::gc::kept_in_place(after.keys, before.keys),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        assert!(
+            crate::gc::kept_in_place(heap_key_at(after.keys), before_heap_key),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        keys.with_mut_ptr::<crate::array::ArrayHeader, _>(|keys_ptr| {
+            assert_eq!(after.keys, keys_ptr as usize as u64)
+        });
+        assert_eq!(names_at(after.keys), vec![LONG.to_vec(), SHORT.to_vec()]);
+        assert_eq!(
+            shapes::final_shape_ensure_constfn(
+                after.keys as usize as *const crate::array::ArrayHeader,
+                2,
+                2,
+                CLASS,
+                REP,
+                after.constfn_infos(),
+                None,
+            )
+            .unwrap(),
+            LayoutWord(FINAL_ID),
+            "source facts accelerator must be rekeyed, not mint a second descriptor"
+        );
+        let relocated_source_keys = after.keys;
+        std::thread::spawn(move || {
+            let _agent = crate::agent::enter_worker_agent();
+            gc::ensure_gc_initialized();
+            assert!(
+                shapes::shape_is_retired(LayoutWord(FINAL_ID)),
+                "fresh worker premise"
+            );
+            shapes::install_worker_shape_seed(&seed);
+            let installed = shapes::shape_descriptor_for_word(LayoutWord(FINAL_ID))
+                .expect("saved seed must install before object reconstruction can mask a failure");
+            assert!(
+ crate::gc::kept_in_place(installed.keys, relocated_source_keys),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
+            assert_eq!(
+                names_at(installed.keys),
+                vec![LONG.to_vec(), SHORT.to_vec()]
+            );
+            assert_eq!(installed.logical_key_count, 2);
+            assert_eq!(installed.live_inline_slot_count, 2);
+            assert_eq!(installed.proto_id, shapes::class_proto_id(CLASS));
+            assert_eq!(installed.rep, REP);
+            assert_eq!(installed.special_constfn_mask, 1);
+            assert_eq!(installed.deprecation_targets(), (0, 0));
+            assert_eq!(
+                installed.constfn_infos(),
+                &[shapes::ConstFnSlotInfo {
+                    slot: 0,
+                    info: info() as usize as u64
+                }]
+            );
+            let bits = deserialize_nanbox_on_current_thread(&payload);
+            let object = JSValue::from_bits(bits).as_pointer::<crate::object::ObjectHeader>();
+            assert_eq!(shapes::object_shape_stamp(object), LayoutWord(FINAL_ID));
+            let fields = (object as *const u8)
+                .add(std::mem::size_of::<crate::object::ObjectHeader>())
+                as *const u64;
+            let current_closure = JSValue::from_bits(*fields).as_pointer::<ClosureHeader>();
+            assert_eq!(
+                capture_body(current_closure, closure::JsThis::UNDEFINED),
+                37.0
+            );
+            assert_eq!(*fields.add(1), 29.0f64.to_bits());
+        })
+        .join()
+        .expect("receiving agent after source-key movement");
+    }
 }
 
 /// Replays worker-producer.ts's compiler wire: class header2 is a registered

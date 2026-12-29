@@ -103,11 +103,474 @@ fn test_json_reviver_runtime_handles_survive_copied_minor_gc() {
     }
 }
 
+#[test]
+fn test_geisterhand_callback_then_json_reviver_copied_minor_gc() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _callback_guard = RuntimeCallbackRootGuard::new();
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    // The object model's production scanners (the copying-nursery guard takes
+    // the thread's registry away). The parse mints shapes over young keys
+    // arrays; without these a copied minor leaves their shape-table families
+    // under the from-space address, and once the nursery reuses that address
+    // the post-minor prune retires the LIVE object's shape. Which address is
+    // reused depends only on allocation sizes, so the gap stayed latent until
+    // a cell size changed. Registered before the first minor of the test.
+    gc_register_mutable_root_scanner(crate::object::scan_object_cache_roots_mut);
+    gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);
+    gc_register_mutable_root_scanner(crate::object::scan_transition_cache_roots_mut);
+    gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
+
+    gc_register_mutable_root_scanner(crate::geisterhand_registry::scan_geisterhand_roots_mut);
+    let closure = js_closure_alloc(&TEST_NO_CAPTURE_SINGLETON_INFO, 0);
+    let original = closure as usize;
+    let value = f64::from_bits(ptr_bits(original));
+    crate::geisterhand_registry::test_seed_geisterhand_roots(value, value, value);
+
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let roots = crate::geisterhand_registry::test_geisterhand_roots_snapshot();
+    for bits in [roots.0, roots.1, roots.2, roots.3] {
+        assert_moved_callable_closure(bits, original);
+    }
+
+    register_runtime_handle_root_scanner_for_tests();
+    gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
+    let input = br#"{"a":[{"b":"c"}],"d":1}"#;
+    let setup_scope = RuntimeHandleScope::new();
+    let text = crate::string::js_string_from_bytes(input.as_ptr(), input.len() as u32);
+    let text_handle = setup_scope.root_string_ptr(text);
+    let reviver = js_closure_alloc(crate::fn_info!(test_reviver_force_minor_gc, 2), 0);
+    let reviver_handle = setup_scope.root_raw_const_ptr(reviver);
+
+    let before = gc_collection_count();
+    let parsed = unsafe {
+        crate::json::js_json_parse_with_reviver(
+            text_handle.get_raw_const_ptr::<crate::StringHeader>(),
+            reviver_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>() as i64,
+        )
+    };
+    assert!(
+        gc_collection_count() > before,
+        "reviver callback should force copied-minor GC after Geisterhand scanner activity"
+    );
+
+    let scope = RuntimeHandleScope::new();
+    let parsed_handle = scope.root_nanbox_u64(parsed.bits());
+    let output = unsafe {
+        crate::json::js_json_stringify(f64::from_bits(parsed_handle.get_nanbox_u64()), 0)
+    };
+    unsafe {
+        assert_string_bytes(output, br#"{"a":[{"b":"c"}],"d":1}"#);
+    }
+}
+
+#[test]
+fn test_json_reviver_treats_closure_property_as_leaf_after_copied_minor_gc() {
+    TEST_REVIVER_CLOSURE_VISITS.with(|visits| visits.set(0));
+    let _guard = CopyingNurseryTestGuard::new(0);
+    register_runtime_handle_root_scanner_for_tests();
+
+    let scope = RuntimeHandleScope::new();
+    let obj = crate::object::js_object_alloc(0, 1);
+    let key = crate::string::js_string_from_bytes(b"fn".as_ptr(), 2);
+    let closure = js_closure_alloc(&TEST_NO_CAPTURE_SINGLETON_INFO, 0);
+    let original_obj = obj as usize;
+    let original_closure = closure as usize;
+    let obj_handle = scope.root_nanbox_u64(ptr_bits(obj as usize));
+    let key_handle = scope.root_string_ptr(key);
+    let closure_handle = scope.root_raw_const_ptr(closure);
+    crate::object::js_object_set_field_by_name(
+        (obj_handle.get_nanbox_u64() & POINTER_MASK) as *mut crate::object::ObjectHeader,
+        key_handle.get_raw_const_ptr::<crate::StringHeader>() as *mut crate::StringHeader,
+        f64::from_bits(ptr_bits(
+            closure_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>() as usize,
+        )),
+    );
+
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert!(
+        crate::gc::kept_in_place(
+            obj_handle.get_nanbox_u64() & POINTER_MASK,
+            original_obj as u64
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(
+            closure_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>() as usize,
+            original_closure
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+
+    let empty_key = crate::string::js_string_from_bytes(b"".as_ptr(), 0);
+    let empty_key_handle = scope.root_nanbox_f64(f64::from_bits(string_bits(empty_key as usize)));
+    let reviver = js_closure_alloc(crate::fn_info!(test_reviver_count_closure_leaf, 2), 0);
+    let reviver_handle = scope.root_raw_const_ptr(reviver);
+
+    let revived = unsafe {
+        crate::json::test_apply_reviver_for_value(
+            crate::value::JSValue::from_bits(obj_handle.get_nanbox_u64()),
+            empty_key_handle.get_nanbox_f64(),
+            reviver_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>(),
+        )
+    };
+    assert_eq!(
+        TEST_REVIVER_CLOSURE_VISITS.with(|visits| visits.get()),
+        1,
+        "closure-valued property should be passed to reviver exactly once"
+    );
+
+    let revived_obj = (revived.bits() & POINTER_MASK) as *const crate::object::ObjectHeader;
+    let stored = crate::object::js_object_get_field(revived_obj, 0).bits();
+    assert_eq!(stored & TAG_MASK, POINTER_TAG);
+    assert_eq!(
+        crate::closure::js_closure_call0(
+            (stored & POINTER_MASK) as *const crate::closure::ClosureHeader,
+            crate::closure::plain_call_receiver()
+        ),
+        0.0
+    );
+}
+
+#[test]
+fn test_json_tape_eager_materialization_handles_survive_copied_minor_gc() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    register_runtime_handle_root_scanner_for_tests();
+
+    // This fixture constructs cached descriptor/JSON shapes across moving
+    // collections. The isolation guard removes production's root registry;
+    // restore the cache root and its weak metadata rewrites explicitly.
+    // Long-lived canonical arrays used to conceal the missing registrations.
+    gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);
+    // The shape table's descriptors name those same young lists; its weak
+    // rewrite must run too, or a descriptor keeps a moved list's old address.
+    gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
+    gc_register_mutable_root_scanner(crate::object::scan_transition_cache_roots_mut);
+    let object_input = br#"{"a":[{"b":"c"}],"d":1}"#;
+    let object_tape = crate::json_tape::build_tape(object_input).unwrap();
+    let object_js = {
+        let hook = JsonTapeSafepointHookGuard::new(
+            crate::json_tape::JsonTapeSafepoint::MaterializeObjectRooted,
+        );
+        let js = unsafe { crate::json_tape::materialize(&object_tape, object_input) };
+        let original_obj = hook.fired_ptr();
+        assert!(
+            crate::gc::kept_in_place(js.bits() & POINTER_MASK, original_obj as u64),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        js
+    };
+    let scope = RuntimeHandleScope::new();
+    let object_handle = scope.root_nanbox_u64(object_js.bits());
+    let output = unsafe {
+        crate::json::js_json_stringify(f64::from_bits(object_handle.get_nanbox_u64()), 0)
+    };
+    unsafe {
+        assert_string_bytes(output, br#"{"a":[{"b":"c"}],"d":1}"#);
+    }
+
+    let array_input = br#"[{"b":"c"},4]"#;
+    let array_tape = crate::json_tape::build_tape(array_input).unwrap();
+    let array_js = {
+        let hook = JsonTapeSafepointHookGuard::new(
+            crate::json_tape::JsonTapeSafepoint::MaterializeArrayRooted,
+        );
+        let js = unsafe { crate::json_tape::materialize(&array_tape, array_input) };
+        let original_arr = hook.fired_ptr();
+        assert!(
+            crate::gc::kept_in_place(js.bits() & POINTER_MASK, original_arr as u64),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        js
+    };
+    let array_handle = scope.root_nanbox_u64(array_js.bits());
+    let output =
+        unsafe { crate::json::js_json_stringify(f64::from_bits(array_handle.get_nanbox_u64()), 0) };
+    unsafe {
+        assert_string_bytes(output, br#"[{"b":"c"},4]"#);
+    }
+}
+
 unsafe fn test_alloc_lazy_json_array(input: &[u8]) -> *mut crate::json_tape::LazyArrayHeader {
     let text = crate::string::js_string_from_bytes(input.as_ptr(), input.len() as u32);
     let tape = crate::json_tape::build_tape(input).unwrap();
     let len = crate::json_tape::count_array_length(&tape.entries, 0);
     crate::json_tape::alloc_lazy_array(&tape.entries, 0, len, text)
+}
+
+#[test]
+fn test_json_tape_lazy_get_header_handle_survives_copied_minor_gc() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    register_runtime_handle_root_scanner_for_tests();
+
+    let input = br#"["lazy-alpha-long","lazy-beta-long"]"#;
+    let hdr = {
+        let hook =
+            JsonTapeSafepointHookGuard::new(crate::json_tape::JsonTapeSafepoint::LazyArrayRooted);
+        let hdr = unsafe { test_alloc_lazy_json_array(input) };
+        let original_hdr = hook.fired_ptr();
+        // A small lazy cluster is nursery-resident and movable now: pinning it
+        // meant a minor could never reclaim a dead one, and it held its whole
+        // element graph live through the remembered set. So the header DOES
+        // relocate here — the hook observed the address before the collection
+        // it triggered — and what `alloc_lazy_array` owes its caller is the
+        // REFRESHED address, read back through its own rooted handle.
+        assert!(
+            !crate::arena::pointer_in_old_gen(hdr as usize),
+            "a two-element cluster is small, so it must be nursery-resident"
+        );
+        assert!(
+            crate::gc::kept_in_place(hdr as usize, original_hdr),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        assert_eq!(
+            unsafe { (*hdr).magic },
+            crate::json_tape::LAZY_ARRAY_MAGIC,
+            "the returned address must be the live header, not the stale one"
+        );
+        hdr
+    };
+    let scope = RuntimeHandleScope::new();
+    let hdr_handle = scope.root_raw_mut_ptr(hdr);
+    let hook =
+        JsonTapeSafepointHookGuard::new(crate::json_tape::JsonTapeSafepoint::LazyGetHeaderRooted);
+    let value = unsafe { crate::json_tape::lazy_get(hdr_handle.get_raw_mut_ptr(), 0) };
+    let original_hdr = hook.fired_ptr();
+    let hdr_after = hdr_handle.get_raw_mut_ptr::<crate::json_tape::LazyArrayHeader>();
+    assert!(
+        crate::gc::kept_in_place(hdr_after as usize, original_hdr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    unsafe {
+        assert_eq!(
+            (*hdr_after).magic,
+            crate::json_tape::LAZY_ARRAY_MAGIC,
+            "the handle must resolve to the live header after the move"
+        );
+        // The element slot moved with the header: lazy_get wrote through the
+        // live header, so the relocated object carries the cached element.
+        assert!(
+            crate::json_tape::lazy_cached_element(hdr_after, 0).is_some(),
+            "cold lazy_get should cache element 0"
+        );
+    }
+
+    assert!(
+        value.is_string(),
+        "lazy_get should materialize a heap string"
+    );
+    unsafe {
+        assert_string_bytes(value.as_string_ptr(), b"lazy-alpha-long");
+    }
+}
+
+#[test]
+fn test_json_tape_small_record_batch_survives_copied_minor_before_cache_store() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    register_runtime_handle_root_scanner_for_tests();
+    let record = br#"{"id":42,"name":"lazy-record-long","tags":["red-long","blue-long"]}"#;
+    let mut input = b"[0,".to_vec();
+    input.extend_from_slice(record);
+    input.push(b']');
+    let hdr = unsafe { test_alloc_lazy_json_array(&input) };
+    let scope = RuntimeHandleScope::new();
+    let hdr_handle = scope.root_raw_mut_ptr(hdr);
+    // Establish an ascending traversal before arming the completed-record
+    // hook, so the second read must select the batch producer. This hook is
+    // distinct from the legacy tape walker's object-allocation hook: falling
+    // back must fail the witness instead of looking like batch coverage.
+    hdr_handle.with_mut_ptr(|hdr| unsafe { crate::json_tape::lazy_get(hdr, 0) });
+    let hook = JsonTapeSafepointHookGuard::new(
+        crate::json_tape::JsonTapeSafepoint::SmallRecordBatchRooted,
+    );
+    let value = hdr_handle.with_mut_ptr(|hdr| unsafe { crate::json_tape::lazy_get(hdr, 1) });
+    let original = hook.fired_ptr();
+    assert_ne!(original, 0, "completed-record collection hook must run");
+    assert!(
+        crate::gc::kept_in_place(value.as_pointer::<u8>() as usize, original),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    let value_handle = scope.root_nanbox_u64(value.bits());
+    let again = hdr_handle.with_mut_ptr(|hdr| unsafe { crate::json_tape::lazy_get(hdr, 1) });
+    assert_eq!(again.bits(), value_handle.get_nanbox_u64());
+    let output =
+        unsafe { crate::json::js_json_stringify(f64::from_bits(value_handle.get_nanbox_u64()), 0) };
+    unsafe {
+        assert_string_bytes(output, record);
+    }
+}
+
+/// #7538 / #7500, in-place lazy arrays: `lazy_get`'s element store into an
+/// OLD lazy array, on a page far from the header, must reach a copying minor.
+///
+/// The element slots are the lazy allocation's own slots (the slots the
+/// materialized array keeps), so the store takes the ordinary in-object owner
+/// barrier, and the minor's dirty scan re-enters through the owner's
+/// `GcRewriteDescriptorKind::LazyArray` element range. The probe slot sits
+/// pages past the header, so the scan must resolve the covering object of a
+/// page the header does not start on. This drives the real producer
+/// (`lazy_get`) and the real consumer (a copying minor) end to end: the young
+/// element survives and the slot is rewritten to its new home.
+#[test]
+fn test_json_tape_lazy_get_element_store_reaches_a_copying_minor() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    register_runtime_handle_root_scanner_for_tests();
+
+    // Born-old header: the only shape where the old→young edge needs the
+    // remembered set (a nursery header is traced directly). The cluster's
+    // generation is decided by its size against the pointer-bearing
+    // threshold (128 KB), so the premise is bought with element count:
+    // 20 000 slots is ~156 KB.
+    let elements = 20_000;
+    let mut input = String::with_capacity(elements * 8 + 2);
+    input.push('[');
+    for i in 0..elements {
+        if i > 0 {
+            input.push(',');
+        }
+        input.push_str("{\"a\":1}");
+    }
+    input.push(']');
+    let hdr = unsafe { test_alloc_lazy_json_array(input.as_bytes()) };
+    assert!(
+        crate::arena::pointer_in_old_gen(hdr as usize),
+        "the lazy header must be born old, or this test exercises nothing"
+    );
+
+    // Slot 2048 is 16 KiB past element zero, so it sits on a different
+    // 4 KiB page from the header (asserted below).
+    //
+    // No handle scope for `hdr`: it is old-gen (asserted above) and a minor
+    // never moves old objects; automatic triggers are suppressed.
+    const PROBE: u32 = 2048;
+    let first = unsafe { crate::json_tape::lazy_get(hdr, PROBE) };
+    let element_addr = first.bits() & POINTER_MASK;
+    assert_ne!(
+        element_addr, 0,
+        "the probed element should materialize to a heap object"
+    );
+    assert!(
+        crate::arena::pointer_in_nursery(element_addr as usize),
+        "the materialized element must be young, or no old→young edge exists"
+    );
+
+    let (slot, header_addr) = unsafe {
+        (
+            crate::json_tape::lazy_slot(hdr, PROBE as usize) as usize,
+            header_from_user_ptr(hdr as *const u8) as usize,
+        )
+    };
+    assert!(
+        slot > header_addr
+            && slot < header_addr + unsafe { (*(header_addr as *const GcHeader)).size } as usize,
+        "the element slot is inside the lazy allocation (in-object custody)"
+    );
+    assert_ne!(
+        crate::arena::generation_page_for_addr(slot),
+        crate::arena::generation_page_for_addr(header_addr),
+        "slot and header must land on different pages, or the scan would find \
+         the owner on the slot page by accident"
+    );
+
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert!(
+        crate::arena::pointer_in_old_gen(hdr as usize),
+        "the old lazy header does not move"
+    );
+    let after = unsafe { *(slot as *const u64) } & POINTER_MASK;
+    assert!(
+        crate::gc::kept_in_place(after, element_addr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    let header = unsafe { crate::value::addr_class::try_read_gc_header(after as usize) }
+        .expect("the rewritten slot names a live heap object");
+    assert_eq!(
+        header.obj_type, GC_TYPE_OBJECT,
+        "the survivor is the parsed record"
+    );
+    assert_eq!(
+        unsafe { crate::json_tape::lazy_get(hdr, PROBE) }.bits() & POINTER_MASK,
+        after,
+        "a repeat read serves the relocated element (identity kept)"
+    );
+}
+
+#[test]
+fn test_json_tape_force_materialize_sparse_cache_handles_survive_copied_minor_gc() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    register_runtime_handle_root_scanner_for_tests();
+
+    let input = br#"[{"id":0},{"id":1},{"id":2},{"id":3}]"#;
+    let hdr = unsafe { test_alloc_lazy_json_array(input) };
+    let scope = RuntimeHandleScope::new();
+    let hdr_handle = scope.root_raw_mut_ptr(hdr);
+    let cached = unsafe { crate::json_tape::lazy_get(hdr_handle.get_raw_mut_ptr(), 2) };
+    let cached_handle = scope.root_nanbox_u64(cached.bits());
+    let before_force_hdr =
+        hdr_handle.get_raw_mut_ptr::<crate::json_tape::LazyArrayHeader>() as usize;
+
+    let hook =
+        JsonTapeSafepointHookGuard::new(crate::json_tape::JsonTapeSafepoint::ForceLazyArrayRooted);
+    let before_reparses = crate::json_tape::reparse_materializations();
+    let arr = unsafe { crate::json_tape::force_materialize_lazy(hdr_handle.get_raw_mut_ptr()) };
+    // #7478: 1-of-4 cached is below the crossover, so the array under this
+    // instrument is the RE-PARSED one. Pin that — if the crossover ever
+    // inverts, the sabotage below silently changes subject.
+    assert_eq!(
+        crate::json_tape::reparse_materializations(),
+        before_reparses + 1,
+        "force materialization here must be the #7478 reparse path"
+    );
+    let original_arr = hook.fired_ptr();
+    let hdr_after = hdr_handle.get_raw_mut_ptr::<crate::json_tape::LazyArrayHeader>();
+    // A four-element cluster is nursery-resident, so the header relocates here
+    // as well: the rooted handle, not the address, is what keeps a caller right.
+    assert!(
+        crate::gc::kept_in_place(hdr_after as usize, before_force_hdr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert_eq!(
+        unsafe { (*header_from_user_ptr(hdr_after as *const u8)).obj_type },
+        GC_TYPE_ARRAY,
+        "…and the handle must still resolve to the live (now materialized) header"
+    );
+    // The MATERIALIZED ARRAY moves too, and its handle must refresh for the
+    // same reason.
+    assert!(
+        crate::gc::kept_in_place(arr as usize, original_arr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    unsafe {
+        assert_eq!(
+            hdr_after as usize, arr as usize,
+            "materialization is in place"
+        );
+        assert_eq!(
+            crate::array::js_array_get(arr, 2).bits(),
+            cached_handle.get_nanbox_u64(),
+            "sparse cache hit should preserve element identity after copied-minor GC"
+        );
+        assert_eq!(
+            crate::json_tape::lazy_get(hdr_after, 2).bits(),
+            cached_handle.get_nanbox_u64(),
+            "the materialized fast read must use the array's moved home"
+        );
+    }
+
+    let arr_handle = scope.root_nanbox_u64(ptr_bits(arr as usize));
+    let output =
+        unsafe { crate::json::js_json_stringify(f64::from_bits(arr_handle.get_nanbox_u64()), 0) };
+    unsafe {
+        assert_string_bytes(output, br#"[{"id":0},{"id":1},{"id":2},{"id":3}]"#);
+    }
 }
 
 /// #7478 cache-merge semantics under the reparse producer.
@@ -169,6 +632,240 @@ fn test_json_tape_reparse_materialize_preserves_a_mutated_cache_entry() {
 }
 
 #[test]
+fn test_promise_then_and_finally_handles_survive_setup_gc() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    activate_malloc_registry_for_tests();
+    register_runtime_handle_root_scanner_for_tests();
+    gc_register_mutable_root_scanner(promise_mutable_root_scanner);
+
+    let scope = RuntimeHandleScope::new();
+    let promise = crate::promise::js_promise_new();
+    let promise_handle = scope.root_raw_mut_ptr(promise);
+    let callback = js_closure_alloc(crate::fn_info!(test_promise_identity_force_minor_gc, 1), 0);
+    let callback_handle = scope.root_raw_const_ptr(callback);
+
+    let next = crate::promise::js_promise_then(
+        promise_handle.get_raw_mut_ptr::<crate::promise::Promise>(),
+        callback_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>(),
+        std::ptr::null(),
+    );
+    let next_handle = scope.root_raw_mut_ptr(next);
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+
+    unsafe {
+        let promise = promise_handle.get_raw_mut_ptr::<crate::promise::Promise>();
+        assert_eq!(
+            (*promise).on_fulfilled,
+            callback_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>()
+        );
+        assert_eq!(
+            (*promise).next,
+            next_handle.get_raw_mut_ptr::<crate::promise::Promise>()
+        );
+    }
+
+    let promise = crate::promise::js_promise_new();
+    let promise_handle = scope.root_raw_mut_ptr(promise);
+    let on_finally = js_closure_alloc(crate::fn_info!(test_promise_finally_force_minor_gc, 1), 0);
+    let on_finally_handle = scope.root_raw_const_ptr(on_finally);
+
+    let finally_next = crate::promise::js_promise_finally(
+        promise_handle.get_raw_mut_ptr::<crate::promise::Promise>(),
+        on_finally_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>(),
+    );
+    let finally_next_handle = scope.root_raw_mut_ptr(finally_next);
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+
+    unsafe {
+        let promise = promise_handle.get_raw_mut_ptr::<crate::promise::Promise>();
+        assert!(!(*promise).on_fulfilled.is_null());
+        assert!(!(*promise).on_rejected.is_null());
+        assert!((*promise).next.is_null());
+        assert!(
+            !finally_next_handle
+                .get_raw_mut_ptr::<crate::promise::Promise>()
+                .is_null()
+        );
+    }
+}
+
+#[test]
+fn test_promise_combinator_setup_handles_survive_copied_minor_gc() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    activate_malloc_registry_for_tests();
+    register_runtime_handle_root_scanner_for_tests();
+    gc_register_mutable_root_scanner(promise_mutable_root_scanner);
+    crate::gc::register_realm_prototype_scanners_for_tests();
+
+    let scope = RuntimeHandleScope::new();
+    let all_value = test_string_value(b"all");
+    let all_input = crate::promise::js_promise_resolved(all_value);
+    let all_arr = test_array_from_values(&[
+        f64::from_bits(ptr_bits(all_input as usize)),
+        test_string_value(b"plain"),
+    ]);
+    let all = crate::promise::js_promise_all(all_arr);
+    let all_handle = scope.root_raw_mut_ptr(all);
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    drain_promise_microtasks_for_test();
+    unsafe {
+        let all = all_handle.get_raw_mut_ptr::<crate::promise::Promise>();
+        assert_eq!((*all).state, crate::promise::PromiseState::Fulfilled);
+        let arr = ((*all).value.to_bits() & POINTER_MASK) as *mut crate::array::ArrayHeader;
+        assert_eq!((*arr).length, 2);
+    }
+
+    let race_input = crate::promise::js_promise_resolved(test_string_value(b"race"));
+    let race_arr = test_array_from_values(&[f64::from_bits(ptr_bits(race_input as usize))]);
+    let race = crate::promise::js_promise_race(race_arr);
+    let race_handle = scope.root_raw_mut_ptr(race);
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    drain_promise_microtasks_for_test();
+    unsafe {
+        assert_eq!(
+            (*race_handle.get_raw_mut_ptr::<crate::promise::Promise>()).state,
+            crate::promise::PromiseState::Fulfilled
+        );
+    }
+
+    let settled_input = crate::promise::js_promise_resolved(test_string_value(b"settled"));
+    let settled_arr = test_array_from_values(&[f64::from_bits(ptr_bits(settled_input as usize))]);
+    let settled = crate::promise::js_promise_all_settled(settled_arr);
+    let settled_handle = scope.root_raw_mut_ptr(settled);
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    drain_promise_microtasks_for_test();
+    unsafe {
+        let settled = settled_handle.get_raw_mut_ptr::<crate::promise::Promise>();
+        assert_eq!((*settled).state, crate::promise::PromiseState::Fulfilled);
+        let arr = ((*settled).value.to_bits() & POINTER_MASK) as *mut crate::array::ArrayHeader;
+        assert_eq!((*arr).length, 1);
+    }
+
+    let any_input = crate::promise::js_promise_resolved(test_string_value(b"any"));
+    let any_arr = test_array_from_values(&[f64::from_bits(ptr_bits(any_input as usize))]);
+    let any = crate::promise::js_promise_any(any_arr);
+    let any_handle = scope.root_raw_mut_ptr(any);
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    drain_promise_microtasks_for_test();
+    unsafe {
+        assert_eq!(
+            (*any_handle.get_raw_mut_ptr::<crate::promise::Promise>()).state,
+            crate::promise::PromiseState::Fulfilled
+        );
+    }
+}
+
+#[test]
+fn test_promise_contexts_rekey_live_and_drop_dead_from_space_after_copied_minor() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    activate_malloc_registry_for_tests();
+    register_runtime_handle_root_scanner_for_tests();
+    gc_register_mutable_root_scanner(promise_mutable_root_scanner);
+    crate::promise::test_clear_promise_scanner_roots();
+
+    let scope = RuntimeHandleScope::new();
+    let live = crate::promise::js_promise_new();
+    let live_original = live as usize;
+    let live_handle = scope.root_raw_mut_ptr(live);
+    let dead = crate::promise::js_promise_new();
+    crate::promise::test_seed_promise_context(live, 0.0);
+    crate::promise::test_seed_promise_context(dead, 0.0);
+
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let live_after = live_handle.get_raw_mut_ptr::<crate::promise::Promise>() as usize;
+    assert!(
+        crate::gc::kept_in_place(live_after, live_original),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        !unsafe { (*(live_after as *const crate::promise::Promise)).callback_context }.is_null()
+    );
+    assert_eq!(
+        crate::async_context::test_snapshot_first_store(&crate::promise::context_for_promise(
+            live_after as *mut crate::promise::Promise
+        )),
+        Some(0.0)
+    );
+    crate::promise::test_clear_promise_scanner_roots();
+}
+
+#[test]
+fn test_native_async_completion_token_roots_survive_copied_minor_gc() {
+    let _native_async_guard = crate::promise::native_async::test_native_async_lock();
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    activate_malloc_registry_for_tests();
+    crate::promise::native_async::test_reset_native_async_registry();
+    gc_register_mutable_root_scanner(crate::promise::scan_native_async_completion_roots_mut);
+
+    let token = crate::promise::js_native_async_completion_new(0);
+    let promise = crate::promise::js_native_async_completion_promise(token);
+    let original_promise = promise as usize;
+    let result = crate::string::js_string_from_bytes(b"native-async-result".as_ptr(), 19);
+    let handle = crate::string::js_string_from_bytes(b"native-async-handle".as_ptr(), 19);
+    let result_bits = string_bits(result as usize);
+    let handle_bits = string_bits(handle as usize);
+
+    assert_eq!(
+        crate::promise::js_native_async_completion_attach_handle(
+            token,
+            handle_bits,
+            crate::promise::PERRY_NATIVE_ASYNC_CLEANUP_ON_REJECT
+        ),
+        crate::promise::PERRY_NATIVE_ASYNC_OK
+    );
+    assert_eq!(
+        crate::promise::js_native_async_completion_resolve_bits(token, result_bits),
+        crate::promise::PERRY_NATIVE_ASYNC_OK
+    );
+
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+
+    let (moved_promise, moved_payload, moved_handles) =
+        crate::promise::native_async::test_native_async_slot_snapshot(token);
+    // #9356: the token's promise is malloc resident (non-moving) because the
+    // address is handed to native code as a raw pointer; a copied minor must
+    // leave it where it is. The payload and attached-handle slots hold
+    // nursery strings and are still rewritten.
+    assert_eq!(
+        moved_promise, original_promise,
+        "token promise must not move: native code holds its raw address"
+    );
+    assert!(
+        crate::gc::kept_in_place(moved_payload.unwrap() & POINTER_MASK, result as u64),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(moved_handles[0] & POINTER_MASK, handle as u64),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+
+    assert_eq!(crate::promise::js_native_async_process_pending(), 1);
+    let promise = moved_promise as *mut crate::promise::Promise;
+    unsafe {
+        assert_eq!((*promise).state, crate::promise::PromiseState::Fulfilled);
+        let value_bits = (*promise).value.to_bits();
+        assert_eq!(value_bits & TAG_MASK, STRING_TAG);
+        assert_string_bytes(
+            (value_bits & POINTER_MASK) as *const crate::StringHeader,
+            b"native-async-result",
+        );
+    }
+}
+
+#[test]
 fn test_microtask_dispatch_handles_survive_callback_gc() {
     let _guard = CopyingNurseryTestGuard::new(0);
     register_runtime_handle_root_scanner_for_tests();
@@ -202,6 +899,127 @@ fn test_microtask_dispatch_handles_survive_callback_gc() {
         let value_ptr = (value_bits & POINTER_MASK) as *const crate::StringHeader;
         assert_string_bytes(value_ptr, b"microtask");
     }
+}
+
+#[cfg(feature = "full")]
+#[test]
+fn test_plugin_callback_registry_rewrites_young_closure_after_copied_minor_gc() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _callback_guard = RuntimeCallbackRootGuard::new();
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    gc_register_mutable_root_scanner(crate::plugin::scan_plugin_roots_mut);
+
+    let closure = js_closure_alloc(&TEST_NO_CAPTURE_SINGLETON_INFO, 0);
+    let original = closure as usize;
+    crate::plugin::test_seed_plugin_roots(ptr_bits(original));
+
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let roots = crate::plugin::test_plugin_roots_snapshot();
+    for bits in [
+        roots.0, roots.1, roots.2, roots.3, roots.4, roots.5, roots.6,
+    ] {
+        assert_moved_callable_closure(bits, original);
+    }
+}
+
+#[test]
+fn test_geisterhand_callback_registry_rewrites_young_closure_after_copied_minor_gc() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _callback_guard = RuntimeCallbackRootGuard::new();
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    gc_register_mutable_root_scanner(crate::geisterhand_registry::scan_geisterhand_roots_mut);
+
+    let closure = js_closure_alloc(&TEST_NO_CAPTURE_SINGLETON_INFO, 0);
+    let original = closure as usize;
+    let value = f64::from_bits(ptr_bits(original));
+    crate::geisterhand_registry::test_seed_geisterhand_roots(value, value, value);
+
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let roots = crate::geisterhand_registry::test_geisterhand_roots_snapshot();
+    for bits in [roots.0, roots.1, roots.2, roots.3] {
+        assert_moved_callable_closure(bits, original);
+    }
+}
+
+#[test]
+fn test_ui_text_foreach_registry_rewrites_young_render_closure_after_copied_minor_gc() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _callback_guard = RuntimeCallbackRootGuard::new();
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    gc_register_mutable_root_scanner(crate::ui_text_registry::scan_ui_text_registry_roots_mut);
+
+    let closure = js_closure_alloc(&TEST_NO_CAPTURE_SINGLETON_INFO, 0);
+    let original = closure as usize;
+    let value = f64::from_bits(ptr_bits(original));
+    crate::ui_text_registry::test_seed_ui_text_registry_roots(value, value);
+
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let (state_bits, render_bits) = crate::ui_text_registry::test_ui_text_registry_roots_snapshot();
+    assert_moved_callable_closure(state_bits, original);
+    assert_moved_callable_closure(render_bits, original);
+}
+
+#[test]
+fn test_ui_text_foreach_unregister_container_drops_the_root() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _callback_guard = RuntimeCallbackRootGuard::new();
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    gc_register_mutable_root_scanner(crate::ui_text_registry::scan_ui_text_registry_roots_mut);
+
+    let closure = js_closure_alloc(&TEST_NO_CAPTURE_SINGLETON_INFO, 0);
+    let value = f64::from_bits(ptr_bits(closure as usize));
+    crate::ui_text_registry::test_seed_ui_text_registry_roots(value, value);
+    assert_eq!(
+        crate::ui_text_registry::foreach_binding_count_for_test("state"),
+        1
+    );
+
+    crate::ui_text_registry::js_foreach_unregister_container(2);
+    assert_eq!(
+        crate::ui_text_registry::foreach_binding_count_for_test("state"),
+        1
+    );
+    crate::ui_text_registry::js_foreach_unregister_container(1);
+    assert_eq!(
+        crate::ui_text_registry::foreach_binding_count_for_test("state"),
+        0
+    );
+
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let (_, render_bits) = crate::ui_text_registry::test_ui_text_registry_roots_snapshot();
+    assert_eq!(
+        render_bits, 0,
+        "an unregistered host no longer roots its render closure"
+    );
+}
+
+#[test]
+fn test_ui_text_keyed_foreach_registry_roots_both_closures_and_unregister_drops_them() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _callback_guard = RuntimeCallbackRootGuard::new();
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    gc_register_mutable_root_scanner(crate::ui_text_registry::scan_ui_text_registry_roots_mut);
+
+    let closure = js_closure_alloc(&TEST_NO_CAPTURE_SINGLETON_INFO, 0);
+    let original = closure as usize;
+    let value = f64::from_bits(ptr_bits(original));
+    crate::ui_text_registry::test_seed_keyed_foreach_roots(value, value);
+
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let (key_bits, render_bits) = crate::ui_text_registry::test_keyed_foreach_roots_snapshot();
+    assert_moved_callable_closure(key_bits, original);
+    assert_moved_callable_closure(render_bits, original);
+
+    crate::ui_text_registry::js_foreach_unregister_container(1);
+    assert_eq!(
+        crate::ui_text_registry::test_keyed_foreach_roots_snapshot(),
+        (0, 0)
+    );
 }
 
 #[test]
@@ -383,6 +1201,75 @@ extern "C" fn test_sort_comparator_force_minor_gc(
         std::cmp::Ordering::Less => -1.0,
         std::cmp::Ordering::Equal => 0.0,
         std::cmp::Ordering::Greater => 1.0,
+    }
+}
+
+/// `Array.prototype.sort(comparator)` where every comparator call forces a
+/// copied minor GC: the receiver, the private source snapshot, and the
+/// comparator closure itself must all be re-derived from rooted handles.
+/// Both monotone and shuffled inputs exercise run detection, binary insertion,
+/// merging, and the stack / GC-owned index workspace boundary.
+#[test]
+fn test_array_sort_comparator_rooted_buffers_survive_copied_minor_gc() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    register_runtime_handle_root_scanner_for_tests();
+
+    for (count, shuffled) in [(8usize, false), (40, true), (128, false), (128, true)] {
+        SORT_COPIED_OBJECTS.with(|count| count.set(0));
+        let scope = RuntimeHandleScope::new();
+        let comparator =
+            js_closure_alloc(crate::fn_info!(test_sort_comparator_force_minor_gc, 2), 0);
+        let comparator_handle = scope.root_raw_const_ptr(comparator);
+        let arr = crate::array::js_array_alloc(count as u32);
+        let arr_handle = scope.root_raw_mut_ptr(arr);
+        for i in 0..count {
+            let key = if shuffled {
+                (i * 17) % count
+            } else {
+                count - 1 - i
+            };
+            let text = format!("s{key:03}");
+            let sp = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);
+            let sp_handle = scope.root_string_ptr(sp);
+            let arr = crate::array::js_array_push(
+                arr_handle.get_raw_mut_ptr::<crate::array::ArrayHeader>(),
+                crate::JSValue::from_bits(string_bits(
+                    sp_handle.get_raw_const_ptr::<crate::StringHeader>() as usize,
+                )),
+            );
+            arr_handle.set_raw_mut_ptr(arr);
+        }
+
+        let before = gc_collection_count();
+        let sorted = crate::array::js_array_sort_with_comparator(
+            arr_handle.get_raw_mut_ptr::<crate::array::ArrayHeader>(),
+            comparator_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>(),
+        );
+        assert!(
+            gc_collection_count() > before,
+            "comparator should force copied-minor GCs during the sort"
+        );
+        SORT_COPIED_OBJECTS.with(|copied| {
+            assert!(
+                copied.get() >= count,
+                "the sort must actually relocate heap values"
+            );
+        });
+        unsafe {
+            assert_eq!((*sorted).length as usize, count);
+            let elems = crate::array::array_elements_ptr(sorted as *const crate::array::ArrayHeader)
+                as *const f64;
+            for i in 0..count {
+                let got = string_value_content(*elems.add(i));
+                assert_eq!(
+                    got,
+                    format!("s{i:03}"),
+                    "element {i} of the {count}-element sort should hold the \
+                     post-move string, not a stale pre-move address"
+                );
+            }
+        }
     }
 }
 

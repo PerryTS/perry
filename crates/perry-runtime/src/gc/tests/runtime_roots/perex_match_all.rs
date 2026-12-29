@@ -203,6 +203,61 @@ fn custom<'s>(
 }
 
 #[test]
+fn perex_match_all_clones_index_and_preserves_complete_results_across_gc() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _force = ForcedEvacuationTestGuard::on();
+    super::perex_public::register_host_roots();
+    let scope = RuntimeHandleScope::new();
+    let input = text(&scope, "x😀".as_bytes());
+    let re = regex(&scope, b"(?<half>.)(x)?", b"gd");
+    api::finish(dispatch::set_last_index(&re, 1.75));
+    let iter = scope.root_nanbox_f64(crate::regex::js_string_match_all_js(
+        input.get_nanbox_f64(),
+        re.get_nanbox_f64(),
+    ));
+    assert_ne!(slot(&iter, 0).to_bits(), re.get_nanbox_f64().to_bits());
+    assert_eq!(get(&re, b"lastIndex"), 1.75);
+    let first = scope.root_nanbox_f64(next(&iter));
+    let found = scope.root_nanbox_f64(get(&first, b"value"));
+    assert_eq!(get(&first, b"done").to_bits(), crate::value::TAG_FALSE);
+    assert_eq!(get(&found, b"index"), 1.0);
+    assert_eq!(bytes(item(&found, 0)), [0xed, 0xa0, 0xbd]);
+    assert_eq!(item(&found, 2).to_bits(), TAG_UNDEFINED);
+    let before = input.get_nanbox_f64().to_bits();
+    gc_collect_minor();
+    assert!(
+        crate::gc::kept_in_place(before, input.get_nanbox_f64().to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert_eq!(
+        get(&found, b"input").to_bits(),
+        input.get_nanbox_f64().to_bits()
+    );
+    let groups = scope.root_nanbox_f64(get(&found, b"groups"));
+    assert_eq!(
+        crate::object::js_object_get_prototype_of(groups.get_nanbox_f64()).to_bits(),
+        TAG_NULL
+    );
+    assert_eq!(bytes(get(&groups, b"half")), [0xed, 0xa0, 0xbd]);
+    let indices = scope.root_nanbox_f64(get(&found, b"indices"));
+    let pair = scope.root_nanbox_f64(item(&indices, 1));
+    assert_eq!((item(&pair, 0), item(&pair, 1)), (1.0, 2.0));
+    let second = scope.root_nanbox_f64(next(&iter));
+    assert_ne!(
+        first.get_nanbox_f64().to_bits(),
+        second.get_nanbox_f64().to_bits()
+    );
+    let second_value = scope.root_nanbox_f64(get(&second, b"value"));
+    assert_eq!(bytes(item(&second_value, 0)), [0xed, 0xb8, 0x80]);
+    assert_eq!(bytes(item(&found, 0)), [0xed, 0xa0, 0xbd]);
+    let done = scope.root_nanbox_f64(next(&iter));
+    assert_eq!(get(&done, b"done").to_bits(), crate::value::TAG_TRUE);
+    assert_eq!(get(&re, b"lastIndex"), 1.75);
+}
+
+#[test]
 fn perex_match_all_empty_advancement_and_sticky_termination() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -241,6 +296,115 @@ fn perex_match_all_empty_advancement_and_sticky_termination() {
     assert_eq!(get(&first, b"done").to_bits(), crate::value::TAG_FALSE);
     let done = scope.root_nanbox_f64(next(&iter));
     assert_eq!(get(&done, b"done").to_bits(), crate::value::TAG_TRUE);
+}
+
+#[test]
+fn perex_match_all_iterator_is_the_only_input_owner_and_releases_on_completion() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _force = ForcedEvacuationTestGuard::on();
+    super::perex_public::register_host_roots();
+    let scope = RuntimeHandleScope::new();
+    let (value, input_before, program_before) = {
+        let temporary = RuntimeHandleScope::new();
+        let input = text(&temporary, b"a unique input retained only by the iterator");
+        let re = regex(&temporary, b"NEVER", b"g");
+        let iter = temporary.root_nanbox_f64(crate::regex::js_string_match_all_js(
+            input.get_nanbox_f64(),
+            re.get_nanbox_f64(),
+        ));
+        let matcher = js_nanbox_get_pointer(slot(&iter, 0)) as *const RegExpHeader;
+        (
+            iter.get_nanbox_f64(),
+            input.get_nanbox_f64().to_bits(),
+            unsafe { (*crate::regex::regexp_data_ptr(matcher)).perex_program as usize },
+        )
+    };
+    let iter = scope.root_nanbox_f64(value);
+    gc_collect_minor();
+    assert!(
+        crate::gc::kept_in_place(slot(&iter, 1).to_bits(), input_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    let matcher = js_nanbox_get_pointer(slot(&iter, 0)) as *const RegExpHeader;
+    let program = unsafe { (*crate::regex::regexp_data_ptr(matcher)).perex_program as usize };
+    assert!(
+        crate::gc::kept_in_place(program, program_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(heap_objects().contains(&program));
+    let programs_before = program_population();
+    assert_eq!(retained_input_population(), 1);
+    let input = crate::value::js_get_string_pointer_unified(slot(&iter, 1)) as usize;
+    let step = scope.root_nanbox_f64(next(&iter));
+    assert_eq!(get(&step, b"done").to_bits(), crate::value::TAG_TRUE);
+    assert_eq!(slot(&iter, 0).to_bits(), TAG_UNDEFINED);
+    assert_eq!(slot(&iter, 1).to_bits(), TAG_UNDEFINED);
+    // Isolate the iterator's ownership from the bounded program caches.
+    crate::regex::perex_cache::clear_for_tests();
+    gc_collect_minor();
+    let live = heap_objects();
+    assert!(
+        !live.contains(&input),
+        "completed iterator must release its only input edge"
+    );
+    assert!(
+        !live.contains(&program),
+        "completed iterator must release its matcher/program graph"
+    );
+    // Old addresses alone cannot distinguish collection from relocation.
+    // Count the surviving graph as well, independent of its current address.
+    assert_eq!(program_population() + 1, programs_before);
+    assert_eq!(retained_input_population(), 0);
+    let step = scope.root_nanbox_f64(next(&iter));
+    assert_eq!(get(&step, b"done").to_bits(), crate::value::TAG_TRUE);
+}
+
+#[test]
+fn perex_match_all_is_lazy_observes_exec_changes_and_retries_after_throw() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _force = ForcedEvacuationTestGuard::on();
+    super::perex_public::register_host_roots();
+    let scope = RuntimeHandleScope::new();
+    let (receiver, matcher) = custom(&scope, b"gu");
+    let method = function(&scope, crate::fn_info!(throw_exec, 1; with_declared(1)));
+    put(&matcher, b"exec", method.get_nanbox_f64());
+    let empty = text(&scope, b"");
+    put(&matcher, b"0", empty.get_nanbox_f64());
+    let input = text(&scope, "😀".as_bytes());
+    let before = input.get_nanbox_f64().to_bits();
+    let iter = scope.root_nanbox_f64(api::finish(match_all::regexp(
+        receiver.get_nanbox_f64(),
+        input.get_nanbox_f64(),
+    )));
+    assert!(
+        crate::gc::kept_in_place(before, input.get_nanbox_f64().to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert_eq!(bytes(get(&matcher, b"seenFlags")), b"gu");
+    let roots = RuntimeHandleScope::active_len_for_tests();
+    let live = external_side_live_bytes();
+    assert_eq!(
+        crate::exception::catch_js_throw(|| next(&iter)).unwrap_err(),
+        942.0
+    );
+    assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
+    assert_eq!(external_side_live_bytes(), live);
+    let method = function(&scope, crate::fn_info!(return_this, 1; with_declared(1)));
+    put(&matcher, b"exec", method.get_nanbox_f64());
+    let step = scope.root_nanbox_f64(next(&iter));
+    assert_eq!(
+        get(&step, b"value").to_bits(),
+        matcher.get_nanbox_f64().to_bits()
+    );
+    assert_eq!(get(&matcher, b"lastIndex"), 2.0);
+    let method = function(&scope, crate::fn_info!(no_match, 1; with_declared(1)));
+    put(&matcher, b"exec", method.get_nanbox_f64());
+    let step = scope.root_nanbox_f64(next(&iter));
+    assert_eq!(get(&step, b"done").to_bits(), crate::value::TAG_TRUE);
 }
 
 #[test]
@@ -456,6 +620,85 @@ extern "C" fn ordered_set_index(
     gc_collect_minor();
     put(&receiver, b"seenIndex", index);
     f64::from_bits(TAG_UNDEFINED)
+}
+
+#[test]
+fn perex_match_all_species_and_lastindex_order_survives_collecting_callbacks() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _force = ForcedEvacuationTestGuard::on();
+    super::perex_public::register_host_roots();
+    let scope = RuntimeHandleScope::new();
+    let (receiver, matcher) = custom(&scope, b"g");
+    let holder = object(&scope);
+    put(&receiver, b"holder", holder.get_nanbox_f64());
+    let factory = function(
+        &scope,
+        crate::fn_info!(ordered_factory, 2; with_declared(2)),
+    );
+    put(&holder, b"factory", factory.get_nanbox_f64());
+    let flags = text(&scope, b"gu");
+    put(&receiver, b"flagText", flags.get_nanbox_f64());
+    for (name, fp) in [
+        (
+            b"constructor".as_slice(),
+            crate::fn_info!(ordered_constructor, 0; with_declared(0)),
+        ),
+        (
+            b"flags",
+            crate::fn_info!(ordered_flags, 0; with_declared(0)),
+        ),
+        (
+            b"lastIndex",
+            crate::fn_info!(ordered_index, 0; with_declared(0)),
+        ),
+    ] {
+        let method = function(&scope, fp);
+        getter(&receiver, name, &method);
+    }
+    let method = function(
+        &scope,
+        crate::fn_info!(ordered_species, 0; with_declared(0)),
+    );
+    let key = js_nanbox_pointer(crate::symbol::well_known_symbol("species") as i64);
+    accessor(
+        &holder,
+        key,
+        method.get_nanbox_f64(),
+        f64::from_bits(TAG_UNDEFINED),
+    );
+    let setter = function(
+        &scope,
+        crate::fn_info!(ordered_set_index, 1; with_declared(1)),
+    );
+    accessor(
+        &matcher,
+        js_nanbox_string(crate::string::canonical_key(b"lastIndex") as i64),
+        f64::from_bits(TAG_UNDEFINED),
+        setter.get_nanbox_f64(),
+    );
+    let input = object(&scope);
+    let text = text(&scope, "😀".as_bytes());
+    put(&input, b"text", text.get_nanbox_f64());
+    let coercer = function(&scope, crate::fn_info!(ordered_input, 0; with_declared(0)));
+    put(&input, b"toString", coercer.get_nanbox_f64());
+    let method = function(&scope, crate::fn_info!(throw_exec, 1; with_declared(1)));
+    put(&matcher, b"exec", method.get_nanbox_f64());
+    ORDER.with(|n| n.set(0));
+    let before = text.get_nanbox_f64().to_bits();
+    let iter = scope.root_nanbox_f64(api::finish(match_all::regexp(
+        receiver.get_nanbox_f64(),
+        input.get_nanbox_f64(),
+    )));
+    assert_eq!(ORDER.with(Cell::get), 1234567);
+    assert!(
+        crate::gc::kept_in_place(before, text.get_nanbox_f64().to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert_eq!(slot(&iter, 1).to_bits(), text.get_nanbox_f64().to_bits());
+    assert_eq!(get(&matcher, b"seenIndex"), 1.0);
+    assert_eq!(bytes(get(&matcher, b"seenFlags")), b"gu");
 }
 
 extern "C" fn arrow_species(

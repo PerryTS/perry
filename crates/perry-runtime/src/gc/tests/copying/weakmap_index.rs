@@ -557,6 +557,49 @@ fn age_ephemeron_fixture() {
 }
 
 #[test]
+fn weakmap_mark_verifier_checks_only_enabled_values() {
+    let _guard = guard(3);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    root_map();
+    root_object(1);
+    root_object(2);
+    js_weakmap_set(rooted(0), rooted(1), rooted(2));
+    unsafe {
+        let map = (rooted(0).to_bits() & POINTER_MASK) as *const crate::ObjectHeader;
+        let table = crate::weakref::storage::owned_storage(map);
+        let header = header_from_user_ptr(table.cast());
+        let key = header_from_user_ptr((rooted(1).to_bits() & POINTER_MASK) as *const u8);
+        let value = header_from_user_ptr((rooted(2).to_bits() & POINTER_MASK) as *const u8);
+        crate::gc::mark_state::set_marked(header);
+        (*key).gc_flags &= !(GC_FLAG_PINNED);
+        crate::gc::mark_state::clear_marked(key as *mut GcHeader);
+        (*value).gc_flags &= !(GC_FLAG_PINNED);
+        crate::gc::mark_state::clear_marked(value as *mut GcHeader);
+        let mut stats = MarkInvariantVerifyStats::default();
+        verify_marked_object_child_marks(&mut stats, header);
+        assert_eq!(
+            stats.checked_edges, 0,
+            "a white key must not enable its value"
+        );
+        crate::gc::mark_state::set_marked(key);
+        let mut stats = MarkInvariantVerifyStats::default();
+        verify_marked_object_child_marks(&mut stats, header);
+        assert_eq!(
+            stats.missing_edges, 1,
+            "a live key makes a white value an error"
+        );
+        crate::gc::mark_state::set_marked(value);
+        let mut stats = MarkInvariantVerifyStats::default();
+        verify_marked_object_child_marks(&mut stats, header);
+        assert_eq!(stats.checked_edges, 1);
+        assert_eq!(stats.missing_edges, 0);
+        crate::gc::mark_state::clear_marked(header);
+        crate::gc::mark_state::clear_marked(key);
+        crate::gc::mark_state::clear_marked(value);
+    }
+}
+
+#[test]
 fn clone_markers_follow_moving_targets() {
     let _guard = guard(1);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();

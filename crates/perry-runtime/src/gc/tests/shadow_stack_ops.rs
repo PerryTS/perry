@@ -210,6 +210,95 @@ fn bound_meta_encoding_rejects_addresses_that_would_clobber_the_liveness_bit() {
 // 1./2. Liveness and rewritability across a real evacuating collection.
 // ---------------------------------------------------------------------------
 
+/// A value reachable only from a bound shadow slot must survive a copying
+/// minor GC, and the *compiled local* — not just the mirror — must be
+/// rewritten to the new address.
+///
+/// Sabotage check: hand the mirror address to the visitor unconditionally in
+/// `visit_shadow_stack_root_slots` and `storage` keeps pointing at from-space.
+#[test]
+fn bound_slot_survives_and_is_rewritten_by_a_copying_minor() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let child = young_leaf();
+    let mut storage: u64 = ptr_bits(child);
+    js_shadow_slot_bind(0, &mut storage as *mut u64);
+
+    let _ = gc_collect_minor();
+
+    let moved = (storage & POINTER_MASK) as usize;
+    assert_ne!(moved, 0, "bound local was cleared by the collection");
+    assert!(
+        crate::arena::pointer_in_nursery(moved) || crate::arena::pointer_in_old_gen(moved),
+        "bound local must hold a live heap address after collection"
+    );
+    assert_eq!(
+        js_shadow_slot_get(0),
+        storage,
+        "slot read must observe the rewritten compiled local"
+    );
+    assert!(
+        crate::gc::kept_in_place(moved, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+}
+
+#[test]
+fn native_stack_roots_survive_nested_frame_growth_and_real_evacuation() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    // This guard deliberately clears scanner registrations. Native runtime
+    // helpers now use the existing handle scanner, so install it explicitly.
+    register_runtime_handle_root_scanner_for_tests();
+    let tagged_child = young_leaf();
+    let bare_child = young_leaf();
+    let before = shadow_stack_depth();
+    with_stack_roots([tagged_child as *mut u8, bare_child as *mut u8], |roots| {
+        // Grow the shadow buffer while the native cells remain bound.
+        let old_capacity = SHADOW.with(|cell| unsafe { (*cell.get()).cap });
+        let nested = js_shadow_frame_push(old_capacity as u32 + 1);
+        assert!(SHADOW.with(|cell| unsafe { (*cell.get()).cap }) > old_capacity);
+        let _ = gc_collect_minor();
+        for (index, old) in [(0, tagged_child), (1, bare_child)] {
+            roots.with_const_ptr(index, |ptr: *const u8| {
+                let moved = ptr as usize;
+                assert!(
+ crate::gc::kept_in_place(moved, old),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
+                assert!(
+                    crate::arena::pointer_in_nursery(moved)
+                        || crate::arena::pointer_in_old_gen(moved)
+                );
+            });
+        }
+        let current = roots.with_const_ptr(0, |ptr: *const u8| ptr as usize);
+        js_shadow_frame_pop(nested);
+        roots.with_const_ptr(0, |ptr: *const u8| assert_eq!(ptr as usize, current));
+    });
+    assert_eq!(shadow_stack_depth(), before);
+}
+
+/// The same property for an unbound slot: the mirror word itself is the root
+/// slot, so it must be rewritten in place.
+#[test]
+fn unbound_slot_survives_and_is_rewritten_by_a_copying_minor() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let child = young_leaf();
+    js_shadow_slot_set(0, ptr_bits(child));
+
+    let _ = gc_collect_minor();
+
+    let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
+    assert!(
+        crate::gc::kept_in_place(moved, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(crate::arena::pointer_in_nursery(moved) || crate::arena::pointer_in_old_gen(moved));
+}
+
+// ---------------------------------------------------------------------------
+// 1./2. Liveness and rewritability across a real evacuating collection.
+// ---------------------------------------------------------------------------
+
 /// `js_shadow_slot_bind` must root the word the mutator has in the slot at the
 /// moment of the call. Re-reading the compiled local at a later safepoint
 /// would root whatever a subsequent store put there — the exact miscompile
@@ -643,6 +732,42 @@ fn inline_clear_matches_the_runtime_clear_and_keeps_the_binding() {
     );
 
     js_shadow_frame_pop(handle as u64);
+}
+
+/// A value written by the inline sequence must be marked and rewritten by an
+/// evacuating collection exactly as one written through `js_shadow_slot_bind`.
+///
+/// This is the liveness + rewritability property for the inline path. Sabotage
+/// check: drop the `| SHADOW_SLOT_ACTIVE_BIT` from the inline meta write and
+/// the scanner skips the entry, so the object is collected and `storage` no
+/// longer points into the heap.
+#[test]
+fn inline_bound_slot_survives_and_is_rewritten_by_a_copying_minor() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    reset_shadow_stack();
+    let state = js_shadow_frame_enter(1);
+
+    let child = young_leaf();
+    let mut storage: u64 = ptr_bits(child);
+    assert!(unsafe { inline_bind_as_codegen_emits(state, 0, &mut storage as *mut u64) });
+
+    let _ = gc_collect_minor();
+
+    let moved = (storage & POINTER_MASK) as usize;
+    assert_ne!(moved, 0, "inline-bound local was cleared by the collection");
+    assert!(
+        crate::gc::kept_in_place(moved, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::arena::pointer_in_nursery(moved) || crate::arena::pointer_in_old_gen(moved),
+        "inline-bound local must hold a live heap address after collection"
+    );
+    assert_eq!(
+        js_shadow_slot_get(0),
+        storage,
+        "slot read must observe the rewritten compiled local"
+    );
 }
 
 /// The `frame_top == usize::MAX` sentinel guard, mirroring the one in

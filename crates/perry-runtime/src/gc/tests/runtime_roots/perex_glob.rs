@@ -30,6 +30,77 @@ fn set(owner: &RuntimeHandle<'_>, name: &[u8], value: f64) {
 }
 
 #[test]
+fn perex_glob_borrows_native_text_and_relocates_its_gc_program() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _force = ForcedEvacuationTestGuard::on();
+    super::perex_public::register_host_roots();
+    let scope = RuntimeHandleScope::new();
+    let input = "ab".repeat(32) + "z";
+    let subject = BoundSubject::new(NativeText(&input)).unwrap();
+    assert_eq!(
+        subject
+            .with_view(|s| s.ascii_bytes().unwrap().as_ptr())
+            .unwrap(),
+        input.as_ptr()
+    );
+    let program = GlobProgram::new(&scope, r"^(?!(?:bad)(?:/|$))(?:a|ab)*z(?![\s\S])").unwrap();
+    let before = program.program_words_address();
+    let live = external_side_live_bytes();
+    let memory = MemoryBudget::new(1 << 20);
+    let mut polls = 0;
+    assert!(
+        program
+            .test_with(
+                &subject,
+                &mut Budget::new(1_000_000),
+                &memory,
+                1,
+                &mut || {
+                    polls += 1;
+                    gc_collect_minor();
+                    Ok(())
+                }
+            )
+            .unwrap()
+    );
+    assert!(polls > 2);
+    assert!(
+        crate::gc::kept_in_place(program.program_words_address(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert_eq!(
+        subject
+            .with_view(|s| s.ascii_bytes().unwrap().as_ptr())
+            .unwrap(),
+        input.as_ptr()
+    );
+    assert_eq!(memory.live_bytes(), 0);
+    assert_eq!(external_side_live_bytes(), live);
+    assert!(matches!(
+        program.test_with(&subject, &mut Budget::new(0), &memory, 1, &mut || Ok(())),
+        Err(EngineError::Execution(ExecError::WorkLimit))
+    ));
+    assert_eq!(memory.live_bytes(), 0);
+    assert_eq!(external_side_live_bytes(), live);
+    let mut calls = 0;
+    assert!(matches!(
+        program.test_with(&subject, &mut Budget::new(100_000), &memory, 1, &mut || {
+            calls += 1;
+            if calls == 3 {
+                Err(EngineError::Cancelled)
+            } else {
+                Ok(())
+            }
+        }),
+        Err(EngineError::Cancelled)
+    ));
+    assert_eq!(memory.live_bytes(), 0);
+    assert_eq!(external_side_live_bytes(), live);
+}
+
+#[test]
 fn perex_glob_path_modes_match_original_unicode_and_absolute_end() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -109,4 +180,66 @@ extern "C" fn throw_exclude(
 ) -> f64 {
     gc_collect_minor();
     crate::exception::test_throw(991.0)
+}
+
+#[test]
+fn perex_glob_filesystem_callbacks_reenter_collect_and_throw_without_lost_roots() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _force = ForcedEvacuationTestGuard::on();
+    super::perex_public::register_host_roots();
+    let directory = Directory::new();
+    let scope = RuntimeHandleScope::new();
+    let pattern = text(&scope, "**/*.txt");
+    let cwd = text(&scope, directory.0.to_str().unwrap());
+    let options = scope.root_nanbox_f64(js_nanbox_pointer(
+        crate::object::js_object_alloc(0, 4) as i64
+    ));
+    set(&options, b"cwd", cwd.get_nanbox_f64());
+
+    let callback = scope.root_nanbox_f64(js_nanbox_pointer(crate::closure::js_closure_alloc(
+        crate::fn_info!(exclude, 1; with_declared(1)),
+        0,
+    ) as i64));
+    set(&options, b"exclude", callback.get_nanbox_f64());
+    let before = callback.get_nanbox_f64().to_bits();
+    let live = external_side_live_bytes();
+    let result =
+        crate::fs::js_fs_glob_sync_options(pattern.get_nanbox_f64(), options.get_nanbox_f64());
+    let result = scope.root_raw_mut_ptr(result.to_bits() as *mut crate::array::ArrayHeader);
+    assert_eq!(
+        result.with_const_ptr(|p| crate::array::js_array_length(p)),
+        1
+    );
+    assert_eq!(
+        bytes(result.with_const_ptr(|result| crate::array::js_array_get_f64(result, 0))),
+        b"keep.txt"
+    );
+    assert!(
+        crate::gc::kept_in_place(callback.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert_eq!(external_side_live_bytes(), live);
+
+    let callback = scope.root_nanbox_f64(js_nanbox_pointer(crate::closure::js_closure_alloc(
+        crate::fn_info!(throw_exclude, 1; with_declared(1)),
+        0,
+    ) as i64));
+    set(&options, b"exclude", callback.get_nanbox_f64());
+    let roots = RuntimeHandleScope::active_len_for_tests();
+    let error = crate::exception::catch_js_throw(|| {
+        crate::fs::js_fs_glob_sync_options(pattern.get_nanbox_f64(), options.get_nanbox_f64())
+    })
+    .unwrap_err();
+    assert_eq!(error, 991.0);
+    assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
+    assert_eq!(external_side_live_bytes(), live);
+    let empty = text(&scope, "none.*");
+    let result =
+        crate::fs::js_fs_glob_sync_options(empty.get_nanbox_f64(), options.get_nanbox_f64());
+    assert_eq!(
+        crate::array::js_array_length(result.to_bits() as *const _),
+        0
+    );
 }

@@ -106,3 +106,13 @@ fn matcher_edge_moves_with(spilled: bool) {
     );
     check(after);
 }
+
+#[test]
+fn test_regexp_matcher_edge_inline_is_traced_and_rewritten_on_evacuation() {
+    matcher_edge_moves_with(false);
+}
+
+#[test]
+fn test_regexp_matcher_edge_in_spill_is_traced_and_rewritten_on_evacuation() {
+    matcher_edge_moves_with(true);
+}

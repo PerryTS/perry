@@ -138,6 +138,137 @@ fn array_element(value: f64, index: u32) -> u64 {
     crate::array::js_array_get(arr, index).bits()
 }
 
+/// #10532 review finding: `Reflect.apply` held the callee, the receiver and
+/// every argument in plain Rust locals while `rebind_explicit_this` allocated a
+/// rebound closure. A collection there left the callee reading from-space
+/// addresses for all three.
+#[test]
+fn reflect_apply_roots_receiver_and_arguments_across_the_rebind_allocation() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    register_runtime_handle_root_scanner_for_tests();
+
+    // A concise/object-literal method — a non-arrow closure with a reserved
+    // `this` capture — is the shape whose rebind CLONES, and that clone is the
+    // allocation this test collects inside.
+    let closure = tenured_closure(
+        crate::fn_info!(record_this_and_six_args, 6),
+        crate::closure::CAPTURES_THIS_FLAG | 1,
+    );
+    let scope = RuntimeHandleScope::new();
+    let callee = scope.root_nanbox_f64(f64::from_bits(ptr_bits(closure as usize)));
+    let receiver = scope.root_nanbox_f64(f64::from_bits(ptr_bits(crate::object::js_object_alloc(
+        0, 0,
+    ) as usize)));
+    let receiver_original = (receiver.get_nanbox_f64().to_bits() & POINTER_MASK) as usize;
+    let list = scope.root_nanbox_f64(array_value(&[
+        test_string_value(b"first"),
+        test_string_value(b"second"),
+        2.0,
+        3.0,
+        4.0,
+        test_string_value(b"sixth"),
+    ]));
+    let first_original = (array_element(list.get_nanbox_f64(), 0) & POINTER_MASK) as usize;
+
+    crate::gc::arm_collection_point("explicit_this.coerced");
+    let before = crate::gc::collections_run();
+    crate::proxy::js_reflect_apply(
+        callee.get_nanbox_f64(),
+        receiver.get_nanbox_f64(),
+        list.get_nanbox_f64(),
+    );
+
+    assert!(
+        crate::gc::collections_run() > before,
+        "premise: the armed collection point ran a copying minor"
+    );
+    let receiver_now = receiver.get_nanbox_f64();
+    let list_now = list.get_nanbox_f64();
+    assert!(
+        crate::gc::kept_in_place(
+            (receiver_now.to_bits() & POINTER_MASK) as usize,
+            receiver_original
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(
+            (array_element(list_now, 0) & POINTER_MASK) as usize,
+            first_original
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert_eq!(
+        seen(),
+        vec![
+            receiver_now.to_bits(),
+            array_element(list_now, 0),
+            array_element(list_now, 1),
+            array_element(list_now, 5),
+        ],
+        "Reflect.apply must hand the callee the post-collection receiver and \
+         arguments, not the addresses they had before the rebind allocated"
+    );
+}
+
+/// #10532 review finding: `CreateListFromArrayLike`'s array-like path allocated
+/// an index key per element while the source object and the elements collected
+/// so far sat in Rust locals.
+#[test]
+fn array_like_argument_lists_root_the_source_and_the_collected_elements() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    register_runtime_handle_root_scanner_for_tests();
+
+    let closure = tenured_closure(crate::fn_info!(record_two_args, 2), 0);
+    let scope = RuntimeHandleScope::new();
+    let callee = scope.root_nanbox_f64(f64::from_bits(ptr_bits(closure as usize)));
+    let source = crate::object::js_object_alloc(0, 3);
+    let source_value = scope.root_nanbox_f64(f64::from_bits(ptr_bits(source as usize)));
+    for (name, value) in [
+        (&b"length"[..], 2.0),
+        (&b"0"[..], test_string_value(b"zero")),
+        (&b"1"[..], test_string_value(b"one")),
+    ] {
+        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        let obj = (source_value.get_nanbox_f64().to_bits() & POINTER_MASK) as *mut ObjectHeader;
+        crate::object::js_object_set_field_by_name(obj, key, value);
+    }
+    let zero_original = (element_by_name(&source_value, b"0") & POINTER_MASK) as usize;
+
+    crate::gc::arm_collection_point("reflect.list_from_array_like.index_key");
+    let before = crate::gc::collections_run();
+    crate::proxy::js_reflect_apply(
+        callee.get_nanbox_f64(),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+        source_value.get_nanbox_f64(),
+    );
+
+    assert!(
+        crate::gc::collections_run() > before,
+        "premise: the armed collection point ran a copying minor"
+    );
+    assert!(
+        crate::gc::kept_in_place(
+            (element_by_name(&source_value, b"0") & POINTER_MASK) as usize,
+            zero_original
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert_eq!(
+        seen(),
+        vec![
+            element_by_name(&source_value, b"0"),
+            element_by_name(&source_value, b"1"),
+        ],
+        "an array-like argument list must be read out of the post-collection \
+         source object"
+    );
+}
+
 fn element_by_name(source: &RuntimeHandle<'_>, name: &[u8]) -> u64 {
     let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
     let obj = (source.get_nanbox_f64().to_bits() & POINTER_MASK) as *const ObjectHeader;
@@ -205,6 +336,18 @@ fn rest_bundling_roots_the_rest_array_across_the_arguments_array() {
         "the rest array and the arguments object must both be the post-collection \
          arrays, holding the post-collection argument values"
     );
+}
+
+/// The resolve/reject function values supplied to user code obey the JSValue
+/// ABI. A later array-like index read must relocate an already-read function.
+#[test]
+fn array_like_argument_lists_root_function_elements() {
+    argument_element_survives_relocation(true);
+}
+
+#[test]
+fn array_like_argument_lists_preserve_numeric_address_bits() {
+    argument_element_survives_relocation(false);
 }
 
 fn argument_element_survives_relocation(tagged: bool) {
@@ -286,7 +429,131 @@ fn argument_element_survives_relocation(tagged: bool) {
     );
 }
 
+/// A Proxy callee reached through the generic value call: the `apply` trap's
+/// argument array is allocated, then filled. Every argument is read from its
+/// root after that allocation; the sabotage run (the raw buffer) hands the
+/// target the pre-collection address.
+#[test]
+fn proxy_callee_argument_array_reads_each_argument_after_its_allocation() {
+    for sabotage in [false, true] {
+        let _guard = CopyingNurseryTestGuard::new(0);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+        register_runtime_handle_root_scanner_for_tests();
+
+        let target = tenured_closure(crate::fn_info!(record_two_args, 2), 0);
+        let scope = RuntimeHandleScope::new();
+        let target = scope.root_nanbox_f64(f64::from_bits(ptr_bits(target as usize)));
+        let handler = scope.root_nanbox_f64(f64::from_bits(ptr_bits(
+            crate::object::js_object_alloc(0, 0) as usize,
+        )));
+        let proxy = scope.root_nanbox_f64(crate::proxy::js_proxy_new(
+            target.get_nanbox_f64(),
+            handler.get_nanbox_f64(),
+        ));
+        let first = scope.root_nanbox_f64(test_string_value(b"proxy-call-first-argument"));
+        let first_original = first.get_nanbox_f64().to_bits();
+        let args = [first.get_nanbox_f64(), 2.0];
+        let _ = seen();
+
+        crate::gc::arm_collection_point("value_call.proxy_args.alloc");
+        let before = crate::gc::collections_run();
+        {
+            let _raw = sabotage.then(crate::gc::RawArgsSabotage::on);
+            unsafe {
+                crate::closure::js_native_call_value(
+                    proxy.get_nanbox_f64(),
+                    crate::closure::JsThis::from_f64(f64::from_bits(crate::value::TAG_UNDEFINED)),
+                    args.as_ptr(),
+                    args.len(),
+                );
+            }
+        }
+        assert!(
+            crate::gc::collections_run() > before,
+            "premise: the armed collection point ran a copying minor"
+        );
+        let first_now = first.get_nanbox_f64().to_bits();
+        assert!(
+            crate::gc::kept_in_place(first_now, first_original),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        let got = seen();
+        if sabotage {
+            assert_eq!(got.len(), 2, "the sabotaged call reached the target");
+            assert!(
+                crate::gc::kept_in_place(got[0], first_now),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
+        } else {
+            assert_eq!(got, vec![first_now, 2.0f64.to_bits()]);
+        }
+    }
+}
+
 extern "C" fn record_fixed_and_rest(a0: f64, rest: f64) -> f64 {
     record(&[a0.to_bits(), array_element(rest, 0), array_element(rest, 1)]);
     0.0
+}
+
+/// `static f(a, ...rest)` through the registered static-method call: the rest
+/// array is allocated before the fixed and rest values are copied out of the
+/// call's arguments. Both are read from their roots after the allocation.
+#[test]
+fn static_method_rest_array_reads_each_argument_after_its_allocation() {
+    for sabotage in [false, true] {
+        let _guard = CopyingNurseryTestGuard::new(0);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+        register_runtime_handle_root_scanner_for_tests();
+
+        let scope = RuntimeHandleScope::new();
+        let fixed = scope.root_nanbox_f64(test_string_value(b"static-fixed-argument"));
+        let rest = scope.root_nanbox_f64(test_string_value(b"static-rest-argument"));
+        let originals = [
+            fixed.get_nanbox_f64().to_bits(),
+            rest.get_nanbox_f64().to_bits(),
+        ];
+        let args = [fixed.get_nanbox_f64(), rest.get_nanbox_f64(), 3.0];
+        let _ = seen();
+
+        crate::gc::arm_collection_point("static_method.rest.alloc");
+        let before = crate::gc::collections_run();
+        {
+            let _raw = sabotage.then(crate::gc::RawArgsSabotage::on);
+            unsafe {
+                crate::object::call_registered_static_method(
+                    record_fixed_and_rest as *const () as usize,
+                    args.as_ptr(),
+                    args.len(),
+                    2,
+                    true,
+                    0,
+                );
+            }
+        }
+        assert!(
+            crate::gc::collections_run() > before,
+            "premise: the armed collection point ran a copying minor"
+        );
+        let now = [
+            fixed.get_nanbox_f64().to_bits(),
+            rest.get_nanbox_f64().to_bits(),
+        ];
+        assert!(
+            crate::gc::kept_in_place(now[0], originals[0]),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        assert!(
+            crate::gc::kept_in_place(now[1], originals[1]),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        let got = seen();
+        assert_eq!(got.len(), 3, "the static body ran");
+        if sabotage {
+            assert_ne!(got[..2], now[..], "the raw buffer must be stale here");
+        } else {
+            assert_eq!(got, vec![now[0], now[1], 3.0f64.to_bits()]);
+        }
+    }
 }

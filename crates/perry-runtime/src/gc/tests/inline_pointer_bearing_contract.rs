@@ -190,3 +190,102 @@ unsafe fn guarded_field_store(
     }
     false
 }
+
+/// **The stranding witness.** An OLD parent, a YOUNG child, and the exact store
+/// sequence codegen now emits — assert three things in one place:
+///
+/// 1. with the SHIPPED guard, a heap-pointer child takes the bookkeeping branch,
+///    the old→young edge verifier is satisfied, and a remembered-set scan marks
+///    the child (it survives the minor);
+/// 2. with a SABOTAGED guard (one that always answers "no pointer" — the shape
+///    a wrong comparand set or an inverted branch produces), the same store
+///    leaves the edge unrecorded and the verifier REJECTS it: that child is
+///    stranded and the next minor frees it under a live reference;
+/// 3. a NUMERIC child through the shipped guard skips the barrier and the
+///    verifier is still satisfied — which is exactly the case the elision
+///    exists for, and proves (2)'s failure is about the pointer, not about
+///    skipping a barrier per se.
+#[test]
+fn sabotaged_guard_strands_a_young_child_the_shipped_guard_keeps() {
+    let _guard = GcTestIsolationGuard::new();
+
+    // (1) shipped guard, pointer child — barrier runs, edge covered, marked.
+    //
+    // The OLD parent is allocated FIRST in every phase below. `young` is a bare
+    // Rust `usize`, which production mode neither roots nor pins (the
+    // conservative stack scan resolves to `SkipDisabled`), so an allocation
+    // after it could collect and leave it naming freed or relocated memory.
+    // Old-gen first means no allocation ever follows the young child.
+    reset_remembered_set();
+    clear_marks();
+    let (old_obj, fields) = unsafe { alloc_old_test_object(1) };
+    let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
+    let old_header = unsafe { header_from_user_ptr(old_obj as *const u8) };
+    unsafe { crate::gc::mark_state::set_marked(old_header as *mut GcHeader) };
+    let child_bits = ptr_bits(young);
+    assert!(
+        unsafe { guarded_field_store(old_obj, fields, child_bits, codegen_may_carry_heap_pointer) },
+        "the shipped guard must take the bookkeeping branch for a heap-pointer child"
+    );
+    let stats = verify_old_to_young_edges_covered();
+    assert_eq!(stats.checked_old_to_young_edges, 1);
+    assert_eq!(stats.missing_edges, 0);
+    let valid_ptrs = build_valid_pointer_set();
+    let scan = mark_remembered_set_roots(&valid_ptrs);
+    assert_eq!(scan.newly_marked, 1, "the child must survive the minor");
+    unsafe { crate::gc::mark_state::clear_marked(old_header as *mut GcHeader) };
+    clear_marks();
+    remembered_set_clear();
+
+    // (2) SABOTAGE: a guard that never accepts. Same store, same child.
+    fn never_needs_bookkeeping(_bits: u64) -> bool {
+        false
+    }
+    reset_remembered_set();
+    clear_marks();
+    let (old_obj2, fields2) = unsafe { alloc_old_test_object(1) };
+    let young2 = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
+    let old_header2 = unsafe { header_from_user_ptr(old_obj2 as *const u8) };
+    unsafe { crate::gc::mark_state::set_marked(old_header2 as *mut GcHeader) };
+    assert!(
+        !unsafe {
+            guarded_field_store(old_obj2, fields2, ptr_bits(young2), never_needs_bookkeeping)
+        },
+        "the sabotaged guard must skip the barrier — otherwise this arm proves nothing"
+    );
+    let rejected = crate::test_support::child_unwind(verify_old_to_young_edges_covered);
+    assert!(
+        rejected.is_err(),
+        "a skipped barrier on a heap-pointer child must leave the old->young edge \
+         unrecorded — this is the stranded child the shipped guard must never produce"
+    );
+    unsafe { crate::gc::mark_state::clear_marked(old_header2 as *mut GcHeader) };
+    clear_marks();
+    remembered_set_clear();
+
+    // (3) shipped guard, NUMERIC child — barrier skipped, nothing stranded.
+    reset_remembered_set();
+    clear_marks();
+    let (old_obj3, fields3) = unsafe { alloc_old_test_object(1) };
+    let old_header3 = unsafe { header_from_user_ptr(old_obj3 as *const u8) };
+    unsafe { crate::gc::mark_state::set_marked(old_header3 as *mut GcHeader) };
+    assert!(
+        !unsafe {
+            guarded_field_store(
+                old_obj3,
+                fields3,
+                1234.5f64.to_bits(),
+                codegen_may_carry_heap_pointer,
+            )
+        },
+        "a plain double must skip the bookkeeping branch"
+    );
+    let numeric_stats = verify_old_to_young_edges_covered();
+    assert_eq!(
+        numeric_stats.missing_edges, 0,
+        "a numeric store publishes no old->young edge, so skipping its barrier strands nothing"
+    );
+    unsafe { crate::gc::mark_state::clear_marked(old_header3 as *mut GcHeader) };
+    clear_marks();
+    remembered_set_clear();
+}

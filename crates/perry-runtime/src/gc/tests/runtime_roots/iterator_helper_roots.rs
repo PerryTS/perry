@@ -223,6 +223,221 @@ fn assert_relocated(before: usize) {
     );
 }
 
+#[test]
+fn drop_state_and_repeated_source_steps_follow_relocation() {
+    for count in [2.0, 8.0] {
+        let _guard = CopyingNurseryTestGuard::new(1);
+        let _age = crate::gc::tenuring::set_survivals_for_test(4);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        prepare();
+        unsafe {
+            let helper = crate::iterator_helpers::js_iterator_from(source(
+                3.0,
+                f64::from_bits(TAG_UNDEFINED),
+            ));
+            let helper = dispatch(helper, "drop", &[count]);
+            js_shadow_slot_set(0, helper.to_bits());
+            let before = current_helper() as usize;
+            let (value, done) = result(dispatch(helper, "next", &[]));
+            assert_relocated(before);
+            assert_eq!(
+                crate::object::js_object_get_field(current_helper(), 3).to_number(),
+                0.0
+            );
+            assert_eq!(done, count > 3.0);
+            if !done {
+                assert_eq!(value, 3.0);
+            }
+            assert_eq!(
+                ORDER.with(Cell::get),
+                123,
+                "each source step occurs once, in order"
+            );
+        }
+    }
+}
+
+#[test]
+fn map_callback_is_refreshed_after_source_relocation() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _age = crate::gc::tenuring::set_survivals_for_test(4);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    prepare();
+    unsafe {
+        let helper =
+            crate::iterator_helpers::js_iterator_from(source(2.0, f64::from_bits(TAG_UNDEFINED)));
+        let helper = dispatch(helper, "map", &[map_callback()]);
+        js_shadow_slot_set(0, helper.to_bits());
+        let before = current_helper() as usize;
+        for expected in [11.0, 12.0] {
+            assert_eq!(
+                result(dispatch(f64::from_bits(js_shadow_slot_get(0)), "next", &[])),
+                (expected, false)
+            );
+        }
+        assert_relocated(before);
+        assert_eq!(ORDER.with(Cell::get), 1727, "map follows each source step");
+    }
+}
+
+#[test]
+fn filter_and_find_keep_heap_values_across_predicate_relocation() {
+    for method in ["filter", "find"] {
+        let _guard = CopyingNurseryTestGuard::new(1);
+        let _age = crate::gc::tenuring::set_survivals_for_test(4);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        prepare();
+        unsafe {
+            let payload = crate::object::js_object_alloc_null_proto(0, 1);
+            crate::object::js_object_set_field(payload, 0, JSValue::number(42.0));
+            let helper = crate::iterator_helpers::js_iterator_from(source(1.0, boxed(payload)));
+            let callback =
+                crate::closure::js_closure_alloc(crate::fn_info!(moving_predicate, 1), 0);
+            let callback = crate::value::js_nanbox_pointer(callback as i64);
+            js_shadow_slot_set(0, helper.to_bits());
+            let before = current_helper() as usize;
+            let found = if method == "filter" {
+                let filtered = dispatch(helper, method, &[callback]);
+                js_shadow_slot_set(0, filtered.to_bits());
+                let before = current_helper() as usize;
+                let found = result(dispatch(filtered, "next", &[])).0;
+                assert_relocated(before);
+                found
+            } else {
+                dispatch(helper, method, &[callback])
+            };
+            assert_relocated(before);
+            let found = crate::value::js_nanbox_get_pointer(found) as *const ObjectHeader;
+            assert!(
+                crate::gc::kept_in_place(found, payload),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
+            assert_eq!(
+                crate::object::js_object_get_field(found, 0).to_number(),
+                42.0
+            );
+            assert_eq!(ORDER.with(Cell::get), 17);
+        }
+    }
+}
+
+#[test]
+fn terminal_callbacks_and_replacement_accumulator_follow_relocation() {
+    for method in ["forEach", "some", "every", "reduce"] {
+        let _guard = CopyingNurseryTestGuard::new(1);
+        let _age = crate::gc::tenuring::set_survivals_for_test(4);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        prepare();
+        unsafe {
+            let helper = crate::iterator_helpers::js_iterator_from(source(
+                3.0,
+                f64::from_bits(TAG_UNDEFINED),
+            ));
+            let info = match method {
+                "forEach" => crate::fn_info!(moving_for_each, 2),
+                "some" => crate::fn_info!(moving_false, 1),
+                "every" => crate::fn_info!(moving_predicate, 1),
+                _ => crate::fn_info!(moving_reduce, 2),
+            };
+            let callback = crate::closure::js_closure_alloc(info, 0);
+            let callback = crate::value::js_nanbox_pointer(callback as i64);
+            let initial = crate::object::js_object_alloc_null_proto(0, 1);
+            crate::object::js_object_set_field(initial, 0, JSValue::number(10.0));
+            js_shadow_slot_set(0, helper.to_bits());
+            let before = current_helper() as usize;
+            let answer = dispatch(helper, method, &[callback, boxed(initial)]);
+            assert_relocated(before);
+            match method {
+                "forEach" => assert_eq!(answer.to_bits(), TAG_UNDEFINED),
+                "some" => assert_eq!(answer.to_bits(), crate::value::TAG_FALSE),
+                "every" => assert_eq!(answer.to_bits(), crate::value::TAG_TRUE),
+                _ => {
+                    let acc = crate::value::js_nanbox_get_pointer(answer) as *const ObjectHeader;
+                    assert!(
+                        crate::gc::kept_in_place(acc, initial),
+                        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+                    );
+                    assert_eq!(crate::object::js_object_get_field(acc, 0).to_number(), 16.0);
+                }
+            }
+            assert_eq!(
+                ORDER.with(Cell::get),
+                172737,
+                "terminal callback runs after each source step"
+            );
+        }
+    }
+}
+
+#[test]
+fn flat_map_inner_state_follows_callback_and_inner_step_relocation() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _age = crate::gc::tenuring::set_survivals_for_test(4);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    prepare();
+    unsafe {
+        let helper =
+            crate::iterator_helpers::js_iterator_from(source(2.0, f64::from_bits(TAG_UNDEFINED)));
+        let callback = crate::closure::js_closure_alloc(crate::fn_info!(moving_flat_map, 1), 0);
+        let helper = dispatch(
+            helper,
+            "flatMap",
+            &[crate::value::js_nanbox_pointer(callback as i64)],
+        );
+        js_shadow_slot_set(0, helper.to_bits());
+        let before = current_helper() as usize;
+        for expected in [10.0, 20.0] {
+            assert_eq!(
+                result(dispatch(f64::from_bits(js_shadow_slot_get(0)), "next", &[])),
+                (expected, false)
+            );
+            assert!(
+                JSValue::from_bits(crate::object::js_object_get_field(current_helper(), 3).bits())
+                    .is_pointer()
+            );
+        }
+        assert!(result(dispatch(f64::from_bits(js_shadow_slot_get(0)), "next", &[])).1);
+        assert_relocated(before);
+        assert!(
+            crate::object::js_object_get_field(current_helper(), 3).is_undefined(),
+            "exhausted inner must be cleared on the live helper"
+        );
+        assert_eq!(
+            ORDER.with(Cell::get),
+            17812781,
+            "outer step, callback, iterator factory, inner step, then next outer"
+        );
+    }
+}
+
+#[test]
+fn to_array_keeps_output_and_helper_across_source_relocation_and_growth() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _age = crate::gc::tenuring::set_survivals_for_test(4);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    prepare();
+    unsafe {
+        let helper =
+            crate::iterator_helpers::js_iterator_from(source(12.0, f64::from_bits(TAG_UNDEFINED)));
+        js_shadow_slot_set(0, helper.to_bits());
+        let before = current_helper() as usize;
+        let array = dispatch(helper, "toArray", &[]);
+        assert_relocated(before);
+        let array = crate::value::js_nanbox_get_pointer(array) as *const crate::array::ArrayHeader;
+        assert_eq!(
+            crate::array::js_array_length(array),
+            12,
+            "must grow past initial capacity eight"
+        );
+        for index in 0..12 {
+            assert_eq!(
+                crate::array::js_array_get_f64(array, index),
+                index as f64 + 1.0
+            );
+        }
+    }
+}
+
 struct AllocPointRelocationGuard(Option<crate::gc::roots::ConservativeStackScanMode>);
 impl AllocPointRelocationGuard {
     fn new() -> Self {
@@ -234,6 +449,124 @@ impl AllocPointRelocationGuard {
 impl Drop for AllocPointRelocationGuard {
     fn drop(&mut self) {
         crate::gc::roots::set_conservative_stack_scan_override(self.0);
+    }
+}
+
+#[test]
+fn helper_birth_refreshes_source_and_callback_during_allocation() {
+    let _guard = CopyingNurseryTestGuard::new(2);
+    let _age = crate::gc::tenuring::set_survivals_for_test(4);
+    let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
+    let _relocation = AllocPointRelocationGuard::new();
+    let triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    prepare();
+    unsafe {
+        let helper =
+            crate::iterator_helpers::js_iterator_from(source(1.0, f64::from_bits(TAG_UNDEFINED)));
+        let callback = map_callback();
+        js_shadow_slot_set(0, helper.to_bits());
+        js_shadow_slot_set(1, callback.to_bits());
+        force_next_general_arena_alloc_slow();
+        triggers.make_arena_trigger_due();
+        // Enter this dispatcher directly so its first allocation is the
+        // helper birth, rather than any work in the outer method tower.
+        let mapped = crate::iterator_helpers::dispatch_iterator_helper_method(
+            current_helper(),
+            "map",
+            [callback].as_ptr(),
+            1,
+        );
+        assert!(
+            crate::gc::kept_in_place(js_shadow_slot_get(0), helper.to_bits()),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        assert!(
+            crate::gc::kept_in_place(js_shadow_slot_get(1), callback.to_bits()),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        let mapped = crate::value::js_nanbox_get_pointer(mapped) as *const ObjectHeader;
+        assert_eq!(
+            crate::object::js_object_get_field(mapped, 0).bits(),
+            js_shadow_slot_get(0)
+        );
+        assert_eq!(
+            crate::object::js_object_get_field(mapped, 2).bits(),
+            js_shadow_slot_get(1)
+        );
+    }
+}
+
+#[test]
+fn raw_iterator_adapters_refresh_arguments_after_wrapper_birth_relocation() {
+    for builtin in [false, true] {
+        let _guard = CopyingNurseryTestGuard::new(2);
+        let _age = crate::gc::tenuring::set_survivals_for_test(4);
+        let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
+        let _relocation = AllocPointRelocationGuard::new();
+        let triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        prepare();
+        unsafe {
+            let iterator = if builtin {
+                let array = crate::array::js_array_alloc(1);
+                let array = crate::array::js_array_push_f64(array, 1.0);
+                crate::array::array_values_iter(crate::value::js_nanbox_pointer(array as i64))
+            } else {
+                // Ordinary sources traverse allocating GetIterator probes
+                // before wrapper birth, so both stages must preserve roots.
+                // `map` resolves through the prototype chain, as for a user
+                // iterator that extends `Iterator`.
+                let proto = crate::object::iterator_ctor::iterator_prototype_object();
+                let source = source(1.0, f64::from_bits(TAG_UNDEFINED));
+                crate::object::prototype_chain::object_set_static_prototype(
+                    crate::value::js_nanbox_get_pointer(source) as usize,
+                    crate::value::js_nanbox_pointer(proto as i64).to_bits(),
+                );
+                source
+            };
+            let callback = map_callback();
+            js_shadow_slot_set(0, iterator.to_bits());
+            js_shadow_slot_set(1, callback.to_bits());
+            force_next_general_arena_alloc_slow();
+            triggers.make_arena_trigger_due();
+            let args = [callback];
+            let mapped = if builtin {
+                crate::iterator_helpers::maybe_dispatch_helper_on_builtin_iterator(
+                    current_helper(),
+                    "map",
+                    args.as_ptr(),
+                    args.len(),
+                )
+            } else {
+                crate::iterator_helpers::maybe_dispatch_helper_on_iterator(
+                    current_helper(),
+                    "map",
+                    args.as_ptr(),
+                    args.len(),
+                    false,
+                )
+            }
+            .expect("iterator adapter must dispatch map");
+            assert!(
+                crate::gc::kept_in_place(js_shadow_slot_get(0), iterator.to_bits()),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
+            assert!(
+                crate::gc::kept_in_place(js_shadow_slot_get(1), callback.to_bits()),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
+            let mapped = crate::value::js_nanbox_get_pointer(mapped) as *const ObjectHeader;
+            assert_eq!(
+                crate::object::js_object_get_field(mapped, 2).bits(),
+                js_shadow_slot_get(1)
+            );
+            let wrapper = crate::object::js_object_get_field(mapped, 0);
+            let wrapper = crate::value::js_nanbox_get_pointer(f64::from_bits(wrapper.bits()))
+                as *const ObjectHeader;
+            assert_eq!(
+                crate::object::js_object_get_field(wrapper, 0).bits(),
+                js_shadow_slot_get(0)
+            );
+        }
     }
 }
 
@@ -275,6 +608,92 @@ extern "C" fn moving_missing_iterator(c: *const ClosureHeader, this: JsThis) -> 
     move_nursery();
     assert_eq!(this.get_nanbox_f64().to_bits(), js_shadow_slot_get(0));
     f64::from_bits(TAG_UNDEFINED)
+}
+
+#[test]
+fn get_iterator_refreshes_receiver_after_moving_symbol_getter() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _age = crate::gc::tenuring::set_survivals_for_test(4);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    prepare();
+    unsafe {
+        let scope = RuntimeHandleScope::new();
+        let iterable = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
+        let key = crate::string::intern_ascii_literal(b"payload");
+        crate::object::js_object_set_field_by_name(iterable.get_raw_mut_ptr(), key, 73.0);
+        let factory = scope.root_raw_const_ptr(crate::closure::js_closure_alloc(
+            crate::fn_info!(moving_get_iterator_factory, 0),
+            0,
+        ));
+        let getter = scope.root_raw_const_ptr(crate::closure::js_closure_alloc(
+            crate::fn_info!(moving_iterator_getter, 0),
+            1,
+        ));
+        crate::closure::js_closure_set_capture_f64(
+            getter.get_raw_const_ptr::<ClosureHeader>().cast_mut(),
+            0,
+            crate::value::js_nanbox_pointer(factory.get_raw_const_ptr::<ClosureHeader>() as i64),
+        );
+        let symbol = crate::symbol::well_known_symbol("iterator");
+        crate::symbol::set_symbol_accessor_property(
+            boxed(iterable.get_raw_mut_ptr()),
+            crate::value::js_nanbox_pointer(symbol as i64),
+            crate::value::js_nanbox_pointer(getter.get_raw_const_ptr::<ClosureHeader>() as i64)
+                .to_bits(),
+            TAG_UNDEFINED,
+        );
+        let before = boxed(iterable.get_raw_mut_ptr());
+        js_shadow_slot_set(0, before.to_bits());
+        let iterator = crate::symbol::js_get_iterator(before);
+        assert_relocated(crate::value::js_nanbox_get_pointer(before) as usize);
+        assert_eq!(
+            ORDER.with(Cell::get),
+            68,
+            "getter precedes exactly one factory call"
+        );
+        let iterator = crate::value::js_nanbox_get_pointer(iterator) as *const ObjectHeader;
+        assert_eq!(
+            crate::object::js_object_get_field(iterator, 3).to_number(),
+            73.0
+        );
+    }
+}
+
+#[test]
+fn get_iterator_rejects_missing_method_after_moving_symbol_getter() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _age = crate::gc::tenuring::set_survivals_for_test(4);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    prepare();
+    unsafe {
+        let scope = RuntimeHandleScope::new();
+        let iterator = scope.root_nanbox_f64(source(1.0, f64::from_bits(TAG_UNDEFINED)));
+        for (name, event) in [("iterator", 1.0), ("asyncIterator", 2.0)] {
+            let getter = scope.root_raw_const_ptr(crate::closure::js_closure_alloc(
+                crate::fn_info!(moving_missing_iterator, 0),
+                1,
+            ));
+            crate::closure::js_closure_set_capture_f64(
+                getter.get_raw_const_ptr::<ClosureHeader>().cast_mut(),
+                0,
+                event,
+            );
+            let symbol = crate::symbol::well_known_symbol(name);
+            crate::symbol::set_symbol_accessor_property(
+                iterator.get_nanbox_f64(),
+                crate::value::js_nanbox_pointer(symbol as i64),
+                crate::value::js_nanbox_pointer(getter.get_raw_const_ptr::<ClosureHeader>() as i64)
+                    .to_bits(),
+                TAG_UNDEFINED,
+            );
+        }
+        let before = iterator.get_nanbox_f64();
+        js_shadow_slot_set(0, before.to_bits());
+        let result = crate::exception::catch_js_throw(|| crate::symbol::js_get_iterator(before));
+        assert_relocated(crate::value::js_nanbox_get_pointer(before) as usize);
+        assert_eq!(ORDER.with(Cell::get), 1, "only the sync getter runs");
+        assert!(result.is_err(), "next cannot substitute for @@iterator");
+    }
 }
 
 extern "C" fn moving_array_record_next_getter(c: *const ClosureHeader, this: JsThis) -> f64 {
@@ -333,5 +752,86 @@ extern "C" fn moving_array_record_factory(_c: *const ClosureHeader, this: JsThis
             );
         });
         iter.get_nanbox_f64()
+    }
+}
+
+#[test]
+fn array_stack_entry_refreshes_getter_factory_and_next_after_moving_collection() {
+    let restored_collections_before = crate::gc::collections_run();
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _age =
+        crate::gc::tenuring::set_survivals_for_test(crate::gc::tenuring::GC_TENURING_SURVIVALS_MAX);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    prepare();
+    unsafe {
+        let scope = RuntimeHandleScope::new();
+        let array = scope.root_raw_mut_ptr(crate::array::js_array_alloc(1));
+        let grown = array.with_mut_ptr(|array| crate::array::js_array_push_f64(array, 73.0));
+        array.set_raw_mut_ptr(grown);
+        let factory = scope.root_raw_const_ptr(crate::closure::js_closure_alloc(
+            crate::fn_info!(moving_array_record_factory, 0),
+            0,
+        ));
+        let getter = scope.root_raw_const_ptr(crate::closure::js_closure_alloc(
+            crate::fn_info!(moving_iterator_getter, 0),
+            1,
+        ));
+        getter.with_const_ptr::<ClosureHeader, _>(|getter| {
+            factory.with_const_ptr::<ClosureHeader, _>(|factory| {
+                crate::closure::js_closure_set_capture_f64(
+                    getter.cast_mut(),
+                    0,
+                    crate::value::js_nanbox_pointer(factory as i64),
+                );
+            });
+        });
+        let symbol = crate::symbol::well_known_symbol("iterator");
+        array.with_mut_ptr::<crate::array::ArrayHeader, _>(|array| {
+            getter.with_const_ptr::<ClosureHeader, _>(|getter| {
+                crate::symbol::set_symbol_accessor_property(
+                    crate::value::js_nanbox_pointer(array as i64),
+                    crate::value::js_nanbox_pointer(symbol as i64),
+                    crate::value::js_nanbox_pointer(getter as i64).to_bits(),
+                    TAG_UNDEFINED,
+                );
+            });
+        });
+        let before = array.with_const_ptr::<crate::array::ArrayHeader, _>(|array| {
+            crate::value::js_nanbox_pointer(array as i64)
+        });
+        js_shadow_slot_set(0, before.to_bits());
+        let mut stack = crate::array::ArrayStackRecord {
+            payload: before,
+            next: f64::from_bits(TAG_UNDEFINED),
+            index: 0.0,
+            state: 0.0,
+            protocol: 1.0,
+            value: f64::from_bits(TAG_UNDEFINED),
+        };
+        // The production caller publishes this range. Each managed word has
+        // an independent mutable witness in the test's shadow frame.
+        js_shadow_slot_bind(1, std::ptr::addr_of_mut!(stack.payload).cast());
+        js_shadow_slot_bind(2, std::ptr::addr_of_mut!(stack.next).cast());
+        js_shadow_slot_bind(3, std::ptr::addr_of_mut!(stack.value).cast());
+        assert_eq!(
+            crate::array::js_array_record_stack_enter(&mut stack, 1, 0),
+            1
+        );
+        assert_relocated(crate::value::js_nanbox_get_pointer(before) as usize);
+        assert_eq!(
+            ORDER.with(Cell::get),
+            689,
+            "GetMethod, Call, Get(next), each once"
+        );
+        assert!(
+            crate::gc::collections_run() > restored_collections_before,
+            "page heap: the user code inside the call must run a collection"
+        );
+        assert_ne!(stack.next.to_bits(), TAG_UNDEFINED);
+        let iterator = crate::value::js_nanbox_get_pointer(stack.payload) as *const ObjectHeader;
+        assert_eq!(
+            crate::object::js_object_get_field(iterator, 3).to_number(),
+            73.0
+        );
     }
 }

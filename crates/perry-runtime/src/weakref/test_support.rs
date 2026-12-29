@@ -19,6 +19,67 @@ fn seed_recorded_cell(
     record_registry_job(registry, domain);
 }
 
+#[test]
+fn cancellation_releases_finalization_records_without_delivering_cleanup_callbacks() {
+    use super::*;
+    let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    crate::gc::gc_init();
+    extern "C" fn forbidden(
+        _: *const crate::closure::ClosureHeader,
+        _: crate::closure::JsThis,
+        _: f64,
+    ) -> f64 {
+        panic!("cancelled finalization callback ran");
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let callback = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
+        crate::fn_info!(forbidden, 1),
+        0,
+    ));
+    let callback = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+        callback.get_raw_mut_ptr::<crate::closure::ClosureHeader>() as i64,
+    ));
+    let registry = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(js_finreg_new(
+        callback.get_nanbox_f64(),
+    ) as i64));
+    let owner = crate::async_context::job_domain::JobDomain::new();
+    for held in [41.0, 42.0] {
+        let target = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
+        js_finreg_register(
+            registry.get_nanbox_f64(),
+            crate::value::js_nanbox_pointer(target.get_raw_mut_ptr::<ObjectHeader>() as i64),
+            held,
+            f64::from_bits(TAG_UNDEFINED),
+        );
+        let reg = js_nanbox_get_pointer(registry.get_nanbox_f64()) as *mut ObjectHeader;
+        let entries = unsafe { object_field_bits(reg, FINREG_ENTRIES_FIELD) };
+        let entries = (entries & POINTER_MASK) as *mut ArrayHeader;
+        let record = js_array_get_f64(entries, js_array_length(entries) - 1);
+        seed_recorded_cell(registry.get_nanbox_f64(), record, Some(owner.token()));
+    }
+    // One job per registry: both cells ride on it.
+    assert_eq!(pending_finalization_jobs_count(), 1);
+    let before = registry.get_nanbox_f64().to_bits();
+    crate::gc::gc_collect_minor();
+    assert!(
+        crate::gc::kept_in_place(before, registry.get_nanbox_f64().to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    owner.cancel();
+    discard_cancelled_finalization_jobs();
+    assert_eq!(pending_finalization_jobs_count(), 0);
+    let reg = js_nanbox_get_pointer(registry.get_nanbox_f64()) as *mut ObjectHeader;
+    let entries = unsafe { object_field_bits(reg, FINREG_ENTRIES_FIELD) };
+    assert_eq!(
+        js_array_length((entries & POINTER_MASK) as *mut ArrayHeader),
+        0
+    );
+    assert_eq!(queue_pending_finalization_callbacks_after_gc(), 0);
+    crate::promise::microtasks::js_promise_run_microtasks_checkpoint();
+}
+
 thread_local! {
     static WEAK_ENTRY_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static FULL_WEAK_PROCESSING_WORK_UNITS: std::cell::Cell<usize> =

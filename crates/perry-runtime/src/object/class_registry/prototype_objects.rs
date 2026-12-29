@@ -1105,4 +1105,50 @@ mod born_old_tests {
         crate::gc::never_move::is_never_move(header)
             && crate::gc::never_move::lives_old(proto as usize)
     }
+
+    /// Every default prototype is stationary from birth, including one
+    /// owned by a young function. Its ordinary owner edge still determines liveness.
+    #[test]
+    fn every_default_prototype_is_born_old() {
+        let _copying = crate::gc::CopyingNurseryTestGuard::new(0);
+        let _age = crate::gc::pin_tenuring_survivals_for_test(1);
+        crate::gc::register_runtime_handle_root_scanner_for_tests();
+        crate::gc::gc_register_mutable_root_scanner(
+            crate::object::shapes::scan_shape_table_rekey_mut,
+        );
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let make = || {
+            crate::value::js_nanbox_pointer(crate::closure::js_closure_alloc(
+                crate::fn_info!(body, 0),
+                0,
+            ) as i64)
+        };
+        let young = scope.root_nanbox_f64(make());
+        let young_addr =
+            JSValue::from_bits(young.get_nanbox_f64().to_bits()).as_pointer::<u8>() as usize;
+        assert!(
+            unsafe { !crate::gc::never_move::lives_old(young_addr) },
+            "premise: the function is young"
+        );
+        let young_proto = ensure_function_prototype_object(young.get_nanbox_f64());
+        assert!(!young_proto.is_null());
+        assert!(
+            unsafe { is_born_old(young_proto) },
+            "a young function's prototype is born old and never-move"
+        );
+        let old = scope.root_nanbox_f64(make());
+        let _ = crate::gc::gc_collect_minor();
+        let old_addr =
+            JSValue::from_bits(old.get_nanbox_f64().to_bits()).as_pointer::<u8>() as usize;
+        assert!(
+            unsafe { crate::gc::never_move::lives_old(old_addr) },
+            "premise: the minor promoted the function"
+        );
+        let old_proto = ensure_function_prototype_object(old.get_nanbox_f64());
+        assert!(!old_proto.is_null());
+        assert!(
+            unsafe { is_born_old(old_proto) },
+            "an old function's prototype is born old and never-move"
+        );
+    }
 }

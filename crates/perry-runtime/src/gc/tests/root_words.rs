@@ -97,6 +97,133 @@ fn root_walk_marks(
     }
 }
 
+/// The end-to-end regression: a nursery/malloc object whose ONLY reference is
+/// a bare address in a shadow-stack slot must survive a real collection.
+///
+/// Pre-fix this failed — the sweep freed `live` (the dead churn objects prove
+/// the sweep ran) and the shadow slot was left dangling.
+#[test]
+fn bare_address_in_shadow_slot_survives_a_real_collection() {
+    // #7056: drives the BUDGETED stepper via `complete_budgeted_gc_cycle`,
+    // which the shipped default bypasses (scavenge defers alloc-point
+    // collections to a precise safepoint). Pin legacy pacing so the cycle
+    // actually starts and this keeps testing what it was written for.
+    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    reset_old_reclaim_pressure();
+
+    let dead_headers = allocate_dead_malloc_churn_headers(8);
+    let live = gc_malloc(
+        std::mem::size_of::<crate::closure::ClosureHeader>(),
+        GC_TYPE_CLOSURE,
+    );
+    unsafe {
+        init_test_closure(live);
+    }
+    // Bare (untagged) user address — no POINTER_TAG. This is what an unboxed
+    // `Ptr<Shape>` / `Str` slot would hold, and what module-variable globals
+    // have always held.
+    js_shadow_slot_set(0, live as u64);
+    assert!(
+        malloc_user_ptr_tracked(live),
+        "precondition: live is tracked"
+    );
+
+    GC_NEXT_MALLOC_TRIGGER.with(|trigger| trigger.set(malloc_object_count().saturating_sub(1)));
+    gc_check_trigger();
+    let completed = complete_budgeted_gc_cycle();
+    assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
+
+    assert_eq!(
+        tracked_malloc_headers_matching(&dead_headers),
+        0,
+        "the sweep must actually have run for this test to mean anything"
+    );
+    // Read the survivor back out of the ROOT rather than reusing the raw
+    // pointer captured before the cycle. `live` is `gc_malloc`-backed and the
+    // collector marks malloc objects in place (`CopyingPointerKind::Malloc`
+    // returns the address unchanged), so the two agree today — but depending
+    // on that makes the test quietly wrong the day malloc objects become
+    // relocatable, and reloading is the stronger assertion anyway: it also
+    // proves the slot itself was maintained across the collection.
+    let survivor = js_shadow_slot_get(0);
+    assert_ne!(survivor, 0, "the shadow slot must still hold the survivor");
+    let survivor = survivor as *mut u8;
+    assert!(
+        malloc_user_ptr_tracked(survivor),
+        "an object reachable only through a bare address in a shadow-stack \
+         slot must be marked, not swept (#6910)"
+    );
+    unsafe {
+        assert!(
+            crate::closure::closure_kind_probe(survivor as usize),
+            "surviving object must still be intact"
+        );
+    }
+}
+
+/// A precise global root must keep its target alive with conservative scanning disabled.
+#[test]
+fn precise_global_root_survives_a_real_collection() {
+    // #7056: drives the BUDGETED stepper via `complete_budgeted_gc_cycle`,
+    // which the shipped default bypasses (scavenge defers alloc-point
+    // collections to a precise safepoint). Pin legacy pacing so the cycle
+    // actually starts and this keeps testing what it was written for.
+    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    reset_old_reclaim_pressure();
+
+    let dead_headers = allocate_dead_malloc_churn_headers(8);
+    let live = gc_malloc(
+        std::mem::size_of::<crate::closure::ClosureHeader>(),
+        GC_TYPE_CLOSURE,
+    );
+    unsafe {
+        init_test_closure(live);
+    }
+    // A registered global root carries a tagged JSValue at rest.
+    let mut global_slot: u64 = POINTER_TAG | live as u64;
+    js_gc_register_global_root(&mut global_slot as *mut u64 as i64);
+
+    GC_NEXT_MALLOC_TRIGGER.with(|trigger| trigger.set(malloc_object_count().saturating_sub(1)));
+    gc_check_trigger();
+    let completed = complete_budgeted_gc_cycle();
+    assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
+
+    assert_eq!(
+        tracked_malloc_headers_matching(&dead_headers),
+        0,
+        "the sweep must actually have run for this test to mean anything"
+    );
+    // Same discipline as the shadow-slot case: the root slot, not the raw
+    // pointer captured before the cycle, is the authority on where the object
+    // is now.
+    assert_ne!(
+        global_slot, 0,
+        "the global root must still hold the survivor"
+    );
+    assert!(
+        malloc_user_ptr_tracked((global_slot & POINTER_MASK) as *mut u8),
+        "a precise registered global root must still be marked"
+    );
+    assert_eq!(
+        global_slot,
+        POINTER_TAG | live as u64,
+        "a malloc-backed target is never relocated, so the tagged global slot \
+         must come back byte-identical"
+    );
+    unsafe {
+        assert!(
+            crate::closure::closure_kind_probe((global_slot & POINTER_MASK) as usize),
+            "surviving object must still be intact"
+        );
+    }
+}
+
 #[cfg(target_pointer_width = "64")]
 /// The decoder is the single place that knows the word forms; assert the two
 /// forms it distinguishes round-trip through `encode` without changing

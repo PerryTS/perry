@@ -275,6 +275,120 @@ mod tests {
     }
 
     #[test]
+    fn literal_descriptor_preserves_shape_freshness_and_traced_children() {
+        let _guard = crate::gc::CopyingNurseryTestGuard::new(0);
+        let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+        let _verification = crate::gc::knob_overrides::VerifyEvacuationTestGuard::on();
+        crate::gc::register_runtime_handle_root_scanner_for_tests();
+        const RAW: &[u64] = &[1];
+        const POINTERS: &[u64] = &[2];
+        const CLASS_ID: u32 = 1017301;
+        let mut keys = JSValue::pointer(crate::object::js_build_class_keys_array(
+            CLASS_ID,
+            2,
+            b"id\0name\0".as_ptr(),
+            8,
+            0,
+        ) as *const u8)
+        .bits();
+        crate::gc::js_gc_register_global_root(&mut keys as *mut u64 as i64);
+        let shape_id = crate::object::shapes::js_object_layout_for_class_keys_live(
+            JSValue::from_bits(keys).as_pointer::<crate::array::ArrayHeader>() as u64,
+            2,
+            3,
+            CLASS_ID,
+            0,
+        );
+        let shape = LiteralShape {
+            class_id: CLASS_ID,
+            field_count: 2,
+            keys_slot: &keys,
+            shape_id_slot: &shape_id,
+            raw_mask: RAW.as_ptr(),
+            raw_mask_len: 1,
+            pointer_mask: POINTERS.as_ptr(),
+            pointer_mask_len: 1,
+            allocation_width: 3,
+            rep: 0,
+        };
+        // {id:-0, name:"snowman☃"}, using the public compiler/runtime ABI.
+        let mut bytes = vec![7, 0, 0, 0, 0, 0];
+        bytes.extend_from_slice(&(-0.0_f64).to_le_bytes());
+        bytes.push(6);
+        let name = "snowman☃".as_bytes();
+        bytes.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(name);
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let a = scope.root_nanbox_f64(js_value_from_literal_descriptor(
+            bytes.as_ptr(),
+            bytes.len() as u32,
+            &shape,
+            1,
+        ));
+        let b = scope.root_nanbox_f64(js_value_from_literal_descriptor(
+            bytes.as_ptr(),
+            bytes.len() as u32,
+            &shape,
+            1,
+        ));
+        assert_ne!(a.get_nanbox_f64().to_bits(), b.get_nanbox_f64().to_bits());
+        let object = |handle: &crate::gc::RuntimeHandle<'_>| {
+            JSValue::from_bits(handle.get_nanbox_f64().to_bits())
+                .as_pointer::<crate::object::ObjectHeader>()
+        };
+        let a_ptr = object(&a);
+        assert_eq!(unsafe { (*a_ptr).class_id }, CLASS_ID);
+        assert_eq!(
+            unsafe { crate::object::shapes::object_shape_stamp(a_ptr) },
+            LayoutWord(shape_id)
+        );
+        assert_eq!(unsafe { crate::object::object_live_slot_count(a_ptr) }, 3);
+        assert_eq!(
+            crate::object::js_object_get_field(a_ptr, 2).bits(),
+            JSValue::undefined().bits()
+        );
+        let _header = unsafe { crate::value::addr_class::try_read_gc_header(a_ptr as usize) }
+            .expect("the descriptor must allocate a managed object");
+        assert_eq!(
+            crate::object::js_object_get_field(a_ptr, 0).bits(),
+            (-0.0_f64).to_bits()
+        );
+        assert!(crate::object::js_object_get_field(a_ptr, 1).is_string());
+        crate::object::js_object_set_field(a_ptr as *mut _, 0, JSValue::number(99.0));
+        let cycles = crate::gc::collections_run();
+        crate::gc::gc_collect_minor();
+        assert!(crate::gc::collections_run() > cycles);
+        assert_eq!(keys & crate::value::TAG_MASK, crate::value::POINTER_TAG);
+        assert!(
+            crate::gc::kept_in_place(object(&a), a_ptr),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        assert_eq!(
+            crate::object::js_object_get_field(object(&a), 0).as_number(),
+            99.0
+        );
+        assert_eq!(
+            crate::object::js_object_get_field(object(&b), 0).bits(),
+            (-0.0_f64).to_bits()
+        );
+        let expected_name = scope.root_string_ptr(crate::string::js_string_from_bytes(
+            name.as_ptr(),
+            name.len() as u32,
+        ));
+        let actual_name = crate::object::js_object_get_field(object(&b), 1);
+        assert_eq!(
+            crate::value::js_jsvalue_equals(
+                f64::from_bits(actual_name.bits()),
+                expected_name.with_const_ptr::<crate::StringHeader, _>(|ptr| {
+                    crate::value::js_nanbox_string(ptr as i64)
+                }),
+            ),
+            1
+        );
+    }
+
+    #[test]
     fn literal_descriptor_rejects_truncated_data_and_invalid_shape_indices() {
         let shape = LiteralShape {
             class_id: 0,

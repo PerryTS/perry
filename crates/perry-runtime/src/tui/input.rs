@@ -483,6 +483,30 @@ mod tests {
     }
 
     #[test]
+    fn input_bytes_handler_survives_moving_collection() {
+        let _input_guard = reset();
+        let _gc_guard = crate::gc::CopyingNurseryTestGuard::new(0);
+        let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _force = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+        crate::gc::register_runtime_handle_root_scanner_for_tests();
+        crate::gc::gc_register_mutable_root_scanner(scan_tui_input_handler_root_mut);
+        let callback = crate::closure::js_closure_alloc(crate::fn_info!(capture_bytes, 1), 1);
+        js_perry_tui_use_input_bytes(callback as i64);
+        let before = crate::gc::collections_run();
+        crate::gc::gc_collect_minor();
+        assert!(crate::gc::collections_run() > before);
+        assert_ne!(tui_input_handler_for_test(), callback as i64);
+        CAPTURED.lock().unwrap().clear();
+        PENDING_BYTES
+            .lock()
+            .unwrap()
+            .extend_from_slice(&[0, 0x80, 0xff]);
+        assert_eq!(drain_input(), 3);
+        assert_eq!(*CAPTURED.lock().unwrap(), vec![vec![0, 0x80, 0xff]]);
+        js_perry_tui_use_input(0);
+    }
+
+    #[test]
     fn input_bytes_handler_is_cleared_on_owner_thread_exit() {
         let _guard = reset();
         js_perry_tui_use_input_bytes(0x1234);

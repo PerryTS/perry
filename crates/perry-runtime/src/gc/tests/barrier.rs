@@ -519,6 +519,39 @@ fn test_dirty_lazy_array_element_slot_scan_marks_cached_child() {
     assert_remembered_parent_keeps(lazy as usize, cached_child, "lazy array cached element");
 }
 
+#[test]
+fn test_dirty_page_map_growth_span_marks_new_entries_pages() {
+    let _guard = GcTestIsolationGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    reset_remembered_set();
+    clear_marks();
+    let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
+    // The grown store must be born old (over the large-object threshold) for
+    // its copied young children to need the replayed barrier.
+    let map = crate::map::js_map_alloc(8192);
+    for i in 0..8192 {
+        crate::map::js_map_set(map, i as f64, 0.0);
+    }
+    crate::map::js_map_set(map, 8191.0, f64::from_bits(ptr_bits(young)));
+    reset_remembered_set();
+    crate::map::js_map_set(map, 8192.0, 0.0);
+    assert_eq!(unsafe { (*map).capacity }, 16384);
+    assert!(crate::arena::pointer_in_old_gen(unsafe {
+        crate::map::test_map_store_word(map)
+    }));
+    let stats = mark_remembered_set_roots(&build_valid_pointer_set());
+    assert!(stats.dirty_pages_scanned >= 1);
+    assert_eq!(stats.newly_marked, 1);
+    unsafe {
+        assert_ne!(
+            crate::gc::mark_state::flags(header_from_user_ptr(young as *const u8)) & GC_FLAG_MARKED,
+            0
+        );
+    }
+    clear_marks();
+    remembered_set_clear();
+}
+
 /// A store into the elements of an old Set lists the Set's store.
 #[test]
 fn test_dirty_page_set_external_slot_marks_child() {

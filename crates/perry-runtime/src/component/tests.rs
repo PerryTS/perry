@@ -132,6 +132,41 @@ fn resource_tokens_are_private_and_plain_objects_cannot_forge_them() {
 }
 
 #[test]
+fn provider_borrow_capabilities_preserve_private_identity_after_moving_gc() {
+    let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    crate::gc::register_runtime_handle_root_scanner_for_tests();
+    let scope = RuntimeHandleScope::new();
+    let owner = object(&scope);
+    let lifetime = scope.root_raw_mut_ptr(crate::array::js_array_alloc_with_length(1));
+    crate::array::js_array_set_f64(lifetime.get_raw_mut_ptr(), 0, 1.0);
+    let descriptor = json!({"$resource":"provider-store-nonce:123456789", "owned":false, "$borrow":"provider-store-nonce:123456789"});
+    let decoded = scope.root_nanbox_f64(value::decode_with_lifetime(
+        &descriptor,
+        &json!({"kind":"borrow","value":"network"}),
+        &json!({"types":{}}),
+        owner.get_nanbox_f64(),
+        crate::value::js_nanbox_pointer(
+            lifetime.get_raw_mut_ptr::<crate::array::ArrayHeader>() as i64
+        ),
+    ));
+    assert!(
+        JSValue::from_bits(field(decoded.get_nanbox_f64(), b"$borrow").to_bits()).is_undefined()
+    );
+    assert_eq!(value::encode(decoded.get_nanbox_f64()), descriptor);
+    let before = decoded.get_nanbox_f64().to_bits();
+    crate::gc::gc_collect_minor();
+    assert!(
+        crate::gc::kept_in_place(decoded.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert_eq!(value::encode(decoded.get_nanbox_f64()), descriptor);
+    crate::array::js_array_set_f64(lifetime.get_raw_mut_ptr(), 0, 0.0);
+    assert!(crate::exception::catch_js_throw(|| value::encode(decoded.get_nanbox_f64())).is_err());
+}
+
+#[test]
 fn proxy_arrays_are_not_read_as_array_headers() {
     let scope = RuntimeHandleScope::new();
     let array = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
@@ -148,6 +183,53 @@ fn proxy_arrays_are_not_read_as_array_headers() {
     );
     assert!(crate::exception::catch_js_throw(|| value::encode(proxy.get_nanbox_f64())).is_err());
     assert_eq!(value::encode(array.get_nanbox_f64()), json!([]));
+}
+
+#[test]
+fn disposal_releases_callback_captures_but_rejected_reentry_keeps_them_alive() {
+    for status in [
+        perry_abi::component_host::OK,
+        perry_abi::component_host::RELEASED_ERROR,
+        perry_abi::component_host::ERROR,
+    ] {
+        let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
+        let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+        crate::gc::register_runtime_handle_root_scanner_for_tests();
+        let scope = RuntimeHandleScope::new();
+        let owner = scope.root_nanbox_f64(undefined());
+        let weak = scope.root_nanbox_f64(undefined());
+        {
+            let temporary = RuntimeHandleScope::new();
+            let imports = object(&temporary);
+            let callback = temporary.root_nanbox_f64(crate::value::js_nanbox_pointer(
+                crate::closure::js_closure_alloc(crate::fn_info!(unwind throwing_getter, 0), 0)
+                    as i64,
+            ));
+            set_field(
+                imports.get_nanbox_f64(),
+                b"callback",
+                callback.get_nanbox_f64(),
+            );
+            owner.set_nanbox_f64(context::publish(json!({}), imports.get_nanbox_f64()));
+            weak.set_nanbox_f64(crate::value::js_nanbox_pointer(
+                crate::weakref::js_weakref_new(callback.get_nanbox_f64()) as i64,
+            ));
+        }
+        let before = owner.get_nanbox_f64().to_bits();
+        context::finish_disposal(owner.get_nanbox_f64(), status);
+        crate::gc::gc_collect_minor();
+        assert!(
+            crate::gc::kept_in_place(owner.get_nanbox_f64().to_bits(), before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        let callback = crate::weakref::js_weakref_deref(weak.get_nanbox_f64());
+        assert_eq!(
+            JSValue::from_bits(callback.to_bits()).is_undefined(),
+            status != perry_abi::component_host::ERROR,
+            "only a completed disposal may release import callbacks"
+        );
+    }
 }
 
 #[test]

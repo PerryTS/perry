@@ -1142,6 +1142,42 @@ fn n7_dropping_a_transport_payload_never_reaches_the_driver() {
     assert_eq!(finalized(), before + 2);
 }
 
+/// N10: a moving collection between submission and completion moves the
+/// owner; the token still names the cell, and the event reaches the moved
+/// object (the pinned cell's owner edge is rewritten).
+#[test]
+fn n10_a_moved_owner_still_receives_its_events() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _fixture = Fixture::start();
+    let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let scope = RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(fresh());
+    let link = np::owner_link(value.get_nanbox_f64(), &FAMILY).unwrap();
+    let addr = unsafe {
+        let c = core(value.get_nanbox_f64());
+        let addr = transport::tcp_listen(c, link, "127.0.0.1:0".parse().unwrap(), 16, false, true)
+            .unwrap();
+        transport::accept_start(c, link).unwrap();
+        addr
+    };
+    let before = value.get_nanbox_f64().to_bits();
+    let trace = collect_minor_trace(GcTriggerKind::MallocCount);
+    let moved = value.get_nanbox_f64().to_bits();
+    assert!(
+        crate::gc::kept_in_place(before, moved),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    let _client = std::net::TcpStream::connect(addr).unwrap();
+    assert!(pump_until(|| count(NET_ACCEPT, link) == 1));
+    assert_eq!(
+        last(NET_ACCEPT, link).unwrap().owner,
+        Some(value.get_nanbox_f64().to_bits()),
+        "the event must reach the moved owner"
+    );
+    assert!(destroy(link));
+    assert!(pump_until(|| count(NET_CLOSED, link) == 1));
+}
+
 /// N6 / L8 (runtime half): a worker agent going away with a `Closed` still
 /// owed runs no JS for it and dereferences no token; its heap teardown then
 /// finalizes the cell despite the ref.

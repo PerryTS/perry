@@ -270,6 +270,53 @@ extern "C" fn primitive_hook(
     ) as i64)
 }
 
+#[test]
+fn perex_split_symbol_hook_precedes_coercion_and_preserves_arbitrary_result() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _force = ForcedEvacuationTestGuard::on();
+    super::perex_public::register_host_roots();
+    let scope = RuntimeHandleScope::new();
+    let input = object(&scope);
+    let lim = object(&scope);
+    let throws = function(&scope, crate::fn_info!(throwing, 0; with_declared(0)));
+    put(&input, b"toString", throws.get_nanbox_f64());
+    put(&lim, b"valueOf", throws.get_nanbox_f64());
+    let sep = object(&scope);
+    let method = function(&scope, crate::fn_info!(hook, 2; with_declared(2)));
+    symbol(&sep, "split", method.get_nanbox_f64());
+    let result = run(&scope, &input, &sep, lim.get_nanbox_f64());
+    assert_eq!(
+        result.get_nanbox_f64().to_bits(),
+        input.get_nanbox_f64().to_bits()
+    );
+    // Exact Node 26.5.1 skips primitive-prototype hooks. Keep the original
+    // throwing receiver: its coercion must now be reached and propagated.
+    let proto = scope.root_nanbox_f64(crate::object::builtin_prototype_value("Number"));
+    let get_hook = function(&scope, crate::fn_info!(primitive_hook, 0; with_declared(0)));
+    let key = js_nanbox_pointer(crate::symbol::well_known_symbol("split") as i64);
+    accessor(
+        &proto,
+        key,
+        get_hook.get_nanbox_f64(),
+        f64::from_bits(TAG_UNDEFINED),
+    );
+    let fresh = object(&scope);
+    put(&fresh, b"toString", throws.get_nanbox_f64());
+    let result = crate::exception::catch_js_throw(|| {
+        crate::regex::js_string_split_js(fresh.get_nanbox_f64(), 23.0, lim.get_nanbox_f64())
+    });
+    assert_eq!(result.unwrap_err(), 983.0);
+    let key = scope.root_nanbox_f64(js_nanbox_pointer(
+        crate::symbol::well_known_symbol("split") as i64
+    ));
+    assert_eq!(
+        crate::proxy::js_reflect_delete(proto.get_nanbox_f64(), key.get_nanbox_f64()).to_bits(),
+        crate::value::TAG_TRUE
+    );
+}
+
 thread_local! { static ORDER: Cell<u64> = const { Cell::new(0) }; }
 fn event(n: u64) {
     ORDER.with(|o| o.set(o.get() * 10 + n));
@@ -322,6 +369,211 @@ fn matrix_call(method: &str, receiver: f64, argument: f64, third: f64) -> f64 {
         "replaceAll" => crate::regex::js_string_replace_all_js(receiver, argument, third),
         "split" => crate::regex::js_string_split_js(receiver, argument, third),
         _ => unreachable!(),
+    }
+}
+
+#[test]
+fn perex_string_methods_ignore_primitive_hooks_and_preserve_boxed_hooks_after_gc() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _force = ForcedEvacuationTestGuard::on();
+    super::perex_public::register_host_roots();
+    // Sixty complete cases mirror the exact Node 26.5.1 hook matrix. Both
+    // sides include Number, Boolean, String, BigInt and Symbol arguments.
+    for method in [
+        "match",
+        "matchAll",
+        "search",
+        "replace",
+        "replaceAll",
+        "split",
+    ] {
+        for kind in ["Number", "Boolean", "String", "BigInt", "Symbol"] {
+            for boxed in [false, true] {
+                let scope = RuntimeHandleScope::new();
+                let primitive = match kind {
+                    "Number" => scope.root_nanbox_f64(23.0),
+                    "Boolean" => scope.root_nanbox_f64(f64::from_bits(crate::value::TAG_TRUE)),
+                    "String" => text(&scope, b"23"),
+                    "BigInt" => scope.root_nanbox_f64(crate::value::js_nanbox_bigint(
+                        crate::bigint::js_bigint_from_i64(23) as i64,
+                    )),
+                    "Symbol" => {
+                        scope.root_nanbox_f64(unsafe { crate::symbol::js_symbol_new_empty() })
+                    }
+                    _ => unreachable!(),
+                };
+                let argument = scope.root_nanbox_f64(if boxed {
+                    crate::object::js_object_coerce(primitive.get_nanbox_f64())
+                } else {
+                    primitive.get_nanbox_f64()
+                });
+                assert_eq!(
+                    crate::proxy::reflect_value_is_object(argument.get_nanbox_f64()),
+                    boxed
+                );
+                let proto = scope.root_nanbox_f64(crate::object::builtin_prototype_value(kind));
+                let symbol_name = if method == "replaceAll" {
+                    "replace"
+                } else {
+                    method
+                };
+                let key = scope.root_nanbox_f64(js_nanbox_pointer(
+                    crate::symbol::well_known_symbol(symbol_name) as i64,
+                ));
+                let getter = function(
+                    &scope,
+                    crate::fn_info!(matrix_hook_getter, 0; with_declared(0)),
+                );
+                accessor(
+                    &proto,
+                    key.get_nanbox_f64(),
+                    getter.get_nanbox_f64(),
+                    f64::from_bits(TAG_UNDEFINED),
+                );
+                let input = object(&scope);
+                let source = text(&scope, b"x23y23true");
+                put(&input, b"text", source.get_nanbox_f64());
+                let convert = function(&scope, crate::fn_info!(input_text, 0; with_declared(0)));
+                put(&input, b"toString", convert.get_nanbox_f64());
+                let third = object(&scope);
+                let replacement = text(&scope, b"R");
+                put(
+                    &third,
+                    b"value",
+                    if method == "split" {
+                        2.0
+                    } else {
+                        replacement.get_nanbox_f64()
+                    },
+                );
+                let convert = function(&scope, crate::fn_info!(matrix_third, 0; with_declared(0)));
+                put(
+                    &third,
+                    if method == "split" {
+                        b"valueOf"
+                    } else {
+                        b"toString"
+                    },
+                    convert.get_nanbox_f64(),
+                );
+                ORDER.with(|o| o.set(0));
+                let result = crate::exception::catch_js_throw(|| {
+                    matrix_call(
+                        method,
+                        input.get_nanbox_f64(),
+                        argument.get_nanbox_f64(),
+                        third.get_nanbox_f64(),
+                    )
+                });
+                let result = result
+                    .map(|r| scope.root_nanbox_f64(r))
+                    .map_err(|e| scope.root_nanbox_f64(e));
+                assert_eq!(
+                    crate::proxy::js_reflect_delete(proto.get_nanbox_f64(), key.get_nanbox_f64())
+                        .to_bits(),
+                    crate::value::TAG_TRUE
+                );
+                if boxed {
+                    assert_eq!(
+                        result
+                            .unwrap_or_else(|_| panic!("boxed hook failed: {kind} {method}"))
+                            .get_nanbox_f64()
+                            .to_bits(),
+                        input.get_nanbox_f64().to_bits(),
+                        "boxed {kind} {method}"
+                    );
+                    ORDER.with(|o| assert_eq!(o.get(), 34, "boxed {kind} {method}"));
+                    continue;
+                }
+                if kind == "Symbol" {
+                    let error = match result {
+                        Err(error) => error,
+                        Ok(_) => panic!("Symbol must fail abstract ToString"),
+                    };
+                    assert_eq!(bytes(get(&error, b"name")), b"TypeError");
+                    ORDER.with(|o| assert_eq!(o.get(), if method == "split" { 12 } else { 1 }));
+                    continue;
+                }
+                let result = result
+                    .unwrap_or_else(|_| panic!("primitive operation failed: {kind} {method}"));
+                let boolean = kind == "Boolean";
+                match method {
+                    "match" => {
+                        check(&result, &[Some(if boolean { b"true" } else { b"23" })]);
+                        assert_eq!(get(&result, b"index"), if boolean { 6.0 } else { 1.0 });
+                    }
+                    "search" => {
+                        assert_eq!(result.get_nanbox_f64(), if boolean { 6.0 } else { 1.0 })
+                    }
+                    "replace" => assert_eq!(
+                        bytes(result.get_nanbox_f64()),
+                        if boolean {
+                            b"x23y23R".as_slice()
+                        } else {
+                            b"xRy23true"
+                        }
+                    ),
+                    "replaceAll" => assert_eq!(
+                        bytes(result.get_nanbox_f64()),
+                        if boolean {
+                            b"x23y23R".as_slice()
+                        } else {
+                            b"xRyRtrue"
+                        }
+                    ),
+                    "split" => check(
+                        &result,
+                        if boolean {
+                            &[Some(b"x23y23"), Some(b"")]
+                        } else {
+                            &[Some(b"x"), Some(b"y")]
+                        },
+                    ),
+                    "matchAll" => {
+                        for index in 0..=if boolean { 1 } else { 2 } {
+                            let step = scope.root_nanbox_f64(unsafe {
+                                crate::regex::dispatch_regexp_string_iterator_method(
+                                    js_nanbox_get_pointer(result.get_nanbox_f64())
+                                        as *mut crate::object::ObjectHeader,
+                                    "next",
+                                )
+                            });
+                            let done = index == if boolean { 1 } else { 2 };
+                            assert_eq!(
+                                get(&step, b"done").to_bits(),
+                                if done {
+                                    crate::value::TAG_TRUE
+                                } else {
+                                    crate::value::TAG_FALSE
+                                }
+                            );
+                            if !done {
+                                let value = scope.root_nanbox_f64(get(&step, b"value"));
+                                check(&value, &[Some(if boolean { b"true" } else { b"23" })]);
+                                assert_eq!(
+                                    get(&value, b"index"),
+                                    if boolean { 6.0 } else { (1 + index * 3) as f64 }
+                                );
+                            }
+                        }
+                    }
+                    _ => unreachable!(),
+                }
+                ORDER.with(|o| {
+                    assert_eq!(
+                        o.get(),
+                        if matches!(method, "split" | "replace" | "replaceAll") {
+                            12
+                        } else {
+                            1
+                        },
+                        "{kind} {method}"
+                    )
+                });
+            }
+        }
     }
 }
 
@@ -505,6 +757,77 @@ extern "C" fn capture_get(
     get(&state, b"capture")
 }
 
+#[test]
+fn perex_split_custom_exec_capture_values_reentrancy_and_limit_short_circuit() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _force = ForcedEvacuationTestGuard::on();
+    super::perex_public::register_host_roots();
+    let scope = RuntimeHandleScope::new();
+    let re = object(&scope);
+    let matcher = object(&scope);
+    let holder = object(&scope);
+    let state = object(&scope);
+    let result = object(&scope);
+    let capture = object(&scope);
+    let input = text(&scope, b"abc");
+    let flags = text(&scope, b"y");
+    put(&re, b"matcher", matcher.get_nanbox_f64());
+    put(&re, b"constructor", holder.get_nanbox_f64());
+    put(&re, b"flags", flags.get_nanbox_f64());
+    let ctor = function(&scope, crate::fn_info!(factory, 2; with_declared(2)));
+    symbol(&holder, "species", ctor.get_nanbox_f64());
+    put(&state, b"input", input.get_nanbox_f64());
+    put(&state, b"result", result.get_nanbox_f64());
+    put(&state, b"capture", capture.get_nanbox_f64());
+    let exec = captured(
+        &scope,
+        crate::fn_info!(custom_exec, 1; with_declared(1)),
+        &state,
+    );
+    put(&matcher, b"exec", exec.get_nanbox_f64());
+    put(&result, b"length", 3.0);
+    let getter_fn = captured(
+        &scope,
+        crate::fn_info!(capture_get, 0; with_declared(0)),
+        &state,
+    );
+    getter(&result, b"1", &getter_fn);
+    let throws = function(&scope, crate::fn_info!(throwing, 0; with_declared(0)));
+    getter(&result, b"0", &throws);
+    getter(&result, b"index", &throws);
+    put(&capture, b"toString", throws.get_nanbox_f64());
+    let forward_before = forward_splits();
+    let before = input.get_nanbox_f64().to_bits();
+    let out = scope.root_nanbox_f64(api::finish(split::regexp(
+        re.get_nanbox_f64(),
+        input.get_nanbox_f64(),
+        -1.0,
+    )));
+    assert!(
+        crate::gc::kept_in_place(before, input.get_nanbox_f64().to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert_eq!(get(&out, b"length"), 4.0);
+    assert_eq!(bytes(item(&out, 0)), b"a");
+    assert_eq!(item(&out, 1).to_bits(), capture.get_nanbox_f64().to_bits());
+    assert_eq!(item(&out, 2).to_bits(), TAG_UNDEFINED);
+    assert_eq!(bytes(item(&out, 3)), b"c");
+    getter(&result, b"length", &throws);
+    let out = scope.root_nanbox_f64(api::finish(split::regexp(
+        re.get_nanbox_f64(),
+        input.get_nanbox_f64(),
+        1.0,
+    )));
+    check(&out, &[Some(b"a")]);
+    assert_eq!(
+        forward_splits(),
+        forward_before,
+        "a custom exec must keep the per-position sticky loop"
+    );
+}
+
 extern "C" fn throwing_hook(
     _: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
@@ -513,6 +836,36 @@ extern "C" fn throwing_hook(
 ) -> f64 {
     gc_collect_minor();
     crate::exception::test_throw(984.0)
+}
+
+#[test]
+fn perex_split_collecting_throw_releases_native_arguments() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _force = ForcedEvacuationTestGuard::on();
+    super::perex_public::register_host_roots();
+    let scope = RuntimeHandleScope::new();
+    let input = text(&scope, b"abc");
+    let sep = object(&scope);
+    let method = function(&scope, crate::fn_info!(throwing_hook, 2; with_declared(2)));
+    symbol(&sep, "split", method.get_nanbox_f64());
+    // A young object whose move proves the throwing hook's collection ran.
+    let previous = object(&scope);
+    let roots = RuntimeHandleScope::active_len_for_tests();
+    let live = external_side_live_bytes();
+    let before = previous.get_nanbox_f64().to_bits();
+    let error = crate::exception::catch_js_throw(|| {
+        crate::regex::js_string_split_js(input.get_nanbox_f64(), sep.get_nanbox_f64(), -1.0)
+    })
+    .unwrap_err();
+    assert_eq!(error, 984.0);
+    assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
+    assert_eq!(external_side_live_bytes(), live);
+    assert!(
+        crate::gc::kept_in_place(previous.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
 }
 
 #[test]
@@ -544,6 +897,100 @@ fn perex_split_raw_payloads_preserve_bytes_and_use_nonempty_byte_delimiters() {
         live,
         "KMP scratch must be released"
     );
+}
+
+#[test]
+fn perex_split_raw_copy_reacquires_moved_storage_and_cleans_up_partial_output() {
+    use crate::regex::perex_literal_bytes::copy_bytes;
+    use crate::regex::perex_runtime::EngineError;
+    use perex::{Budget, executor::ExecError};
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _force = ForcedEvacuationTestGuard::on();
+    super::perex_public::register_host_roots();
+    let scope = RuntimeHandleScope::new();
+    let mut source = vec![b'a'; 4096];
+    source[0] = 0x80;
+    source[15..18].copy_from_slice(b"\xed\xa0\x80");
+    source[4095] = 0xf0;
+    let input = scope.root_string_ptr(crate::string::js_string_from_bytes(
+        source.as_ptr(),
+        source.len() as u32,
+    ));
+    let before = handle_address::<crate::StringHeader>(&input);
+    let roots = RuntimeHandleScope::active_len_for_tests();
+    let live = external_side_live_bytes();
+    let mut polls = 0;
+    {
+        let local = RuntimeHandleScope::new();
+        let result = copy_bytes(
+            &input,
+            0,
+            source.len(),
+            &mut Budget::new(1_000_000),
+            17,
+            &mut || {
+                polls += 1;
+                gc_collect_minor();
+                Ok(())
+            },
+        )
+        .unwrap();
+        let result = local.root_string_ptr(result);
+        assert_eq!(bytes(handle_string_value(&result)), source);
+        result.with_const_ptr::<crate::StringHeader, _>(|p| unsafe {
+            assert_eq!((*p).utf16_len, 4094);
+            assert_ne!(
+                (*p).flags & crate::string::STRING_FLAG_HAS_LONE_SURROGATES,
+                0
+            );
+        });
+    }
+    assert!(polls > 20);
+    assert!(
+        crate::gc::kept_in_place(handle_address::<crate::StringHeader>(&input), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
+    assert_eq!(external_side_live_bytes(), live);
+    // 242 polls finish measurement; this cancellation occurs while a rooted,
+    // partly initialized final result exists in the second pass.
+    let mut polls = 0;
+    let result = copy_bytes(
+        &input,
+        0,
+        source.len(),
+        &mut Budget::new(1_000_000),
+        17,
+        &mut || {
+            polls += 1;
+            gc_collect_minor();
+            if polls == 245 {
+                Err(EngineError::Cancelled)
+            } else {
+                Ok(())
+            }
+        },
+    );
+    assert!(matches!(result, Err(EngineError::Cancelled)));
+    assert_eq!(polls, 245);
+    assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
+    assert_eq!(external_side_live_bytes(), live);
+    let result = copy_bytes(
+        &input,
+        0,
+        source.len(),
+        &mut Budget::new(source.len() + 17),
+        17,
+        &mut || Ok(()),
+    );
+    assert!(matches!(
+        result,
+        Err(EngineError::Execution(ExecError::WorkLimit))
+    ));
+    assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
+    assert_eq!(external_side_live_bytes(), live);
 }
 
 extern "C" fn primitive_result(
@@ -830,6 +1277,48 @@ fn perex_numeric_arguments_reject_bigint_after_observable_primitive_conversion()
 
 fn forward_splits() -> usize {
     split::FORWARD_SPLITS.with(Cell::get)
+}
+
+#[test]
+fn perex_split_short_ascii_captures_are_inline_and_survive_collection() {
+    if !crate::object::method_site::run_with_fresh_worker_gate(
+        "gc::tests::runtime_roots::perex_split::perex_split_short_ascii_captures_are_inline_and_survive_collection",
+    ) {
+        return;
+    }
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _force = ForcedEvacuationTestGuard::on();
+    super::perex_public::register_host_roots();
+    let scope = RuntimeHandleScope::new();
+    let input = text(&scope, b"a\0b,12345,123456,");
+    let separator = regex(&scope, b"(,)(x)?", b"");
+    let before = forward_splits();
+    let out = run(&scope, &input, &separator, -1.0);
+    assert_eq!(forward_splits(), before + 1);
+    for index in [0, 1, 3, 4, 7, 9] {
+        assert!(crate::value::JSValue::from_bits(item(&out, index).to_bits()).is_short_string());
+    }
+    assert!(crate::value::JSValue::from_bits(item(&out, 6).to_bits()).is_string());
+    let cycles = crate::gc::collections_run();
+    gc_collect_minor();
+    assert!(crate::gc::collections_run() > cycles);
+    check(
+        &out,
+        &[
+            Some(b"a\0b"),
+            Some(b","),
+            None,
+            Some(b"12345"),
+            Some(b","),
+            None,
+            Some(b"123456"),
+            Some(b","),
+            None,
+            Some(b""),
+        ],
+    );
 }
 
 /// Split's forward search (#10165) returns exactly the specification's

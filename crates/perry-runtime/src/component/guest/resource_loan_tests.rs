@@ -5,6 +5,56 @@ use crate::component::guest::frame as abi;
 use std::sync::atomic::Ordering;
 
 #[test]
+fn committed_loans_block_disposal_and_transfer_until_every_borrower_retires() {
+    let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    crate::gc::gc_init();
+    let scope = RuntimeHandleScope::new();
+    let _registry = Registry::new(&scope);
+    let _ops = TestOps::new(record_drop);
+    let owner = scope.root_nanbox_f64(wrap(4, 1, 0, true, undefined(), undefined()));
+    let alias = scope.root_nanbox_f64(method(owner.get_nanbox_f64(), b"borrow"));
+    let mut borrowers = Vec::new();
+    for _ in 0..2 {
+        let mut frame = Frame::allocate_guest_frame();
+        for resource in [owner.get_nanbox_f64(), alias.get_nanbox_f64()] {
+            let slot = frame.add(resource);
+            assert_eq!(frame.guard(|f| lower(f, slot, 4, false, false)), 1);
+        }
+        frame.guard(commit);
+        frame.guard(commit); // A repeat commit cannot acquire another lease.
+        assert!(frame.error().is_none());
+        borrowers.push(frame);
+    }
+    assert_eq!(get(data(owner.get_nanbox_f64()), BORROW_COUNT), 2.0);
+    let before = owner.get_nanbox_f64().to_bits();
+    crate::gc::gc_collect_minor();
+    assert!(
+        crate::gc::kept_in_place(before, owner.get_nanbox_f64().to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    for remaining in [2.0, 1.0] {
+        assert!(
+            crate::exception::catch_js_throw(|| method(owner.get_nanbox_f64(), b"dispose"))
+                .is_err()
+        );
+        let mut transfer = Frame::allocate_guest_frame();
+        let slot = transfer.add(owner.get_nanbox_f64());
+        transfer.guard(|f| lower(f, slot, 4, true, false));
+        assert!(transfer.error().is_some());
+        assert_eq!(get(data(owner.get_nanbox_f64()), STATE), OWNED);
+        assert_eq!(get(data(owner.get_nanbox_f64()), BORROW_COUNT), remaining);
+        assert_eq!(COLLECTED.load(Ordering::SeqCst), 0);
+        drop(borrowers.pop());
+    }
+    assert_eq!(get(data(owner.get_nanbox_f64()), BORROW_COUNT), 0.0);
+    method(owner.get_nanbox_f64(), b"dispose");
+    method(owner.get_nanbox_f64(), b"dispose");
+    assert_eq!(COLLECTED.load(Ordering::SeqCst), 1 << 8);
+}
+
+#[test]
 fn a_loan_started_after_lowering_prevents_partial_ownership_commit() {
     crate::gc::gc_init();
     let scope = RuntimeHandleScope::new();

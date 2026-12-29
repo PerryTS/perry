@@ -2,6 +2,16 @@
 use super::super::*;
 use super::support::*;
 
+#[test]
+fn private_storage_identity_and_value_survive_copied_minor() {
+    private_storage_move(false);
+}
+
+#[test]
+fn shape_evaluation_brand_and_private_storage_survive_copied_minor() {
+    private_storage_move(true);
+}
+
 fn private_storage_move(on_shape: bool) {
     let _guard = CopyingNurseryTestGuard::new(3);
     gc_register_mutable_root_scanner(crate::object::scan_private_lexical_brand_roots_mut);

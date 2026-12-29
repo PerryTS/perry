@@ -82,6 +82,63 @@ fn json_deferral_small_heap_allowance_scales_without_an_absolute_floor() {
 }
 
 #[test]
+fn json_deferral_returns_then_discards_siblings_before_actual_moving_collection() {
+    let _isolation = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _state = StateGuard::new();
+    let _pacing = policy::force_moving_gc_pacing();
+    let _schedule = schedule::ScheduleGuard::off();
+    let _moving = knob_overrides::ForcedEvacuationTestGuard::on();
+    let _cap = policy::ScavengeNurseryCapTestGuard::due_at_bytes(1);
+    let _trace = policy::TestGcTraceCaptureGuard::force_enabled();
+    let scope = RuntimeHandleScope::new();
+    unsafe {
+        let before = gc_total_collection_count();
+        let value = parse_records();
+        assert_eq!(
+            gc_total_collection_count(),
+            before,
+            "parse completion must return first"
+        );
+        assert!(
+            matches!(JSON_DEFERRAL.with(Cell::get), Deferral::Waiting { .. }),
+            "the actual JSON boundary must grant the allowance"
+        );
+        let parent = scope.root_nanbox_u64(value.bits());
+        let child = scope.root_nanbox_u64(first_child(value).bits());
+        let original = child.get_nanbox_u64();
+        for _ in 0..MAX_SAFEPOINTS {
+            js_gc_loop_safepoint();
+            assert_eq!(gc_total_collection_count(), before);
+            assert!(GC_SAFEPOINT_PENDING.with(Cell::get), "debt must stay armed");
+        }
+        parent.set_nanbox_u64(crate::JSValue::undefined().bits());
+        // The one retained child stays live, but the other 999 records can die
+        // before the collector ever sees them. The third poll MUST collect.
+        reset_scan_fallback_counters();
+        js_gc_loop_safepoint();
+        assert!(gc_total_collection_count() > before);
+        assert_eq!(safepoint_drain_count(SafepointDrainKind::NurseryMinor), 1);
+        let trace = take_test_last_gc_trace_json().expect("the deferred collection must emit");
+        let copied = trace["copying_nursery"]["copied_objects"].as_u64().unwrap();
+        assert!(
+            copied > 0 && copied < 100,
+            "must copy the child, not 999 siblings: {copied}"
+        );
+        assert!(
+            crate::gc::kept_in_place(child.get_nanbox_u64(), original),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        let child = crate::JSValue::from_bits(child.get_nanbox_u64());
+        assert_eq!(
+            crate::object::js_object_get_field(child.as_pointer(), 0).as_number(),
+            0.0
+        );
+        assert_eq!(JSON_DEFERRAL.with(Cell::get), Deferral::Available);
+    }
+}
+
+#[test]
 fn json_deferral_repeated_parses_cannot_renew_bytes_or_poll_allowance() {
     let _isolation = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();

@@ -138,6 +138,20 @@ fn collect_over_a_family_object(cycle: Cycle, sabotaged: bool) -> Result<(u32, b
 }
 
 #[test]
+fn a_minor_scans_a_family_object_through_its_static_plan_and_moves_every_child() {
+    let (hits, intact) =
+        collect_over_a_family_object(Cycle::Minor, false).expect("minor must not panic");
+    assert!(
+        hits > 0,
+        "premise: the minor must scan through the static plan"
+    );
+    assert!(
+        intact,
+        "every field's young child must be evacuated and rewritten"
+    );
+}
+
+#[test]
 fn a_full_mark_scans_a_family_object_through_its_static_plan_and_keeps_every_child() {
     let (hits, intact) =
         collect_over_a_family_object(Cycle::FullMark, false).expect("full mark must not panic");

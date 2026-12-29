@@ -65,6 +65,65 @@ pub(super) fn method(value: f64, name: &[u8]) -> f64 {
 }
 
 #[test]
+fn collected_owners_drop_once_while_borrows_and_reused_handles_remain_live() {
+    let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    crate::gc::gc_init();
+    let scope = RuntimeHandleScope::new();
+    let _registry = Registry::new(&scope);
+    let _ops = TestOps::new(record_drop);
+    let borrowed = scope.root_nanbox_f64(undefined());
+    let weak = scope.root_nanbox_f64(undefined());
+    let original;
+    {
+        let temporary = RuntimeHandleScope::new();
+        wrap(4, 1, 0, true, undefined(), undefined());
+        let owner = temporary.root_nanbox_f64(wrap(4, 2, 0, true, undefined(), undefined()));
+        original = owner.get_nanbox_f64().to_bits();
+        weak.set_nanbox_f64(crate::value::js_nanbox_pointer(
+            crate::weakref::js_weakref_new(owner.get_nanbox_f64()) as i64,
+        ));
+        borrowed.set_nanbox_f64(method(owner.get_nanbox_f64(), b"borrow"));
+        let explicit = temporary.root_nanbox_f64(wrap(4, 3, 0, true, undefined(), undefined()));
+        method(explicit.get_nanbox_f64(), b"dispose");
+        method(explicit.get_nanbox_f64(), b"dispose");
+        let mut transfer = Frame::allocate_guest_frame();
+        let old = owned(&mut transfer, 4, 4);
+        transfer.guard(|f| lower(f, old, 4, true, false));
+        transfer.guard(commit);
+        assert!(transfer.error().is_none());
+    }
+    // Canonical handles are reusable; this owner is distinct from the old
+    // transferred wrapper even though its type and numeric handle are equal.
+    let renewed = scope.root_nanbox_f64(wrap(4, 4, 0, true, undefined(), undefined()));
+    crate::gc::gc_collect_minor();
+    let moved = crate::weakref::js_weakref_deref(weak.get_nanbox_f64());
+    assert!(!JSValue::from_bits(moved.to_bits()).is_undefined());
+    assert!(
+        crate::gc::kept_in_place(moved.to_bits(), original),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    crate::promise::js_promise_run_microtasks();
+    assert_eq!(COLLECTED.load(Ordering::SeqCst), (1 << 8) + (1 << 24));
+    assert_eq!(get(live(borrowed.get_nanbox_f64()), HANDLE), 2.0);
+    assert_eq!(get(live(renewed.get_nanbox_f64()), HANDLE), 4.0);
+    borrowed.set_nanbox_f64(undefined());
+    method(renewed.get_nanbox_f64(), b"dispose");
+    method(renewed.get_nanbox_f64(), b"dispose");
+    crate::gc::gc_collect_minor();
+    crate::promise::js_promise_run_microtasks();
+    assert_eq!(COLLECTED.load(Ordering::SeqCst), 0x0101010100);
+    crate::gc::gc_collect_minor();
+    crate::promise::js_promise_run_microtasks();
+    assert_eq!(
+        COLLECTED.load(Ordering::SeqCst),
+        0x0101010100,
+        "no destructor may repeat"
+    );
+}
+
+#[test]
 fn a_failed_drop_retires_the_finalizer_state_before_propagating_its_exception() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();

@@ -58,6 +58,146 @@ fn json_construction_during_incremental_marking_preserves_black_births() {
 }
 
 #[test]
+fn json_construction_wide_record_is_traced_in_place_and_keeps_sparse_children() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuation = ForcedEvacuationTestGuard::on();
+    register_runtime_handle_root_scanner_for_tests();
+    gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
+    let source = format!(
+        "{{{}}}",
+        (0..super::json_key_lifetime::fields_born_old())
+            .map(|i| {
+                let value = if i % 509 == 0 || i == super::json_key_lifetime::fields_born_old() - 1
+                {
+                    format!(r#"{{"child":{i}}}"#)
+                } else {
+                    i.to_string()
+                };
+                format!(r#""key{i}":{value}"#)
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let scope = RuntimeHandleScope::new();
+    unsafe {
+        let value = parse(&source);
+        let record = value.as_pointer::<u8>() as usize;
+        assert!(
+            crate::arena::pointer_in_nursery(record) && crate::arena::is_large_storage(record),
+            "a wide record's storage is young large storage"
+        );
+        let root = scope.root_nanbox_u64(value.bits());
+        // The generic indexed getter has a pre-existing 10,000-slot guard.
+        // Verify the final physical slot directly after proving its bounds.
+        let last_child = |value: crate::JSValue| {
+            assert_eq!(
+                crate::object::object_live_slot_count(value.as_pointer()),
+                super::json_key_lifetime::fields_born_old() as u32
+            );
+            let slots = value
+                .as_pointer::<u8>()
+                .add(std::mem::size_of::<crate::ObjectHeader>())
+                .cast::<crate::JSValue>();
+            (*slots.add(super::json_key_lifetime::fields_born_old() - 1)).bits()
+        };
+        let last_before = last_child(value);
+        assert!(crate::JSValue::from_bits(last_before).is_pointer());
+        gc_collect_minor();
+        let live = crate::JSValue::from_bits(root.get_nanbox_u64());
+        assert_eq!(
+            live.as_pointer::<u8>() as usize,
+            record,
+            "promoted at its address"
+        );
+        assert!(crate::arena::pointer_in_old_gen(record));
+        let last_after = last_child(live);
+        assert!(
+            crate::gc::kept_in_place(last_before, last_after),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        assert_eq!(
+            output(live),
+            serde_json::from_str::<serde_json::Value>(&source).unwrap()
+        );
+    }
+}
+
+#[test]
+fn json_construction_fifty_thousand_records_are_traced_in_place() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuation = ForcedEvacuationTestGuard::on();
+    register_runtime_handle_root_scanner_for_tests();
+    gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
+    let source = format!(
+        "[{}]",
+        (0..50_000)
+            .map(|i| format!(r#"{{"id":{i},"text":"child value {i}","values":[{i},true,null]}}"#))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let scope = RuntimeHandleScope::new();
+    unsafe {
+        let before = gc_collection_count();
+        let value = parse(&source);
+        assert_eq!(
+            gc_collection_count(),
+            before,
+            "construction must not collect"
+        );
+        let root = scope.root_nanbox_u64(value.bits());
+        let child_before = crate::array::js_array_get(value.as_pointer(), 23_456).bits();
+        let records = value.as_pointer::<u8>() as usize;
+        assert!(
+            crate::arena::pointer_in_nursery(records) && crate::arena::is_large_storage(records),
+            "the record array is young large storage"
+        );
+        gc_collect_minor();
+        assert!(gc_collection_count() > before);
+        let live = crate::JSValue::from_bits(root.get_nanbox_u64());
+        let child_after = crate::array::js_array_get(live.as_pointer(), 23_456).bits();
+        assert!(
+            crate::gc::kept_in_place(child_before, child_after),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        assert_eq!(
+            output(live),
+            serde_json::from_str::<serde_json::Value>(&source).unwrap()
+        );
+    }
+}
+
+#[test]
+fn json_construction_retaining_one_child_does_not_retain_its_batch() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuation = ForcedEvacuationTestGuard::on();
+    register_runtime_handle_root_scanner_for_tests();
+    gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
+    let scope = RuntimeHandleScope::new();
+    unsafe {
+        let source = format!(
+            "[{}]",
+            (0..1_000)
+                .map(|i| format!(r#"{{"id":{i},"name":"retained child {i}"}}"#))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        let value = parse(&source);
+        let child = crate::array::js_array_get(value.as_pointer(), 417);
+        let root = scope.root_nanbox_u64(child.bits());
+        // No root for the parent array or any sibling.
+        let trace = collect_minor_trace(GcTriggerKind::Direct);
+        assert_ne!(root.get_nanbox_u64(), child.bits());
+        assert_eq!(
+            output(crate::JSValue::from_bits(root.get_nanbox_u64())),
+            serde_json::json!({"id":417,"name":"retained child 417"})
+        );
+    }
+}
+
+#[test]
 fn json_construction_growth_mixed_layouts_and_errors_leave_a_walkable_heap() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();

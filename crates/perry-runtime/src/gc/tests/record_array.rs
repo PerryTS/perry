@@ -79,6 +79,86 @@ fn record_array_head_exposes_exactly_its_buffer_edge() {
 }
 
 #[test]
+fn record_array_head_and_buffer_move_together_in_a_minor() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let arr = js_record_array_new(WORDS as u32, 3);
+    js_shadow_slot_set(0, arr.to_bits());
+    for i in 0..5 {
+        js_record_array_push(rooted(), record(i).as_ptr());
+    }
+    let before = head();
+    let buffer_before = unsafe { (*before).elems };
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    let after = head();
+    assert!(
+        crate::gc::kept_in_place(after, before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    let buffer_after = unsafe { (*after).elems };
+    assert!(
+        crate::gc::kept_in_place(buffer_after, buffer_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(build_valid_pointer_set().contains(&(buffer_after as usize)));
+    assert_records(5);
+}
+
+#[test]
+fn record_array_old_head_growing_into_a_young_buffer_is_remembered() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let arr = js_record_array_new(WORDS as u32, 3);
+    js_shadow_slot_set(0, arr.to_bits());
+    for i in 0..4 {
+        js_record_array_push(rooted(), record(i).as_ptr());
+    }
+    for _ in 0..4 {
+        if crate::arena::pointer_in_old_gen(head() as usize) {
+            break;
+        }
+        gc_collect_minor();
+    }
+    let header = head();
+    assert!(
+        crate::arena::pointer_in_old_gen(header as usize),
+        "fixture: the head was promoted"
+    );
+    assert_records(4);
+    unsafe {
+        assert_eq!((*header).capacity, 4);
+    }
+    reset_remembered_set();
+
+    // The fifth push grows: a nursery buffer installed in the old head.
+    js_record_array_push(rooted(), record(4).as_ptr());
+    assert_eq!(head(), header, "an old head stays put");
+    let young_buffer = unsafe { (*header).elems } as usize;
+    assert!(crate::arena::pointer_in_nursery(young_buffer));
+    assert!(
+        crate::pheap::remset_len() > 0,
+        "the buffer install must remember the old head"
+    );
+    // Churn, so a buffer the minor missed would be overwritten.
+    for _ in 0..64 {
+        young_leaf();
+    }
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    let buffer = unsafe { (*header).elems } as usize;
+    assert!(
+        crate::gc::kept_in_place(buffer, young_buffer),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(build_valid_pointer_set().contains(&buffer));
+    for _ in 0..64 {
+        young_leaf();
+    }
+    assert_records(5);
+    collect_full();
+    assert_records(5);
+}
+
+#[test]
 fn record_array_grows_to_ten_thousand_records_across_collections() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();

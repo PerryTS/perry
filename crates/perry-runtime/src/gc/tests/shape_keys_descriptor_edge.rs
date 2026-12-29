@@ -202,6 +202,156 @@ fn collect_and_report(suppress_edge: bool) -> Option<(KeysEdge, KeysEdge)> {
     ))
 }
 
+#[test]
+fn a_keys_array_reachable_only_through_the_descriptor_survives_and_is_rewritten() {
+    let _guard = CopyingNurseryTestGuard::new(2);
+    let (before, after) = collect_and_report(false)
+        .expect("#8112: the receiver must move for this cycle to be discriminating");
+
+    assert!(
+        crate::gc::kept_in_place(after.keys, before.keys),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        !after.forwarded,
+        "#8112: the descriptor names a FORWARDED header at {:#x}; the rewrite \
+         followed only one hop",
+        after.keys
+    );
+    assert!(
+        after.is_array,
+        "#8112: the descriptor no longer names an array after the move \
+         (keys {:#x})",
+        after.keys
+    );
+    assert_eq!(
+        after.logical_key_count, before.logical_key_count,
+        "#8112: the rewrite must not disturb the descriptor's other facts"
+    );
+}
+
+/// #9706: the reverse indices are keyed by the keys ADDRESS. After a copying
+/// minor moves the keys array, the metadata scan must re-key the family and
+/// the exact-facts accelerator, so that interning the moved facts answers the
+/// SAME id (a fresh id would be a duplicate descriptor per collection) and
+/// the stale address answers nothing.
+#[test]
+fn the_reverse_indices_follow_a_moved_keys_array() {
+    let _guard = CopyingNurseryTestGuard::new(2);
+    // The record rewrite comes from the receiver's own edge; the re-keying
+    // is the metadata scanner's job, which production registers at gc init
+    // and a unit test must register itself (as the recycled-keys fixtures do).
+    gc_register_mutable_root_scanner(shapes::scan_shape_table_rekey_mut);
+    let (before, after) = collect_and_report(false)
+        .expect("#9706: the receiver must move for this cycle to be discriminating");
+    assert!(
+        crate::gc::kept_in_place(after.keys, before.keys),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    let obj = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::ObjectHeader;
+    let id = unsafe { shapes::object_shape_stamp(obj) };
+    assert!(shapes::is_layout_word(id.0), "the receiver stays stamped");
+    // A family is every descriptor on one keys ARRAY, and one canonical
+    // backing serves a whole growth chain: the receiver's `[k0, k1]` shares
+    // it with the `[k0]` it grew from. All of them follow the move.
+    let family = shapes::test_shape_ids_for_keys(after.keys as usize);
+    assert!(
+        family.contains(&id),
+        "#9706: the family index must be re-keyed to the forwarded address \
+         (before={:#x} after={:#x} family={family:?} under-before={:?} record-keys={:#x})",
+        before.keys,
+        after.keys,
+        shapes::test_shape_ids_for_keys(before.keys as usize),
+        unsafe { shapes::object_shape_descriptor(obj) }
+            .map(|d| d.keys)
+            .unwrap_or(0)
+    );
+    for member in &family {
+        assert_eq!(
+            shapes::test_descriptor_for_retained_word(*member).map(|d| d.keys),
+            Some(after.keys),
+            "#9706: family member {member:?} still names another array"
+        );
+    }
+    assert!(
+        shapes::test_shape_ids_for_keys(before.keys as usize).is_empty(),
+        "#9706: nothing may stay indexed under the from-space address"
+    );
+    let descriptor = unsafe { shapes::object_shape_descriptor(obj) }.expect("published");
+    assert_eq!(descriptor.keys, after.keys);
+    // Every identity fact of the receiver's descriptor, the store kind
+    // (charter step 3) included: a class-less unmarked receiver is
+    // `OrdinaryUnmarked`, not the keys-only default.
+    assert_eq!(
+        shapes::shape_descriptor_ensure_with_generation(
+            after.keys as usize as *const crate::ArrayHeader,
+            descriptor.logical_key_count,
+            descriptor.live_inline_slot_count,
+            descriptor.semantic_generation,
+            descriptor.object_kind,
+            descriptor.proto_id,
+            crate::object::shapes::ReceiverFacts::NONE,
+        ),
+        Ok(id),
+        "#9706: interning the moved facts must answer the existing id, not mint a duplicate"
+    );
+}
+
+#[test]
+fn keys_edge_sabotage_is_detected() {
+    let _guard = CopyingNurseryTestGuard::new(2);
+    let (before, after) = collect_and_report(true)
+        .expect("#8112: the receiver must move for this cycle to be discriminating");
+
+    // With the descriptor edge gone, nothing marked the keys array and nothing rewrote
+    // the record. The detector above must be able to SEE that: either the
+    // descriptor still names the from-space address, or the dead-owner prune
+    // removed the descriptor outright. What it must NOT be is a live, moved,
+    // correctly-named array — that would mean the assertions in the test above
+    // are satisfied by something other than the descriptor edge.
+    let correctly_rewritten = after.keys != 0
+        && after.keys != before.keys
+        && !after.forwarded
+        && after.is_array
+        && after.logical_key_count == before.logical_key_count;
+    assert!(
+        !correctly_rewritten,
+        "#8112 SABOTAGE ARM: with the descriptor edge suppressed, the keys array \
+         was still rooted and rewritten \
+         ({:#x} -> {:#x}). Something other than the edge under test is keeping \
+         it alive, so a green run of \
+         `a_keys_array_reachable_only_through_the_descriptor_survives_and_is_rewritten` \
+         proves nothing.",
+        before.keys, after.keys
+    );
+}
+
+#[test]
+fn a_keys_array_whose_last_carrier_died_is_still_reclaimed() {
+    let _guard = CopyingNurseryTestGuard::new(2);
+    build_two_key_object(0, b"e8112_dead_");
+    use_owned_fixture_keys(0);
+    let obj = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::ObjectHeader;
+    let shape_id = unsafe { shapes::object_shape_stamp(obj) };
+    assert!(shapes::test_descriptor_for_retained_word(shape_id).is_some());
+
+    // Drop the only root. An immortality bug is as real as a use-after-free:
+    // if the descriptor table ever became an UNCONDITIONAL root for `keys`,
+    // this descriptor would outlive every object that ever carried it and the
+    // dead-key prune would go circular ("is the keys array dead?" can never be
+    // yes once the asker roots it).
+    js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
+    js_shadow_slot_set(1, ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+
+    assert!(
+        shapes::shape_is_retired(shape_id),
+        "#8112: the descriptor for a shape no live object carries any more must \
+         be reclaimed by the dead-key prune; it survived, which is what \
+         unconditional table rooting would look like"
+    );
+}
+
 #[derive(Clone, Copy, Debug)]
 struct RecycledKeysReport {
     replacement_before: usize,
@@ -274,6 +424,52 @@ fn collect_recycled_keys_report(suppress_type_check: bool) -> RecycledKeysReport
     shapes::test_clear_shape_table();
     js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
     report
+}
+
+#[test]
+fn recycled_non_array_shape_keys_are_dropped_after_a_copying_minor() {
+    let report = collect_recycled_keys_report(false);
+    assert!(
+        report.copied_objects > 0,
+        "the fixture requires a copying minor; copied_objects was zero"
+    );
+    assert!(
+        crate::gc::kept_in_place(report.replacement_after, report.replacement_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        !report.old_index_exists && !report.new_index_exists,
+        "a stale shape index must be neither retained at {:#x} nor rekeyed onto \
+         the replacement closure at {:#x}",
+        report.replacement_before,
+        report.replacement_after
+    );
+    assert_eq!(
+        report.descriptor_keys, None,
+        "a descriptor whose keys address was recycled by a closure must be removed"
+    );
+}
+
+#[test]
+fn recycled_non_array_shape_keys_sabotage_is_detected() {
+    let report = collect_recycled_keys_report(true);
+    assert!(
+        report.copied_objects > 0,
+        "the sabotage fixture requires a copying minor; copied_objects was zero"
+    );
+    assert!(
+        crate::gc::kept_in_place(report.replacement_after, report.replacement_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+
+    // Suppressing the new type check re-creates the bug: metadata follows the
+    // closure's forwarding record and transfers both shape records onto it.
+    assert!(
+        report.new_index_exists && report.descriptor_keys == Some(report.replacement_after as u64),
+        "SABOTAGE ARM: suppressing recycled-address validation did not preserve \
+         and rekey the stale shape records, so the green fix arm proves nothing \
+         (report: {report:?})"
+    );
 }
 
 #[test]
@@ -374,6 +570,39 @@ fn synchronous_full_trace_retires_only_uncarried_semantic_shapes() {
     shapes::test_clear_shape_table();
 }
 
+/// Incremental full marking is sliced across mutator turns, so its receiver
+/// notes are deliberately not an exact liveness census. It may rotate the
+/// epoch, but it must leave uncarried retirement to a synchronous full trace.
+#[test]
+fn budgeted_full_trace_does_not_retire_from_a_partial_carrier_census() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    shapes::test_clear_shape_table();
+    crate::arena::arena_reset_all_blocks_to_zero();
+
+    let shape_id = build_unrooted_keyless_semantic_shape(0);
+    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
+    let mut first = JsGcStepResult::default();
+    assert_eq!(
+        js_gc_step_work_units(1, &mut first),
+        JS_GC_STEP_STATUS_ACTIVE
+    );
+    assert_eq!(first.collection_kind, GcCollectionKind::Full.ffi_code());
+    let completed = complete_budgeted_gc_cycle();
+    assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
+    assert!(
+        shapes::test_descriptor_for_retained_word(LayoutWord(shape_id)).is_some(),
+        "#9726: a budgeted trace must not retire from its partial carrier notes"
+    );
+
+    collect_synchronous_full_trace();
+    assert!(
+        shapes::shape_is_retired(LayoutWord(shape_id)),
+        "the next complete full trace must retire the same uncarried descriptor"
+    );
+    shapes::test_clear_shape_table();
+}
+
 fn build_transition_cache_target_then_drop(slot: u32) -> (u32, u32) {
     // Model the process-lifetime module global that can birth the predecessor
     // again after no receiver currently carries it.
@@ -447,4 +676,102 @@ fn transition_cache_target_survives_and_can_restamp_after_full_trace() {
     shapes::test_reset_cached_transition_stamps();
     js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
     shapes::test_clear_shape_table();
+}
+
+/// Check reclaimed STORAGE, not merely a weak table entry disappearing.
+#[test]
+fn dead_canonical_cache_list_storage_is_reused() {
+    use crate::object::canonical_keys::{CanonicalKeys, SharedLayout, canonicalize};
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    crate::object::canonical_keys::reset_for_test();
+    crate::arena::arena_reset_all_blocks_to_zero();
+    super::support::isolate_runtime_layout_blocks();
+    let raw = crate::array::js_array_alloc(1);
+    let raw = crate::array::js_array_push(raw, crate::JSValue::from_bits(crate::value::TAG_HOLE));
+    let list: CanonicalKeys = unsafe { canonicalize(&SharedLayout::shape_cache_entry(), raw, 1) };
+    let addr = list.addr();
+    let capacity = unsafe { (*list.as_ptr()).capacity };
+    collect_synchronous_full_trace();
+    // Full sweep must return the actual dead old cell. Weak-table pruning alone
+    // would also pass with never-reclaimed long-lived allocation.
+    let mut reused = false;
+    for _ in 0..64 {
+        let next = crate::array::js_array_alloc_canonical_keys(capacity, false, false);
+        reused |= next as usize == addr;
+    }
+    assert!(
+        reused,
+        "the dead canonical list's storage was not returned to the allocator"
+    );
+}
+
+/// The collector is itself a writer of published key elements. A live
+/// prefix and its full list have separate headers/storage even after moving.
+#[test]
+fn canonical_prefix_and_full_list_survive_element_rewrites() {
+    use crate::object::canonical_keys::{SharedLayout, canonicalize, extend_key};
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    super::support::register_runtime_handle_root_scanner_for_tests();
+    // The shape table's descriptors name those same young lists; its weak
+    // rewrite must run too, or a descriptor keeps a moved list's old address.
+    gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
+    crate::object::canonical_keys::reset_for_test();
+    let scope = RuntimeHandleScope::new();
+    let raw = scope.root_raw_mut_ptr(crate::array::js_array_alloc(3));
+    for name in [
+        "moving_prefix_first",
+        "moving_prefix_second",
+        "moving_prefix_third",
+    ] {
+        let k = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        let next =
+            raw.with_mut_ptr(|a| crate::array::js_array_push(a, crate::JSValue::string_ptr(k)));
+        raw.set_raw_mut_ptr(next);
+    }
+    let proof = SharedLayout::shape_cache_entry();
+    let full = unsafe { raw.with_const_ptr(|a| canonicalize(&proof, a, 3)) };
+    let full = scope.root_raw_mut_ptr(full.as_ptr());
+    let prefix = unsafe { full.with_const_ptr(|a| canonicalize(&proof, a, 2)) };
+    let prefix = scope.root_raw_mut_ptr(prefix.as_ptr());
+    raw.set_raw_mut_ptr::<crate::ArrayHeader>(std::ptr::null_mut());
+    let first_before = full
+        .with_const_ptr(|a| crate::array::js_array_get(a, 0))
+        .bits();
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    let first_after = full
+        .with_const_ptr(|a| crate::array::js_array_get(a, 0))
+        .bits();
+    assert!(
+        crate::gc::kept_in_place(first_before, first_after),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert_eq!(
+        prefix.with_const_ptr(|a| crate::array::js_array_length(a)),
+        2
+    );
+    assert_eq!(full.with_const_ptr(|a| crate::array::js_array_length(a)), 3);
+    for (i, expected) in ["moving_prefix_first", "moving_prefix_second"]
+        .iter()
+        .enumerate()
+    {
+        let value = prefix.with_const_ptr(|a| crate::array::js_array_get(a, i as u32));
+        let mut sso = [0; crate::value::SHORT_STRING_MAX_LEN];
+        assert_eq!(
+            unsafe { crate::string::js_string_key_bytes(value, &mut sso) },
+            Some(expected.as_bytes())
+        );
+    }
+    unsafe {
+        let canonical_prefix = prefix.with_const_ptr(|a| canonicalize(&proof, a, 2));
+        prefix.with_mut_ptr(|a| assert_eq!(canonical_prefix.as_ptr(), a));
+        let last = full.with_const_ptr(|a| crate::array::js_array_get(a, 2));
+        let full_again = extend_key(
+            &proof,
+            canonical_prefix,
+            (last.bits() & POINTER_MASK) as *const crate::StringHeader,
+        );
+        full.with_mut_ptr(|a| assert_eq!(full_again.as_ptr(), a));
+    }
 }

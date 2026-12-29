@@ -228,3 +228,20 @@ fn top_masked_slot_child_survives(sabotaged: bool) -> bool {
     .join()
     .expect("inline-mask collection test thread must not panic")
 }
+
+#[test]
+fn the_top_masked_slots_child_is_evacuated_through_the_walk() {
+    assert!(
+        top_masked_slot_child_survives(false),
+        "the child in the highest masked slot must be evacuated and the slot rewritten"
+    );
+}
+
+#[test]
+fn sabotaging_the_walks_top_slot_strands_its_child() {
+    assert!(
+        !top_masked_slot_child_survives(true),
+        "with the mask's top slot dropped the child is never visited, so the \
+         slot still names from-space"
+    );
+}

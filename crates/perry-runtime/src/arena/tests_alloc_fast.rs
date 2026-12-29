@@ -3,6 +3,68 @@ use super::*;
 use crate::gc::{GC_HEADER_SIZE, GC_TYPE_STRING};
 
 #[test]
+fn thread_exit_finalizes_owned_payloads_in_the_pending_runtime_burst() {
+    tests::run_with_fresh_arenas(|| unsafe {
+        let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        js_inline_arena_state();
+        sync_inline_arena_state();
+        let before = crate::map::test_thread_map_side_deallocation_snapshot();
+        let map = crate::map::js_map_alloc(8);
+        assert!(!map.is_null());
+        ARENA.with(|cell| {
+            let arena = &*cell.get();
+            let inline = &*hot_inline_state();
+            assert!(
+                arena.blocks[arena.current].offset < inline.offset,
+                "fixture must leave owned storage in a pending fast-path burst"
+            );
+        });
+        // Exercise Arena::drop directly, before test TLS destructors remove
+        // the per-thread deallocation counter. The thread makes no further
+        // JS allocations after taking out its Eden arena.
+        let arena = ARENA.with(|cell| {
+            std::mem::replace(
+                &mut *cell.get(),
+                Arena {
+                    blocks: Vec::new(),
+                    current: 0,
+                    generation: HeapGeneration::Nursery,
+                    space: HeapSpace::NurseryEden,
+                    allocated_bytes: 0,
+                    large_allocated_bytes: 0,
+                    young_large_bytes: 0,
+                },
+            )
+        });
+        drop(arena);
+        let after = crate::map::test_thread_map_side_deallocation_snapshot();
+        assert_eq!(
+            after.0,
+            before.0 + 1,
+            "Eden owns the header and its young store; its drop finalizes the store"
+        );
+        assert!(after.1 > before.1);
+        let before = after;
+        let old = OLD_ARENA.with(|cell| {
+            let arena = &mut *cell.get();
+            let empty = Arena {
+                blocks: Vec::new(),
+                current: 0,
+                generation: HeapGeneration::Old,
+                space: HeapSpace::Old,
+                allocated_bytes: 0,
+                large_allocated_bytes: 0,
+                young_large_bytes: 0,
+            };
+            std::mem::replace(arena, empty)
+        });
+        drop(old);
+        let after = crate::map::test_thread_map_side_deallocation_snapshot();
+        assert_eq!(after, before, "nothing of the Map lives in the old arena");
+    });
+}
+
+#[test]
 fn zero_bound_birth_keeps_hidden_floor_slots_out_of_initialization() {
     tests::run_with_fresh_arenas(|| unsafe {
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();

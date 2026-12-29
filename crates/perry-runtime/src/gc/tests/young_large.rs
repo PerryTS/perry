@@ -14,6 +14,49 @@ fn string_bits(p: usize) -> u64 {
 }
 
 #[test]
+fn old_edge_retains_large_leaf_by_identity_and_a_later_full_reclaims_it() {
+    std::thread::spawn(|| unsafe {
+        let _guard = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let old = alloc_old_test_array(20_000).0;
+        js_shadow_slot_set(0, ptr_bits(old as usize));
+        let p = leaf(LARGE_OBJECT_THRESHOLD_BYTES + 8);
+        crate::array::js_array_set_f64_extend(old, 0, f64::from_bits(string_bits(p)));
+        assert!(remembered_child_needs_tracking(p));
+        assert!(crate::pheap::remset_len() > 0);
+        let trace = collect_minor_trace(GcTriggerKind::Direct);
+        assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+        let value = crate::array::js_array_get_f64(old, 0).to_bits();
+        assert_eq!((value & POINTER_MASK) as usize, p);
+        assert_eq!(
+            crate::arena::classify_heap_generation(p),
+            HeapGeneration::Old
+        );
+        assert!(crate::arena::is_large_storage(p));
+        let header = header_from_user_ptr(p as *const u8);
+        assert_ne!((*header).gc_flags & GC_FLAG_TENURED, 0);
+        assert_eq!(
+            u8::from(crate::gc::mark_state::is_marked(header)),
+            0,
+            "promotion must finish mark cleanup"
+        );
+        crate::array::js_array_set_f64_extend(old, 0, 0.0);
+        let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot {
+            kind: GcTriggerKind::Direct,
+            steps_before: Some(GcStepSnapshot::current()),
+        });
+        assert!(!crate::arena::pointer_in_nursery(p));
+        assert_eq!(
+            crate::arena::classify_heap_space(p),
+            HeapSpace::Unknown,
+            "old-large ownership is retired by the later full"
+        );
+    })
+    .join()
+    .unwrap();
+}
+
+#[test]
 #[ignore = "7e: assertion through the deleted CopyingPointerSet classifier removed to compile"]
 fn old_large_backing_holds_no_secondary_objects() {
     // In-band marks sit at the base of each region: a header packed after an

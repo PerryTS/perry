@@ -369,6 +369,19 @@ fn clean_end(sabotaged: bool) -> (bool, bool) {
 }
 
 #[test]
+fn the_full_end_drops_the_young_marks_so_the_next_full_traces_the_container() {
+    let (stale, k_kept) = clean_end(false);
+    assert!(
+        !stale,
+        "the young block's bit is dropped at the end of the full"
+    );
+    assert!(
+        k_kept,
+        "the next full traces the container and keeps its old child"
+    );
+}
+
+#[test]
 fn sabotaged_clean_end_leaves_a_stale_bit_and_the_next_full_frees_the_child() {
     let (stale, k_kept) = clean_end(true);
     assert!(stale, "premise: sabotaged, the bit outlives the full");
@@ -574,6 +587,71 @@ fn minor_inside_open_full(sabotage: InCycleSabotage) -> InCycle {
     .expect("R-MINOR-IN-CYCLE fixture thread must not panic")
 }
 
+#[test]
+fn a_minor_inside_an_open_full_runs_beside_it_and_keeps_what_turned_old() {
+    let r = minor_inside_open_full(InCycleSabotage::default());
+    assert!(
+        r.ran_in_cycle && r.not_drained,
+        "the minor runs inside the open full: {r:?}"
+    );
+    assert!(
+        r.children_forwarded,
+        "the minor forwards the container's young slots: {r:?}"
+    );
+    assert!(r.container_kept && r.x_kept && r.x_in_container, "{r:?}");
+    assert!(
+        r.promoted_kept,
+        "the copy promoted inside the full is live for it: {r:?}"
+    );
+    assert!(
+        r.survivor_kept,
+        "the promoted container's survivor child is remembered: {r:?}"
+    );
+}
+
+/// The atom index stays hidden across a minor that runs inside the open full,
+/// so a name only the index holds is still shaded by the lookup after it.
+#[test]
+fn a_minor_inside_an_open_full_leaves_weak_names_to_the_shading_lookup() {
+    std::thread::spawn(|| unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+        let text = b"zz_weak_across_a_minor";
+        let name = crate::string::property_atom_from_bytes(text) as usize;
+
+        open_budgeted_full_past_snapshot();
+        assert!(!is_marked(name), "premise: only the index holds the name");
+        let before = minors_in_cycle();
+        let _ = gc_collect_minor();
+        assert_eq!(
+            minors_in_cycle(),
+            before + 1,
+            "premise: it ran in the cycle"
+        );
+        assert!(satb_marking(), "premise: the full still marks");
+        assert!(!is_marked(name), "premise: the minor left the name white");
+
+        assert_eq!(crate::string::property_atom_from_bytes(text) as usize, name);
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        assert!(!gc_budgeted_cycle_active(), "the full completes");
+        assert!(
+            heap_objects().contains(&name),
+            "the sweep freed a name looked up after the minor"
+        );
+    })
+    .join()
+    .expect("the fixture thread")
+}
+
 /// SEEDLINK S1, gc condition 3: the shading rule for a lookup while the full
 /// marks (`AtomTable::lookup_hidden`) applies to image storage unchanged: a
 /// name only the image-stored table holds, looked up after the snapshot, is
@@ -614,6 +692,27 @@ fn weak_name_in_image_storage_looked_up_while_marking(
     })
     .join()
     .expect("the fixture thread")
+}
+
+#[test]
+fn a_name_in_image_storage_looked_up_while_marking_is_shaded() {
+    assert!(
+        weak_name_in_image_storage_looked_up_while_marking(
+            crate::string::ImageStorageSabotage::None
+        ),
+        "the sweep freed a name looked up while the full marked"
+    );
+}
+
+/// Twin: a lookup that does not shade lets the sweep free the name it returned.
+#[test]
+fn sabotaged_unshaded_lookup_in_image_storage_loses_the_name() {
+    assert!(
+        !weak_name_in_image_storage_looked_up_while_marking(
+            crate::string::ImageStorageSabotage::HiddenLookupSkipsShade
+        ),
+        "the twin must go red: an unshaded name is swept"
+    );
 }
 
 /// SEEDLINK S1, gc condition 4: program run-time atoms past the image's
@@ -697,6 +796,24 @@ fn sabotaged_growth_dropping_image_entries_loses_names() {
         !found_marking,
         "the twin must go red: names held in the image are lost"
     );
+}
+
+#[test]
+fn a_container_born_in_the_open_full_is_judged_by_the_minor_and_kept_once_old() {
+    let r = minor_inside_open_full(InCycleSabotage {
+        born_in_cycle: true,
+        ..Default::default()
+    });
+    assert!(
+        r.ran_in_cycle && r.not_drained && r.children_forwarded,
+        "{r:?}"
+    );
+    assert!(
+        r.dead_large_freed,
+        "the minor frees the dead container born in the cycle: {r:?}"
+    );
+    assert!(r.container_kept && r.x_kept && r.x_in_container, "{r:?}");
+    assert!(r.promoted_kept && r.survivor_kept, "{r:?}");
 }
 
 /// R-MINOR-DRAINS-LOG + the held seeds: an old `x` reachable at the snapshot

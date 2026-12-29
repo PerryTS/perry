@@ -97,3 +97,13 @@ fn old_builtin_attributes_survive_minor(promote_bag: bool) {
         );
     }
 }
+
+#[test]
+fn old_builtin_young_bag_survives_evacuating_minor() {
+    old_builtin_attributes_survive_minor(false);
+}
+
+#[test]
+fn old_builtin_old_bag_young_keys_survive_evacuating_minor() {
+    old_builtin_attributes_survive_minor(true);
+}

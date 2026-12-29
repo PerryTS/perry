@@ -424,4 +424,107 @@ mod tests {
         let value = js_string_from_bytes(b"en".as_ptr(), 2);
         f64::from_bits(JSValue::string_ptr(value).bits())
     }
+
+    #[test]
+    fn moving_locale_case_conversion_roots_strings_and_reloads_getter_array() {
+        let _gc = crate::gc::CopyingNurseryTestGuard::new(0);
+        let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _force = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+        crate::gc::register_runtime_handle_root_scanner_for_tests();
+        crate::gc::gc_register_mutable_root_scanner(
+            crate::object::shapes::scan_shape_table_rekey_mut,
+        );
+        crate::gc::gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);
+
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let lower = scope.root_string_ptr(js_string_from_str("I-long-string-for-moving"));
+        let mut array = crate::array::js_array_alloc(2);
+        array = crate::array::js_array_push(array, JSValue::undefined());
+        array = crate::array::js_array_push(array, JSValue::undefined());
+        let locales = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(array as i64));
+
+        let tr_getter = crate::value::js_nanbox_pointer(crate::closure::js_closure_alloc(
+            crate::fn_info!(locale_tr_getter, 0),
+            0,
+        ) as i64);
+        let en_getter = crate::value::js_nanbox_pointer(crate::closure::js_closure_alloc(
+            crate::fn_info!(locale_en_getter, 0),
+            0,
+        ) as i64);
+        for (key, getter) in [(b"0".as_slice(), tr_getter), (b"1".as_slice(), en_getter)] {
+            let key = js_string_from_bytes(key.as_ptr(), key.len() as u32);
+            crate::object::js_object_define_getter(
+                locales.get_nanbox_f64(),
+                f64::from_bits(JSValue::string_ptr(key).bits()),
+                getter,
+            );
+        }
+
+        let locales_before = crate::value::js_nanbox_get_pointer(locales.get_nanbox_f64()) as usize;
+        let lower_before = lower.get_raw_const_ptr::<StringHeader>() as usize;
+        let lower_result = scope.root_string_ptr(js_string_to_locale_lower_case(
+            lower.get_raw_const_ptr::<StringHeader>(),
+            locales.get_nanbox_f64(),
+        ));
+        assert!(
+            crate::gc::kept_in_place(
+                lower_before,
+                lower.get_raw_const_ptr::<StringHeader>() as usize
+            ),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        assert_eq!(
+            string_as_str(lower_result.get_raw_const_ptr()),
+            "ı-long-string-for-moving"
+        );
+        assert!(
+            crate::gc::kept_in_place(
+                locales_before,
+                crate::value::js_nanbox_get_pointer(locales.get_nanbox_f64()) as usize
+            ),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+
+        // Allocate this receiver after the first collection so the second
+        // getter also runs while it is young and movable.
+        let upper = scope.root_string_ptr(js_string_from_str("i-long-string-for-moving"));
+        let en_array = crate::array::js_array_alloc(1);
+        let en_array = crate::array::js_array_push(en_array, JSValue::undefined());
+        let en_locales = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(en_array as i64));
+        let en_getter = crate::value::js_nanbox_pointer(crate::closure::js_closure_alloc(
+            crate::fn_info!(locale_en_getter, 0),
+            0,
+        ) as i64);
+        let en_key = js_string_from_bytes(b"0".as_ptr(), 1);
+        crate::object::js_object_define_getter(
+            en_locales.get_nanbox_f64(),
+            f64::from_bits(JSValue::string_ptr(en_key).bits()),
+            en_getter,
+        );
+        let en_array_before =
+            crate::value::js_nanbox_get_pointer(en_locales.get_nanbox_f64()) as usize;
+        let upper_before = upper.get_raw_const_ptr::<StringHeader>() as usize;
+        let upper_result = scope.root_string_ptr(js_string_to_locale_upper_case(
+            upper.get_raw_const_ptr::<StringHeader>(),
+            en_locales.get_nanbox_f64(),
+        ));
+        assert!(
+            crate::gc::kept_in_place(
+                upper_before,
+                upper.get_raw_const_ptr::<StringHeader>() as usize
+            ),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        assert_eq!(
+            string_as_str(upper_result.get_raw_const_ptr()),
+            "I-LONG-STRING-FOR-MOVING"
+        );
+        assert!(
+            crate::gc::kept_in_place(
+                en_array_before,
+                crate::value::js_nanbox_get_pointer(en_locales.get_nanbox_f64()) as usize
+            ),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+    }
 }

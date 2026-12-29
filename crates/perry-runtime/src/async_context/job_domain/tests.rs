@@ -91,6 +91,64 @@ fn nested_domain_scopes_restore_identity_and_guard_depth_after_a_js_throw() {
 }
 
 #[test]
+fn jobs_keep_live_owners_fifo_and_wake_their_owner_when_another_task_resolves_them() {
+    let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    crate::gc::gc_init();
+    let scope = RuntimeHandleScope::new();
+    let log = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+        crate::array::js_array_alloc(32) as i64,
+    ));
+    let a = JobDomain::new();
+    let b = JobDomain::new();
+    let pending = scope.root_nanbox_f64(a.run(|| {
+        crate::builtins::js_queue_next_tick(callback(log.get_nanbox_f64(), 101.0) as i64);
+        crate::builtins::js_queue_microtask(callback(log.get_nanbox_f64(), 102.0) as i64);
+        let p = scope.root_raw_mut_ptr(crate::promise::js_promise_new());
+        let cb = scope.root_raw_mut_ptr(callback(log.get_nanbox_f64(), 103.0));
+        crate::promise::js_promise_then(
+            p.get_raw_mut_ptr(),
+            cb.get_raw_const_ptr(),
+            std::ptr::null(),
+        );
+        crate::value::js_nanbox_pointer(p.get_raw_mut_ptr::<crate::promise::Promise>() as i64)
+    }));
+    b.run(|| {
+        crate::builtins::js_queue_next_tick(callback(log.get_nanbox_f64(), 201.0) as i64);
+        crate::builtins::js_queue_microtask(callback(log.get_nanbox_f64(), 202.0) as i64);
+    });
+    assert!(a.take_ready());
+    assert!(b.take_ready());
+    let before = pending.get_nanbox_f64().to_bits();
+    crate::gc::gc_collect_minor();
+    assert!(
+        crate::gc::kept_in_place(before, pending.get_nanbox_f64().to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    b.run(|| crate::promise::js_promise_resolve(promise(pending.get_nanbox_f64()), 1.0));
+    assert!(a.take_ready(), "settlement must wake the reaction's owner");
+    assert!(!b.take_ready());
+    crate::promise::microtasks::js_promise_run_microtasks_checkpoint();
+    assert!(
+        values(log.get_nanbox_f64()).is_empty(),
+        "an unowned drain must leave live guest tasks parked"
+    );
+    b.run(|| {
+        crate::promise::microtasks::js_promise_run_microtasks_checkpoint();
+    });
+    assert_eq!(values(log.get_nanbox_f64()), [201.0, 202.0]);
+    a.run(|| {
+        crate::promise::microtasks::js_promise_run_microtasks_checkpoint();
+    });
+    assert_eq!(
+        values(log.get_nanbox_f64()),
+        [201.0, 202.0, 101.0, 102.0, 103.0]
+    );
+    assert!(current().is_none());
+}
+
+#[test]
 fn exited_owner_jobs_can_run_on_the_next_task_without_retaining_a_live_task() {
     crate::gc::gc_init();
     let scope = RuntimeHandleScope::new();
@@ -109,6 +167,42 @@ fn exited_owner_jobs_can_run_on_the_next_task_without_retaining_a_live_task() {
         crate::promise::microtasks::js_promise_run_microtasks_checkpoint();
     });
     assert_eq!(values(log.get_nanbox_f64()), [7.0]);
+}
+
+#[test]
+fn moving_snapshot_holder_transfers_and_releases_its_native_domain_lease_once() {
+    let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    crate::gc::gc_init();
+    let a = JobDomain::new();
+    let weak = Arc::downgrade(&a.token.0);
+    {
+        let scope = RuntimeHandleScope::new();
+        let snapshot = a.run(capture_context);
+        assert!(
+            !snapshot.is_empty(),
+            "task ownership must survive an empty ALS context"
+        );
+        let holder = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(alloc_snapshot_holder(
+            snapshot,
+        ) as i64));
+        drop(a);
+        assert_eq!(weak.strong_count(), 1);
+        let before = holder.get_nanbox_f64().to_bits();
+        crate::gc::gc_collect_minor();
+        assert!(
+            crate::gc::kept_in_place(before, holder.get_nanbox_f64().to_bits()),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        assert_eq!(
+            weak.strong_count(),
+            1,
+            "moving the holder must neither clone nor release its native token"
+        );
+    }
+    crate::gc::gc_collect_minor();
+    assert_eq!(weak.strong_count(), 0);
 }
 
 #[test]
