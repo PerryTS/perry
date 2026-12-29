@@ -365,6 +365,9 @@ pub(super) fn try_emit_buffer_read_intrinsic(
         && ctx.receiver_descriptors.byte_view_param(*id).is_some()
         && crate::expr::numeric_index_has_integer_array_index_proof(ctx, &args[0])
     {
+        if proven {
+            crate::verify_facts::builtin_method_of_local(ctx, object, method)?;
+        }
         return emit_guarded_param_read(ctx, object, method, &args[0], &spec, proven).map(Some);
     }
     if !proven {
@@ -380,6 +383,7 @@ pub(super) fn try_emit_buffer_read_intrinsic(
     else {
         return Ok(None);
     };
+    crate::verify_facts::builtin_method_of_local(ctx, object, method)?;
     crate::builtin_proto::emit_contract_check(ctx.block(), &[BuiltinProto::Buffer]);
     Ok(Some(emit_local_view_read(
         ctx,
@@ -524,6 +528,7 @@ pub(super) fn try_emit_buffer_equals_intrinsic(
     else {
         return Ok(None);
     };
+    crate::verify_facts::builtin_method_of_local(ctx, object, method)?;
     crate::builtin_proto::emit_contract_check(ctx.block(), &[BuiltinProto::Buffer]);
     let equal = if left_id == right_id || (left_len == 0 && right_len == 0) {
         "true".to_string()

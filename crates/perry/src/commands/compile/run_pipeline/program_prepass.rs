@@ -262,7 +262,11 @@ pub(super) fn run(
                 super::super::program_facts::namespace_pair_inactive(&program_facts, path);
             let aliases = super::super::program_facts::alias_intrinsic_calls(&program_facts, path);
             if perry_hir::namespace_pairs::pick_namespace_pair_arms(
-                module, &proven, &inactive, &aliases,
+                module,
+                &proven,
+                &inactive,
+                &aliases,
+                perry_codegen::verify_facts::enabled(),
             ) > 0
             {
                 generic_kept.push(path.clone());

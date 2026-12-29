@@ -518,6 +518,47 @@ pub extern "C" fn js_builtin_namespace_contract_check(
     }
 }
 
+/// Facts verification: why a call proven to run the realm's own
+/// `<namespace>.<member>` would not, if it would not. `value` is the callee's
+/// value, or `undefined` where the call reads the member. Other members may
+/// have changed, so the shadow bit does not answer this.
+pub(crate) fn replaced_member(family: usize, member: &[u8], value: f64) -> Option<&'static str> {
+    if !(FIRST..GLOBAL_FAMILY).contains(&family) {
+        return None;
+    }
+    let i = family - FIRST;
+    let p = holder(i);
+    if !holder_is_live(p) {
+        // Not sealed yet: nothing can have reached the namespace.
+        return None;
+    }
+    let sealed = SNAPSHOT.with(|s| {
+        s.borrow()
+            .iter()
+            .find(|(f, name, _)| *f == i && name.as_slice() == member)
+            .and_then(|(_, _, id)| *id)
+    });
+    let value = value.to_bits();
+    // SAFETY: a live holder.
+    let now = if value == crate::value::TAG_UNDEFINED {
+        unsafe { own_data(p, member) }
+    } else {
+        Some(value)
+    };
+    match (sealed, now) {
+        (Some(sealed), Some(now)) => (function_identity(now) != Some(sealed))
+            .then_some("the member is not the function the realm made"),
+        (Some(_), None) => Some("the member is deleted or an accessor"),
+        // A member the runtime answers by native dispatch (`console`): a value
+        // on the holder is the program's unless the runtime provides it.
+        (None, Some(now)) => {
+            (!crate::builtin_write_guard::is_builtin_function(f64::from_bits(now)))
+                .then_some("the member is not the runtime's function")
+        }
+        (None, None) => None,
+    }
+}
+
 #[cold]
 fn violated(i: usize, member: &[u8], why: &str) -> ! {
     eprintln!(
@@ -537,6 +578,10 @@ fn violated(i: usize, member: &[u8], why: &str) -> ! {
 // seal), so that the realm seal stays the one function it was.
 #[inline(always)]
 fn contract_mode() -> bool {
+    // A facts-verification build compares members too ([`replaced_member`]).
+    if crate::layout_slot::verifying() {
+        return true;
+    }
     // SAFETY: a NUL-terminated literal; `getenv` only reads the environment.
     let v = unsafe { libc::getenv(c"PERRY_CHECK_CONTRACTS".as_ptr()) };
     // SAFETY: a non-null `getenv` result is a NUL-terminated string.

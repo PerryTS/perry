@@ -841,6 +841,11 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         );
         // VFPROM1: a native `promise<T>` result and its payload kind.
         module.declare_function(
+            "perry_verify_facts_builtin_member",
+            crate::types::VOID,
+            &[DOUBLE, I64, crate::types::PTR, I64, I64, I64],
+        );
+        module.declare_function(
             "perry_verify_facts_native_promise",
             crate::types::VOID,
             &[DOUBLE, I32, I64, I64],

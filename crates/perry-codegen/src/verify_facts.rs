@@ -701,6 +701,8 @@ pub(crate) fn check(
     ctx.block().call(result, name, &operands)
 }
 
+mod builtin_member;
+pub(crate) use builtin_member::{builtin_member, builtin_method, builtin_method_of_local};
 mod native;
 pub(crate) use native::native_return;
 

@@ -780,6 +780,21 @@ pub(crate) fn is_buffer_prototype_member(name: &str) -> bool {
     buffer_prototype_method_index(name).is_some()
 }
 
+/// Is `value` the very function the realm installed as
+/// `Buffer.prototype.<name>`? Only the realm makes closures of these bodies,
+/// and a thunk's capture 0 says which member it was born as.
+pub(crate) fn is_born_buffer_method(value: crate::value::JSValue, name: &str) -> bool {
+    if buffer_prototype_thunk_method(value) == Some(name) {
+        return true;
+    }
+    // `toString` has a body of its own.
+    name == "toString"
+        && value.is_pointer()
+        && crate::closure::is_closure_ptr(value.as_pointer::<u8>() as usize)
+        && crate::closure::js_closure_get_func(value.as_pointer())
+            == buffer_prototype_to_string as *const u8
+}
+
 /// The builtin `Buffer.prototype` method `value` is, when it is a closure of
 /// the shared [`buffer_prototype_method_thunk`]: the member its capture 0
 /// names, whatever property it is now stored under.
