@@ -609,6 +609,10 @@ pub(super) unsafe fn mark_decoded_field_edge_in(
         crate::pheap::Place::Cell(start) => {
             let stays_young = !start.aged();
             if start.marked() {
+                // cmark, the start rule: the starting young collection met an old cell.
+                if facts.cm_start && !stays_young {
+                    crate::pheap::cmark::start_edge(header as usize, false);
+                }
                 return EdgeMark {
                     newly_marked: false,
                     stays_young,
@@ -899,6 +903,7 @@ fn drain_trace_worklist_step_impl<const DIAGNOSTICS: bool, const REMEMBER: bool>
         *cursor += 1;
         #[cfg(perry_gc_instruments)]
         super::life_why::parent(header as usize);
+        facts.edge.cm_parent(header as usize);
         trace_one_worklist_header::<DIAGNOSTICS, REMEMBER>(
             &facts,
             header,
@@ -909,6 +914,7 @@ fn drain_trace_worklist_step_impl<const DIAGNOSTICS: bool, const REMEMBER: bool>
         );
         #[cfg(perry_gc_instruments)]
         super::life_why::parent(0);
+        facts.edge.cm_parent(0);
         remaining -= 1;
     }
     // One cell per header taken (`pheap::note_traced_cell`).

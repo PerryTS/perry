@@ -1034,6 +1034,15 @@ impl<'a> RuntimeRootVisitor<'a> {
     /// See `gc/young_log.rs` for the argument.
     #[inline]
     pub(crate) fn young_scope(&self) -> bool {
+        // cmark, the start rule: the collection that starts a full marking
+        // cycle needs the old targets of every table too.
+        self.young_scope && !crate::pheap::cmark::start_scans_whole_tables()
+    }
+
+    /// The pass's own scope, whatever a starting marker asks of the tables:
+    /// for a scanner whose full pass does LESS than its young pass.
+    #[inline]
+    pub(crate) fn minor_scope(&self) -> bool {
         self.young_scope
     }
 

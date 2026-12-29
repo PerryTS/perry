@@ -93,6 +93,9 @@ impl MutableRegisteredRootScanState {
                 None => None,
             };
             let previous = visitor.set_root_source_stats(stats);
+            if crate::pheap::cmark::checking() {
+                crate::pheap::cmark::ctx_scanner(entry.name);
+            }
             #[cfg(perry_gc_instruments)]
             super::super::life_why::root_fn(
                 entry
@@ -142,6 +145,9 @@ impl MutableRegisteredRootScanState {
                 None => None,
             };
             let previous = visitor.set_root_source_stats(stats);
+            if crate::pheap::cmark::checking() {
+                crate::pheap::cmark::ctx_scanner("ffi");
+            }
             let ctx = &mut visitor as *mut RuntimeRootVisitor<'_> as *mut c_void;
             scanner(perry_ffi_visit_mutable_root_slot, ctx);
             visitor.set_root_source_stats(previous);
@@ -158,6 +164,9 @@ impl MutableRegisteredRootScanState {
                 None => None,
             };
             let previous = visitor.set_root_source_stats(stats);
+            if crate::pheap::cmark::checking() {
+                crate::pheap::cmark::ctx_scanner("ffi");
+            }
             let ctx = &mut visitor as *mut RuntimeRootVisitor<'_> as *mut c_void;
             scanner(scanner_id, perry_ffi_visit_mutable_root_slot, ctx);
             visitor.set_root_source_stats(previous);

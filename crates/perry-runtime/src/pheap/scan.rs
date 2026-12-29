@@ -281,7 +281,7 @@ pub const NOHANDLES: u16 = 1024;
 pub const NOSHADOW: u16 = 2048;
 
 /// Every `PHEAP_SABOTAGE` word. The scan, the cycle and the heap each decode their own words from it.
-pub const SABOTAGE_WORDS: [&str; 22] = [
+pub const SABOTAGE_WORDS: [&str; 38] = [
     "noregs",
     "halfstack",
     "noheader",
@@ -304,6 +304,23 @@ pub const SABOTAGE_WORDS: [&str; 22] = [
     "heldbound",
     "committed",
     "deadparent",
+    // The marker (`cmark::Cm::read_env`).
+    "nostart",
+    "noyoungsnap",
+    "nobornmark",
+    "earlyend",
+    "novalidate",
+    "youngscope",
+    "noclose",
+    "minordisarm",
+    "nolog",
+    "norows",
+    "noweakread",
+    "noweaklog",
+    "nopromoslots",
+    "nomalloc",
+    "noids",
+    "nonotes",
 ];
 
 /// The words `PHEAP_SABOTAGE` names.
@@ -752,6 +769,16 @@ pub(crate) fn on_this_stack(address: usize) -> bool {
         top = find_stack_top();
     }
     address >= here && address < top
+}
+
+/// The lowest stack address the scan of this collection reads (0: no origin).
+pub fn origin_rsp() -> usize {
+    let origin = ORIGIN.get();
+    if origin.is_null() {
+        0
+    } else {
+        unsafe { (*origin).rsp }
+    }
 }
 
 /// Call `f(word, where)` for the captured registers (`where` = 0..REGS) and

@@ -96,7 +96,7 @@ pub(super) fn old_reclaim_at_allocation_point() {
     let _scan = super::roots::ManualGcScanGuard::force_full_scan(
         super::ConservativeScanSite::OldReclaimAllocPoint,
     );
-    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes))
+    gc_collect_old_reclaim(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes))
         .emit_after_current();
     probe.end(0, super::diag_sites::ChargeKind::SyncFull);
 }
@@ -233,6 +233,16 @@ pub(in crate::gc) fn survivors_make_full_due() -> bool {
             baseline,
         )
     })
+}
+
+/// cmark: the reading of the old-reclaim trigger, external bytes included.
+pub(crate) fn cmark_old_bytes() -> usize {
+    old_reclaim_in_use_bytes()
+}
+/// cmark, at t0: how far that reading may grow while the marker works.
+pub(crate) fn cmark_growth_limit() -> usize {
+    let now = old_reclaim_in_use_bytes();
+    now.saturating_add(old_reclaim_open_bytes(now))
 }
 
 /// The pure predicate: no pacing side effect, so the debt arithmetic and the
