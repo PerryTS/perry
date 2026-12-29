@@ -36,7 +36,6 @@ mod fill_tests;
 #[cfg(test)]
 mod lost_element_tests;
 mod slice_ops;
-pub(crate) use slice_ops::slice_with_length;
 #[cfg(test)]
 mod species_tests;
 #[cfg(test)]
@@ -69,7 +68,7 @@ pub(crate) use iterate::{
 };
 pub use slice_ops::{
     js_typed_array_fill, js_typed_array_join, js_typed_array_join_value, js_typed_array_reverse,
-    js_typed_array_slice, js_typed_array_subarray,
+    js_typed_array_slice, js_typed_array_slice_value, js_typed_array_subarray,
 };
 #[cfg(feature = "native-host-objects")]
 pub(crate) use transform::typed_array_default_number_cmp;
@@ -179,7 +178,7 @@ pub(crate) fn typed_array_length_or_throw(val: f64) -> u32 {
 unsafe fn typed_array_raw_bytes(ta: *const TypedArrayHeader) -> (*const u8, usize) {
     crate::native_arena::validate_view_alive(crate::native_arena::native_view_from_typed_array(ta));
     let len = (crate::typedarray::element_length(ta) as usize).saturating_mul(
-        crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta)) as usize,
+        crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta)),
     );
     if len == 0 {
         return (ptr::NonNull::<u8>::dangling().as_ptr(), 0);
@@ -337,8 +336,7 @@ pub(crate) unsafe fn load_at_cell(cell: &TypedArrayCell, idx: usize) -> f64 {
 /// owner is (`shared`) or is not a SharedArrayBuffer.
 pub(crate) unsafe fn load_at_shared(ta: *const TypedArrayHeader, idx: usize, shared: bool) -> f64 {
     let kind = crate::typedarray::element_kind(ta);
-    let elem_size =
-        crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta)) as usize;
+    let elem_size = crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta));
     let base = data_ptr(ta);
     let off = idx * elem_size;
     if shared {

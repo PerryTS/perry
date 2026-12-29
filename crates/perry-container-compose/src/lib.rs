@@ -12,6 +12,7 @@ pub mod project;
 pub mod rt;
 pub mod service;
 pub mod types;
+pub mod verification;
 pub mod workload;
 pub mod yaml;
 

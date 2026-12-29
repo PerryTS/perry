@@ -23,9 +23,7 @@ fn weak_target_cleared(sabotaged: bool) -> bool {
         js_gc_register_global_root(&mut root as *mut u64 as i64);
         assert!(
             unsafe {
-                crate::weakref::is_weak_holder_header(
-                    header_from_user_ptr(holder as *const u8) as *mut GcHeader
-                )
+                crate::weakref::is_weak_holder_header(header_from_user_ptr(holder as *const u8))
             },
             "premise: a WeakRef is a weak holder"
         );

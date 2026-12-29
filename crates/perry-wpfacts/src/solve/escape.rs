@@ -477,6 +477,15 @@ impl Model {
                     }
                 }
             }
+            // Rule HELD-POOL: unknown code given an object of the realm may
+            // call each function it holds that reaches a runtime pool.
+            for identity in builtins::holds_pool_natives(self, t) {
+                let f = self.tok(TokKind::BuiltinFn(Native::Member {
+                    identity,
+                    holder: None,
+                }));
+                self.escape(f, reason);
+            }
             return;
         }
         if self.rel_phase != b'S' {
@@ -537,7 +546,10 @@ impl Model {
         if fresh && self.stop_top.is_some() && !self.is_intrinsic(t) {
             self.seed_tok(t, false);
         }
-        if fresh && self.stop_top.is_some() && super::escaped_beside_top(&self.esc_bits, t) {
+        if fresh
+            && self.stop_top.is_some()
+            && super::escaped_beside_top(&self.esc_bits, &self.source_text_bits, t)
+        {
             let why = format!(
                 "a value is marked escaped ({}): beside ⊤ it is that ⊤ (escaped_beside_top)",
                 self.reasons
@@ -573,7 +585,10 @@ impl Model {
         if fresh {
             self.later_changed();
         }
-        if fresh && self.stop_top.is_some() && super::escaped_beside_top(&self.esc_writer_bits, t) {
+        if fresh
+            && self.stop_top.is_some()
+            && super::escaped_beside_top(&self.esc_writer_bits, &self.source_text_bits, t)
+        {
             let why = format!(
                 "a value is marked escaped ({}): beside ⊤ it is that ⊤ (escaped_beside_top)",
                 self.reasons
@@ -696,13 +711,15 @@ impl Model {
     /// birth, a callee's result) escapes. An edge into the return made later
     /// is judged as it is made (`edge_impl`).
     pub(crate) fn sink_own_return(&mut self, f: FnIdx, reason: u32) {
-        let ret = self.funcs[f as usize].ret;
+        let ret = self.funcs[f as usize].rest_ret();
         if self.sunk_nodes.contains(&ret) || self.open_rets.contains_key(&ret) {
             return;
         }
         self.index_term_preds();
         self.open_rets.insert(ret, (f, reason));
-        let srcs = self.term_preds_of(ret);
+        let mut srcs = self.term_preds_of(ret);
+        let info = &self.funcs[f as usize];
+        srcs.extend(info.ret_own.iter().map(|&(i, ..)| info.params[i as usize]));
         for a in srcs {
             if !self.callers_own(f, a) {
                 self.sink_node(a, reason);
@@ -774,7 +791,10 @@ impl Model {
         }
         let mut tp: crate::pts::FxHashMap<NodeId, Vec<NodeId>> = Default::default();
         for fi in &self.funcs {
-            for &n in [fi.ret, fi.this].iter().chain(fi.params.iter()) {
+            for &n in [fi.ret, fi.ret_rest, fi.this]
+                .iter()
+                .chain(fi.params.iter())
+            {
                 if n != NO_NODE {
                     tp.entry(n).or_default();
                 }
@@ -843,6 +863,7 @@ impl Model {
             site: 0,
             region: self.esc_raise,
             fwd_of: None,
+            own_to: None,
         });
         self.why_mint(call, Some(t), reason);
         self.construct(call, t);
@@ -897,6 +918,9 @@ impl Model {
             if self.is_internal_atom(a) {
                 let n = self.fields[&(t, a)];
                 self.cons(n, Cons::TopSink { reason });
+                if wr {
+                    self.channel_top(a, n);
+                }
             }
         }
         // A rejected promise's reason is its [[PromiseResult]] too (27.2.1.7
@@ -1030,6 +1054,7 @@ impl Model {
                     site: 0,
                     region: self.esc_raise,
                     fwd_of: None,
+                    own_to: None,
                 });
                 self.why_mint(call, Some(t), reason);
                 self.construct(call, t);
@@ -1066,32 +1091,24 @@ impl Model {
             // unknown arguments (its removal step and the listener's call,
             // `builtins::once_wrapper_call`); what it returns escapes.
             TokKind::BuiltinFn(Native::OnceWrapper(_)) if wr => {
-                let ret = self.node_l("top-once-ret");
-                let args_n = self.node_l("top-once-args");
-                self.add_top(args_n, |m| {
-                    format!(
-                        "once wrapper args from unknown code: {}",
-                        m.reasons[reason as usize]
-                    )
-                });
-                self.add_prim(args_n, prim::ALL);
-                let call = self.calls.len() as CallId;
-                self.calls.push(CallSite {
-                    arg_list: crate::model::ArgList::Unstated,
-                    ordered_spreads: Vec::new(),
-                    first_arg_fixed: false,
-                    spread_pos: None,
-                    this: ThisArg::Undef,
-                    args: vec![args_n; 8],
-                    spread: vec![],
-                    ret,
-                    site: 0,
-                    region: self.esc_raise,
-                    fwd_of: None,
-                });
-                self.why_mint(call, Some(t), reason);
-                self.call_tok(call, t, None);
-                self.sink_node(ret, reason);
+                self.unknown_native_call(t, reason, self.esc_raise);
+            }
+            // Rule HELD-POOL: a native that runs the callbacks a runtime
+            // pool holds, or hands out one that does, runs its declaration
+            // for unknown code too, whatever it may write (`escape_writes`
+            // speaks of the function object): once, at its first escape.
+            TokKind::BuiltinFn(Native::Member { identity, .. })
+                if !up && !self.held_pool_sabotage && builtins::reaches_pool(identity) =>
+            {
+                // These natives run their callbacks during the call, so a
+                // throw completes in the unknown code that made it.
+                if self.esc_call == u32::MAX {
+                    self.esc_call = self.node_l("ESCCALL");
+                    let (from, to) = (self.esc_call, self.esc_raise);
+                    self.edge(from, to);
+                }
+                let region = self.esc_call;
+                self.unknown_native_call(t, reason, region);
             }
             TokKind::Bound(b) => {
                 let (target, bthis, bargs, _) = self.bound[b as usize].clone();
@@ -1102,6 +1119,52 @@ impl Model {
             }
             _ => {}
         }
+    }
+
+    /// Slot `n` (internal key `a`) of an object code no contract describes
+    /// holds: when a callback is handed the slot (`callback_channel`), that
+    /// code runs the operation that fills it with any value
+    /// (`FinalizationRegistry.prototype.register`, a stream's `cancel`).
+    pub(super) fn channel_top(&mut self, a: Atom, n: NodeId) {
+        if !self.held_pool_sabotage && builtins::callback_channel(&self.atoms[a as usize]) {
+            self.add_top(n, |_| {
+                "handed to a callback by unknown code holding its object".into()
+            });
+            self.add_prim(n, prim::ALL);
+        }
+    }
+
+    /// Unknown code that holds the native function `t` calls it: unknown
+    /// arguments go through the native's own model, what it returns escapes.
+    /// What it throws completes in `region`.
+    fn unknown_native_call(&mut self, t: Tok, reason: u32, region: NodeId) {
+        let ret = self.node_l("top-native-ret");
+        let args_n = self.node_l("top-native-args");
+        self.add_top(args_n, |m| {
+            format!(
+                "native function args from unknown code: {}",
+                m.reasons[reason as usize]
+            )
+        });
+        self.add_prim(args_n, prim::ALL);
+        let call = self.calls.len() as CallId;
+        self.calls.push(CallSite {
+            arg_list: crate::model::ArgList::Unstated,
+            ordered_spreads: Vec::new(),
+            first_arg_fixed: false,
+            spread_pos: None,
+            this: ThisArg::Undef,
+            args: vec![args_n; 8],
+            spread: vec![],
+            ret,
+            site: 0,
+            region,
+            fwd_of: None,
+            own_to: None,
+        });
+        self.why_mint(call, Some(t), reason);
+        self.call_tok(call, t, None);
+        self.sink_node(ret, reason);
     }
 
     /// DECISIONS 242(1): `Object.prototype` holds an accessor under any key

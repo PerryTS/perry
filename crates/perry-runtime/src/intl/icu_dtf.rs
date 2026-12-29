@@ -951,7 +951,6 @@ mod tests {
         assert!(mismatches.is_empty(), "\n{}", mismatches.join("\n"));
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn comp(
         locale: &str,
         year: Option<&str>,

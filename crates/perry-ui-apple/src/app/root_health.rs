@@ -13,8 +13,8 @@ use objc2::runtime::{AnyClass, AnyObject};
 use crate::uikit::window::system_modal_presented;
 
 thread_local! {
-    static HEALTH_TICK: std::cell::Cell<u32> = std::cell::Cell::new(0);
-    static WAS_MODAL_PRESENTED: std::cell::Cell<bool> = std::cell::Cell::new(false);
+    static HEALTH_TICK: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static WAS_MODAL_PRESENTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Issue #5203 — pump-driven recovery, throttled off the 8 ms cadence. When no

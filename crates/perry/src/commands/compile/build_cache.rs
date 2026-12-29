@@ -410,7 +410,6 @@ impl BuildCacheProbe {
     /// Write down what the finished build rests on, for the next one. Handed
     /// back for a session, which keeps it in memory; or why there is nothing
     /// to hand back.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn write_manifest_after_success(
         &self,
         stats: &mut BuildCacheStats,
@@ -1240,6 +1239,9 @@ mod tests {
                 .env_clear()
                 .env(CHILD_MARKER, "1")
                 .env(EXPECTED, expected);
+            // The system finds the libraries of the test program through it.
+            #[cfg(windows)]
+            child.env("PATH", std::env::var_os("PATH").unwrap_or_default());
             for (name, value) in env {
                 child.env(name, value);
             }

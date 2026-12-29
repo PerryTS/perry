@@ -710,7 +710,7 @@ def compile_and_census(
         # identical" (#7121). An arm that produces no object is a harness
         # error, not a silent pass.
         census["objects"] = _written_objects(result.stdout)
-    census["source"] = str(source.relative_to(REPO_ROOT))
+    census["source"] = source.relative_to(REPO_ROOT).as_posix()
     return census
 
 

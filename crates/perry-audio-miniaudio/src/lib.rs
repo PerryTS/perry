@@ -295,14 +295,14 @@ struct Fade {
 static GC_SCANNER_REGISTERED: Once = Once::new();
 
 thread_local! {
-    static ENGINE: RefCell<Option<MaBox<MA_ENGINE_SIZE>>> = RefCell::new(None);
-    static SOUNDS: RefCell<Vec<Option<SoundEntry>>> = RefCell::new(Vec::new());
-    static VOICES: RefCell<Vec<Option<VoiceEntry>>> = RefCell::new(Vec::new());
-    static BUSES: RefCell<Vec<Option<BusEntry>>> = RefCell::new(Vec::new());
-    static FADES: RefCell<Vec<Fade>> = RefCell::new(Vec::new());
-    static MASTER_VOLUME: RefCell<f32> = RefCell::new(1.0);
-    static PENDING_ENDED: RefCell<Vec<usize>> = RefCell::new(Vec::new());
-    static PENDING_LOADED: RefCell<Vec<usize>> = RefCell::new(Vec::new());
+    static ENGINE: RefCell<Option<MaBox<MA_ENGINE_SIZE>>> = const { RefCell::new(None) };
+    static SOUNDS: RefCell<Vec<Option<SoundEntry>>> = const { RefCell::new(Vec::new()) };
+    static VOICES: RefCell<Vec<Option<VoiceEntry>>> = const { RefCell::new(Vec::new()) };
+    static BUSES: RefCell<Vec<Option<BusEntry>>> = const { RefCell::new(Vec::new()) };
+    static FADES: RefCell<Vec<Fade>> = const { RefCell::new(Vec::new()) };
+    static MASTER_VOLUME: RefCell<f32> = const { RefCell::new(1.0) };
+    static PENDING_ENDED: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+    static PENDING_LOADED: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
 }
 
 fn ensure_gc_scanner_registered() {
@@ -548,10 +548,12 @@ unsafe fn pcm_frames(data: *const u8, len: usize, channels: usize) -> Option<Vec
     }
     let bytes = unsafe { std::slice::from_raw_parts(data, len) };
     let floats: Vec<f32> = bytes
-        .chunks_exact(4)
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
         .collect();
-    (floats.len() % channels == 0).then_some(floats)
+    floats.len().is_multiple_of(channels).then_some(floats)
 }
 
 /// `loadSoundPcm(samples, channels, sampleRate, bus)`: a sound from interleaved float samples
@@ -878,16 +880,17 @@ pub extern "C" fn perry_audio_pause(playback: f64) {
     };
     VOICES.with(|v| {
         let mut voices = v.borrow_mut();
-        if let Some(Some(entry)) = voices.get_mut(idx) {
-            if entry.is_playing && !entry.is_paused {
-                // ma_sound_stop preserves the playback cursor — that's
-                // exactly "pause" semantics. uninit happens only on
-                // hard stop_voice / unload / engine teardown.
-                unsafe {
-                    ma_sound_stop(ma_ptr(&mut entry.sound));
-                }
-                entry.is_paused = true;
+        if let Some(Some(entry)) = voices.get_mut(idx)
+            && entry.is_playing
+            && !entry.is_paused
+        {
+            // ma_sound_stop preserves the playback cursor — that's
+            // exactly "pause" semantics. uninit happens only on
+            // hard stop_voice / unload / engine teardown.
+            unsafe {
+                ma_sound_stop(ma_ptr(&mut entry.sound));
             }
+            entry.is_paused = true;
         }
     });
 }
@@ -900,13 +903,13 @@ pub extern "C" fn perry_audio_resume(playback: f64) {
     };
     VOICES.with(|v| {
         let mut voices = v.borrow_mut();
-        if let Some(Some(entry)) = voices.get_mut(idx) {
-            if entry.is_paused {
-                unsafe {
-                    ma_sound_start(ma_ptr(&mut entry.sound));
-                }
-                entry.is_paused = false;
+        if let Some(Some(entry)) = voices.get_mut(idx)
+            && entry.is_paused
+        {
+            unsafe {
+                ma_sound_start(ma_ptr(&mut entry.sound));
             }
+            entry.is_paused = false;
         }
     });
 }
@@ -1493,10 +1496,8 @@ fn advance_fades() {
     });
     for (handle, vol, stop) in to_apply {
         apply_volume_now(handle, vol);
-        if stop {
-            if let HandleKind::Playback(idx) = classify(handle) {
-                stop_voice(idx, 0.0);
-            }
+        if stop && let HandleKind::Playback(idx) = classify(handle) {
+            stop_voice(idx, 0.0);
         }
     }
 }

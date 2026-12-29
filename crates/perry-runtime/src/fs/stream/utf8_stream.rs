@@ -297,9 +297,7 @@ fn utf8_open_path_result(
                 bool_value(true),
             )
         });
-        let options_value = scope.root_nanbox_f64(
-            options_obj.with_mut_ptr(|options_obj_ptr| object_value(options_obj_ptr)),
-        );
+        let options_value = scope.root_nanbox_f64(options_obj.with_mut_ptr(object_value));
         if utf8_call_custom_method(
             custom_fs.get_nanbox_f64(),
             b"mkdirSync",
@@ -1649,8 +1647,7 @@ fn utf8_custom_mkdir_then_open(id: usize) -> bool {
             bool_value(true),
         )
     });
-    let options_value = scope
-        .root_nanbox_f64(options_obj.with_mut_ptr(|options_obj_ptr| object_value(options_obj_ptr)));
+    let options_value = scope.root_nanbox_f64(options_obj.with_mut_ptr(object_value));
     let cb = js_closure_alloc(
         crate::fn_info!(utf8_async_mkdir_done_impl, 1; with_declared(1)),
         1,

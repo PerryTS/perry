@@ -247,6 +247,7 @@ fn native_callable_export_arity_reference(module: &str, prop: &str) -> Option<u3
         ("fs", "mkdtempDisposableSync") => Some(2),
         ("fs", "openAsBlob" | "openAsBlobSync") => Some(1),
         ("events", "init") => Some(1),
+        ("readline", "Interface") => Some(4),
         ("repl", "Recoverable") => Some(1),
         ("repl", "REPLServer" | "start") => Some(6),
         ("wasi", "WASI") => Some(0),
@@ -618,6 +619,10 @@ fn native_callable_export_arity_reference(module: &str, prop: &str) -> Option<u3
             ("unescape", realm_native_querystring_unescape_metadata!(length)),
             ("unescapeBuffer", realm_native_querystring_unescapeBuffer_metadata!(length)),
         ],
+    ),
+    (
+        "readline",
+        &[("Interface", realm_native_readline_Interface_metadata!(length))],
     ),
     (
         "repl",

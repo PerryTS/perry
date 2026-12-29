@@ -56,7 +56,7 @@ pub fn create(initial_ptr: *const u8, on_change: f64) -> i64 {
         on_notification(&combobox, "NSComboBoxSelectionDidChangeNotification", {
             let changed = changed.clone();
             move |note| {
-                let item: Option<Retained<NSString>> = unsafe {
+                let item: Option<Retained<NSString>> = {
                     let combobox: Retained<AnyObject> = msg_send![note, object];
                     msg_send![&*combobox, objectValueOfSelectedItem]
                 };

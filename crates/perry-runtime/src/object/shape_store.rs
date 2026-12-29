@@ -163,7 +163,7 @@ pub(crate) unsafe fn try_overflow_own_overwrite(
 ) -> Result<f64, f64> {
     let k = crate::JSValue::from_bits(key.to_bits());
     let atom = if k.is_string() {
-        let p = k.as_string_ptr() as *const crate::StringHeader;
+        let p = k.as_string_ptr();
         if !crate::string::is_property_atom(p) {
             return Err(key);
         }

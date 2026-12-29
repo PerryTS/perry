@@ -10,8 +10,8 @@
 //! (macOS `sandbox-exec` for the MVP) that denies network and
 //! restricts FS writes to `target/` + the user's `~/.cargo` cache
 //! + `/tmp`. The legitimate `build.rs` use cases (linking system
-//! libs, running `bindgen`, generating code from local fixtures)
-//! work in a sandbox.
+//!   libs, running `bindgen`, generating code from local fixtures)
+//!   work in a sandbox.
 //!
 //! Build-time only — **zero runtime cost**. The compiled binary is
 //! the same whether the cargo invocation was sandboxed or not.

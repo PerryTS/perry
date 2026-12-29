@@ -56,7 +56,7 @@ fn direct_objects_preserve_slot_order_custody_width_and_representation_masks() {
                 if width != 0 {
                     restamp_with_rep(obj, pattern);
                 }
-                let header = header_from_user_ptr(obj.cast()) as *mut GcHeader;
+                let header = header_from_user_ptr(obj.cast());
                 assert_eq!(
                     slots(header, true),
                     slots(header, false),
@@ -69,7 +69,7 @@ fn direct_objects_preserve_slot_order_custody_width_and_representation_masks() {
             crate::meta_obj_runtime_born!(obj),
             crate::object::MetaReason::RuntimeHandle,
         );
-        let header = header_from_user_ptr(obj.cast()) as *mut GcHeader;
+        let header = header_from_user_ptr(obj.cast());
         assert_eq!(slots(header, true), slots(header, false));
     })
     .join()
@@ -84,7 +84,7 @@ fn shared_keys_skip_only_an_already_marked_nonforwarded_exact_array() {
         let arr = crate::array::js_array_alloc(0);
         let mut bits = arr as usize as u64;
         let slot = GcMutableSlot::runtime_root(&mut bits);
-        let header = header_from_user_ptr(arr.cast()) as *mut GcHeader;
+        let header = header_from_user_ptr(arr.cast());
         let original = (*header).gc_flags;
         for extra in [
             0,

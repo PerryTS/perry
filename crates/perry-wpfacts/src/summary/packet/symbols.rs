@@ -177,6 +177,9 @@ impl Model {
                 "MemberOf src={:?} arr={:?} callee={:?} elems={:?} dst={:?} includes={includes}",
                 src, arr, callee, elems, dst
             ),
+            Cons::Meet { arg, part, dst } => {
+                format!("Meet arg={:?} part={:?} dst={:?}", arg, part, dst)
+            }
             Cons::NotInstance { ns, hook, dst } => {
                 format!("NotInstance ns={ns:?} hook={:?} dst={:?}", hook, dst)
             }

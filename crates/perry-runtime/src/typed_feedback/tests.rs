@@ -308,7 +308,7 @@ fn typed_feedback_property_and_method_keys_ignore_receiver_identity() {
                 source: ObservationSource::Property,
 
                 shape_id: LayoutWord(0xCAFE),
-                key_hash: 0xA11C_E,
+                key_hash: 0x000A_11CE,
                 class_id: 7,
                 heap_type: crate::gc::GC_TYPE_OBJECT as u16,
                 aux: 0,

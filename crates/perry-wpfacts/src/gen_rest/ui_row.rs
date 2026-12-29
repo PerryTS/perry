@@ -19,9 +19,9 @@
 //!   handles; any other value is walked by element [[Get]].
 //! - The result is by `ReturnKind`: a handle or a promise is a native-born
 //!   value (R-EXT-RESULT); the others are the matching primitive.
-//! A perry/ui name without a row keeps the sink and the unknown result.
-//! Codegen lowers some calls by hand (`perry_dispatch::PERRY_UI_HAND_TABLE`
-//! declares those, and is consulted first, as codegen's branches are).
+//!   A perry/ui name without a row keeps the sink and the unknown result.
+//!   Codegen lowers some calls by hand (`perry_dispatch::PERRY_UI_HAND_TABLE`
+//!   declares those, and is consulted first, as codegen's branches are).
 use super::*;
 use perry_dispatch::{ArgKind, CbArg, CbResult, MethodRow, ReturnKind};
 

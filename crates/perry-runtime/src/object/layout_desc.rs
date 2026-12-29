@@ -29,6 +29,7 @@
 //! which no ShapeId carries (object model §3.6; set by `object::shadow`).
 
 mod literal_birth;
+pub(crate) use literal_birth::alloc_literal_layout;
 pub use literal_birth::perry_alloc_literal_layout;
 mod optional_family;
 
@@ -2118,9 +2119,7 @@ pub(crate) unsafe fn adopt_family_layout(obj: *mut ObjectHeader) -> *mut ObjectH
                 super::MetaReason::AdoptFamilyLayout,
             )
         });
-        crate::gc::satb_pre_store(
-            std::ptr::addr_of!((*meta).private_evaluation_brand) as *const u64
-        );
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).private_evaluation_brand));
         (*meta).private_evaluation_brand = brand.get_nanbox_u64();
         crate::gc::runtime_write_barrier_slot(
             meta as usize,
@@ -2456,16 +2455,13 @@ mod windows_layout_bounds_tests {
     use super::*;
 
     #[test]
-    fn image_bounds_include_runtime_layouts() {
+    fn image_bounds_include_the_sentinel() {
         let (start, end) = layout_bounds();
-        let timeout = crate::object::runtime_layouts::TIMEOUT::desc();
         let sentinel = std::ptr::addr_of!(LAYOUT_SECTION_SENTINEL);
         assert!(start < end, "COFF layout image must not be empty");
-        for record in [timeout, sentinel] {
-            let address = record as usize;
-            assert!(address >= start && address + std::mem::size_of::<PerryLayoutDesc>() <= end);
-            assert!(image_layouts().any(|entry| std::ptr::eq(entry, record)));
-        }
+        let address = sentinel as usize;
+        assert!(address >= start && address + std::mem::size_of::<PerryLayoutDesc>() <= end);
+        assert!(image_layouts().any(|entry| std::ptr::eq(entry, sentinel)));
     }
 }
 

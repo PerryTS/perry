@@ -293,6 +293,7 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
             site,
             region,
             fwd_of: None,
+            own_to: None,
         },
         |m, tg, c2| m.cons(tg, Cons::Call { call: c2 }),
     );
@@ -366,7 +367,7 @@ fn cjs_cached(m: &mut Model) -> (NodeId, NodeId, NodeId) {
 ///   null-prototype namespace whose `N` holds what the interpreter
 ///   evaluates, as an indirect eval does;
 /// - else a promise rejected with a realm `Error` (the caller's reason).
-/// The value is the promise's result (`calls[call].ret`).
+///   The value is the promise's result (`calls[call].ret`).
 pub(crate) fn import_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>, loaders: bool) {
     let name = spec.map(|a| m.atoms[a as usize].clone());
     let ret = m.calls[call as usize].ret;

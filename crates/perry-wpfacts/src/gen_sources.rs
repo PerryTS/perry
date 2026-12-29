@@ -25,19 +25,19 @@
 //!   is a final read there (DEC 250: `next`, `return`, `throw` are locked
 //!   image members) or nothing writes it there (`native_written`: no store
 //!   into ⊤ and no write onto the runtime prototypes under it).
-//! Beside them the local may hold `undefined` or `null` (a transformed
-//! generator body hoists its locals with `undefined`): GetIterator throws
-//! a TypeError on those when the loop starts (7.4.3 GetMethod), before any
-//! step, so no step sees them; the record's start keeps the runtime path.
-//! Beside them the local may hold the iterator object a `GetIterator` site
-//! stands for (`Model::get_iterator_src`, the `[iterator#n]` template: what
-//! its source's `@@iterator` returns when that is not the source). When
-//! every value of that source (and of its summary-instance copies) is such a
-//! generator, `undefined` or `null`, `@@iterator` is
-//! `%IteratorPrototype%[@@iterator]` (27.1.4.1), which returns the generator
-//! itself, or GetIterator throws: the object is never born, and what the
-//! site returns is the source's value, which reaches the local as itself.
-//! Interpreted code is no gate (owner rule 2026-11-29).
+//!   Beside them the local may hold `undefined` or `null` (a transformed
+//!   generator body hoists its locals with `undefined`): GetIterator throws
+//!   a TypeError on those when the loop starts (7.4.3 GetMethod), before any
+//!   step, so no step sees them; the record's start keeps the runtime path.
+//!   Beside them the local may hold the iterator object a `GetIterator` site
+//!   stands for (`Model::get_iterator_src`, the `[iterator#n]` template: what
+//!   its source's `@@iterator` returns when that is not the source). When
+//!   every value of that source (and of its summary-instance copies) is such a
+//!   generator, `undefined` or `null`, `@@iterator` is
+//!   `%IteratorPrototype%[@@iterator]` (27.1.4.1), which returns the generator
+//!   itself, or GetIterator throws: the object is never born, and what the
+//!   site returns is the source's value, which reaches the local as itself.
+//!   Interpreted code is no gate (owner rule 2026-11-29).
 
 use crate::bindings::ModuleBindings;
 use crate::r#gen::Gen;

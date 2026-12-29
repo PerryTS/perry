@@ -12,14 +12,14 @@
 //! API mapping:
 //! - `registerTask(id, handler)` — stores handler in registry.
 //! - `schedule(id, kind, earliestStartMs, requiresNetwork, requiresCharging)`:
-//!     · `kind == "appRefresh"` → one-shot scheduler, `interval = max(0,
+//!   · `kind == "appRefresh"` → one-shot scheduler, `interval = max(0,
 //!        earliestStartMs - now) / 1000`, default 30 min if no earliest.
-//!     · `kind == "processing"` → same scheduler with longer tolerance and
-//!        `qualityOfService = .utility` (vs .background for appRefresh).
-//!     · `requiresNetwork` → `scheduler.requiresNetworkConnectivity = ...`.
-//!     · `requiresCharging` → no direct equivalent on NSBackgroundActivityScheduler;
-//!        we set `qualityOfService = .background` so the OS prefers idle/charging
-//!        windows when scheduling, but it's advisory.
+//!   · `kind == "processing"` → same scheduler with longer tolerance and
+//!   `qualityOfService = .utility` (vs .background for appRefresh).
+//!   · `requiresNetwork` → `scheduler.requiresNetworkConnectivity = ...`.
+//!   · `requiresCharging` → no direct equivalent on NSBackgroundActivityScheduler;
+//!   we set `qualityOfService = .background` so the OS prefers idle/charging
+//!   windows when scheduling, but it's advisory.
 //! - `cancel(id)` — calls `invalidate()` on the stored scheduler and drops it.
 
 use objc2::class;

@@ -110,14 +110,14 @@ def collect() -> dict[int, list[tuple[str, str]]]:
     found: dict[int, list[tuple[str, str]]] = defaultdict(list)
     for path in sorted(CRATES.rglob("*.rs")):
         # A test's own `CLASS_ID` is local to it and mirrors nothing.
-        if "/target/" in str(path) or "/tests/" in str(path) or path.stem.endswith("tests"):
+        if "/target/" in path.as_posix() or "/tests/" in path.as_posix() or path.stem.endswith("tests"):
             continue
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        rel = path.relative_to(ROOT)
-        pattern = OWNED if str(rel) in OWNERS else PARENT if str(rel) == PARENTS else DECL
+        rel = path.relative_to(ROOT).as_posix()
+        pattern = OWNED if rel in OWNERS else PARENT if rel == PARENTS else DECL
         for m in pattern.finditer(text):
             value = int(m.group("value").replace("_", ""), 16)
             line = text.count("\n", 0, m.start()) + 1

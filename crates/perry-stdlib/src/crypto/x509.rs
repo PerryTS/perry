@@ -640,7 +640,7 @@ unsafe fn x509_public_key_matches(handle: &X509Handle, private_key: f64) -> bool
 }
 
 fn x509_handle_value(handle: Handle) -> f64 {
-    perry_runtime::value::js_nanbox_pointer(handle as i64)
+    perry_runtime::value::js_nanbox_pointer(handle)
 }
 
 /// `new crypto.X509Certificate(pem | der)` — parse and register a handle.
@@ -842,7 +842,7 @@ pub unsafe fn dispatch_x509_method_property(handle: i64, property: &str) -> f64 
         "checkIssued" => b"checkIssued",
         _ => return nanbox_undefined(),
     };
-    let this_f64 = perry_runtime::value::js_nanbox_pointer(handle as i64);
+    let this_f64 = perry_runtime::value::js_nanbox_pointer(handle);
     unsafe extern "C" {
         fn js_class_method_bind(
             instance: f64,

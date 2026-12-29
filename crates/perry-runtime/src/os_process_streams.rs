@@ -1197,7 +1197,7 @@ extern "C" fn process_stdin_remove_listener(
         let stream = scope.root_nanbox_f64(stdin_this_value());
         let event = scope.root_nanbox_f64(event);
         let callback = scope.root_nanbox_f64(callback);
-        let stream_raw = crate::value::js_nanbox_get_pointer(stream.get_nanbox_f64()) as i64;
+        let stream_raw = crate::value::js_nanbox_get_pointer(stream.get_nanbox_f64());
         if stream_raw != 0 {
             let _ = crate::node_stream::js_node_stream_method_remove_listener(
                 stream_raw,
@@ -1265,7 +1265,7 @@ extern "C" fn process_stdin_remove_all_listeners(
     let stream = scope.root_nanbox_f64(stdin_this_value());
     let event = scope.root_nanbox_f64(event);
     let stream_value = stream.get_nanbox_f64();
-    let stream_raw = crate::value::js_nanbox_get_pointer(stream_value) as i64;
+    let stream_raw = crate::value::js_nanbox_get_pointer(stream_value);
     if stream_raw != 0 {
         let _ = crate::node_stream::js_node_stream_method_remove_all_listeners(
             stream_raw,
@@ -1291,7 +1291,7 @@ extern "C" fn process_stdin_listeners(
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stdin_this_value());
     let event = scope.root_nanbox_f64(event);
-    let stream_raw = crate::value::js_nanbox_get_pointer(stream.get_nanbox_f64()) as i64;
+    let stream_raw = crate::value::js_nanbox_get_pointer(stream.get_nanbox_f64());
     if stream_raw != 0 {
         let listeners =
             crate::node_stream::js_node_stream_method_listeners(stream_raw, event.get_nanbox_f64());
@@ -1447,7 +1447,7 @@ fn register_generic_stdin_keypress_listener(event: f64, callback: f64, flags: i3
     let stream = scope.root_nanbox_f64(stdin_this_value());
     let event = scope.root_nanbox_f64(event);
     let callback = scope.root_nanbox_f64(callback);
-    let stream_raw = crate::value::js_nanbox_get_pointer(stream.get_nanbox_f64()) as i64;
+    let stream_raw = crate::value::js_nanbox_get_pointer(stream.get_nanbox_f64());
     if stream_raw == 0 {
         return;
     }
@@ -1845,8 +1845,8 @@ pub extern "C" fn js_process_stdin() -> f64 {
 
 /// Write `text()` through a user-replaced `write` of `process.stdout` (`fd`
 /// 1) or `process.stderr` (`fd` 2), as Node's global console does, and
-/// return true; return false, without building the text, while `write` is
-/// not replaced so the caller prints to the fd itself.
+///    return true; return false, without building the text, while `write` is
+///    not replaced so the caller prints to the fd itself.
 ///
 /// `write` counts as replaced when the stream's `write` (own or inherited) is
 /// present and is not the native stub, callable or not: Node's console calls it and

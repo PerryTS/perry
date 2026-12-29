@@ -426,7 +426,6 @@ pub(in crate::stmt) fn lower_for_after_init(
 /// iteration that LLVM cannot hoist past the loop's raw element stores). The
 /// value must dominate the block this is emitted from — only the fast
 /// preheader of the range-versioned loop qualifies.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::stmt) fn lower_for_after_init_with_i32_bound(
     ctx: &mut FnCtx<'_>,
     init: Option<&Stmt>,

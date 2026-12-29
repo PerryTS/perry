@@ -578,11 +578,7 @@ fn emit_check(ctx: &mut FnCtx<'_>, arm: Arm) -> Option<()> {
     let ok_idx;
     let limit = match agent_ptr_access(ctx) {
         AgentPtrAccess::Call => return None,
-        // The runtime publishes no stack limit on Windows (`stack_bounds` is
-        // `None` there), so the slot stays 0 and a check could never fire:
-        // emit none, as before the block was reachable inline on Windows.
-        AgentPtrAccess::WindowsTeb => return None,
-        access @ AgentPtrAccess::ExecutableTls => {
+        access @ (AgentPtrAccess::ExecutableTls | AgentPtrAccess::WindowsTeb) => {
             ok_idx = ctx.new_block("stack_guard.ok");
             let at = super::agent_ptr::emit_slot_addr(ctx, access, &slot_off);
             ctx.block().load(PTR, &at)

@@ -18,9 +18,9 @@
 //! exemption, each with its reason, are in `scripts/gc_call_effects/seeds.txt`):
 //!
 //! * `Leaf`      reaches no collector entry, poll, JS entry, unaudited
-//!               indirect call or unknown external symbol;
+//!   indirect call or unknown external symbol;
 //! * `AllocOnly` reaches a collector only through a collector entry point
-//!               (the allocation trigger), never JS or a poll;
+//!   (the allocation trigger), never JS or a poll;
 //! * `ThrowOnly` additionally reaches JS only through the throw funnel;
 //! * `Reenters`  everything else.
 //!

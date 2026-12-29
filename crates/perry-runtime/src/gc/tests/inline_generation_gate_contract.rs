@@ -222,7 +222,7 @@ fn sabotaged_parent_gate_strands_a_young_child_the_shipped_gate_keeps() {
     // `every_old_gen_birth_path_sets_tenured`), so set it here to model one.
     unsafe {
         (*old_header).gc_flags |= GC_FLAG_TENURED;
-        crate::gc::mark_state::set_marked(old_header as *mut GcHeader)
+        crate::gc::mark_state::set_marked(old_header)
     };
     let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
     assert!(
@@ -242,7 +242,7 @@ fn sabotaged_parent_gate_strands_a_young_child_the_shipped_gate_keeps() {
     let valid_ptrs = build_valid_pointer_set();
     let scan = mark_remembered_set_roots(&valid_ptrs);
     assert_eq!(scan.newly_marked, 1, "the child must survive the minor");
-    unsafe { crate::gc::mark_state::clear_marked(old_header as *mut GcHeader) };
+    unsafe { crate::gc::mark_state::clear_marked(old_header) };
     clear_marks();
     remembered_set_clear();
 
@@ -256,7 +256,7 @@ fn sabotaged_parent_gate_strands_a_young_child_the_shipped_gate_keeps() {
     let old_header2 = unsafe { header_from_user_ptr(old_obj2 as *const u8) };
     unsafe {
         (*old_header2).gc_flags |= GC_FLAG_TENURED;
-        crate::gc::mark_state::set_marked(old_header2 as *mut GcHeader)
+        crate::gc::mark_state::set_marked(old_header2)
     };
     let young2 = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
     assert!(
@@ -269,7 +269,7 @@ fn sabotaged_parent_gate_strands_a_young_child_the_shipped_gate_keeps() {
         "a skipped barrier on an OLD parent must leave the old->young edge unrecorded — this is \
          the stranded child the shipped gate must never produce"
     );
-    unsafe { crate::gc::mark_state::clear_marked(old_header2 as *mut GcHeader) };
+    unsafe { crate::gc::mark_state::clear_marked(old_header2) };
     clear_marks();
     remembered_set_clear();
 

@@ -76,8 +76,8 @@ pub(crate) struct ChartInstance {
 /// mutators referenced by `root`) and emits the graph as a private
 /// `__tree_<n>_nodes` constant + `@State __tree_<n>_expanded: Set<string>`
 /// + `@State __tree_<n>_selectedId: string` on the @Component. A
-/// `__tree_<n>_flatten()` method walks the graph using the expanded set
-/// and produces the visible rows ArkUI's `ForEach` iterates over.
+///   `__tree_<n>_flatten()` method walks the graph using the expanded set
+///   and produces the visible rows ArkUI's `ForEach` iterates over.
 #[allow(dead_code)] // on_select_idx is used in the inline ForEach
 // body (literal interpolation) rather than read
 // back at emit time, but we record it on the
@@ -117,9 +117,9 @@ pub(crate) struct HarvestExtras {
 /// Phase 2 v6 — `state<T>(initial)` registry. Each `let x = state(initial)`
 /// declaration in `module.init` registers a synthetic id (`__state_<N>`)
 /// + the initial value. Subsequent `x.text()` calls emit reactive Text
-/// using the synth id; `x.set(v)` calls inside closures get rewritten to
-/// `setText(synth_id, v)` calls (the runtime's `perry_arkts_set_text`
-/// already coerces non-string args via `js_jsvalue_to_string`).
+///   using the synth id; `x.set(v)` calls inside closures get rewritten to
+///   `setText(synth_id, v)` calls (the runtime's `perry_arkts_set_text`
+///   already coerces non-string args via `js_jsvalue_to_string`).
 pub(crate) struct StateBinding {
     pub(crate) synth_id: String,
     pub(crate) initial_str: String,
@@ -233,8 +233,8 @@ pub(crate) struct ViewBuilder {
 /// The harvest model needs to fold these post-construction mutations into
 /// the ArkUI emission so the resulting page actually renders the children
 /// + applies the modifiers. The pre-walk records each mutator call against
-/// its target widget local; `emit_widget` then merges them into the
-/// emitted widget body / modifier chain.
+///   its target widget local; `emit_widget` then merges them into the
+///   emitted widget body / modifier chain.
 ///
 /// Conditional mutations (mutators called inside `if`/`else` branches)
 /// carry the enclosing condition so the emitted ArkUI can produce

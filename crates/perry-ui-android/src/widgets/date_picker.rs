@@ -58,8 +58,8 @@ pub fn create(year: i64, month: i64, on_change: f64) -> i64 {
                     let msg = format!("datePickerCreate failed: {:?}\0", e);
                     __android_log_print(
                         6,
-                        b"PerryDatePicker\0".as_ptr(),
-                        b"%s\0".as_ptr(),
+                        c"PerryDatePicker".as_ptr().cast(),
+                        c"%s".as_ptr().cast(),
                         msg.as_ptr(),
                     );
                     if env.exception_check() {

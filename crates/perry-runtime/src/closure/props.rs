@@ -503,7 +503,7 @@ unsafe fn object_own_get(obj: *const ObjectHeader, key: &[u8]) -> Option<f64> {
         // An accessor key's slot holds its getter/setter pair, never a
         // data value.
         if d.summary & crate::object::key_attrs::SUMMARY_ACCESSOR != 0
-            && crate::object::key_attrs::key_is_accessor_at(keys, slot as u32)
+            && crate::object::key_attrs::key_is_accessor_at(keys, slot)
         {
             return None;
         }
@@ -534,7 +534,7 @@ unsafe fn object_own_get(obj: *const ObjectHeader, key: &[u8]) -> Option<f64> {
         return None;
     }
     let slot = crate::object::keys_find_property_slot_by_bytes(keys, keys.count(), key)?;
-    if crate::object::key_attrs::key_is_accessor_at(arr, slot as u32) {
+    if crate::object::key_attrs::key_is_accessor_at(arr, slot) {
         return None;
     }
     let live = crate::object::object_live_slot_count(obj);
@@ -989,7 +989,7 @@ pub(crate) unsafe fn bag_has_own(ptr: usize, key: &[u8]) -> bool {
     else {
         return false;
     };
-    crate::object::key_attrs::key_is_accessor_at(arr, slot as u32)
+    crate::object::key_attrs::key_is_accessor_at(arr, slot)
         || crate::object::object_key_field_at_with_keys(
             bag,
             arr,
@@ -1161,7 +1161,7 @@ unsafe fn state_ensure(ptr: usize) -> Option<*mut ObjectHeader> {
     let state = crate::object::js_object_alloc_null_proto(0, 0);
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(bag as *mut _));
     let boxed = crate::value::js_nanbox_pointer(state as i64).to_bits();
-    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).expando) as *const u64);
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).expando));
     // GC_STORE_AUDIT(BARRIERED): metadata-record slot store + object barrier.
     (*meta).expando = boxed;
     crate::gc::runtime_write_barrier_slot(
@@ -1640,7 +1640,7 @@ pub(crate) unsafe fn seal_to_layout(
     if !crate::meta_read!(crate::meta_obj_runtime_born!(old as *mut _)).is_null() {
         let state = (*crate::meta_read!(crate::meta_obj_runtime_born!(old as *mut _))).expando;
         let meta = crate::meta_read!(crate::meta_obj_runtime_born!(bag as *mut _));
-        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).expando) as *const u64);
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).expando));
         // GC_STORE_AUDIT(BARRIERED): metadata-record child edge.
         (*meta).expando = state;
         crate::gc::runtime_write_barrier_slot(

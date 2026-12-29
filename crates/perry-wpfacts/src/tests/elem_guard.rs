@@ -8,7 +8,7 @@
 //!   it or the values `b` false leaves it (13.13, 7.1.2).
 //! - R-ELEM-GUARD: the subject may be the element `p[c]` of a rest array
 //!   the body has not used yet (10.2.11: fresh per call).
-//! Negative controls: `PERRY_FACTS_SABOTAGE=g1true`, `andjoin`, `elemguard`.
+//!   Negative controls: `PERRY_FACTS_SABOTAGE=g1true`, `andjoin`, `elemguard`.
 use super::*;
 use crate::model::prim;
 

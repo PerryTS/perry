@@ -132,12 +132,6 @@ pub const NATIVE_MODULES: &[&str] = &[
     // side companion to the existing PdfView widget. d.ts at
     // `types/perry/pdf/index.d.ts`.
     "@perryts/pdf",
-    // `perry/ads` — official in-app advertising package (#867).
-    // MVP scaffold: bundled wrapper at `crates/perry-ext-ads`
-    // returns structured `{ error: "no-sdk-linked" }` placeholders
-    // until real Google Mobile Ads SDK integration lands. d.ts at
-    // `types/perry/ads/index.d.ts`.
-    "perry/ads",
     // #2513: deprecated Punycode/IDNA conversion module.
     "punycode",
     // #6560 — Bun compatibility: the `"bun"` module specifier (named

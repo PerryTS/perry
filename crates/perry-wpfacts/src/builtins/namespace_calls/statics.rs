@@ -95,6 +95,7 @@ fn promise_capability_this(
             site: c.site,
             region: m.calls[call as usize].region,
             fwd_of: None,
+            own_to: None,
         },
     ) {
         m.promise_cap_calls.insert(mc);

@@ -66,6 +66,8 @@ unsafe fn start_writable(
         hwm,
         size.get_raw_mut_ptr::<ClosureHeader>() as i64,
     );
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    idalloc::pin(&scope, id);
     with_ws(WsRef(id), |s| s.sink = sink.get_nanbox_u64());
     let start_cb = closure_from_bits(start.get_nanbox_f64().to_bits());
     let result = if start_cb != 0 {
@@ -233,6 +235,7 @@ pub(super) unsafe fn js_writable_stream_abort_inner(
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let reason = scope.root_nanbox_f64(reason);
     let id = stream_id(stream_handle);
+    idalloc::pin(&scope, id);
     if !allow_locked && with_ws(WsRef(id), |s| s.writer_handle.is_some()) == Some(true) {
         return rejected_type_error_with_code(
             "Invalid state: WritableStream is locked",
@@ -285,7 +288,6 @@ pub(super) unsafe fn js_writable_stream_abort_inner(
     promise.get_raw_mut_ptr()
 }
 
-#[allow(improper_ctypes)]
 unsafe extern "C" {
     fn js_abort_controller_new() -> *mut ObjectHeader;
     fn js_abort_controller_signal(controller: *mut ObjectHeader) -> *mut ObjectHeader;
@@ -411,7 +413,7 @@ pub(super) unsafe fn settle_with(
                 return;
             }
             perry_runtime::promise::async_step::js_promise_resolved_catching(value)
-                .unwrap_or_else(|error| js_promise_rejected(error))
+                .unwrap_or_else(js_promise_rejected)
         }
         Err(error) => js_promise_rejected(error.get_nanbox_f64()),
     };
@@ -547,7 +549,7 @@ extern "C" fn writable_close_fulfilled(
             js_promise_resolve(promise, undefined);
         }
     }
-    retire_ended(stream_id);
+    super::expando::stream_expando_clear(stream_id);
     undefined
 }
 
@@ -682,6 +684,8 @@ unsafe fn process_write(stream_id: usize, chunk: f64) {
         transform::sink_write(TsRef(transform), stream_id, chunk);
         return;
     }
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    idalloc::pin(&scope, stream_id);
     let result = if cb == 0 {
         Ok(f64::from_bits(TAG_UNDEFINED))
     } else {
@@ -703,6 +707,8 @@ unsafe fn process_close(stream_id: usize) {
     }) else {
         return;
     };
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    idalloc::pin(&scope, stream_id);
     let undefined = f64::from_bits(TAG_UNDEFINED);
     let promise = match transform {
         Some(transform) => transform::sink_close(TsRef(transform)),
@@ -785,6 +791,7 @@ unsafe fn finish_erroring(stream_id: usize) {
         return;
     };
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    idalloc::pin(&scope, stream_id);
     let answer = scope.root_raw_mut_ptr(abort.promise);
     if abort.was_already_erroring {
         let error = with_ws(WsRef(stream_id), |s| s.error_value).unwrap_or(TAG_UNDEFINED);
@@ -875,14 +882,8 @@ unsafe fn reject_close_and_closed(stream_id: usize) {
     if let Some((promises, error)) = settled {
         reject_all(&promises, &error);
         writable_clear_algorithms(stream_id);
-        retire_ended(stream_id);
+        super::expando::stream_expando_clear(stream_id);
     }
-}
-
-/// Nothing reaches the stream again: drop its expandos and retire its id.
-fn retire_ended(stream_id: usize) {
-    super::expando::stream_expando_clear(stream_id);
-    super::idalloc::retire_writable_terminal(stream_id);
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -931,6 +932,8 @@ pub(super) unsafe fn writable_stream_write(
 ) -> *mut Promise {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let chunk = scope.root_nanbox_f64(chunk);
+    idalloc::pin(&scope, stream_id);
+    idalloc::pin(&scope, writer_id);
     let size =
         chunk_size(stream_id, chunk.get_nanbox_f64()).map_err(|error| scope.root_nanbox_f64(error));
     // size() can release the writer.
@@ -1064,7 +1067,6 @@ pub unsafe extern "C" fn js_writer_release_lock(writer_handle: f64) -> f64 {
         reject_all(&waiting, &error);
     }
     super::expando::stream_expando_clear(writer_id);
-    super::idalloc::retire_writer_if_released(writer_id);
     undefined
 }
 

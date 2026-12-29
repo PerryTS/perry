@@ -7,6 +7,12 @@ pub(in crate::builtins) fn unknown_method(m: &mut Model, call: CallId, why: &str
     unknown_method_proto(m, call, why, None, false)
 }
 
+/// `unknown_method` whose reason `why` is interned as `r`.
+pub(in crate::builtins) fn unknown_method_reason(m: &mut Model, call: CallId, why: &str, r: u32) {
+    debug_assert_eq!(m.reasons[r as usize], why);
+    unknown_method_held(m, call, why, Some(r), None, Recv::Given, None)
+}
+
 /// `unknown_method`, where argument `proto` becomes a prototype
 /// (`Object.create`, `setPrototypeOf`): reachable only along the prototype
 /// chain of the object it ends up in, it escapes as the prototypes of an
@@ -59,7 +65,7 @@ pub(in crate::builtins) fn unknown_ns_method(
     let holder = crate::family_reach::tok_bound(m, t);
     let r = m.reason(why);
     m.held_state_sink(t, r);
-    unknown_method_held(m, call, why, None, Recv::Own, Some(holder))
+    unknown_method_held(m, call, why, Some(r), None, Recv::Own, Some(holder))
 }
 
 pub(in crate::builtins) fn unknown_method_at(
@@ -69,15 +75,17 @@ pub(in crate::builtins) fn unknown_method_at(
     proto: Option<usize>,
     recv: Recv,
 ) {
-    unknown_method_held(m, call, why, proto, recv, None)
+    unknown_method_held(m, call, why, None, proto, recv, None)
 }
 
+/// `reason`: the id `why` is interned under, when the caller has it.
 /// `holder`: the bound of the method's result when the call names no
 /// receiver (`Some(None)`: none); `None`: derived from the receiver.
 fn unknown_method_held(
     m: &mut Model,
     call: CallId,
     why: &str,
+    reason: Option<u32>,
     proto: Option<usize>,
     recv: Recv,
     holder: Option<Option<crate::family_reach::TopBound>>,
@@ -121,25 +129,26 @@ fn unknown_method_held(
             .take()
             .filter(|(_, _, is_call, id)| *is_call && *id == call)
             .map(|(t, a, _, _)| (t, a));
-        unknown_method_proto_inner(m, call, why, proto, recv, holder);
+        unknown_method_proto_inner(m, call, why, reason, proto, recv, holder);
         let d = m.diagnostic.as_mut().unwrap();
         d.cur_call = saved.0;
         d.census.as_mut().unwrap().active_gate = saved.1;
         return;
     }
-    unknown_method_proto_inner(m, call, why, proto, recv, holder);
+    unknown_method_proto_inner(m, call, why, reason, proto, recv, holder);
 }
 fn unknown_method_proto_inner(
     m: &mut Model,
     call: CallId,
     why: &str,
+    reason: Option<u32>,
     proto: Option<usize>,
     recv: Recv,
     holder: Option<Option<crate::family_reach::TopBound>>,
 ) {
     m.diagnostic_builtin(call, |_| format!("opaque-summary:{why}"));
     let c = m.calls[call as usize].clone();
-    let r = m.reason(why);
+    let r = reason.unwrap_or_else(|| m.reason(why));
     for (i, &a) in c.args.iter().enumerate() {
         if proto == Some(i) {
             let n = m.node_l("proto-arg");

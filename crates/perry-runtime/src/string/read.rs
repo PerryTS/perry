@@ -90,7 +90,7 @@ pub(crate) fn read_utf8<R: Read + ?Sized>(
             len += 1;
         } else {
             let n = unsafe {
-                let data = owner.with_const_ptr(|s| string_data(s)).cast_mut().add(len);
+                let data = owner.with_const_ptr(string_data).cast_mut().add(len);
                 let spare = slice::from_raw_parts_mut(
                     data.cast::<MaybeUninit<u8>>(),
                     (capacity as usize - len).min(READ_WINDOW),
@@ -113,7 +113,7 @@ pub(crate) fn read_utf8<R: Read + ?Sized>(
             len += n;
         }
         // Only initialized bytes are exposed, including a pending UTF-8 tail.
-        let bytes = unsafe { slice::from_raw_parts(owner.with_const_ptr(|s| string_data(s)), len) };
+        let bytes = unsafe { slice::from_raw_parts(owner.with_const_ptr(string_data), len) };
         progress.scan(bytes);
     }
     let header: *mut StringHeader = owner.with_mut_ptr(|header| header);

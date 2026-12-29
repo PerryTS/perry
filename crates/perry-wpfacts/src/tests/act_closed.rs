@@ -408,6 +408,10 @@ fn work_budget_covers_activation_and_the_solve() {
     assert!(last.stats.aborted && last.sites.is_empty());
     assert!(last.bound_error.is_some());
 
+    // The passes after the solve count too: `last` ended its solve inside the
+    // budget, and one step of a later pass ended the phase.
+    assert_eq!(last.stats.work, full.stats.work);
+
     // The amount charged to the next round must match the activation
     // pass's own bound, including generation.
     let parsed = perry_parser::parse_typescript(PARAM, "t.ts").unwrap();

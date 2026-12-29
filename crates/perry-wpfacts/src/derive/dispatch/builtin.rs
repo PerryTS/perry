@@ -91,6 +91,7 @@ fn pristine_method_tables(m: &crate::model::Model) -> bool {
 fn quiet_arrays(g: &Gen<'_>) -> std::collections::HashSet<(At, String)> {
     let m = &g.m;
     let copies = &g.copies;
+    let writes = crate::owner_writes::OwnerWrites::new(m);
     let mut sites = HashMap::new();
     for s in &g.read_sites {
         let key = &m.atoms[s.key as usize];
@@ -102,7 +103,7 @@ fn quiet_arrays(g: &Gen<'_>) -> std::collections::HashSet<(At, String)> {
                 let node = &m.nodes[n as usize];
                 !node.dropped()
                     && node.prim == 0
-                    && crate::quiet_sites::not_plain_arrays(m, n).is_none()
+                    && crate::quiet_sites::not_plain_arrays(&writes, n).is_none()
                     && node.pts.to_sorted().iter().all(|t| {
                         !m.hard.contains_key(t)
                             && !m.super_relink.contains(t)

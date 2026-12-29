@@ -107,7 +107,7 @@ mod bigint_dispatch;
 pub(crate) mod buffer_dispatch;
 mod class_accessor_guard;
 mod class_constructors;
-mod class_env;
+pub(crate) mod class_env;
 mod class_gc_roots;
 mod class_handles;
 pub mod class_image;
@@ -887,6 +887,10 @@ impl ObjectHotTables {
 /// on the next lookup. Below this threshold, the linear scan is
 /// faster than the hash overhead (memory access, cache footprint).
 const KEYS_INDEX_THRESHOLD: u32 = 32;
+
+/// From this many keys on, a lookup that only consults the index builds it: a
+/// scan per key takes quadratic time.
+const KEYS_INDEX_BUILD_THRESHOLD: u32 = 1024;
 
 pub(crate) mod key_owner;
 #[path = "keys_lookup.rs"]

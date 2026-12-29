@@ -1600,8 +1600,8 @@ pub enum Expr {
     /// `crypto.subtle.wrapKey(format, key, wrappingKey, wrapAlgorithm)`
     /// → Promise<Uint8Array>. Initial implementation covers AES-KW
     /// + AES-GCM wrap (the shape jose's `wrapKey` reaches for);
-    /// asymmetric (RSA-OAEP) wrap is a TODO follow-up tracked
-    /// alongside #561.
+    ///   asymmetric (RSA-OAEP) wrap is a TODO follow-up tracked
+    ///   alongside #561.
     WebCryptoWrapKey {
         format: Box<Expr>,
         key: Box<Expr>,

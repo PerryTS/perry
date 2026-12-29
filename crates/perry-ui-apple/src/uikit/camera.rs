@@ -45,13 +45,13 @@ static LATEST_BUFFER: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static FROZEN: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
-    static CAPTURE_SESSION: RefCell<Option<Retained<AnyObject>>> = RefCell::new(None);
-    static PREVIEW_LAYER: RefCell<Option<Retained<AnyObject>>> = RefCell::new(None);
-    static CAMERA_VIEW: RefCell<Option<Retained<UIView>>> = RefCell::new(None);
-    static DELEGATE_INSTANCE: RefCell<Option<Retained<AnyObject>>> = RefCell::new(None);
-    static DELEGATE_REGISTERED: RefCell<bool> = RefCell::new(false);
-    static TAP_CALLBACK: RefCell<Option<Callback>> = RefCell::new(None);
-    static TAP_TARGET: RefCell<Option<Retained<AnyObject>>> = RefCell::new(None);
+    static CAPTURE_SESSION: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+    static PREVIEW_LAYER: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+    static CAMERA_VIEW: RefCell<Option<Retained<UIView>>> = const { RefCell::new(None) };
+    static DELEGATE_INSTANCE: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+    static DELEGATE_REGISTERED: RefCell<bool> = const { RefCell::new(false) };
+    static TAP_CALLBACK: RefCell<Option<Callback>> = const { RefCell::new(None) };
+    static TAP_TARGET: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
 }
 
 // =============================================================================
@@ -602,7 +602,7 @@ pub fn set_on_tap(handle: i64, callback: f64) {
             let gr_cls = AnyClass::get(c"UITapGestureRecognizer").unwrap();
             let recognizer: *mut AnyObject = msg_send![gr_cls, alloc];
             let recognizer: *mut AnyObject = msg_send![
-                recognizer, initWithTarget: &*target, action: sel as *const c_void as *const AnyObject
+                recognizer, initWithTarget: &*target, action: sel as *const AnyObject
             ];
             let _: () = msg_send![recognizer, setNumberOfTapsRequired: 1i64];
             let _: () = msg_send![&*view, setUserInteractionEnabled: true];

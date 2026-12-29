@@ -67,6 +67,12 @@ impl<'a> Gen<'a> {
             perry_hir::proto_key::checked_set_key(e).is_some(),
         );
         let conv_read = self.conv_here;
+        let tail =
+            !self.tail_exprs.is_empty() && self.tail_exprs.remove(&(e as *const Expr as usize));
+        let term =
+            !self.tail_args.is_empty() && self.tail_args.remove(&(e as *const Expr as usize));
+        let own_at = self.tail_own.len();
+        let c0 = self.m.calls.len();
         let n = self.expr_inner(fx, e);
         // Rule R-ELEM-GUARD (`gen/narrow.rs`): a guarded element read of a
         // rest array.
@@ -74,6 +80,13 @@ impl<'a> Gen<'a> {
             true => n,
             false => self.elem_read(fx, e, n),
         };
+        let n = match tail {
+            true => self.tail_value(fx, e, n, c0),
+            false => n,
+        };
+        if term {
+            self.tail_term(own_at, n);
+        }
         // Rule R-CELL-GUARD (`gen/narrow.rs`): an interleaving point ends
         // the live cell narrowings.
         self.cell_step(e);

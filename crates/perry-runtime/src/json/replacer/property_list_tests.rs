@@ -536,7 +536,7 @@ fn property_list_applies_to_json_before_filtering_and_serializing() {
         );
 
         // A toJSON that returns undefined omits the member and nulls the element.
-        TO_JSON_RESULT.with(|value| value.set(TAG_UNDEFINED as u64));
+        TO_JSON_RESULT.with(|value| value.set(TAG_UNDEFINED));
         assert_eq!(
             stringify(holder, r#"["a"]"#, f64::from_bits(TAG_UNDEFINED)),
             r#"{}"#,

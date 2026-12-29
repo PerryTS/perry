@@ -539,8 +539,7 @@ impl Census {
         if flags & GC_FLAG_SHAPE_SHARED != 0 {
             self.arr_shape_keys.add(size);
         }
-        let elems =
-            crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader) as *const u64;
+        let elems = crate::array::array_elements_ptr(arr) as *const u64;
         for i in 0..length {
             self.arr_slot_tags[slot_kind(*elems.add(i))] += 1;
         }

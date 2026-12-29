@@ -450,7 +450,7 @@ pub(crate) fn weak_target_current(
     valid_ptrs: &crate::gc::ValidPointerSet,
 ) -> u64 {
     if target_bits == TAG_UNDEFINED
-        || crate::gc::pool_handle_key_is_dead(target_bits).is_some()
+        || crate::gc::handle_key_is_dead(target_bits).is_some()
         || crate::value::is_js_handle(f64::from_bits(target_bits))
     {
         return target_bits;
@@ -505,9 +505,9 @@ pub(crate) fn weak_target_should_clear(
     if target_bits == TAG_UNDEFINED {
         return false;
     }
-    // A shared-pool handle id is not a heap address: the pool decides it, and
+    // A handle id is not a heap address: the registry that owns it decides, and
     // only a full trace can release one (minors keep it).
-    if let Some(dead) = crate::gc::pool_handle_key_is_dead(target_bits) {
+    if let Some(dead) = crate::gc::handle_key_is_dead(target_bits) {
         return dead && !minor_only;
     }
     let target = f64::from_bits(target_bits);
@@ -1446,8 +1446,10 @@ unsafe fn finreg_entries_identity(
         .and_then(|identity| identity(registry, liveness))
 }
 
+#[cfg(target_family = "wasm")]
 pub(crate) type RegistryIdentity =
     unsafe fn(*mut ObjectHeader, &dyn WeakLiveness) -> Option<FinregEntriesIdentity>;
+#[cfg(target_family = "wasm")]
 pub(crate) type RegistryScan =
     unsafe fn(*mut ObjectHeader, &dyn WeakLiveness, bool, usize, usize) -> usize;
 

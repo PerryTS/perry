@@ -877,7 +877,7 @@ impl Model {
             .filter(|a| !had.contains(a))
             .collect();
         for a in add {
-            self.why_note(n, WVal::Str(a as u32), src, false, loc);
+            self.why_note(n, WVal::Str(a), src, false, loc);
         }
     }
 

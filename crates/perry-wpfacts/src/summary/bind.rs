@@ -164,6 +164,7 @@ impl Model {
             lay,
             params: s.params.iter().map(|&p| tr(p)).collect(),
             ret,
+            own: s.own.iter().map(|&l| tr(l)).collect(),
             this,
             rest: tr(s.rest),
             fresh: if (self.nodes.len() as NodeId) > fresh {

@@ -63,10 +63,10 @@
 //!    no shape transition can have happened at any access this pass licenses.
 //!    Returns nested inside a CLOSURE body are not exempt: that value escapes
 //!    at an unbounded later time (`UseWalk::in_closure`).
-//! Named accessors on non-exported, non-nested classes without inheritance or
-//! computed members use this same proof. Each property read/write records the
-//! accessor as a method call for rule 3; field/accessor shadowing is excluded.
-//! Accessor call arguments conservatively carry no numeric parameter proof.
+//!    Named accessors on non-exported, non-nested classes without inheritance or
+//!    computed members use this same proof. Each property read/write records the
+//!    accessor as a method call for rule 3; field/accessor shadowing is excluded.
+//!    Accessor call arguments conservatively carry no numeric parameter proof.
 //!
 //! 3. **`this`-flow containment**: the constructor chain, chain field
 //!    initializers, and every method called on the local are walked with a
@@ -287,7 +287,6 @@ enum CollectionPurpose {
     GuardedArgumentRoute,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn collect_shape_proven_ptr_locals_impl(
     stmts: &[Stmt],
     boxed_vars: &HashSet<u32>,

@@ -86,7 +86,11 @@ fn named_function_writes() {
 function outer() { let n = 0; for (let i = 0; i < 3; i++) { if (i > 5) continue; n += put(); } return n; }
 run(() => spawn(() => outer()), () => box);",
         None,
-        &["function `put` writes file-level variable `box`", "spawn -> outer -> put"],
+        &[
+            "function `put` writes file-level variable `box`",
+            "spawn -> outer -> put",
+            "The access is at main.ts:10; `box` is declared at main.ts:10",
+        ],
     );
 }
 
@@ -121,6 +125,35 @@ console.log(parallelMap([1, 2, 3], (x: number) => add() + x).length);",
         &[
             "function `add` uses file-level variable `list`",
             "parallelMap -> add",
+        ],
+    );
+}
+
+#[test]
+fn the_closure_itself() {
+    refused(
+        "const cfg = { n: 7 };
+run(() => spawn(() =>
+  cfg.n), () => cfg);",
+        None,
+        &[
+            "the closure passed to `spawn` uses file-level variable `cfg`, which holds a heap object",
+            "The access is at main.ts:12; `cfg` is declared at main.ts:10",
+        ],
+    );
+    refused(
+        "const cfg: any = any(1, 1); let n = 0;
+run(() => spawn(() => cfg), () => cfg);",
+        None,
+        &["uses file-level variable `cfg`, which can hold a heap object"],
+    );
+    refused(
+        "let n = 0;
+console.log(parallelMap([1], (x: number) => { n += x; return x; }).length);",
+        None,
+        &[
+            "the closure passed to `parallelMap` writes file-level variable `n`",
+            "main.ts:11",
         ],
     );
 }
@@ -344,5 +377,109 @@ function all() { const own: any = { list: [1] }; own.list.push(2); return [N, S,
 run(async () => (await spawn(() => all())) + ' ' + (await spawn(() => any(all, 1)())), () => new Int32Array(sab)[0]);",
         None,
         &["resolved 4|a string that is longer|12345678901234567890|true|2|8|8|1 4|a string that is longer|12345678901234567890|true|2|8|8|1", "main 10"],
+    );
+}
+
+// ── A program that also starts Workers ───────────────────────────────────────
+
+/// There every agent has its own file-level variables, and a thread runs no
+/// module code: it starts with copies.
+#[test]
+fn threads_beside_workers() {
+    runs(
+        "import { Worker } from 'node:worker_threads';
+if (Date.now() < 0) new Worker('x');
+const text = 'text ' + [1, 2].length; const seven = 7; let changed = 1; let flag = true;
+changed = 5; const big = 12345678901234567890n; const memory = new SharedArrayBuffer(8);
+const cfg = { n: 7 };
+class Rates { static rate = 3; static table: any = { n: 1 }; }
+function plain() { return [seven, changed, flag, text, String(big), Rates.rate, memory.byteLength].join(); }
+function object() { return cfg.n; }
+function table() { return Rates.table.n; }
+function put() { changed = 9; return 1; }
+function go() {
+  run(() => spawn(() => any(plain, 1)()), () => changed);
+  run(() => spawn(() => any(object, 1)()), () => cfg);
+  run(() => spawn(() => any(table, 1)()), () => cfg);
+  run(() => spawn(() => any(put, 1)()), () => changed);
+}
+go();",
+        None,
+        &[
+            "resolved 7,5,true,text 2,12345678901234567890,3,8",
+            "rejected true perry/thread: a worker cannot read the object or string held by \
+             file-level variable 'cfg'",
+            "held by static field 'Rates.table'",
+            "a worker cannot write file-level variable 'changed'",
+            "main 5",
+        ],
+    );
+}
+
+// ── Classes declared in a function ───────────────────────────────────────────
+
+#[test]
+fn a_class_takes_the_variables_it_captured() {
+    runs(
+        "function go() {
+  const cfg = { n: 7, list: [1, 2, 3] }; let count = 1;
+  class C { v: number; constructor() { this.v = cfg.list.length; }
+    get() { return cfg.n + this.v; } add() { cfg.list.push(4); count++; return cfg.list.length + count; } }
+  run(() => spawn(() => { const c = new C(); return c.get() + ' ' + c.add(); }),
+    () => [cfg.list.length, count]);
+  console.log(parallelMap([1, 2, 3, 4], (x: number) => new C().get() + x).join());
+}
+{ const o = { a: 5 }; class B { get() { return o.a; } } run(() => spawn(() => new B().get()), () => o); }
+go();",
+        None,
+        &["resolved 10 6", "main [3,1]", "11,12,13,14", "resolved 5"],
+    );
+}
+
+#[test]
+fn a_class_evaluated_twice_refuses_them() {
+    runs(
+        "function make(n: number) { const cfg = { n }; return class { get() { return cfg.n; } }; }
+function go() {
+  const A = make(1), B = make(2);
+  run(() => spawn(() => new A().get() + new B().get()), () => new A().get() + new B().get());
+}
+go();",
+        None,
+        &["rejected true", "main 3"],
+    );
+}
+
+// ── The callback itself ──────────────────────────────────────────────────────
+
+#[test]
+fn callbacks_are_called_as_functions() {
+    runs(
+        "function add(this: any, a: number, b: number) { return a + b; }
+function main(xs: number[]) {
+for (const bad of [5, undefined, {}] as any[]) {
+  try { parallelMap(xs, any(bad, 1)); console.log('ran'); }
+  catch (e: any) { console.log('map ' + (e instanceof TypeError)); }
+  try { spawn(any(bad, 1)); console.log('ran'); }
+  catch (e: any) { console.log('spawn ' + (e instanceof TypeError)); }
+}
+}
+const xs = Array.from({ length: 40 }, (_, i) => i);
+const sum = (ys: number[]) => ys.reduce((a, b) => a + b, 0);
+console.log('bound ' + sum(parallelMap(xs, any(add, 1).bind(null, 1))));
+console.log('filter ' + parallelFilter(xs, ((x: number, y: number) => x > y).bind(null, 5) as any).join());
+console.log('rest ' + parallelMap([1, 2], (...a: any[]) => a.length + ':' + a[0]).join());
+console.log('missing ' + parallelMap([1, 2], ((x: number, y: any) => String(y)) as any).join());
+console.log('builtin ' + parallelMap(['1', '2'] as any, any(Number, 1)).join());
+main(xs);",
+        None,
+        &[
+            "bound 820",
+            "filter 0,1,2,3,4",
+            "rest 1:1,1:2",
+            "missing undefined,undefined",
+            "builtin 1,2",
+            "map true\nspawn true\nmap true\nspawn true\nmap true\nspawn true",
+        ],
     );
 }

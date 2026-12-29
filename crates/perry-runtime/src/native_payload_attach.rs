@@ -227,7 +227,7 @@ fn link_cell_with_callbacks(
     if links_owner {
         obj.with_mut_ptr::<ObjectHeader, _>(|obj| unsafe {
             let owner = crate::value::js_nanbox_pointer(obj as i64).to_bits();
-            crate::gc::satb_pre_store(std::ptr::addr_of!((*cell).owner) as *const u64);
+            crate::gc::satb_pre_store(std::ptr::addr_of!((*cell).owner));
             // GC_STORE_AUDIT(BARRIERED): malloc cell -> nursery owner.
             (*cell).owner = owner;
             if owner_callbacks && let Some(state) = raw_js_state(obj) {

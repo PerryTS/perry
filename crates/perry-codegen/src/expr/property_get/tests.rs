@@ -227,6 +227,11 @@ fn emit_guarded_length_read() -> String {
 #[test]
 fn property_read_emits_call_location_under_debug_symbols() {
     let ir = emit(true, Some(SRC));
+    // Windows walks no frames, so the call site stores its line.
+    if cfg!(windows) {
+        assert!(ir.contains("call void @js_set_call_location"), "{ir}");
+        return;
+    }
     // CALLLOC1: where frames are walked the read's line is a marker that the
     // DWARF line table carries, not a per-call store.
     assert!(

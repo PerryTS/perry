@@ -393,6 +393,9 @@ impl Model {
             if let Some(&r) = self.escaped.get(&t).or_else(|| self.held_state.get(&t)) {
                 self.cons(n, Cons::TopSink { reason: r });
             }
+            if self.is_escaped_writer(t) {
+                self.channel_top(a, n);
+            }
             return n;
         }
         let all = self.all_fields(t);
@@ -1029,6 +1032,8 @@ impl Model {
     /// declares every non-primitive value a producer gives it.
     /// An Error born here owns, as enumerable properties, what the program
     /// stored on it (rule ERR-OWN, `builtins::error_own_props_are_stores`).
+    /// A builtin iterator born here owns what the program stored on it
+    /// (rule R-ITER-OWN, `builtins::iterator_born_without_own_props`).
     /// Every other builtin object
     /// (Date, collections), host namespaces, builtin functions, native prototypes
     /// and TOP can have properties outside the field table.
@@ -1065,6 +1070,9 @@ impl Model {
                         || (site != u32::MAX && self.typed_array_elements(t))
                         || (site != u32::MAX && builtins::wrapper_own_props_are_stores(what))
                         || (site != u32::MAX && builtins::error_own_props_are_stores(what))
+                        || (site != u32::MAX
+                            && !self.iter_own_sabotage
+                            && builtins::iterator_born_without_own_props(what))
                 }
                 _ => true,
             },

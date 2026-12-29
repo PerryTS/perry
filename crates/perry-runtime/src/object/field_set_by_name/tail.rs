@@ -209,9 +209,7 @@ pub(crate) fn set_field_by_name_object_tail(
             let key_ptr = (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
             let key_len = (*key).byte_len as usize;
             let key_bytes = std::slice::from_raw_parts(key_ptr, key_len);
-            if key_bytes == b"disposed"
-                && !super::object_ops::own_key_present(obj as *mut ObjectHeader, key)
-            {
+            if key_bytes == b"disposed" && !super::object_ops::own_key_present(obj, key) {
                 crate::error::throw_immutable_write(0, "disposed");
             }
         }
@@ -335,7 +333,7 @@ pub(crate) fn set_field_by_name_object_tail(
         if !plan_fast
             && !key.is_null()
             && (key as usize) > 0x10000
-            && !super::object_ops::own_key_present(obj as *mut ObjectHeader, key)
+            && !super::object_ops::own_key_present(obj, key)
         {
             let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
             if class_id != 0 {

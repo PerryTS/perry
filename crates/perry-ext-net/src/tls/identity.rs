@@ -95,7 +95,7 @@ impl Identity {
 /// Ends at the first pair that is not hexadecimal, as `Buffer.from` does.
 pub(crate) fn from_hex(text: &[u8]) -> Vec<u8> {
     let digit = |it: u8| (it as char).to_digit(16).map(|it| it as u8);
-    let pairs = text.chunks_exact(2);
+    let pairs = text.as_chunks::<2>().0.iter();
     pairs
         .map_while(|it| Some(digit(it[0])? << 4 | digit(it[1])?))
         .collect()

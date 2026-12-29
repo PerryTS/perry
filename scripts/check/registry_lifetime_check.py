@@ -150,11 +150,11 @@ ACCESSOR_RETURN = re.compile(
     r"|\bFn(?:Once|Mut)?\s*\("
 )
 
-# Floors assert that extraction still works. The live census has 166
+# Floors assert that extraction still works. The live census has 159
 # registries, 105 with production removal paths (the Web Streams access layer
 # folded 11 side maps into the stream records); the floors keep the margins
 # they had below those counts.
-MIN_REGISTRIES = 160
+MIN_REGISTRIES = 153
 MIN_REMOVING = 99
 
 MIN_WHY = 20

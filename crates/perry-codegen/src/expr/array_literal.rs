@@ -20,7 +20,7 @@ use super::{
 };
 use crate::rooting;
 use crate::type_analysis::is_numeric_expr;
-use crate::types::{DOUBLE, I1, I8, I32, I64, PTR};
+use crate::types::{DOUBLE, I1, I8, I16, I32, I64, PTR};
 
 /// Lower an array literal `[a, b, c, …]`.
 ///
@@ -542,8 +542,25 @@ pub(crate) fn emit_array_birth<'f>(
     }
 
     if all_numeric_elements {
-        ctx.block()
-            .call(I32, "js_array_mark_numeric_f64_layout", &[(I64, &arr)]);
+        // An element that asked for a layout note is not proven here.
+        let proven = canonical_raw_f64.iter().all(|&raw| raw)
+            && !layout_notes_needed.contains(&true)
+            && n <= perry_abi::PACKED_F64_LOOP_MAX_CAPACITY as usize;
+        if proven {
+            // Every slot holds a plain double by construction, and the birth
+            // is pointer-free: the dense raw-f64 bit is all that is left of
+            // what `js_array_mark_numeric_f64_layout` would establish.
+            let blk = ctx.block();
+            let reserved_ptr = blk.gep(I8, &arr_ptr, &[(I64, "-6")]);
+            let reserved = blk.load(I16, &reserved_ptr);
+            let layout = perry_abi::GC_ARRAY_RAW_F64_LAYOUT.to_string();
+            let flagged = blk.or(I16, &reserved, &layout);
+            // GC_STORE_AUDIT(POINTER_FREE): the header's layout bits are an integer, never an edge.
+            blk.store(I16, &flagged, &reserved_ptr);
+        } else {
+            ctx.block()
+                .call(I32, "js_array_mark_numeric_f64_layout", &[(I64, &arr)]);
+        }
     }
 
     Ok(arr)

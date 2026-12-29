@@ -29,9 +29,15 @@ or processor time.
 
 ## Image signatures {#signatures}
 
-`PERRY_CONTAINER_VERIFY_IMAGES=1` checks every image with `cosign` before `run`, `create` and `pullImage`, and
-refuses it if the check fails. `cosign` must be installed. Write exactly `1`: with `warn`, or any word that Perry
-does not know, a failed check only prints a warning.
+`PERRY_CONTAINER_VERIFY_IMAGES=1` demands verified images. Perry then checks every image with `cosign`, which must
+be installed: in `run`, `create` and `pullImage`, and every image of a [stack](compose.md) and of a group from
+`perry/workloads`. An image that fails is refused, and of a stack or group with such an image nothing starts.
+
+- The container starts from the digest that was checked, not from the tag.
+- An image that is built here has no signature, so `build` and services with `build:` are refused.
+- `start` refuses a container that was created without the check.
+
+The check is off when the variable is not set, or is `0`. A word that Perry does not know, such as `warn`, is an error.
 
 It accepts only images that [Chainguard](https://images.chainguard.dev/) has signed (`cgr.dev/chainguard/…`).
 You cannot name another signer, so with this setting your own images are refused.

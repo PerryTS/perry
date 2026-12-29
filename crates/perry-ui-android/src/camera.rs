@@ -28,8 +28,8 @@ fn log(msg: &str) {
     unsafe {
         __android_log_print(
             3,
-            b"PerryCamera\0".as_ptr(),
-            b"%s\0".as_ptr(),
+            c"PerryCamera".as_ptr().cast(),
+            c"%s".as_ptr().cast(),
             c_msg.as_ptr(),
         );
     }

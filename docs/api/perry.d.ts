@@ -1,6 +1,6 @@
 // Auto-generated from Perry's API manifest (#465). Do not edit by hand.
 // Source: perry-api-manifest::API_MANIFEST
-// Coverage: 2189 entries across 105 modules
+// Coverage: 2183 entries across 104 modules
 
 type PerryI8 = number & { readonly __perryI8?: never };
 type PerryI16 = number & { readonly __perryI16?: never };
@@ -2351,23 +2351,6 @@ declare module "perry" {
   export function readEmbedded(path: string): Buffer;
 }
 
-declare module "perry/ads" {
-  /** stdlib */
-  export function js_ads_banner_create(...args: any[]): any;
-  /** stdlib */
-  export function js_ads_banner_destroy(...args: any[]): any;
-  /** stdlib */
-  export function js_ads_interstitial_load(...args: any[]): any;
-  /** stdlib */
-  export function js_ads_interstitial_show(...args: any[]): any;
-  /** stdlib */
-  export function js_ads_request_consent(...args: any[]): any;
-  /** stdlib */
-  export function js_ads_rewarded_load(...args: any[]): any;
-  /** stdlib */
-  export function js_ads_rewarded_show(...args: any[]): any;
-}
-
 declare module "perry/audio" {
   /** stdlib */
   export function createBus(...args: any[]): any;
@@ -3850,6 +3833,8 @@ declare module "querystring" {
 }
 
 declare module "readline" {
+  /** stdlib */
+  export class Interface { [key: string]: any; }
   /** stdlib */
   export const promises: any;
   /** stdlib */

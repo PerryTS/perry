@@ -15,7 +15,7 @@
 //!   * a shared chunk imported statically by the entry AND by the route chunks
 //!     (dedup), and
 //!   * a cross-chunk re-export (`export { … } from "./chunk-runtime.js"`).
-//! The compiled binary's output must match Node's byte-for-byte.
+//!     The compiled binary's output must match Node's byte-for-byte.
 
 use std::path::PathBuf;
 use std::process::Command;

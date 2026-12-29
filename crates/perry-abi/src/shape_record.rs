@@ -308,7 +308,6 @@ const PLAIN_SEED_FAMILY_AND_ENUM: [u32; 2] = [0x0780_0000, 0x0F80_0000];
 /// (`ShapeRecord::with_plain_row`): its image list `keys` on band node
 /// `node`, `count` keys, `live` inline slots, `rep`, its static identity and
 /// word, and its colour masks.
-#[allow(clippy::too_many_arguments)]
 pub const fn plain_seed_row(
     keys: u64,
     count: u32,

@@ -1068,7 +1068,6 @@ fn fs_const_tail_lookup(prop: &str) -> Option<f64> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unnecessary_cast)]
 fn fs_const_tail_reference(prop: &str) -> Option<f64> {
     let v: Option<i64> = match prop {
         // libuv dirent types (uv.h `uv_dirent_type_t`).
@@ -1252,7 +1251,6 @@ pub(crate) unsafe fn nm_const_tls(
     #[allow(unused_variables)] namespace_obj: f64,
     #[allow(unused_variables)] is_cjs_default_object: bool,
 ) -> Option<f64> {
-    #[allow(unused_variables)]
     let str_val = |s: &str| -> f64 {
         let ptr = crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
         f64::from_bits(JSValue::string_ptr(ptr).bits())
@@ -1417,51 +1415,51 @@ mod fs_const_tail_table_tests {
 /// platforms). The verbatim reference + literal-universe oracle below runs
 /// on EVERY platform in CI, covering the sides not testable locally.
 static SQLITE_CONST_TABLE: &[(&str, f64)] = &[
-    ("SQLITE_ALTER_TABLE", (26.0) as f64),
-    ("SQLITE_ANALYZE", (28.0) as f64),
-    ("SQLITE_ATTACH", (24.0) as f64),
-    ("SQLITE_CHANGESET_ABORT", (2.0) as f64),
-    ("SQLITE_CHANGESET_CONFLICT", (3.0) as f64),
-    ("SQLITE_CHANGESET_CONSTRAINT", (4.0) as f64),
-    ("SQLITE_CHANGESET_DATA", (1.0) as f64),
-    ("SQLITE_CHANGESET_FOREIGN_KEY", (5.0) as f64),
-    ("SQLITE_CHANGESET_NOTFOUND", (2.0) as f64),
-    ("SQLITE_CHANGESET_OMIT", (0.0) as f64),
-    ("SQLITE_CHANGESET_REPLACE", (1.0) as f64),
-    ("SQLITE_COPY", (0.0) as f64),
-    ("SQLITE_CREATE_INDEX", (1.0) as f64),
-    ("SQLITE_CREATE_TABLE", (2.0) as f64),
-    ("SQLITE_CREATE_TEMP_INDEX", (3.0) as f64),
-    ("SQLITE_CREATE_TEMP_TABLE", (4.0) as f64),
-    ("SQLITE_CREATE_TEMP_TRIGGER", (5.0) as f64),
-    ("SQLITE_CREATE_TEMP_VIEW", (6.0) as f64),
-    ("SQLITE_CREATE_TRIGGER", (7.0) as f64),
-    ("SQLITE_CREATE_VIEW", (8.0) as f64),
-    ("SQLITE_CREATE_VTABLE", (29.0) as f64),
-    ("SQLITE_DELETE", (9.0) as f64),
-    ("SQLITE_DENY", (1.0) as f64),
-    ("SQLITE_DETACH", (25.0) as f64),
-    ("SQLITE_DROP_INDEX", (10.0) as f64),
-    ("SQLITE_DROP_TABLE", (11.0) as f64),
-    ("SQLITE_DROP_TEMP_INDEX", (12.0) as f64),
-    ("SQLITE_DROP_TEMP_TABLE", (13.0) as f64),
-    ("SQLITE_DROP_TEMP_TRIGGER", (14.0) as f64),
-    ("SQLITE_DROP_TEMP_VIEW", (15.0) as f64),
-    ("SQLITE_DROP_TRIGGER", (16.0) as f64),
-    ("SQLITE_DROP_VIEW", (17.0) as f64),
-    ("SQLITE_DROP_VTABLE", (30.0) as f64),
-    ("SQLITE_FUNCTION", (31.0) as f64),
-    ("SQLITE_IGNORE", (2.0) as f64),
-    ("SQLITE_INSERT", (18.0) as f64),
-    ("SQLITE_OK", (0.0) as f64),
-    ("SQLITE_PRAGMA", (19.0) as f64),
-    ("SQLITE_READ", (20.0) as f64),
-    ("SQLITE_RECURSIVE", (33.0) as f64),
-    ("SQLITE_REINDEX", (27.0) as f64),
-    ("SQLITE_SAVEPOINT", (32.0) as f64),
-    ("SQLITE_SELECT", (21.0) as f64),
-    ("SQLITE_TRANSACTION", (22.0) as f64),
-    ("SQLITE_UPDATE", (23.0) as f64),
+    ("SQLITE_ALTER_TABLE", 26.0_f64),
+    ("SQLITE_ANALYZE", 28.0_f64),
+    ("SQLITE_ATTACH", 24.0_f64),
+    ("SQLITE_CHANGESET_ABORT", 2.0_f64),
+    ("SQLITE_CHANGESET_CONFLICT", 3.0_f64),
+    ("SQLITE_CHANGESET_CONSTRAINT", 4.0_f64),
+    ("SQLITE_CHANGESET_DATA", 1.0_f64),
+    ("SQLITE_CHANGESET_FOREIGN_KEY", 5.0_f64),
+    ("SQLITE_CHANGESET_NOTFOUND", 2.0_f64),
+    ("SQLITE_CHANGESET_OMIT", 0.0_f64),
+    ("SQLITE_CHANGESET_REPLACE", 1.0_f64),
+    ("SQLITE_COPY", 0.0_f64),
+    ("SQLITE_CREATE_INDEX", 1.0_f64),
+    ("SQLITE_CREATE_TABLE", 2.0_f64),
+    ("SQLITE_CREATE_TEMP_INDEX", 3.0_f64),
+    ("SQLITE_CREATE_TEMP_TABLE", 4.0_f64),
+    ("SQLITE_CREATE_TEMP_TRIGGER", 5.0_f64),
+    ("SQLITE_CREATE_TEMP_VIEW", 6.0_f64),
+    ("SQLITE_CREATE_TRIGGER", 7.0_f64),
+    ("SQLITE_CREATE_VIEW", 8.0_f64),
+    ("SQLITE_CREATE_VTABLE", 29.0_f64),
+    ("SQLITE_DELETE", 9.0_f64),
+    ("SQLITE_DENY", 1.0_f64),
+    ("SQLITE_DETACH", 25.0_f64),
+    ("SQLITE_DROP_INDEX", 10.0_f64),
+    ("SQLITE_DROP_TABLE", 11.0_f64),
+    ("SQLITE_DROP_TEMP_INDEX", 12.0_f64),
+    ("SQLITE_DROP_TEMP_TABLE", 13.0_f64),
+    ("SQLITE_DROP_TEMP_TRIGGER", 14.0_f64),
+    ("SQLITE_DROP_TEMP_VIEW", 15.0_f64),
+    ("SQLITE_DROP_TRIGGER", 16.0_f64),
+    ("SQLITE_DROP_VIEW", 17.0_f64),
+    ("SQLITE_DROP_VTABLE", 30.0_f64),
+    ("SQLITE_FUNCTION", 31.0_f64),
+    ("SQLITE_IGNORE", 2.0_f64),
+    ("SQLITE_INSERT", 18.0_f64),
+    ("SQLITE_OK", 0.0_f64),
+    ("SQLITE_PRAGMA", 19.0_f64),
+    ("SQLITE_READ", 20.0_f64),
+    ("SQLITE_RECURSIVE", 33.0_f64),
+    ("SQLITE_REINDEX", 27.0_f64),
+    ("SQLITE_SAVEPOINT", 32.0_f64),
+    ("SQLITE_SELECT", 21.0_f64),
+    ("SQLITE_TRANSACTION", 22.0_f64),
+    ("SQLITE_UPDATE", 23.0_f64),
 ];
 
 fn sqlite_const_lookup(prop: &str) -> Option<f64> {
@@ -1472,7 +1470,6 @@ fn sqlite_const_lookup(prop: &str) -> Option<f64> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unnecessary_cast)]
 fn sqlite_const_reference(prop: &str) -> Option<f64> {
     Some(match prop {
         "SQLITE_CHANGESET_DATA" => 1.0,

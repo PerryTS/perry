@@ -192,6 +192,7 @@ unsafe fn define_other(
 
 /// Step 2 on an ordinary, all-default, default-prototype layout: `key_value`
 /// found in the layout's list by content, its slot overwritten in place.
+/// A long list is left to the overwrites after it, which have an index.
 unsafe fn replace_listed_data(
     obj: *mut ObjectHeader,
     key_value: f64,
@@ -202,7 +203,7 @@ unsafe fn replace_listed_data(
     if !(record.kind_is(super::shapes::ShapeObjectKind::Ordinary)
         && record.summary() == 0
         && record.proto_id() == super::shapes::PROTO_ID_DEFAULT
-        && record.logical_key_count() != 0)
+        && (1..crate::object::KEYS_INDEX_BUILD_THRESHOLD).contains(&record.logical_key_count()))
     {
         return None;
     }
@@ -515,7 +516,7 @@ unsafe fn definition_admitted(obj_bits: u64, key_value: f64) -> Option<Admitted>
     if !keys.is_null()
         && let Some(pos) = super::keys_find_property_slot_by_bytes(keys, keys.count(), bytes)
     {
-        return Some(Admitted::Own(pos as u32));
+        return Some(Admitted::Own(pos));
     }
     Some(Admitted::Fresh(key))
 }

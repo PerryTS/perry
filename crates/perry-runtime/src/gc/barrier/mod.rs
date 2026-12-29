@@ -984,7 +984,6 @@ pub(super) fn take_write_barrier_trace_counters() -> BarrierTraceCounters {
 /// path when evacuation is enabled.
 ///
 /// Called only from the minor-GC path. The full GC path
-
 #[unsafe(no_mangle)]
 pub extern "C" fn js_write_barrier(parent: u64, child: u64) {
     js_write_barrier_slot(parent, 0, child);

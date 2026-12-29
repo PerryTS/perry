@@ -426,7 +426,6 @@ pub(crate) fn make_stream_closure(
     closure
 }
 
-#[allow(clippy::type_complexity)]
 pub(crate) fn build_stream_object(
     stream_id: usize,
     class_id: u32,
@@ -731,21 +730,6 @@ fn close_stream_fd(id: usize, force: bool) -> Option<bool> {
     // refresh after the close so this snapshot cannot publish a stale address.
     refresh_props(id);
     Some(should_emit_close)
-}
-
-/// A terminal stream's registry record must not keep its object graph alive
-/// (listener closures and the stream object itself, all visited by
-/// `scan_fs_stream_roots_mut`). The slim record stays so the late-listener
-/// replay arms in `stream_on_common` answer from the terminal booleans.
-fn release_stream_roots(id: usize) {
-    STREAM_REGISTRY.with(|registry| {
-        if let Some(state) = registry.borrow_mut().get_mut(&id) {
-            state.object_value = f64::from_bits(crate::value::TAG_UNDEFINED);
-            if let FdOwner::FileHandle(handle) = &mut state.owner {
-                *handle = f64::from_bits(crate::value::TAG_UNDEFINED);
-            }
-        }
-    });
 }
 
 fn throw_plain_type_error_value(message: &str) -> ! {

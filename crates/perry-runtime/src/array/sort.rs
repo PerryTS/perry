@@ -753,7 +753,7 @@ unsafe fn sort_needs_spec_path(arr: *const ArrayHeader, objproto_keys: &[u32]) -
         return false;
     }
     let length = (*arr).length as usize;
-    let elements = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64;
+    let elements = crate::array::array_elements_ptr(arr) as *const f64;
     (0..length).any(|i| (*elements.add(i)).to_bits() == crate::value::TAG_HOLE)
 }
 
