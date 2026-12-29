@@ -20,6 +20,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub const CLASS_ID_TLS_SECURE_CONTEXT: u32 = 0xFFFF_00B5;
+/// The `context` of a SecureContext, which no program can make.
+const CLASS_ID_TLS_NATIVE_CONTEXT: u32 = 0xFFFF_00B6;
 
 static TLS_PROTOTYPE_INITIALIZED: AtomicBool = AtomicBool::new(false);
 // The frozen arrays these helpers hand out are cached PER THREAD. Each mutator
@@ -1173,7 +1175,14 @@ pub extern "C" fn js_tls_secure_context_new(options: f64) -> f64 {
         keys.as_ptr(),
         keys.len() as u32,
     ));
-    let context = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
+    let plain = ptr_value(crate::object::js_object_alloc(0, 0));
+    let plain = scope.root_nanbox_f64(crate::object::js_object_get_prototype_of(plain));
+    let context = crate::object::js_object_alloc(CLASS_ID_TLS_NATIVE_CONTEXT, 0);
+    let context = scope.root_raw_mut_ptr(context);
+    crate::object::js_object_set_prototype_of(
+        context.with_mut_ptr(|context: *mut ObjectHeader| ptr_value(context)),
+        plain.get_nanbox_f64(),
+    );
     obj.with_mut_ptr(|obj| {
         context.with_mut_ptr(|context: *mut ObjectHeader| {
             crate::object::js_object_set_field(
@@ -1241,12 +1250,13 @@ pub extern "C" fn js_tls_native_context(value: f64) -> f64 {
     let context = inner
         .filter(|inner| crate::value::js_is_truthy(*inner) != 0)
         .unwrap_or_else(|| value.get_nanbox_f64());
-    let id = object_ptr(context)
-        .and_then(|object| crate::object::get_property_attrs(object as usize, CONTEXT_ID));
-    // No program makes a hidden field of that name by accident.
-    match id {
-        Some(id) if !id.enumerable() => context,
-        _ => f64::from_bits(TAG_UNDEFINED),
+    // SAFETY: `object_ptr` gives live objects only.
+    let native = object_ptr(context)
+        .is_some_and(|object| unsafe { (*object).class_id == CLASS_ID_TLS_NATIVE_CONTEXT });
+    if native {
+        context
+    } else {
+        f64::from_bits(TAG_UNDEFINED)
     }
 }
 

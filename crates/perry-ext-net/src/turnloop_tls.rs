@@ -402,6 +402,11 @@ impl TlsSession {
         b.deferred.extend_from_slice(plaintext);
     }
 
+    /// Whether bytes of [`TlsSession::write`] are not encrypted yet.
+    pub fn writes_wait(&self) -> bool {
+        !self.buffers.deferred.is_empty()
+    }
+
     /// Ask for `close_notify` to be sent once queued writes have been encrypted.
     pub fn close_notify(&mut self) {
         if self.buffers.failed.is_none() {
@@ -443,7 +448,8 @@ impl TlsSession {
         }
         // A bound no correct handshake approaches. It exists so a rustls state
         // this code did not anticipate cannot spin the event loop forever.
-        for _ in 0..4096 {
+        // A write takes one step for each record.
+        for _ in 0..4096 + self.buffers.deferred.len() / 16384 {
             let action = match &mut self.session {
                 Session::Client(c) => step(c.as_mut(), &mut self.buffers),
                 Session::Server(s) if perry_tls_session::needs_header(s, &self.buffers.input) => {

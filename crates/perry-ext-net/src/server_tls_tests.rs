@@ -42,11 +42,17 @@ const VERSIONS: [&rustls::SupportedProtocolVersion; 2] =
 
 /// A client that sends `names` and keeps its sessions.
 fn client(names: &[&str], version: &'static rustls::SupportedProtocolVersion) -> Arc<ClientConfig> {
-    let mut provider = rustls::crypto::ring::default_provider();
     // As OpenSSL does; rustls alone lists the ciphers of both versions.
-    provider
-        .cipher_suites
-        .retain(|suite| suite.version() == version);
+    client_with(names, version, |suite| suite.version() == version)
+}
+
+fn client_with(
+    names: &[&str],
+    version: &'static rustls::SupportedProtocolVersion,
+    lists: impl Fn(&rustls::SupportedCipherSuite) -> bool,
+) -> Arc<ClientConfig> {
+    let mut provider = rustls::crypto::ring::default_provider();
+    provider.cipher_suites.retain(lists);
     let builder = ClientConfig::builder_with_provider(Arc::new(provider))
         .with_protocol_versions(&[version])
         .unwrap()
@@ -614,6 +620,29 @@ fn a_chosen_context_is_built_once() {
     }
 }
 
+unsafe extern "C" fn throwing(_: *const perry_ffi::RawClosureHeader, _: perry_ffi::JsThis) -> f64 {
+    perry_ffi::throw_program_value(7.0)
+}
+
+#[test]
+fn an_answer_that_throws_holds_no_server() {
+    let _serial = crate::test_serial();
+    let tls = asking_server();
+    let scope = perry_ffi::TransientRootScope::enter();
+    let answer = perry_runtime::object::js_object_alloc(0, 0);
+    let answer = scope.root_nanbox(perry_runtime::value::js_nanbox_pointer(answer as i64));
+    let getter = perry_ffi::js_function_info!(throwing, 0; with_flags(perry_ffi::FN_BUILTIN));
+    let getter = perry_ffi::alloc_closure(getter, 0);
+    let getter = scope.root_nanbox(perry_runtime::value::js_nanbox_pointer(getter as i64));
+    let name = scope.root_nanbox(crate::payload_events::string("context"));
+    perry_runtime::object::js_object_define_getter(answer.get(), name.get(), getter.get());
+    let server = tls.clone();
+    // SAFETY: the answer is rooted.
+    let thrown = perry_ffi::catch_throw(|| unsafe { server.read_answer(answer.get()).is_ok() });
+    assert_eq!(thrown, Err(7.0));
+    assert_eq!(Arc::strong_count(&tls), 1);
+}
+
 #[test]
 fn a_client_that_does_not_wait_for_its_answer_is_bounded() {
     let _serial = crate::test_serial();
@@ -671,11 +700,15 @@ fn both_callbacks_are_asked_in_the_order_of_openssl() {
     let offered = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     let by_name = Asked::Ask(Question::Name("a.test".into()));
     let by_protocol = Asked::Ask(Question::Protocol(Some("a.test".into()), offered.clone()));
-    for (version, first, second) in [
-        (VERSIONS[0], &by_name, &by_protocol),
-        (VERSIONS[1], &by_protocol, &by_name),
+    // The ciphers that a client lists do not tell its version.
+    let every_cipher = |version| client_with(&[], version, |_| true);
+    for (config, first, second) in [
+        (client(&[], VERSIONS[0]), &by_name, &by_protocol),
+        (every_cipher(VERSIONS[0]), &by_name, &by_protocol),
+        (client(&[], VERSIONS[1]), &by_protocol, &by_name),
+        (every_cipher(VERSIONS[1]), &by_protocol, &by_name),
     ] {
-        let mut config = (*client(&[], version)).clone();
+        let mut config = (*config).clone();
         config.alpn_protocols = offered.clone();
         let name = ServerName::try_from("a.test").unwrap();
         let mut client = ClientConnection::new(Arc::new(config), name).unwrap();
@@ -760,6 +793,42 @@ fn a_key_cert_of_a_callback_serves_but_does_not_judge() {
             assert_eq!(verdict, refused);
             assert_eq!(accepted.certificate(), der(served));
         }
+    }
+}
+
+#[test]
+fn a_key_cert_and_a_named_context_follow_the_version_and_not_the_ciphers() {
+    let _serial = crate::test_serial();
+    let tls = ServerTls::new(ServerOptions {
+        asks_name: true,
+        asks_protocol: true,
+        ..options(&[])
+    });
+    let tls = tls.unwrap();
+    let api = || ServerOptions {
+        cert: vec![fixture("api-local-cert")],
+        ..options(&[])
+    };
+    for (version, served) in VERSIONS
+        .into_iter()
+        .zip(["api-local-cert", "localhost-cert"])
+    {
+        let client = client_with(&["cause-leaf"], version, |_| true);
+        let name = ServerName::try_from("localhost").unwrap();
+        let mut hello = Vec::new();
+        let mut first = ClientConnection::new(client.clone(), name).unwrap();
+        first.write_tls(&mut hello).unwrap();
+        let mut asking = Asking::of(&tls).unwrap();
+        asking.receive(&hello);
+        assert_eq!(asking.tls13(), version == VERSIONS[1]);
+
+        let accepted = tls.accepted();
+        accepted.asked("localhost", &asking);
+        accepted.set_key_cert(api()).unwrap();
+        accepted.answer(Some(tls.selected(1, || options(&[])).unwrap()));
+        let connection = (accepted.config(), accepted.clone());
+        handshake(connection, &client, "localhost").unwrap();
+        assert_eq!(accepted.certificate(), der(served));
     }
 }
 

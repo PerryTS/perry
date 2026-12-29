@@ -786,8 +786,10 @@ fn follow(socket_id: i64, conn: &mut Conn, asked: Asked) {
     match asked {
         Asked::Wait => {}
         Asked::Ask(question) => {
-            if let Question::Name(name) | Question::Protocol(Some(name), _) = &question {
-                conn.accepted.asked(name);
+            if let Question::Name(name) | Question::Protocol(Some(name), _) = &question
+                && let Some(asking) = &conn.asking
+            {
+                conn.accepted.asked(name, asking);
             }
             register_asked(socket_id, conn);
             push_tls_event(PendingTlsEvent::ServerAsks(

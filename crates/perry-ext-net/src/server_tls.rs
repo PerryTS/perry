@@ -25,7 +25,7 @@ use tickets::Tickets;
 
 mod asking;
 mod tickets;
-pub use asking::{Asked, Asking, Question, Selected, ask_name, ask_protocol};
+pub use asking::{Asked, Asking, Question, Selected, answered_twice, ask_name, ask_protocol};
 
 /// An option that cannot be used: Node's `err.code`, empty for none, and a text.
 pub type OptionError = (&'static str, String);
@@ -443,6 +443,7 @@ impl ServerTls {
             selected: OnceLock::new(),
             served: OnceLock::new(),
             requested_name: OnceLock::new(),
+            tls13: OnceLock::new(),
             answer: OnceLock::new(),
             protocol: OnceLock::new(),
             key_cert: Mutex::default(),
@@ -559,6 +560,8 @@ pub struct Accepted {
     selected: OnceLock<Arc<Context>>,
     served: OnceLock<Arc<CertifiedKey>>,
     requested_name: OnceLock<String>,
+    /// Whether the hello that was read ahead offers TLS 1.3.
+    tls13: OnceLock<bool>,
     /// That of `SNICallback`, which also decides when it chose no context.
     answer: OnceLock<Option<Arc<Context>>>,
     /// That of `ALPNCallback`, empty for none.
@@ -641,7 +644,8 @@ impl ResolvesServerCert for Accepted {
         let by_name = named.is_some();
         let context = named.unwrap_or_else(|| self.default.clone());
         // The versions are those of the default context.
-        let tls13 = self.default.tls13 && offers_tls13(&hello);
+        let offered = || self.default.tls13 && offers_tls13(&hello);
+        let tls13 = self.tls13.get().copied().unwrap_or_else(offered);
         let context = self.selected.get_or_init(|| context);
         let algorithms = &self.default.algorithms;
         let schemes = algorithms.allowed(hello.signature_schemes().to_vec());

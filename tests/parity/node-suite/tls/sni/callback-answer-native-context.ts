@@ -20,6 +20,7 @@ const answers: Record<string, any> = {
   "own.test": own,
   "empty.test": {},
   "empty-holder.test": { context: {} },
+  "forged.test": Object.defineProperty({}, "contextId", { value: other.context.contextId ?? 1 }),
   "options.test": { key, cert: read("api-local-cert") },
   "falsy.test": 0,
   "text.test": "context",

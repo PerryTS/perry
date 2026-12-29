@@ -29,7 +29,7 @@ pub(super) unsafe fn ask(server_id: i64, socket_id: i64, question: Question) {
         );
     }
     let scope = perry_ffi::TransientRootScope::enter();
-    let callback = scope.root_nanbox(nanbox_handle(callback));
+    let callback = scope.root_nanbox(callback_value(callback));
     let socket = nanbox_handle(socket_id);
     let asked = match question {
         Question::Name(name) => {
@@ -46,30 +46,44 @@ pub(super) unsafe fn ask(server_id: i64, socket_id: i64, question: Question) {
     }
 }
 
+/// A callback of a server record, which keeps the address of the closure, as a
+/// value that the collector follows.
+pub(super) fn callback_value(callback: i64) -> f64 {
+    js_nanbox_pointer(callback)
+}
+
 /// The function a client's answer goes to. It holds the socket, so no later
 /// client gets the same id while the program can still answer.
 pub(super) fn answer_function(socket_id: i64) -> f64 {
     let answer = perry_runtime::closure::js_closure_alloc(
         perry_runtime::fn_info!(answered, 2; with_declared(2)),
-        1,
+        2,
     );
     perry_runtime::closure::js_closure_set_capture_f64(answer, 0, nanbox_handle(socket_id));
+    perry_runtime::closure::js_closure_set_capture_f64(answer, 1, undefined());
     js_nanbox_pointer(answer as i64)
 }
 
-/// `callback(error, context)`. Only the first answer to a client that still
-/// waits counts.
+/// `callback(error, context)`. The first answer counts, if the client still
+/// waits, and a second one is an error of the program.
 extern "C" fn answered(
     closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
     error: f64,
     context: f64,
 ) -> f64 {
-    // SAFETY: the closure has the one capture `answer_function` gave it, and both
-    // arguments are live.
+    // SAFETY: the closure has the two captures `answer_function` gave it, and
+    // both arguments are live.
     unsafe {
         let socket = perry_runtime::closure::js_closure_get_capture_f64(closure, 0);
         let socket_id = perry_runtime::value::js_nanbox_get_handle(socket);
+        let again = perry_runtime::closure::js_closure_get_capture_f64(closure, 1);
+        if perry_runtime::value::js_is_truthy(again) != 0 {
+            flow::destroy(socket_id, perry_ext_net::answered_twice());
+            return undefined();
+        }
+        let yes = f64::from_bits(JSValue::bool(true).bits());
+        perry_runtime::closure::js_closure_set_capture_f64(closure.cast_mut(), 1, yes);
         let Some(server) = turnloop_server::waits(socket_id) else {
             return undefined();
         };
@@ -77,7 +91,12 @@ extern "C" fn answered(
             flow::destroy(socket_id, error);
             return undefined();
         }
-        match server.read_answer(context) {
+        let read = server.read_answer(context);
+        // A getter of the context can have ended the connection.
+        if turnloop_server::waits(socket_id).is_none() {
+            return undefined();
+        }
+        match read {
             Ok(chosen) => answer(socket_id, Answer::Context(chosen)),
             Err((_, message)) => {
                 flow::destroy(socket_id, build_error_object(&message));

@@ -32,6 +32,9 @@ impl p::TlsSessionOps for crate::turnloop_tls::TlsSession {
     fn close_sent(&self) -> bool {
         Self::close_sent(self)
     }
+    fn writes_wait(&self) -> bool {
+        Self::writes_wait(self)
+    }
     fn pump(&mut self) -> crate::turnloop_tls::Progress {
         Self::pump(self)
     }
@@ -723,7 +726,11 @@ fn asks(state: f64, link: OwnerLink, field: &str, name: Option<&str>) -> f64 {
     let state = scope.root_nanbox(state);
     if let Some(name) = name {
         p::record_set(state.get(), "servername", events::string(name));
-        with_accepted(link, |accepted| accepted.asked(name));
+        // SAFETY: a callback-free read of a projected payload.
+        let layer = unsafe { p::socket_ptr(link).ok().map(|it| &(*it).ext.tls) };
+        if let Some(asking) = layer.and_then(|it| it.as_ref()?.asking.as_ref()) {
+            with_accepted(link, |accepted| accepted.asked(name, asking));
+        }
     }
     let callback = scope.root_nanbox(p::record_get(state.get(), field));
     p::record_set(state.get(), field, p::undefined());
@@ -739,8 +746,7 @@ fn ask_protocol(owner: f64, link: OwnerLink, name: Option<&str>, offered: &[Vec<
     let chosen = match unsafe { crate::ask_protocol(callback, owner.get(), name, offered) } {
         Ok(chosen) => chosen,
         Err(thrown) => {
-            // Without an alert, as in Node.
-            socket::destroy(owner.get(), thrown);
+            refuse(owner.get(), thrown);
             return false;
         }
     };
@@ -776,11 +782,12 @@ fn ask_name(owner: f64, link: OwnerLink, name: &str) {
     let state = socket::state(owner.get());
     let callback = scope.root_nanbox(asks(state, link, SNI_CALLBACK, Some(name)));
     let info = perry_ffi::js_function_info!(answered, 2; with_flags(perry_ffi::FN_BUILTIN));
-    let answer = perry_ffi::alloc_closure(info, 1);
-    // SAFETY: the fresh closure has one capture slot; nothing allocates before
-    // it is filled. Every value is live, and the callee roots them.
+    let answer = perry_ffi::alloc_closure(info, 2);
+    // SAFETY: the fresh closure has two capture slots; nothing allocates before
+    // they are filled. Every value is live, and the callee roots them.
     let asked = unsafe {
         perry_ffi::set_closure_capture_f64(answer, 0, owner.get());
+        perry_ffi::set_closure_capture_f64(answer, 1, p::undefined());
         crate::ask_name(
             callback.get(),
             owner.get(),
@@ -789,12 +796,21 @@ fn ask_name(owner: f64, link: OwnerLink, name: &str) {
         )
     };
     if let Err(thrown) = asked {
-        socket::destroy(owner.get(), thrown);
+        refuse(owner.get(), thrown);
     }
 }
 
-/// `callback(error, context)` of an `SNICallback`. Only the first answer to a
-/// client that still waits counts.
+/// Drops a client, without an alert as in Node, for what a callback threw.
+fn refuse(owner: f64, thrown: f64) {
+    if JsValue::from_bits(thrown.to_bits()).is_undefined() {
+        hang_up(owner);
+    } else {
+        socket::destroy(owner, thrown);
+    }
+}
+
+/// `callback(error, context)` of an `SNICallback`. The first answer counts, if
+/// the client still waits, and a second one is an error of the program.
 unsafe extern "C" fn answered(
     closure: *const RawClosureHeader,
     _: JsThis,
@@ -803,11 +819,21 @@ unsafe extern "C" fn answered(
 ) -> f64 {
     let scope = TransientRootScope::enter();
     let context = scope.root_nanbox(context);
-    // SAFETY: the closure was allocated with one capture slot.
-    let owner = scope.root_nanbox(unsafe { perry_ffi::closure_capture_f64(closure, 0) });
+    // SAFETY: the closure was allocated with two capture slots.
+    let (owner, again) = unsafe {
+        let owner = perry_ffi::closure_capture_f64(closure, 0);
+        let again = js_is_truthy(perry_ffi::closure_capture_f64(closure, 1)) != 0;
+        let yes = f64::from_bits(JsValue::TRUE.bits());
+        perry_ffi::set_closure_capture_f64(closure.cast_mut(), 1, yes);
+        (scope.root_nanbox(owner), again)
+    };
     let Ok(link) = socket::transport_link(owner.get()) else {
         return p::undefined();
     };
+    if again {
+        socket::destroy(owner.get(), crate::answered_twice());
+        return p::undefined();
+    }
     if !waits(link) {
         return p::undefined();
     }
@@ -930,10 +956,12 @@ fn drive(owner: f64, callback: bool) {
             let output = layer.session.take_output();
             if !output.is_empty() {
                 layer.cipher_written = layer.cipher_written.saturating_add(output.len() as u64);
+                // A flight of the handshake carries no write.
+                let carried = !layer.session.writes_wait();
                 for write in layer
                     .pending
                     .iter_mut()
-                    .filter(|write| write.mark.is_none())
+                    .filter(|write| carried && write.mark.is_none())
                 {
                     write.mark = Some(layer.cipher_written);
                 }

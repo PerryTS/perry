@@ -17,6 +17,7 @@ const LIMIT: usize = 64 * 1024;
 const RECORD_HANDSHAKE: u8 = 22;
 const HANDSHAKE_CLIENT_HELLO: u8 = 1;
 const EXTENSION_SERVER_NAME: u16 = 0;
+const EXTENSION_SUPPORTED_VERSIONS: u16 = 43;
 const NAME_TYPE_HOST_NAME: u8 = 0;
 
 pub(super) enum Capture {
@@ -130,10 +131,44 @@ pub fn sent_server_name(records: &[u8]) -> Option<String> {
     }
 }
 
+/// Whether the ClientHello that `records` start with offers TLS 1.3. Its ciphers
+/// do not tell: a client that is limited to TLS 1.2 can still list those of 1.3.
+pub fn sent_tls13(records: &[u8]) -> bool {
+    let Scan::Hello(body) = client_hello(records) else {
+        return false;
+    };
+    let versions = extension(&body, EXTENSION_SUPPORTED_VERSIONS);
+    let versions = versions.and_then(|bytes| Reader { bytes }.vec8());
+    versions.is_some_and(|it| it.chunks_exact(2).any(|version| version == [3, 4]))
+}
+
 /// The host name in a ClientHello body's `server_name` extension, in the case
 /// the client sent, as Node reports it. As in rustls, a trailing dot is trimmed
 /// and an IP literal or otherwise invalid DNS name is no name.
 fn server_name(body: &[u8]) -> Option<String> {
+    let data = extension(body, EXTENSION_SERVER_NAME)?;
+    let mut list = Reader {
+        bytes: Reader { bytes: data }.vec16()?,
+    };
+    while !list.bytes.is_empty() {
+        let name_type = list.u8()?;
+        let name = list.vec16()?;
+        if name_type != NAME_TYPE_HOST_NAME {
+            continue;
+        }
+        let name = std::str::from_utf8(name).ok()?;
+        let name = name.strip_suffix('.').unwrap_or(name);
+        if name.parse::<std::net::IpAddr>().is_ok() {
+            return None;
+        }
+        let dns = turnloop_tls::rustls::pki_types::DnsName::try_from(name).ok()?;
+        return Some(dns.as_ref().to_owned());
+    }
+    None
+}
+
+/// The first extension `wanted` of a ClientHello body.
+fn extension(body: &[u8], wanted: u16) -> Option<&[u8]> {
     let mut r = Reader { bytes: body };
     r.take(2 + 32)?; // legacy_version, random
     r.vec8()?; // legacy_session_id
@@ -143,27 +178,9 @@ fn server_name(body: &[u8]) -> Option<String> {
     while !extensions.bytes.is_empty() {
         let kind = extensions.u16()?;
         let data = extensions.vec16()?;
-        if kind != EXTENSION_SERVER_NAME {
-            continue;
+        if kind == wanted {
+            return Some(data);
         }
-        let mut list = Reader {
-            bytes: Reader { bytes: data }.vec16()?,
-        };
-        while !list.bytes.is_empty() {
-            let name_type = list.u8()?;
-            let name = list.vec16()?;
-            if name_type != NAME_TYPE_HOST_NAME {
-                continue;
-            }
-            let name = std::str::from_utf8(name).ok()?;
-            let name = name.strip_suffix('.').unwrap_or(name);
-            if name.parse::<std::net::IpAddr>().is_ok() {
-                return None;
-            }
-            let dns = turnloop_tls::rustls::pki_types::DnsName::try_from(name).ok()?;
-            return Some(dns.as_ref().to_owned());
-        }
-        return None;
     }
     None
 }

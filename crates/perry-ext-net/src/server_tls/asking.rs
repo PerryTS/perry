@@ -21,6 +21,7 @@ pub struct Asking {
     questions: VecDeque<Question>,
     asks_name: bool,
     asks_protocol: bool,
+    /// Whether the handshake is one of TLS 1.3, once the hello was read.
     tls13: bool,
     owes_name: bool,
 }
@@ -156,6 +157,7 @@ impl Asking {
         let name = hello.server_name().map(|name| {
             perry_tls_session::sent_server_name(&self.sent).unwrap_or_else(|| name.to_owned())
         });
+        self.tls13 &= perry_tls_session::sent_tls13(&self.sent);
         let protocols = hello.alpn().filter(|_| self.asks_protocol);
         let protocols = protocols.map(|offered| offered.map(<[u8]>::to_vec).collect());
         self.questions
@@ -163,7 +165,7 @@ impl Asking {
         if let Some(name) = name.filter(|_| self.asks_name) {
             let name = Question::Name(name);
             // The order of OpenSSL.
-            if self.tls13 && offers_tls13(&hello) {
+            if self.tls13 {
                 self.questions.push_back(name);
             } else {
                 self.questions.push_front(name);
@@ -187,6 +189,10 @@ impl Asking {
         self.questions.clear();
     }
 
+    pub fn tls13(&self) -> bool {
+        self.tls13
+    }
+
     /// Whether `SNICallback` was asked and did not answer yet.
     pub fn owes_name(&self) -> bool {
         self.owes_name
@@ -200,8 +206,9 @@ impl Asking {
 
 impl Accepted {
     /// A callback is asked about a client that sent `name`.
-    pub fn asked(&self, name: &str) {
+    pub fn asked(&self, name: &str, asking: &Asking) {
         let _ = self.requested_name.set(name.to_owned());
+        let _ = self.tls13.set(asking.tls13());
     }
 
     /// What this connection handshakes with, once the callbacks answered.
@@ -265,11 +272,23 @@ impl ServerTls {
     }
 
     /// The context a program gave to the callback of `SNICallback`. Err has
-    /// Node's text for a value that is none.
+    /// Node's text for a value that is none. What a getter of it throws goes to
+    /// the caller of the program's code.
     ///
     /// # Safety
     /// `answer` is a live JS value.
-    pub unsafe fn read_answer(&self, answer: f64) -> Result<Option<Selected>, OptionError> {
+    pub unsafe fn read_answer(
+        self: Arc<Self>,
+        answer: f64,
+    ) -> Result<Option<Selected>, OptionError> {
+        // SAFETY: the caller's contract.
+        let read = perry_ffi::catch_throw(|| unsafe { self.read_live_answer(answer) });
+        // A throw skips the frames below it.
+        drop(self);
+        read.unwrap_or_else(|thrown| perry_ffi::throw_program_value(thrown))
+    }
+
+    unsafe fn read_live_answer(&self, answer: f64) -> Result<Option<Selected>, OptionError> {
         // SAFETY: the caller's contract; the context stays rooted.
         unsafe {
             let object = perry_ffi::JsValue::from_bits(answer.to_bits()).is_pointer();
@@ -312,8 +331,28 @@ impl ServerTls {
     }
 }
 
+fn refusal(thrown: f64) -> f64 {
+    // SAFETY: a value that was just thrown is live.
+    if unsafe { is_truthy(thrown) } {
+        thrown
+    } else {
+        f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits())
+    }
+}
+
+/// Node's error for a program that answers twice.
+pub fn answered_twice() -> f64 {
+    let error = perry_ffi::error_value_with_code(
+        "Callback called multiple times",
+        "ERR_MULTIPLE_CALLBACK",
+        perry_ffi::ErrorKind::Error,
+    );
+    f64::from_bits(error.bits())
+}
+
 /// Calls the `SNICallback` of a server, as Node with the socket as `this`.
-/// `answer` is the function that it calls back. Err is what it threw.
+/// `answer` is the function that it calls back. Err is what it threw, undefined
+/// for a falsy value, which is no error in Node.
 ///
 /// # Safety
 /// `callback` is a live closure, `socket` and `answer` are live JS values.
@@ -332,12 +371,13 @@ pub unsafe fn ask_name(callback: f64, socket: f64, name: &str, answer: f64) -> R
             answer.get(),
         )
     };
-    perry_ffi::catch_throw(call).map(drop)
+    perry_ffi::catch_throw(call).map(drop).map_err(refusal)
 }
 
 /// Calls the `ALPNCallback` of a server, as Node with the socket as `this`. The
 /// answer is one of the `offered` protocols, or `None` to refuse them all. Err
-/// is what the callback threw, or Node's error for another answer.
+/// is what the callback threw, undefined for a falsy value, or Node's error for
+/// another answer.
 ///
 /// # Safety
 /// `callback` is a live closure and `socket` a live JS value.
@@ -353,10 +393,13 @@ pub unsafe fn ask_protocol(
     }
     let scope = perry_ffi::TransientRootScope::enter();
     let [callback, socket] = [callback, socket].map(|it| scope.root_nanbox(it));
-    let names: Vec<_> = offered
-        .iter()
-        .map(|it| String::from_utf8_lossy(it))
-        .collect();
+    // Node reads the names as ASCII, without the highest bit.
+    let ascii = |name: &Vec<u8>| {
+        name.iter()
+            .map(|it| char::from(it & 0x7f))
+            .collect::<String>()
+    };
+    let names: Vec<_> = offered.iter().map(ascii).collect();
     let mut protocols = scope.root_addr(unsafe { perry_ffi::js_array_alloc(0) } as i64);
     for name in &names {
         let name = crate::payload_events::string(name);
@@ -378,7 +421,8 @@ pub unsafe fn ask_protocol(
         let callee = js_closure_unbox_callee_checked_rebind(callback.get(), socket.get());
         perry_ffi::JsClosure::from_raw(callee as *const perry_ffi::RawClosureHeader)
             .call1(perry_ffi::JsThis::from_f64(socket.get()), argument.get())
-    })?;
+    })
+    .map_err(refusal)?;
     let value = perry_ffi::JsValue::from_bits(selected.to_bits());
     if value.is_undefined() {
         return Ok(None);
@@ -412,4 +456,5 @@ pub unsafe fn ask_protocol(
         )
     })
     .map(|_: f64| None)
+    .map_err(refusal)
 }
