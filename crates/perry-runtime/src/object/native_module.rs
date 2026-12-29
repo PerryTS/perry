@@ -430,9 +430,15 @@ pub(crate) unsafe fn native_namespace_own_enumerable(
     module: &str,
     prop: &str,
 ) -> bool {
-    native_module_vtable().is_some_and(|vt| (vt.has_enumerable_key)(module, prop))
-        || native_namespace_prop_stored(module, prop)
-            && super::get_property_attrs(obj as usize, prop).is_none_or(|a| a.enumerable())
+    native_namespace_has_own(module, prop)
+        && (!native_namespace_has_attrs(obj)
+            || super::get_property_attrs(obj as usize, prop).is_none_or(|a| a.enumerable()))
+}
+
+/// Can a member of the namespace `obj` have attributes of its own? They are
+/// kept with the object's keys, and it is born with one key, `__module__`.
+pub(crate) unsafe fn native_namespace_has_attrs(obj: *const ObjectHeader) -> bool {
+    crate::object::object_keys(obj).count() > 1
 }
 
 /// Is `prop` an own property of namespace `module`: a member its tables
