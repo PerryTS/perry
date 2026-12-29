@@ -153,7 +153,8 @@ fn perex_capture_output_itself_moves_during_bounded_construction() {
         &mut || {
             if let Some(current) = live_output(74) {
                 if let Some(original) = first {
-                    observed_move |= original != current;
+                    assert_eq!(original, current, "the partial output keeps its cell");
+                    observed_move |= collection_reached(current);
                 } else {
                     first = Some(current);
                 }
@@ -168,7 +169,7 @@ fn perex_capture_output_itself_moves_during_bounded_construction() {
     .unwrap();
     let result = scope.root_string_ptr(result);
     assert!(first.is_some() && observed_move);
-    assert_ne!(
+    assert_eq!(
         handle_address::<crate::StringHeader>(&result),
         first.unwrap()
     );

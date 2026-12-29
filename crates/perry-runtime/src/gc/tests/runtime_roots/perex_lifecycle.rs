@@ -367,8 +367,6 @@ fn regexp_literal_site_is_the_only_root_and_rewrites_after_moving_gc() {
         crate::gc::kept_in_place(old, moved),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert!(!heap_objects().contains(&old));
-    assert!(heap_objects().contains(&moved));
     let scope = RuntimeHandleScope::new();
     // Hit must not parse flags or probe the compile cache; null operands are
     // deliberately unusable as source input. The site has all matcher data.

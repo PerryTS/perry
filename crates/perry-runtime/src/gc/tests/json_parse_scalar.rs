@@ -86,9 +86,12 @@ fn json_inline_object_parse_roots_keys_and_returns_movable_output() {
                 crate::json::js_json_parse(input)
             }
         });
-        assert_ne!(
-            input_address,
-            input.with_const_ptr(|input: *const crate::StringHeader| input as usize)
+        assert!(
+            crate::gc::kept_in_place(
+                input.with_const_ptr(|input: *const crate::StringHeader| input as usize),
+                input_address
+            ),
+            "page heap: the pressure collection inside the parse reached the rooted input"
         );
         assert!(!GC_SUPPRESSED_TINY_PARSE_COLLECTION_PENDING.with(|c| c.get()));
         let output_address = value.as_pointer::<crate::ObjectHeader>() as usize;

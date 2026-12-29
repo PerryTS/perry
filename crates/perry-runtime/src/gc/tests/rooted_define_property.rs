@@ -730,7 +730,13 @@ fn descriptor_snapshot_public_raw_and_tagged_operands_move_during_key_conversion
                         crate::gc::kept_in_place(addr_of(bag.get_nanbox_f64()), bag_before),
                         "page heap: the value must name the same cell after the call, and a collection must have reached it"
                     );
-                    assert_ne!(addr_of(payload.get_nanbox_f64()) as u64, numeric_bits);
+                    assert!(
+                        crate::gc::kept_in_place(
+                            addr_of(payload.get_nanbox_f64()),
+                            numeric_bits as usize
+                        ),
+                        "page heap: the payload the numeric field was made from is still its rooted cell"
+                    );
                     assert_eq!(
                         read_property(receiver.get_nanbox_f64(), "normalized_key").to_bits(),
                         numeric_bits,

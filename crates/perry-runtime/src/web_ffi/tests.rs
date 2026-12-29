@@ -119,7 +119,10 @@ fn a_call_passes_this_and_rooted_arguments() {
     gc::gc_collect_minor();
     let result = f64::from_bits(perry_web_ffi_call(id));
     assert_eq!(perry_web_ffi_status(), 0);
-    assert_ne!(result.to_bits(), first.to_bits());
+    assert!(
+        crate::gc::kept_in_place(result, first),
+        "the queued argument is rooted across the collection"
+    );
     assert_eq!(
         text_of(result),
         "the first argument, long enough for the heap"

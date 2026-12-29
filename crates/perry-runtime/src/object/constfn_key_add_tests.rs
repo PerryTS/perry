@@ -296,10 +296,9 @@ fn moving_roundtrip(method_key: &str, expected_cached_stamps: u64) {
             crate::gc::kept_in_place(moved_receiver as usize, before_receiver),
             "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
-        assert_ne!(
-            slot(moved_receiver) as usize,
-            before_closure,
-            "SPECIAL current closure slot must rewrite"
+        assert!(
+            crate::gc::kept_in_place(slot(moved_receiver) as usize, before_closure),
+            "SPECIAL current closure slot keeps its closure, reached through the receiver"
         );
         assert_eq!(
             second.with_mut_ptr(|second_ptr| shapes::object_shape_stamp(second_ptr)),

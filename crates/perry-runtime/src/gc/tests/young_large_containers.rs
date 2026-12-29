@@ -148,14 +148,17 @@ fn growth_past_the_cutoff_forwards_into_young_large_storage() {
         );
         let trace = collect_minor_trace(GcTriggerKind::Direct);
         assert_young_collection(&trace);
-        assert_eq!(
-            (js_shadow_slot_get(0) & POINTER_MASK) as usize,
-            g,
-            "root rewritten past the stub"
+        assert!(
+            crate::gc::kept_in_place(js_shadow_slot_get(0), source as usize),
+            "the root still names the stub"
         );
-        assert_eq!(
-            crate::arena::classify_heap_generation(g),
-            HeapGeneration::Old
+        assert!(
+            collection_reached(g),
+            "the grown array is reached through the stub"
+        );
+        assert!(
+            collection_reached(child as usize),
+            "the element is reached through the grown array"
         );
         let kept = slot_value(grown, 1);
         assert_eq!(crate::array::js_array_get_f64(kept as *mut _, 0), 42.0);
@@ -164,6 +167,8 @@ fn growth_past_the_cutoff_forwards_into_young_large_storage() {
         let big = large_array();
         js_shadow_slot_set(0, ptr_bits(big as usize));
         let bigger = crate::array::js_array_grow(big, 2 * LARGE_CAPACITY) as usize;
+        // Nothing names the stub from here on: the root names the grown array.
+        js_shadow_slot_set(0, ptr_bits(bigger));
         assert_eq!(
             crate::arena::classify_heap_generation(bigger),
             HeapGeneration::Nursery
@@ -171,12 +176,13 @@ fn growth_past_the_cutoff_forwards_into_young_large_storage() {
         let _ = collect_minor_trace(GcTriggerKind::Direct);
         assert_eq!((js_shadow_slot_get(0) & POINTER_MASK) as usize, bigger);
         assert_eq!(
-            crate::arena::classify_heap_space(big as usize),
-            HeapSpace::Unknown
+            cell_generation(big as usize),
+            None,
+            "the unnamed stub dies at the minor"
         );
-        assert_eq!(
-            crate::arena::classify_heap_generation(bigger),
-            HeapGeneration::Old
+        assert!(
+            collection_reached(bigger),
+            "the grown large array is reached"
         );
     })
     .join()

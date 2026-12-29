@@ -190,9 +190,13 @@ fn perex_search_reborrows_relocated_original_wtf8_during_every_pause() {
             let Subject::Wtf8(view) = subject else {
                 panic!("must retain original byte representation")
             };
-            assert_ne!(
+            assert_eq!(
                 view.as_ptr() as usize,
                 crate::string::string_data(subject_ptr) as usize
+            );
+            assert!(
+                collection_reached(subject_ptr as usize),
+                "the collections at the pauses reached the rooted subject"
             );
             assert_eq!(view, bytes);
         })

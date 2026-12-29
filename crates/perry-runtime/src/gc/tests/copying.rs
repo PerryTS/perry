@@ -1106,8 +1106,8 @@ fn copied_minor_rewrites_dirty_set_external_element_and_reindexes() {
     );
     assert!(crate::arena::pointer_in_nursery(rewritten));
     assert_eq!(
-        crate::set::js_set_has(set_after, f64::from_bits(child_bits)),
-        0
+        rewritten_bits, child_bits,
+        "the element is stored as before"
     );
     assert_eq!(
         crate::set::js_set_has(set_after, f64::from_bits(rewritten_bits)),
