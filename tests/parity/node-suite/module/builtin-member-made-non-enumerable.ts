@@ -140,3 +140,9 @@ Object.defineProperty(os, "keptAccessor", { get: () => 5, enumerable: true });
 refused("keptAccessor");
 Object.defineProperty(os, "endianness", { value: 1, configurable: false });
 refused("endianness");
+
+// A getter in the form that a compiled re-export uses obeys the same rules.
+try { Object.defineProperty(os, "constants", { enumerable: true, get: () => 1 }); } catch (error: any) { console.log(error.name); }
+console.log(typeof os.constants);
+Object.defineProperty(os, "hostname", { enumerable: true, get: () => () => "host" });
+console.log(os.hostname(), Object.keys(os).includes("hostname"), Object.getOwnPropertyDescriptor(os, "hostname")!.configurable);
