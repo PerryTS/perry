@@ -7,10 +7,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[test]
 fn async_work_without_a_complete_callback_ends() {
-    static EXECUTED: AtomicUsize = AtomicUsize::new(0);
-    unsafe extern "C" fn execute(_env: NapiEnv, _data: *mut c_void) {
-        EXECUTED.fetch_add(1, Ordering::SeqCst);
+    unsafe extern "C" fn execute(_env: NapiEnv, data: *mut c_void) {
+        unsafe { &*data.cast::<AtomicUsize>() }.fetch_add(1, Ordering::SeqCst);
     }
+    // Leaked: a work that never ends must not outlive its counter.
+    let executed: &AtomicUsize = Box::leak(Box::new(AtomicUsize::new(0)));
+    let counter = std::ptr::from_ref(executed).cast_mut().cast::<c_void>();
     let env = test_env();
     let null = std::ptr::null_mut();
     let mut name = null;
@@ -25,7 +27,7 @@ fn async_work_without_a_complete_callback_ends() {
             NapiStatus::InvalidArg
         );
         assert_eq!(
-            napi_create_async_work(env, null, name, Some(execute), None, null, &mut work),
+            napi_create_async_work(env, null, name, Some(execute), None, counter, &mut work),
             NapiStatus::Ok
         );
         assert_eq!(napi_queue_async_work(env, work), NapiStatus::Ok);
@@ -38,7 +40,7 @@ fn async_work_without_a_complete_callback_ends() {
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
-    assert_eq!((ended, EXECUTED.load(Ordering::SeqCst)), (1, 1));
+    assert_eq!((ended, executed.load(Ordering::SeqCst)), (1, 1));
     assert_eq!(unsafe { napi_delete_async_work(env, work) }, NapiStatus::Ok);
 }
 
