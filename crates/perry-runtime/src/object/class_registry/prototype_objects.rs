@@ -548,6 +548,8 @@ unsafe fn relinked_decl_prototype_field(
     let link = f64::from_bits(bits);
     if crate::proxy_hooks::proxy_is_proxy(link) != 0 {
         let key_val = f64::from_bits(crate::value::js_nanbox_string(key as i64).to_bits());
+        // The handler's getter and the trap are entered with no receiver armed.
+        let receiver = super::super::field_get_set::accessor_receiver_or(receiver);
         let v = crate::proxy_hooks::proxy_get_with_receiver(link, key_val, receiver);
         return RelinkedRead::Answered(JSValue::from_bits(v.to_bits()));
     }
