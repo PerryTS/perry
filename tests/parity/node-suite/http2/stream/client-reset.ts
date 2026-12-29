@@ -29,7 +29,11 @@ server.listen(0, "127.0.0.1", async () => {
       req.on("end", () => events.push("end"));
       req.on("error", (error: any) => events.push(`error ${error.code} ${error.message}`));
       req.on("close", () => {
-        console.log(path, events.join(", "), "code", req.rstCode);
+        // After session.destroy() Node's code is a race between the client's own
+        // GOAWAY and the server's close: 0 on macOS and 8 elsewhere in this
+        // program, and either one on macOS without the 20 ms delay.
+        const code = path === "/session" ? "not fixed" : req.rstCode;
+        console.log(path, events.join(", "), "code", code);
         setTimeout(resolve, 20);
       });
     });
