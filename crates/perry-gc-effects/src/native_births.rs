@@ -14,21 +14,33 @@
 use crate::graph::{Classification, Graph};
 use anyhow::{Result, bail};
 
-/// Every native cell is made by a function of this name prefix.
+/// The one function that allocates a native cell (`#[inline(never)]` there: an
+/// inlined birth would leave its callers without a mark).
 const BIRTH: &str = "perry_runtime::native_handle::native_handle_new";
 /// The ladder a call of a native function value goes down.
 const LADDER: &str = "perry_runtime::closure::dispatch::calln::";
 /// The point its functions run first.
 const POINT: &str = "perry_runtime::gc::policy::safepoint::serve_foreign_at_value_call";
 
-fn nodes_of(g: &Graph, prefix: &str) -> Result<Vec<usize>> {
+/// The functions named `name`: a missing one is an error, never "no births".
+fn nodes_of(g: &Graph, name: &str) -> Result<Vec<usize>> {
     let found: Vec<usize> = (0..g.nodes.len())
-        .filter(|&i| g.spellings(i).iter().any(|s| s.starts_with(prefix)))
+        .filter(|&i| g.spellings(i).iter().any(|s| named(s, name)))
         .collect();
     if found.is_empty() {
-        bail!("native_births: no function of the archives is named {prefix}*");
+        bail!(
+            "native_births: no function of the archives is named {name}. It was renamed or \
+             inlined away: keep it `#[inline(never)]` and named here"
+        );
     }
     Ok(found)
+}
+
+/// `spelling` is `name`, with or without a legacy hash (`::h0123456789abcdef`).
+fn named(spelling: &str, name: &str) -> bool {
+    spelling
+        .strip_prefix(name)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with("::h"))
 }
 
 pub(crate) fn mark(g: &Graph, res: &mut Classification) -> Result<()> {
@@ -72,3 +84,7 @@ pub(crate) fn mark(g: &Graph, res: &mut Classification) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "native_births_tests.rs"]
+mod tests;

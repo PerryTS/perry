@@ -212,6 +212,11 @@ fn init_debug_name(dst: &mut [u8; DEBUG_NAME_CAP], ptr: *const u8, len: usize) -
     copy_len as u16
 }
 
+/// The one function that allocates a native handle cell. Never inlined: the
+/// effects analyzer finds what can create such a cell as the callers of this
+/// name (`perry-gc-effects`, `native_births.rs`), and an archive without the
+/// name is an error there.
+#[inline(never)]
 unsafe fn native_handle_new(
     resource_ptr: i64,
     type_id: i64,
