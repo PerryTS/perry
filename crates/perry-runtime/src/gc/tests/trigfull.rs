@@ -1773,4 +1773,3 @@ const YOUNG_PAST: usize = 4096;
 const SMALL_AHEAD: usize = 64 * 1024;
 
 // ---- R-ONE-READING (TRIGFULL1 assist step 1): the pacer reads R* = old + promote ----
-

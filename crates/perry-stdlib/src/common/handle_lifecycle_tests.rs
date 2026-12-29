@@ -182,8 +182,6 @@ fn a_million_mixed_common_and_ffi_cycles_never_exhaust_the_band() {
                 let strong = register_handle(n);
                 assert!(drop_handle(strong));
             }
-            // What every exported constructor of such a payload runs first.
-            perry_runtime::gc::handle_birth_point();
         }
         collect();
         assert_eq!(parked_handle_count(), 0, "every parked id must be decided");

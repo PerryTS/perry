@@ -1309,84 +1309,9 @@ pub(crate) fn collection_reached(addr: usize) -> bool {
     )
 }
 
-/// The cell addresses a test value names: a boxed word, a raw address or a
-/// pointer, or several of them.
-pub(crate) trait CellWords {
-    fn cells(&self) -> Vec<usize>;
-}
-impl CellWords for usize {
-    fn cells(&self) -> Vec<usize> {
-        vec![*self & crate::value::POINTER_MASK as usize]
-    }
-}
-impl CellWords for u64 {
-    fn cells(&self) -> Vec<usize> {
-        vec![(*self & crate::value::POINTER_MASK) as usize]
-    }
-}
-impl CellWords for i64 {
-    fn cells(&self) -> Vec<usize> {
-        (*self as u64).cells()
-    }
-}
-impl CellWords for f64 {
-    fn cells(&self) -> Vec<usize> {
-        self.to_bits().cells()
-    }
-}
-impl<T> CellWords for *const T {
-    fn cells(&self) -> Vec<usize> {
-        vec![*self as usize]
-    }
-}
-impl<T> CellWords for *mut T {
-    fn cells(&self) -> Vec<usize> {
-        vec![*self as usize]
-    }
-}
-impl<T: CellWords + ?Sized> CellWords for &T {
-    fn cells(&self) -> Vec<usize> {
-        (**self).cells()
-    }
-}
-impl<T: CellWords> CellWords for [T] {
-    fn cells(&self) -> Vec<usize> {
-        self.iter().flat_map(CellWords::cells).collect()
-    }
-}
-impl<T: CellWords, const N: usize> CellWords for [T; N] {
-    fn cells(&self) -> Vec<usize> {
-        self[..].cells()
-    }
-}
-impl<T: CellWords> CellWords for Vec<T> {
-    fn cells(&self) -> Vec<usize> {
-        self[..].cells()
-    }
-}
-impl<T: CellWords> CellWords for Option<T> {
-    fn cells(&self) -> Vec<usize> {
-        self.iter().flat_map(CellWords::cells).collect()
-    }
-}
-impl<A: CellWords, B: CellWords> CellWords for (A, B) {
-    fn cells(&self) -> Vec<usize> {
-        [self.0.cells(), self.1.cells()].concat()
-    }
-}
-
-/// What a test of a collecting call states on the page heap where it stated
-/// "the cell moved" on the copying one: the value names the same cells as
-/// before the call, and a collection reached every one of them.
-pub(crate) fn kept_in_place(after: impl CellWords, before: impl CellWords) -> bool {
-    let cells = after.cells();
-    !cells.is_empty() && cells == before.cells() && cells.iter().all(|&c| collection_reached(c))
-}
-
-/// Collections this thread has finished, of either kind.
-pub(crate) fn collections_run() -> u64 {
-    GC_STATS.with(|s| s.borrow().collection_count)
-}
+pub(crate) use crate::gc::testing::{
+    Cells as CellWords, collections as collections_run, kept as kept_in_place,
+};
 
 /// The old-to-young record of the page heap names the PARENT: a parent that took a
 /// reference to a cell that is not old is on the remembered list, and its

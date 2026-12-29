@@ -37,6 +37,18 @@ impl<T> Cells for *mut T {
     }
 }
 
+impl<T> Cells for *const T {
+    fn cells(&self) -> Vec<usize> {
+        vec![*self as usize]
+    }
+}
+
+impl<T: Cells + ?Sized> Cells for &T {
+    fn cells(&self) -> Vec<usize> {
+        (**self).cells()
+    }
+}
+
 impl<T: Cells> Cells for [T] {
     fn cells(&self) -> Vec<usize> {
         self.iter().flat_map(Cells::cells).collect()
@@ -46,6 +58,24 @@ impl<T: Cells> Cells for [T] {
 impl<T: Cells, const N: usize> Cells for [T; N] {
     fn cells(&self) -> Vec<usize> {
         self[..].cells()
+    }
+}
+
+impl<T: Cells> Cells for Vec<T> {
+    fn cells(&self) -> Vec<usize> {
+        self[..].cells()
+    }
+}
+
+impl<T: Cells> Cells for Option<T> {
+    fn cells(&self) -> Vec<usize> {
+        self.iter().flat_map(Cells::cells).collect()
+    }
+}
+
+impl<A: Cells, B: Cells> Cells for (A, B) {
+    fn cells(&self) -> Vec<usize> {
+        [self.0.cells(), self.1.cells()].concat()
     }
 }
 
