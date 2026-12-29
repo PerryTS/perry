@@ -102,6 +102,12 @@
       "why": "Address classification metadata: PageGenerationMap maps native page numbers to PageGenerationRange values (base/end addresses, generation/space enums and object_starts). object_starts points into ArenaBlock.object_starts, a Rust-owned Box<[u64]> bitmap, never a GC cell or JSValue. Ranges describe mapped arena extents and are registered/unregistered with blocks; the collector neither marks nor relocates these native metadata pointers. Const initialization makes this pre-existing holder visible to the rule-T inventory."
     },
     {
+      "file": "crates/perry-runtime/src/builtins/formatting/native_object.rs",
+      "name": "DESCRIBED",
+      "verdict": "test_only",
+      "why": "cfg(test) thread-local Cell<usize> that counts how often the test describer was asked. It stores neither a heap pointer nor a NaN-boxed value and is absent from release builds."
+    },
+    {
       "file": "crates/perry-runtime/src/object/shapes_birth_width.rs",
       "name": "COMPLETE_BIRTH_PROOFS",
       "verdict": "test_only",
