@@ -154,8 +154,10 @@ fn ascii_bytes_to_string(bytes: &[u8]) -> *mut StringHeader {
 /// is built as WTF-8 (#15735).
 fn utf16le_bytes_to_string(bytes: &[u8]) -> *mut StringHeader {
     let units = bytes
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&pair| u16::from_le_bytes(pair));
     let mut out = Vec::with_capacity(bytes.len() / 2 * 3);
     let mut buf = [0u8; 4];
     for unit in char::decode_utf16(units) {

@@ -108,12 +108,12 @@ pub extern "C" fn js_promise_new_cross_thread() -> *mut Promise {
 /// creation event for a promise before any rejection event can name it,
 /// whichever allocation arm `allocate_promise` took.
 fn js_promise_new_with_parent_impl(parent: *mut Promise, force_malloc: bool) -> *mut Promise {
-    #[allow(unused_variables)]
     let (promise, parent) = allocate_promise(parent, force_malloc);
     // Nothing between the allocation's last rooted step and this call can
     // collect, so both addresses are current.
     #[cfg(feature = "native-host-rejections")]
     super::host_rejections::notify_creation(promise, parent);
+    let _ = parent;
     promise
 }
 

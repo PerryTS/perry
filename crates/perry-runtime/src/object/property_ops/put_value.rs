@@ -1020,8 +1020,7 @@ mod tests {
         assert_eq!(crate::object::shapes::test_cached_transition_stamps(), 0);
         // The first receiver's entry is its own.
         assert_eq!(
-            first_handle
-                .with_mut_ptr::<crate::ObjectHeader, _>(|first_handle_ptr| read(first_handle_ptr)),
+            first_handle.with_mut_ptr::<crate::ObjectHeader, _>(&read),
             11.0
         );
 
@@ -1040,9 +1039,7 @@ mod tests {
             47.0
         );
         assert_eq!(
-            user_class_handle.with_mut_ptr::<crate::ObjectHeader, _>(|user_class_handle_ptr| read(
-                user_class_handle_ptr
-            )),
+            user_class_handle.with_mut_ptr::<crate::ObjectHeader, _>(read),
             47.0
         );
         assert_eq!(crate::object::test_transition_fast_hits(), 0);
@@ -1231,9 +1228,7 @@ fn object_array_numeric_write_slots(
         .map(|position| crate::object::key_attrs::key_storage_slot(keys, position))
     }
 
-    let elements = unsafe {
-        crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader) as *const f64
-    };
+    let elements = unsafe { crate::array::array_elements_ptr(arr) as *const f64 };
     let first_bits = unsafe { (*elements.add(receiver_start as usize)).to_bits() };
     if first_bits == crate::value::TAG_HOLE {
         trace_object_array_numeric_write_rejection("first receiver is a hole");

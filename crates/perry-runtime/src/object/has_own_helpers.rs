@@ -235,8 +235,7 @@ pub(super) unsafe fn array_own_key_present(
     if index >= (*arr).capacity {
         return false;
     }
-    let elements =
-        crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader) as *const u64;
+    let elements = crate::array::array_elements_ptr(arr) as *const u64;
     std::ptr::read(elements.add(index as usize)) != crate::value::TAG_HOLE
 }
 

@@ -227,7 +227,6 @@ pub extern "C" fn js_util_parse_args(config_value: f64) -> f64 {
     boxed_ptr(result.finish() as *const u8)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn parse_long_option(
     args: &[ArgValue<'_>],
     index: &mut usize,

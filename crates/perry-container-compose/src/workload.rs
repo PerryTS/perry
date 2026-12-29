@@ -71,7 +71,7 @@ impl PolicySpec {
     /// - `Isolated`    — `no_network=true` (cross-node networking disabled).
     /// - `Hardened`    — `read_only_root=true`, `seccomp=true`.
     /// - `Untrusted`   — `Hardened` + `no_network=true` + (caller-side) forces
-    ///                   the runtime to `MicroVm` for kernel isolation.
+    ///   the runtime to `MicroVm` for kernel isolation.
     pub fn effective(&self) -> Self {
         let mut out = self.clone();
         match self.tier {

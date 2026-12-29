@@ -365,7 +365,6 @@ macro_rules! check_field {
 /// receiver class ids (a private `[ncids x i32]` constant); `slot` names the key, `off` is the
 /// byte offset from the object the access used. Returns 0.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub extern "C" fn perry_wpfacts_check_field(
     obj: f64,
     value: f64,
@@ -556,7 +555,6 @@ mod tests {
 
 /// Raw metadata ABI used only by the compile-time verification mode.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn perry_verify_facts_field(
     obj: f64,
     value: f64,
@@ -578,7 +576,6 @@ pub unsafe extern "C" fn perry_verify_facts_field(
 
 #[unsafe(no_mangle)]
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn zzz_perry_verify_facts_field(
     obj: f64,
     value: f64,

@@ -796,8 +796,8 @@ fn field(slot: &Value, key: &str) -> Value {
 ///   `util.inspect(v, { depth: -1 })` on it (`ShallowInspect`; before the
 ///   `[util.inspect.custom]` hook it reads the `prototype` of the
 ///   constructor).
-/// A getter under any other key never runs.
-/// The body keeps nothing and calls nothing else.
+///   A getter under any other key never runs.
+///   The body keeps nothing and calls nothing else.
 fn path_effects(s: &Value) -> Vec<Value> {
     let pathname = field(s, "pathname");
     let constructor = field(s, "constructor");

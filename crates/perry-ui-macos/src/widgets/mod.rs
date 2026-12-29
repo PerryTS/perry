@@ -529,7 +529,6 @@ fn apply_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
 }
 
 /// Below 0.5 the gradient runs from top to bottom, otherwise from left to right.
-#[allow(clippy::too_many_arguments)]
 pub fn set_background_gradient(
     handle: i64,
     r1: f64,

@@ -280,7 +280,7 @@ fn test_forwarding_pointer_roundtrip() {
         let nursery_hdr = header_from_user_ptr(nursery_user);
         assert_eq!((*nursery_hdr).gc_flags & GC_FLAG_FORWARDED, 0);
         // Install forwarding pointer.
-        set_forwarding_address(nursery_hdr as *mut GcHeader, old_user);
+        set_forwarding_address(nursery_hdr, old_user);
         // Post-condition: flag set, address readable.
         assert_ne!((*nursery_hdr).gc_flags & GC_FLAG_FORWARDED, 0);
         assert_eq!(forwarding_address(nursery_hdr), old_user);
@@ -293,10 +293,10 @@ fn test_forwarding_does_not_disturb_other_flags() {
     let user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let old = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
     unsafe {
-        let hdr = header_from_user_ptr(user) as *mut GcHeader;
+        let hdr = header_from_user_ptr(user);
         // Set a few unrelated flags.
         (*hdr).gc_flags |= GC_FLAG_TENURED | GC_FLAG_HAS_SURVIVED;
-        crate::gc::mark_state::set_marked(hdr as *mut GcHeader);
+        crate::gc::mark_state::set_marked(hdr);
         let before = (*hdr).gc_flags;
         set_forwarding_address(hdr, old);
         let after = (*hdr).gc_flags;
@@ -320,7 +320,7 @@ fn test_forwarding_pointer_value_is_8_bytes_at_user_offset_zero() {
     let nursery_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let target = 0x12345678_9ABCDEF0_u64 as *mut u8;
     unsafe {
-        let hdr = header_from_user_ptr(nursery_user) as *mut GcHeader;
+        let hdr = header_from_user_ptr(nursery_user);
         set_forwarding_address(hdr, target);
         // Read directly: user_ptr cast to *const *mut u8.
         let raw = nursery_user as *const *mut u8;
@@ -338,7 +338,7 @@ fn test_rewrite_mutable_root_slots_updates_shadow_and_global_roots() {
     let valid_ptrs = build_valid_pointer_set();
     let old_user = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
     unsafe {
-        let nursery_hdr = header_from_user_ptr(nursery_user) as *mut GcHeader;
+        let nursery_hdr = header_from_user_ptr(nursery_user);
         set_forwarding_address(nursery_hdr, old_user);
     }
 
@@ -376,8 +376,8 @@ fn test_rewrite_mutable_root_slots_follows_forwarding_chain() {
     let valid_ptrs = build_valid_pointer_set();
     let final_user = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
     unsafe {
-        set_forwarding_address(header_from_user_ptr(first) as *mut GcHeader, second);
-        set_forwarding_address(header_from_user_ptr(second) as *mut GcHeader, final_user);
+        set_forwarding_address(header_from_user_ptr(first), second);
+        set_forwarding_address(header_from_user_ptr(second), final_user);
     }
 
     let shadow_bits = POINTER_TAG | (first as u64 & POINTER_MASK);
@@ -401,7 +401,7 @@ fn test_runtime_root_visitor_marks_and_rewrites_nanbox_slot() {
     let nursery_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let valid_ptrs = build_valid_pointer_set();
     let old_user = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-    let nursery_hdr = unsafe { header_from_user_ptr(nursery_user) as *mut GcHeader };
+    let nursery_hdr = unsafe { header_from_user_ptr(nursery_user) };
     unsafe {
         set_forwarding_address(nursery_hdr, old_user);
     }
@@ -426,10 +426,7 @@ fn test_prototype_resolution_stack_rewrites_owner_for_gc_reentry() {
     let valid_ptrs = build_valid_pointer_set();
     let relocated_owner = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
     unsafe {
-        set_forwarding_address(
-            header_from_user_ptr(nursery_owner) as *mut GcHeader,
-            relocated_owner,
-        );
+        set_forwarding_address(header_from_user_ptr(nursery_owner), relocated_owner);
     }
 
     assert!(

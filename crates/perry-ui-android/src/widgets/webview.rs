@@ -336,7 +336,7 @@ pub extern "system" fn Java_com_perry_app_PerryBridge_nativeWebViewEvalResult(
 ) {
     jni_bridge::with_unowned_env(&mut env, |env| {
         let raw = result.try_to_string(env).unwrap_or_default();
-        let callback = EVAL_CALLBACKS.with(|m| m.borrow_mut().remove(&(callback_key as i64)));
+        let callback = EVAL_CALLBACKS.with(|m| m.borrow_mut().remove(&{ callback_key }));
         let Some(callback) = callback else {
             return;
         };

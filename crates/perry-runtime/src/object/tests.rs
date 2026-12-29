@@ -1142,7 +1142,7 @@ fn entries_and_values_skip_non_enumerable_descriptor_slots() {
         let hidden_value = f64::from_bits(JSValue::string_ptr(hidden_key).bits());
         let descriptor_value = crate::value::js_nanbox_pointer(descriptor as i64);
         js_object_define_property(obj_value, hidden_value, descriptor_value);
-        js_object_set_field_by_name(obj as *mut ObjectHeader, shown_key, 2.0);
+        js_object_set_field_by_name(obj, shown_key, 2.0);
 
         let keys = js_object_keys(obj);
         assert_eq!(crate::array::js_array_length(keys), 1);

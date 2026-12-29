@@ -997,7 +997,7 @@ impl Model {
     #[track_caller]
     fn top_val_seed(&mut self, why: &str) -> NodeId {
         if crate::unksrc::on() {
-            crate::unksrc::note("topval", why, u32::MAX, self.cur_fn as u32);
+            crate::unksrc::note("topval", why, u32::MAX, self.cur_fn);
         }
         // Explain and the dump name each origin: its own node.
         if let Some(s) = self.stop_top.as_ref() {

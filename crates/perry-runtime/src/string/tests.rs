@@ -1579,7 +1579,7 @@ mod split_empty_delimiter_code_units {
         unsafe {
             let part = (crate::array::js_array_get_f64(arr, index as u32).to_bits() & POINTER_MASK)
                 as *const StringHeader;
-            (*part).flags as u32
+            (*part).flags
         }
     }
 

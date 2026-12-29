@@ -299,8 +299,8 @@ fn error_family_parent(name: &str) -> bool {
 ///   [[Get]] of it (an accessor or a Proxy `get` trap runs), stored on the
 ///   instance under `cause`;
 /// - later arguments: never read.
-/// A call the spread view did not reach (`reach_spread_args` off) still
-/// holds its spread arrays: each element may stand at either position.
+///   A call the spread view did not reach (`reach_spread_args` off) still
+///   holds its spread arrays: each element may stand at either position.
 fn error_parent_args(m: &mut Model, call: CallId, inst: Tok, site: SiteId) {
     let c = m.calls[call as usize].clone();
     let mut message: Vec<NodeId> = c.arg(0).copied().into_iter().collect();
@@ -2138,7 +2138,7 @@ fn answer_opaque(m: &mut Model, np: Tok, a: Atom, miss: NativeMiss) {
                     .lock()
                     .unwrap()
                     .get_or_insert_with(Default::default)
-                    .insert((np as u32, a as u32));
+                    .insert((np, a));
                 if first {
                     eprintln!(
                         "WHY CLIFFC opaque n{} {}.{} writers={:?}",
@@ -2280,7 +2280,7 @@ pub(super) fn navigator_object(m: &mut Model) -> Tok {
 /// - the parent's `children`: when it is no Array, a fresh Array it stores
 ///   as `parent.children`; it then pushes the record onto that Array and
 ///   stores the same Array back (a no-op for the model).
-/// The runtime touches no other key of the records or the parent.
+///   The runtime touches no other key of the records or the parent.
 pub fn cjs_linked(m: &mut Model) -> NodeId {
     if let Some(n) = m.cjs_linked {
         return n;

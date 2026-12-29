@@ -458,7 +458,7 @@ fn quoted_literals(s: &str) -> Vec<&str> {
 fn literal_layout_birth_keeps_generic_registration_effect() {
     let t = table();
     let name = "perry_alloc_literal_layout";
-    assert!(t.get(name).is_some(), "the new ABI entry must be present");
+    assert!(t.contains_key(name), "the new ABI entry must be present");
     assert_eq!(class(&t, name), Class::Reenters);
     assert!(throws(&t, name));
 }

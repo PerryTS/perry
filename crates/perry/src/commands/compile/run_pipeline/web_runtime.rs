@@ -352,12 +352,12 @@ fn publish(
             let path = stage.join(name);
             let dest = dir.join(name);
             fs::write(&path, contents)?;
-            if name == "perry-host.js" {
-                if let Some(old) = initial.host.filter(|old| *old != host) {
-                    previous_host =
-                        switch_host(&path, &dest, old, host, exchange)?.map(|backup| (backup, old));
-                    continue;
-                }
+            if name == "perry-host.js"
+                && let Some(old) = initial.host.filter(|old| *old != host)
+            {
+                previous_host =
+                    switch_host(&path, &dest, old, host, exchange)?.map(|backup| (backup, old));
+                continue;
             }
             match publish_new(&path, &dest) {
                 Ok(()) => created.push((fs::File::open(&dest)?, dest, contents)),
@@ -425,11 +425,11 @@ fn switch_host(
             Ok(())
         },
     );
-    if let Err(failure) = &result {
-        if exchanged {
-            restore_host(fallback, host, original, installed, exchange)
-                .with_context(|| format!("{failure:#}; restoring perry-host.js"))?;
-        }
+    if let Err(failure) = &result
+        && exchanged
+    {
+        restore_host(fallback, host, original, installed, exchange)
+            .with_context(|| format!("{failure:#}; restoring perry-host.js"))?;
     }
     result
 }

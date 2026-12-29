@@ -24,9 +24,9 @@
 //!   refinement: an argument to a known function whose parameter is itself
 //!   contents-stable and never returned (that callee can neither write nor
 //!   leak it).
-//! A read of a member's property used as a value (`g(o.a)`, `const t = o.a`)
-//! hands out the child object: it escapes the parent unless the field is
-//! primitive-valued in every literal of the class.
+//!   A read of a member's property used as a value (`g(o.a)`, `const t = o.a`)
+//!   hands out the child object: it escapes the parent unless the field is
+//!   primitive-valued in every literal of the class.
 //!
 //! A class whose every source is a literal construction (or another member)
 //! is FRESH: nothing outside can hold its object before the binding. Any other

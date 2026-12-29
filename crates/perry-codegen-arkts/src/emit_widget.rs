@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 /// Emit an ArkUI expression for a perry/ui widget call. Returns the inner
@@ -9,7 +8,6 @@ use crate::*;
 ///
 /// Unrecognized widgets degrade to a comment + a placeholder Text — never
 /// errors out, since emit-time errors would leave the user without any UI.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_widget(
     expr: &Expr,
     bindings: &HashMap<LocalId, Expr>,

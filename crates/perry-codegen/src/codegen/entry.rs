@@ -104,7 +104,6 @@ fn emit_annexb_global_undefined_decls(ctx: &mut FnCtx<'_>, hir: &HirModule) {
 /// Each module gets its OWN string pool init function
 /// (`__perry_init_strings_<prefix>`) so multiple modules in the same
 /// program don't collide on the symbol name.
-#[allow(clippy::too_many_arguments)]
 /// Node evaluates the entry as an ES module: its declared format (extension or
 /// package.json `"type"`) when it has one, else module syntax (import/export
 /// or top-level await), Node's detection. A CommonJS file the driver wrapped

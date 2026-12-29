@@ -28,7 +28,7 @@ unsafe fn pointer_free_array(length: u32) -> (*mut crate::array::ArrayHeader, *m
 }
 
 unsafe fn header_of(user: usize) -> *mut GcHeader {
-    header_from_user_ptr(user as *const u8) as *mut GcHeader
+    header_from_user_ptr(user as *const u8)
 }
 
 // ------------------------------------------------------------ the predicate --

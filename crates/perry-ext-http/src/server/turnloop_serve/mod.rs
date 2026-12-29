@@ -285,7 +285,7 @@ fn server_closure(info: &'static perry_ffi::JsFunctionInfo, server_handle: i64) 
     let callback = perry_ffi::alloc_closure(info, 1);
     unsafe {
         perry_ffi::set_closure_capture_f64(
-            callback as *mut RawClosureHeader,
+            callback,
             0,
             f64::from_bits(JsValue::from_handle(server_handle as u64).bits()),
         );

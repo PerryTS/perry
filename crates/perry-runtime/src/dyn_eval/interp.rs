@@ -335,7 +335,6 @@ fn interp_thunk_impl(
 /// bound (destructuring + defaults), vars hoisted, function declarations
 /// hoisted, body executed. An interpreter entry (`interp_entry`): a throw
 /// out of the call restores the interpreter's state before it propagates.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn invoke_interp_fn(
     fn_id: f64,
     def_env: f64,
@@ -362,7 +361,6 @@ pub(crate) fn invoke_interp_fn(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn invoke_interp_fn_entered(
     fn_id: f64,
     def_env: f64,

@@ -107,7 +107,7 @@ fn intl_constructor_kind(parent_val: f64) -> Option<&'static str> {
     if !jsval.is_pointer() {
         return None;
     }
-    let closure = jsval.as_pointer() as *const ClosureHeader;
+    let closure = jsval.as_pointer::<ClosureHeader>();
     if closure.is_null() {
         return None;
     }

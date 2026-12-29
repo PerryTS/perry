@@ -995,8 +995,8 @@ mod tests {
     /// - the `cfg(test)` lazy install-all (RAII-suppressed), else the
     ///   `nm_attach_lookup` the mint performs self-heals the whole registry
     ///   and the test cannot fail.
-    /// The brief null window on the process-global slot is unobservable under
-    /// CI's serial `RUST_TEST_THREADS=1` mode.
+    ///   The brief null window on the process-global slot is unobservable under
+    ///   CI's serial `RUST_TEST_THREADS=1` mode.
     #[test]
     fn buffer_constructor_mint_arms_the_buffer_dispatch_bucket() {
         struct LazyInstallGuard;

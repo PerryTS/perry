@@ -1772,7 +1772,6 @@ pub(super) fn web_webcrypto_proto_methods(builtin_name: &str, proto_obj: *mut Ob
 /// Body pointers of the Object.prototype and Array.prototype methods that a
 /// native host realm installs from this runtime.
 #[cfg(feature = "native-host-objects")]
-#[allow(non_snake_case)]
 pub(crate) fn is_native_core_method_code(code: *const u8) -> bool {
     [
         super::array_error::array_proto_at_thunk as *const u8,

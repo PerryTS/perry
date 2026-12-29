@@ -1520,7 +1520,6 @@ pub(super) fn with_reader<R>(r: ReaderRef, f: impl FnOnce(&mut ReaderData) -> R)
 }
 
 /// True while `r` names a reader.
-#[allow(dead_code)]
 pub(super) fn reader_exists(r: ReaderRef) -> bool {
     reader_object(r).is_some()
 }

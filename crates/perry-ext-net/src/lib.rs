@@ -7,7 +7,6 @@
 //! allocations in that realm and NaN-boxed arguments that are valid JS values.
 //! An export that needs more states it in its own `# Safety` section.
 #![deny(unsafe_op_in_unsafe_fn)]
-#![allow(clippy::missing_safety_doc)]
 use perry_ffi::{JsValue, StringHeader, TransientRootScope, alloc_string};
 mod bun_tcp;
 mod ip;

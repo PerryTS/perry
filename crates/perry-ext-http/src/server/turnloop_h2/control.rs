@@ -312,7 +312,9 @@ mod tests {
 
     fn push_entry(payload: &[u8]) -> Option<u32> {
         payload
-            .chunks_exact(6)
+            .as_chunks::<6>()
+            .0
+            .iter()
             .find(|c| u16::from_be_bytes([c[0], c[1]]) == ENABLE_PUSH)
             .map(|c| u32::from_be_bytes([c[2], c[3], c[4], c[5]]))
     }

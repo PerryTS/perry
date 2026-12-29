@@ -209,7 +209,7 @@ fn persistent_user_data_dir() -> PathBuf {
     let mut p = std::env::var("LOCALAPPDATA")
         .ok()
         .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir());
+        .unwrap_or_else(std::env::temp_dir);
     p.push("PerryWebView");
     p.push("persistent");
     let _ = std::fs::create_dir_all(&p);
@@ -493,11 +493,11 @@ pub fn load_url(handle: i64, url_ptr: *const u8) {
 
 pub fn reload(handle: i64) {
     WEBVIEW_STATES.with(|s| {
-        if let Some(st) = s.borrow().get(&handle) {
-            if let Some(wv) = &st.webview {
-                unsafe {
-                    let _ = wv.Reload();
-                }
+        if let Some(st) = s.borrow().get(&handle)
+            && let Some(wv) = &st.webview
+        {
+            unsafe {
+                let _ = wv.Reload();
             }
         }
     });
@@ -505,11 +505,11 @@ pub fn reload(handle: i64) {
 
 pub fn go_back(handle: i64) {
     WEBVIEW_STATES.with(|s| {
-        if let Some(st) = s.borrow().get(&handle) {
-            if let Some(wv) = &st.webview {
-                unsafe {
-                    let _ = wv.GoBack();
-                }
+        if let Some(st) = s.borrow().get(&handle)
+            && let Some(wv) = &st.webview
+        {
+            unsafe {
+                let _ = wv.GoBack();
             }
         }
     });
@@ -517,11 +517,11 @@ pub fn go_back(handle: i64) {
 
 pub fn go_forward(handle: i64) {
     WEBVIEW_STATES.with(|s| {
-        if let Some(st) = s.borrow().get(&handle) {
-            if let Some(wv) = &st.webview {
-                unsafe {
-                    let _ = wv.GoForward();
-                }
+        if let Some(st) = s.borrow().get(&handle)
+            && let Some(wv) = &st.webview
+        {
+            unsafe {
+                let _ = wv.GoForward();
             }
         }
     });
@@ -604,18 +604,15 @@ pub fn clear_cookies(handle: i64) {
 pub fn set_user_agent(handle: i64, ua_ptr: *const u8) {
     let ua = unsafe { str_from_header(ua_ptr) }.to_string();
     WEBVIEW_STATES.with(|s| {
-        if let Some(st) = s.borrow().get(&handle) {
-            if let Some(wv) = &st.webview {
-                if let Ok(v2) = wv.cast::<ICoreWebView2_2>() {
-                    if let Ok(settings) = unsafe { v2.Settings() } {
-                        if let Ok(s2) = settings.cast::<ICoreWebView2Settings2>() {
-                            let wide = to_wide(&ua);
-                            unsafe {
-                                let _ = s2.SetUserAgent(PCWSTR(wide.as_ptr()));
-                            }
-                        }
-                    }
-                }
+        if let Some(st) = s.borrow().get(&handle)
+            && let Some(wv) = &st.webview
+            && let Ok(v2) = wv.cast::<ICoreWebView2_2>()
+            && let Ok(settings) = unsafe { v2.Settings() }
+            && let Ok(s2) = settings.cast::<ICoreWebView2Settings2>()
+        {
+            let wide = to_wide(&ua);
+            unsafe {
+                let _ = s2.SetUserAgent(PCWSTR(wide.as_ptr()));
             }
         }
     });

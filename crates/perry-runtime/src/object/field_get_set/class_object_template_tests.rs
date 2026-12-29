@@ -41,7 +41,7 @@ unsafe fn slot(obj: *const ObjectHeader, name: &[u8]) -> u64 {
 fn later_evaluations_are_born_in_the_template_shapes() {
     let cid = 0x6E01;
     register(cid);
-    let info = crate::fn_info!(body, 0) as *const crate::closure::JsFunctionInfo as usize;
+    let info = crate::fn_info!(body, 0) as usize;
     unsafe {
         crate::object::js_register_class_name(cid, b"Tpl".as_ptr(), 3);
         crate::object::js_register_class_length(cid, 0);
@@ -427,7 +427,7 @@ fn s7b_evaluation_chain_miss_does_not_build_a_canonical_holder() {
             0,
             0,
             0,
-            crate::fn_info!(body, 0) as *const crate::closure::JsFunctionInfo as usize as i64,
+            crate::fn_info!(body, 0) as usize as i64,
         );
         // Use already validated null heritage: the evaluation records a real
         // prototype template without materializing a canonical parent holder.

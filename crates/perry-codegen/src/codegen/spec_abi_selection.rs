@@ -13,7 +13,6 @@ use super::{
 };
 use crate::module::LlModule;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn select_spec_abi_entries(
     hir: &HirModule,
     cross_module: &mut CrossModuleCtx<'_>,

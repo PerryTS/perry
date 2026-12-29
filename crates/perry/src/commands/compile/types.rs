@@ -554,9 +554,6 @@ pub struct JsModule {
     /// Source code of the JS module
     pub source: String,
     /// Module specifier used in imports (e.g., "lodash", "./utils.js")
-    // #854: descriptive field on the JsModule record; not read on the
-    // current V8-free path but kept for the module-graph contract.
-    #[allow(dead_code)]
     pub specifier: String,
 }
 

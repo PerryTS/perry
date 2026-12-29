@@ -140,7 +140,7 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
                             toks.iter().take(6).map(|&t| m.tok_words(t)).collect();
                         eprintln!(
                             "TOPSTOP e0-guard: {} .{} unguarded top={} {:?}; unguarded receivers [{}] prims {prim:#x}",
-                            m.pos_text((s.module as u32, s.byte_offset as u32)),
+                            m.pos_text((s.module, s.byte_offset)),
                             key,
                             top,
                             verdict,
@@ -401,7 +401,6 @@ fn nullish_only(prims: u16) -> bool {
 /// on its stable chain) and every value the lookups give, the callee set,
 /// is a compiled body. Several bodies are fine: each runs in its own form.
 /// A call through a value has the callee node's values as its set.
-#[allow(clippy::too_many_arguments)]
 /// The receivers of an `OwnLength` read: every token an Array exotic
 /// (exact_array), every primitive a String, and at least one receiver. A receiver
 /// set consisting only of primitives that

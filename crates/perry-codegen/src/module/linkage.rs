@@ -574,8 +574,8 @@ const READONLY_HELPERS: &[&str] = &[
 ///     across write-free regions, but must still order it against any
 ///     possibly-writing call, which keeps it correct w.r.t. the moving GC,
 ///     because every GC-capable helper stays maximally clobbering.
-///   A call LLVM may delete when unused must also be `nounwind`: `willreturn`
-///   alone keeps a may-unwind call (LLVM counts unwinding as a side effect).
+///     A call LLVM may delete when unused must also be `nounwind`: `willreturn`
+///     alone keeps a may-unwind call (LLVM counts unwinding as a side effect).
 ///
 /// SYNTAX NOTE: spelled with the LEGACY `readnone` / `readonly` function
 /// attributes, NOT the modern `memory(none)` / `memory(read)`: old LLVM asm

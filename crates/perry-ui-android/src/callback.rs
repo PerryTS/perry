@@ -27,8 +27,8 @@ fn pump_microtasks() {
         if ran > 0 {
             __android_log_print(
                 3,
-                b"PerryCallback\0".as_ptr(),
-                b"pump_microtasks: ran %d tasks\0".as_ptr(),
+                c"PerryCallback".as_ptr().cast(),
+                c"pump_microtasks: ran %d tasks".as_ptr().cast(),
                 ran,
             );
             // Keep pumping until no more tasks
@@ -39,8 +39,8 @@ fn pump_microtasks() {
                 }
                 __android_log_print(
                     3,
-                    b"PerryCallback\0".as_ptr(),
-                    b"pump_microtasks: ran %d more tasks\0".as_ptr(),
+                    c"PerryCallback".as_ptr().cast(),
+                    c"pump_microtasks: ran %d more tasks".as_ptr().cast(),
                     more,
                 );
             }
@@ -90,8 +90,8 @@ pub fn register(closure_f64: f64) -> i64 {
     unsafe {
         __android_log_print(
             3,
-            b"PerryCallback\0".as_ptr(),
-            b"register: key=%lld bits=0x%llx\0".as_ptr(),
+            c"PerryCallback".as_ptr().cast(),
+            c"register: key=%lld bits=0x%llx".as_ptr().cast(),
             key,
             closure_f64.to_bits() as i64,
         );
@@ -116,16 +116,16 @@ pub fn invoke0(key: i64) {
         unsafe {
             __android_log_print(
                 3,
-                b"PerryCallback\0".as_ptr(),
-                b"invoke0: key=%lld ptr=%p\0".as_ptr(),
+                c"PerryCallback".as_ptr().cast(),
+                c"invoke0: key=%lld ptr=%p".as_ptr().cast(),
                 key,
                 closure_ptr,
             );
             js_closure_call0(closure_ptr, perry_ffi::JsThis::UNDEFINED);
             __android_log_print(
                 3,
-                b"PerryCallback\0".as_ptr(),
-                b"invoke0: closure returned for key=%lld\0".as_ptr(),
+                c"PerryCallback".as_ptr().cast(),
+                c"invoke0: closure returned for key=%lld".as_ptr().cast(),
                 key,
             );
         }
@@ -133,8 +133,8 @@ pub fn invoke0(key: i64) {
         unsafe {
             __android_log_print(
                 3,
-                b"PerryCallback\0".as_ptr(),
-                b"invoke0: key=%lld NOT FOUND\0".as_ptr(),
+                c"PerryCallback".as_ptr().cast(),
+                c"invoke0: key=%lld NOT FOUND".as_ptr().cast(),
                 key,
             );
         }
@@ -213,7 +213,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeCallback0(
     _class: jni::objects::JClass,
     key: jni::sys::jlong,
 ) {
-    invoke0(key as i64);
+    invoke0(key);
     pump_microtasks();
 }
 
@@ -227,9 +227,9 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeCallback1(
     arg: jni::sys::jdouble,
 ) {
     if key < 0 {
-        crate::widgets::bottom_nav::tapped(key as i64, arg);
+        crate::widgets::bottom_nav::tapped(key, arg);
     } else {
-        invoke1(key as i64, arg);
+        invoke1(key, arg);
     }
     pump_microtasks();
 }
@@ -244,7 +244,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeCallback2(
     arg1: jni::sys::jdouble,
     arg2: jni::sys::jdouble,
 ) {
-    invoke2(key as i64, arg1, arg2);
+    invoke2(key, arg1, arg2);
     pump_microtasks();
 }
 
@@ -259,7 +259,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeCallbackWithString(
 ) {
     crate::jni_bridge::with_unowned_env(&mut env, |env| {
         let rust_str = text.try_to_string(env).unwrap_or_default();
-        invoke1(key as i64, perry_ui::js::string(&rust_str));
+        invoke1(key, perry_ui::js::string(&rust_str));
         pump_microtasks();
     });
 }
@@ -276,7 +276,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeCallback4(
     arg2: jni::sys::jdouble,
     arg3: jni::sys::jdouble,
 ) {
-    invoke4(key as i64, arg0, arg1, arg2, arg3);
+    invoke4(key, arg0, arg1, arg2, arg3);
     pump_microtasks();
 }
 
@@ -303,7 +303,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeCallbackWithStringA
                 }
             }
         }
-        invoke_with_string_array(key as i64, &rust_paths);
+        invoke_with_string_array(key, &rust_paths);
         pump_microtasks();
     });
 }
@@ -328,7 +328,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeDeepLinkCallback(
             || perry_ui::js::string(&url_str),
             || perry_ui::js::string(&source_str),
         );
-        invoke2(key as i64, url, source);
+        invoke2(key, url, source);
         pump_microtasks();
     });
 }
@@ -350,7 +350,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeNetworkCallback(
         let connected_jsval = perry_ui::js::boolean(connected);
         let kind_str = kind.try_to_string(env).unwrap_or_default();
         let kind_jsval = perry_ui::js::string(&kind_str);
-        invoke2(key as i64, connected_jsval, kind_jsval);
+        invoke2(key, connected_jsval, kind_jsval);
         pump_microtasks();
     });
 }

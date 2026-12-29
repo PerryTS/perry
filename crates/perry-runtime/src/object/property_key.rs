@@ -1066,17 +1066,17 @@ unsafe fn host_heap_to_property_key(value: f64) -> f64 {
     if crate::symbol::js_is_symbol(primitive.get_nanbox_f64()) != 0 {
         return primitive.get_nanbox_f64();
     }
-    if primitive.get_nanbox_u64() == value.get_nanbox_u64() {
-        if let Some(p) = ordinary_to_primitive_string_key(primitive.get_nanbox_f64()) {
-            if crate::symbol::js_is_symbol(p) != 0 {
-                return p;
-            }
-            let key = crate::value::js_jsvalue_to_string(p);
-            if key.is_null() {
-                return f64::from_bits(crate::value::TAG_UNDEFINED);
-            }
-            return crate::value::js_nanbox_string(key as i64);
+    if primitive.get_nanbox_u64() == value.get_nanbox_u64()
+        && let Some(p) = ordinary_to_primitive_string_key(primitive.get_nanbox_f64())
+    {
+        if crate::symbol::js_is_symbol(p) != 0 {
+            return p;
         }
+        let key = crate::value::js_jsvalue_to_string(p);
+        if key.is_null() {
+            return f64::from_bits(crate::value::TAG_UNDEFINED);
+        }
+        return crate::value::js_nanbox_string(key as i64);
     }
     let key = crate::value::js_jsvalue_to_string(primitive.get_nanbox_f64());
     if key.is_null() {

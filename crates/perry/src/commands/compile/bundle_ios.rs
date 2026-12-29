@@ -30,7 +30,6 @@ use super::widget_build;
 /// `args.output` by this point — see the feedback note in the file
 /// header. The call site picks out exactly the fields the bundle code
 /// touches.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn build_ios_app_bundle(
     input: &Path,
     app_bundle_id: Option<&str>,

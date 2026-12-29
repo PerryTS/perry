@@ -1675,7 +1675,7 @@ fn try_truncate_plain_array_to_zero(arr: *mut ArrayHeader) -> bool {
         if cur == 0 {
             return true;
         }
-        let elements = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut u64;
+        let elements = crate::array::array_elements_ptr(arr as *const ArrayHeader);
         // GCCONC slice 3 (SATB): every element leaves the object.
         crate::gc::satb_log_range(elements, cur as usize);
         for i in 0..cur {

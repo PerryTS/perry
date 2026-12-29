@@ -938,10 +938,10 @@ pub(crate) fn cpu_has_crc32c(triple: &str, cpu: &str) -> Result<bool> {
 /// * **`PERRY_DEBUG_SYMBOLS`**: no effect on any of the above. It was believed
 ///   to put the `.ll`'s absolute path into DWARF; measured, it does not put
 ///   anything there at all. See `TEMP_NONCE_COUNTER`.
-/// exp/llvm-inprocess Phase 2: plan argv for a natively-constructed module,
-/// produced by the SAME decision code as the clang path so optimization and
-/// CPU tuning cannot drift. The paths in the argv are placeholders the
-/// in-process interpreter skips.
+///   exp/llvm-inprocess Phase 2: plan argv for a natively-constructed module,
+///   produced by the SAME decision code as the clang path so optimization and
+///   CPU tuning cannot drift. The paths in the argv are placeholders the
+///   in-process interpreter skips.
 #[cfg(feature = "llvm-inprocess")]
 pub(crate) fn native_plan_args(
     target_triple: Option<&str>,

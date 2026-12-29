@@ -1612,7 +1612,6 @@ pub(crate) fn number_format_range_value(
             .collect();
         return string_value(&text);
     }
-    #[allow(unreachable_code)]
     let sx: String = number_parts_from_resolved(&r, x)
         .iter()
         .map(|(_, v)| v.as_str())
@@ -1645,7 +1644,6 @@ pub(crate) fn number_format_range_parts_value(
     return super::date_collator::range_parts_to_js_array(&super::number_pattern::range_parts(
         &r, x, y,
     ));
-    #[allow(unreachable_code)]
     let tag = |parts: Vec<(&'static str, String)>, source: &'static str| {
         parts.into_iter().map(move |(t, v)| (t, v, source))
     };

@@ -447,8 +447,8 @@ pub(super) fn try_punycode_ucs2_namespace(
 ///   so the result uses `\` separators. Other path.win32.<method>
 ///   calls route to the generic `Expr::PathWin32` carrier, which
 ///   codegen dispatches to `js_path_win32_*` (issue #1162).
-/// True when `root_name` refers to the `node:path` module — directly, via a
-/// builtin-module alias, or via a namespace import (`import * as p from
+///   True when `root_name` refers to the `node:path` module — directly, via a
+///   builtin-module alias, or via a namespace import (`import * as p from
 /// "node:path"`).
 fn is_path_root(ctx: &LoweringContext, root_name: &str) -> bool {
     root_name == "path"

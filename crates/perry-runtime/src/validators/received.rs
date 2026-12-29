@@ -129,7 +129,6 @@ pub(crate) fn describe_received_js(value: f64) -> *mut StringHeader {
 }
 
 /// Build a received-value error without round-tripping through UTF-8 Rust text.
-
 pub(crate) fn received_type_error(prefix: &str, value: f64) -> crate::error::CoreError {
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
@@ -142,7 +141,7 @@ pub(crate) fn received_type_error(prefix: &str, value: f64) -> crate::error::Cor
     message.with_mut_ptr(|s| {
         crate::node_submodules::register_error_code_pub(s, "ERR_INVALID_ARG_TYPE")
     });
-    message.with_mut_ptr(|s| crate::error::CoreError::type_error(s))
+    message.with_mut_ptr(crate::error::CoreError::type_error)
 }
 
 pub(crate) fn throw_received_type_error(prefix: &str, value: f64) -> ! {

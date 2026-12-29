@@ -3,7 +3,6 @@
 
 use super::super::*;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn finish(
     args: &CompileArgs,
     build_cache_stats: &BuildCacheStats,

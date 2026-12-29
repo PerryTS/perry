@@ -46,7 +46,7 @@ pub unsafe fn connect_scene(scene: *mut AnyObject) {
     let window_alloc: *mut AnyObject = msg_send![window_cls, alloc];
     let window_raw: *mut AnyObject = msg_send![window_alloc, initWithWindowScene: scene];
     let window: Retained<UIWindow> =
-        Retained::cast_unchecked(Retained::retain(window_raw as *mut AnyObject).unwrap());
+        Retained::cast_unchecked(Retained::retain(window_raw).unwrap());
 
     // Create root PerryViewController (custom subclass with menu bar support).
     // Falls back to UIViewController if PerryViewController isn't registered yet.

@@ -71,7 +71,7 @@ pub(super) fn call_callback_with_rest(callback_value: f64, this_arg: f64, rest: 
         let data = if arr.is_null() || len == 0 {
             ptr::null()
         } else {
-            unsafe { crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64 }
+            unsafe { crate::array::array_elements_ptr(arr) as *const f64 }
         };
         unsafe {
             crate::closure::js_closure_call_array(

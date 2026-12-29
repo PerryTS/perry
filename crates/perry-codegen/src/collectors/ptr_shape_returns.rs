@@ -53,7 +53,7 @@
 //! * A conditional expression whose result leaves are fresh `New` allocations
 //!   and all agree on the same class. The condition itself cannot weaken
 //!   freshness because a branch-local allocation does not exist until after
-//! the condition has run. A `LocalGet` leaf is refused:
+//!   the condition has run. A `LocalGet` leaf is refused:
 //!   Phase 3b exempts only a bare `return local`, not one nested in an
 //!   expression.
 //! * A short-circuiting `&&` / `||` expression when every value that can

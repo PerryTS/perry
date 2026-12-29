@@ -253,7 +253,6 @@ impl EdgeLog {
         self.len += 1;
     }
 
-    #[allow(clippy::type_complexity)]
     fn each(
         &self,
         mut f: impl FnMut(NodeId, NodeId, Result<u32, (u32, u32, Option<(NodeId, u32)>)>),

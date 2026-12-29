@@ -379,7 +379,7 @@ pub(crate) fn try_lower_bare_put(
 /// fails the tree's fold check so the generic arm reads `.length` with
 /// ordinary property semantics. No calls, so no JS has run when the fold is
 /// rejected.
-
+///
 /// `region_read_run`'s hook inside an F-body: a planned fact tree.
 pub(crate) fn try_lower_fact_add_tree(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Option<String>> {
     let Some(a) = ctx.region_loop_facts.last() else {

@@ -1016,8 +1016,7 @@ unsafe fn single_thread_map(
     let result_arr = crate::array::js_array_alloc(len as u32);
     let result_handle = scope.root_raw_mut_ptr(result_arr);
 
-    let call_fn: ClosureCallFn =
-        crate::closure::body_call::js_body_fn!(func as *const u8; argument);
+    let call_fn: ClosureCallFn = crate::closure::body_call::js_body_fn!(func; argument);
 
     for i in 0..len {
         // Sparse-safe element read (see `parallel_map_impl`); re-derived from
@@ -1309,8 +1308,7 @@ unsafe fn single_thread_filter(
     let result_arr = crate::array::js_array_alloc(len as u32);
     let result_handle = scope.root_raw_mut_ptr(result_arr);
 
-    let call_fn: ClosureCallFn =
-        crate::closure::body_call::js_body_fn!(func as *const u8; argument);
+    let call_fn: ClosureCallFn = crate::closure::body_call::js_body_fn!(func; argument);
     let mut count = 0u32;
 
     for i in 0..len {

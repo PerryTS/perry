@@ -546,7 +546,6 @@ pub(crate) fn emit_proven_shape_recheck(
 /// emits the unchanged miss call there). Returns `(guardcall_label,
 /// obj_handle)`: the handle is derived from the range check's subtraction and
 /// is the one the fast block must address the slot through.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_class_field_read_precheck(
     ctx: &mut FnCtx,
     obj_bits: &str,

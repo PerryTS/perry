@@ -99,7 +99,7 @@ pub(super) fn fact_tree_leaves<'e>(
 /// fast fold may take it from such a value; every other value yields NaN
 /// there and the tree's generic arm reads `.length` with ordinary property
 /// semantics.
-
+///
 /// Candidate reads inside a Number-consuming expression. The planner's
 /// exact bare-access set filters these by freshness after the walk.
 ///
@@ -308,15 +308,11 @@ impl Planner<'_, '_> {
     }
 
     /// A planned-bare element read of a dense region array.
-
     /// A planned-bare element read of a VIEW receiver: a Number (every
     /// proven view kind holds Numbers; a float lane is canonicalised).
-
     /// A bare VIEW access at `index` of `r`, with the facts fresh?
-
     /// After its operands: is the element store `e` bare? Else the facts
     /// are stale.
-
     fn covered(&self, r: Recv, key: &str) -> bool {
         self.keys
             .get(&r)

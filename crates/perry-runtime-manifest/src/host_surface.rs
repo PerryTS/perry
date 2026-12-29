@@ -941,7 +941,6 @@ fn object(
 /// `construct` of object `o` (`HostConstruct`): on an interface object
 /// whose own `prototype` is its interface's prototype object; a
 /// constructor operation, or exactly the illegal constructor.
-#[allow(clippy::too_many_arguments)]
 fn construct(
     s: &HostSurface,
     o: &HostObject,
@@ -1062,7 +1061,6 @@ fn member(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn call(
     s: &HostSurface,
     at: &str,

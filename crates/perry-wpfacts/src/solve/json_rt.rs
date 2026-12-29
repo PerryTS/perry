@@ -344,7 +344,6 @@ impl Model {
 
     /// Own enumerable key `a` of `t` (field `f`): copy `c` has it, holding
     /// the serialized values.
-    #[allow(clippy::too_many_arguments)]
     fn json_rt_key(
         &mut self,
         t: Tok,
