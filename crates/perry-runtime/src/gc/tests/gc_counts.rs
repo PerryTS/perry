@@ -58,8 +58,9 @@ fn full_counts(live: u32, dead: u32) -> (CollectionCounts, u64) {
     // Settle: what earlier fixtures left behind dies here.
     full();
     let mut size = 0u64;
+    // A full counts the dead cells it finalizes, so the dead ones are Maps.
     for _ in 0..dead {
-        let _ = unsafe { alloc_old_test_object(2) };
+        let _ = crate::map::js_map_alloc(4);
     }
     for i in 0..live {
         let (obj, _) = unsafe { alloc_old_test_object(2) };
