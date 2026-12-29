@@ -199,6 +199,9 @@ for loc in main_dirs("cldr-numbers-full"):
         if "symbol-alt-narrow" in v:
             e[f"cur/n/{code}"] = v["symbol-alt-narrow"]
 emit("numbers.txt", numbers)
+# The percent patterns and signs the NumberFormat of a build without the full tables writes.
+emit("percent.txt", {loc: {k: v for k, v in e.items() if k.endswith(("/percent", "/sym/percentSign"))}
+                     for loc, e in numbers.items()})
 
 # ------------------------------------------------------------------ units
 units = {}
