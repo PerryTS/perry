@@ -38,7 +38,8 @@ use std::cell::UnsafeCell;
 use crate::gc::{GC_FLAG_ARENA, GC_FLAG_HAS_SURVIVED, GC_FLAG_TENURED};
 
 pub use alloc::{
-    alloc_old, alloc_small, refill, refill_quiet, retire_all, state_of, try_alloc_small,
+    alloc_old, alloc_small, next_run_of_page, refill, refill_quiet, retire_all, state_of,
+    try_alloc_small,
 };
 pub use classes::{CLASS_WORDS, MAX_SMALL_BYTES, PAGE, SMALL_CLASSES, cell_bytes, class_of};
 pub use large::alloc_large;
@@ -907,7 +908,6 @@ fn large_run_of(header: *mut u8) -> Option<usize> {
     (candidate && contains(a)).then(|| a - LARGE_HDR)
 }
 
-/// Call `f` for every allocated cell. Closes the open runs first. `f` must
 /// Is the cell with this header a large run?
 #[inline]
 pub fn is_large_cell(header: *mut u8) -> bool {
@@ -920,9 +920,9 @@ thread_local! {
     pub(crate) static SKIP_FINALIZE_PAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Call `f` for every allocated cell. Closes the open runs first. `f` must
 /// not allocate or collect.
 pub fn for_each_cell(f: &mut dyn FnMut(Cell)) {
-    retire_all();
     walk_cells::<false>(f);
 }
 
@@ -936,6 +936,7 @@ pub fn for_each_finalize_cell(f: &mut dyn FnMut(Cell)) {
 fn walk_cells<const FINALIZE: bool>(f: &mut dyn FnMut(Cell)) {
     #[cfg(test)]
     let mut skip = FINALIZE && SKIP_FINALIZE_PAGE.get();
+    retire_all();
     let spans = heap().regions.clone();
     for s in spans {
         let r = Region(s.base);
@@ -1075,6 +1076,13 @@ pub fn committed_bytes() -> usize {
 #[inline]
 pub fn collecting() -> bool {
     heap().mode != Mode::Idle
+}
+
+/// Would the next birth of `class` need new memory: a refill that its open
+/// page cannot give?
+#[inline(always)]
+pub fn needs_page(class: u8, finalize: bool) -> bool {
+    needs_refill(class, finalize) && !next_run_of_page(alloc::state_id(class, finalize))
 }
 
 /// Would the next birth of `class` need a refill? The runtime's collecting
