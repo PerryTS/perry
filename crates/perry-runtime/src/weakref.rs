@@ -147,10 +147,8 @@ thread_local! {
     ///   targets with the copy's O(1) page-metadata classifier instead of a
     ///   full-heap `build_valid_pointer_set()` BTreeSet.
     ///
-    /// Currency + pruning: `scan_weak_holders_roots_mut` rewrites stored
-    /// addresses through evacuation without rooting them; the copied-minor
-    /// pass follows forwarding and drops dead holders; the full/fallback
-    /// cycles drop dead holders via `prune_dead_weak_holders`.
+    /// The registry roots nothing; `prune_dead_weak_holders` drops the dead
+    /// holders of a collection.
     static WEAK_HOLDERS: RefCell<crate::fast_hash::PtrHashSet<usize>> =
         RefCell::new(crate::fast_hash::new_ptr_hash_set());
 }
