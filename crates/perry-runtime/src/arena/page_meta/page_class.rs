@@ -1,5 +1,5 @@
-//! The direct-indexed page-class table and the 4-way generation cache it
-//! replaced (#9853), split out of `page_meta` for the 2000-line file cap.
+//! The direct-indexed page-class table, split out of `page_meta` for the
+//! 2000-line file cap.
 //!
 //! A child module, so `use super::*` sees the parent's private items
 //! (`PageGenerationRange`, `PageGenerationSlot`, `HeapGeneration`, …)
@@ -21,7 +21,14 @@ impl PageClassEntry {
     /// invalidate`] steps over 0 on wrap), so a freshly allocated table is
     /// entirely dead without a second "valid" flag to keep coherent.
     const DEAD: Self = Self {
-        range: PageGenerationCache::empty().range,
+        range: PageGenerationRange {
+            base: 0,
+            end: 0,
+            generation: HeapGeneration::Unknown,
+            space: HeapSpace::Unknown,
+            object_starts: std::ptr::null_mut(),
+            large_storage: false,
+        },
         epoch: 0,
     };
 }
@@ -92,35 +99,15 @@ const _: () = assert!(
 /// at a wild address cannot allocate an unbounded table.
 const PAGE_CLASS_TABLE_MAX_SPAN: usize = 16 * 1024;
 
-/// Which arm [`PageGenerationCacheSet`] is running, resolved once per thread on
-/// the first insert and then read as a PLAIN FIELD in the hot path.
-///
-/// Not `page_class_table_enabled()` on the lookup path, deliberately: that is a
-/// `OnceLock` and a `OnceLock` read is an ACQUIRE load. This path runs
-/// **440 M times per turn** — an `ldar` plus a branch on every one of them is a
-/// cost the table is supposed to be removing, and it would land on BOTH arms,
-/// so the A/B would have hidden it while the comparison against main paid it.
-/// The field shares the first cache line with `base`/`epoch`/`table`, which a
-/// lookup loads anyway, so the arm test is free.
-///
-/// `ARM_UNRESOLVED` behaves as the table arm and is CORRECT for both: before
-/// the first insert the table is empty and every way is invalid, so either arm
-/// answers "miss" for every key.
-const ARM_UNRESOLVED: u8 = 0;
-const ARM_TABLE: u8 = 1;
-const ARM_WAYS: u8 = 2;
-
 /// The cache in front of [`PageGenerationMap`]: a **direct-indexed table** keyed
-/// by `addr >> GENERATION_CLASS_SHIFT`, with the previous 4-way set retained
-/// behind `PERRY_GC_PAGE_CLASS_TABLE=0` as the control arm.
+/// by `addr >> GENERATION_CLASS_SHIFT`.
 ///
 /// # Why a table and not a bigger cache
-/// The 4-way set was measured (3300-char claude-code reply) at **440 M lookups per turn, 20 % miss, 60 % of those misses on a key
+/// A 4-way set measures (3300-char claude-code reply) **440 M lookups per turn, 20 % miss, 60 % of those misses on a key
 /// evicted within the last 64 evictions** — pure capacity, against a working
-/// set of **402-432 registered classes**. All four ways were in use
-/// (`ways_distinct_max = 4`), so the shortfall is ~120x, which no associativity
-/// reaches; #7469 already measured 16 ways as an 8.6 % regression for 1.5 %
-/// fewer misses, and five further associativity changes measured flat. The
+/// set of **402-432 registered classes**. The shortfall is ~120x, which no
+/// associativity reaches; 16 ways measures as an 8.6 % regression for 1.5 %
+/// fewer misses (#7469). The
 /// registered classes sit in a span of **1,018-1,021** at ~40 % density, so a
 /// table over the span holds every one of them in ~33 KB and answers a lookup
 /// with one bounds compare and one load. Candidate addresses in no registered
@@ -129,21 +116,17 @@ const ARM_WAYS: u8 = 2;
 ///
 /// # What it is not
 /// A cache, not the truth. `PageGenerationMap` stays authoritative: every miss
-/// falls through to it exactly as before, and every registration, unregistration
-/// and retag invalidates the whole table by bumping `epoch` (O(1), and the same
-/// "clear everything" contract the 4-way set had, for the same reason: a stale
+/// falls through to it, and every registration, unregistration
+/// and retag invalidates the whole table by bumping `epoch` (O(1): a stale
 /// entry is exactly what this guards against). A hit still requires
 /// `range.contains(addr)` — a key match at a range boundary is not an address
 /// match.
 ///
-/// # The one place the table is WEAKER than the set it replaces
+/// # Ranges that share a class
 /// A class can hold more than one range (`PageGenerationSlot::Multiple`). The
-/// 4-way set could hold two of them at once, in two ways under the same key,
-/// and hit on both; the table has one slot per class, so ranges sharing a
-/// class evict each other and alternate accesses miss. This is a real
-/// regression in kind, bounded by how many classes are `Multiple` — and it is
-/// what the `[gc-page-class]` miss rate would show if the collapse predicted
-/// below fails to appear. Registered blocks are `BLOCK_SIZE`-sized and
+/// table has one slot per class, so ranges sharing a
+/// class evict each other and alternate accesses miss; the `[gc-page-class]`
+/// miss rate shows it. Registered blocks are `BLOCK_SIZE`-sized and
 /// `BLOCK_SIZE == 1 << GENERATION_CLASS_SHIFT`, so one block is exactly one
 /// class and the multi-range case is the sub-block registration, not the norm.
 ///
@@ -157,27 +140,19 @@ const ARM_WAYS: u8 = 2;
 ///   the fallback is removed, because a wrong answer here is a misclassified
 ///   pointer — a collector that moves the wrong thing.
 ///
-/// Stored behind an `UnsafeCell`, not a `Cell`, for the reason recorded on the
-/// 4-way set when it was switched: `Cell::get` returns a **copy**, and copying
-/// the set on every classification cost more than the map lookup the cache
-/// exists to avoid (a ~2 % regression on `retain.ts`). That argument is
-/// stronger here, not weaker — the table is far larger than the set was.
+/// Stored behind an `UnsafeCell`, not a `Cell`: `Cell::get` returns a **copy**,
+/// and copying the set on every classification costs more than the map lookup
+/// the cache exists to avoid.
 /// Access is single-threaded by construction: the cell is thread-local and no
 /// path holds a reference across a call that could re-enter classification.
-// `repr(C)` for field ORDER, not for FFI: the four fields a lookup touches are
-// declared first so they share one cache line. Under `repr(Rust)` the layout is
-// unspecified and the 192-byte `ways` array — dead weight in the table arm —
-// may be placed in front of them, which would make the spec's "one bounds
-// compare and one load" two lines' worth of traffic. `align(64)` is what makes
+// `repr(C)` for field ORDER, not for FFI: the fields a lookup touches are
+// declared first so they share one cache line. `align(64)` is what makes
 // that claim true rather than likely: at the struct's natural 8-byte alignment
 // the hot group could straddle two lines depending on where the thread-local
 // block lands.
 #[repr(C, align(64))]
 pub(super) struct PageGenerationCacheSet {
     // ---- the table: everything `lookup` reads, in one line ----
-    /// `ARM_UNRESOLVED` / `ARM_TABLE` / `ARM_WAYS`. See the constants above for
-    /// why the arm is a field and not the `OnceLock` read.
-    arm: u8,
     /// First class covered. Meaningful only when `table` is non-empty.
     base: usize,
     /// Bumped on every invalidation; an entry is live only if its `epoch`
@@ -187,9 +162,7 @@ pub(super) struct PageGenerationCacheSet {
     table: Vec<PageClassEntry>,
     /// Counted unconditionally (a field increment on a `&mut` we already hold)
     /// and reported only under `PERRY_GC_DIAG`. This is the falsifier: the
-    /// table's whole claim is that the miss rate collapses. Both arms count,
-    /// so the control arm carries the same increment and the comparison is
-    /// symmetric.
+    /// table's whole claim is that the miss rate collapses.
     hits: u64,
     misses: u64,
     // ---- cold: written on the miss path or rarer ----
@@ -206,16 +179,11 @@ pub(super) struct PageGenerationCacheSet {
     /// Lookups that missed because the key was OUTSIDE `[base, base + len)`.
     /// See the increment site for why this is the counter that matters.
     oos: u64,
-    // ---- control arm: the 4-way round-robin set, unchanged ----
-    ways: [PageGenerationCache; PAGE_GENERATION_CACHE_WAYS],
-    /// Round-robin victim for the next insert.
-    next: usize,
 }
 
 impl PageGenerationCacheSet {
     pub(super) const fn empty() -> Self {
         Self {
-            arm: ARM_UNRESOLVED,
             base: 0,
             epoch: 1,
             table: Vec::new(),
@@ -226,51 +194,39 @@ impl PageGenerationCacheSet {
             refused: 0,
             absent_hits: 0,
             oos: 0,
-            ways: [PageGenerationCache::empty(); PAGE_GENERATION_CACHE_WAYS],
-            next: 0,
         }
     }
 
     #[inline(always)]
     pub(super) fn lookup(&mut self, key: usize, addr: usize) -> PageClassLookup {
-        if self.arm != ARM_WAYS {
-            // `wrapping_sub` folds `key < base` into the same out-of-range
-            // check as `key >= base + len`: a key below the base wraps to a
-            // huge index and fails `< len`.
-            let idx = key.wrapping_sub(self.base);
-            if idx < self.table.len() {
-                let e = &self.table[idx];
-                if e.epoch == self.epoch {
-                    if e.range.contains(addr) {
-                        self.hits += 1;
-                        return PageClassLookup::Hit(e.range);
-                    }
-                    // `end == 0` is the negative entry `insert_absent` writes;
-                    // no registered range ends at address 0.
-                    if e.range.end == 0 {
-                        self.hits += 1;
-                        self.absent_hits += 1;
-                        return PageClassLookup::KnownAbsent;
-                    }
+        // `wrapping_sub` folds `key < base` into the same out-of-range
+        // check as `key >= base + len`: a key below the base wraps to a
+        // huge index and fails `< len`.
+        let idx = key.wrapping_sub(self.base);
+        if idx < self.table.len() {
+            let e = &self.table[idx];
+            if e.epoch == self.epoch {
+                if e.range.contains(addr) {
+                    self.hits += 1;
+                    return PageClassLookup::Hit(e.range);
                 }
-            } else {
-                // Miss-path only, so it costs nothing on a hit — and it is the
-                // counter that decides between the two explanations for a
-                // residual miss rate. Out of span: the key is a candidate
-                // address in no registered block (the population the table was
-                // never able to hold, since the map has no answer to cache
-                // either). In span: the table itself failed — a class holding
-                // more than one range, or invalidation churn.
-                self.oos += 1;
+                // `end == 0` is the negative entry `insert_absent` writes;
+                // no registered range ends at address 0.
+                if e.range.end == 0 {
+                    self.hits += 1;
+                    self.absent_hits += 1;
+                    return PageClassLookup::KnownAbsent;
+                }
             }
-            self.misses += 1;
-            return PageClassLookup::Unknown;
-        }
-        for way in self.ways.iter() {
-            if way.valid && way.key == key && way.range.contains(addr) {
-                self.hits += 1;
-                return PageClassLookup::Hit(way.range);
-            }
+        } else {
+            // Miss-path only, so it costs nothing on a hit — and it is the
+            // counter that decides between the two explanations for a
+            // residual miss rate. Out of span: the key is a candidate
+            // address in no registered block (the population the table was
+            // never able to hold, since the map has no answer to cache
+            // either). In span: the table itself failed — a class holding
+            // more than one range, or invalidation churn.
+            self.oos += 1;
         }
         self.misses += 1;
         PageClassLookup::Unknown
@@ -280,12 +236,9 @@ impl PageGenerationCacheSet {
     /// the map has no slot for `key` at all — a slot whose ranges miss the
     /// address says nothing about the rest of the class. Every map mutation
     /// invalidates, so the entry dies with the first registration into it.
-    /// Table arm, existing span only: an unregistered key never grows the table.
+    /// Existing span only: an unregistered key never grows the table.
     #[inline]
     pub(super) fn insert_absent(&mut self, key: usize) {
-        if self.arm != ARM_TABLE {
-            return;
-        }
         let idx = key.wrapping_sub(self.base);
         if idx < self.table.len() {
             self.table[idx] = PageClassEntry {
@@ -297,47 +250,28 @@ impl PageGenerationCacheSet {
 
     #[inline]
     pub(super) fn insert(&mut self, key: usize, range: PageGenerationRange) {
-        if self.arm == ARM_UNRESOLVED {
-            // The one env read, on the cold path, once per thread.
-            self.arm = if page_class_table_enabled() {
-                ARM_TABLE
-            } else {
-                ARM_WAYS
-            };
+        if self.table.is_empty() {
+            // The base is taken from the FIRST insert, minus slack. Never a
+            // constant: the arena's placement moves with ASLR.
+            self.base = key.saturating_sub(PAGE_CLASS_TABLE_BASE_SLACK);
+            self.table = vec![PageClassEntry::DEAD; PAGE_CLASS_TABLE_INITIAL_SPAN];
         }
-        if self.arm == ARM_TABLE {
-            if self.table.is_empty() {
-                // The base is taken from the FIRST insert, minus slack. Never a
-                // constant: the arena's placement moves with ASLR.
-                self.base = key.saturating_sub(PAGE_CLASS_TABLE_BASE_SLACK);
-                self.table = vec![PageClassEntry::DEAD; PAGE_CLASS_TABLE_INITIAL_SPAN];
+        let mut idx = key.wrapping_sub(self.base);
+        if idx >= self.table.len() {
+            if !self.rebase_to_cover(key) {
+                // Past the cap: leave it uncached. The caller already has
+                // the authoritative answer and returns it; only the
+                // acceleration is forgone.
+                self.refused += 1;
+                return;
             }
-            let mut idx = key.wrapping_sub(self.base);
-            if idx >= self.table.len() {
-                if !self.rebase_to_cover(key) {
-                    // Past the cap: leave it uncached. The caller already has
-                    // the authoritative answer and returns it; only the
-                    // acceleration is forgone.
-                    self.refused += 1;
-                    return;
-                }
-                idx = key - self.base;
-            }
-            self.table[idx] = PageClassEntry {
-                range,
-                epoch: self.epoch,
-            };
-            self.inserts += 1;
-            return;
+            idx = key - self.base;
         }
-        self.inserts += 1;
-        let slot = self.next % PAGE_GENERATION_CACHE_WAYS;
-        self.ways[slot] = PageGenerationCache {
-            key,
+        self.table[idx] = PageClassEntry {
             range,
-            valid: true,
+            epoch: self.epoch,
         };
-        self.next = slot.wrapping_add(1);
+        self.inserts += 1;
     }
 
     /// Grow the table so that `key` is inside it, keeping every class it
@@ -365,10 +299,8 @@ impl PageGenerationCacheSet {
         true
     }
 
-    /// Invalidate everything, both arms. O(1) for the table: an epoch bump
-    /// makes every entry stale at once, which is the same contract the 4-way
-    /// set met by being reset wholesale — and the reason the table can meet it
-    /// without touching ~2,000 entries.
+    /// Invalidate everything, in O(1): an epoch bump makes every entry stale at
+    /// once without touching ~2,000 entries.
     ///
     /// The bump is the whole of the table's correctness. Without it a retagged
     /// block keeps answering with its previous generation, which is a
@@ -377,8 +309,6 @@ impl PageGenerationCacheSet {
     /// is the standing guard.
     #[inline]
     pub(super) fn invalidate(&mut self) {
-        self.ways = [PageGenerationCache::empty(); PAGE_GENERATION_CACHE_WAYS];
-        self.next = 0;
         self.epoch = self.epoch.wrapping_add(1);
         if self.epoch == 0 {
             // Wrapped: 0 is the "never live" sentinel a zeroed entry carries,
@@ -393,7 +323,6 @@ impl PageGenerationCacheSet {
     /// line and for the tests.
     fn stats(&self) -> PageClassStats {
         PageClassStats {
-            arm: self.arm,
             hits: self.hits,
             misses: self.misses,
             inserts: self.inserts,
@@ -411,7 +340,6 @@ impl PageGenerationCacheSet {
 /// six-tuple's positions are not self-describing at the call site.
 #[derive(Clone, Copy)]
 struct PageClassStats {
-    arm: u8,
     hits: u64,
     misses: u64,
     inserts: u64,
@@ -420,17 +348,6 @@ struct PageClassStats {
     refused: u64,
     absent_hits: u64,
     oos: u64,
-}
-
-/// `PERRY_GC_PAGE_CLASS_TABLE=0` restores the 4-way set. The kill switch, and
-/// the positive control: both arms live in ONE binary so no build difference
-/// can be confounded with the change.
-#[inline(always)]
-fn page_class_table_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *crate::once_init::get_or_init(&ENABLED, || {
-        crate::gc::env_default_on_enabled("PERRY_GC_PAGE_CLASS_TABLE")
-    })
 }
 
 /// One line under `PERRY_GC_DIAG=1`, emitted per copying minor from the
@@ -450,17 +367,9 @@ pub(crate) fn page_class_table_report() {
     // the two halves are removed by different properties of the table — the
     // first by capacity, the second by the bounds check.
     let unregistered = st.misses.saturating_sub(st.inserts);
-    let arm_name = match st.arm {
-        ARM_WAYS => "4way",
-        ARM_TABLE => "table",
-        // Never inserted, so never resolved: report what it WOULD pick.
-        _ if page_class_table_enabled() => "table(unresolved)",
-        _ => "4way(unresolved)",
-    };
     eprintln!(
-        "[gc-page-class] arm={} lookups={tot} hit={} ({:.3}%) miss={} ({:.3}%) \
+        "[gc-page-class] lookups={tot} hit={} ({:.3}%) miss={} ({:.3}%) \
 hit_absent={} miss_registered={} miss_unregistered={} miss_out_of_span={} span={} rebases={} refused={}",
-        arm_name,
         st.hits,
         100.0 * st.hits as f64 / tot as f64,
         st.misses,
@@ -508,9 +417,6 @@ mod page_class_table_tests {
     /// lookup misses, and this test fails on the hit counter.
     #[test]
     fn base_is_taken_from_the_first_registration_not_a_constant() {
-        if !page_class_table_enabled() {
-            return;
-        }
         fresh(|| {
             // Far from zero, and not 1 MiB-aligned so the key math is exercised.
             let base = 0x5f0_0000_0000usize + 0x3_8000;
@@ -552,9 +458,6 @@ mod page_class_table_tests {
     #[test]
     #[cfg(target_pointer_width = "64")]
     fn a_key_outside_the_span_still_classifies_correctly() {
-        if !page_class_table_enabled() {
-            return;
-        }
         fresh(|| {
             let near = 0x6a0_0000_0000usize;
             register_block_space(near, MB, HeapGeneration::Old, HeapSpace::Old);
@@ -622,13 +525,6 @@ mod page_class_table_tests {
     /// Sabotage: drop `e.range.contains(addr)` from `lookup` — the second
     /// classification returns the first range's generation for an address that
     /// is not in it.
-    ///
-    /// Deliberately NOT gated on the arm: it asserts only on classification
-    /// results, which must hold whichever structure answers, so a run with
-    /// `PERRY_GC_PAGE_CLASS_TABLE=0` exercises the 4-way control arm through
-    /// this test. (The 4-way set can hold both ranges at once, in two ways
-    /// under one key; the table holds the last-confirmed one and misses to the
-    /// map for the other. Both are correct, which is what is pinned here.)
     #[test]
     fn a_hit_requires_range_containment_not_just_key_equality() {
         fresh(|| {
@@ -669,9 +565,6 @@ mod page_class_table_tests {
     /// registered half of the shared class then classifies as `Unknown`.
     #[test]
     fn an_unregistered_class_is_cached_as_absent() {
-        if !page_class_table_enabled() {
-            return;
-        }
         fresh(|| {
             let base = 0x9d0_0000_0000usize;
             register_block_space(base, MB, HeapGeneration::Old, HeapSpace::Old);
@@ -707,15 +600,10 @@ mod page_class_table_tests {
 
     #[cfg(target_pointer_width = "64")]
     /// Registration invalidates: a retagged block must never be answered from
-    /// a stale entry. This is the 4-way set's original contract carried over.
+    /// a stale entry.
     ///
     /// Sabotage: make `invalidate` a no-op for the table — the second
     /// classification returns the pre-retag generation.
-    ///
-    /// Also ungated on the arm: "a retag is never answered from a stale entry"
-    /// is the contract of BOTH structures, and running it under
-    /// `PERRY_GC_PAGE_CLASS_TABLE=0` is what keeps the control arm from
-    /// rotting untested while the table is the default.
     #[test]
     fn a_registration_change_invalidates_every_entry() {
         fresh(|| {

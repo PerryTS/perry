@@ -512,7 +512,7 @@ unsafe fn prototype_property_value_with_guard(
     //
     // Root all three before the first of those calls and read each back at its
     // point of use. NaN-boxed handles only, so this module adds no bare
-    // `get_raw_*_ptr` to `scripts/raw_handle_debt.py`.
+    // `get_raw_*_ptr` to `scripts/check/raw_handle_debt.py`.
     let scope = crate::gc::RuntimeHandleScope::new();
     let proto_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(proto_addr as i64));
     let key_h = scope.root_nanbox_f64(crate::value::nanbox_string_key(key));
@@ -610,7 +610,7 @@ pub(crate) unsafe fn ordinary_object_prototype_property_value(
     if super::super::class_registry::is_class_object_ptr(obj as *const u8) {
         return class_object_function_prototype_value(obj, key);
     }
-    let class_id = (*obj).class_id;
+    let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
     // Declared ES class instances have a registered class id, but still end
     // their implicit prototype chain at Object.prototype.  Their class
     // methods/accessors have already been consulted before this fallback, so
@@ -706,6 +706,14 @@ crate::perry_thread_local! {
     /// `accessor_receiver_override_begin` returns rides a bare Rust local
     /// through the walk and is republished by `_end`. Rooting the cell
     /// protects the ARMED value, not the saved one.
+    ///
+    /// A throw skips `_end`. Every landing pad disarms the cell instead
+    /// ([`accessor_receiver_override_clear`]), so a getter read after the
+    /// `catch` never binds the receiver of the read that threw. That is exact
+    /// for a compiled `try` because user code is entered with the cell empty
+    /// (each getter call and Proxy hop takes it first; debug builds check it
+    /// in `closure::body_call`). A Rust-side catch can sit inside an armed
+    /// read; `exception::trap` puts back the value it was entered with.
     static ACCESSOR_RECEIVER_OVERRIDE: std::cell::Cell<Option<f64>>
         = const { std::cell::Cell::new(None) };
 }
@@ -737,10 +745,34 @@ pub(crate) fn accessor_receiver_override_take() -> Option<f64> {
     ACCESSOR_RECEIVER_OVERRIDE.with(|c| c.take())
 }
 
+/// `this` for a getter found on `holder`: the receiver a prototype read
+/// published, taken, else `holder`. One copy, for the exotic holders.
+#[inline(never)]
+pub(crate) fn accessor_receiver_or(holder: f64) -> f64 {
+    accessor_receiver_override_take().unwrap_or(holder)
+}
+
 pub(crate) fn accessor_receiver_override_armed() -> bool {
     ACCESSOR_RECEIVER_OVERRIDE.with(|c| c.get().is_some())
 }
 
+/// Landing pad: whatever read armed the cell was abandoned by the throw.
+pub(crate) fn accessor_receiver_override_clear() {
+    ACCESSOR_RECEIVER_OVERRIDE.with(|c| c.set(None));
+}
+
+/// The premise of [`accessor_receiver_override_clear`], checked wherever the
+/// runtime enters a function body.
+#[inline(always)]
+pub(crate) fn debug_assert_accessor_receiver_disarmed() {
+    debug_assert!(
+        !accessor_receiver_override_armed(),
+        "a function body is entered with an accessor receiver armed"
+    );
+}
+
+/// Always inline: one store on the path of every read that forwards to a target.
+#[inline(always)]
 pub(crate) fn accessor_receiver_override_end(prev: Option<f64>) {
     ACCESSOR_RECEIVER_OVERRIDE.with(|c| c.set(prev));
 }

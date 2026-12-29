@@ -584,6 +584,7 @@ fn collect_module_one(
             .into_iter()
             .any(|spec| is_dns(spec));
     }
+    let wrapper_lines = debug_prefix_line_count.unwrap_or(0);
     if let Some(prefix_line_count) = debug_prefix_line_count {
         ctx.out.cjs_wrap_debug_sources.insert(
             canonical.clone(),
@@ -655,7 +656,7 @@ fn collect_module_one(
                 }
                 Err(e) => {
                     return Err(annotate_parse_error(
-                        anyhow!("Failed to parse {}: {}", canonical.display(), e),
+                        e,
                         &canonical,
                         &source,
                         was_cjs_wrapped,
@@ -835,6 +836,7 @@ fn collect_module_one(
     let dynamic_ast = specialized_dynamic_code
         .as_ref()
         .unwrap_or(solid_module.as_ref().unwrap_or(ast_module));
+    perry_hir::eval_refusal::scan(dynamic_ast, &source_file_path, wrapper_lines);
     let reach = perry_hir::realm_reach::scan(dynamic_ast, perry_codegen::realm_manifest::REALM);
     if reach.names.contains("node:events")
         || reach
@@ -842,6 +844,13 @@ fn collect_module_one(
             .contains(&perry_hir::realm_reach::RealmTop::DynamicModule)
     {
         ctx.out.possible_events_loads.insert(canonical.clone());
+    }
+    for module in &reach.loaded {
+        ctx.out.uses_dns |= is_dns(module);
+        if perry_hir::requires_stdlib(module) {
+            ctx.out.needs_stdlib = true;
+            ctx.out.native_module_imports.insert(module.clone());
+        }
     }
     ctx.out.realm_reach.merge(&reach);
     let mut patched_builtins = ctx.view.patched_builtins().clone();
@@ -962,6 +971,10 @@ fn collect_module_one(
             d.module = module_str.clone();
             ctx.out.deferred_refusals.push(d);
         }
+    }
+    for mut refusal in perry_hir::eval_refusal::take() {
+        refusal.module = canonical.to_string_lossy().to_string();
+        ctx.out.deferred_refusals.push(refusal);
     }
     // #5249: a lowering error carries a file-relative span but no file
     // identity, and only this module's `source` text is in scope here — so

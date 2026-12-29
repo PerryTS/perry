@@ -115,28 +115,6 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
                 ))));
             }
         }
-        // #1395: `typeof process.memoryUsage.rss` is a nested member
-        // (`(process.memoryUsage).rss`) so it bypasses the
-        // ident-receiver fold below. Node exposes `rss` as a fast-path
-        // function hung off `process.memoryUsage`; fold to "function".
-        if let ast::Expr::Member(outer) = typeof_arg {
-            if let ast::MemberProp::Ident(outer_prop) = &outer.prop {
-                if outer_prop.sym.as_ref() == "rss" {
-                    if let ast::Expr::Member(inner) = outer.obj.as_ref() {
-                        if let (ast::Expr::Ident(root), ast::MemberProp::Ident(mid)) =
-                            (inner.obj.as_ref(), &inner.prop)
-                        {
-                            if root.sym.as_ref() == "process"
-                                && mid.sym.as_ref() == "memoryUsage"
-                                && ctx.lookup_local("process").is_none()
-                            {
-                                return Ok(Expr::String("function".to_string()));
-                            }
-                        }
-                    }
-                }
-            }
-        }
         if let ast::Expr::Member(member) = typeof_arg {
             if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
                 if let ast::MemberProp::Ident(prop_ident) = &member.prop {

@@ -2,7 +2,7 @@
 // eval-free build-time output of compiling the schema below; #1680 (Phase 2
 // of #1677) compiles it natively so no JS engine is linked at runtime.
 // Regenerate with the perry.codegen convention (see
-// docs/src/getting-started/project-config.md):
+// docs/src/cli/package-json.md):
 //   const ajv = new Ajv({ code: { source: true } });
 //   standaloneCode(ajv, ajv.compile(schema))
 // Schema (structural shape validation):

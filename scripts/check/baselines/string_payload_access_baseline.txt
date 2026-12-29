@@ -1,0 +1,12 @@
+# Open-coded StringHeader payload-access baseline (#8429).
+# Format: rule | crate | count
+# Regenerate: python3 scripts/check/string_payload_access_inventory.py --write-baseline
+# Counts may only decrease; a new crate starts at zero.
+
+inline-offset | perry-ext-http | 1
+inline-offset | perry-ext-net | 1
+inline-offset | perry-ffi | 3
+inline-offset | perry-runtime | 299
+inline-offset | perry-stdlib | 15
+inline-offset | perry-updater | 4
+reader-helper | perry-runtime | 7

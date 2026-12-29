@@ -1,47 +1,37 @@
 # Perry
 
-> Perry is a native TypeScript compiler that compiles TypeScript source code directly to native executables. No JavaScript runtime — your TypeScript compiles to a real binary via LLVM.
+> Perry compiles TypeScript and JavaScript to native programs. The result is one file that runs without Node.js and without a JavaScript engine.
 
-## Key Facts
+- Platforms: macOS, Windows, Linux, iOS, iPadOS, tvOS, watchOS, visionOS, Android, HarmonyOS, the web (WebAssembly) and WASI. Not every feature exists on each.
+- Node.js modules, npm packages, native user interfaces (`perry/ui`) and threads (`perry/thread`) work. Types are not checked while compiling unless you pass `--type-check`.
+- A program cannot load JavaScript that was not there when it was compiled. V8 and NAN addons do not work.
 
-- Compiles TypeScript → native machine code (not JavaScript)
-- Uses SWC for parsing, LLVM for code generation
-- 6 platform targets: macOS (AppKit), iOS (UIKit), Android (JNI), Windows (Win32), Linux (GTK4), Web (DOM)
-- Native UI module (`perry/ui`) with declarative widget API
-- 50+ npm packages compiled natively (fastify, mysql2, redis, bcrypt, lodash, etc.)
-- NaN-boxing runtime for efficient 64-bit tagged values
-- Mark-sweep garbage collection
-- Plugin system via shared libraries (.dylib/.so)
-- iOS WidgetKit support via SwiftUI codegen
-
-## Installation
+## Use
 
 ```bash
-git clone https://github.com/skelpo/perry.git
-cd perry && cargo build --release
+npm install -g @perryts/perry
+perry doctor                                 # checks the computer
+perry compile hello.ts -o hello && ./hello   # compiles and runs
+perry check src/                             # finds what Perry cannot compile
+perry compile app.ts -o App --target ios-simulator
 ```
-
-## Usage
-
-```bash
-perry hello.ts -o hello && ./hello       # Compile and run
-perry app.ts -o dist --target web        # Web target (a page directory; needs a perry built with --features target-wasi)
-perry app.ts -o app --target ios-simulator  # iOS cross-compilation
-perry check src/                          # Validate without compiling
-perry doctor                              # Check environment
-perry update                              # Self-update
-```
-
-## Testing / node parity
-
-- `python3 scripts/parity.py run` — every program case (`test-files/` and the `tests/parity/<root>/<subject>` trees) compared with `node --experimental-strip-types`; a subject or path narrows it.
-- `node scripts/node_compat_matrix.mjs --module fs` — fast per-module export-shape check against a pinned Node oracle (26.12.1); drop `--module` for the full builtin sweep, add `--check` for the CI gate (systematic form of tracker #812).
 
 ## Documentation
 
-Full documentation: see the `docs/` directory (mdBook format), or build with `mdbook serve docs`.
+- [Installation](https://perryts.github.io/perry/getting-started/installation.html)
+- [What works](https://perryts.github.io/perry/language/supported-features.html)
+- [What does not work](https://perryts.github.io/perry/language/limitations.html)
+- [Commands](https://perryts.github.io/perry/cli/commands.html)
+- [Standard library](https://perryts.github.io/perry/stdlib/overview.html)
+- [npm packages](https://perryts.github.io/perry/packages/porting.html)
+- [Native UI](https://perryts.github.io/perry/ui/overview.html)
+- [Platforms](https://perryts.github.io/perry/platforms/overview.html)
+- [API reference](https://perryts.github.io/perry/api/reference.html), as types in `docs/api/perry.d.ts`
 
-## Links
+## Work on Perry
 
-- Source: https://github.com/skelpo/perry
-- Docs source: docs/src/ (mdBook markdown)
+- [AGENTS.md](https://github.com/PerryTS/perry/blob/main/AGENTS.md): rules and mistakes that are expensive
+- [Building from source](https://perryts.github.io/perry/contributing/building.html)
+- [Architecture](https://perryts.github.io/perry/contributing/architecture.html)
+- [All pages](https://github.com/PerryTS/perry/blob/main/docs/src/SUMMARY.md)
+- [Source](https://github.com/PerryTS/perry)

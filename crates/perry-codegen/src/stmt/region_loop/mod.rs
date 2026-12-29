@@ -97,8 +97,6 @@ const FLIP_I32: &str = "-1073741824";
 const CLASSLESS_ADMIT_MASK_I16: &str = "768";
 const CLASSLESS_ADMIT_I16: &str = "512";
 
-/// `PERRY_REGIONS=0` switches loop regions off in ONE compiler (A/B arm);
-/// `PERRY_REGION_READS=0` (slices 1/2) switches them off too.
 /// Does a region pay for the code it copies? A loop region versions the whole
 /// loop and a body region copies its tail, so the HIR copied per bare access
 /// is bounded by [`NODES_PER_BARE`] (`PERRY_REGION_NODES_PER_BARE` overrides
@@ -135,16 +133,9 @@ fn one_record_access(ctx: &FnCtx<'_>, p: &Plan) -> bool {
             .all(|k| crate::expr::layout_read::admitted(ctx, k).is_some())
 }
 
-/// `PERRY_REGION_SPILL=0` (compile time): no spill-reading copies. The
-/// runtime is then told every key is stored, which is exactly the condition
-/// under which it never publishes a spill word, so no copy is needed.
-fn effective_stored_mask(stored: u32, keys: usize) -> u32 {
-    let off = !perry_hir::fact_flags::switch_on("PERRY_REGION_SPILL");
-    if off { (1u32 << keys) - 1 } else { stored }
-}
-
+/// `PERRY_REGIONS=0` switches loop regions off in ONE compiler (A/B arm).
 fn disabled() -> bool {
-    !perry_hir::fact_flags::switch_on("PERRY_REGIONS") || region_guard::disabled()
+    !perry_hir::fact_flags::switch_on("PERRY_REGIONS")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
@@ -438,14 +429,6 @@ fn begin_with(
     }
     // A loop region; failing that, a body region (per-iteration receiver).
     let cands = candidates_for_loop(ctx, cond, body, update);
-    // The loop's invariant receivers join a body region's own binding: one
-    // walk plans them together, so a read of one does not stale the other's
-    // facts (`bi.x - bj.x`, `bi` loop-invariant, `bj` per iteration).
-    let cands_for_body = if joint_body_enabled() {
-        cands.clone()
-    } else {
-        HashSet::new()
-    };
     // Receivers whose class the compiler names: their static supplier may
     // serve more keys than one learned word addresses.
     let wide: HashMap<Recv, String> = cands
@@ -481,7 +464,7 @@ fn begin_with(
                 uses_ptr_shape_class: false,
                 keys: k.clone(),
                 has_store: *st,
-                stored_mask: effective_stored_mask(*sm, k.len()),
+                stored_mask: *sm,
                 boxed_mask: *bm,
                 r_mask: *rm,
                 // A static word's value-tested R is re-tested at every
@@ -518,7 +501,7 @@ fn begin_with(
                     uses_ptr_shape_class: false,
                     keys: k.clone(),
                     has_store: *st,
-                    stored_mask: effective_stored_mask(*sm, k.len()),
+                    stored_mask: *sm,
                     boxed_mask: *bm,
                     r_mask: *rm,
                     vt_mask: *rm,
@@ -597,7 +580,10 @@ fn begin_with(
     }
     // Body region: the first `const o = <expr>` whose binding the rest of the
     // body reads or writes by static key.
-    if let Some((k, p)) = body_region_plan(ctx, body, &cands_for_body, &wide) {
+    // The loop's invariant receivers join a body region's own binding: one
+    // walk plans them together, so a read of one does not stale the other's
+    // facts (`bi.x - bj.x`, `bi` loop-invariant, `bj` per iteration).
+    if let Some((k, p)) = body_region_plan(ctx, body, &cands, &wide) {
         let pending = body_pending(ctx, p, body, k);
         let token = pending.token;
         ctx.region_loops.push(pending);
@@ -613,12 +599,7 @@ fn begin_with(
 
 /// The body region of `body`: the first `const o = <expr>` whose binding the
 /// rest of the body reads or writes by static key, and its plan.
-/// `PERRY_REGION_JOINT=0` (compile time): a body region plans its own
-/// binding alone (A/B).
-fn joint_body_enabled() -> bool {
-    perry_hir::fact_flags::switch_on("PERRY_REGION_JOINT")
-}
-
+///
 /// `extra`: the enclosing loop's invariant receivers (eligible, never written
 /// in the loop), planned together with the per-iteration binding. Each is
 /// guarded at the split with the binding; the facts of all of them hold
@@ -807,7 +788,7 @@ fn body_pending(ctx: &FnCtx<'_>, p: Plan, body: &[Stmt], split_at: usize) -> Pen
             uses_ptr_shape_class: false,
             keys: k.clone(),
             has_store: *st,
-            stored_mask: effective_stored_mask(*sm, k.len()),
+            stored_mask: *sm,
             boxed_mask: *bm,
             r_mask: *rm,
             vt_mask: *rm,

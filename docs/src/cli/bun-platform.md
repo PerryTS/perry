@@ -19,6 +19,16 @@ What to know:
   error.
 - Packages that have a separate `bun` entry in `exports` use it.
 
+## Plugins and `bun:jsc`
+
+`plugin` from `"bun"` runs the `setup` function, so libraries that register a plugin start. The hooks
+themselves (`onLoad`, `onResolve` and the others) are never called: a finished program does not
+translate source files. Nor can it import a `.tsx` or `.jsx` file that was not compiled into it.
+
+From `bun:jsc` only `heapStats()` exists. Its fields have the names of Bun and Perry's numbers;
+`extraMemorySize` and `protectedGlobalObjectCount` are always 0. To compare two moments, call `gc(true)`
+from `"bun"` before each.
+
 ## Tail calls
 
 As in Bun, `return f(x)` reuses the stack frame of its caller, so deep recursion of

@@ -2,8 +2,8 @@
 //!
 //! ## What this proves, and why it is the cheapest of the three escapes
 //!
-//! `#7034` measured `Ptr<Shape>` promotion on `benchmarks/app-patterns/
-//! kernels/batch.ts` — the object/property-heavy workload the representation
+//! `#7034` measured `Ptr<Shape>` promotion on `benchmarks/apps/batch.ts`
+//! — the object/property-heavy workload the representation
 //! exists for — and found **zero** promoted locals. Every real record escapes
 //! its producing scope, and without the exemptions below `collectors/ptr_shape.rs` rule 2
 //! would disqualify `return`, `call argument` and `array/object element` uses outright, so

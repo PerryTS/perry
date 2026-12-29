@@ -42,6 +42,7 @@ fn ensure_runtime_archive() {
         let build = Command::new(cargo)
             .current_dir(workspace_root())
             .arg("build")
+            .arg("--profile=dev")
             .arg("-p")
             .arg("perry-runtime")
             .output()

@@ -1,5 +1,5 @@
-// demonstrates: per-API multi-window snippets shown in docs/src/ui/multi-window.md
-// docs: docs/src/ui/multi-window.md
+// demonstrates: per-API multi-window snippets shown in docs/src/ui/dialogs.md
+// docs: docs/src/ui/dialogs.md
 // platforms: macos, linux, windows
 
 import {

@@ -24,23 +24,16 @@ on:
   - cron: 0 3 * * *
   - cron: 27 */6 * * *
   - cron: 30 4 * * *
-  merge_group:
-    types:
-    - checks_requested
   release:
     types:
     - published
   workflow_dispatch:
     inputs:
       suite:
-        description: All extended checks, one category, or an individual suite.
+        description: One suite or all of them.
         type: choice
         options:
         - all
-        - compiler-runtime
-        - compatibility
-        - integration
-        - performance
         - llvm-inprocess
         - cc-parity
         - eh-transport
@@ -100,27 +93,27 @@ permissions: {}
 concurrency:
   group: compiler-runtime-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  # Cargo's own default, not the perry-dev of .cargo/config.toml. One value in every
+  # workflow that shares a build cache: rust-cache hashes CARGO_* into its key.
+  CARGO_BUILD_PROFILE: dev
 jobs:
-  # Compiler and Runtime suites
-  route:
-    name: compiler and runtime / suite routing
+  plan:
+    # Without the label no suite of this workflow runs on a pull request.
     if: >-
-      (github.event_name != 'pull_request' ||
-      github.event.label.name == 'run-cc-parity' ||
-      contains(github.event.pull_request.labels.*.name, 'run-cc-parity') ||
-      github.event.label.name == 'run-extended-tests' ||
-      contains(github.event.pull_request.labels.*.name, 'run-extended-tests'))
+      github.event_name != 'pull_request' ||
+      ((contains(github.event.pull_request.labels.*.name, 'run-extended-tests') ||
+        contains(github.event.pull_request.labels.*.name, 'run-cc-parity')) &&
+        (github.event.action != 'labeled' || github.event.label.name == 'run-extended-tests' || github.event.label.name == 'run-cc-parity'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
     outputs:
-      plan: ${{ steps.route.outputs.plan }}
-      selection: ${{ steps.route.outputs.selection }}
-      module_inputs: ${{ steps.route.outputs.module_inputs }}
+      jobs: ${{ steps.plan.outputs.jobs }}
     steps:
-      - name: Checkout workflow source for routing
+      - name: Checkout repository (inline git)
         shell: bash
         env:
           CHECKOUT_REF: ${{ github.sha }}
@@ -132,66 +125,15 @@ jobs:
           auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
           git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth 1 origin "$CHECKOUT_REF"
           git checkout --force --detach FETCH_HEAD
-      - name: Route suites
-        id: route
-        env:
-          SUITE: ${{ inputs.suite }}
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          EVENT_NAME: ${{ github.event_name }}
-          EVENT_PATH: ${{ github.event_path }}
-          REF: ${{ github.ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          args=(--category compiler-runtime --event "$EVENT_NAME" --event-path "$EVENT_PATH" --ref "$REF")
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            python3 scripts/ci_pr_files.py "$GITHUB_REPOSITORY" "$PR_NUMBER" --expected-head "$PR_HEAD_SHA" > changed-files.txt
-            args+=(--changed-files changed-files.txt)
-          fi
-          args+=(--suite "${SUITE:-}")
-          python3 scripts/actions_plan.py "${args[@]}"
-  llvm-inprocess__changes:
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['llvm-inprocess'] && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests')) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      relevant: ${{ steps.filter.outputs.relevant }}
-    steps:
-      - id: filter
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # Anything that is not a pull request (the scheduled `main` sweep, a
-          # release tag, a manual dispatch) measures unconditionally: there is no
-          # PR file list to filter on, and #7856's starvation is precisely what
-          # happens when a post-merge arm quietly declines to run. Testing for
-          # `= "push"` here was correct only while `push: branches: [main]` was
-          # the post-merge trigger; under the schedule it would fall through to
-          # the PR branch, dereference an empty PR number and fail the step.
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files"             --paginate --jq '.[].filename')
-          if echo "$files" | grep -qE '^(crates/perry-codegen/|crates/perry/src/commands/compile/|benchmarks/app-patterns/kernels/batch\.ts$|\.github/workflows/(llvm-inprocess|compiler-runtime)\.yml$|scripts/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)'; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "relevant=false" >> "$GITHUB_OUTPUT"
-          fi
-    needs:
-      - route
-    name: llvm-inprocess / changes
-  llvm-inprocess__native-backend:
-    needs:
-      - route
-      - llvm-inprocess__changes
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['llvm-inprocess'] && (needs.llvm-inprocess__changes.outputs.relevant == 'true') }}
+      - id: plan
+        uses: ./.github/actions/ci-plan
+        with:
+          workflow: compiler-runtime.yml
+          suite: ${{ inputs.suite }}
+
+  llvm-inprocess:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'llvm-inprocess')
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -247,7 +189,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           set -uo pipefail
-          python3 scripts/check_llvm_corpus_currency.py
+          python3 scripts/check/check_llvm_corpus_currency.py
           newest=$(git log -1 --format=%ct -- crates/perry-codegen/tests/fixtures/llvm-corpus/*.ll)
           if [ -z "${newest}" ]; then
             echo "::error::corpus currency could not read git history — is this a"\
@@ -357,7 +299,7 @@ jobs:
 
           echo "::group::batch.ts — diff mode across 3 codegen units"
           run batch_diff -- env PERRY_LLVM_INPROCESS=diff PERRY_CODEGEN_UNITS=3 \
-            "$BIN" benchmarks/app-patterns/kernels/batch.ts -o "${W}/batch_diff"
+            "$BIN" benchmarks/apps/batch.ts -o "${W}/batch_diff"
           assert_grep "ir-diff. OK.*3 units" "${W}/batch_diff.err" \
             "The multi-unit split must be exercised; a single-unit verdict here would be a narrower test wearing the same name."
           echo "::endgroup::"
@@ -386,131 +328,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    name: llvm-inprocess / native-backend
-  llvm-inprocess__llvm-inprocess-complete:
-    needs:
-      - route
-      - llvm-inprocess__changes
-      - llvm-inprocess__native-backend
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['llvm-inprocess'] && ((always()) && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests'))) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Verdict
-        env:
-          CHANGES: ${{ needs.llvm-inprocess__changes.result }}
-          BACKEND: ${{ needs.llvm-inprocess__native-backend.result }}
-          RELEVANT: ${{ needs.llvm-inprocess__changes.outputs.relevant }}
-          EVENT: ${{ github.event_name }}
-        run: |
-          set -uo pipefail
-          echo "changes=${CHANGES} relevant=${RELEVANT} native-backend=${BACKEND} event=${EVENT}"
 
-          if [ "${CHANGES}" != "success" ]; then
-            echo "::error::the relevance filter itself did not succeed (${CHANGES});"\
-                 "no statement can be made about the in-process backend."
-            exit 1
-          fi
-
-          case "${BACKEND}" in
-            success)
-              echo "EXERCISED: the in-process LLVM backend ran and passed."
-              echo "✅ **EXERCISED** — in-process LLVM backend ran and passed." \
-                >> "$GITHUB_STEP_SUMMARY"
-              ;;
-            skipped)
-              if [ "${EVENT}" != "pull_request" ]; then
-                echo "::error::native-backend was SKIPPED on a ${EVENT} run."\
-                     "Every non-PR event sets relevant=true unconditionally, so this"\
-                     "means the post-merge anchor has stopped anchoring (#7856/#7971)."
-                exit 1
-              fi
-              echo "NOT EXERCISED: no IR-affecting path changed, so the backend did not run."
-              echo "This run asserts NOTHING about the in-process LLVM backend."
-              {
-                echo "⚠️ **NOT EXERCISED** — no IR-affecting path changed in this PR."
-                echo ""
-                echo "The in-process LLVM backend did **not** run. This green result"
-                echo "is a statement about relevance, not about the backend."
-                echo "The post-merge sweep of \`main\` is what anchors this gate."
-              } >> "$GITHUB_STEP_SUMMARY"
-              ;;
-            *)
-              echo "::error::native-backend concluded '${BACKEND}'."
-              echo "❌ **${BACKEND}** — in-process LLVM backend did not pass." \
-                >> "$GITHUB_STEP_SUMMARY"
-              exit 1
-              ;;
-          esac
-    permissions:
-      contents: read
-      pull-requests: read
-    name: llvm-inprocess / llvm-inprocess-complete
-  llvm-inprocess:
-    name: llvm-inprocess / suite result
-    needs:
-      - route
-      - llvm-inprocess__changes
-      - llvm-inprocess__native-backend
-      - llvm-inprocess__llvm-inprocess-complete
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['llvm-inprocess']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["llvm-inprocess__changes","llvm-inprocess__native-backend","llvm-inprocess__llvm-inprocess-complete"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  cc-parity__changes:
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['cc-parity'] && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-cc-parity')) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      relevant: ${{ steps.filter.outputs.relevant }}
-    steps:
-      - id: filter
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT_NAME" != pull_request ]; then
-            echo 'relevant=true' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          cc_files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename')
-          # An empty listing must not quietly turn a requested gate green.
-          if [ -z "$cc_files" ] || grep -E '^(crates/|Cargo\.(toml|lock)$|rust-toolchain|\.cargo/|\.github/workflows/cc-parity\.yml$|scripts/cc_parity_gate\.py$|tests/(test_cc_parity_gate\.py$|cc-parity/))' <<< "$cc_files" > /dev/null; then
-            echo 'relevant=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'relevant=false' >> "$GITHUB_OUTPUT"
-          fi
-    needs:
-      - route
-    name: cc-parity / changes
-  cc-parity__cc-parity:
-    needs:
-      - route
-      - cc-parity__changes
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['cc-parity'] && (needs.cc-parity__changes.outputs.relevant == 'true') }}
+  cc-parity:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'cc-parity')
     runs-on: macos-15-intel
     timeout-minutes: 90
     env:
@@ -548,7 +369,7 @@ jobs:
           sudo xcrun simctl runtime delete all
           df -h /
       - name: Fetch and verify the pinned bundle
-        run: python3 scripts/cc_parity_gate.py prepare --work-dir "$CC_PARITY_WORK"
+        run: python3 scripts/test/cc_parity_gate.py prepare --work-dir "$CC_PARITY_WORK"
       - name: Install LLVM 23
         run: |
           set -euo pipefail
@@ -557,11 +378,11 @@ jobs:
           "$cc_llvm_prefix/bin/llvm-config" --version | awk -F. '$1 == 23 && $2+0 >= 1 { ok=1 } END { exit !ok }'
           echo "LLVM_SYS_231_PREFIX=$cc_llvm_prefix" >> "$GITHUB_ENV"
       - name: Build compiler, then all runtime archives together
-        run: python3 scripts/cc_parity_gate.py build --work-dir "$CC_PARITY_WORK"
+        run: python3 scripts/test/cc_parity_gate.py build --work-dir "$CC_PARITY_WORK"
       - name: Compile the pinned bundle natively
-        run: python3 scripts/cc_parity_gate.py compile --timeout 4500 --work-dir "$CC_PARITY_WORK" --perry "$GITHUB_WORKSPACE/target/perry-dev/perry"
+        run: python3 scripts/test/cc_parity_gate.py compile --timeout 4500 --work-dir "$CC_PARITY_WORK" --perry "$GITHUB_WORKSPACE/target/perry-dev/perry"
       - name: Check help and version offline against golden bytes
-        run: python3 scripts/cc_parity_gate.py check --work-dir "$CC_PARITY_WORK"
+        run: python3 scripts/test/cc_parity_gate.py check --work-dir "$CC_PARITY_WORK"
       - name: Upload compiler logs and parity results
         if: always()
         uses: ./.github/actions/perry/actions/upload-artifact
@@ -573,75 +394,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    name: cc-parity / cc-parity
-  cc-parity:
-    name: cc-parity / suite result
-    needs:
-      - route
-      - cc-parity__changes
-      - cc-parity__cc-parity
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['cc-parity']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["cc-parity__changes","cc-parity__cc-parity"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  eh-transport__changes:
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['eh-transport'] && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests')) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      relevant: ${{ steps.filter.outputs.relevant }}
-    steps:
-      - id: filter
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # Anything that is not a pull request (the scheduled `main` sweep, a
-          # release tag, a manual dispatch) measures unconditionally: there is no
-          # PR file list to filter on, and #7856's starvation is precisely what
-          # happens when a post-merge arm quietly declines to run. Testing for
-          # `= "push"` here was correct only while `push: branches: [main]` was
-          # the post-merge trigger; under the schedule it would fall through to
-          # the PR branch, dereference an empty PR number and fail the step.
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" \
-            --paginate --jq '.[].filename')
-          if echo "$files" | grep -qE '^(crates/perry-runtime/src/(eh|eh_walker|eh_unwind_info|eh_unwind_info_tests|eh_windows|exception)\.rs$|crates/perry-codegen/src/stmt/|tests/fixtures/programs/test_(gap|issue)_7302_|\.cargo/config\.toml$|Cargo\.toml$|\.github/workflows/(eh-transport|compiler-runtime)\.yml$|scripts/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)'; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "relevant=false" >> "$GITHUB_OUTPUT"
-          fi
-    needs:
-      - route
-    name: eh-transport / changes
-  eh-transport__eh-transport:
-    needs:
-      - route
-      - eh-transport__changes
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['eh-transport'] && (needs.eh-transport__changes.outputs.relevant == 'true') }}
+
+  eh-transport:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'eh-transport')
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -772,37 +528,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    name: eh-transport / eh-transport
-  eh-transport:
-    name: eh-transport / suite result
-    needs:
-      - route
-      - eh-transport__changes
-      - eh-transport__eh-transport
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['eh-transport']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["eh-transport__changes","eh-transport__eh-transport"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  ext-link__ext-link:
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['ext-link'] && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests')) }}
+
+  ext-link:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'ext-link')
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -835,7 +564,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/ci_ext_link_scope.py --self-test
+          python3 scripts/ci/ci_ext_link_scope.py --self-test
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             changed_files="$(gh pr view "${{ github.event.pull_request.number }}" \
               --json files --jq '.files[].path')"
@@ -843,11 +572,7 @@ jobs:
             # Manual dispatch: check everything.
             changed_files="crates/perry-runtime/src/lib.rs"
           fi
-          if printf '%s\n' "$changed_files" | grep -qE '^(scripts/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$|\.github/workflows/(ext-link|compiler-runtime)\.yml$)'; then
-            # Router and caller changes can alter which ext-link suites execute.
-            changed_files="crates/perry-runtime/src/lib.rs"
-          fi
-          pkgs="$(printf '%s\n' "$changed_files" | python3 scripts/ci_ext_link_scope.py)"
+          pkgs="$(printf '%s\n' "$changed_files" | python3 scripts/ci/ci_ext_link_scope.py)"
           if [ -z "$pkgs" ]; then
             echo "Diff cannot change what the ext archives link — nothing to do."
             echo "pkgs=" >> "$GITHUB_OUTPUT"
@@ -934,103 +659,19 @@ jobs:
           run_link_group default "${default_args[@]}"
           run_link_group ws "${ws_args[@]}"
 
-          linked="$(python3 scripts/ci_ext_link_scope.py --count-linked /tmp/ext-link.json)"
+          linked="$(python3 scripts/ci/ci_ext_link_scope.py --count-linked /tmp/ext-link.json)"
           echo "linked test binaries: $linked"
           if [ "$linked" -eq 0 ]; then
             echo "::error::ext-link linked ZERO test binaries. The gate ran but had no subject — either the scope selected no packages or cargo built nothing. Fix the scope rather than trusting this green."
             exit 1
           fi
-    needs:
-      - route
     permissions:
       contents: read
       pull-requests: read
-    name: ext-link / ext-link
-  ext-link:
-    name: ext-link / suite result
-    needs:
-      - route
-      - ext-link__ext-link
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['ext-link']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["ext-link__ext-link"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
 
-  # Compatibility suites
-  route-compatibility:
-    name: compatibility / suite routing
-    if: >-
-      (github.event_name != 'pull_request' ||
-      github.event.label.name == 'run-extended-tests' ||
-      contains(github.event.pull_request.labels.*.name, 'run-extended-tests')) &&
-      (github.event_name != 'schedule' ||
-      github.event.schedule == '17 3 * * *' ||
-      github.event.schedule == '25 5 * * *' ||
-      github.event.schedule == '41 2 * * *' ||
-      github.event.schedule == '43 4 * * *' ||
-      github.event.schedule == '57 4 * * *')
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      plan: ${{ steps.route.outputs.plan }}
-      selection: ${{ steps.route.outputs.selection }}
-      module_inputs: ${{ steps.route.outputs.module_inputs }}
-    steps:
-      - name: Checkout workflow source for routing
-        shell: bash
-        env:
-          CHECKOUT_REF: ${{ github.sha }}
-          CHECKOUT_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          git init
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
-          git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth 1 origin "$CHECKOUT_REF"
-          git checkout --force --detach FETCH_HEAD
-      - name: Route suites
-        id: route
-        env:
-          SUITE: ${{ inputs.suite }}
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          EVENT_NAME: ${{ github.event_name }}
-          EVENT_PATH: ${{ github.event_path }}
-          REF: ${{ github.ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          args=(--category compatibility --event "$EVENT_NAME" --event-path "$EVENT_PATH" --ref "$REF")
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            python3 scripts/ci_pr_files.py "$GITHUB_REPOSITORY" "$PR_NUMBER" --expected-head "$PR_HEAD_SHA" > changed-files.txt
-            args+=(--changed-files changed-files.txt)
-          fi
-          args+=(--suite "${SUITE:-}")
-          python3 scripts/actions_plan.py "${args[@]}"
-  node-compat-matrix__node-compat-matrix:
+  node-compat-matrix:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'node-compat-matrix')
     runs-on: macos-15
     timeout-minutes: 120
     steps:
@@ -1072,48 +713,19 @@ jobs:
           set -euo pipefail
           echo '### Node builtin compat matrix guard' >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          node scripts/node_compat_matrix.mjs --check \
+          node scripts/test/node_compat_matrix.mjs --check \
             | tee -a "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-    needs:
-      - route-compatibility
-    if: ${{ needs.route-compatibility.result == 'success' && fromJSON(needs.route-compatibility.outputs.plan)['node-compat-matrix'] }}
     env:
       CARGO_INCREMENTAL: "0"
 
     permissions:
       contents: read
       pull-requests: read
-    name: node-compat-matrix / node-compat-matrix
-  node-compat-matrix:
-    name: node-compat-matrix / suite result
-    needs:
-      - route-compatibility
-      - node-compat-matrix__node-compat-matrix
-    if: ${{ always() && (needs.route-compatibility.result == 'success' && fromJSON(needs.route-compatibility.outputs.plan)['node-compat-matrix']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["node-compat-matrix__node-compat-matrix"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  node-core-subset__radar:
-    name: node-core-subset / radar (shard ${{ matrix.shard }})
+
+  node-core-subset:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'node-core-subset')
     runs-on: ubuntu-latest
     timeout-minutes: 75
     strategy:
@@ -1137,8 +749,8 @@ jobs:
   # prewarm (the budget covers the prewarm too).
       NODE_CORE_TIME_BUDGET: "2400"
 
-      NODE_CORE_APIS: ${{ github.event_name == 'workflow_dispatch' && fromJSON(needs.route-compatibility.outputs.module_inputs)['node-core-subset'].apis || '' }}
-      NODE_CORE_MAX_PER_API: ${{ github.event_name == 'workflow_dispatch' && fromJSON(needs.route-compatibility.outputs.module_inputs)['node-core-subset'].max_per_api || '25' }}
+      NODE_CORE_APIS: ${{ github.event_name == 'workflow_dispatch' && inputs.apis || '' }}
+      NODE_CORE_MAX_PER_API: ${{ github.event_name == 'workflow_dispatch' && inputs.max_per_api || '25' }}
       PYTHONUNBUFFERED: "1"
     steps:
       - name: Checkout repository (inline git)
@@ -1205,7 +817,7 @@ jobs:
             read -r -a requested_apis <<< "$NODE_CORE_APIS"
             args+=(--api "${requested_apis[@]}")
           fi
-          scripts/node_core_subset.py "${args[@]}"
+          scripts/test/node_core_subset.py "${args[@]}"
       - name: Runner headroom
         if: always()
         run: |
@@ -1220,18 +832,13 @@ jobs:
           name: node-core-subset-report-shard-${{ matrix.shard }}
           path: tests/compat/node-core/report-shard-${{ matrix.shard }}.json
           if-no-files-found: warn
-    needs:
-      - route-compatibility
-    if: ${{ needs.route-compatibility.result == 'success' && fromJSON(needs.route-compatibility.outputs.plan)['node-core-subset'] }}
     permissions:
       contents: read
       pull-requests: read
-  node-core-subset__report:
-    name: node-core-subset / merge + publish
-    needs:
-      - route-compatibility
-      - node-core-subset__radar
-    if: ${{ needs.route-compatibility.result == 'success' && fromJSON(needs.route-compatibility.outputs.plan)['node-core-subset'] && (always()) }}
+
+  node-core-subset-report:
+    needs: [plan, node-core-subset]
+    if: always() && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.jobs), 'node-core-subset')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -1275,7 +882,7 @@ jobs:
           for i in $(seq 1 "$NODE_CORE_SHARDS"); do
             reports+=("shard-reports/report-shard-${i}.json")
           done
-          scripts/node_core_subset.py \
+          scripts/test/node_core_subset.py \
             --merge "${reports[@]}" \
             --report tests/compat/node-core/report.json
       - name: Write radar summary
@@ -1338,35 +945,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-  node-core-subset:
-    name: node-core-subset / suite result
-    needs:
-      - route-compatibility
-      - node-core-subset__radar
-      - node-core-subset__report
-    if: ${{ always() && (needs.route-compatibility.result == 'success' && fromJSON(needs.route-compatibility.outputs.plan)['node-core-subset']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["node-core-subset__radar","node-core-subset__report"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  feature-matrix__feature-matrix:
+
+  feature-matrix:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'feature-matrix')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -1407,7 +989,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p .feature-matrix
-          python3 scripts/gen_feature_matrix.py \
+          python3 scripts/generate/gen_feature_matrix.py \
             --check \
             --node-bin node \
             --perry-bin "$GITHUB_WORKSPACE/target/release/perry" \
@@ -1431,9 +1013,6 @@ jobs:
             .feature-matrix/feature_matrix.md
           if-no-files-found: ignore
           retention-days: 90
-    needs:
-      - route-compatibility
-    if: ${{ needs.route-compatibility.result == 'success' && fromJSON(needs.route-compatibility.outputs.plan)['feature-matrix'] }}
     env:
       CARGO_TERM_COLOR: always
       MACOSX_DEPLOYMENT_TARGET: "13.0"
@@ -1441,36 +1020,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    name: feature-matrix / feature-matrix
-  feature-matrix:
-    name: feature-matrix / suite result
-    needs:
-      - route-compatibility
-      - feature-matrix__feature-matrix
-    if: ${{ always() && (needs.route-compatibility.result == 'success' && fromJSON(needs.route-compatibility.outputs.plan)['feature-matrix']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["feature-matrix__feature-matrix"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  wasi-check__wasi-check:
-    if: ${{ needs.route-compatibility.result == 'success' && fromJSON(needs.route-compatibility.outputs.plan)['wasi-check'] && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests')) }}
+
+  wasi-check:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'wasi-check')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -1501,32 +1054,31 @@ jobs:
       - name: Install the WASI C compiler and sysroot
         shell: bash
         run: |
-          toolchain_env="$(./scripts/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
+          toolchain_env="$(./scripts/wasi/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
           eval "$toolchain_env"
           for key in WASI_SDK_PATH WASMTIME CC_wasm32_wasip2 AR_wasm32_wasip2 CFLAGS_wasm32_wasip2 CC_SHELL_ESCAPED_FLAGS; do
             printf '%s=%s\n' "$key" "${!key}" >> "$GITHUB_ENV"
           done
       - name: perry-runtime builds for wasm32-wasip2
-        run: ./scripts/wasi_check.sh
+        run: ./scripts/wasi/wasi_check.sh
       - name: Runtime ABI check (self-test)
-        run: python3 scripts/runtime_abi_check.py --self-test
+        run: python3 scripts/check/runtime_abi_check.py --self-test
       - name: WASI runner rejects compile failures, stale outputs and timeouts
         run: python3 tests/tooling/infrastructure/test_wasi_run.py
       - name: Runtime ABI check (report)
-        run: python3 scripts/runtime_abi_check.py
+        run: python3 scripts/check/runtime_abi_check.py
       - name: wasm32 runtime ABI table is current
-        run: python3 scripts/runtime_abi_check.py --check-wasm-abi
-    needs:
-      - route-compatibility
+        run: python3 scripts/check/runtime_abi_check.py --check-wasm-abi
     env:
       CARGO_TERM_COLOR: always
 
     permissions:
       contents: read
       pull-requests: read
-    name: wasi-check / wasi-check
-  wasi-check__wasi-codegen:
-    if: ${{ needs.route-compatibility.result == 'success' && fromJSON(needs.route-compatibility.outputs.plan)['wasi-check'] && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests')) }}
+
+  wasi-check-codegen:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'wasi-check')
     strategy:
       fail-fast: false
       matrix:
@@ -1572,12 +1124,12 @@ jobs:
         run: brew install coreutils
       - name: wasm32 IR matches the runtime ABI
         if: runner.os != 'Windows'
-        run: ./scripts/wasi_ir_check.sh target/perry-dev/perry
+        run: ./scripts/wasi/wasi_ir_check.sh target/perry-dev/perry
       - name: Install the WASI toolchain
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          toolchain_env="$(./scripts/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
+          toolchain_env="$(./scripts/wasi/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
           eval "$toolchain_env"
           for key in WASI_SDK_PATH WASMTIME CC_wasm32_wasip2 AR_wasm32_wasip2 CFLAGS_wasm32_wasip2 CC_SHELL_ESCAPED_FLAGS; do
             printf '%s=%s\n' "$key" "${!key}" >> "$GITHUB_ENV"
@@ -1586,31 +1138,31 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          . ./scripts/wasi_toolchain.ps1 "$env:RUNNER_TEMP/wasi"
+          . ./scripts/wasi/wasi_toolchain.ps1 "$env:RUNNER_TEMP/wasi"
           foreach ($key in @('WASI_SDK_PATH', 'WASMTIME', 'CC_wasm32_wasip2', 'AR_wasm32_wasip2', 'CFLAGS_wasm32_wasip2', 'CC_SHELL_ESCAPED_FLAGS')) {
             "$key=$([Environment]::GetEnvironmentVariable($key))" >> $env:GITHUB_ENV
           }
       - name: Build the runtime for wasm32-wasip2
-        run: python scripts/wasi_build_runtime.py
+        run: python scripts/wasi/wasi_build_runtime.py
       - name: WASI smoke and complete issue 11375 acceptance
         shell: bash
         run: |
           compiler=target/perry-dev/perry
           if [[ "$RUNNER_OS" == Windows ]]; then compiler="$compiler.exe"; fi
-          python scripts/wasi_run.py "$compiler" --suite smoke --output target/wasi-validation/smoke --keep-intermediates
-          python scripts/wasi_run.py "$compiler" --suite acceptance --output target/wasi-validation/acceptance --keep-intermediates
+          python scripts/wasi/wasi_run.py "$compiler" --suite smoke --output target/wasi-validation/smoke --keep-intermediates
+          python scripts/wasi/wasi_run.py "$compiler" --suite acceptance --output target/wasi-validation/acceptance --keep-intermediates
       - name: All WASI gap probes match the pinned Node oracle
         shell: bash
         run: |
           compiler=target/perry-dev/perry
           if [[ "$RUNNER_OS" == Windows ]]; then compiler="$compiler.exe"; fi
-          python scripts/wasi_run.py "$compiler" --suite gap --output target/wasi-validation/gap --keep-intermediates
+          python scripts/wasi/wasi_run.py "$compiler" --suite gap --output target/wasi-validation/gap --keep-intermediates
       - name: Typed component calls, resources, moving GC and direct composition
         if: runner.os == 'Linux'
         shell: bash
         env:
           CARGO_BUILD_JOBS: "2"
-        run: ./scripts/component_check.sh
+        run: ./scripts/wasi/component_check.sh
       - name: Retain WASI and component execution evidence
         if: always()
         uses: ./.github/actions/perry/actions/upload-artifact
@@ -1630,45 +1182,16 @@ jobs:
           name: wasi-link-runtime-Windows-${{ github.sha }}
           retention-days: 7
           path: target/wasm32-wasip2/release/libperry_runtime.a
-    needs:
-      - route-compatibility
     env:
       CARGO_TERM_COLOR: always
 
     permissions:
       contents: read
       pull-requests: read
-    name: wasi-check / wasi-codegen
-  wasi-check:
-    name: wasi-check / suite result
-    needs:
-      - route-compatibility
-      - wasi-check__wasi-check
-      - wasi-check__wasi-codegen
-    if: ${{ always() && (needs.route-compatibility.result == 'success' && fromJSON(needs.route-compatibility.outputs.plan)['wasi-check']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["wasi-check__wasi-check","wasi-check__wasi-codegen"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  npm-package-sweep__compile-packages-sweep:
-    name: npm-package-sweep / compile-packages-sweep
+
+  npm-package-sweep:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'npm-package-sweep')
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -1707,9 +1230,9 @@ jobs:
           scripts/gc_call_effects/sidecars.sh target/release
       - name: Run npm package sweep
         env:
-          SWEEP_PACKAGES: ${{ fromJSON(needs.route-compatibility.outputs.module_inputs)['npm-package-sweep'].packages }}
-          SWEEP_LIMIT: ${{ fromJSON(needs.route-compatibility.outputs.module_inputs)['npm-package-sweep'].limit }}
-          SWEEP_STRICT: ${{ fromJSON(needs.route-compatibility.outputs.module_inputs)['npm-package-sweep'].strict }}
+          SWEEP_PACKAGES: ${{ inputs.packages }}
+          SWEEP_LIMIT: ${{ inputs.limit }}
+          SWEEP_STRICT: ${{ inputs.strict }}
         run: |
           set -euo pipefail
           mkdir -p .npm-sweep-results
@@ -1742,9 +1265,6 @@ jobs:
           path: .npm-sweep-results/
           if-no-files-found: ignore
           retention-days: 90
-    needs:
-      - route-compatibility
-    if: ${{ needs.route-compatibility.result == 'success' && fromJSON(needs.route-compatibility.outputs.plan)['npm-package-sweep'] }}
     env:
       CARGO_TERM_COLOR: always
       MACOSX_DEPLOYMENT_TARGET: "13.0"
@@ -1752,88 +1272,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-  npm-package-sweep:
-    name: npm-package-sweep / suite result
-    needs:
-      - route-compatibility
-      - npm-package-sweep__compile-packages-sweep
-    if: ${{ always() && (needs.route-compatibility.result == 'success' && fromJSON(needs.route-compatibility.outputs.plan)['npm-package-sweep']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["npm-package-sweep__compile-packages-sweep"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
 
-  # Integration suites
-  route-integration:
-    name: integration / suite routing
-    if: >-
-      (github.event_name != 'schedule' ||
-      github.event.schedule == '17 3 * * *' ||
-      github.event.schedule == '22 */6 * * *' ||
-      github.event.schedule == '30 3 * * *')
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      plan: ${{ steps.route.outputs.plan }}
-      selection: ${{ steps.route.outputs.selection }}
-      module_inputs: ${{ steps.route.outputs.module_inputs }}
-    steps:
-      - name: Checkout workflow source for routing
-        shell: bash
-        env:
-          CHECKOUT_REF: ${{ github.sha }}
-          CHECKOUT_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          git init
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
-          git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth 1 origin "$CHECKOUT_REF"
-          git checkout --force --detach FETCH_HEAD
-      - name: Route suites
-        id: route
-        env:
-          SUITE: ${{ inputs.suite }}
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          EVENT_NAME: ${{ github.event_name }}
-          EVENT_PATH: ${{ github.event_path }}
-          REF: ${{ github.ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          args=(--category integration --event "$EVENT_NAME" --event-path "$EVENT_PATH" --ref "$REF")
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            python3 scripts/ci_pr_files.py "$GITHUB_REPOSITORY" "$PR_NUMBER" --expected-head "$PR_HEAD_SHA" > changed-files.txt
-            args+=(--changed-files changed-files.txt)
-          fi
-          args+=(--suite "${SUITE:-}")
-          python3 scripts/actions_plan.py "${args[@]}"
-  container-tests__hermetic:
-    if: ${{ needs.route-integration.result == 'success' && fromJSON(needs.route-integration.outputs.plan)['container-tests'] && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests')) }}
-    name: container-tests / hermetic tests (layer a + b)
+  container-tests:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'container-tests')
     strategy:
       fail-fast: false
       matrix:
@@ -1912,8 +1354,6 @@ jobs:
                 --test container_verification_tests
           - name: stdlib container::smoke_tests
             run: cargo test -p perry-stdlib --features container --lib container::smoke_tests
-    needs:
-      - route-integration
     env:
       CARGO_TERM_COLOR: always
       PERRY_NO_INSTALL_PROMPT: "1"
@@ -1922,10 +1362,11 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-  container-tests__integration-macos-apple:
-    name: container-tests / layer c — integration (macos / apple/container)
+
+  container-tests-macos:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'container-tests')
     runs-on: macos-15
-    if: ${{ needs.route-integration.result == 'success' && fromJSON(needs.route-integration.outputs.plan)['container-tests'] && ((github.event_name != 'pull_request' || github.base_ref == 'main') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests'))) }}
     steps:
       - name: Checkout repository (inline git)
         shell: bash
@@ -1984,8 +1425,6 @@ jobs:
           PERRY_INTEGRATION_TESTS: "1"
           PERRY_CONTAINER_BACKEND: "apple/container"
         timeout-minutes: 15
-    needs:
-      - route-integration
     env:
       CARGO_TERM_COLOR: always
       PERRY_NO_INSTALL_PROMPT: "1"
@@ -1994,10 +1433,11 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-  container-tests__integration-linux-podman:
-    name: container-tests / layer c — integration (linux / podman)
+
+  container-tests-podman:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'container-tests')
     runs-on: ubuntu-24.04
-    if: ${{ needs.route-integration.result == 'success' && fromJSON(needs.route-integration.outputs.plan)['container-tests'] && ((github.event_name != 'pull_request' || github.base_ref == 'main') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests'))) }}
     steps:
       - name: Checkout repository (inline git)
         shell: bash
@@ -2047,8 +1487,6 @@ jobs:
           PERRY_INTEGRATION_TESTS: "1"
           PERRY_CONTAINER_BACKEND: "podman"
         timeout-minutes: 15
-    needs:
-      - route-integration
     env:
       CARGO_TERM_COLOR: always
       PERRY_NO_INSTALL_PROMPT: "1"
@@ -2057,12 +1495,11 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-  container-tests__e2e-linux:
-    name: container-tests / layer d — e2e (linux / docker)
+
+  container-tests-e2e:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'container-tests') && (startsWith(github.ref, 'refs/tags/v') || inputs.run_e2e == 'true')
     runs-on: ubuntu-24.04
-    if: |-
-      ${{ needs.route-integration.result == 'success' && fromJSON(needs.route-integration.outputs.plan)['container-tests'] && (startsWith(github.ref, 'refs/tags/v') ||
-      fromJSON(needs.route-integration.outputs.module_inputs)['container-tests'].run_e2e == 'true') }}
     steps:
       - name: Checkout repository (inline git)
         shell: bash
@@ -2105,7 +1542,7 @@ jobs:
           scripts/gc_call_effects/sidecars.sh target/release
       - name: D — redis smoke
         run: |
-          cargo test -p perry-container-e2e --test e2e_container -- e2e_redis_smoke --test-threads=1
+          cargo test -p perry-container-compose --test e2e_container -- e2e_redis_smoke --test-threads=1
         env:
           PERRY_E2E_TESTS: "1"
           PERRY_CONTAINER_BACKEND: "docker"
@@ -2113,7 +1550,7 @@ jobs:
       - name: D — Forgejo full stack [advisory]
         continue-on-error: true
         run: |
-          cargo test -p perry-container-e2e --test e2e_container -- e2e_forgejo_stack --test-threads=1
+          cargo test -p perry-container-compose --test e2e_container -- e2e_forgejo_stack --test-threads=1
         env:
           PERRY_E2E_TESTS: "1"
           PERRY_E2E_FORGEJO: "1"
@@ -2126,8 +1563,6 @@ jobs:
           name: e2e-bins-linux
           path: target/e2e-bin/
           if-no-files-found: ignore
-    needs:
-      - route-integration
     env:
       CARGO_TERM_COLOR: always
       PERRY_NO_INSTALL_PROMPT: "1"
@@ -2136,12 +1571,11 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-  container-tests__fuzz:
-    name: container-tests / layer e — fuzz (libfuzzer)
+
+  container-tests-fuzz:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'container-tests') && (github.event_name == 'schedule' || inputs.run_fuzz == 'true')
     runs-on: ubuntu-24.04
-    if: |-
-      ${{ needs.route-integration.result == 'success' && fromJSON(needs.route-integration.outputs.plan)['container-tests'] && (github.event_name == 'schedule' ||
-      fromJSON(needs.route-integration.outputs.module_inputs)['container-tests'].run_fuzz == 'true') }}
     strategy:
       fail-fast: false
       matrix:
@@ -2186,8 +1620,6 @@ jobs:
         with:
           name: fuzz-crashes-${{ matrix.target }}
           path: crates/perry-container-compose/fuzz/artifacts/${{ matrix.target }}/
-    needs:
-      - route-integration
     env:
       CARGO_TERM_COLOR: always
       PERRY_NO_INSTALL_PROMPT: "1"
@@ -2196,62 +1628,12 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-  container-tests__container-tests-gate:
-    name: container-tests / container tests gate
-    runs-on: ubuntu-24.04
-    needs:
-      - route-integration
-      - container-tests__hermetic
-    if: ${{ needs.route-integration.result == 'success' && fromJSON(needs.route-integration.outputs.plan)['container-tests'] && ((always()) && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests'))) }}
-    steps:
-      - name: Check required jobs
-        run: |
-          if [[ "${{ needs.container-tests__hermetic.result }}" != "success" ]]; then
-            echo "::error::hermetic tier failed: ${{ needs.container-tests__hermetic.result }}"
-            exit 1
-          fi
-          echo "✅ Hermetic test tier passed."
-    env:
-      CARGO_TERM_COLOR: always
-      PERRY_NO_INSTALL_PROMPT: "1"
-      PERRY_NO_DEFAULT_SIGINT_CLEANUP: "1" # tests own their teardown via ProjectCleanup RAII
 
-    permissions:
-      contents: read
-      pull-requests: read
-  container-tests:
-    name: container-tests / suite result
-    needs:
-      - route-integration
-      - container-tests__hermetic
-      - container-tests__integration-macos-apple
-      - container-tests__integration-linux-podman
-      - container-tests__e2e-linux
-      - container-tests__fuzz
-      - container-tests__container-tests-gate
-    if: ${{ always() && (needs.route-integration.result == 'success' && fromJSON(needs.route-integration.outputs.plan)['container-tests']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["container-tests__hermetic","container-tests__integration-macos-apple","container-tests__integration-linux-podman","container-tests__e2e-linux","container-tests__fuzz","container-tests__container-tests-gate"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  simctl-tests__simctl:
+  simctl-tests:
+    # release_gate_runs.py waits for this name.
+    name: simctl-tests / simctl
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'simctl-tests')
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -2308,10 +1690,10 @@ jobs:
             --target ios-simulator --enable-geisterhand \
             -o "$RUNNER_TEMP/geisterhand_demo_ios"
       - name: Run simctl doc-example verification
-        run: ./scripts/run_simctl_tests.sh
+        run: ./scripts/test/run_simctl_tests.sh
         timeout-minutes: 45
         env:
-          DEVICE: ${{ fromJSON(needs.route-integration.outputs.module_inputs)['simctl-tests'].device || 'iPhone 15' }}
+          DEVICE: ${{ inputs.device || 'iPhone 15' }}
       - name: Upload simctl logs
         if: always()
         uses: ./.github/actions/perry/actions/upload-artifact
@@ -2319,9 +1701,6 @@ jobs:
           name: simctl-logs
           path: target/perry-simctl-tests/*.log
           if-no-files-found: warn
-    needs:
-      - route-integration
-    if: ${{ needs.route-integration.result == 'success' && fromJSON(needs.route-integration.outputs.plan)['simctl-tests'] }}
     env:
       CARGO_TERM_COLOR: always
       MACOSX_DEPLOYMENT_TARGET: "13.0"
@@ -2329,35 +1708,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    name: simctl-tests / simctl
-  simctl-tests:
-    name: simctl-tests / suite result
-    needs:
-      - route-integration
-      - simctl-tests__simctl
-    if: ${{ always() && (needs.route-integration.result == 'success' && fromJSON(needs.route-integration.outputs.plan)['simctl-tests']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["simctl-tests__simctl"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  next-app-route__next-app-route:
+
+  next-app-route:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'next-app-route')
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
@@ -2407,42 +1761,13 @@ jobs:
           python3 scripts/parity.py run tests/parity/node-suite/async_hooks/propagation/next-route-continuations.ts --mode fast
       - name: Production App Route provider gate
         run: tests/integration/test_next_app_route_dylib.sh
-    needs:
-      - route-integration
-    if: ${{ needs.route-integration.result == 'success' && fromJSON(needs.route-integration.outputs.plan)['next-app-route'] }}
     permissions:
       contents: read
       pull-requests: read
-    name: next-app-route / next-app-route
-  next-app-route:
-    name: next-app-route / suite result
-    needs:
-      - route-integration
-      - next-app-route__next-app-route
-    if: ${{ always() && (needs.route-integration.result == 'success' && fromJSON(needs.route-integration.outputs.plan)['next-app-route']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["next-app-route__next-app-route"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  auto-opt-app-patterns__auto-opt-app-patterns:
-    if: ${{ needs.route-integration.result == 'success' && fromJSON(needs.route-integration.outputs.plan)['auto-opt-app-patterns'] && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests')) }}
+
+  auto-opt-app-patterns:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'auto-opt-app-patterns')
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -2471,56 +1796,21 @@ jobs:
           if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
             git config http.https://github.com/.extraheader "$auth_header"
           fi
-      - name: Decide whether this change can affect a compiled app
-        id: relevance
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          if [[ "$EVENT_NAME" != "pull_request" ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "Not a pull request; running the kernels."
-            exit 0
-          fi
-          gh api "repos/$REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename' > changed.txt
-          # Deliberately broad: anything under crates/ changes the compiled
-          # binary, and the auto-optimize feature selection reads the manifests.
-          # The filter only spares docs-only PRs a compiler build; `set -e`
-          # already aborted if the listing failed, so this cannot silently fall
-          # through to "not relevant".
-          # `.github/actions/setup-llvm23/` is in the list because it configures
-          # the LLVM the gate's compiler is built against — a change there can
-          # move the generated code without touching a single line under crates/.
-          if grep -qE '^(crates/|benchmarks/app-patterns/|scripts/auto_opt_app_patterns\.sh$|Cargo\.(toml|lock)$|\.node-version$|\.github/actions/setup-llvm23/|\.github/workflows/(auto-opt-app-patterns|compiler-runtime)\.yml$|scripts/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)' changed.txt; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "Change can affect a compiled app; running the kernels."
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "No app-affecting paths changed."
-          fi
       - name: Install Rust toolchain
-        if: steps.relevance.outputs.run == 'true'
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
       - uses: ./.github/actions/setup-llvm23
       - uses: ./.github/actions/perry-rust-cache
-        if: steps.relevance.outputs.run == 'true'
         with:
           key: gap-suite-build
       - name: Install clang
-        if: steps.relevance.outputs.run == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y clang
       - name: Setup Node oracle
-        if: steps.relevance.outputs.run == 'true'
         uses: ./.github/actions/perry/actions/setup-node
         with:
           node-version-file: .node-version
       - name: Build perry and the prebuilt runtime archives
-        if: steps.relevance.outputs.run == 'true'
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C linker-features=-lld"
         run: |
@@ -2534,99 +1824,18 @@ jobs:
               || { echo "::error::target/release/$artifact was not produced"; exit 1; }
           done
       - name: Prove the liveness matcher can still fail
-        if: steps.relevance.outputs.run == 'true'
-        run: ./scripts/auto_opt_app_patterns.sh --self-test
+        run: ./scripts/test/auto_opt_app_patterns.sh --self-test
       - name: Run the app-pattern kernels through the auto-optimize link
-        if: steps.relevance.outputs.run == 'true'
         env:
           PERRY_RUNTIME_DIR: ${{ github.workspace }}/target/release
-        run: ./scripts/auto_opt_app_patterns.sh
-    needs:
-      - route-integration
+        run: ./scripts/test/auto_opt_app_patterns.sh
     env:
       CARGO_TERM_COLOR: always
 
-    name: auto-opt-app-patterns / auto-opt-app-patterns
-  auto-opt-app-patterns:
-    name: auto-opt-app-patterns / suite result
-    needs:
-      - route-integration
-      - auto-opt-app-patterns__auto-opt-app-patterns
-    if: ${{ always() && (needs.route-integration.result == 'success' && fromJSON(needs.route-integration.outputs.plan)['auto-opt-app-patterns']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["auto-opt-app-patterns__auto-opt-app-patterns"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
 
-  # Performance suites
-  route-performance:
-    name: performance / suite routing
-    if: >-
-      (github.event_name != 'schedule' ||
-      github.event.schedule == '0 3 * * *' ||
-      github.event.schedule == '27 */6 * * *' ||
-      github.event.schedule == '30 4 * * *')
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      plan: ${{ steps.route.outputs.plan }}
-      selection: ${{ steps.route.outputs.selection }}
-      module_inputs: ${{ steps.route.outputs.module_inputs }}
-    steps:
-      - name: Checkout workflow source for routing
-        shell: bash
-        env:
-          CHECKOUT_REF: ${{ github.sha }}
-          CHECKOUT_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          git init
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
-          git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth 1 origin "$CHECKOUT_REF"
-          git checkout --force --detach FETCH_HEAD
-      - name: Route suites
-        id: route
-        env:
-          SUITE: ${{ inputs.suite }}
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          EVENT_NAME: ${{ github.event_name }}
-          EVENT_PATH: ${{ github.event_path }}
-          REF: ${{ github.ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          args=(--category performance --event "$EVENT_NAME" --event-path "$EVENT_PATH" --ref "$REF")
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            python3 scripts/ci_pr_files.py "$GITHUB_REPOSITORY" "$PR_NUMBER" --expected-head "$PR_HEAD_SHA" > changed-files.txt
-            args+=(--changed-files changed-files.txt)
-          fi
-          args+=(--suite "${SUITE:-}")
-          python3 scripts/actions_plan.py "${args[@]}"
-  benchmark__performance:
+  benchmark:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'benchmark')
     runs-on: macos-15
     timeout-minutes: 100
     outputs:
@@ -2674,172 +1883,28 @@ jobs:
         uses: ./.github/actions/perry/oven-sh/setup-bun
         with:
           bun-version: '1.3.14'
-      - name: Install pinned HTTP load generator
-        run: cargo install oha --version 1.15.0 --locked
       - name: Build release perry
         run: cargo build --release
       - name: Run benchmarks (median of 5 runs)
+        run: |
+          mkdir -p .bench-results
+          # A wrong output or a failed case is in the result, and the next step refuses it.
+          python3 benchmarks/bench.py run language arrays strings json classes gc async http \
+            --against node,bun --runs 5 --out .bench-results/current.json \
+            | tee .bench-results/output.txt || true
+      - name: Compare with the limits of benchmarks/baseline.json
         id: compare
         run: |
-          # The default runner shell is `bash -e` WITHOUT pipefail, so the
-          # `compare.sh | tee` pipeline below would otherwise report tee's
-          # exit status and swallow a hard-fail regression exit.
           set -o pipefail
-
-          # Release tags: hard-fail. Everything else: warn-only.
-          if [[ "$IS_RELEASE" == "true" ]]; then
-            WARN_FLAG=""
-            echo "Mode: RELEASE GATE (hard-fail on regressions)"
-          else
-            WARN_FLAG="--warn-only"
-            echo "Mode: warn-only (non-blocking)"
-          fi
-
-          mkdir -p .bench-results
-
-          # Run full suite (15 base benchmarks + 9 regression-probe benchmarks)
-          ./benchmarks/compare.sh \
-            --full \
-            --runs 5 \
-            --json-out .bench-results/current.json \
-            --speed-threshold 20 \
-            --memory-threshold 30 \
-            $WARN_FLAG \
-            | tee .bench-results/output.txt
-
-          # Capture status for the summary job
-          if python3 - <<'PY'
-          import json
-          cur = json.load(open(".bench-results/current.json"))
-          raise SystemExit(0 if any(
-              entry.get("correctness", {}).get("status") == "fail"
-              for entry in cur.get("benchmarks", {}).values()
-          ) else 1)
-          PY
-          then
-            echo "status=invalid" >> "$GITHUB_OUTPUT"
-          elif grep -q "REGRESSION" .bench-results/output.txt; then
-            echo "status=regression" >> "$GITHUB_OUTPUT"
-          elif grep -q "improvement" .bench-results/output.txt; then
-            echo "status=improved" >> "$GITHUB_OUTPUT"
-          else
-            echo "status=ok" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Track deterministic Fastify HTTP signals
-        if: always()
-        env:
-          HONEST_BENCH_ONLY: '4'
-          HONEST_BENCH_WARMUP: '1'
-          HONEST_BENCH_MEASURED: '5'
-          HONEST_BENCH_HTTP_WARMUP_DUR: '5s'
-          HONEST_BENCH_HTTP_DURATION: '15s'
-          HONEST_BENCH_HTTP_CONC: '10'
-        run: |
-          test -x target/release/perry
-          export HONEST_BENCH_OHA="$(command -v oha)"
-          ./benchmarks/honest_bench/run.sh
-          cp benchmarks/honest_bench/results/results.json .bench-results/http-fastify-raw.json
-          cp benchmarks/honest_bench/results/metadata.json .bench-results/http-fastify-metadata.json
-          python3 benchmarks/benchmark_gate.py http-summary \
-            --input .bench-results/http-fastify-raw.json \
-            --metadata .bench-results/http-fastify-metadata.json \
-            --samples 5 \
-            --output .bench-results/http-fastify.json
-      - name: Generate GitHub Actions summary
-        if: always()
-        run: |
-          python3 <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import json, os
-          cur_path = ".bench-results/current.json"
-          base_path = "benchmarks/baseline.json"
-          if not os.path.exists(cur_path):
-              print("## Benchmark run failed")
-              print("No current results JSON produced.")
-              exit(0)
-          from benchmarks.benchmark_gate import evaluate_regressions, load_artifact
-
-          cur = load_artifact(cur_path)
-          base = load_artifact(base_path) if os.path.exists(base_path) else {"benchmarks": {}}
-          gate = evaluate_regressions(base, cur, speed_threshold_pct=20, memory_threshold_pct=30)
-          gate_rows = {row.name: row for row in gate.rows}
-          mode = "RELEASE GATE" if os.environ.get("IS_RELEASE") == "true" else "tracking (warn-only)"
-
-          print(f"## Performance Regression Check — {mode}")
-          print()
-          print(f"- Baseline commit: `{base.get('commit','?')}`")
-          print(f"- Current commit:  `{cur.get('commit','?')}`")
-          print(f"- Runner: macos-15 / median of 5 runs")
-          for runtime, metadata in cur.get("runtimes", {}).items():
-              availability = metadata.get("version") if metadata.get("available") else "unavailable"
-              command = " ".join(metadata.get("command", []))
-              print(f"- {runtime.title()}: `{availability}` via `{command}`")
-          print()
-          def md(value):
-              return str(value).replace("|", "\\|")
-
-          def evidence(correctness):
-              status = correctness.get("status", "unchecked")
-              if status == "fail":
-                  parts = []
-                  expected = correctness.get("expected_lines") or []
-                  actual = correctness.get("actual_lines") or []
-                  if expected:
-                      parts.append("expected " + ", ".join(f"`{md(line)}`" for line in expected))
-                  if actual:
-                      parts.append("actual " + ", ".join(f"`{md(line)}`" for line in actual))
-                  reason = correctness.get("reason")
-                  if reason:
-                      parts.append(md(reason))
-                  return "<br>".join(parts)
-              lines = correctness.get("expected_lines") or correctness.get("actual_lines") or []
-              if lines:
-                  return "<br>".join(f"`{md(line)}`" for line in lines)
-              return md(correctness.get("reason", ""))
-
-          def dist(entry, runtime, metric="wall_ms"):
-              values = entry.get("runtimes", {}).get(runtime, {}).get(metric)
-              if not values:
-                  return "-"
-              return f"{values['median']} [{values['min']}–{values['p95']}]"
-
-          def ratio(entry, peer):
-              values = entry.get("ratios", {}).get(f"perry_to_{peer}")
-              return "-" if not values else values.get("wall_time", "-")
-
-          print("| Benchmark | Correctness | Evidence | Perry ms med [min–p95] | Node | Bun | P/Node | P/Bun | Noise | Δ Speed | Perry RAM KB |")
-          print("|-----------|-------------|----------|------------------------:|-----:|----:|-------:|------:|------:|--------:|-------------:|")
-          for name, c in cur["benchmarks"].items():
-              correctness = c.get("correctness", {
-                  "status": "unchecked",
-                  "reference": "none",
-                  "actual_lines": [],
-                  "expected_lines": [],
-                  "reason": "no correctness report",
-              })
-              correctness_status = correctness.get("status", "unchecked")
-              correctness_evidence = evidence(correctness)
-              row = gate_rows[name]
-              d_speed = "-" if row.speed_delta_pct is None else f"{row.speed_delta_pct:+.1f}% ({row.status})"
-              if correctness_status == "fail":
-                  d_speed = "invalid"
-              print(f"| `{name}` | {correctness_status} | {correctness_evidence} | {dist(c, 'perry')} | {dist(c, 'node')} | {dist(c, 'bun')} | {ratio(c, 'node')} | {ratio(c, 'bun')} | {row.speed_noise_ms:.1f} ms | {d_speed} | {dist(c, 'perry', 'rss_kb')} |")
-
-          http_path = ".bench-results/http-fastify.json"
-          if os.path.exists(http_path):
-              http = json.load(open(http_path))
-              print()
-              print("## Fastify HTTP tracking")
-              print()
-              print("Fixed loopback load: 1 warmup, 5 × 15s samples, concurrency 10. No HTTP performance threshold is applied; missing or unhealthy samples still fail collection.")
-              print()
-              print("| Kernel | Runtime | RPS med [min–p95] | p50 ms | p95 ms | p99 ms |")
-              print("|--------|---------|------------------:|-------:|-------:|-------:|")
-              for workload, workload_data in http["workloads"].items():
-                  kernel = workload.removeprefix("http_fastify_")
-                  for runtime, runtime_data in workload_data["runtimes"].items():
-                      rps = runtime_data["rps"]
-                      print(f"| `{kernel}` | {runtime} | {rps['median']} [{rps['min']}–{rps['p95']}] | {runtime_data['p50_ms']['median']} | {runtime_data['p95_ms']['median']} | {runtime_data['p99_ms']['median']} |")
-          PY
+          # Release tags fail on a regression; every other run only reports it.
+          warn=(--warn-only)
+          [[ "$IS_RELEASE" != "true" ]] || warn=()
+          code=0
+          python3 benchmarks/bench.py check .bench-results/current.json ${warn[@]+"${warn[@]}"} \
+            | tee .bench-results/check.txt || code=$?
+          sed -n 's/^status: /status=/p' .bench-results/check.txt >> "$GITHUB_OUTPUT"
+          { cat .bench-results/check.txt; echo; cat .bench-results/output.txt; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
       - name: Upload benchmark results
         if: always()
         uses: ./.github/actions/perry/actions/upload-artifact
@@ -2848,14 +1913,9 @@ jobs:
           path: |
             .bench-results/current.json
             .bench-results/output.txt
-            .bench-results/http-fastify.json
-            .bench-results/http-fastify-raw.json
-            .bench-results/http-fastify-metadata.json
+            .bench-results/check.txt
             benchmarks/baseline.json
           retention-days: 90
-    needs:
-      - route-performance
-    if: ${{ needs.route-performance.result == 'success' && fromJSON(needs.route-performance.outputs.plan)['benchmark'] }}
     env:
       CARGO_TERM_COLOR: always
       MACOSX_DEPLOYMENT_TARGET: "13.0"
@@ -2865,8 +1925,10 @@ jobs:
 
     permissions:
       contents: write
-    name: benchmark / performance
-  benchmark__binary-size:
+
+  benchmark-binary-size:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'benchmark')
     runs-on: macos-15
     steps:
       - name: Checkout repository (inline git)
@@ -2925,7 +1987,7 @@ jobs:
           with open(".bench-results/binary-sizes.json", "w") as f:
               json.dump(current, f, indent=2)
 
-          baseline_path = "benchmarks/binary-size-baseline.json"
+          baseline_path = "benchmarks/size/archive-baseline.json"
           baseline = json.load(open(baseline_path)) if os.path.exists(baseline_path) else {"sizes": {}}
 
           is_release = os.environ.get("IS_RELEASE") == "true"
@@ -2976,9 +2038,6 @@ jobs:
           name: binary-sizes-${{ github.sha }}
           path: .bench-results/binary-sizes.json
           retention-days: 90
-    needs:
-      - route-performance
-    if: ${{ needs.route-performance.result == 'success' && fromJSON(needs.route-performance.outputs.plan)['benchmark'] }}
     env:
       CARGO_TERM_COLOR: always
       MACOSX_DEPLOYMENT_TARGET: "13.0"
@@ -2988,8 +2047,10 @@ jobs:
 
     permissions:
       contents: write
-    name: benchmark / binary-size
-  benchmark__compile-time:
+
+  benchmark-compile-time:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'benchmark')
     runs-on: macos-15
     steps:
       - name: Checkout repository (inline git)
@@ -3054,9 +2115,6 @@ jobs:
           name: compile-time-${{ github.sha }}
           path: .bench-results/compile-time.json
           retention-days: 90
-    needs:
-      - route-performance
-    if: ${{ needs.route-performance.result == 'success' && fromJSON(needs.route-performance.outputs.plan)['benchmark'] }}
     env:
       CARGO_TERM_COLOR: always
       MACOSX_DEPLOYMENT_TARGET: "13.0"
@@ -3066,98 +2124,10 @@ jobs:
 
     permissions:
       contents: write
-    name: benchmark / compile-time
-  benchmark__update-baseline:
-    if: ${{ needs.route-performance.result == 'success' && fromJSON(needs.route-performance.outputs.plan)['benchmark'] && (github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AUTO_UPDATE_BASELINE == 'true') }}
-    runs-on: macos-15
-    needs:
-      - route-performance
-      - benchmark__performance
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout repository (inline git)
-        shell: bash
-        env:
-          CHECKOUT_REF: ${{ github.sha }}
-          CHECKOUT_DEPTH: "1"
-          CHECKOUT_TOKEN: ${{ github.token }}
-          CHECKOUT_PERSIST_CREDENTIALS: "true"
-        run: |
-          set -euo pipefail
-          git init
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
-          if [[ "$CHECKOUT_DEPTH" == "0" ]]; then
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --force --tags origin
-            git checkout --force --detach "$CHECKOUT_REF"
-          else
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
-            git checkout --force --detach FETCH_HEAD
-          fi
-          if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
-            git config http.https://github.com/.extraheader "$auth_header"
-          fi
-      - name: Download benchmark results
-        uses: ./.github/actions/perry/actions/download-artifact
-        with:
-          name: benchmark-results-${{ github.sha }}
-          path: .bench-results
-      - name: Update baseline if improvements
-        run: |
-          if [[ "${{ needs.benchmark__performance.outputs.status }}" != "improved" ]]; then
-            echo "No improvements to commit"
-            exit 0
-          fi
-          cp .bench-results/current.json benchmarks/baseline.json
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add benchmarks/baseline.json
-          if git diff --staged --quiet; then
-            echo "No baseline changes"
-            exit 0
-          fi
-          git commit -m "chore: update performance baseline [skip ci]"
-          git push
-    env:
-      CARGO_TERM_COLOR: always
-      MACOSX_DEPLOYMENT_TARGET: "13.0"
-  # Release gate: hard-fail on any regression
-  # Nightly / workflow_dispatch: just warn, don't block (noisy CI runners produce false positives)
-      IS_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release' }}
 
-    name: benchmark / update-baseline
-  benchmark:
-    name: benchmark / suite result
-    needs:
-      - route-performance
-      - benchmark__performance
-      - benchmark__binary-size
-      - benchmark__compile-time
-      - benchmark__update-baseline
-    if: ${{ always() && (needs.route-performance.result == 'success' && fromJSON(needs.route-performance.outputs.plan)['benchmark']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["benchmark__performance","benchmark__binary-size","benchmark__compile-time","benchmark__update-baseline"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  tak-performance__report:
+  tak-performance:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'tak-performance')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -3237,18 +2207,13 @@ jobs:
           path: .tak-results/
           if-no-files-found: warn
           retention-days: 90
-    needs:
-      - route-performance
-    if: ${{ needs.route-performance.result == 'success' && fromJSON(needs.route-performance.outputs.plan)['tak-performance'] }}
     permissions:
       contents: write
       actions: read
-    name: tak-performance / report
-  tak-performance__publish:
-    needs:
-      - route-performance
-      - tak-performance__report
-    if: ${{ needs.route-performance.result == 'success' && fromJSON(needs.route-performance.outputs.plan)['tak-performance'] && (always() && needs.tak-performance__report.result == 'success' && (github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/v'))) }}
+
+  tak-performance-publish:
+    needs: [plan, tak-performance]
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'tak-performance') && (github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -3305,82 +2270,10 @@ jobs:
             .tak-results/detect.txt
           if-no-files-found: warn
           retention-days: 90
-    name: tak-performance / publish
-  tak-performance:
-    name: tak-performance / suite result
-    needs:
-      - route-performance
-      - tak-performance__report
-      - tak-performance__publish
-    if: ${{ always() && (needs.route-performance.result == 'success' && fromJSON(needs.route-performance.outputs.plan)['tak-performance']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["tak-performance__report","tak-performance__publish"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  tls-budget__self-test-checkers:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout repository (inline git)
-        shell: bash
-        env:
-          CHECKOUT_REF: ${{ github.sha }}
-          CHECKOUT_DEPTH: "1"
-          CHECKOUT_TOKEN: ${{ github.token }}
-          CHECKOUT_PERSIST_CREDENTIALS: "false"
-        run: |
-          set -euo pipefail
-          git init
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
-          if [[ "$CHECKOUT_DEPTH" == "0" ]]; then
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --force --tags origin
-            git checkout --force --detach "$CHECKOUT_REF"
-          else
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
-            git checkout --force --detach FETCH_HEAD
-          fi
-          if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
-            git config http.https://github.com/.extraheader "$auth_header"
-          fi
-      - name: Self-test the budget verdict logic
-        run: python3 scripts/tls_budget_check.py --self-test
-      - name: Self-test the pre-attach liveness check
-        run: bash scripts/tls_budget_gate.sh --self-test
-      - name: Self-test the thread-local policy checker
-        run: python3 scripts/check_thread_locals.py --self-test
-      - name: Enforce the thread-local policy ratchet
-        run: python3 scripts/check_thread_locals.py
-    needs:
-      - route-performance
-    if: ${{ needs.route-performance.result == 'success' && fromJSON(needs.route-performance.outputs.plan)['tls-budget'] }}
-    env:
-      CARGO_TERM_COLOR: always
-      MACOSX_DEPLOYMENT_TARGET: "13.0"
 
-    permissions:
-      contents: read
-      pull-requests: read
-    name: tls-budget / self-test-checkers
-  tls-budget__tls-budget:
-    if: ${{ needs.route-performance.result == 'success' && fromJSON(needs.route-performance.outputs.plan)['tls-budget'] && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests')) }}
+  tls-budget:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'tls-budget')
     runs-on: macos-15
     timeout-minutes: 90
     permissions:
@@ -3409,39 +2302,10 @@ jobs:
           if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
             git config http.https://github.com/.extraheader "$auth_header"
           fi
-      - name: Decide whether this change can affect thread-local access cost
-        id: relevance
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          if [[ "$EVENT_NAME" != "pull_request" ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "Not a pull request; running the gate."
-            exit 0
-          fi
-          gh api "repos/$REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename' > changed.txt
-          # Deliberately broad: any runtime change can add a thread-local to a
-          # hot path, and the whole point of this gate is that such a change
-          # does not announce itself. The filter exists only to spare docs-only
-          # PRs a compiler build.
-          if grep -qE '^(crates/|benchmarks/tls-budget/|scripts/tls_budget_(gate\.sh|check\.py)$|scripts/check_thread_locals\.py$|Cargo\.(toml|lock)$|\.github/workflows/(tls-budget|compiler-runtime)\.yml$|scripts/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)' changed.txt; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "Change touches a path that can move thread-local access cost."
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "No relevant paths changed."
-          fi
       - name: Install Rust toolchain
-        if: steps.relevance.outputs.run == 'true'
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
       - uses: ./.github/actions/setup-llvm23
-        if: steps.relevance.outputs.run == 'true'
       - name: Build perry and the runtime archives
-        if: steps.relevance.outputs.run == 'true'
         run: |
           set -euo pipefail
           # perry-runtime and perry-stdlib are rlib-only; libperry_runtime.a
@@ -3455,50 +2319,17 @@ jobs:
               || { echo "::error::target/release/$artifact was not produced"; exit 1; }
           done
       - name: Measure the `_tlv_get_addr` budget
-        if: steps.relevance.outputs.run == 'true'
         env:
           PERRY_RUNTIME_DIR: ${{ github.workspace }}/target/release
           PERRY_NO_AUTO_OPTIMIZE: "1"
-        run: scripts/tls_budget_gate.sh target/release/perry "${{ runner.temp }}/tls-budget"
+        run: scripts/test/tls_budget_gate.sh target/release/perry "${{ runner.temp }}/tls-budget"
       - name: Attach the profiles
-        if: always() && steps.relevance.outputs.run == 'true'
+        if: always()
         uses: ./.github/actions/perry/actions/upload-artifact
         with:
           name: tls-budget-profiles
           path: ${{ runner.temp }}/tls-budget/*.sample
           if-no-files-found: warn
-    needs:
-      - route-performance
     env:
       CARGO_TERM_COLOR: always
       MACOSX_DEPLOYMENT_TARGET: "13.0"
-
-    name: tls-budget / tls-budget
-  tls-budget:
-    name: tls-budget / suite result
-    needs:
-      - route-performance
-      - tls-budget__self-test-checkers
-      - tls-budget__tls-budget
-    if: ${{ always() && (needs.route-performance.result == 'success' && fromJSON(needs.route-performance.outputs.plan)['tls-budget']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["tls-budget__self-test-checkers","tls-budget__tls-budget"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY

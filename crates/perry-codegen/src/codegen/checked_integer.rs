@@ -94,8 +94,7 @@ fn stmts_ok(body: &[Stmt], f: &Function, recursive: &mut bool) -> Option<bool> {
     Some(returns)
 }
 pub(super) fn eligible(f: &Function, target: &str) -> bool {
-    if !super::spec_abi::spec_preserve_none_enabled()
-        || !super::spec_abi::preserve_none_target_ok(target)
+    if !super::spec_abi::preserve_none_target_ok(target)
         || !crate::expr::agent_ptr::executable_tls(target)
         || f.params.is_empty()
         || !f.captures.is_empty()
@@ -300,9 +299,7 @@ pub(super) fn emit(
 ) {
     let symbol = name(body);
     llmod.declare_function("llvm.assume", VOID, &[I1]);
-    if super::spec_abi::spec_preserve_none_enabled()
-        && super::spec_abi::preserve_none_target_ok(&llmod.target_triple)
-    {
+    if super::spec_abi::preserve_none_target_ok(&llmod.target_triple) {
         // Use the existing compiler-owned convention set for definitions,
         // declarations and calls; no additional dispatch state is introduced.
         llmod.set_preserve_none_fns([symbol.clone()]);

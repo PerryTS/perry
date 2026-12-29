@@ -395,8 +395,8 @@ extern "C" fn secret_export(_: *const ClosureHeader, this: JsThis, options: f64)
     if !jwk {
         return crate::buffer::bytes::from_slice(crate::buffer::bytes::Brand::Buffer, &bytes);
     }
-    use perry_base64::Engine as _;
-    let encoded = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&bytes);
+    use perry_codec::base64::Engine as _;
+    let encoded = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&bytes);
     let encoded = Zeroizing::new(encoded);
     let jwk = scope.root_nanbox_f64(js_nanbox_pointer(
         crate::object::js_object_alloc(0, 2) as i64

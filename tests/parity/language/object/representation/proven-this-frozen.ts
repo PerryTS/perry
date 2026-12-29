@@ -1,6 +1,6 @@
 // Representation-selection Phase 5a soundness: `Object.freeze` / `seal` /
-// `preventExtensions` vs. a proven `this` (PERRY_PTR_SHAPE_THIS, RFC
-// docs/representation-selection-rfc.md §5.2/§5.7).
+// `preventExtensions` vs. a proven `this` (PERRY_PTR_SHAPE_THIS, see
+// internals/representation.md §10/§14).
 //
 // Why this file is separate from ptr-shape-locals.ts: the
 // freeze-family kill is MODULE-WIDE. A Phase 3b `Ptr<Shape>` local needs no

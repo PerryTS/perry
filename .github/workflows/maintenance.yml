@@ -1,46 +1,12 @@
 name: Repository
 run-name: ${{ format('Repository / {0} / {1}', inputs.suite || github.event.schedule || github.event_name, github.ref_name) }}
 on:
-  pull_request:
-    types:
-    - opened
-    - reopened
-    - synchronize
-    paths:
-    - .github/workflows/*.yml
-    - .github/workflows/ci-queue-reaper.yml
-    - .github/workflows/gate-failure-watch.yml
-    - .github/workflows/gate-freshness.yml
-    - .github/workflows/maintenance.yml
-    - .github/workflows/npm-publish-freshness.yml
-    - .github/workflows/soak-autofix.yml
-    - npm/**
-    - scripts/actions_catalog.json
-    - scripts/actions_plan.py
-    - scripts/check_gate_freshness.py
-    - scripts/auto_label.py
-    - scripts/check_npm_publish_freshness.py
-    - scripts/gate_failure_watch.json
-    - scripts/gate_failure_watch.py
-    - scripts/gate_freshness.json
-    - scripts/npm_publish_freshness.json
-    - .github/workflows/docs-check.yml
-    - .github/workflows/docs.yml
-    - README.md
-    - crates/perry-doc-tests/**
-    - docs/**
-    - scripts/check_docs.py
   schedule:
   - cron: 13,43 * * * *
   - cron: 17 0 * * *
   - cron: 20 7 * * *
   - cron: 5 */2 * * *
   - cron: 23 5 * * 1
-  push:
-    tags:
-    - v*
-    branches:
-    - main
   workflow_run:
     workflows:
     - CI
@@ -51,18 +17,18 @@ on:
   workflow_dispatch:
     inputs:
       suite:
-        description: Offline validation by default; select docs deployment or maintenance explicitly.
+        description: docs deploys the documentation; the rest is maintenance and runs from main only.
         type: choice
         options:
-        - validate
-        - docs-check
+        - docs-links
         - docs
         - ci-queue-reaper
+        - auto-label
         - gate-freshness
         - soak-autofix
         - npm-publish-freshness
         - delete-retired-runs
-        default: validate
+        default: docs-links
       apply:
         description: Apply queue cleanup; unchecked is dry run.
         type: boolean
@@ -73,15 +39,11 @@ on:
         default: false
 permissions: {}
 concurrency:
-  group: maintenance-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: maintenance-${{ github.run_id }}
+  cancel-in-progress: false
 jobs:
-  # Maintenance suites
-  route:
-    name: maintenance / suite routing
-    # On workflow_run, gate-failure-watch__observe is the only consumer of the
-    # plan, so this is the one place that decides which upstream runs it sees;
-    # any other run starts no runner.
+  plan:
+    # gate-failure-watch is the only reader of a finished run, and only of runs of main or a release tag.
     if: >-
       github.event_name != 'workflow_run' ||
       github.event.workflow_run.event == 'schedule' ||
@@ -97,13 +59,9 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      plan: ${{ steps.route.outputs.plan }}
-      selection: ${{ steps.route.outputs.selection }}
-      module_inputs: ${{ steps.route.outputs.module_inputs }}
-      validate: ${{ steps.route.outputs.validate }}
-      cleanup: ${{ steps.route.outputs.cleanup }}
+      jobs: ${{ steps.plan.outputs.jobs }}
     steps:
-      - name: Checkout workflow source for routing
+      - name: Checkout repository (inline git)
         shell: bash
         env:
           CHECKOUT_REF: ${{ github.sha }}
@@ -115,89 +73,15 @@ jobs:
           auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
           git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth 1 origin "$CHECKOUT_REF"
           git checkout --force --detach FETCH_HEAD
-      - name: Route suites
-        id: route
-        env:
-          SUITE: ${{ inputs.suite }}
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          EVENT_NAME: ${{ github.event_name }}
-          EVENT_PATH: ${{ github.event_path }}
-          REF: ${{ github.ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          args=(--category maintenance --event "$EVENT_NAME" --event-path "$EVENT_PATH" --ref "$REF")
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            python3 scripts/ci_pr_files.py "$GITHUB_REPOSITORY" "$PR_NUMBER" --expected-head "$PR_HEAD_SHA" > changed-files.txt
-            args+=(--changed-files changed-files.txt)
-          fi
-          args+=(--suite "${SUITE:-}")
-          python3 scripts/actions_plan.py "${args[@]}"
-  validate:
-    name: offline workflow and monitor checks
-    needs: route
-    if: needs.route.result == 'success' && needs.route.outputs.validate == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout workflow source for validation
-        shell: bash
-        env:
-          CHECKOUT_REF: ${{ github.sha }}
-          CHECKOUT_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          git init
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
-          git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth 1 origin "$CHECKOUT_REF"
-          git checkout --force --detach FETCH_HEAD
-      - name: Install YAML parser for audit scripts
-        run: python3 -m pip install --disable-pip-version-check PyYAML==6.0.2
-      - name: Run offline routing and monitor checks
-        run: 'set -euo pipefail
+      - id: plan
+        uses: ./.github/actions/ci-plan
+        with:
+          workflow: maintenance.yml
+          suite: ${{ inputs.suite }}
 
-          python3 tests/tooling/infrastructure/test_actions_plan.py
-
-          python3 tests/tooling/infrastructure/test_delete_retired_workflow_runs.py
-
-          python3 scripts/check_actions_topology.py
-
-          python3 scripts/check_gate_freshness.py --self-test
-
-          python3 scripts/gate_failure_watch.py --self-test
-
-          python3 scripts/gate_failure_watch.py --check-config
-
-          python3 scripts/check_npm_publish_freshness.py --self-test
-
-          python3 scripts/check_npm_publish_freshness.py --check-manifest
-
-          python3 scripts/gc_gate_wiring_check.py --self-test
-
-          python3 scripts/reap_stale_ci_runs.py --self-test
-
-          python3 scripts/auto_label.py --self-test
-
-          '
-  reject-nonmain-write:
-    name: reject off-main maintenance writes
-    needs: route
-    if: always() && github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && (inputs.suite == 'gate-freshness' || inputs.suite == 'soak-autofix' || inputs.suite == 'npm-publish-freshness' || inputs.suite == 'delete-retired-runs' || (inputs.suite == 'ci-queue-reaper' && inputs.apply))
-    runs-on: ubuntu-latest
-    permissions: {}
-    steps:
-      - name: Require main for live maintenance
-        run: |
-          echo "::error::${{ inputs.suite }} live maintenance may be dispatched only from refs/heads/main (got $GITHUB_REF). Queue cleanup is dry-run only off main."
-          exit 1
-
-  ci-queue-reaper__reap:
+  ci-queue-reaper:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'ci-queue-reaper')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -228,50 +112,22 @@ jobs:
             git config http.https://github.com/.extraheader "$auth_header"
           fi
       - name: Self-test the reaping policy
-        run: python3 scripts/reap_stale_ci_runs.py --self-test
+        run: python3 scripts/ci/reap_stale_ci_runs.py --self-test
       - name: Reap stale queued pull-request runs
         env:
           GH_TOKEN: ${{ github.token }}
-          APPLY: ${{ github.event_name == 'schedule' || fromJSON(needs.route.outputs.module_inputs)['ci-queue-reaper'].apply }}
+          APPLY: ${{ github.event_name == 'schedule' || inputs.apply }}
         run: |
           set -euo pipefail
           if [[ "$APPLY" == "true" ]]; then
-            python3 scripts/reap_stale_ci_runs.py --apply
+            python3 scripts/ci/reap_stale_ci_runs.py --apply
           else
-            python3 scripts/reap_stale_ci_runs.py
+            python3 scripts/ci/reap_stale_ci_runs.py
           fi
-    needs:
-      - route
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['ci-queue-reaper'] && (!inputs.apply || github.ref == 'refs/heads/main') }}
-    name: ci-queue-reaper / reap
-  ci-queue-reaper:
-    name: ci-queue-reaper / suite result
-    needs:
-      - route
-      - ci-queue-reaper__reap
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['ci-queue-reaper'] && (!inputs.apply || github.ref == 'refs/heads/main')) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["ci-queue-reaper__reap"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  gate-freshness__gate-freshness:
+
+  gate-freshness:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'gate-freshness')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -302,83 +158,17 @@ jobs:
             git config http.https://github.com/.extraheader "$auth_header"
           fi
       - name: Self-test the freshness checker (can this gate still fail?)
-        run: python3 scripts/check_gate_freshness.py --self-test
+        run: python3 scripts/ci/check_gate_freshness.py --self-test
       - name: Check post-merge gate freshness
-        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-        run: python3 scripts/check_gate_freshness.py
-    needs:
-      - route
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gate-freshness'] }}
-    name: gate-freshness / gate-freshness
-  gate-freshness:
-    name: gate-freshness / suite result
-    needs:
-      - route
-      - gate-freshness__gate-freshness
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gate-freshness']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["gate-freshness__gate-freshness"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  gate-failure-watch__validate:
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gate-failure-watch'] && (github.event_name == 'pull_request') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository (inline git)
-        shell: bash
-        env:
-          CHECKOUT_REF: ${{ github.sha }}
-          CHECKOUT_DEPTH: "1"
-          CHECKOUT_TOKEN: ${{ github.token }}
-          CHECKOUT_PERSIST_CREDENTIALS: "false"
-        run: |
-          set -euo pipefail
-          git init
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
-          if [[ "$CHECKOUT_DEPTH" == "0" ]]; then
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --force --tags origin
-            git checkout --force --detach "$CHECKOUT_REF"
-          else
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
-            git checkout --force --detach FETCH_HEAD
-          fi
-          if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
-            git config http.https://github.com/.extraheader "$auth_header"
-          fi
-      - name: Self-test the failure observer
-        run: python3 scripts/gate_failure_watch.py --self-test
-      - name: Check watched-workflow configuration
-        run: python3 scripts/gate_failure_watch.py --check-config
-    needs:
-      - route
-    name: gate-failure-watch / validate
-  gate-failure-watch__observe:
-    # route's job-level if decides which upstream runs are observed.
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gate-failure-watch'] && github.event_name == 'workflow_run' }}
+        run: python3 scripts/ci/check_gate_freshness.py
+
+  gate-failure-watch:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'gate-failure-watch')
+    # The `if` of the job `plan` decides which finished runs are observed.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -412,40 +202,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-        run: python3 scripts/gate_failure_watch.py
-    needs:
-      - route
-    name: gate-failure-watch / observe
-  gate-failure-watch:
-    name: gate-failure-watch / suite result
-    needs:
-      - route
-      - gate-failure-watch__validate
-      - gate-failure-watch__observe
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gate-failure-watch']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["gate-failure-watch__validate","gate-failure-watch__observe"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  soak-autofix__autofix:
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['soak-autofix'] && (github.ref == 'refs/heads/main') }}
+        run: python3 scripts/ci/gate_failure_watch.py
+
+  soak-autofix:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'soak-autofix')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -481,8 +242,8 @@ jobs:
         id: fixers
         run: |
           status=0
-          node scripts/soak/soak.mts --fix || status=$?
-          node scripts/soak/external-tools.mts --fix || status=$?
+          node scripts/deps/soak/soak.mts --fix || status=$?
+          node scripts/deps/soak/external-tools.mts --fix || status=$?
           echo "status=${status}" >> "$GITHUB_OUTPUT"
       - name: Commit + PR when something was fixed
         env:
@@ -524,38 +285,10 @@ jobs:
         run: |
           echo "soak fixers exited nonzero — human-actionable findings remain (see fixer step log)"
           exit 1
-    needs:
-      - route
-    name: soak-autofix / autofix
-  soak-autofix:
-    name: soak-autofix / suite result
-    needs:
-      - route
-      - soak-autofix__autofix
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['soak-autofix']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["soak-autofix__autofix"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  auto-label__label:
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['auto-label'] && (github.ref == 'refs/heads/main') }}
+
+  auto-label:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'auto-label')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -586,95 +319,17 @@ jobs:
             git config http.https://github.com/.extraheader "$auth_header"
           fi
       - name: Self-test the labelling rules
-        run: python3 scripts/auto_label.py --self-test
+        run: python3 scripts/ci/auto_label.py --self-test
       # Issue and PR text is data here: the script reads it through the API and
       # only adds labels, so no untrusted code or ref is ever checked out.
       - name: Label new issues and pull requests
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/auto_label.py --apply --repo "$GITHUB_REPOSITORY"
-    needs:
-      - route
-    name: auto-label / label
-  auto-label:
-    name: auto-label / suite result
-    needs:
-      - route
-      - auto-label__label
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['auto-label']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["auto-label__label"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  npm-publish-freshness__validate:
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['npm-publish-freshness'] && (github.event_name == 'pull_request') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository (inline git)
-        shell: bash
-        env:
-          CHECKOUT_REF: ${{ github.sha }}
-          CHECKOUT_DEPTH: "1"
-          CHECKOUT_TOKEN: ${{ github.token }}
-          CHECKOUT_PERSIST_CREDENTIALS: "false"
-        run: |
-          set -euo pipefail
-          git init
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
-          if [[ "$CHECKOUT_DEPTH" == "0" ]]; then
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --force --tags origin
-            git checkout --force --detach "$CHECKOUT_REF"
-          else
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
-            git checkout --force --detach FETCH_HEAD
-          fi
-          if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
-            git config http.https://github.com/.extraheader "$auth_header"
-          fi
-      - name: Self-test — prove the checker can fail
-        run: python3 scripts/check_npm_publish_freshness.py --self-test
-      - name: Manifest covers every package published from npm/
-        run: python3 scripts/check_npm_publish_freshness.py --check-manifest
-    needs:
-      - route
-    name: npm-publish-freshness / validate
-  npm-publish-freshness__reject-nonmain-dispatch:
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['npm-publish-freshness'] && (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions:
-      contents: read
-    steps:
-      - name: Require a main-branch dispatch
-        run: |
-          echo "::error::npm freshness may be dispatched only from main (got $GITHUB_REF)"
-          exit 1
-    needs:
-      - route
-    name: npm-publish-freshness / reject-nonmain-dispatch
-  npm-publish-freshness__npm-publish-freshness:
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['npm-publish-freshness'] && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
+        run: python3 scripts/ci/auto_label.py --apply --repo "$GITHUB_REPOSITORY"
+
+  npm-publish-freshness:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'npm-publish-freshness')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -704,54 +359,17 @@ jobs:
             git config http.https://github.com/.extraheader "$auth_header"
           fi
       - name: Self-test — prove the checker can fail
-        run: python3 scripts/check_npm_publish_freshness.py --self-test
+        run: python3 scripts/ci/check_npm_publish_freshness.py --self-test
       - name: Manifest covers every package published from npm/
-        run: python3 scripts/check_npm_publish_freshness.py --check-manifest
+        run: python3 scripts/ci/check_npm_publish_freshness.py --check-manifest
       - name: Compare the registry against main
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/check_npm_publish_freshness.py
-    needs:
-      - route
-    name: npm-publish-freshness / npm-publish-freshness
-  npm-publish-freshness:
-    name: npm-publish-freshness / suite result
-    needs:
-      - route
-      - npm-publish-freshness__validate
-      - npm-publish-freshness__reject-nonmain-dispatch
-      - npm-publish-freshness__npm-publish-freshness
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['npm-publish-freshness']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["npm-publish-freshness__validate","npm-publish-freshness__reject-nonmain-dispatch","npm-publish-freshness__npm-publish-freshness"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
+        run: python3 scripts/ci/check_npm_publish_freshness.py
+
   delete-retired-runs:
-    name: delete completed runs from retired workflows
-    needs: route
-    if: >-
-      ${{
-        needs.route.result == 'success' && github.ref == 'refs/heads/main' &&
-        ((github.event_name == 'workflow_dispatch' && inputs.suite == 'delete-retired-runs' && inputs.confirm_delete_retired_runs) ||
-         (github.event_name == 'push' && needs.route.outputs.cleanup == 'true'))
-      }}
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'delete-retired-runs') && inputs.confirm_delete_retired_runs
     runs-on: ubuntu-latest
     timeout-minutes: 350
     permissions:
@@ -778,132 +396,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_API_URL: ${{ github.api_url }}
-        run: python3 scripts/delete_retired_workflow_runs.py
+        run: python3 scripts/ci/delete_retired_workflow_runs.py
 
-  # Documentation suites
-  route-documentation:
-    name: documentation / suite routing
-    # Only the weekly link check needs a scheduled documentation plan.
-    if: >-
-      github.event_name != 'workflow_run' &&
-      (github.event_name != 'schedule' || github.event.schedule == '23 5 * * 1')
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      plan: ${{ steps.route.outputs.plan }}
-      selection: ${{ steps.route.outputs.selection }}
-      module_inputs: ${{ steps.route.outputs.module_inputs }}
-    steps:
-      - name: Checkout workflow source for routing
-        shell: bash
-        env:
-          CHECKOUT_REF: ${{ github.sha }}
-          CHECKOUT_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          git init
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
-          git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth 1 origin "$CHECKOUT_REF"
-          git checkout --force --detach FETCH_HEAD
-      - name: Route suites
-        id: route
-        env:
-          SUITE: ${{ inputs.suite }}
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          EVENT_NAME: ${{ github.event_name }}
-          EVENT_PATH: ${{ github.event_path }}
-          REF: ${{ github.ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          args=(--category documentation --event "$EVENT_NAME" --event-path "$EVENT_PATH" --ref "$REF")
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            python3 scripts/ci_pr_files.py "$GITHUB_REPOSITORY" "$PR_NUMBER" --expected-head "$PR_HEAD_SHA" > changed-files.txt
-            args+=(--changed-files changed-files.txt)
-          fi
-          args+=(--suite "${SUITE:-}")
-          python3 scripts/actions_plan.py "${args[@]}"
-  docs-check__build-and-validation:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository (inline git)
-        shell: bash
-        env:
-          CHECKOUT_REF: ${{ github.sha }}
-          CHECKOUT_DEPTH: "1"
-          CHECKOUT_TOKEN: ${{ github.token }}
-          CHECKOUT_PERSIST_CREDENTIALS: "true"
-        run: |
-          set -euo pipefail
-          git init
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
-          if [[ "$CHECKOUT_DEPTH" == "0" ]]; then
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --force --tags origin
-            git checkout --force --detach "$CHECKOUT_REF"
-          else
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
-            git checkout --force --detach FETCH_HEAD
-          fi
-          if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
-            git config http.https://github.com/.extraheader "$auth_header"
-          fi
-      - name: Fetch the docs deployed by the latest release
-        id: released_docs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          release_tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
-          if [[ ! "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::The deployed docs release must have a stable vX.Y.Z tag"
-            exit 1
-          fi
-          git fetch --depth=1 origin "refs/tags/${release_tag}:refs/tags/${release_tag}"
-          printf 'tag=%s\n' "$release_tag" >> "$GITHUB_OUTPUT"
-      - name: Install mdBook and gettext tooling
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gettext
-          mkdir -p "$HOME/.cargo/bin"
-          curl -sSL "https://github.com/rust-lang/mdBook/releases/download/${MDBOOK_VERSION}/mdbook-${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C "$HOME/.cargo/bin"
-          cargo install mdbook-i18n-helpers --locked --version 0.4.0
-      - name: Check navigation, README release links, local links, anchors, and includes
-        env:
-          PERRY_DOCS_RELEASE_TAG: ${{ steps.released_docs.outputs.tag }}
-        run: |
-          python3 scripts/check_docs.py --self-test
-          python3 scripts/check_docs.py
-      - name: Check TypeScript fences
-        run: cargo run --release --quiet -p perry-doc-tests -- --lint docs/src
-      - name: Validate gettext catalogs
-        run: |
-          # Translation updates require review. Regenerating here rewrites
-          # obsolete entries and can drop existing translations.
-          for catalog in docs/po/*.po; do
-            msgfmt --check --check-format --statistics --output-file=/dev/null "$catalog"
-          done
-      - name: Build English and all translations
-        run: ./docs/i18n.sh build-all
-    needs:
-      - route-documentation
-    if: ${{ needs.route-documentation.result == 'success' && fromJSON(needs.route-documentation.outputs.plan)['docs-check'] }}
-    env:
-      MDBOOK_VERSION: v0.5.4
-
-    permissions:
-      contents: read
-      pull-requests: read
-    name: docs-check / build-and-validation
-  docs-check__external-links:
-    if: ${{ needs.route-documentation.result == 'success' && fromJSON(needs.route-documentation.outputs.plan)['docs-check'] && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+  docs-links:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'docs-links')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository (inline git)
@@ -933,44 +430,16 @@ jobs:
       - name: Check external links
         run: >-
           lychee --no-progress --max-retries 3 --accept 200..=399,403,429 --exclude 'https://www.npmjs.com/' --exclude 'https://xtermjs.org/' 'README.md' 'docs/src/**/*.md' 'docs/*.md'
-    needs:
-      - route-documentation
     env:
       MDBOOK_VERSION: v0.5.4
 
     permissions:
       contents: read
       pull-requests: read
-    name: docs-check / external-links
-  docs-check:
-    name: docs-check / suite result
-    needs:
-      - route-documentation
-      - docs-check__build-and-validation
-      - docs-check__external-links
-    if: ${{ always() && (needs.route-documentation.result == 'success' && fromJSON(needs.route-documentation.outputs.plan)['docs-check']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["docs-check__build-and-validation","docs-check__external-links"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  docs__deploy:
+
+  docs:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'docs')
     runs-on: ubuntu-24.04
     environment:
       name: github-pages
@@ -1032,39 +501,8 @@ jobs:
           path: docs/book
       - id: deployment
         uses: ./.github/actions/perry/actions/deploy-pages
-    needs:
-      - route-documentation
-    if: ${{ needs.route-documentation.result == 'success' && fromJSON(needs.route-documentation.outputs.plan)['docs'] }}
     permissions:
       contents: read
       pull-requests: read
       pages: write
       id-token: write
-    name: docs / deploy
-  docs:
-    name: docs / suite result
-    needs:
-      - route-documentation
-      - docs__deploy
-    if: ${{ always() && (needs.route-documentation.result == 'success' && fromJSON(needs.route-documentation.outputs.plan)['docs']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["docs__deploy"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY

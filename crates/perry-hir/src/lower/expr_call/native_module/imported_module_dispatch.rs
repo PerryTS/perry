@@ -280,6 +280,20 @@ pub(super) fn try_imported_module_dispatch(
                 // 3-deep gate above for `mod.X.Y()`.
                 let manifest_entry =
                     perry_api_manifest::module_has_symbol(module_name, &method_name);
+                // A member that the module does not export, called on one of
+                // its functions or classes (`import { nextTick }`;
+                // `nextTick.x()`), is a member of that function: a missing one
+                // is a TypeError.
+                if manifest_entry.is_none()
+                    && super::is_node_core(module_name)
+                    && imported_method
+                        .and_then(|name| perry_api_manifest::module_has_symbol(module_name, name))
+                        .is_some_and(|entry| {
+                            matches!(entry.kind, perry_api_manifest::ApiKind::Method { .. })
+                        })
+                {
+                    return Ok(Err(args));
+                }
                 if perry_api_manifest::module_has_any_entries(module_name)
                     && manifest_entry.is_none()
                     // #wall4: an unmistakable `String.prototype` method

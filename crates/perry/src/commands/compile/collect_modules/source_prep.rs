@@ -152,7 +152,7 @@ impl<'a> PrepInputs<'a> {
             package_wildcard: config.package_wildcard,
             native_addon_paths: config.native_addon_paths,
             bunfs_root: config.bunfs_root,
-            debug_symbols: config.debug_symbols,
+            debug_symbols: config.debug_symbols || config.strict_eval,
             cjs_demanded_exports: config.cjs_demanded_exports,
             cjs_wrap_closed: config.cjs_wrap_closed,
             defines: BranchDefines {
@@ -188,7 +188,7 @@ impl PrepConfig {
             compile_packages: ctx.compile_packages.clone(),
             package_wildcard: ctx.package_wildcard.clone(),
             native_addon_paths: ctx.native_addon_paths.clone(),
-            debug_symbols: ctx.debug_symbols,
+            debug_symbols: ctx.debug_symbols || ctx.strict_eval,
             cjs_demanded_exports: ctx.cjs_demanded_exports.clone(),
             cjs_wrap_closed: ctx.cjs_wrap_closed,
             expression_defines: ctx.parsed_defines.clone(),
@@ -311,6 +311,10 @@ pub(super) fn prepare_from_raw(
             )
         })?;
         format!("export default {};\n", literal)
+    } else if let Some(text) = raw_source.strip_prefix('\u{feff}') {
+        // SWC counts its bytes from after the byte order mark; `toString` and
+        // the diagnostics read this text at its spans.
+        text.to_string()
     } else {
         raw_source
     };
@@ -463,7 +467,7 @@ pub(super) fn prepare_from_raw(
 }
 
 /// Whether to keep where each CommonJS module body lands in its wrapped text:
-/// for source locations (`--debug-symbols`), and with the facts dump on, so
+/// for source locations (`--debug-symbols`, `perry.eval = "error"`), and with the facts dump on, so
 /// the ledger maps its wrapped-coordinate sites back to the source
 /// (`W` records of the dump; nothing is emitted without the dump).
 fn capture_wrap_offsets(debug_symbols: bool) -> bool {

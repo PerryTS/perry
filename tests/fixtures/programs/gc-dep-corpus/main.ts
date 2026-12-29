@@ -1,6 +1,6 @@
 // Entry point for the dependency-scale GC-rooting IR corpus.
 //
-// Compiled by scripts/gc_root_dominance_dep_corpus.sh for its IR, not for its
+// Compiled by scripts/gc/gc_root_dominance_dep_corpus.sh for its IR, not for its
 // stdout — see README.md in this directory. It is also runnable, and is run as
 // the acceptance workload for the moving collector, so the printed line is
 // deterministic on purpose.

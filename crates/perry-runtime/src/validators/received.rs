@@ -307,7 +307,11 @@ fn received_native_prototype_shape(prototype: f64, intrinsic: f64) -> ReceivedNa
                 let class_id = unsafe {
                     crate::value::addr_class::try_read_tracked_gc_header(addr)
                         .filter(|header| crate::gc_type_is_object!((*header.as_ptr()).obj_type))
-                        .map_or(0, |_| (*(addr as *const crate::ObjectHeader)).class_id)
+                        .map_or(0, |_| {
+                            crate::object::member_class_id(
+                                (*(addr as *const crate::ObjectHeader)).class_id,
+                            )
+                        })
                 };
                 if class_id == 0 {
                     return ReceivedNativePrototype::Ordinary;

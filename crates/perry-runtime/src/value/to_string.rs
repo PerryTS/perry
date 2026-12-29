@@ -422,7 +422,7 @@ pub(crate) fn reference_to_string(
             // `instanceof Error`); its registry lookup never dereferences
             // `class_id`, so it is safe even for non-class pointers.
             let obj = ptr as *const crate::object::ObjectHeader;
-            let class_id = (*obj).class_id;
+            let class_id = crate::object::member_class_id((*obj).class_id);
             if class_id != 0 && crate::object::extends_builtin_error(class_id) {
                 let name = object_field_to_owned_string(obj, b"name")
                     .unwrap_or_else(|| "Error".to_string());

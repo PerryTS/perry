@@ -30,12 +30,10 @@ static DGRAM_NEXT_WAKE: Hook<fn() -> f64> = Hook::empty();
 #[cfg(target_os = "wasi")]
 static DGRAM_INTEREST: Hook<fn(&mut Vec<i32>, &mut Vec<u8>)> = Hook::empty();
 
-/// `dgram.createSocket(...)` through the native-module dispatch table.
-pub(crate) fn dgram_create_socket(args: *const ArrayHeader) -> f64 {
-    match DGRAM_CREATE_SOCKET.get() {
-        Some(create) => create(args),
-        None => f64::from_bits(crate::value::TAG_UNDEFINED),
-    }
+/// `dgram.createSocket(...)` through the native-module dispatch table; `None`
+/// when the program does not link the sockets.
+pub(crate) fn dgram_create_socket(args: *const ArrayHeader) -> Option<f64> {
+    DGRAM_CREATE_SOCKET.get().map(|create| create(args))
 }
 
 /// #4911: deliver queued UDP datagrams as `'message'` events. Zero-cost (one

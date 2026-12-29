@@ -846,6 +846,7 @@ pub fn lower_module_full_with_class_ids(
     ctx.class_decl_names_any_depth
         .retain(|name| !names.contains(name));
     ctx.construct_only_fn_spans = super::pre_scan::construct_only_fn_spans(ast_module);
+    ctx.cjs_this_reads = super::top_level_receiver::cjs_this_reads(ast_module);
 
     // Enum IIFEs over a fresh object are born from one image.
     ctx.enum_image_sites = super::enum_image::enum_image_sites(ast_module).sites;
@@ -950,9 +951,7 @@ pub fn lower_module_full_with_class_ids(
                 // No implementation exists - treat as external FFI declaration
                 // Extract parameter types for FFI signature
                 let param_types: Vec<Type> =
-                    perry_parser::function_parameter_patterns(&fn_decl.function)
-                        .map(|pat| extract_param_type_with_ctx(&pat, None))
-                        .collect();
+                    super::ambient::declared_parameter_types(&fn_decl.function);
 
                 // Extract return type
                 let return_type = fn_decl

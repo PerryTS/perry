@@ -96,6 +96,7 @@ fn lower_private_method_in_scope(
     ctx.enter_type_param_scope(&type_params);
 
     let scope_mark = ctx.enter_scope();
+    let method_home = super::class_home::begin(ctx, &method.function);
     let outer_brand = super::outer_private_names::begin(ctx, &method.function);
     let class_expr_capture_mark = ctx.body_class_expr_captures.len();
     let saved_in_nonarrow_fn = ctx.in_nonarrow_fn;
@@ -187,6 +188,7 @@ fn lower_private_method_in_scope(
 
     ctx.exit_strict_mode();
     super::outer_private_names::finish(ctx, &mut body, outer_brand, &method.function);
+    super::class_home::finish(ctx, &mut body, method_home, method.is_static);
     ctx.exit_scope(scope_mark);
     ctx.in_nonarrow_fn = saved_in_nonarrow_fn;
     ctx.exit_type_param_scope();
@@ -241,6 +243,7 @@ fn lower_private_getter_in_scope(
 ) -> Result<Function> {
     let name = format!("get_#{}", method.key.name);
     let scope_mark = ctx.enter_scope();
+    let method_home = super::class_home::begin(ctx, &method.function);
     let outer_brand = super::outer_private_names::begin(ctx, &method.function);
     let saved_in_nonarrow_fn = ctx.in_nonarrow_fn;
     ctx.in_nonarrow_fn = true;
@@ -262,6 +265,7 @@ fn lower_private_getter_in_scope(
 
     ctx.exit_strict_mode();
     super::outer_private_names::finish(ctx, &mut body, outer_brand, &method.function);
+    super::class_home::finish(ctx, &mut body, method_home, method.is_static);
     ctx.exit_scope(scope_mark);
     ctx.in_nonarrow_fn = saved_in_nonarrow_fn;
 
@@ -301,6 +305,7 @@ fn lower_private_setter_in_scope(
 ) -> Result<Function> {
     let name = format!("set_#{}", method.key.name);
     let scope_mark = ctx.enter_scope();
+    let method_home = super::class_home::begin(ctx, &method.function);
     let outer_brand = super::outer_private_names::begin(ctx, &method.function);
     let saved_in_nonarrow_fn = ctx.in_nonarrow_fn;
     ctx.in_nonarrow_fn = true;
@@ -340,6 +345,7 @@ fn lower_private_setter_in_scope(
     prepend_param_prologue(&params, destructured, &mut body);
     ctx.exit_strict_mode();
     super::outer_private_names::finish(ctx, &mut body, outer_brand, &method.function);
+    super::class_home::finish(ctx, &mut body, method_home, method.is_static);
     ctx.exit_scope(scope_mark);
     ctx.in_nonarrow_fn = saved_in_nonarrow_fn;
 

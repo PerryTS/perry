@@ -33,14 +33,11 @@ perry-codegen.workspace = true
 perry-wpfacts.workspace = true
 perry-runtime-manifest.workspace = true
 perry-diagnostics.workspace = true
-perry-update-manifest.workspace = true
 # Codegen backends for non-native targets — optional so a slim dev CLI
 # (--no-default-features --features dev-cli) drops them. full-cli (default)
 # re-enables all via all-codegen-backends, keeping the shipped CLI unchanged.
-perry-codegen-swiftui = { workspace = true, optional = true }
+perry-codegen-widget = { workspace = true, optional = true }
 perry-codegen-arkts = { workspace = true, optional = true }
-perry-codegen-glance = { workspace = true, optional = true }
-perry-codegen-wear-tiles = { workspace = true, optional = true }
 perry-codegen-wasm = { workspace = true, optional = true }
 perry-api-manifest = { workspace = true, features = ["serde"] }
 
@@ -59,14 +56,14 @@ notify = { workspace = true, optional = true }
 # transport. It has no JS event loop to cooperate with, so it owns a
 # `turnloop::Loop` per connection and turns it to completion — which is why
 # reqwest, tokio and tokio-tungstenite are gone from this manifest rather than
-# narrowed. `python3 scripts/tokio_inventory.py` gates that they stay gone.
+# narrowed. `python3 scripts/check/tokio_inventory.py` gates that they stay gone.
 perry-http-client.workspace = true
 url.workspace = true
 dirs.workspace = true
 flate2.workspace = true
 brotli = { version = "9.1.1", optional = true }
 tar.workspace = true
-perry-base64.workspace = true
+perry-codec.workspace = true
 # Our release ZIPs, IPAs and generated HAPs use Stored/Deflate. Enable
 # uncommon third-party archive codecs explicitly with extended-zip.
 # Keep deflate-flate2: zip/deflate forces a different node:zlib backend (#10810).
@@ -92,19 +89,18 @@ perry-perex.workspace = true
 # feature — listing them as direct deps just makes them callable from
 # the CLI module. ed25519-dalek 2.1 takes any CryptoRng; we use rand 0.9
 # for the keygen seed.
-ed25519-dalek = { version = "3.0", features = ["rand_core"], optional = true }
+ed25519-dalek = "3.0"
 sha2 = "0.11"
 memchr.workspace = true
 # The `.gc-effects` sidecar format (no analyzer), read before codegen.
 perry-gc-effects.workspace = true
-perry-hex.workspace = true
 rand = { version = "0.10", optional = true }
 # Apple API token signing (ES256 via the .p8 key); only reached through the
 # apple-api feature, which publish-cli and mobile-cli enable.
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pem"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 # The compiler itself allocates heavily (glibc malloc/free was ~35% of a Storage
 # compile's CPU self time). perry-runtime sets mimalloc for compiled programs;
@@ -154,8 +150,8 @@ mobile-cli = ["apple-api"]
 apple-api = ["dep:p256"]
 audit-cli = []
 # These commands are fully standalone, so the feature also drops their module
-# (and, for updater, its signing crates).
-updater-cli = ["dep:ed25519-dalek", "dep:rand"]
+# (and, for updater, its key generation).
+updater-cli = ["ed25519-dalek/rand_core", "dep:rand"]
 native-cli = []
 
 # Compile .ll -> .o through the LLVM C API in-process instead of a `clang -c`
@@ -166,15 +162,16 @@ llvm-inprocess = ["perry-codegen/llvm-inprocess"]
 # Standalone WASI target (#11375). Off by default; see perry-codegen's manifest.
 target-wasi = ["perry-codegen/target-wasi", "dep:wasi-preview1-component-adapter-provider", "dep:brotli"]
 
-# Codegen backends for non-native targets. Each enables one backend crate;
+# Codegen backends for non-native targets. The three widget
+# backends share one crate;
 # `all-codegen-backends` (in full-cli) turns them all on so the default build is
 # unchanged. A slim CLI without a backend rejects its `--target` with a clear
 # "built without the <feature> feature" error. `backend-wasm` gates
 # the shared web/wasm path.
-backend-swiftui = ["dep:perry-codegen-swiftui"]
+backend-swiftui = ["dep:perry-codegen-widget"]
 backend-arkts = ["dep:perry-codegen-arkts"]
-backend-glance = ["dep:perry-codegen-glance"]
-backend-wear-tiles = ["dep:perry-codegen-wear-tiles"]
+backend-glance = ["dep:perry-codegen-widget"]
+backend-wear-tiles = ["dep:perry-codegen-widget"]
 backend-wasm = ["dep:perry-codegen-wasm"]
 all-codegen-backends = [
     "backend-swiftui",

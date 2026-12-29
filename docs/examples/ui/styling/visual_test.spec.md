@@ -234,7 +234,7 @@ Platform → expected sections, based on the current generated styling matrix:
 If a cell doesn't match its visible signature on a platform where
 the matrix says it should:
 
-1. Confirm the matrix entry: `./target/debug/styling-matrix --gen` then
+1. Confirm the matrix entry: `cargo run -p perry-ui --bin styling-matrix -- --gen` then
    inspect `docs/src/ui/styling-matrix.md` for the relevant prop row.
 2. If matrix says `Wired` but visual fails → file a new issue
    referencing this spec section + the platform.

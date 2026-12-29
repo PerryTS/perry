@@ -371,7 +371,7 @@ impl LlBlock {
     /// Invoke-EH (#7302): emit the continuation label that follows an
     /// `invoke` inline in this block's instruction stream. Flush-left (no
     /// two-space instruction indent) so IR-consuming tools that anchor
-    /// labels at column 0 (`scripts/gc_root_dominance_check.py`'s LABEL_RE)
+    /// labels at column 0 (`scripts/gc/gc_root_dominance_check.py`'s LABEL_RE)
     /// keep parsing the block structure correctly.
     fn emit_inline_label(&mut self, label: &str) {
         if self.terminated {

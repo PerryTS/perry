@@ -222,8 +222,7 @@ pub(crate) struct ShapeIndex {
     /// Keyed with [`crate::fast_hash::PtrHasher`], not the std default: the
     /// key is ALREADY a well-distributed FNV-1a hash, so running SipHash over
     /// it again buys no distribution and costs real time. On
-    /// `bench_populated_delete.ts` — perry's worst object-model gap against
-    /// node — `hash_one::<&usize>` plus `sip::Hasher::write` were **14.7% of
+    /// deletes from populated objects, `hash_one::<&usize>` plus `sip::Hasher::write` were **14.7% of
     /// self time**, second only to the lookup that performs them.
     slots: SlotIndex,
 }
@@ -5346,9 +5345,9 @@ pub(crate) fn fresh_unique_proto_id() -> u64 {
 /// synthetic id (`Object.create`, an ES5 constructor), whose prototype is an
 /// ordinary object.
 fn vtable_class(class_id: u32) -> u32 {
-    if class_id == 0
-        || class_id >= crate::object::class_registry::prototype_objects::SYNTHETIC_CLASS_ID_BASE
-    {
+    // From `SHAPE_ID_BASE` up a word 0 is a holder id (a class's prototype
+    // object, an instance of no class) or a synthetic or native id.
+    if class_id == 0 || class_id >= SHAPE_ID_BASE {
         return 0;
     }
     // The descriptor's compiler-owned role precedes the first shape birth.
@@ -5710,7 +5709,7 @@ pub(crate) unsafe fn object_proto_id_for(
         // prototype (runtime wiring of a native-base subclass instance) has
         // exactly the prototype its class implies: the class identity, so it
         // shares its class's shapes and its class surface stays exact. A
-        // declaration prototype is an object of its own class
+        // declaration prototype carries its class's holder id
         // (`class_decl_prototype_value`), so only such a prototype can be
         // it: the registry is asked only then.
         if class != 0 && bits_name_object_of_class(recorded, class) {
@@ -5755,7 +5754,9 @@ pub(crate) unsafe fn object_proto_id_for(
     PROTO_ID_DEFAULT
 }
 
-/// Do `bits` name a live ordinary object whose class id is `class`?
+/// Do `bits` name a live ordinary object that carries class `class`'s holder
+/// id: the word its prototype object is born with
+/// (`class_registry::holder_id`)?
 ///
 /// # Safety
 /// `bits` are a recorded [[Prototype]] word.
@@ -5769,7 +5770,8 @@ unsafe fn bits_name_object_of_class(bits: u64, class: u32) -> bool {
     matches!(
         crate::value::addr_class::try_read_gc_header(addr),
         Some(header) if crate::gc_type_is_object!(header.obj_type)
-            && (*(addr as *const crate::object::ObjectHeader)).class_id == class
+            && (*(addr as *const crate::object::ObjectHeader)).class_id
+                == crate::object::class_registry::holder_id(class)
     )
 }
 
@@ -6715,7 +6717,7 @@ fn scan_shape_table_keys_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
             continue;
         };
         let mut addr = indexed as usize;
-        // The census gate (`scripts/shape_descriptor_census.py`) pins this
+        // The census gate (`scripts/check/shape_descriptor_census.py`) pins this
         // exact two-armed expression so that a sabotage which widens the gate
         // or swaps the arms is red, and its own self-test sabotages this very
         // literal.

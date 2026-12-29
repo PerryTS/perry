@@ -28,6 +28,22 @@ pub use swc_ecma_ast;
 // Re-export Spanned trait for getting spans from AST nodes
 pub use swc_common::Spanned;
 
+/// Why a file does not parse, and where: a span of the source as the caller
+/// gave it, 1-based as every SWC span.
+#[derive(Debug)]
+pub struct SyntaxFailure {
+    pub message: String,
+    pub span: swc_common::Span,
+}
+
+impl std::fmt::Display for SyntaxFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Parse error: {}", self.message)
+    }
+}
+
+impl std::error::Error for SyntaxFailure {}
+
 /// Result of parsing a TypeScript file.
 #[derive(Debug)]
 pub struct ParseResult {
@@ -74,18 +90,8 @@ pub fn parse_typescript_with_cache(
     let mut diagnostics = Diagnostics::new();
 
     let (mut module, errors) =
-        parse_source_file_with_typescript_fallback(&source_file, filename, &parse_source).map_err(
-            |e| {
-                // Convert SWC error to our diagnostic
-                let span = normalized.perry_span(e.span(), source_file.start_pos, file_id);
-                let diag =
-                    Diagnostic::error(DiagnosticCode::ParseError, format!("{}", e.kind().msg()))
-                        .with_span(span)
-                        .build();
-                diagnostics.push(diag);
-                anyhow::anyhow!("Parse error: {}", e.kind().msg())
-            },
-        )?;
+        parse_source_file_with_typescript_fallback(&source_file, filename, &parse_source)
+            .map_err(|e| normalized.failure(&e, source_file.start_pos))?;
     normalized.remap_module_spans(&mut module, source_file.start_pos);
     // Collect recoverable errors as warnings
     for error in errors {
@@ -140,11 +146,17 @@ pub fn parse_typescript_with_warnings(
 
     let (mut module, errors) =
         parse_source_file_with_typescript_fallback(&source_file, filename, &source_file.src)
-            .map_err(|e| anyhow::anyhow!("Parse error: {:?}", e))?;
+            .map_err(|e| normalized.failure(&e, source_file.start_pos))?;
     normalized.remap_module_spans(&mut module, source_file.start_pos);
     // Check for recoverable errors
     for error in errors {
-        warnings.push(format!("Parse warning: {:?}", error));
+        let span = normalized.swc_span(error.span(), source_file.start_pos);
+        let before = &source.as_bytes()[..source.len().min(span.lo.0.saturating_sub(1) as usize)];
+        let line = before.iter().filter(|byte| **byte == b'\n').count() + 1;
+        warnings.push(format!(
+            "Parse warning: {filename}:{line}: {}",
+            error.kind().msg()
+        ));
     }
 
     Ok(module)
@@ -777,7 +789,18 @@ impl NormalizedSource {
 
     fn perry_span(&self, span: swc_common::Span, file_start: BytePos, file_id: FileId) -> Span {
         let span = self.swc_span(span, file_start);
-        Span::new(file_id, span.lo.0, span.hi.0)
+        Span::new(
+            file_id,
+            span.lo.0.saturating_sub(1),
+            span.hi.0.saturating_sub(1),
+        )
+    }
+
+    fn failure(&self, error: &Error, file_start: BytePos) -> SyntaxFailure {
+        SyntaxFailure {
+            message: error.kind().msg().into_owned(),
+            span: self.swc_span(error.span(), file_start),
+        }
     }
 
     fn remap_module_spans(&self, module: &mut Module, file_start: BytePos) {
@@ -1671,7 +1694,7 @@ class C {
             .expect("expected duplicate-constructor diagnostic");
         assert_eq!(
             duplicate.span.start,
-            source.rfind("constructor").unwrap() as u32 + 1
+            source.rfind("constructor").unwrap() as u32
         );
     }
 
@@ -1711,7 +1734,7 @@ class C {
 
         assert_eq!(
             duplicate.span.start,
-            source.rfind("constructor").unwrap() as u32 + 1
+            source.rfind("constructor").unwrap() as u32
         );
     }
 

@@ -90,7 +90,7 @@ impl Group {
 
     pub(super) fn prime(&self) -> Vec<u8> {
         let one = RsaBigUint::from(1u32);
-        let prime_18 = perry_hex::decode(PRIME_18).expect("a hex constant");
+        let prime_18 = perry_codec::hex::decode(PRIME_18).expect("a hex constant");
         let middle_18 = (RsaBigUint::from_bytes_be(&prime_18) >> 64usize) + &one
             - ((&one << (GROUP_18.bits - 64)) - (&one << (GROUP_18.bits - 128)));
         let pi = (middle_18 - RsaBigUint::from(GROUP_18.offset)) >> (GROUP_18.bits - self.bits);

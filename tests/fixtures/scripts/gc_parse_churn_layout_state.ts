@@ -2,7 +2,7 @@
 // parse-then-churn" check for the whole layout-state family
 // (#7630 / #7633 / #7635 / #7643 / #7644).
 //
-// Driven by scripts/gc_parse_churn_layout_gate.sh, never run bare in CI.
+// Driven by scripts/gc/gc_parse_churn_layout_gate.sh, never run bare in CI.
 //
 // SHAPE. `RECORDS` JSON records, each with two pointer-bearing string
 // fields. Matches #7643's own reproduction numbers (4,000 records, 2 fields

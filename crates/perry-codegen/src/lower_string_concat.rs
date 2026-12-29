@@ -1,7 +1,7 @@
 //! String CONCATENATION and self-append lowering.
 //!
 //! Split out of `lower_string_method.rs` (#7615 slice 8). That file was 1,957
-//! lines against `scripts/check_file_size.sh`'s 2,000-line cap, and the Layer 1
+//! lines against `scripts/check/check_file_size.sh`'s 2,000-line cap, and the Layer 1
 //! rooting migration has to add closure scopes to five of the functions here —
 //! `with_operands_rooted` and `with_rooted_accumulator` both re-indent the body
 //! they own, which is line growth on a file with 43 lines of headroom.
@@ -425,7 +425,7 @@ pub(crate) fn str_operand_handle_tag_dispatched(
 /// - **both strings, SSO involved**: `js_string_concat_box(box, box)` —
 ///   SSO-aware pairwise concat, assembles ≤5-byte ASCII results inline and
 ///   never mutates in place. No per-op heap materialization of SSO bits
-///   (RFC §4 "short-string values stay by-value").
+///   (`internals/representation.md` §14).
 /// - **anything else** (a lying `string` annotation):
 ///   `js_dynamic_string_or_number_add`, without any prior ToString coercion.
 fn lower_tag_dispatched_str_self_append(

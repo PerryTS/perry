@@ -199,3 +199,24 @@ fn an_own_key_store_on_a_realm_subclass_instance_is_its_own_field() {
         "{k:?}"
     );
 }
+
+/// ECMA-262 13.3.7.1 SuperCall step 9: an arrow function's `super()` binds the
+/// `this` of the constructor around it, so what the constructor stores on
+/// `this` reaches the object the parent returned.
+#[test]
+fn an_arrow_super_binds_the_constructors_this() {
+    for call in [
+        "const f = () => { super(o); };",
+        "const f = () => { const g = () => { super(o); }; g(); };",
+    ] {
+        let pf = facts(&format!(
+            "class R {{ q: any = null; }}\nclass P {{ constructor(o: any) {{ return o; }} }}\nclass C extends P {{ constructor(o: any) {{ {call} f(); (this as any).q = 5; }} }}\nclass H {{ v: any; constructor(v: any) {{ this.v = v; }} }}\nconst r = new R();\nnew C(r);\nconst h = new H(r.q);\nconsole.log(h.v);\n"
+        ));
+        let k = &field(tmpl(&pf, "H"), "v").kind;
+        assert!(
+            k.top || k.prims & prim::NUM != 0,
+            "{call}: {k:?}\n{}",
+            pf.dump_text()
+        );
+    }
+}

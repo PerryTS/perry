@@ -25,7 +25,7 @@
 // (#7226): an unrooted register goes bad only if a collection lands in a narrow
 // window, so it reproduces intermittently. An unregistered CACHE goes bad at
 // collection #0 and stays bad, so it reproduces every time — and no static
-// checker can see it, because `scripts/gc_root_dominance_check.py` reads
+// checker can see it, because `scripts/gc/gc_root_dominance_check.py` reads
 // emitted LLVM IR and a runtime-side table is not in it.
 //
 // LIVE BY CONSTRUCTION. The keys are written across the churn loop rather than

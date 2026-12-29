@@ -676,9 +676,17 @@ fn wrap_form(
     let (kept_aliases, raw_aliases): (Vec<_>, Vec<_>) = extract_require_aliases_with_ranges(source)
         .into_iter()
         .partition(|(alias, _, _)| require_sites.redeclared.contains(alias));
+    // So does a class that mentions `this` when a class here has a key or
+    // parent that reads the module's own.
     let kept_aliases: Vec<String> = kept_aliases
         .into_iter()
         .map(|(alias, _, _)| alias)
+        .chain(
+            require_sites
+                .top_level_this
+                .in_class
+                .then(|| "this".to_string()),
+        )
         .collect();
     // Issue #665 (third pass): for each spec that has a unique CJS-side alias
     // `var/const/let X = require('Y')`, use X as the import local name instead
@@ -2136,6 +2144,17 @@ function __perry_require_static_{i}() {{
     let cjs_preamble = format!(
         "{cjs_preamble}\n    module.require = function moduleRequire(specifier) {{ return require(specifier); }};"
     );
+
+    // Node calls the module function on `module.exports`. A file that reads
+    // that `this` gets it as a binding (`perry_hir::lower::CJS_THIS`).
+    let cjs_preamble = if require_sites.top_level_this.read {
+        format!(
+            "{cjs_preamble}\n    const {} = __cjs_module.exports;",
+            perry_hir::lower::CJS_THIS
+        )
+    } else {
+        cjs_preamble
+    };
 
     // Wall 54: self-register this compiled module's exports under its absolute
     // source path so a runtime `require(absolutePath.js)` (turbopack/Next.js

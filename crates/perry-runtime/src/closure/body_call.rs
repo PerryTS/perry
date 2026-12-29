@@ -24,7 +24,7 @@
 //! Every call site states the receiver and the JS arguments it passes and
 //! nothing else, so the compiler finds every caller when the body ABI
 //! changes. A `mem::transmute` to a body type anywhere else is refused by
-//! `scripts/check_js_body_call_funnel.py`, and so is a native body definition
+//! `scripts/check/check_js_body_call_funnel.py`, and so is a native body definition
 //! that does not declare the receiver.
 //!
 //! Over-application is safe and relied on: every supported calling
@@ -150,9 +150,10 @@ macro_rules! fn_info {
 /// `code` must be a JS body whose declared JS parameter count is at most the
 /// number of tokens (over-application is safe, see the module docs).
 macro_rules! js_body_fn {
-    ($code:expr_2021; $($x:tt),* $(,)?) => {
+    ($code:expr_2021; $($x:tt),* $(,)?) => {{
+        $crate::object::field_get_set::debug_assert_accessor_receiver_disarmed();
         ::std::mem::transmute::<*const u8, $crate::closure::body_call::js_body_fn_ty!($($x),*)>($code)
-    };
+    }};
 }
 
 /// [`js_body_fn!`] as an `extern "C-unwind"` callable, for an entry that is
@@ -164,7 +165,8 @@ macro_rules! js_body_fn {
 #[cfg(not(panic = "abort"))]
 macro_rules! js_body_fn_unwind {
     (@f64 $x:tt) => { f64 };
-    ($code:expr_2021; $($x:tt),* $(,)?) => {
+    ($code:expr_2021; $($x:tt),* $(,)?) => {{
+        $crate::object::field_get_set::debug_assert_accessor_receiver_disarmed();
         ::std::mem::transmute::<
             *const u8,
             unsafe extern "C-unwind" fn(
@@ -173,7 +175,7 @@ macro_rules! js_body_fn_unwind {
                 $(, $crate::closure::body_call::js_body_fn_unwind!(@f64 $x))*
             ) -> f64,
         >($code)
-    };
+    }};
 }
 
 /// Call a JS body: `js_body_call!(code, callee, this, a0, a1, ...)`, where
@@ -195,6 +197,7 @@ macro_rules! js_body_call {
 macro_rules! js_body_call_unwind {
     (@f64 $x:tt) => { f64 };
     ($code:expr_2021, $callee:expr_2021, $this:expr_2021 $(, $a:expr_2021)* $(,)?) => {{
+        $crate::object::field_get_set::debug_assert_accessor_receiver_disarmed();
         #[cfg(panic = "abort")]
         let f = $crate::closure::body_call::js_body_fn!($code; $($a),*);
         #[cfg(not(panic = "abort"))]
@@ -218,12 +221,13 @@ macro_rules! js_body_call_unwind {
 /// `code` must be a method body declaring at most the passed argument count.
 macro_rules! js_method_body_fn {
     (@f64 $x:tt) => { f64 };
-    ($code:expr_2021; $($x:tt),* $(,)?) => {
+    ($code:expr_2021; $($x:tt),* $(,)?) => {{
+        $crate::object::field_get_set::debug_assert_accessor_receiver_disarmed();
         ::std::mem::transmute::<
             *const u8,
             extern "C" fn(f64 $(, $crate::closure::body_call::js_method_body_fn!(@f64 $x))*) -> f64,
         >($code)
-    };
+    }};
 }
 
 /// Call a METHOD body: `js_method_body_call!(code, this, a0, ...)`.
@@ -244,12 +248,13 @@ macro_rules! js_method_body_call {
 /// `code` must be a bare body declaring at most the passed argument count.
 macro_rules! js_bare_body_fn {
     (@f64 $x:tt) => { f64 };
-    ($code:expr_2021; $($x:tt),* $(,)?) => {
+    ($code:expr_2021; $($x:tt),* $(,)?) => {{
+        $crate::object::field_get_set::debug_assert_accessor_receiver_disarmed();
         ::std::mem::transmute::<
             *const u8,
             extern "C" fn($($crate::closure::body_call::js_bare_body_fn!(@f64 $x)),*) -> f64,
         >($code)
-    };
+    }};
 }
 
 /// [`js_bare_body_fn!`] through an unwind-capable pointer type in builds that
@@ -262,6 +267,7 @@ macro_rules! js_bare_body_fn {
 macro_rules! js_bare_body_fn_unwind {
     (@f64 $x:tt) => { f64 };
     ($code:expr_2021; $($x:tt),* $(,)?) => {{
+        $crate::object::field_get_set::debug_assert_accessor_receiver_disarmed();
         #[cfg(panic = "abort")]
         let f = $crate::closure::body_call::js_bare_body_fn!($code; $($x),*);
         #[cfg(not(panic = "abort"))]
@@ -331,6 +337,7 @@ unsafe fn call_entry_raw(
     args: *const std::cell::UnsafeCell<f64>,
     count: usize,
 ) -> f64 {
+    crate::object::field_get_set::debug_assert_accessor_receiver_disarmed();
     #[cfg(panic = "abort")]
     let body = std::mem::transmute::<
         *const u8,

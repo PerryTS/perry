@@ -1,5 +1,5 @@
-//! Representation-selection Phase 5a (RFC `docs/representation-selection-rfc.md`
-//! §4 Object row, §5.4, §5.6): the **proven `this`** of a class method.
+//! Representation-selection Phase 5a (`internals/representation.md`
+//! §4, §13): the **proven `this`** of a class method.
 //!
 //! ## The proof already exists — this phase stops discarding it
 //!

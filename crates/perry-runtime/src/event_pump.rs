@@ -440,7 +440,7 @@ pub fn shutdown_wait_driver() {
     {
         // Names the driver so a loop-stats run can prove which one it
         // measured. Only one is left on wasm now that the tokio-vs-turnloop
-        // A/B arm is gone, but the line stays: `turnloop_p0_loop_stats.py`
+        // A/B arm is gone, but the line stays: `turnloop_loop_stats.py`
         // parses it, and a driver named in the output is what makes a run's
         // subject checkable rather than assumed.
         static PRINTED: AtomicBool = AtomicBool::new(false);

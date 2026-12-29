@@ -68,3 +68,73 @@ fn unregistered_fd_is_a_no_op_without_a_syscall() {
     assert!(unsafe { fsync_result(fd) }.is_err());
     js_fs_close_sync(fd as f64);
 }
+
+/// An agent of the test's own: its loop, timers and pool jobs belong to no
+/// other test of this process.
+struct OwnAgent(crate::agent::AgentId);
+
+impl OwnAgent {
+    fn enter() -> Self {
+        let agent = crate::agent::enter_worker_agent();
+        crate::feature_hooks::js_runtime_install_turnloop();
+        Self(agent)
+    }
+}
+
+impl Drop for OwnAgent {
+    fn drop(&mut self) {
+        crate::agent::retire_agent(self.0);
+    }
+}
+
+/// What the request answered: `None` while it is in flight.
+type Answer = std::rc::Rc<std::cell::RefCell<Option<Option<f64>>>>;
+
+fn request(fd: i32, data_only: bool) -> Answer {
+    let answer = Answer::default();
+    let into = answer.clone();
+    request_sync(fd, data_only, undefined(), move |_, error| {
+        *into.borrow_mut() = Some(error);
+    });
+    answer
+}
+
+fn wait_for(answer: &Answer) {
+    for _ in 0..1000 {
+        if answer.borrow().is_some() {
+            return;
+        }
+        crate::turnloop_pool::turn(10);
+    }
+    panic!("the sync was never delivered");
+}
+
+#[test]
+fn a_requested_sync_runs_on_the_pool_and_survives_a_close() {
+    let _global = crate::gc::global_side_table_test_lock();
+    let _agent = OwnAgent::enter();
+    for data_only in [false, true] {
+        let fd = open_scratch("request");
+        let before = crate::turnloop_pool::outstanding();
+        let answer = request(fd, data_only);
+        assert_eq!(crate::turnloop_pool::outstanding(), before + 1);
+        assert!(answer.borrow().is_none(), "answered before the pool ran it");
+        js_fs_close_sync(fd as f64);
+        wait_for(&answer);
+        assert!(answer.borrow().unwrap().is_none(), "the sync failed");
+    }
+}
+
+#[test]
+fn a_requested_sync_reports_the_injected_eio() {
+    let _global = crate::gc::global_side_table_test_lock();
+    let _agent = OwnAgent::enter();
+    for (data_only, syscall) in [(false, "fsync"), (true, "fdatasync")] {
+        let fd = open_scratch("request-eio");
+        inject(EIO);
+        let answer = request(fd, data_only);
+        wait_for(&answer);
+        assert_eio(answer.borrow().unwrap().expect("must fail"), syscall);
+        js_fs_close_sync(fd as f64);
+    }
+}

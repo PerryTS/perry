@@ -9,7 +9,7 @@ import sys
 import unittest
 
 spec = importlib.util.spec_from_file_location(
-    "realm_diff_gate", Path(__file__).parents[4] / 'scripts/realm_diff_gate.py')
+    "realm_diff_gate", Path(__file__).parents[4] / 'scripts/test/realm_diff_gate.py')
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 
@@ -75,7 +75,7 @@ def kept_imports(names):
 
 class ImportNames(unittest.TestCase):
     """An import is kept exactly when R records its import name, checked
-    against names files the compiler wrote (realm-dumps/*.names.json)."""
+    against names files the compiler wrote (tests/fixtures/realm/*.names.json)."""
 
     def names(self, program):
         return json.loads((gate.REFS / f"{program}.names.json").read_text())["names"]

@@ -31,6 +31,9 @@ const LOOK: Duration = Duration::from_millis(100);
 /// Between two lines that say that the analysis still runs.
 const STILL: Duration = Duration::from_secs(10);
 
+/// An analysis that runs this long is not a usual one: most end in seconds.
+const LONG: Duration = Duration::from_secs(60);
+
 /// The step of a limit taken from the memory that is free now, so that the
 /// next build has the same one and finds what an earlier build learnt.
 const STEP: u64 = 256 << 20;
@@ -169,6 +172,7 @@ impl Watch {
             .spawn(move || {
                 let mut told = before.as_secs() / STILL.as_secs();
                 let mut looks = 0u32;
+                let mut warned = false;
                 while let Err(mpsc::RecvTimeoutError::Timeout) = ended.recv_timeout(LOOK) {
                     if let Some(held) = over() {
                         ask(held);
@@ -183,6 +187,13 @@ impl Watch {
                     if tell && steps > told {
                         told = steps;
                         eprintln!("{}", still(ran.as_secs(), host_memory::resident()));
+                    }
+                    // The progress line says that it runs, not what to do.
+                    if compile_line::active()
+                        && ran >= LONG
+                        && !std::mem::replace(&mut warned, true)
+                    {
+                        eprintln!("{}", long(ran.as_secs(), host_memory::resident()));
                     }
                 }
             });
@@ -217,6 +228,14 @@ fn gb(bytes: u64) -> String {
 fn still(secs: u64, held: Option<u64>) -> String {
     let held = held.map_or(String::new(), |held| format!(", {} GB", gb(held)));
     format!("perry: still analysing the program, {secs} s{held}; --facts off builds without it")
+}
+
+fn long(secs: u64, held: Option<u64>) -> String {
+    let held = held.map_or(String::new(), |held| format!(" and {} GB", gb(held)));
+    format!(
+        "The analysis of this program takes very long: {secs} s{held} so far. \
+         To build without it, press Ctrl-C and add --facts off; the program is then slower."
+    )
 }
 
 /// The build goes on without the analysis; the text for the user.
@@ -294,6 +313,15 @@ mod tests {
         for bad in ["", "much", "-1", "NaN", "inf"] {
             assert_eq!(parse(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_long_analysis_says_how_to_build_without_it() {
+        assert_eq!(
+            long(61, Some(7 * G)),
+            "The analysis of this program takes very long: 61 s and 7 GB so far. \
+             To build without it, press Ctrl-C and add --facts off; the program is then slower."
+        );
     }
 
     #[test]

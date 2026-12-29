@@ -11,7 +11,7 @@
 //! `OLD_GEN_IN_USE_BYTES`, `ARENA_TOTAL_BYTES`, `OLD_FREE_BYTES`,
 //! `MALLOC_STATE` and the survivor cells one out-of-line call at a time.
 //!
-//! `scripts/check_thread_locals.py` cannot express this: it ratchets on the
+//! `scripts/check/check_thread_locals.py` cannot express this: it ratchets on the
 //! number of raw `thread_local!` *blocks* per file, so `gc/policy.rs` read as
 //! "6" while declaring 28 cold thread-locals, and the block count does not move
 //! when a declaration is converted alongside a split (`arena/block.rs` went
