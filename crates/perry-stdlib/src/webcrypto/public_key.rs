@@ -110,16 +110,16 @@ pub(super) unsafe fn key_usage_sequence(
 ) -> Result<u32, (String, &'static str)> {
     let value = f64::from_bits(bits);
     let iterator = if JSValue::from_bits(bits).is_pointer() {
-        perry_runtime::symbol::js_get_iterator(value)
+        perry_runtime::symbol::iterator_of(value)
     } else {
-        value
+        None
     };
-    if iterator.to_bits() == bits {
+    let Some(iterator) = iterator else {
         return Err((
             format!("{what} cannot be converted to sequence."),
             "ERR_INVALID_ARG_TYPE",
         ));
-    }
+    };
     // Each element is converted before the next is requested, as WebIDL does.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let iterator = scope.root_nanbox_f64(iterator);
@@ -157,6 +157,17 @@ pub(super) unsafe fn key_usage_sequence(
         index += 1;
     }
     Ok(usages)
+}
+
+/// The `keyUsages` argument of a `SubtleCrypto` method, its `nth` one.
+pub(super) unsafe fn key_usages_argument(
+    usages: &perry_runtime::gc::RuntimeHandle<'_>,
+    method: &str,
+    nth: &str,
+) -> Result<u32, *mut Promise> {
+    let what = format!("Failed to execute '{method}' on 'SubtleCrypto': {nth} argument");
+    key_usage_sequence(usages.get_nanbox_u64(), &what)
+        .map_err(|(message, code)| reject_type_error_with_code(&message, code))
 }
 
 #[unsafe(no_mangle)]

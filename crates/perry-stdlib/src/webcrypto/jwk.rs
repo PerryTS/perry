@@ -63,6 +63,10 @@ unsafe fn import_key(
     {
         return reject_with_dom_exception("NotSupportedError", "Unsupported key format");
     }
+    let usages = match key_usages_argument(&usages_bits, "importKey", "5th") {
+        Ok(usages) => usages,
+        Err(rejection) => return rejection,
+    };
     // Algorithm name — accepts string shorthand ("AES-GCM") or
     // `{ name: "..." }` object form.
     let algo_name = match extract_algo_name(algo_bits.get_nanbox_u64()) {
@@ -273,7 +277,7 @@ unsafe fn import_key(
     let usages = match validate_key_usages(
         key_algo,
         kind,
-        usages_bits.get_nanbox_u64(),
+        usages,
         empty_allowed,
         empty_message,
         bad_message,

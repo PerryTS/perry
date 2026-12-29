@@ -32,8 +32,31 @@ unsafe fn rsa_key_gen_params(algorithm: &perry_runtime::gc::RuntimeHandle<'_>) -
     (modulus_bits, bytes_from_jsvalue(exponent.bits()))
 }
 
+/// The `length` that `dictionary` requires of an AES algorithm: Web IDL's
+/// `[EnforceRange] unsigned short`. Throws when it is missing or does not convert.
+pub(super) unsafe fn aes_key_length(
+    algorithm: &perry_runtime::gc::RuntimeHandle<'_>,
+    dictionary: &str,
+) -> u32 {
+    // The string shorthand has no members.
+    let value = JSValue::from_bits(algorithm.get_nanbox_u64());
+    let length = if value.is_pointer() {
+        object_field_value(value.bits(), b"length")
+    } else {
+        JSValue::undefined()
+    };
+    if length.is_undefined() {
+        throw_missing_member("length", dictionary);
+    }
+    enforce_range(length, "length", u16::MAX.into())
+}
+
 /// Web IDL's `[EnforceRange] unsigned long`.
 pub(super) unsafe fn enforce_range_u32(value: JSValue, name: &str) -> u32 {
+    enforce_range(value, name, u32::MAX)
+}
+
+unsafe fn enforce_range(value: JSValue, name: &str, max: u32) -> u32 {
     use perry_runtime::fs::validate::throw_type_error_with_code;
 
     let fail = |problem: &str, code: &'static str| -> ! {
@@ -59,9 +82,9 @@ pub(super) unsafe fn enforce_range_u32(value: JSValue, name: &str) -> u32 {
         fail("is not a finite number", "ERR_INVALID_ARG_TYPE");
     }
     let number = number.trunc();
-    if !(0.0..=f64::from(u32::MAX)).contains(&number) {
+    if !(0.0..=f64::from(max)).contains(&number) {
         fail(
-            "is outside the expected range of 0 to 4294967295",
+            &format!("is outside the expected range of 0 to {max}"),
             "ERR_OUT_OF_RANGE",
         );
     }
@@ -104,8 +127,6 @@ fn generate_web_rsa_key(
 /// Supported `algorithm` shapes:
 /// - `{ name: "AES-GCM", length: 128 | 192 | 256 }` — generates a random
 ///   AES key.
-/// - String shorthand `"AES-GCM"` defaults to 256-bit per the WebCrypto
-///   convention (jose's `generateSecret('A256GCM')` reaches this).
 /// - `{ name: "ECDSA", namedCurve: "P-256" | "P-384" | "P-521" }` — returns a
 ///   `{ publicKey, privateKey }` CryptoKeyPair that can be used by
 ///   `subtle.sign` / `subtle.verify`.
@@ -118,10 +139,18 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
     extractable_bits: f64,
     usages_bits: f64,
 ) -> *mut Promise {
+    rejecting(|| generate_key(algo_bits, extractable_bits, usages_bits))
+}
+
+unsafe fn generate_key(algo_bits: f64, extractable_bits: f64, usages_bits: f64) -> *mut Promise {
     let extractable = bool_from_jsvalue(extractable_bits.to_bits());
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let algorithm = scope.root_nanbox_f64(algo_bits);
     let key_usages = scope.root_nanbox_f64(usages_bits);
+    let key_usages = match key_usages_argument(&key_usages, "generateKey", "3rd") {
+        Ok(usages) => usages,
+        Err(rejection) => return rejection,
+    };
     let algo_name = match extract_algo_name(algorithm.get_nanbox_u64()) {
         Some(s) => s,
         None => {
@@ -145,7 +174,7 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
         };
         let (private_usages, public_usages) = match validate_key_pair_usages(
             key_algo,
-            key_usages.get_nanbox_u64(),
+            key_usages,
             "Usages cannot be empty when creating a key.",
             "Unsupported key usage for the requested algorithm",
         ) {
@@ -178,7 +207,7 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
     if algo_upper == "ED25519" {
         let (private_usages, public_usages) = match validate_key_pair_usages(
             KeyAlgo::Ed25519,
-            key_usages.get_nanbox_u64(),
+            key_usages,
             "Usages cannot be empty when creating a key.",
             "Unsupported key usage for the requested algorithm",
         ) {
@@ -202,7 +231,7 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
     if algo_upper == "ED448" {
         let (private_usages, public_usages) = match validate_key_pair_usages(
             KeyAlgo::Ed448,
-            key_usages.get_nanbox_u64(),
+            key_usages,
             "Usages cannot be empty when creating a key.",
             "Unsupported key usage for an Ed448 key",
         ) {
@@ -229,7 +258,7 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
     if algo_upper == "X25519" {
         let (private_usages, public_usages) = match validate_key_pair_usages(
             KeyAlgo::X25519,
-            key_usages.get_nanbox_u64(),
+            key_usages,
             "Usages cannot be empty when creating a key.",
             "Unsupported key usage for the requested algorithm",
         ) {
@@ -264,7 +293,7 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
         };
         let (private_usages, public_usages) = match validate_key_pair_usages(
             key_algo,
-            key_usages.get_nanbox_u64(),
+            key_usages,
             "Usages cannot be empty when creating a key.",
             bad_message,
         ) {
@@ -298,7 +327,7 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
     if algo_upper == "X448" {
         let (private_usages, public_usages) = match validate_key_pair_usages(
             KeyAlgo::X448,
-            key_usages.get_nanbox_u64(),
+            key_usages,
             "Usages cannot be empty when creating a key.",
             "Unsupported key usage for the requested algorithm",
         ) {
@@ -331,7 +360,7 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
         let key_algo = ecdh_key_algo_for_curve(curve);
         let (private_usages, public_usages) = match validate_key_pair_usages(
             key_algo,
-            key_usages.get_nanbox_u64(),
+            key_usages,
             "Usages cannot be empty when creating a key.",
             "Unsupported key usage for the requested algorithm",
         ) {
@@ -362,7 +391,7 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
         let key_algo = ecdsa_key_algo_for_curve(curve);
         let (private_usages, public_usages) = match validate_key_pair_usages(
             key_algo,
-            key_usages.get_nanbox_u64(),
+            key_usages,
             "Usages cannot be empty when creating a key.",
             "Unsupported key usage for the requested algorithm",
         ) {
@@ -392,7 +421,7 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
         let usages = match validate_key_usages(
             KeyAlgo::Hmac,
             KeyKind::Secret,
-            key_usages.get_nanbox_u64(),
+            key_usages,
             false,
             "Usages cannot be empty when creating a key.",
             "Unsupported key usage for an HMAC key",
@@ -422,7 +451,7 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
         let usages = match validate_key_usages(
             KeyAlgo::ChaCha20Poly1305,
             KeyKind::Secret,
-            key_usages.get_nanbox_u64(),
+            key_usages,
             false,
             "Usages cannot be empty when creating a key.",
             "Unsupported key usage for a ChaCha20-Poly1305 key",
@@ -489,7 +518,7 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
         let usages = match validate_key_usages(
             key_algo,
             KeyKind::Secret,
-            key_usages.get_nanbox_u64(),
+            key_usages,
             true,
             "Usages cannot be empty when creating a key.",
             bad_message,
@@ -535,8 +564,6 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
     {
         return reject_with_dom_exception("OperationError", "The operation failed");
     }
-    // Read `length` from the algorithm object; default to 256 for the
-    // string-shorthand form.
     let key_algo = if algo_upper == "AES-CBC" {
         KeyAlgo::AesCbc
     } else if algo_upper == "AES-CTR" {
@@ -548,32 +575,17 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
     } else {
         KeyAlgo::AesGcm
     };
-    if algo_upper == "AES-OCB" && algo_is_string {
-        return reject_with_dom_exception(
-            "TypeError",
-            "Failed to normalize algorithm: length is required",
-        );
-    }
+    let length = aes_key_length(&algorithm, "AesKeyGenParams");
     let usages = match validate_key_usages(
         key_algo,
         KeyKind::Secret,
-        key_usages.get_nanbox_u64(),
+        key_usages,
         false,
         "Usages cannot be empty when creating a key.",
         "Unsupported key usage for the requested algorithm",
     ) {
         Ok(u) => u,
         Err((name, message)) => return reject_with_dom_exception(name, message),
-    };
-    let length = match object_field_number(algorithm.get_nanbox_u64(), b"length") {
-        Some(length) => length,
-        None if algo_upper == "AES-OCB" => {
-            return reject_with_dom_exception(
-                "TypeError",
-                "Failed to normalize algorithm: length is required",
-            );
-        }
-        None => 256,
     };
     let byte_len = match (algo_upper.as_str(), length) {
         (_, 128) => 16,
