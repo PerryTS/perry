@@ -106,6 +106,13 @@ pub(crate) fn call_fn_value(fn_value: f64, this_arg: f64, args: &[f64]) -> f64 {
     }
 }
 
+/// The `hasSubscribers` of the tracing channel `closure` is a method of. The
+/// read makes the key and may collect: the table is not borrowed across it.
+fn trace_has_subscribers(closure: *const ClosureHeader) -> bool {
+    let obj = DIAG_TRACES.with(|m| m.borrow().get(&method_id(closure)).map(|t| t.obj));
+    obj.is_some_and(|obj| get_field_value(obj, "hasSubscribers").to_bits() == TAG_TRUE)
+}
+
 /// `traceSync(fn, context, thisArg, ...args)` and `tracePromise(fn, context,
 /// thisArg, ...args)` take a synthetic-arguments rest array: `fn`, `context`,
 /// `thisArg`, then every argument `fn` is called with (Node's
@@ -132,12 +139,7 @@ pub(crate) extern "C" fn diag_trace_sync(
             .map(|t| t.events)
             .unwrap_or([0; 5])
     });
-    let active = DIAG_TRACES.with(|m| {
-        m.borrow()
-            .get(&method_id(closure))
-            .map(|t| get_field_value(t.obj, "hasSubscribers").to_bits() == TAG_TRUE)
-            .unwrap_or(false)
-    });
+    let active = trace_has_subscribers(closure);
     if !active {
         return call_fn_value(fn_value, this_arg, &args);
     }
@@ -225,12 +227,7 @@ pub(crate) extern "C" fn diag_trace_promise(
             .map(|t| t.events)
             .unwrap_or([0; 5])
     });
-    let active = DIAG_TRACES.with(|m| {
-        m.borrow()
-            .get(&method_id(closure))
-            .map(|t| get_field_value(t.obj, "hasSubscribers").to_bits() == TAG_TRUE)
-            .unwrap_or(false)
-    });
+    let active = trace_has_subscribers(closure);
     if !active {
         // Node: `if (!this.hasSubscribers) return ReflectApply(fn, thisArg,
         // args)`: no event, the context untouched.
@@ -395,12 +392,7 @@ pub(crate) extern "C" fn diag_trace_callback(
             .map(|t| t.events)
             .unwrap_or([0; 5])
     });
-    let active = DIAG_TRACES.with(|m| {
-        m.borrow()
-            .get(&method_id(closure))
-            .map(|t| get_field_value(t.obj, "hasSubscribers").to_bits() == TAG_TRUE)
-            .unwrap_or(false)
-    });
+    let active = trace_has_subscribers(closure);
     if !active {
         // Inactive fast path: forward every argument verbatim, no callback
         // validation and no wrapping (matches Node's `ReflectApply(fn,
