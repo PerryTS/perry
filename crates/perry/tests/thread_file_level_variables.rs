@@ -454,6 +454,67 @@ go();",
     );
 }
 
+#[test]
+fn a_class_of_a_function_keeps_its_static_members() {
+    runs(
+        "async function main(n = 4) {
+  class B { static b = n; static hi() { return 'hi' + n; } }
+  class S extends B { static #p = n + 1; static o = { a: [1] }; static name = 'own';
+    static get g() { return S.#p; } static #q() { return this.#p; } static q() { return this.#q(); }
+    static s() { return super.hi(); } v = n; m() { return this.v + 1; } }
+  await 0;
+  run(() => spawn(() => { const i = new S();
+    return [S.g, S.q(), S.o.a, S.b, S.hi(), S.s(), S.name, i.m(), i instanceof B, i.constructor === S].join(); }), () => S.g);
+  const made = [1, 2].map((v) => { class K { static v = v; static k() { return this.v; } } return K; });
+  run(() => spawn(() => made.map((K) => K.v + K.k()).join()), () => made.length);
+  run(() => spawn(() => S), () => 0);
+}
+main();",
+        None,
+        &[
+            "resolved 5,5,1,4,hi4,hi4,own,5,true,true",
+            "resolved 2,4",
+            "rejected true Cannot transfer a class that a function declares",
+        ],
+    );
+}
+
+#[test]
+fn a_static_field_is_read_by_name() {
+    runs(
+        "class T { static z = 1; static s = 'text'; static o: any = { n: 1 }; static m() { return 2; } }
+class U extends T {}
+function go() {
+  const C: any = T;
+  run(() => spawn(() => [C.z, C.s, C.m(), (U as any).z, Object.keys(C).join('')].join()), () => T.z);
+  run(() => spawn(() => { C.z = 5; return C.z; }), () => T.z);
+  run(() => spawn(() => C), () => 0);
+  run(() => spawn(() => C.o.n), () => T.o.n);
+  console.log('ends');
+}
+go();",
+        None,
+        &[
+            "resolved 1,text,2,1,osz",
+            "resolved 5",
+            "held by static field 'T.o'",
+            "ends",
+        ],
+    );
+}
+
+#[test]
+fn a_class_with_a_computed_member_of_a_function_is_refused() {
+    runs(
+        "function make(k: string) { return class { static z = 1; [k]() { return 1; } }; }
+function go() { const A = make('a'), B = make('b');
+  try { spawn(() => [A.z, B.z]); console.log('ran'); } catch (e: any) { console.log(e.message); } }
+go();",
+        None,
+        &["Cannot transfer a class with a computed member name"],
+    );
+}
+
 // ── The callback itself ──────────────────────────────────────────────────────
 
 #[test]

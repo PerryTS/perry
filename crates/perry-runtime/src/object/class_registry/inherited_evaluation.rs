@@ -55,9 +55,12 @@ struct InheritedMember {
 }
 
 /// The computed instance member keys of every class whose definition the
-/// spawner had seen evaluated, sorted by class id.
+/// spawner had seen evaluated, sorted by class id, and the static fields.
 #[derive(Debug, Default)]
-pub struct InheritedEvaluations(Vec<(u32, Box<[InheritedMember]>)>);
+pub struct InheritedEvaluations(
+    Vec<(u32, Box<[InheritedMember]>)>,
+    crate::thread::class_statics::ClassStatics,
+);
 
 impl InheritedEvaluations {
     fn class(&self, class_id: u32) -> Option<&[InheritedMember]> {
@@ -114,9 +117,14 @@ unsafe fn inherited_key(value: f64) -> Option<InheritedKey> {
 /// keys on its own minted holders, else the records it inherited itself.
 pub(crate) fn inherited_evaluations_for_spawn() -> Arc<InheritedEvaluations> {
     let own_inherited = inherited();
+    let mut statics = own_inherited
+        .as_ref()
+        .map(|seed| seed.1.clone())
+        .unwrap_or_default();
+    crate::thread::class_statics::copy_declared(&mut statics);
     let mut out: Vec<(u32, Box<[InheritedMember]>)> = Vec::new();
     let Ok(index) = CLASS_DECLARATIONS.read() else {
-        return Arc::new(InheritedEvaluations(out));
+        return Arc::new(InheritedEvaluations(out, statics));
     };
     for (class_id, decl) in index.entries() {
         if !decl.has_computed_members() {
@@ -151,7 +159,7 @@ pub(crate) fn inherited_evaluations_for_spawn() -> Arc<InheritedEvaluations> {
     }
     drop(index);
     crate::cold_sort::sort_by_u64_key(&mut out, |e| u64::from(e.0));
-    Arc::new(InheritedEvaluations(out))
+    Arc::new(InheritedEvaluations(out, statics))
 }
 
 /// Start the calling worker agent's realm with `evaluations` (before any of
@@ -220,6 +228,34 @@ pub(crate) fn replay_inherited_evaluation(class_id: u32) {
             replay_member(class_id, member, key, undefined);
         }
     }
+}
+
+/// The holder of class `class_id` has its ClassBody static members: give it the
+/// static fields its definition gave the spawner's.
+pub(crate) fn replay_inherited_statics(class_id: u32) {
+    if let Some(seed) = inherited()
+        && let Some(fields) = seed.1.get(&class_id)
+    {
+        crate::thread::class_statics::define(class_id, fields);
+    }
+}
+
+/// Every declared static field this agent's class definitions registered: class
+/// id, name and the address of the compiled slot.
+pub(crate) fn declared_static_slots() -> Vec<(u32, String, usize)> {
+    super::state::CLASS_DECLARED_STATIC_GLOBAL_SLOTS.with(|slots| {
+        slots
+            .borrow()
+            .iter()
+            .flat_map(|(id, fields)| fields.iter().map(|(name, slot)| (*id, name.clone(), *slot)))
+            .collect()
+    })
+}
+
+/// DefineField of a static field, as `js_class_register_static_field` does.
+pub(crate) fn define_static_field(class_id: u32, name: &str, value: f64) {
+    super::class_dynamic_prop_root_store(class_id, name, value);
+    crate::object::class_value::note_static_field_defined(class_id, name);
 }
 
 /// Register computed instance member `member` of `class_id` under `key`,

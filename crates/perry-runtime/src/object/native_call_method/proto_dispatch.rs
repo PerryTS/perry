@@ -73,6 +73,9 @@ pub(crate) unsafe fn fn_proto_receiver_not_callable(object: f64) -> bool {
     if crate::closure::is_closure_ptr(raw) {
         return false; // a real closure is callable
     }
+    if crate::object::is_function_prototype_object_value(object) {
+        return false; // an ordinary object to the runtime, but it has a [[Call]]
+    }
     // A recognized ordinary object (plain object, array, Map, …) is not
     // callable. Unrecognized pointers stay ambiguous (return false).
     is_valid_obj_ptr(raw as *const u8)
