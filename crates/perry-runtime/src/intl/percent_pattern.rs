@@ -9,7 +9,7 @@ type Parts = Vec<(&'static str, String)>;
 
 type Affixes = Option<(Parts, Parts)>;
 
-thread_local! {
+crate::perry_thread_local! {
     /// The last locale and numbering system looked up: a formatter keeps both.
     static LAST: std::cell::RefCell<Option<(String, String, Affixes)>> =
         const { std::cell::RefCell::new(None) };
@@ -19,12 +19,15 @@ thread_local! {
 /// not write: a pattern with an explicit negative subpattern, and a numbering
 /// system the locale has no pattern for (`tr-u-nu-arab`).
 pub(crate) fn affixes(locale: &str, system: &str) -> Affixes {
-    LAST.with_borrow_mut(|last| match last {
-        Some((l, s, found)) if l == locale && s == system => found.clone(),
-        _ => {
-            let found = lookup(locale, system);
-            *last = Some((locale.to_string(), system.to_string(), found.clone()));
-            found
+    LAST.with(|last| {
+        let last = &mut *last.borrow_mut();
+        match last {
+            Some((l, s, found)) if l == locale && s == system => found.clone(),
+            _ => {
+                let found = lookup(locale, system);
+                *last = Some((locale.to_string(), system.to_string(), found.clone()));
+                found
+            }
         }
     })
 }
