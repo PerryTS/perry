@@ -298,14 +298,14 @@ fn array_symbol_shape_carrier_is_a_rewritten_gc_child() {
         });
         let raw = crate::value::js_nanbox_get_pointer(array.get_nanbox_f64()) as usize;
         let before = super::super::shaped_symbols::owner_object(raw).unwrap() as usize;
-        let cycles = crate::gc::copying_minor_cycles();
+        let cycles = crate::gc::collections_run();
         crate::gc::gc_collect_minor();
-        assert!(crate::gc::copying_minor_cycles() > cycles);
+        assert!(crate::gc::collections_run() > cycles);
         let raw = crate::value::js_nanbox_get_pointer(array.get_nanbox_f64()) as usize;
         let after = super::super::shaped_symbols::owner_object(raw).unwrap() as usize;
-        assert_ne!(
-            before, after,
-            "carrier must be rewritten through its owning edge"
+        assert!(
+            crate::gc::kept_in_place(before, after),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         assert_eq!(
             crate::symbol::js_object_get_symbol_property(

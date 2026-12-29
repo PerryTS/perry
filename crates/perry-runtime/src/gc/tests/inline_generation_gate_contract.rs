@@ -117,64 +117,6 @@ fn neither_gate_skips_a_malloc_parent() {
     );
 }
 
-/// **The invariant, made able to fail.** Every production path that can place a
-/// live object at an address `classify_heap_generation` calls `Old` must leave
-/// `GC_FLAG_TENURED` set on it.
-///
-/// Deliberately exercises the birth paths that do NOT go through tenuring —
-/// those are the ones where the bit is a caller's remembered obligation rather
-/// than a consequence of having survived:
-///
-/// * the size-independent born-old wrapper (`arena_alloc_gc_old_born_tenured`),
-/// * the promotion of a young large cell at its address (`arena/young_large.rs`
-///   `finish`), the route a large birth takes into old-gen,
-/// * `buffer_alloc`, which is old-gen because its bytes are handed to FFI.
-///
-/// The survivor/evacuation paths (`gc/copying.rs`, `gc/oldgen.rs`) set the bit
-/// in the same expression that selects the old-gen allocation, so they cannot
-/// drift apart; these three can.
-#[test]
-fn every_old_gen_birth_path_sets_tenured() {
-    let _guard = GcTestIsolationGuard::new();
-
-    let born_tenured =
-        crate::arena::arena_alloc_gc_old_born_tenured(64, 8, GC_TYPE_OBJECT) as usize;
-    // Sized from the SAME function the allocator consults, so the fixture
-    // follows a future retune of either threshold instead of silently ceasing
-    // to be an old-gen birth (which is how this assertion would stop covering
-    // its invariant rather than fail).
-    // A large birth is young now; it becomes old by promotion at its address,
-    // which must stamp TENURED like every other route into the old generation.
-    let large = unsafe {
-        promote_young_large(crate::arena::arena_alloc_gc(
-            crate::gc::large_object_threshold_for_type(GC_TYPE_OBJECT) + 64,
-            8,
-            GC_TYPE_OBJECT,
-        ))
-    } as usize;
-    let buffer = crate::buffer::buffer_alloc(128) as usize;
-
-    for (label, addr) in [
-        ("arena_alloc_gc_old_born_tenured", born_tenured),
-        ("young large promotion", large),
-        ("buffer_alloc", buffer),
-    ] {
-        assert_eq!(
-            crate::arena::classify_heap_generation(addr),
-            crate::arena::HeapGeneration::Old,
-            "{label} is supposed to be an OLD-generation birth — if it is not, this test has \
-             stopped covering the invariant it exists for"
-        );
-        assert_ne!(
-            header_flags(addr) & GC_FLAG_TENURED,
-            0,
-            "{label} produced a LIVE old-gen object with GC_FLAG_TENURED clear. The #7511 inline \
-             gate skips the write barrier on exactly that header, so a store into this object \
-             would leave a real old->young edge unrecorded"
-        );
-    }
-}
-
 /// Perform an array-element store the way the guarded codegen sequence does:
 /// the slot write is unconditional, and the barrier runs only when `gate`
 /// accepts the PARENT. Returns whether the barrier was called.

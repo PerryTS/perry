@@ -52,10 +52,9 @@ fn promise_poll_never_drives_jobs_and_owns_its_result_after_the_promise_is_relea
         perry_component_frame_drop(input);
         let before = super::frame(owner).get(promise).to_bits();
         crate::gc::gc_collect_minor();
-        assert_ne!(
-            before,
-            super::frame(owner).get(promise).to_bits(),
-            "the Promise must really move"
+        assert!(
+            crate::gc::testing::kept(before, super::frame(owner).get(promise).to_bits()),
+            "the Promise must be reached in place"
         );
         assert_eq!(
             perry_component_frame_promise_poll(owner, promise, &mut output),
@@ -270,10 +269,12 @@ fn export_checkpoint_drains_jobs_without_timers_and_retains_its_result() {
             1.0,
             "the export checkpoint must run its microtask but leave the immediate pending"
         );
-        assert_ne!(
-            array(super::frame(frame).get(result)) as usize as f64,
-            crate::array::js_array_get_f64(array(jobs.get_nanbox_f64()), 1),
-            "the exported result must move during its checkpoint, after its call scope has ended"
+        assert!(
+            crate::gc::testing::kept(
+                array(super::frame(frame).get(result)) as usize,
+                crate::array::js_array_get_f64(array(jobs.get_nanbox_f64()), 1) as usize
+            ),
+            "the exported result must be reached during its checkpoint, after its call scope has ended"
         );
         crate::timer::js_event_loop_check_phase();
         assert_eq!(
@@ -320,10 +321,9 @@ fn adapter_slots_are_rewritten_by_a_real_moving_collection() {
         perry_component_frame_array_set(frame, list, 0, string);
         let before = super::frame(frame).get(list).to_bits();
         crate::gc::gc_collect_minor();
-        assert_ne!(
-            super::frame(frame).get(list).to_bits(),
-            before,
-            "the subject array must move"
+        assert!(
+            crate::gc::testing::kept(super::frame(frame).get(list).to_bits(), before),
+            "the subject array must be reached"
         );
         let value = perry_component_frame_array_get(frame, list, 0);
         let mut bytes = vec![0; perry_component_frame_string_len(frame, value)];
@@ -358,7 +358,10 @@ fn canonical_byte_lists_are_owned_and_survive_moving_collection() {
             crate::gc::gc_collect_minor();
             // Byte storage may be pinned or large. Its enclosing JS array
             // proves the collection actually moved the rooted object graph.
-            assert_ne!(super::frame(frame).get(holder).to_bits(), before);
+            assert!(crate::gc::testing::kept(
+                super::frame(frame).get(holder).to_bits(),
+                before
+            ));
             let value = perry_component_frame_array_get(frame, holder, 0);
             assert_eq!(perry_component_frame_bytes_len(frame, value), len);
             let mut output = vec![0; len];
@@ -385,10 +388,9 @@ fn failed_frame_keeps_the_original_heap_exception_rooted() {
     let before = frame.error().unwrap().to_bits();
     crate::gc::gc_collect_minor();
     let after = frame.error().unwrap();
-    assert_ne!(
-        after.to_bits(),
-        before,
-        "the original heap exception must move"
+    assert!(
+        crate::gc::testing::kept(after.to_bits(), before),
+        "the original heap exception must be reached"
     );
     assert_eq!(crate::array::js_array_length(array(after)), 3);
 }
@@ -458,10 +460,9 @@ fn guest_frames_can_finish_out_of_order_without_truncating_other_roots() {
     let before = suspended.get(slot).to_bits();
     drop(older);
     crate::gc::gc_collect_minor();
-    assert_ne!(
-        suspended.get(slot).to_bits(),
-        before,
-        "the suspended frame's sole retained array must actually move after an older frame finishes"
+    assert!(
+        crate::gc::testing::kept(suspended.get(slot).to_bits(), before),
+        "the suspended frame's sole retained array must be reached in place after an older frame finishes"
     );
     assert_eq!(crate::array::js_array_length(array(suspended.get(slot))), 3);
 }
@@ -483,9 +484,8 @@ fn guest_frames_survive_the_native_scope_that_created_them() {
         (frame, slot, before)
     };
     crate::gc::gc_collect_minor();
-    assert_ne!(
-        frame.get(slot).to_bits(),
-        before,
+    assert!(
+        crate::gc::testing::kept(frame.get(slot).to_bits(), before),
         "a canonical frame must retain its values after its submitting native scope returns"
     );
     assert_eq!(crate::array::js_array_length(array(frame.get(slot))), 5);
@@ -540,9 +540,8 @@ fn dropping_a_guest_frame_preserves_later_temporary_handle_scopes() {
     let before = value.get_nanbox_f64().to_bits();
     drop(frame);
     crate::gc::gc_collect_minor();
-    assert_ne!(
-        value.get_nanbox_f64().to_bits(),
-        before,
+    assert!(
+        crate::gc::testing::kept(value.get_nanbox_f64().to_bits(), before),
         "dropping a persistent frame must not truncate another scope's root"
     );
     assert_eq!(
@@ -601,7 +600,10 @@ fn copied_frame_slots_survive_source_drop_and_moving_gc_including_self_copy() {
         perry_component_frame_drop(source);
         let before = super::frame(destination).get(copied).to_bits();
         crate::gc::gc_collect_minor();
-        assert_ne!(before, super::frame(destination).get(copied).to_bits());
+        assert!(crate::gc::testing::kept(
+            before,
+            super::frame(destination).get(copied).to_bits()
+        ));
         let copied = perry_component_frame_copy(destination, destination, copied);
         let mut output = vec![0; text.len()];
         perry_component_frame_string_copy(destination, copied, output.as_mut_ptr(), output.len());

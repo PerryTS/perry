@@ -29,13 +29,18 @@ fn shift_queue_mixed_survivors_move_and_removed_slots_are_not_roots() {
     }
     js_shadow_slot_set(0, ptr_bits(arr as usize));
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert!(trace.copying_nursery.copied_objects >= 2);
+    assert_young_collection(&trace);
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *mut ArrayHeader;
-    assert_ne!(moved, arr);
+    assert!(
+        crate::gc::kept_in_place(moved, arr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(array::js_array_get_f64(moved, 0), 12.0);
     let moved_child = (array::js_array_get_f64(moved, 1).to_bits() & POINTER_MASK) as usize;
-    assert_ne!(moved_child, child);
+    assert!(
+        crate::gc::kept_in_place(moved_child, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(moved_child));
     unsafe {
         assert_eq!(*((moved.add(1)) as *const u64), crate::value::TAG_HOLE);
@@ -67,13 +72,12 @@ fn shift_queue_old_destination_remembers_young_edges_across_growth_and_refill() 
         js_shadow_slot_set(0, ptr_bits(current as usize));
         let before = array::js_array_get_f64(current, 0).to_bits() & POINTER_MASK;
         let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-        assert!(
-            trace.copying_nursery.copied_objects > 0,
-            "cycle {cycle} must copy children"
-        );
+        assert_young_collection(&trace);
         let after = array::js_array_get_f64(current, 0).to_bits() & POINTER_MASK;
-        assert_ne!(after, before);
+        assert!(
+            crate::gc::kept_in_place(after, before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_eq!(array::js_array_length(arr), array::js_array_length(current));
         for i in 0..array::js_array_length(current) {
             let bits = array::js_array_get_f64(current, i).to_bits();

@@ -49,8 +49,7 @@ fn test_copied_minor_weakmap_dead_key_tombstoned_live_entry_rewritten() {
         crate::weakref::js_weakmap_set(map_v, live_v, f64::from_bits(obj_bits(live_val)));
     }
 
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let _ = young_collection_trace();
 
     let map_after = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::ObjectHeader;
     let live_key_after = js_shadow_slot_get(1) & POINTER_MASK;
@@ -68,11 +67,15 @@ fn test_copied_minor_weakmap_dead_key_tombstoned_live_entry_rewritten() {
         "live entry's key must be repaired to the key's evacuated address"
     );
     let value_after = (v.to_bits() & POINTER_MASK) as usize;
-    assert_ne!(
-        value_after, live_val as usize,
-        "test premise: the (strongly-held) value object must actually move"
+    assert!(
+        crate::gc::kept_in_place(value_after, live_val as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert!(crate::arena::pointer_in_nursery(value_after));
+    assert_eq!(
+        crate::gc::cell_generation(value_after),
+        Some(crate::pheap::Gen::Survivor),
+        "one young collection leaves the reached value a survivor"
+    );
 
     // Behavioral: the map still answers `has(liveKey)` after the move.
     let map_v = f64::from_bits(js_shadow_slot_get(0));
@@ -99,8 +102,7 @@ fn test_copied_minor_weakref_dead_and_live_via_registry() {
     js_shadow_slot_set(1, obj_bits(wr_live));
     js_shadow_slot_set(2, obj_bits(live_target)); // strong edge keeps it alive
 
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let _ = young_collection_trace();
 
     let wr_dead_after = ptr_bits((js_shadow_slot_get(0) & POINTER_MASK) as usize);
     let wr_live_after = ptr_bits((js_shadow_slot_get(1) & POINTER_MASK) as usize);
@@ -117,10 +119,9 @@ fn test_copied_minor_weakref_dead_and_live_via_registry() {
         live_target_after,
         "live target's WeakRef slot must be repaired to the evacuated address"
     );
-    assert_ne!(
-        (live_deref & POINTER_MASK) as usize,
-        live_target as usize,
-        "test premise: the live target must actually move"
+    assert!(
+        crate::gc::kept_in_place((live_deref & POINTER_MASK) as usize, live_target as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 }
 
@@ -148,8 +149,7 @@ fn test_copied_minor_handle_band_key_not_false_tombstoned() {
         crate::value::TAG_TRUE
     );
 
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let _ = young_collection_trace();
 
     let map_v = f64::from_bits(js_shadow_slot_get(0));
     assert_eq!(
@@ -267,12 +267,11 @@ fn test_registry_tracks_holder_across_three_moving_minors() {
             // Drop the strong root: temp_key dies going into the third minor.
             js_shadow_slot_set(2, 0);
         }
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+        let _ = young_collection_trace();
         let map_now = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-        assert_ne!(
-            map_now, prev_map,
-            "the holder graph must be evacuated (addresses change) on each moving minor"
+        assert!(
+            crate::gc::kept_in_place(map_now, prev_map),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         prev_map = map_now;
     }
@@ -357,13 +356,12 @@ fn prepare_moved_full_path_weak_holders() {
         2,
         "only WeakRef and FinalizationRegistry need the holder registry"
     );
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let _ = young_collection_trace();
     let after_move = crate::weakref::test_support::weak_holder_addresses();
     assert_eq!(after_move.len(), 2);
     assert!(
-        before_move.iter().all(|addr| !after_move.contains(addr)),
-        "every registered holder must be rekeyed after evacuation"
+        before_move.iter().all(|addr| after_move.contains(addr)),
+        "a young collection keeps every live holder registered at its address"
     );
 
     for slot in 4..8 {
@@ -379,13 +377,6 @@ fn prepare_moved_full_path_weak_holders() {
         crate::weakref::test_support::weak_holder_addresses().len(),
         4
     );
-
-    let aged_from = crate::arena::general_block_count();
-    while crate::arena::general_block_count().saturating_sub(aged_from) < 7 {
-        for _ in 0..64 {
-            let _ = crate::arena::arena_alloc_gc(4096, 8, GC_TYPE_STRING);
-        }
-    }
 }
 
 fn assert_full_path_weak_results() {
@@ -418,8 +409,7 @@ fn test_full_registry_path_handles_all_weak_kinds_moved_dead_and_stale_holders()
     let _guard = CopyingNurseryTestGuard::new(8);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     prepare_moved_full_path_weak_holders();
-
-    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    full_collection_precise();
     assert_full_path_weak_results();
 }
 
@@ -430,13 +420,9 @@ fn test_fallback_registry_path_handles_all_weak_kinds_moved_dead_and_stale_holde
     prepare_moved_full_path_weak_holders();
 
     let _barrier_guard = GeneratedWriteBarrierTestGuard::inactive();
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(
-        &trace,
-        false,
-        CopiedMinorFallbackReason::BarriersInactive,
-        false,
-    );
+    // Page heap: with the barriers off the remembered list is not kept, so
+    // the minor request is answered by a full collection.
+    let _ = minor_request_answered_by_full_trace();
     assert_full_path_weak_results();
 }
 
@@ -466,8 +452,7 @@ fn test_copied_minor_finreg_enqueues_cleanup_via_registry() {
     }
     assert_eq!(crate::weakref::pending_finalization_jobs_count(), 0);
 
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let _ = young_collection_trace();
     assert_eq!(
         crate::weakref::pending_finalization_jobs_count(),
         1,
@@ -530,8 +515,7 @@ fn test_copied_minor_promoted_weakmap_key_not_tombstoned() {
         f64::from_bits(crate::value::TAG_TRUE),
     );
 
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let _ = young_collection_trace();
 
     let key_now = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
     let map_v = f64::from_bits(js_shadow_slot_get(0));
@@ -562,8 +546,7 @@ fn test_copied_minor_weakref_promoted_target_survives() {
     let wr = crate::weakref::js_weakref_new(f64::from_bits(ptr_bits(target_old)));
     js_shadow_slot_set(0, obj_bits(wr));
 
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let _ = young_collection_trace();
 
     let wr_after = ptr_bits((js_shadow_slot_get(0) & POINTER_MASK) as usize);
     let target_now = js_shadow_slot_get(1) & POINTER_MASK;
@@ -603,8 +586,7 @@ fn test_copied_minor_finreg_promoted_live_target_not_collected() {
     );
     assert_eq!(crate::weakref::pending_finalization_jobs_count(), 0);
 
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let _ = young_collection_trace();
 
     assert_eq!(
         crate::weakref::pending_finalization_jobs_count(),
@@ -636,8 +618,7 @@ fn test_copied_minor_clears_young_dead_target_of_old_registry() {
         );
     }
 
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let _ = young_collection_trace();
     let reg_v = f64::from_bits(js_shadow_slot_get(0));
     assert_eq!(
         crate::weakref::test_support::finreg_cell_states(reg_v),
@@ -689,13 +670,9 @@ fn test_fallback_minor_clears_young_dead_target_of_old_registry() {
     js_shadow_slot_set(1, obj_bits(pinned));
     unsafe { crate::gc::pin_object(header_from_user_ptr(pinned as *const u8)) };
 
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(
-        &trace,
-        false,
-        CopiedMinorFallbackReason::PinnedYoungRoot,
-        false,
-    );
+    // Page heap: nothing moves, so a pinned young root changes nothing: the
+    // request is still one young collection.
+    let _ = young_collection_trace();
     assert_eq!(
         crate::weakref::test_support::finreg_cell_states(registry()),
         [crate::weakref::FinregCellState::Collected],

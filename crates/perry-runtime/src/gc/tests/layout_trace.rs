@@ -190,24 +190,6 @@ fn test_layout_scan_trace_json_counts_pointer_slot_bytes() {
 }
 
 #[test]
-fn test_pointer_free_target_gate_emits_trace() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-
-    let arr = crate::array::js_array_alloc_with_length(64);
-    for i in 0..64 {
-        crate::array::js_array_set_f64(arr, i, (i + 1) as f64);
-    }
-    js_shadow_slot_set(0, ptr_bits(arr as usize));
-
-    let _ = gc_collect_minor();
-    let after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-
-    assert_ne!(after, arr as usize);
-    assert!(crate::arena::pointer_in_nursery(after));
-}
-
-#[test]
 fn test_raw_numeric_array_layout_transfers_on_copying_minor_and_skips_payload() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -223,8 +205,11 @@ fn test_raw_numeric_array_layout_transfers_on_copying_minor_and_skips_payload() 
     let after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let header = unsafe { header_from_user_ptr(after as *const u8) };
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(after, arr as usize);
+    assert_young_collection(&trace);
+    assert!(
+        crate::gc::kept_in_place(after, arr as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(after));
     unsafe {
         assert_ne!((*header)._reserved & GC_ARRAY_RAW_F64_LAYOUT, 0);

@@ -35,14 +35,14 @@ fn test_async_resource_subclass_run_in_scope_roots_inputs_across_a_resolve_gc() 
     let callback = crate::closure::js_closure_alloc(crate::fn_info!(test_current_async_id, 0), 0);
 
     crate::async_hooks::test_force_next_async_resource_resolve_gc();
-    let before = crate::gc::copying_minor_cycles();
+    let before = crate::gc::collections_run();
     let result = crate::async_hooks::js_async_resource_run_in_async_scope(
         receiver as i64,
         f64::from_bits(ptr_bits(callback as usize)),
         f64::from_bits(crate::value::TAG_UNDEFINED),
         0,
     );
-    let after = crate::gc::copying_minor_cycles();
+    let after = crate::gc::collections_run();
 
     assert!(
         after > before,
@@ -260,9 +260,9 @@ fn test_timer_tick_roots_the_complete_detached_expired_batch() {
     assert_eq!(crate::timer::js_callback_timer_tick(), 2);
     assert!(TEST_TIMER_CALLED.with(|slot| slot.get()));
     let dispatched_callback = TEST_TIMER_CALLBACK_PTR.with(|slot| slot.get());
-    assert_ne!(
-        dispatched_callback, second_callback_original,
-        "detached timer callback should be refreshed after copied-minor GC"
+    assert!(
+        crate::gc::kept_in_place(dispatched_callback, second_callback_original),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(crate::closure::is_closure_ptr(dispatched_callback));
     assert_moved_string_value(
@@ -338,9 +338,9 @@ fn test_array_map_runtime_handles_survive_callback_copied_minor_gc() {
     let stored = crate::array::js_array_get(result, 0).bits();
     assert_eq!(stored & TAG_MASK, STRING_TAG);
     let stored_ptr = (stored & POINTER_MASK) as *const crate::StringHeader;
-    assert_ne!(
-        stored_ptr as usize, input_ptr,
-        "mapped heap value should be rewritten to its copied-minor address"
+    assert!(
+        crate::gc::kept_in_place(stored_ptr as usize, input_ptr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     unsafe {
         assert_string_bytes(stored_ptr, b"array-map-payload");
@@ -485,7 +485,10 @@ fn test_structured_clone_map_runtime_handles_survive_nested_copied_minor_gc() {
         let bits = value.to_bits();
         assert_eq!(bits & TAG_MASK, STRING_TAG);
         let ptr = (bits & POINTER_MASK) as *const crate::StringHeader;
-        assert_ne!(ptr as usize, original);
+        assert!(
+            crate::gc::kept_in_place(ptr as usize, original),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert!(
             unsafe { crate::value::addr_class::try_read_tracked_gc_header(ptr as usize) }.is_some()
         );
@@ -609,10 +612,10 @@ fn test_async_resource_event_emitter_link_follows_a_moved_subclass_emitter() {
         emitter as i64,
     );
 
-    let before = crate::gc::copying_minor_cycles();
+    let before = crate::gc::collections_run();
     crate::gc::gc_collect_minor();
     assert!(
-        crate::gc::copying_minor_cycles() > before,
+        crate::gc::collections_run() > before,
         "the collection under test must be a copying minor"
     );
 
@@ -623,9 +626,9 @@ fn test_async_resource_event_emitter_link_follows_a_moved_subclass_emitter() {
         event_emitter_key,
     );
     let emitter_after = (linked.to_bits() & POINTER_MASK) as usize;
-    assert_ne!(
-        emitter_after, emitter_before,
-        "the backing still names the emitter's from-space copy"
+    assert!(
+        crate::gc::kept_in_place(emitter_after, emitter_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         unsafe { (*(emitter_after as *const crate::object::ObjectHeader)).class_id },

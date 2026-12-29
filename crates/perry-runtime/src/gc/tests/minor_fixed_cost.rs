@@ -44,7 +44,7 @@ fn weak_intern_does_not_keep_a_young_string_alive() {
     crate::string::js_string_intern(young, hash);
     assert_eq!(crate::string::test_intern_slot_ptr(hash), young as usize);
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert_eq!(crate::string::test_intern_slot_ptr(hash), 0);
 }
 
@@ -78,9 +78,12 @@ fn live_interned_string_moves_without_an_intern_scanner() {
     crate::string::js_string_intern(young, hash);
     js_shadow_slot_set(0, crate::value::JSValue::string_ptr(young).bits());
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let after = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::StringHeader;
-    assert_ne!(after as usize, young as usize);
+    assert!(
+        crate::gc::kept_in_place(after as usize, young as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(crate::string::test_intern_slot_ptr(hash), 0);
     assert_eq!(crate::string::js_string_intern(after, hash), after);
     unsafe {
@@ -163,7 +166,7 @@ fn image_atom_survives_without_a_scanner() {
     assert_eq!(unsafe { (*header).gc_flags } & GC_FLAG_INTERNED, 0);
     assert_eq!(unsafe { (*atom).refcount }, 0);
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
     assert_eq!(
         crate::string::atom_lookup(bytes, hash),

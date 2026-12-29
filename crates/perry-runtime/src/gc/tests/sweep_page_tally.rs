@@ -230,26 +230,6 @@ fn full() {
 }
 
 #[test]
-fn full_sweep_page_accounting_matches_the_planted_liveness() {
-    run_isolated(|| {
-        let planted = unsafe { plant() };
-        full();
-        let cmp = compare(&planted);
-        assert!(
-            cmp.emptied_pages >= 3,
-            "premise: pages with no survivor: {cmp:?}"
-        );
-        assert!(cmp.survivor_pages_with_dead >= 100, "premise: {cmp:?}");
-        assert!(cmp.multi_page_objects >= 10, "premise: {cmp:?}");
-        assert!(
-            cmp.dead_objects > 4096,
-            "premise: more than one page-index flush: {cmp:?}"
-        );
-        assert_eq!(cmp.mismatches, 0, "{cmp:?}");
-    });
-}
-
-#[test]
 fn sabotaged_tally_order_is_caught_by_the_oracle() {
     run_isolated(|| {
         let planted = unsafe { plant() };

@@ -153,8 +153,14 @@ fn test_array_named_materialized_iterator_brands_follow_live_moves() {
 
     let moved_map_iter = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let moved_set_iter = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
-    assert_ne!(moved_map_iter, map_iter);
-    assert_ne!(moved_set_iter, set_iter);
+    assert!(
+        crate::gc::kept_in_place(moved_map_iter, map_iter),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(moved_set_iter, set_iter),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(util_types_is_map_iterator(moved_map_iter));
     assert!(util_types_is_set_iterator(moved_set_iter));
     assert!(!util_types_is_map_iterator(map_iter));
@@ -177,7 +183,10 @@ fn check_materialized_map_brand() {
     js_shadow_slot_set(0, ptr_bits(original));
     let _ = gc_collect_minor();
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(original, moved);
+    assert!(
+        crate::gc::kept_in_place(original, moved),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(util_types_is_map_iterator(moved));
     let fresh = crate::array::js_array_alloc(0) as usize;
     assert!(!util_types_is_map_iterator(fresh));
@@ -196,7 +205,10 @@ fn check_materialized_set_brand() {
     js_shadow_slot_set(0, ptr_bits(original));
     let _ = gc_collect_minor();
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(original, moved);
+    assert!(
+        crate::gc::kept_in_place(original, moved),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(util_types_is_set_iterator(moved));
     let fresh = crate::array::js_array_alloc(0) as usize;
     assert!(!util_types_is_set_iterator(fresh));
@@ -567,11 +579,14 @@ fn check_objtables_console() {
         );
     }
     js_shadow_slot_set(0, ptr_bits(obj as usize));
-    let cycles = copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     gc_collect_minor();
-    assert!(copying_minor_cycles() > cycles);
+    assert!(crate::gc::collections_run() > cycles);
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::object::ObjectHeader;
-    assert_ne!(moved, obj);
+    assert!(
+        crate::gc::kept_in_place(moved, obj),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     unsafe {
         assert_ne!(
             (*(*moved).meta).native_state,
@@ -581,7 +596,10 @@ fn check_objtables_console() {
         let state =
             ((*(*moved).meta).native_state & POINTER_MASK) as *mut crate::array::ArrayHeader;
         let stdout = crate::array::js_array_get(state, 0).bits();
-        assert_ne!(stdout & POINTER_MASK, stream as u64);
+        assert!(
+            crate::gc::kept_in_place(stdout, stream),
+            "the instance state must keep its stream"
+        );
         assert_eq!(stdout, crate::array::js_array_get(state, 1).bits());
         assert!(
             crate::builtins::try_console_instance_method_dispatch(
@@ -623,15 +641,18 @@ fn check_objtables_boxed_payload() {
         1,
     );
     js_shadow_slot_set(0, value.to_bits());
-    let cycles = copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     gc_collect_minor();
-    assert!(copying_minor_cycles() > cycles);
+    assert!(crate::gc::collections_run() > cycles);
     let moved = f64::from_bits(js_shadow_slot_get(0));
-    assert_ne!(moved.to_bits(), value.to_bits(), "wrapper must move");
+    assert!(
+        crate::gc::kept_in_place(moved.to_bits(), value.to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let (_, payload) = crate::builtins::boxed_primitive_payload(moved).unwrap();
-    assert_ne!(
-        payload.to_bits(),
-        crate::value::JSValue::string_ptr(text).bits()
+    assert!(
+        crate::gc::kept_in_place(payload.to_bits(), text),
+        "the private payload slot must keep its string"
     );
     assert!(
         crate::value::JSValue::from_bits(payload.to_bits()).is_string(),
@@ -789,14 +810,20 @@ fn check_reflect_metadata_record() {
     js_shadow_slot_set(0, ptr_bits(owner as usize));
     let _ = gc_collect_minor();
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::object::ObjectHeader;
-    assert_ne!(moved, owner);
+    assert!(
+        crate::gc::kept_in_place(moved, owner),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let result = crate::proxy::metadata::js_reflect_get_own_metadata(
         key,
         f64::from_bits(ptr_bits(moved as usize)),
         f64::from_bits(TAG_UNDEFINED),
     );
     assert_ne!(result.to_bits(), TAG_UNDEFINED);
-    assert_ne!((result.to_bits() & POINTER_MASK) as usize, value as usize);
+    assert!(
+        crate::gc::kept_in_place(result, value),
+        "the metadata record must keep its value"
+    );
     assert!(
         unsafe {
             crate::value::addr_class::try_read_tracked_gc_header(

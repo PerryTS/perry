@@ -17,7 +17,10 @@ use super::*;
 /// CommonJS records it had published. The error, to throw on.
 #[cold]
 #[inline(never)]
-pub(super) fn finish(boundary: u64, error: crate::exception::Caught) -> crate::exception::Caught {
+pub(super) fn leave_failed_body(
+    boundary: u64,
+    error: crate::exception::Caught,
+) -> crate::exception::Caught {
     let scope = crate::gc::RuntimeHandleScope::new();
     let error = error.root(&scope);
     // Rooted before the registry lets go of them.

@@ -254,12 +254,14 @@ fn pending_component_promises_move_preserve_context_and_rejection_identity() {
             .unwrap()
             .to_bits();
         crate::gc::gc_collect_minor();
-        assert_ne!(
-            before,
-            unsafe { payload::link_event_owner(link) }
-                .unwrap()
-                .to_bits(),
-            "operation must actually move"
+        assert!(
+            crate::gc::testing::kept(
+                before,
+                unsafe { payload::link_event_owner(link) }
+                    .unwrap()
+                    .to_bits()
+            ),
+            "operation must be reached in place"
         );
         if reject {
             crate::promise::js_promise_reject(
@@ -590,10 +592,9 @@ fn queued_calls_retain_resource_wrappers_after_the_argument_array_is_mutated() {
         !JSValue::from_bits(item.to_bits()).is_undefined(),
         "encoded resource must stay alive before native lowering commits"
     );
-    assert_ne!(
-        item.to_bits(),
-        before,
-        "retained resource must actually move"
+    assert!(
+        crate::gc::testing::kept(item.to_bits(), before),
+        "retained resource must be reached in place"
     );
     js_component_dispose(component.get_nanbox_f64());
     assert_eq!(pump(), 1);

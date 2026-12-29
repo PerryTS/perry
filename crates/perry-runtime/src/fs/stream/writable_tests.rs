@@ -111,10 +111,9 @@ fn a_long_queue_survives_a_collection_and_drains_in_order() {
 
     let before = stream.get_nanbox_u64();
     crate::gc::gc_collect_minor();
-    assert_ne!(
-        before,
-        stream.get_nanbox_u64(),
-        "the stream must have moved"
+    assert!(
+        crate::gc::kept_in_place(before, stream.get_nanbox_u64()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 
     drain_turns();
@@ -196,10 +195,9 @@ fn a_destroy_during_a_write_closes_the_fd_after_it() {
     crate::gc::gc_collect_minor();
     let (_, _, after) = request();
     let callback = |request: Option<(f64, f64)>| request.expect("destroy waits").1.to_bits();
-    assert_ne!(
-        callback(before),
-        callback(after),
-        "the collection rewrote it"
+    assert!(
+        crate::gc::kept_in_place(callback(before), callback(after)),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 
     drain_turns();

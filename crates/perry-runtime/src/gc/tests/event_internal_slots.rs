@@ -55,12 +55,15 @@ fn check_event_symbols() {
                 .to_bits();
         let _ = gc_collect_minor();
         let after = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::ObjectHeader;
-        assert_ne!(after, owner, "premise: the owner must move");
+        assert!(
+            crate::gc::kept_in_place(after, owner),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         let child_after =
             crate::event_target::state::get_slot(after, crate::event_target::state::LISTENERS)
                 .to_bits();
-        assert_ne!(
-            child_after, before,
+        assert!(
+            crate::gc::kept_in_place(child_after, before),
             "the symbol slot must mark and rewrite its child"
         );
         assert!(
@@ -112,9 +115,9 @@ fn promoted_event_symbol_property_barrier_keeps_a_new_child() {
             crate::event_target::state::get_slot(owner, crate::event_target::state::LISTENERS)
                 .to_bits()
                 & POINTER_MASK;
-        assert_ne!(
-            after as usize, child as usize,
-            "the child must move through the remembered edge"
+        assert!(
+            crate::gc::kept_in_place(after as usize, child as usize),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         assert!(crate::value::addr_class::try_read_tracked_gc_header(after as usize).is_some());
     }

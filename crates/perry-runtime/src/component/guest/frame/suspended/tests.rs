@@ -123,10 +123,9 @@ fn pending_imports_keep_heap_frames_and_als_through_moving_gc_and_reverse_c_resu
         }
         let before = frame(entries[0].1).get(entries[0].3).to_bits();
         crate::gc::gc_collect_minor();
-        assert_ne!(
-            before,
-            frame(entries[0].1).get(entries[0].3).to_bits(),
-            "the retained input must actually move"
+        assert!(
+            crate::gc::testing::kept(before, frame(entries[0].1).get(entries[0].3).to_bits()),
+            "the retained input must be reached in place"
         );
         for index in [1, 0] {
             let (parent, pointer, slot, value) = entries[index];

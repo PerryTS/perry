@@ -249,7 +249,7 @@ fn z9_moving_gc_inside_data_keeps_the_output_correct() {
     let _no_stack = super::support::ConservativeScanDisabledGuard::new();
     // The bytes a chunk moved out of read as poison, so a slice held across
     // the move cannot pass by reading the stale copy.
-    let copies_before = crate::gc::copying_minor_cycles();
+    let copies_before = crate::gc::collections_run();
     Z9_MOVED.with(|m| m.set(0));
     let scope = crate::gc::RuntimeHandleScope::new();
     let rot = scope.root_nanbox_f64(new_rot13(Rot13Opts {
@@ -282,7 +282,7 @@ fn z9_moving_gc_inside_data_keeps_the_output_correct() {
     let moved = Z9_MOVED.with(|m| m.get());
     eprintln!(
         "z9: chunk moved under a step {moved} times; copying minors {}",
-        crate::gc::copying_minor_cycles() - copies_before
+        crate::gc::collections_run() - copies_before
     );
     assert!(moved > 0, "the witness is armed: a chunk moved mid-write");
     let expected = rot13_bytes(text.repeat(4).as_bytes(), 1);

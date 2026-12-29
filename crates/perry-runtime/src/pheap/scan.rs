@@ -253,12 +253,58 @@ pub const NOEND: u16 = 16;
 /// No stack word at all (registers only) / not the half of the range next to the origin.
 pub const NOSTACK: u16 = 32;
 pub const LOWHALF: u16 = 64;
-/// A/B word, TO BE DELETED BEFORE THE LANDING: the bias form reads as the raw form does (`word + floor`
-/// anywhere in `[header, end]` names the cell), which was the default before the exact-start rule.
-pub const LOOSEBIAS: u16 = 128;
 /// The scan skips the captured FP callee-saved registers / the general ones.
 pub const NOFPREG: u16 = 256;
 pub const NOGPREG: u16 = 512;
+/// The collection does not visit the runtime handle stack / the shadow slots.
+pub const NOHANDLES: u16 = 1024;
+pub const NOSHADOW: u16 = 2048;
+
+/// Every `PHEAP_SABOTAGE` word. The scan, the cycle and the heap each decode their own words from it.
+pub const SABOTAGE_WORDS: [&str; 21] = [
+    "noregs",
+    "halfstack",
+    "noheader",
+    "nobias",
+    "noend",
+    "nostack",
+    "lowhalf",
+    "nofpreg",
+    "nogpreg",
+    "nohandles",
+    "noshadow",
+    "remembered",
+    "repair",
+    "dirty",
+    "births",
+    "edge",
+    "dirtybit",
+    "stay",
+    "fullread",
+    "heldbound",
+    "committed",
+];
+
+/// The words `PHEAP_SABOTAGE` names. A word that is not in `SABOTAGE_WORDS` ends the process: a run
+/// with a misspelled word would otherwise report its sabotage as not caught.
+pub fn sabotage_words() -> Vec<&'static str> {
+    let Ok(named) = std::env::var("PHEAP_SABOTAGE") else {
+        return Vec::new();
+    };
+    named
+        .split(',')
+        .filter(|word| !word.is_empty())
+        .map(
+            |word| match SABOTAGE_WORDS.iter().find(|known| **known == word) {
+                Some(known) => *known,
+                None => fatal(&format!(
+                    "PHEAP_SABOTAGE={word}: not a sabotage word ({})",
+                    SABOTAGE_WORDS.join("|")
+                )),
+            },
+        )
+        .collect()
+}
 // Cells seeded by a register word (read last: no stack word named them) and by a word of the upper half.
 #[thread_local]
 pub static REG_ONLY: Tls<u64> = Tls::new(0);
@@ -311,22 +357,21 @@ fn read_env() -> u8 {
         )),
     };
     let mut sabotage = 0u16;
-    if let Ok(words) = std::env::var("PHEAP_SABOTAGE") {
-        for word in words.split(',') {
-            sabotage |= match word {
-                "noregs" => NOREGS,
-                "halfstack" => HALFSTACK,
-                "noheader" => NOHEADER,
-                "nobias" => NOBIAS,
-                "noend" => NOEND,
-                "nostack" => NOSTACK,
-                "lowhalf" => LOWHALF,
-                "loosebias" => LOOSEBIAS,
-                "nofpreg" => NOFPREG,
-                "nogpreg" => NOGPREG,
-                _ => 0,
-            };
-        }
+    for word in sabotage_words() {
+        sabotage |= match word {
+            "noregs" => NOREGS,
+            "halfstack" => HALFSTACK,
+            "noheader" => NOHEADER,
+            "nobias" => NOBIAS,
+            "noend" => NOEND,
+            "nostack" => NOSTACK,
+            "lowhalf" => LOWHALF,
+            "nofpreg" => NOFPREG,
+            "nogpreg" => NOGPREG,
+            "nohandles" => NOHANDLES,
+            "noshadow" => NOSHADOW,
+            _ => 0,
+        };
     }
     SABOTAGE.set(sabotage);
     let mut keeps = 0u8;
@@ -522,6 +567,13 @@ pub fn sabotage() -> u16 {
     SABOTAGE.get()
 }
 
+/// Tests: what this thread's scans leave out (`gc::testing::rooted_only`).
+/// Returns what they left out before.
+pub fn set_sabotage(bits: u16) -> u16 {
+    mode();
+    SABOTAGE.replace(bits)
+}
+
 #[cold]
 #[inline(never)]
 pub fn fatal(what: &str) -> ! {
@@ -621,7 +673,7 @@ pub fn for_each_word(f: &mut dyn FnMut(u64, usize)) -> (usize, usize) {
 
 fn raw(a: usize, bias: bool, sabotage: u16, f: &mut dyn FnMut(Cell, Form)) {
     let (holds, ends) = cells_named(a);
-    if bias && sabotage & LOOSEBIAS == 0 {
+    if bias {
         if let Some(cell) = holds {
             if a == cell.header as usize + crate::gc::GC_HEADER_SIZE {
                 f(cell, Form::Bias);
@@ -632,9 +684,7 @@ fn raw(a: usize, bias: bool, sabotage: u16, f: &mut dyn FnMut(Cell, Form)) {
     if let Some(cell) = holds {
         let header = cell.header as usize;
         if !(sabotage & NOHEADER != 0 && a < header + 8) {
-            let form = if bias {
-                Form::Bias
-            } else if a == header + 8 {
+            let form = if a == header + 8 {
                 Form::Start
             } else if a == header {
                 Form::Header
@@ -646,7 +696,7 @@ fn raw(a: usize, bias: bool, sabotage: u16, f: &mut dyn FnMut(Cell, Form)) {
     }
     if let Some(cell) = ends {
         if sabotage & NOEND == 0 {
-            f(cell, if bias { Form::Bias } else { Form::End });
+            f(cell, Form::End);
         }
     }
 }

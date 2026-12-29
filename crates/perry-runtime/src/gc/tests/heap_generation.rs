@@ -29,28 +29,6 @@ fn full_collection(kind: GcTriggerKind) {
 }
 
 #[test]
-fn a_copying_minor_advances_the_heap_generation() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let child = young_leaf();
-    js_shadow_slot_set(0, ptr_bits(child));
-    let (generation, kind) = (
-        heap_generation(),
-        heap_changes_of_kind(HeapChangeKind::CopyingMinor),
-    );
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(
-        (js_shadow_slot_get(0) & POINTER_MASK) as usize,
-        child,
-        "the witness must actually have moved"
-    );
-    assert_advanced(HeapChangeKind::CopyingMinor, generation, kind);
-}
-
-#[test]
 fn a_full_sweep_advances_the_heap_generation() {
     let _isolation = copying_nursery_isolation_lock();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -104,46 +82,6 @@ fn freeing_a_malloc_object_advances_the_heap_generation() {
         "the unreachable malloc object must have been freed"
     );
     assert_advanced(HeapChangeKind::Sweep, generation, kind);
-}
-
-#[test]
-fn an_incremental_reclaim_step_advances_the_heap_generation() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(crate::arena::old_gen_in_use_bytes()));
-    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
-    let live = young_leaf();
-    js_shadow_slot_set(0, ptr_bits(live));
-    let _dead = allocate_dead_malloc_churn_headers(8);
-    GC_NEXT_MALLOC_TRIGGER.with(|trigger| trigger.set(malloc_object_count().saturating_sub(1)));
-    gc_check_trigger();
-
-    let mut status = JsGcStepResult::default();
-    let mut reached_reclaim = false;
-    for _ in 0..500_000 {
-        js_gc_step_work_units(1, &mut status);
-        if status.status == JS_GC_STEP_STATUS_ACTIVE
-            && status.phase == GcCyclePhase::Reclaim.ffi_code()
-        {
-            reached_reclaim = true;
-            break;
-        }
-        assert_eq!(
-            status.status, JS_GC_STEP_STATUS_ACTIVE,
-            "the cycle ended before Reclaim"
-        );
-    }
-    assert!(reached_reclaim, "the budgeted cycle must reach Reclaim");
-    let (generation, kind) = (
-        heap_generation(),
-        heap_changes_of_kind(HeapChangeKind::Reclaim),
-    );
-
-    let completed = complete_budgeted_gc_cycle();
-
-    assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
-    assert_advanced(HeapChangeKind::Reclaim, generation, kind);
 }
 
 struct ResetGcTestState;

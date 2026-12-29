@@ -30,7 +30,10 @@ fn committed_loans_block_disposal_and_transfer_until_every_borrower_retires() {
     assert_eq!(get(data(owner.get_nanbox_f64()), BORROW_COUNT), 2.0);
     let before = owner.get_nanbox_f64().to_bits();
     crate::gc::gc_collect_minor();
-    assert_ne!(before, owner.get_nanbox_f64().to_bits());
+    assert!(crate::gc::testing::kept(
+        before,
+        owner.get_nanbox_f64().to_bits()
+    ));
     for remaining in [2.0, 1.0] {
         assert!(
             crate::exception::catch_js_throw(|| method(owner.get_nanbox_f64(), b"dispose"))

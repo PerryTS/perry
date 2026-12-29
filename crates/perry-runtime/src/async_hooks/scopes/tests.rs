@@ -72,10 +72,12 @@ fn check_context(with_metadata: bool) {
     async_context::set_store(token.token(), 17.0);
     let old_snapshot = snapshot.get_raw_mut_ptr::<async_context::AsyncSnapshotHolder>() as usize;
     crate::gc::gc_collect_minor();
-    assert_ne!(
-        snapshot.get_raw_mut_ptr::<async_context::AsyncSnapshotHolder>() as usize,
-        old_snapshot,
-        "the captured context holder must actually move"
+    assert!(
+        crate::gc::kept_in_place(
+            snapshot.get_raw_mut_ptr::<async_context::AsyncSnapshotHolder>() as usize,
+            old_snapshot
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(
         JSValue::from_bits(

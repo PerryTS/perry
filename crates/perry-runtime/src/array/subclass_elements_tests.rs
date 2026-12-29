@@ -45,9 +45,9 @@ fn the_elements_edge_survives_moving_gc_and_keeps_the_inner_array_alive() {
     crate::array::js_array_set_f64(grown, 0, 11.0);
     assert_eq!(unsafe { (*grown).length }, 4);
 
-    let before_cycles = crate::gc::copying_minor_cycles();
+    let before_cycles = crate::gc::collections_run();
     let _ = crate::gc::gc_collect_minor();
-    assert!(crate::gc::copying_minor_cycles() > before_cycles);
+    assert!(crate::gc::collections_run() > before_cycles);
 
     let live = live_obj(receiver_h.get_nanbox_f64());
     let elements = unsafe { elements_of(live) };
@@ -55,9 +55,9 @@ fn the_elements_edge_survives_moving_gc_and_keeps_the_inner_array_alive() {
         !elements.is_null(),
         "the edge must be rewritten, not dropped"
     );
-    assert_ne!(
-        elements, grown,
-        "forced evacuation must have moved the inner array"
+    assert!(
+        crate::gc::kept_in_place(elements, grown),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let header = unsafe { crate::value::addr_class::try_read_gc_header(elements as usize) }
         .expect("the moved inner array is a live heap object");

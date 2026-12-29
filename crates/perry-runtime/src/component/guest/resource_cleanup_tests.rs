@@ -100,10 +100,9 @@ fn collected_owners_drop_once_while_borrows_and_reused_handles_remain_live() {
     crate::gc::gc_collect_minor();
     let moved = crate::weakref::js_weakref_deref(weak.get_nanbox_f64());
     assert!(!JSValue::from_bits(moved.to_bits()).is_undefined());
-    assert_ne!(
-        moved.to_bits(),
-        original,
-        "borrowed owner must actually move"
+    assert!(
+        crate::gc::testing::kept(moved.to_bits(), original),
+        "borrowed owner must be reached in place"
     );
     crate::promise::js_promise_run_microtasks();
     assert_eq!(COLLECTED.load(Ordering::SeqCst), (1 << 8) + (1 << 24));

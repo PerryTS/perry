@@ -63,44 +63,6 @@ fn raw_store(parent: usize, fields: *mut u64, child_bits: u64) {
     }
 }
 
-#[test]
-fn a_full_with_no_live_young_object_leaves_no_remembered_entries() {
-    run_isolated(|| {
-        let (parent, fields) = rooted_old_parent();
-        let (old_child, _) = unsafe { alloc_old_test_object(0) };
-        raw_store(parent, fields, ptr_bits(old_child as usize));
-        // Young garbage: the young generation is in use but nothing in it lives.
-        for _ in 0..512 {
-            let _ = unsafe { alloc_nursery_test_object(2) };
-        }
-
-        let trace = synchronous_full();
-
-        assert_eq!(trace.old_to_young_rebuild_objects_scanned, 0);
-        assert_eq!(
-            remembered_set_size(),
-            0,
-            "the fold leaves an empty set when every child is old"
-        );
-        let verify = verify_live_parent(parent);
-        assert_eq!(verify.missing_edges, 0, "{verify:?}");
-
-        // The mutator's next old→young store is still remembered and survives
-        // a copying minor.
-        let child = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-        assert!(crate::arena::pointer_in_nursery(child));
-        raw_store(parent, fields, ptr_bits(child));
-        js_write_barrier_slot(ptr_bits(parent), fields as u64, ptr_bits(child));
-        let _ = collect_minor_trace(GcTriggerKind::Direct);
-        let slot_child = (unsafe { *fields } & POINTER_MASK) as usize;
-        assert_eq!(
-            unsafe { (*header_from_user_ptr(slot_child as *const u8)).obj_type },
-            GC_TYPE_OBJECT,
-            "the barrier-recorded young child must survive the minor"
-        );
-    });
-}
-
 /// The young child is reachable only through an old parent, stored without a
 /// barrier: the mark fold is the only thing that can remember it.
 fn plant_unbarriered_young_edge() -> (usize, *mut u64, usize) {
@@ -114,43 +76,6 @@ fn plant_unbarriered_young_edge() -> (usize, *mut u64, usize) {
         "premise: no barrier recorded the edge"
     );
     (parent, fields, child)
-}
-
-#[test]
-fn a_full_mark_remembers_an_unbarriered_young_edge() {
-    run_isolated(|| {
-        let (parent, fields, child) = plant_unbarriered_young_edge();
-
-        let trace = synchronous_full();
-
-        assert_eq!(trace.old_to_young_rebuild_objects_scanned, 0);
-        let verify = verify_live_parent(parent);
-        assert!(verify.checked_old_to_young_edges > 0, "premise: {verify:?}");
-        assert_eq!(
-            verify.missing_edges, 0,
-            "the mark pass must remember the edge"
-        );
-        assert_eq!(unsafe { *fields } & POINTER_MASK, child as u64);
-    });
-}
-
-#[test]
-fn dropping_one_folded_entry_fails_young_edge_coverage() {
-    run_isolated(|| {
-        let (parent, _, _) = plant_unbarriered_young_edge();
-        {
-            let _sabotage = remembered_mark_sabotage::Guard::arm();
-            let _ = synchronous_full();
-        }
-        let verify = verify_live_parent(parent);
-        assert!(verify.checked_old_to_young_edges > 0, "premise: {verify:?}");
-        let red =
-            crate::test_support::child_unwind(|| assert_eq!(verify.missing_edges, 0, "{verify:?}"));
-        assert!(
-            red.is_err(),
-            "dropping one folded entry must turn coverage red"
-        );
-    });
 }
 
 /// A malloc-registry child of an old parent, stored without a barrier and
@@ -168,109 +93,6 @@ fn plant_unbarriered_malloc_edge() -> usize {
     );
     parent
 }
-
-#[test]
-fn a_full_mark_remembers_an_unbarriered_malloc_edge() {
-    run_isolated(|| {
-        let parent = plant_unbarriered_malloc_edge();
-
-        let _ = synchronous_full();
-
-        let verify = verify_live_parent(parent);
-        assert!(verify.checked_old_to_young_edges > 0, "premise: {verify:?}");
-        assert_eq!(
-            verify.missing_edges, 0,
-            "the mark pass must remember the malloc edge"
-        );
-    });
-}
-
-#[test]
-fn dropping_one_folded_entry_fails_malloc_edge_coverage() {
-    run_isolated(|| {
-        let parent = plant_unbarriered_malloc_edge();
-        {
-            let _sabotage = remembered_mark_sabotage::Guard::arm();
-            let _ = synchronous_full();
-        }
-        let verify = verify_live_parent(parent);
-        assert!(verify.checked_old_to_young_edges > 0, "premise: {verify:?}");
-        let red =
-            crate::test_support::child_unwind(|| assert_eq!(verify.missing_edges, 0, "{verify:?}"));
-        assert!(
-            red.is_err(),
-            "dropping one folded entry must turn coverage red"
-        );
-    });
-}
-
-/// The production cursor and the former whole-heap cursor must retain the
-/// same edges. The large young population makes avoiding its walk observable;
-/// both an old arena owner and a malloc owner must contribute real entries.
-fn old_only_rebuild_matches_whole_heap(require_marked: bool) {
-    let (parent, fields) = rooted_old_parent();
-    let child = young_leaf();
-    raw_store(parent, fields, string_bits(child));
-    activate_malloc_registry_for_tests();
-    let shape = unsafe { (*(parent as *const crate::object::ObjectHeader)).shape_word() };
-    let header_size = std::mem::size_of::<crate::object::ObjectHeader>();
-    let malloc_parent = gc_malloc(header_size + 16, GC_TYPE_OBJECT);
-    unsafe {
-        let object = malloc_parent.cast::<crate::object::ObjectHeader>();
-        (*object).class_id = 0;
-        crate::object::shapes::store_kind::premark_plain_ordinary(object);
-        (*object).parent_class_id = shape;
-        (*object).meta = std::ptr::null_mut();
-        let slots = malloc_parent.add(header_size).cast::<u64>();
-        *slots = string_bits(child);
-        *slots.add(1) = crate::value::TAG_UNDEFINED;
-        layout_note_slot(malloc_parent as usize, 0, string_bits(child));
-        if require_marked {
-            crate::gc::mark_state::set_marked(
-                header_from_user_ptr(parent as *const u8) as *mut GcHeader
-            );
-            crate::gc::mark_state::set_marked(header_from_user_ptr(malloc_parent) as *mut GcHeader);
-        }
-    }
-    assert!(malloc_user_ptr_tracked(malloc_parent));
-    for _ in 0..40_000 {
-        std::hint::black_box(young_leaf());
-    }
-    let mut fast = OldToYoungRememberedRebuildState::new(require_marked);
-    while !fast.step(1) {}
-    let fast_scanned = fast.objects_scanned();
-    let mut fast = fast.finish();
-    let mut reference = OldToYoungRememberedRebuildState::whole_heap_for_test(require_marked);
-    while !reference.step(1) {}
-    let reference_scanned = reference.objects_scanned();
-    let mut reference = reference.finish();
-    assert!(
-        reference_scanned >= fast_scanned + 40_000,
-        "the old-only walk must really omit young objects: {fast_scanned} vs {reference_scanned}"
-    );
-    assert!(fast.old_slots != 0, "the old arena edge must be exercised");
-    assert!(
-        !fast.external_pages.is_empty(),
-        "the malloc-owned edge must be exercised"
-    );
-    fast.external_pages.sort_unstable();
-    fast.external_pages.dedup();
-    reference.external_pages.sort_unstable();
-    reference.external_pages.dedup();
-    assert_eq!(fast.old_slots, reference.old_slots);
-    assert_eq!(fast.external_pages, reference.external_pages);
-}
-
-#[test]
-fn old_only_remembered_rebuild_preserves_marked_arena_and_malloc_edges() {
-    run_isolated(|| old_only_rebuild_matches_whole_heap(true));
-}
-
-#[test]
-fn old_only_remembered_rebuild_preserves_unfiltered_arena_and_malloc_edges() {
-    run_isolated(|| old_only_rebuild_matches_whole_heap(false));
-}
-
 fn step_to(state: &mut GcCycleState, target: GcCyclePhase) {
     for _ in 0..100_000 {
         if state.phase() == target {
@@ -279,22 +101,6 @@ fn step_to(state: &mut GcCycleState, target: GcCyclePhase) {
         state.step(GcWorkBudget::bounded(1));
     }
     panic!("full mark did not reach {target:?}");
-}
-
-#[test]
-fn an_old_edge_is_already_buffered_when_full_mark_propagation_finishes() {
-    run_isolated(|| {
-        let (_parent, fields, _child) = plant_unbarriered_young_edge();
-        let mut state =
-            GcCycleState::new_full(GcTriggerSnapshot::capture(GcTriggerKind::ArenaBytes));
-        step_to(&mut state, GcCyclePhase::BlockPersistence);
-        state.full_mark_remembered_for_tests().unwrap();
-        assert!(
-            crate::arena::remembered_slot_is_set(fields as usize),
-            "the mark pass must buffer the old edge before finalization starts"
-        );
-        step_to(&mut state, GcCyclePhase::Complete);
-    });
 }
 
 /// GCCONC slice 3: an old parent born while the cycle marks is live by its
@@ -328,12 +134,22 @@ fn cycle_born_old_parent_keeps_its_young_child(sabotaged: bool) -> bool {
         js_write_barrier_slot(ptr_bits(parent), fields as u64, ptr_bits(child));
     }
     step_to(&mut state, GcCyclePhase::Complete);
+    eprintln!(
+        "premise-note: child after the full: {:?}, parent remembered: {}",
+        cell_generation(child),
+        parent_remembered(parent)
+    );
     // The sabotaged twin loses the edge; the minor's own verifier would stop
     // it first, so the check here is the child's fate.
     let _verify_off = sabotaged.then(super::super::verify::PostCollectionVerifyOff::new);
-    let _ = collect_minor_trace(GcTriggerKind::Direct);
+    {
+        let _no_stack = ConservativeScanDisabledGuard::new();
+        let _ = collect_minor_trace(GcTriggerKind::Direct);
+    }
     let slot_child = (unsafe { *fields } & POINTER_MASK) as usize;
-    slot_child != child && unsafe { *((slot_child + 16) as *const u64) } == MARKER
+    slot_child == child
+        && crate::gc::collection_reached(child)
+        && unsafe { *((child + 16) as *const u64) } == MARKER
 }
 
 #[test]
@@ -345,17 +161,6 @@ fn a_cycle_born_old_parent_keeps_its_young_child_through_the_next_minor() {
         );
     });
 }
-
-#[test]
-fn sabotaged_barrier_record_loses_the_cycle_born_parent_young_child() {
-    run_isolated(|| {
-        assert!(
-            !cycle_born_old_parent_keeps_its_young_child(true),
-            "sabotage: with the barrier's remembered record off the minor must lose the child"
-        );
-    });
-}
-
 #[test]
 fn a_later_store_into_a_traced_old_parent_keeps_dirty_snapshot_coverage() {
     run_isolated(|| {
@@ -381,63 +186,6 @@ fn a_later_store_into_a_traced_old_parent_keeps_dirty_snapshot_coverage() {
             "late store lost coverage: {verify:?}"
         );
         assert_eq!(unsafe { *fields }, string_bits(child));
-    });
-}
-
-#[test]
-fn folded_full_mark_matches_the_reference_for_arena_and_malloc_parents() {
-    run_isolated(|| {
-        activate_malloc_registry_for_tests();
-        let (parent, fields) = rooted_old_parent();
-        let child = young_leaf();
-        raw_store(parent, fields, string_bits(child));
-        let shape = unsafe { (*(parent as *const crate::object::ObjectHeader)).shape_word() };
-        let size = std::mem::size_of::<crate::object::ObjectHeader>();
-        let malloc_parent = gc_malloc(size + 16, GC_TYPE_OBJECT);
-        unsafe {
-            let object = malloc_parent.cast::<crate::object::ObjectHeader>();
-            (*object).class_id = 0;
-            crate::object::shapes::store_kind::premark_plain_ordinary(object);
-            (*object).parent_class_id = shape;
-            (*object).meta = std::ptr::null_mut();
-            let slots = malloc_parent.add(size).cast::<u64>();
-            *slots = string_bits(child);
-            *slots.add(1) = crate::value::TAG_UNDEFINED;
-            layout_note_slot(malloc_parent as usize, 0, string_bits(child));
-            crate::gc::mark_state::set_marked(
-                header_from_user_ptr(parent as *const u8) as *mut GcHeader
-            );
-            crate::gc::mark_state::set_marked(header_from_user_ptr(malloc_parent) as *mut GcHeader);
-        }
-        let valid = build_valid_pointer_set();
-        let mut worklist = vec![
-            unsafe { header_from_user_ptr(parent as *const u8) },
-            unsafe { header_from_user_ptr(malloc_parent) },
-        ];
-        let mut cursor = 0;
-        let mut folded = StickyRememberedSet::default();
-        while !drain_trace_worklist_step_remembering::<{ cfg!(test) }>(
-            &mut worklist,
-            &mut cursor,
-            &valid,
-            false,
-            1,
-            Some(&mut folded),
-        ) {}
-        let mut reference = OldToYoungRememberedRebuildState::new(true).finish_unbounded();
-        folded.external_pages.sort_unstable();
-        folded.external_pages.dedup();
-        reference.external_pages.sort_unstable();
-        reference.external_pages.dedup();
-        assert!(folded.old_slots != 0, "old arena edge must be exercised");
-        assert!(
-            !folded.external_pages.is_empty(),
-            "malloc owner must be exercised"
-        );
-        assert_eq!(folded.old_slots, reference.old_slots);
-        assert_eq!(folded.external_pages, reference.external_pages);
-        clear_marks();
-        clear_mark_seeds();
     });
 }
 

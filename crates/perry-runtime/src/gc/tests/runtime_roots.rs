@@ -538,9 +538,9 @@ fn assert_moved_string_value(value: f64, original: usize, expected: &[u8]) {
     let bits = value.to_bits();
     assert_eq!(bits & TAG_MASK, STRING_TAG);
     let ptr = (bits & POINTER_MASK) as *const crate::StringHeader;
-    assert_ne!(
-        ptr as usize, original,
-        "heap string value should be refreshed after copied-minor GC"
+    assert!(
+        crate::gc::kept_in_place(ptr as usize, original),
+        "the heap string value must be the same cell, reached by the collection"
     );
     assert!(crate::arena::pointer_in_nursery(ptr as usize));
     unsafe {

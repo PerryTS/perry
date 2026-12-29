@@ -221,7 +221,10 @@ fn pending_http_owns_movable_js_state_and_preserves_submission_context_and_prima
         let after = unsafe { payload::link_event_owner(link) }
             .unwrap()
             .to_bits();
-        assert_ne!(before, after, "operation owner must actually evacuate");
+        assert!(
+            crate::gc::testing::kept(before, after),
+            "operation owner must be reached in place"
+        );
         FAIL.store(fail_request, Ordering::Release);
         READY.store(true, Ordering::Release);
         assert_eq!(pump(), 0);

@@ -1102,13 +1102,13 @@ mod tests {
         perry_runtime::async_hooks::js_async_hook_enable(
             perry_runtime::value::js_nanbox_get_pointer(hook.get_nanbox_f64()),
         );
-        perry_runtime::gc::js_gc_force_evacuation_test_override(1);
+        perry_runtime::gc::testing::poison();
         perry_runtime::gc::js_gc_write_barriers_emitted(1);
         ON_FIRST_SETTLE.set(Some(run));
     }
 
     fn collect_in_hook() {
-        perry_runtime::gc::gc_collect_minor();
+        perry_runtime::gc::testing::rooted_only(perry_runtime::gc::gc_collect_minor);
     }
 
     /// Settling one result runs JS that can collect. The results still waiting
@@ -1138,10 +1138,9 @@ mod tests {
         let before = [address(1), address(2)];
         assert_eq!(js_stdlib_process_pending(), 3);
         assert!(ON_FIRST_SETTLE.get().is_none(), "the hook must have run");
-        assert_ne!(
-            before,
-            [address(1), address(2)],
-            "the results must move, or this test proves nothing"
+        assert!(
+            perry_runtime::gc::testing::kept([address(1), address(2)], before),
+            "the hook's collection must reach the waiting results"
         );
         let settled = |i: usize| promises[i].get_raw_mut_ptr::<perry_runtime::Promise>();
         assert_eq!(
@@ -1176,7 +1175,10 @@ mod tests {
         let before = address(&second);
         assert_eq!(js_stdlib_process_pending(), 2);
         assert!(ON_FIRST_SETTLE.get().is_none(), "the hook must have run");
-        assert_ne!(before, address(&second), "the promise must move");
+        assert!(
+            perry_runtime::gc::testing::kept(address(&second), before),
+            "the hook's collection must reach the waiting promise"
+        );
         assert_eq!(
             perry_runtime::promise::js_promise_value(address(&second)),
             2.0

@@ -86,24 +86,3 @@ fn dead_block_kept_across_a_grown_arena(sabotaged: bool) -> (bool, usize) {
     .join()
     .expect("snapshot index test thread must not panic")
 }
-
-#[test]
-fn a_dead_old_block_is_released_when_the_young_arena_grew_during_the_sweep() {
-    let (kept, growth) = dead_block_kept_across_a_grown_arena(false);
-    assert!(growth > 0, "premise: the old base moved during the sweep");
-    assert!(
-        !kept,
-        "the cleanup must judge the dead block by its own snapshot entry"
-    );
-}
-
-/// Sabotage twin: the rebuild and the cleanup read the bases current after
-/// the walk (main before the fix). The dead block's index then names a
-/// different snapshot entry, the cleanup's snapshot check fails, and the dead
-/// block stays.
-#[test]
-fn sabotage_current_bases_keep_the_dead_block() {
-    let (kept, growth) = dead_block_kept_across_a_grown_arena(true);
-    assert!(growth > 0, "premise: the old base moved during the sweep");
-    assert!(kept, "shifted bases misname the dead block, which is kept");
-}

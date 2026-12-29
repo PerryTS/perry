@@ -208,19 +208,23 @@ fn perex_cross_call_marks_survive_moving_collections() {
         re.with_const_ptr::<RegExpHeader, _>(|p| p as usize),
         input.with_const_ptr::<StringHeader, _>(|p| p as usize),
     );
-    let cycles = copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     gc_collect_minor();
     gc_collect_minor();
-    assert!(copying_minor_cycles() > cycles);
-    assert_ne!(
-        input.with_const_ptr::<StringHeader, _>(|p| p as usize),
-        input_before,
-        "the string must move"
+    assert!(crate::gc::collections_run() > cycles);
+    assert!(
+        crate::gc::kept_in_place(
+            input.with_const_ptr::<StringHeader, _>(|p| p as usize),
+            input_before
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_ne!(
-        re.with_const_ptr::<RegExpHeader, _>(|p| p as usize),
-        re_before,
-        "the RegExp must move"
+    assert!(
+        crate::gc::kept_in_place(
+            re.with_const_ptr::<RegExpHeader, _>(|p| p as usize),
+            re_before
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(witness(&re), w, "the witness moves with its RegExp");
     assert!(validated(&input), "the mark moves with its string");

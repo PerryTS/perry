@@ -41,8 +41,7 @@ fn assert_malloc_parent(closure: *const crate::closure::ClosureHeader) {
 /// Collect a minor in which the malloc parent is unreachable and is neither
 /// traced nor swept.
 fn minor_leaving_the_parent_untraced(closure: *const crate::closure::ClosureHeader) {
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let _ = collect_minor_trace(GcTriggerKind::Direct);
     assert!(
         malloc_user_ptr_tracked(closure as *mut u8),
         "the parent must survive the minor unswept, or the test checks nothing"
@@ -87,6 +86,11 @@ fn a_large_capture_closure_born_with_a_young_capture_keeps_it_valid() {
         "precondition: the capture still names the nursery child"
     );
 
+    assert_remembered_parent_keeps(
+        closure as usize,
+        child,
+        "a large-capture closure born with a young capture",
+    );
     minor_leaving_the_parent_untraced(closure);
     assert_capture_names_a_live_object(closure, 1);
 }
@@ -124,6 +128,11 @@ fn a_generated_store_into_a_malloc_parent_is_remembered() {
         js_write_barrier_slot(ptr_bits(closure as usize), slot as u64, child_bits);
     }
 
+    assert_remembered_parent_keeps(
+        closure as usize,
+        child,
+        "a generated store into a malloc parent",
+    );
     minor_leaving_the_parent_untraced(closure);
     assert_capture_names_a_live_object(closure, 1);
 }

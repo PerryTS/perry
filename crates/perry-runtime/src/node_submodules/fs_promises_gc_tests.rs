@@ -66,10 +66,9 @@ fn fs_promise_value_rereads_value_after_collecting_promise_hook() {
         "the hook must not move"
     );
     assert!(HOOK_CALLS.with(Cell::get) >= 1, "the init hook must run");
-    assert_ne!(
-        value.get_nanbox_f64().to_bits(),
-        before,
-        "the value must move"
+    assert!(
+        crate::gc::kept_in_place(value.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let promise = crate::value::js_nanbox_get_pointer(promise.get_nanbox_f64())
         as *mut crate::promise::Promise;

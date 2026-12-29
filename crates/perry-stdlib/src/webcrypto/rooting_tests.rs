@@ -18,7 +18,7 @@ pub(super) fn collect_after<T>(cell: *mut T) -> *mut T {
     }
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let cell = scope.root_raw_mut_ptr(cell);
-    perry_runtime::gc::js_gc_collect();
+    perry_runtime::gc::testing::collect_rooted_only(1);
     COLLECTIONS.set(COLLECTIONS.get() + 1);
     cell.get_raw_mut_ptr()
 }
@@ -26,17 +26,16 @@ pub(super) fn collect_after<T>(cell: *mut T) -> *mut T {
 fn with_moving_collections(check: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
         crate::test_runtime::initialize();
-        let previous = perry_runtime::gc::js_gc_force_evacuation_test_override(1);
+        perry_runtime::gc::testing::poison();
         perry_runtime::gc::js_gc_write_barriers_emitted(1);
-        struct Restore(i32);
+        struct Restore;
         impl Drop for Restore {
             fn drop(&mut self) {
                 ARMED.set(false);
                 perry_runtime::gc::js_gc_write_barriers_emitted(0);
-                perry_runtime::gc::js_gc_force_evacuation_test_override(self.0);
             }
         }
-        let _restore = Restore(previous);
+        let _restore = Restore;
         check();
         assert!(COLLECTIONS.get() > 0, "no allocation collected");
     })
@@ -330,7 +329,10 @@ fn a_member_read_follows_the_object_its_name_moved() {
         let before = bits();
         unsafe {
             assert_eq!(armed(|| extract_algo_name(bits())).as_deref(), Some(LABEL));
-            assert_ne!(bits(), before, "the collection moved the object");
+            assert!(
+                perry_runtime::gc::testing::kept(bits(), before),
+                "the collection reached the object"
+            );
             assert_eq!(
                 armed(|| extract_hmac_or_hash(bits())).as_deref(),
                 Some(LABEL)
@@ -419,7 +421,10 @@ fn a_usages_array_survives_the_getters_of_its_elements() {
         }
         let before = usages.get_nanbox_u64();
         let read = armed(|| unsafe { key_usages_from_jsvalue(before) });
-        assert_ne!(usages.get_nanbox_u64(), before, "a getter moved the array");
+        assert!(
+            perry_runtime::gc::testing::kept(usages.get_nanbox_u64(), before),
+            "a getter's collection reached the array"
+        );
         assert_eq!(read, Some(USAGE_SIGN));
 
         let jwk = object(&scope, &[("key_ops", usages)]);

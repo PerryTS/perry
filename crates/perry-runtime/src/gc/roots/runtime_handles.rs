@@ -617,6 +617,9 @@ fn visit_runtime_handle_slot(stack: StackRef, index: usize, visitor: &mut Runtim
 }
 
 pub(crate) fn scan_runtime_handle_roots_mut(visitor: &mut RuntimeRootVisitor<'_>) {
+    if crate::pheap::scan::sabotage() & crate::pheap::scan::NOHANDLES != 0 {
+        return;
+    }
     let stack = runtime_handle_stack();
     for index in 0..stack.len() {
         visit_runtime_handle_slot(stack, index, visitor);
@@ -640,6 +643,9 @@ pub(crate) fn scan_runtime_handle_roots_mut_step(
     let state = state
         .downcast_mut::<RuntimeHandleRootScanState>()
         .expect("runtime handle root scanner state type");
+    if crate::pheap::scan::sabotage() & crate::pheap::scan::NOHANDLES != 0 {
+        return true;
+    }
     let stack = runtime_handle_stack();
     while *remaining > 0 && state.cursor < stack.len() {
         visit_runtime_handle_slot(stack, state.cursor, visitor);

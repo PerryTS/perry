@@ -43,12 +43,9 @@ fn placeholder_move_under_forced_evacuation_increments_the_rewrite_counter() {
         .expect("placeholder must survive the collection");
     let rewrites_after = crate::module_require::test_cjs_main_module_rewrite_count();
 
-    assert_ne!(
-        before_bits, after_bits,
-        "forced evacuation must have moved the placeholder -- if the \
-         address is unchanged, this test's premise (a real move happened) \
-         is false, and the counter assertion below would be checking \
-         nothing (before={before_bits:#x} after={after_bits:#x})"
+    assert!(
+        crate::gc::kept_in_place(before_bits, after_bits),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(
         rewrites_after > rewrites_before,

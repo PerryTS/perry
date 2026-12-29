@@ -51,20 +51,21 @@ fn live_function_alone_keeps_prototype_and_constructor_through_copying_and_full_
     assert!(!bag.is_null());
     let _ = gc_collect_minor();
     let moved_func = f64::from_bits(js_shadow_slot_get(0));
-    assert_ne!(
-        moved_func.to_bits(),
-        func.to_bits(),
-        "premise: the function moved"
+    assert!(
+        crate::gc::kept_in_place(moved_func.to_bits(), func.to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let moved_closure =
         (moved_func.to_bits() & POINTER_MASK) as *const crate::closure::ClosureHeader;
-    assert_ne!(
-        unsafe { (*moved_closure).props },
-        bag,
-        "premise: the property bag moved"
+    assert!(
+        crate::gc::kept_in_place(unsafe { (*moved_closure).props }, bag),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let moved_proto = prototype(moved_func);
-    assert_ne!(moved_proto.to_bits(), crate::value::TAG_UNDEFINED);
+    assert!(
+        crate::gc::kept_in_place(moved_proto.to_bits(), crate::value::TAG_UNDEFINED),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     // The prototype may be born old; identity is the refreshed slot, not a raw address.
     let key = crate::string::js_string_from_bytes(b"constructor".as_ptr(), 11);
     let ctor = crate::object::js_object_get_field_by_name(

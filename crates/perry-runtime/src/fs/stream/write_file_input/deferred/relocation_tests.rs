@@ -216,10 +216,10 @@ fn pending_operation_rewrites_live_root_slots() {
             !borrowed
         );
         let moved_before = crate::gc::moved_objects_total();
-        let cycles_before = crate::gc::copying_minor_cycles();
+        let cycles_before = crate::gc::collections_run();
         let _ = crate::gc::gc_collect_minor();
         let moved_after = crate::gc::moved_objects_total();
-        let cycles_after = crate::gc::copying_minor_cycles();
+        let cycles_after = crate::gc::collections_run();
         let (after_id, after) = pending_operation();
         assert_eq!(after_id, id);
         assert!(

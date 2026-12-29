@@ -226,7 +226,10 @@ fn a_node_outlives_its_holders_and_dies_after_its_records() {
             );
         }
         let after = obj.with_const_ptr::<crate::ObjectHeader, _>(|o| o as usize);
-        assert_ne!(before, after, "premise: the receiver moved");
+        assert!(
+            crate::gc::kept_in_place(before, after),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
 
         // A list held only by a handle: once the handle goes, a full trace
         // retires its records, then frees its node.

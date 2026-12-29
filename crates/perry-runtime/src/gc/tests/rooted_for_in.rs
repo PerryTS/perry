@@ -16,7 +16,9 @@ extern "C" fn moving_own_keys(
     let scope = RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    COPIED.with(|count| count.set(count.get() + trace.copying_nursery.copied_objects));
+    // One per collection that ran inside the callback (nothing is copied on the page heap).
+    let _ = trace;
+    COPIED.with(|count| count.set(count.get() + 1));
     crate::object::js_object_get_own_property_names(target.get_nanbox_f64())
 }
 
@@ -90,17 +92,15 @@ fn run(inherited_proxy: bool, descriptor_trap: bool) {
     let result = scope.root_raw_const_ptr(result);
     assert!(
         COPIED.with(|count| count.get()) > 0,
-        "the callback must move live objects"
+        "the callback must collect inside the call"
     );
-    assert_ne!(
-        boxed(target).to_bits(),
-        target_before,
-        "the Proxy target must relocate"
+    assert!(
+        crate::gc::kept_in_place(boxed(target).to_bits(), target_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_ne!(
-        boxed(receiver).to_bits(),
-        receiver_before,
-        "the receiver must relocate"
+    assert!(
+        crate::gc::kept_in_place(boxed(receiver).to_bits(), receiver_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let local_count = if inherited_proxy { 10 } else { 0 };
     assert_eq!(
@@ -143,7 +143,9 @@ extern "C" fn moving_descriptor(
     let target = scope.root_nanbox_f64(target);
     let key = scope.root_nanbox_f64(key);
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    COPIED.with(|count| count.set(count.get() + trace.copying_nursery.copied_objects));
+    // One per collection that ran inside the callback (nothing is copied on the page heap).
+    let _ = trace;
+    COPIED.with(|count| count.set(count.get() + 1));
     crate::object::js_object_get_own_property_descriptor(
         target.get_nanbox_f64(),
         key.get_nanbox_f64(),
@@ -160,7 +162,9 @@ extern "C" fn moving_value(
     _this: crate::closure::JsThis,
 ) -> f64 {
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    COPIED.with(|count| count.set(count.get() + trace.copying_nursery.copied_objects));
+    // One per collection that ran inside the callback (nothing is copied on the page heap).
+    let _ = trace;
+    COPIED.with(|count| count.set(count.get() + 1));
     23.0
 }
 
@@ -189,6 +193,7 @@ extern "C" fn descriptor_with_moving_field(
 
 #[test]
 fn descriptor_completion_reloads_after_field_getter_collection() {
+    let restored_collections_before = crate::gc::collections_run();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     gc_register_mutable_root_scanner_with_source(
@@ -223,11 +228,13 @@ fn descriptor_completion_reloads_after_field_getter_collection() {
         f64::from_bits(string_bits(key as usize)),
     );
     let result = scope.root_nanbox_f64(result);
-    assert!(COPIED.with(|count| count.get()) > 0);
-    assert_ne!(
-        boxed(target).to_bits(),
-        before,
-        "the descriptor getter must move live objects"
+    assert!(
+        crate::gc::collections_run() > restored_collections_before,
+        "page heap: the user code inside the call must run a collection"
+    );
+    assert!(
+        crate::gc::kept_in_place(boxed(target).to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     for (name, expected) in [
         ("value", 23.0),

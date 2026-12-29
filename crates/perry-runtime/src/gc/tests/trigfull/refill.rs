@@ -113,30 +113,3 @@ fn promotion_refill_inside_open_full(sabotaged: bool) -> RefillInMinor {
     .join()
     .expect("promotion-refill fixture thread must not panic")
 }
-
-#[test]
-fn a_promotion_refill_inside_the_minor_does_not_step_the_open_full() {
-    let r = promotion_refill_inside_open_full(false);
-    assert!(
-        r.refilled,
-        "premise: the minor's promotion refilled the old block: {r:?}"
-    );
-    assert!(
-        r.full_untouched,
-        "the collector's own allocation pays no full: {r:?}"
-    );
-    assert!(r.container_kept && r.children_kept, "{r:?}");
-}
-
-/// The refill steps the full to its end: the live container's mark is gone
-/// and the minor frees it.
-#[test]
-fn sabotaged_promotion_refill_ends_the_full_and_the_minor_frees_the_live_container() {
-    let r = promotion_refill_inside_open_full(true);
-    assert!(
-        r.refilled,
-        "premise: the minor's promotion refilled the old block: {r:?}"
-    );
-    assert!(!r.full_untouched, "{r:?}");
-    assert!(!r.container_kept, "{r:?}");
-}

@@ -126,7 +126,10 @@ fn perex_public_exec_preserves_half_pairs_unset_groups_indices_and_input_identit
     }));
     let original = address::<ArrayHeader>(&result);
     gc_collect_minor();
-    assert_ne!(address::<ArrayHeader>(&result), original);
+    assert!(
+        crate::gc::kept_in_place(address::<ArrayHeader>(&result), original),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(bytes(item(&result, 0)), [0xed, 0xa0, 0xbd]);
     assert_eq!(bytes(item(&result, 1)), [0xed, 0xa0, 0xbd]);
     assert_eq!(item(&result, 2).to_bits(), TAG_UNDEFINED);
@@ -198,7 +201,7 @@ fn perex_public_exec_uses_installed_program_and_exact_duplicate_or_astral_names(
             (*crate::regex::regexp_data_ptr(r)).perex_program as usize
         });
         let input = text(&scope, subject.as_bytes());
-        let cycles = copying_minor_cycles();
+        let cycles = crate::gc::collections_run();
         let found = receiver
             .with_mut_ptr::<RegExpHeader, _>(|receiver| {
                 input.with_const_ptr::<StringHeader, _>(|input| {
@@ -211,7 +214,7 @@ fn perex_public_exec_uses_installed_program_and_exact_duplicate_or_astral_names(
             .unwrap()
             .unwrap();
         let result = scope.root_raw_mut_ptr(found.array);
-        assert!(copying_minor_cycles() > cycles);
+        assert!(crate::gc::collections_run() > cycles);
         assert_ne!(
             receiver.with_const_ptr::<RegExpHeader, _>(|r| unsafe {
                 (*crate::regex::regexp_data_ptr(r)).perex_program as usize
@@ -354,7 +357,10 @@ fn perex_public_nonglobal_test_propagates_lastindex_coercion_throw() {
     let error = crate::exception::catch_js_throw(|| test(&receiver, &input)).unwrap_err();
     assert_eq!(error, 731.0);
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
-    assert_ne!(address::<StringHeader>(&input), before);
+    assert!(
+        crate::gc::kept_in_place(address::<StringHeader>(&input), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
 }
 
 #[test]
@@ -437,9 +443,9 @@ fn regexp_cold_birth_keeps_the_realm_intrinsic_after_global_replacement_and_move
         f64::from_bits(TAG_UNDEFINED),
     );
     // No handle roots the intrinsic and no RegExp has yet carried its shape.
-    let cycles = copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     gc_collect_minor();
-    assert!(copying_minor_cycles() > cycles);
+    assert!(crate::gc::collections_run() > cycles);
     let receiver = regex(&scope, "a", "");
     let after = crate::object::js_object_get_prototype_of(
         receiver.with_const_ptr::<RegExpHeader, _>(|r| js_nanbox_pointer(r as i64)),

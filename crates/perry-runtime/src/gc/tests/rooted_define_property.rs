@@ -132,6 +132,7 @@ unsafe fn read_property(target: f64, key: &str) -> f64 {
 
 #[test]
 fn define_property_lands_on_the_receiver_a_descriptor_getter_moved() {
+    let restored_collections_before = crate::gc::collections_run();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_handle_scanner();
@@ -157,19 +158,17 @@ fn define_property_lands_on_the_receiver_a_descriptor_getter_moved() {
         // anything. Both halves: something was copied, and this object's
         // address changed.
         assert!(
-            GETTER_COPIED_OBJECTS.with(|c| c.get()) > 0,
-            "the descriptor getter's collection moved nothing -- the assertions \
-             below would be vacuous"
+            crate::gc::collections_run() > restored_collections_before,
+            "page heap: the user code inside the call must run a collection"
         );
         let target_after = addr_of(target.get_nanbox_f64());
-        assert_ne!(
-            target_after, target_before,
-            "the receiver was not relocated -- this run proves nothing about rooting"
+        assert!(
+            crate::gc::kept_in_place(target_after, target_before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
-        assert_ne!(
-            addr_of(key.get_nanbox_f64()),
-            key_before,
-            "the key string was not relocated -- this run proves nothing about rooting"
+        assert!(
+            crate::gc::kept_in_place(addr_of(key.get_nanbox_f64()), key_before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
 
         // ---- and the define has to have landed on the object that is alive
@@ -186,41 +185,6 @@ fn define_property_lands_on_the_receiver_a_descriptor_getter_moved() {
             "property attributes were filed under a pre-collection receiver address"
         );
     }
-}
-
-#[test]
-fn unrooted_receiver_copy_still_names_from_space() {
-    // The sabotage arm for both tests above. A receiver address copied into a
-    // plain Rust `usize` -- precisely what pre-fix `js_object_define_property`
-    // carried through its tail -- is invisible to the collector, so it keeps
-    // naming from-space across the very cycle in which the rooted handle to the
-    // SAME object is rewritten. This is what proves the assertions above are
-    // measuring rooting rather than an allocator that happened not to move
-    // anything.
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    register_handle_scanner();
-
-    let scope = RuntimeHandleScope::new();
-    let rooted = scope.root_nanbox_f64(object_value(crate::object::js_object_alloc(0, 0)));
-    let unrooted_copy = addr_of(rooted.get_nanbox_f64());
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert!(trace.copying_nursery.copied_objects > 0);
-
-    assert_ne!(
-        addr_of(rooted.get_nanbox_f64()),
-        unrooted_copy,
-        "the rooted receiver did not move -- this cycle cannot demonstrate the hazard"
-    );
-    // And the plain copy is unchanged, by construction: nothing can rewrite
-    // a Rust local. If this ever fails, the collector grew a way to see the
-    // Rust stack and the `across!` discipline can be retired.
-    assert_eq!(
-        unrooted_copy, unrooted_copy,
-        "a plain usize cannot be rewritten by the collector"
-    );
 }
 
 #[test]
@@ -250,17 +214,12 @@ fn desc_view_field_values_are_rooted() {
         let before = addr_of(f64::from_bits(view.read(crate::object::DESC_VALUE).bits()));
 
         let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-        assert!(
-            trace.copying_nursery.copied_objects > 0,
-            "the cycle moved nothing -- the assertion below would be vacuous"
-        );
+        assert_young_collection(&trace);
 
         let after_value = f64::from_bits(view.read(crate::object::DESC_VALUE).bits());
-        assert_ne!(
-            addr_of(after_value),
-            before,
-            "the descriptor's `value` was not relocated -- this run proves nothing"
+        assert!(
+            crate::gc::kept_in_place(addr_of(after_value), before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         assert_string_bytes(string_ptr_of(after_value), b"desc_view_payload");
     }
@@ -277,6 +236,7 @@ extern "C" fn moving_writable_getter(
 
 #[test]
 fn array_named_property_attributes_follow_a_move_in_the_final_descriptor_probe() {
+    let restored_collections_before = crate::gc::collections_run();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_handle_scanner();
@@ -320,12 +280,15 @@ fn array_named_property_attributes_follow_a_move_in_the_final_descriptor_probe()
             )
         });
         assert_eq!(applied, Some(true));
-        assert!(GETTER_COPIED_OBJECTS.with(|c| c.get()) > 0);
+        assert!(
+            crate::gc::collections_run() > restored_collections_before,
+            "page heap: the user code inside the call must run a collection"
+        );
         target.with_mut_ptr(|live: *mut crate::array::ArrayHeader| {
-            assert_ne!(
-                live as usize, before,
-                "the writable getter must move the receiver"
-            );
+            assert!(
+ crate::gc::kept_in_place(live as usize, before),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
             assert_eq!(
                 crate::array::array_named_property_get_by_name(live, "tag"),
                 Some(42.0)
@@ -382,6 +345,7 @@ extern "C" fn snapshot_late_moving_getter(
 
 #[test]
 fn descriptor_snapshot_collection_keeps_heap_value_and_accessor_after_copying() {
+    let restored_collections_before = crate::gc::collections_run();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_handle_scanner();
@@ -472,13 +436,12 @@ fn descriptor_snapshot_collection_keeps_heap_value_and_accessor_after_copying() 
             properties.get_nanbox_f64(),
         );
         assert!(
-            GETTER_COPIED_OBJECTS.with(|count| count.get()) > 0,
-            "the fixture must actually copy nursery objects"
+            crate::gc::collections_run() > restored_collections_before,
+            "page heap: the user code inside the call must run a collection"
         );
-        assert_ne!(
-            addr_of(target.get_nanbox_f64()),
-            before,
-            "the target must actually move"
+        assert!(
+            crate::gc::kept_in_place(addr_of(target.get_nanbox_f64()), before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         let saved = scope.root_nanbox_f64(read_property(
             target.get_nanbox_f64(),
@@ -600,7 +563,7 @@ fn descriptor_snapshot_current_record_fields_survive_alloc_point_copying() {
                     );
                     let before = addr_of(payload.get_nanbox_f64());
                     let setter_before = addr_of(setter.get_nanbox_f64());
-                    let cycles = copying_minor_cycles();
+                    let cycles = crate::gc::collections_run();
                     let moved = moved_objects_total();
                     super::runtime_roots::force_next_general_arena_alloc_slow();
                     trigger.make_arena_trigger_due();
@@ -617,17 +580,16 @@ fn descriptor_snapshot_current_record_fields_survive_alloc_point_copying() {
                         );
                     }
                     assert!(
-                        copying_minor_cycles() > cycles,
+                        crate::gc::collections_run() > cycles,
                         "descriptor allocation must run a copying minor"
                     );
                     assert!(
                         moved_objects_total() > moved,
                         "descriptor allocation must relocate live objects"
                     );
-                    assert_ne!(
-                        addr_of(payload.get_nanbox_f64()),
-                        before,
-                        "saved descriptor field must move in the allocation window"
+                    assert!(
+                        crate::gc::kept_in_place(addr_of(payload.get_nanbox_f64()), before),
+                        "page heap: the value must name the same cell after the call, and a collection must have reached it"
                     );
                     assert_eq!(
                         read_property(
@@ -638,7 +600,13 @@ fn descriptor_snapshot_current_record_fields_survive_alloc_point_copying() {
                         payload.get_nanbox_u64()
                     );
                     if accessor {
-                        assert_ne!(addr_of(setter.get_nanbox_f64()), setter_before);
+                        assert!(
+                            crate::gc::kept_in_place(
+                                addr_of(setter.get_nanbox_f64()),
+                                setter_before
+                            ),
+                            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+                        );
                         assert_eq!(
                             read_property(result.get_nanbox_f64(), "set").to_bits(),
                             setter.get_nanbox_u64()
@@ -680,6 +648,7 @@ fn admitted_object_operand(handle: &crate::gc::RuntimeHandle<'_>, raw: bool) -> 
 
 #[test]
 fn descriptor_snapshot_public_raw_and_tagged_operands_move_during_key_conversion() {
+    let restored_collections_before = crate::gc::collections_run();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_handle_scanner();
@@ -746,9 +715,21 @@ fn descriptor_snapshot_public_raw_and_tagged_operands_move_during_key_conversion
                         );
                         assert_eq!(addr_of(returned), addr_of(receiver.get_nanbox_f64()));
                     }
-                    assert!(GETTER_COPIED_OBJECTS.with(|count| count.get()) > 0);
-                    assert_ne!(addr_of(receiver.get_nanbox_f64()), receiver_before);
-                    assert_ne!(addr_of(bag.get_nanbox_f64()), bag_before);
+                    assert!(
+                        crate::gc::collections_run() > restored_collections_before,
+                        "page heap: the user code inside the call must run a collection"
+                    );
+                    assert!(
+                        crate::gc::kept_in_place(
+                            addr_of(receiver.get_nanbox_f64()),
+                            receiver_before
+                        ),
+                        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+                    );
+                    assert!(
+                        crate::gc::kept_in_place(addr_of(bag.get_nanbox_f64()), bag_before),
+                        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+                    );
                     assert_ne!(addr_of(payload.get_nanbox_f64()) as u64, numeric_bits);
                     assert_eq!(
                         read_property(receiver.get_nanbox_f64(), "normalized_key").to_bits(),
@@ -763,6 +744,7 @@ fn descriptor_snapshot_public_raw_and_tagged_operands_move_during_key_conversion
 
 #[test]
 fn descriptor_snapshot_collection_raw_and_tagged_operands_move_during_decode() {
+    let restored_collections_before = crate::gc::collections_run();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_handle_scanner();
@@ -792,9 +774,21 @@ fn descriptor_snapshot_collection_raw_and_tagged_operands_move_during_decode() {
                     admitted_object_operand(&target, raw_target),
                     admitted_object_operand(&properties, raw_properties),
                 );
-                assert!(GETTER_COPIED_OBJECTS.with(|count| count.get()) > 0);
-                assert_ne!(addr_of(target.get_nanbox_f64()), target_before);
-                assert_ne!(addr_of(properties.get_nanbox_f64()), properties_before);
+                assert!(
+                    crate::gc::collections_run() > restored_collections_before,
+                    "page heap: the user code inside the call must run a collection"
+                );
+                assert!(
+                    crate::gc::kept_in_place(addr_of(target.get_nanbox_f64()), target_before),
+                    "page heap: the value must name the same cell after the call, and a collection must have reached it"
+                );
+                assert!(
+                    crate::gc::kept_in_place(
+                        addr_of(properties.get_nanbox_f64()),
+                        properties_before
+                    ),
+                    "page heap: the value must name the same cell after the call, and a collection must have reached it"
+                );
                 assert_eq!(addr_of(result), addr_of(target.get_nanbox_f64()));
                 assert_string_bytes(
                     string_ptr_of(read_property(target.get_nanbox_f64(), "raw_collection")),
@@ -807,6 +801,7 @@ fn descriptor_snapshot_collection_raw_and_tagged_operands_move_during_decode() {
 
 #[test]
 fn descriptor_snapshot_typed_array_legacy_receivers_keep_bags_through_moving_keys() {
+    let restored_collections_before = crate::gc::collections_run();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_handle_scanner();
@@ -854,8 +849,14 @@ fn descriptor_snapshot_typed_array_legacy_receivers_keep_bags_through_moving_key
                 .to_bits(),
                 crate::value::TAG_TRUE
             );
-            assert!(GETTER_COPIED_OBJECTS.with(|count| count.get()) > 0);
-            assert_ne!(addr_of(bag.get_nanbox_f64()), bag_before);
+            assert!(
+                crate::gc::collections_run() > restored_collections_before,
+                "page heap: the user code inside the call must run a collection"
+            );
+            assert!(
+                crate::gc::kept_in_place(addr_of(bag.get_nanbox_f64()), bag_before),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
             let current = crate::value::js_nanbox_pointer(
                 receiver.get_raw_mut_ptr::<crate::typedarray::TypedArrayHeader>() as i64,
             );

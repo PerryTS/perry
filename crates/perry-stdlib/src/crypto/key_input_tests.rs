@@ -53,12 +53,11 @@ unsafe fn object_of_getters(members: &[(&str, f64)]) -> f64 {
 fn with_moving_heap(body: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
         perry_runtime::gc::gc_init();
-        let previous = perry_runtime::gc::js_gc_force_evacuation_test_override(1);
+        perry_runtime::gc::testing::poison();
         perry_runtime::gc::js_gc_write_barriers_emitted(1);
         body();
         assert!(COLLECTIONS.with(Cell::get) > 0, "no getter collected");
         perry_runtime::gc::js_gc_write_barriers_emitted(0);
-        perry_runtime::gc::js_gc_force_evacuation_test_override(previous);
     })
     .join()
     .unwrap();

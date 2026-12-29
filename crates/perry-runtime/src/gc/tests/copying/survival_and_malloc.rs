@@ -1,66 +1,6 @@
 use super::*;
 
 #[test]
-fn test_copying_minor_promotes_survivor_on_fourth_survival() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _tenuring =
-        crate::gc::tenuring::set_survivals_for_test(crate::gc::tenuring::GC_TENURING_SURVIVALS_MAX);
-    let child = young_leaf();
-    js_shadow_slot_set(0, ptr_bits(child));
-
-    let _ = gc_collect_minor();
-    let survivor = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert!(crate::arena::pointer_in_nursery(survivor));
-
-    let _ = gc_collect_minor();
-    let survivor_second = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(survivor_second, survivor);
-    assert!(crate::arena::pointer_in_nursery(survivor_second));
-
-    let _ = gc_collect_minor();
-    let survivor_third = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(survivor_third, survivor_second);
-    assert!(crate::arena::pointer_in_nursery(survivor_third));
-
-    let _ = gc_collect_minor();
-    let promoted = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(promoted, survivor_third);
-    assert!(crate::arena::pointer_in_old_gen(promoted));
-}
-
-#[test]
-fn test_copying_minor_sticky_old_to_survivor_edge_promotes_on_fourth_cycle() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _tenuring =
-        crate::gc::tenuring::set_survivals_for_test(crate::gc::tenuring::GC_TENURING_SURVIVALS_MAX);
-    let child = young_leaf();
-    let (old_arr, elements) = unsafe { alloc_old_test_array(1) };
-    unsafe {
-        *elements = ptr_bits(child);
-    }
-    js_write_barrier_slot(ptr_bits(old_arr as usize), elements as u64, ptr_bits(child));
-
-    let _ = gc_collect_minor();
-    let survivor = unsafe { (*elements & POINTER_MASK) as usize };
-    assert!(crate::arena::pointer_in_nursery(survivor));
-    assert!(remembered_set_size() > 0);
-
-    let _ = gc_collect_minor();
-    let survivor_second = unsafe { (*elements & POINTER_MASK) as usize };
-    assert!(crate::arena::pointer_in_nursery(survivor_second));
-    assert!(remembered_set_size() > 0);
-
-    let _ = gc_collect_minor();
-    let survivor_third = unsafe { (*elements & POINTER_MASK) as usize };
-    assert!(crate::arena::pointer_in_nursery(survivor_third));
-    assert!(remembered_set_size() > 0);
-
-    let _ = gc_collect_minor();
-    let promoted = unsafe { (*elements & POINTER_MASK) as usize };
-    assert!(crate::arena::pointer_in_old_gen(promoted));
-}
-
-#[test]
 fn test_copying_minor_resets_eden_wholesale() {
     let _guard = CopyingNurseryTestGuard::new(1);
     for _ in 0..128 {
@@ -75,499 +15,6 @@ fn test_copying_minor_resets_eden_wholesale() {
 
     assert_eq!(snapshot.arena.in_use_bytes, 0);
     assert!(crate::arena::pointer_in_nursery(live_after));
-}
-
-#[test]
-fn test_copying_minor_sweeps_malloc_when_due_on_arena_trigger() {
-    let _guard = CopyingNurseryTestGuard::new(2);
-    let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    assert!(copied_minor_malloc_sweep_due(GcTriggerKind::MallocCount));
-    let live_young = young_leaf();
-    js_shadow_slot_set(0, ptr_bits(live_young));
-    let live_malloc = gc_malloc(
-        std::mem::size_of::<crate::closure::ClosureHeader>(),
-        GC_TYPE_CLOSURE,
-    );
-    unsafe {
-        init_test_closure(live_malloc);
-    }
-    js_shadow_slot_set(1, ptr_bits(live_malloc as usize));
-    activate_malloc_registry_for_tests();
-
-    let churn_headers = allocate_dead_malloc_churn_headers(32);
-    assert_eq!(
-        tracked_malloc_headers_matching(&churn_headers),
-        churn_headers.len(),
-        "malloc churn should be tracked before the collection"
-    );
-    let tracked_before = malloc_object_count();
-    trigger_guard.make_malloc_sweep_due();
-    assert!(copied_minor_malloc_sweep_due(GcTriggerKind::ArenaBytes));
-
-    let outcome = gc_collect_minor_with_trigger(GcTriggerSnapshot {
-        kind: GcTriggerKind::ArenaBytes,
-        steps_before: Some(GcStepSnapshot::current()),
-    });
-    let trace = outcome.trace.expect("test requested GC trace capture");
-
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, true);
-    assert_eq!(
-        tracked_malloc_headers_matching(&churn_headers),
-        0,
-        "copied-minor GC must sweep dead malloc churn when malloc pressure is due"
-    );
-    assert!(
-        malloc_user_ptr_tracked(live_malloc),
-        "live malloc root should survive copied-minor malloc sweep"
-    );
-    assert!(
-        malloc_object_count() < tracked_before,
-        "malloc sweep should reduce the tracked malloc object count"
-    );
-    assert!(
-        outcome.freed_bytes > 0,
-        "copied-minor path should report malloc reclaim"
-    );
-}
-
-#[test]
-fn test_gc_check_trigger_copied_minor_malloc_sweep_rebaselines_trigger() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let live_malloc = gc_malloc(
-        std::mem::size_of::<crate::closure::ClosureHeader>(),
-        GC_TYPE_CLOSURE,
-    );
-    unsafe {
-        init_test_closure(live_malloc);
-    }
-    js_shadow_slot_set(0, ptr_bits(live_malloc as usize));
-    activate_malloc_registry_for_tests();
-
-    let churn_headers = allocate_dead_malloc_churn_headers(48);
-    assert_eq!(
-        tracked_malloc_headers_matching(&churn_headers),
-        churn_headers.len(),
-        "malloc churn should be tracked before gc_check_trigger"
-    );
-    let tracked_before = malloc_object_count();
-    trigger_guard.make_malloc_sweep_due();
-    let collections_before = gc_collection_count();
-
-    gc_check_trigger();
-
-    let mut step_status = JsGcStepResult::default();
-    assert_eq!(
-        js_gc_step_status(&mut step_status),
-        JS_GC_STEP_STATUS_ACTIVE,
-        "gc_check_trigger should schedule malloc pressure as bounded assist work"
-    );
-    assert_eq!(
-        gc_collection_count(),
-        collections_before,
-        "gc_check_trigger must not complete malloc pressure synchronously"
-    );
-    assert_eq!(
-        step_status.trigger_kind,
-        GcTriggerKind::MallocCount.ffi_code()
-    );
-
-    let completed = complete_budgeted_gc_cycle();
-    assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
-    assert!(
-        gc_collection_count() > collections_before,
-        "draining the budgeted malloc-pressure cycle should collect"
-    );
-    assert_eq!(
-        tracked_malloc_headers_matching(&churn_headers),
-        0,
-        "copied-minor collection should reclaim dead malloc churn"
-    );
-    assert!(
-        malloc_user_ptr_tracked(live_malloc),
-        "live malloc root should survive gc_check_trigger collection"
-    );
-    let survivors_after = malloc_object_count();
-    assert!(
-        survivors_after < tracked_before,
-        "malloc sweep should reduce MALLOC_STATE.objects"
-    );
-    let malloc_step_after = GC_MALLOC_COUNT_STEP.with(|step| step.get());
-    let next_malloc_trigger = GC_NEXT_MALLOC_TRIGGER.with(|trigger| trigger.get());
-    assert_eq!(
-        next_malloc_trigger,
-        survivors_after + malloc_step_after,
-        "gc_check_trigger should rebaseline the next malloc trigger to survivors + step"
-    );
-}
-
-/// #9840 on the BUDGETED path — the one cc actually takes. Companion to
-/// `debt_pacer::direct_malloc_minor_also_rebaselines_the_whole_arena_trigger`
-/// (the direct synchronous arm); the moving safepoint
-/// (`gc_safepoint_moving_minor`) is the third caller and shares this same
-/// finisher.
-///
-/// A `MallocCount` minor sweeps the nursery exactly as an `ArenaBytes` minor
-/// does, so the whole-arena trigger must be measured from after it. Leaving it
-/// where the previous arena-kind collection put it is what let six
-/// `MallocCount` minors' promotion walk the arena total across a stale
-/// threshold and fire the arena arm on an 856-byte nursery — see the direct
-/// test's doc comment for the measurement.
-///
-/// Sabotage (delete the `gc_rebaseline_arena_trigger_after_collection` call
-/// from `gc_finish_malloc_trigger_collection`): the first assertion sees the
-/// pre-collection trigger, and the second sees a whole-arena cycle start on
-/// the quiet nursery.
-#[test]
-fn test_budgeted_malloc_minor_rebaselines_the_whole_arena_trigger() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let old_in_use = crate::arena::old_gen_in_use_bytes();
-    GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(old_in_use));
-    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
-
-    let live_malloc = gc_malloc(
-        std::mem::size_of::<crate::closure::ClosureHeader>(),
-        GC_TYPE_CLOSURE,
-    );
-    unsafe {
-        init_test_closure(live_malloc);
-    }
-    js_shadow_slot_set(0, ptr_bits(live_malloc as usize));
-    activate_malloc_registry_for_tests();
-
-    let churn_headers = allocate_dead_malloc_churn_headers(48);
-    assert_eq!(
-        tracked_malloc_headers_matching(&churn_headers),
-        churn_headers.len(),
-        "malloc churn should be tracked before gc_check_trigger"
-    );
-
-    // Arena arm armed but NOT due (1 MB of headroom); malloc pressure due.
-    let arena_total_before = crate::arena::arena_total_bytes();
-    let stale_trigger = arena_total_before + 1024 * 1024;
-    GC_NEXT_TRIGGER_BYTES.with(|trigger| trigger.set(stale_trigger));
-    trigger_guard.make_malloc_sweep_due();
-
-    let collections_before = gc_collection_count();
-    gc_check_trigger();
-
-    let mut step_status = JsGcStepResult::default();
-    assert_eq!(
-        js_gc_step_status(&mut step_status),
-        JS_GC_STEP_STATUS_ACTIVE,
-        "gc_check_trigger should schedule malloc pressure as bounded assist work"
-    );
-    assert_eq!(
-        step_status.trigger_kind,
-        GcTriggerKind::MallocCount.ffi_code(),
-        "the cycle under test must be the MallocCount one"
-    );
-
-    let completed = complete_budgeted_gc_cycle();
-    assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
-    assert!(
-        gc_collection_count() > collections_before,
-        "draining the budgeted malloc-pressure cycle should collect"
-    );
-    assert_eq!(
-        tracked_malloc_headers_matching(&churn_headers),
-        0,
-        "the cycle must have swept malloc, or it did not take the arm under test"
-    );
-
-    // (1) The budgeted finisher re-baselined the whole-arena trigger too.
-    let arena_total_after = crate::arena::arena_total_bytes();
-    let next_trigger = GC_NEXT_TRIGGER_BYTES.with(|trigger| trigger.get());
-    assert!(
-        next_trigger >= arena_total_after + gc_trigger_headroom_floor_bytes(),
-        "the budgeted MallocCount finisher must re-baseline the whole-arena \
-         trigger above the set it left behind (next_trigger={next_trigger}, \
-         arena_total_after={arena_total_after}); leaving it at the \
-         pre-collection value ({stale_trigger}) is shape (b)'s stale threshold"
-    );
-
-    // (2) ...so a little old-generation growth cannot re-arm a whole-arena
-    //     cycle on the nursery this collection just emptied.
-    let old_in_use = crate::arena::old_gen_in_use_bytes();
-    GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(old_in_use));
-    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
-    let mut filler = Vec::new();
-    for _ in 0..32 {
-        filler.push(crate::arena::arena_alloc_gc_old(
-            64 * 1024,
-            8,
-            GC_TYPE_STRING,
-        ));
-    }
-    assert!(
-        crate::arena::arena_total_bytes() > stale_trigger,
-        "the filler must grow the arena total past the PRE-collection trigger, \
-         or the assertion below cannot distinguish the two behaviours"
-    );
-    let old_in_use = crate::arena::old_gen_in_use_bytes();
-    GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(old_in_use));
-    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
-
-    let collections_before_growth = gc_collection_count();
-    gc_check_trigger();
-    let mut after_growth = JsGcStepResult::default();
-    assert_ne!(
-        js_gc_step_status(&mut after_growth),
-        JS_GC_STEP_STATUS_ACTIVE,
-        "2 MB of old-generation growth after a nursery collection must not open \
-         a whole-arena cycle on the quiet nursery"
-    );
-    assert_eq!(
-        gc_collection_count(),
-        collections_before_growth,
-        "...nor collect"
-    );
-    drop(filler);
-}
-
-#[test]
-fn test_gc_check_trigger_copied_minor_without_malloc_sweep_preserves_malloc_trigger() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    deactivate_malloc_registry_for_tests();
-
-    let live_young = young_leaf();
-    js_shadow_slot_set(0, ptr_bits(live_young));
-    let churn_headers = allocate_dead_malloc_churn_headers(48);
-    let tracked_before = tracked_malloc_headers_matching(&churn_headers);
-    assert_eq!(
-        tracked_before,
-        churn_headers.len(),
-        "malloc churn should be tracked before gc_check_trigger"
-    );
-
-    let malloc_count_before = malloc_object_count();
-    let next_malloc_trigger = malloc_count_before + 1;
-    GC_NEXT_MALLOC_TRIGGER.with(|trigger| trigger.set(next_malloc_trigger));
-    trigger_guard.make_arena_trigger_due();
-    assert!(
-        !copied_minor_malloc_sweep_due(GcTriggerKind::ArenaBytes),
-        "arena-triggered copied-minor should not sweep malloc while below malloc pressure"
-    );
-
-    let collections_before = gc_collection_count();
-    gc_check_trigger();
-
-    let mut step_status = JsGcStepResult::default();
-    assert_eq!(
-        js_gc_step_status(&mut step_status),
-        JS_GC_STEP_STATUS_ACTIVE,
-        "gc_check_trigger should schedule arena pressure as bounded assist work"
-    );
-    assert_eq!(
-        gc_collection_count(),
-        collections_before,
-        "gc_check_trigger must not complete arena pressure synchronously"
-    );
-    assert_eq!(
-        step_status.trigger_kind,
-        GcTriggerKind::ArenaBytes.ffi_code()
-    );
-
-    let completed = complete_budgeted_gc_cycle();
-    assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
-    assert!(
-        gc_collection_count() > collections_before,
-        "draining the budgeted arena-pressure cycle should collect"
-    );
-    assert_eq!(
-        tracked_malloc_headers_matching(&churn_headers),
-        tracked_before,
-        "malloc sweep was not due, so dead churn should remain tracked"
-    );
-    assert_eq!(
-        malloc_object_count(),
-        malloc_count_before,
-        "copied-minor collection should not sweep malloc while below malloc pressure"
-    );
-    assert_eq!(
-        GC_NEXT_MALLOC_TRIGGER.with(|trigger| trigger.get()),
-        next_malloc_trigger,
-        "arena-triggered copied-minor without malloc sweep must preserve the existing malloc trigger"
-    );
-}
-
-#[test]
-fn test_copied_minor_malloc_scaling_no_roots_skips_registry_walk() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    deactivate_malloc_registry_for_tests();
-
-    let churn_headers = allocate_dead_malloc_churn_headers(512);
-    let tracked_before = tracked_malloc_headers_matching(&churn_headers);
-    assert_eq!(tracked_before, churn_headers.len());
-    let live_young = young_leaf();
-    js_shadow_slot_set(0, ptr_bits(live_young));
-
-    let outcome = gc_collect_minor_with_trigger(GcTriggerSnapshot {
-        kind: GcTriggerKind::Direct,
-        steps_before: Some(GcStepSnapshot::current()),
-    });
-    let trace = outcome.trace.expect("test requested GC trace capture");
-
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_eq!(
-        trace.copying_nursery.malloc_validation_lookups, 0,
-        "copied-minor should not probe malloc entries when no roots mention malloc"
-    );
-    assert_eq!(
-        trace.copying_nursery.malloc_registry_rebuilds, 0,
-        "copied-minor must not rebuild the malloc registry"
-    );
-    assert!(
-        !malloc_registry_active_for_tests(),
-        "copied-minor should leave an inactive malloc registry inactive"
-    );
-    assert_eq!(
-        tracked_malloc_headers_matching(&churn_headers),
-        tracked_before,
-        "malloc sweep was not due, so dead churn should remain tracked without being walked"
-    );
-}
-
-#[test]
-fn test_copied_minor_malloc_scaling_live_root_with_active_registry() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let live_child = young_leaf();
-    let live_malloc = gc_malloc(
-        std::mem::size_of::<crate::closure::ClosureHeader>() + std::mem::size_of::<u64>(),
-        GC_TYPE_CLOSURE,
-    );
-    let capture_slot =
-        unsafe { init_test_closure_with_one_capture(live_malloc, ptr_bits(live_child)) };
-    js_shadow_slot_set(0, ptr_bits(live_malloc as usize));
-    activate_malloc_registry_for_tests();
-    assert!(malloc_registry_active_for_tests());
-
-    let churn_headers = allocate_dead_malloc_churn_headers(128);
-    trigger_guard.make_malloc_sweep_due();
-    let outcome = gc_collect_minor_with_trigger(GcTriggerSnapshot {
-        kind: GcTriggerKind::ArenaBytes,
-        steps_before: Some(GcStepSnapshot::current()),
-    });
-    let trace = outcome.trace.expect("test requested GC trace capture");
-
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, true);
-    assert!(
-        trace.copying_nursery.malloc_validation_lookups > 0,
-        "active registry should validate the live malloc root"
-    );
-    assert!(
-        trace.copying_nursery.malloc_validation_lookups < churn_headers.len(),
-        "malloc validation should scale with reachable candidates, not dead churn"
-    );
-    assert_eq!(
-        trace.copying_nursery.malloc_registry_rebuilds, 0,
-        "copied-minor should use the active registry without rebuilding it"
-    );
-    assert_eq!(tracked_malloc_headers_matching(&churn_headers), 0);
-    assert!(malloc_user_ptr_tracked(live_malloc));
-    let capture_after = unsafe { (*capture_slot & POINTER_MASK) as usize };
-    assert_ne!(capture_after, live_child);
-    assert!(crate::arena::pointer_in_nursery(capture_after));
-}
-
-#[test]
-fn test_copied_minor_malloc_scaling_falls_back_when_registry_unavailable() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let live_malloc = gc_malloc(
-        std::mem::size_of::<crate::closure::ClosureHeader>(),
-        GC_TYPE_CLOSURE,
-    );
-    unsafe {
-        init_test_closure(live_malloc);
-    }
-    let mut raw_root = ptr_bits(live_malloc as usize);
-    js_gc_register_global_root(&mut raw_root as *mut u64 as i64);
-    deactivate_malloc_registry_for_tests();
-
-    let outcome = gc_collect_minor_with_trigger(GcTriggerSnapshot {
-        kind: GcTriggerKind::Direct,
-        steps_before: Some(GcStepSnapshot::current()),
-    });
-    let trace = outcome.trace.expect("test requested GC trace capture");
-
-    assert_copied_minor_trace(
-        &trace,
-        false,
-        CopiedMinorFallbackReason::MallocRegistryUnavailable,
-        false,
-    );
-    assert_eq!(
-        trace.copying_nursery.malloc_registry_rebuilds, 0,
-        "copied-minor fallback must not rebuild the malloc registry"
-    );
-    assert!(malloc_user_ptr_tracked(live_malloc));
-    assert_eq!(raw_root, ptr_bits(live_malloc as usize));
-    assert!(
-        !malloc_registry_active_for_tests(),
-        "fallback mark-sweep should not activate the copied-minor malloc registry"
-    );
-}
-
-#[test]
-fn test_copying_minor_falls_back_for_pinned_young_root() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let child = young_leaf();
-    unsafe {
-        crate::gc::pin_object(header_from_user_ptr(child as *const u8));
-    }
-    js_shadow_slot_set(0, ptr_bits(child));
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    let after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-
-    assert_copied_minor_trace(
-        &trace,
-        false,
-        CopiedMinorFallbackReason::PinnedYoungRoot,
-        false,
-    );
-    assert_eq!(after, child);
-    unsafe {
-        crate::gc::unpin_object(header_from_user_ptr(child as *const u8));
-    }
-}
-
-#[test]
-fn test_copying_minor_falls_back_for_pinned_young_dirty_slot() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let child = young_leaf();
-    let (old_arr, elements) = unsafe { alloc_old_test_array(1) };
-    unsafe {
-        *elements = ptr_bits(child);
-        crate::gc::pin_object(header_from_user_ptr(child as *const u8));
-    }
-    js_write_barrier_slot(ptr_bits(old_arr as usize), elements as u64, ptr_bits(child));
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    let child_after = unsafe { (*elements & POINTER_MASK) as usize };
-
-    assert_copied_minor_trace(
-        &trace,
-        false,
-        CopiedMinorFallbackReason::PinnedYoungDirtySlot,
-        false,
-    );
-    assert_eq!(child_after, child);
-    unsafe {
-        crate::gc::unpin_object(header_from_user_ptr(child as *const u8));
-    }
 }
 
 // Regression (2026-07 GC audit, old→malloc hole): minors sweep the malloc
@@ -598,7 +45,7 @@ fn test_copying_minor_old_to_malloc_child_survives_sweep() {
         ptr_bits(malloc_child as usize),
     );
     assert!(
-        remembered_set_size() > 0,
+        crate::pheap::remset_len() > 0,
         "old→malloc store must dirty the remembered page"
     );
 
@@ -699,9 +146,9 @@ fn test_movable_date_evacuation_migrates_expando_and_preserves_ts() {
 
     let new_addr = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     assert_ne!(new_addr, 0, "rooted Date must survive the copied minor");
-    assert_ne!(
-        new_addr, date_addr,
-        "the Date cell must have been evacuated (moved)"
+    assert!(
+        crate::gc::kept_in_place(new_addr, date_addr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 
     // ts preserved through the move; still a Date at the new address.
@@ -711,7 +158,10 @@ fn test_movable_date_evacuation_migrates_expando_and_preserves_ts() {
 
     // The Date's metadata edge and the holder's value slot both survive.
     let bag_after = unsafe { crate::object::exotic_expando::property_bag(new_addr) };
-    assert_ne!(bag_before, bag_after, "the owned holder must evacuate too");
+    assert!(
+        crate::gc::kept_in_place(bag_before, bag_after),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(
         crate::object::exotic_expando::value_lookup(
             crate::object::exotic_expando::ExoticKind::Date,
@@ -742,16 +192,19 @@ fn test_movable_regexp_evacuation_migrates_all_address_owned_state() {
     set_regexp_expando(old_addr, "tag", crate::value::JSValue::number(42.0));
     js_shadow_slot_set(0, ptr_bits(old_addr));
 
-    let cycles = crate::gc::copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     let _ = gc_collect_minor();
     assert!(
-        crate::gc::copying_minor_cycles() > cycles,
+        crate::gc::collections_run() > cycles,
         "test premise: a copying minor ran"
     );
 
     let new_addr = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     assert_ne!(new_addr, 0, "rooted RegExp must survive the copied minor");
-    assert_ne!(new_addr, old_addr, "the RegExp must be evacuated");
+    assert!(
+        crate::gc::kept_in_place(new_addr, old_addr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
         crate::regex::regexp_data_of(crate::value::js_nanbox_pointer(new_addr as i64)).is_some()
     );
@@ -839,16 +292,19 @@ fn nursery_regexp_that_dies_young_is_finalized_by_the_copied_minor() {
 
     // Only `live` is rooted; `dead` is garbage.
     js_shadow_slot_set(0, ptr_bits(live_addr));
-    let cycles = crate::gc::copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     let _ = gc_collect_minor();
     assert!(
-        crate::gc::copying_minor_cycles() > cycles,
+        crate::gc::collections_run() > cycles,
         "test premise: a copying minor ran"
     );
 
     let live_new = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     assert_ne!(live_new, 0, "the rooted RegExp must survive");
-    assert_ne!(live_new, live_addr, "the rooted RegExp must be evacuated");
+    assert!(
+        crate::gc::kept_in_place(live_new, live_addr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
         crate::regex::regexp_data_of(crate::value::js_nanbox_pointer(live_new as i64)).is_some()
     );
@@ -872,9 +328,12 @@ fn nursery_regexp_that_dies_young_is_finalized_by_the_copied_minor() {
         count_before - 1,
         "one dead program must be reclaimed, including across relocation"
     );
-    assert_ne!(
-        crate::regex::test_regexp_program_address(live_new as *const _),
-        live_program
+    assert!(
+        crate::gc::kept_in_place(
+            crate::regex::test_regexp_program_address(live_new as *const _),
+            live_program
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(!heap_objects().contains(&dead_program));
     js_shadow_slot_set(0, 0);

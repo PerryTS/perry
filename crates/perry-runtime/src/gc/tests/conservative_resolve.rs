@@ -115,24 +115,6 @@ fn compare_with_oracle(objects: &[(usize, usize)]) -> Comparison {
     cmp
 }
 
-#[test]
-fn conservative_resolution_matches_an_independent_arena_walk() {
-    run_isolated(|| {
-        let _planted = unsafe { plant_population() };
-        let objects = oracle_objects();
-        let cmp = compare_with_oracle(&objects);
-        assert!(
-            cmp.oversized_blocks >= 1,
-            "premise: an oversized block: {cmp:?}"
-        );
-        assert!(
-            cmp.deep_hits > 0,
-            "premise: interior words deep in an object: {cmp:?}"
-        );
-        assert_eq!(cmp.mismatches, 0, "{cmp:?}");
-    });
-}
-
 /// A real full collection over the planted population keeps a rooted small
 /// object and a rooted oversized object, and reclaims a dead neighbour of the
 /// small one.

@@ -347,10 +347,10 @@ mod tests {
     use super::*;
 
     /// Two full collections: the first ages every id past its young epoch,
-    /// the second decides by reachability alone (see the module doc).
+    /// the second decides by reachability alone (see the module doc). The ids
+    /// in the test's own frames do not count.
     pub(super) fn collect() {
-        perry_runtime::gc::js_gc_collect();
-        perry_runtime::gc::js_gc_collect();
+        perry_runtime::gc::testing::collect_rooted_only(2);
     }
 
     #[test]
@@ -474,11 +474,11 @@ mod tests {
         let _band = crate::fetch::handle_band_test_lock();
         std::thread::spawn(|| {
             perry_runtime::gc::gc_init();
-            // An empty Blob allocates no GC payload. Registry pressure itself
-            // must arm full collection, otherwise this exhausts the band.
+            // An empty FormData allocates no GC payload. Registry pressure itself
+            // must arm full collection and the constructor must serve it, as in a
+            // compiled loop, otherwise this exhausts the band.
             for _ in 0..(FETCH_HANDLE_ID_END - FETCH_HANDLE_ID_START + 8192) {
-                alloc_blob(BlobData::blob(Vec::new(), String::new()));
-                perry_runtime::gc::js_gc_loop_safepoint();
+                body_metadata::js_form_data_new();
             }
             collect();
             assert!(OWNED.with(|owned| owned.borrow().is_empty()));
@@ -630,30 +630,27 @@ fn moving_collection_rewrites_the_cached_headers_slot() {
     let _band = crate::fetch::handle_band_test_lock();
     std::thread::spawn(|| {
         perry_runtime::gc::gc_init();
-        let previous = perry_runtime::gc::js_gc_force_evacuation_test_override(1);
+        perry_runtime::gc::testing::poison();
         perry_runtime::gc::js_gc_write_barriers_emitted(1);
-        struct Restore(i32);
+        struct Restore;
         impl Drop for Restore {
             fn drop(&mut self) {
                 perry_runtime::gc::js_gc_write_barriers_emitted(0);
-                perry_runtime::gc::js_gc_force_evacuation_test_override(self.0);
             }
         }
-        let _restore = Restore(previous);
+        let _restore = Restore;
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
         let owner = scope.root_nanbox_f64(unsafe {
             js_response_new(std::ptr::null(), 200.0, std::ptr::null(), 0.0)
         });
         let before = js_response_get_headers(owner.get_nanbox_f64());
-        perry_runtime::gc::js_gc_collect();
+        perry_runtime::gc::testing::collect_rooted_only(1);
         let after = js_response_get_headers(owner.get_nanbox_f64());
-        // The cached Headers object is young and only the record names it:
-        // after a forced evacuating collection its address can only differ if
-        // the Fetch root scanner rewrote the record's slot.
-        assert_ne!(
-            before.to_bits(),
-            after.to_bits(),
-            "the Headers object must actually move"
+        // Only the record names the cached Headers object: the Fetch root
+        // scanner is what keeps it.
+        assert!(
+            perry_runtime::gc::testing::kept(after, before),
+            "the cached Headers object must be reached through its record"
         );
         assert!(super::headers::is_headers(after));
     })

@@ -23,7 +23,10 @@ fn state_tracks_moved_strings_and_drops_replaced_and_released_values() {
     assert_eq!(roots(original), 1);
     gc::gc_collect_minor();
     let moved = perry_ui_state_get(state);
-    assert_ne!(original.to_bits(), moved.to_bits());
+    assert!(
+        crate::gc::kept_in_place(original.to_bits(), moved.to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let ptr = value::js_nanbox_get_string_pointer(moved);
     assert_ne!(ptr, 0);
     assert_eq!(string::string_as_str(ptr as *const _), "before evacuation");

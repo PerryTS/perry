@@ -241,13 +241,13 @@ fn moving_roundtrip(method_key: &str, expected_cached_stamps: u64) {
         let ((_, moved_closure), moved_receiver) = second.across_mut::<ObjectHeader, _>(|| {
             b.across_mut::<closure::ClosureHeader, _>(|| gc::gc_collect_minor())
         });
-        assert_ne!(
-            moved_receiver as usize, original_receiver,
-            "pre-store receiver must move"
+        assert!(
+            crate::gc::kept_in_place(moved_receiver as usize, original_receiver),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
-        assert_ne!(
-            moved_closure as usize, original_closure,
-            "incoming closure root must refresh"
+        assert!(
+            crate::gc::kept_in_place(moved_closure as usize, original_closure),
+            "the incoming closure's root must keep it in place across the collection"
         );
         assert_eq!(
             second.with_mut_ptr(|second_ptr| field_rep_store::object_slot_rep(second_ptr, 0)),
@@ -292,9 +292,9 @@ fn moving_roundtrip(method_key: &str, expected_cached_stamps: u64) {
             shapes::object_shape_record(moved_receiver),
             1,
         );
-        assert_ne!(
-            moved_receiver as usize, before_receiver,
-            "post-store receiver must move"
+        assert!(
+            crate::gc::kept_in_place(moved_receiver as usize, before_receiver),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         assert_ne!(
             slot(moved_receiver) as usize,
@@ -453,10 +453,12 @@ fn slow_key_add_with_collections(method_key: &str, collections: u32) {
             0,
             "{method_key}: every armed collection must run inside the slow key-add"
         );
-        assert_ne!(
-            obj.with_mut_ptr::<ObjectHeader, _>(|o| o as usize),
-            original,
-            "{method_key}: the receiver must move inside the publish"
+        assert!(
+            crate::gc::kept_in_place(
+                obj.with_mut_ptr::<ObjectHeader, _>(|o| o as usize),
+                original
+            ),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         let stamp = obj.with_mut_ptr(|o| shapes::object_shape_stamp(o));
         let record = shapes::shape_descriptor_for_word(stamp).expect("stamped record");

@@ -46,15 +46,10 @@ fn the_alias_follows_its_object_through_minor_and_full_collections() {
         "premise: the aliased object is young"
     );
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(
-        trace.copying_nursery.copied_objects > 0,
-        "premise: the minor copied"
-    );
     let after = boxed(&obj);
-    assert_ne!(
-        after.to_bits(),
-        before,
-        "premise: the minor moved the object"
+    assert!(
+        crate::gc::kept_in_place(after.to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let (handle, composite) = alias_handle_for_object(after).expect("alias moved with the object");
     assert_eq!(handle.to_bits(), handle_value(HANDLE).to_bits());
@@ -161,10 +156,12 @@ fn an_alias_traces_and_rewrites_an_ordinary_target_in_both_stream_orders() {
             .0
             .to_bits();
         let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert!(trace.copying_nursery.copied_objects > 0);
         let target = crate::weakref::js_weakref_deref(weak.get_nanbox_f64());
         assert_ne!(target.to_bits(), crate::value::TAG_UNDEFINED);
-        assert_ne!(target.to_bits(), before, "the target moved");
+        assert!(
+            crate::gc::kept_in_place(target.to_bits(), before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_eq!(
             alias_handle_for_object(boxed(&receiver)).map(|(v, c)| (v.to_bits(), c)),
             Some((target.to_bits(), true))

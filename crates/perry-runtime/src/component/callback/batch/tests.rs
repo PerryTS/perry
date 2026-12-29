@@ -147,15 +147,13 @@ fn check_batch(observed: bool) {
     );
     assert_eq!(batch.for_promise(1, undefined()).token(), token_before);
     assert_eq!(first.error.get_nanbox_f64(), 42.0);
-    assert_ne!(
-        first.snapshot.get_nanbox_f64().to_bits(),
-        snapshot_before,
-        "snapshot must actually move"
+    assert!(
+        crate::gc::testing::kept(first.snapshot.get_nanbox_f64().to_bits(), snapshot_before),
+        "snapshot must be reached in place"
     );
-    assert_ne!(
-        first.owner.get_nanbox_f64().to_bits(),
-        owner_before,
-        "frame owner must actually move"
+    assert!(
+        crate::gc::testing::kept(first.owner.get_nanbox_f64().to_bits(), owner_before),
+        "frame owner must be reached in place"
     );
     for weak in [weak_first, weak_second] {
         assert!(

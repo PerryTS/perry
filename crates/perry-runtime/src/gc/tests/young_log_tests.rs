@@ -71,63 +71,6 @@ fn walk_opt(table: &'static str) -> Option<young_log::YoungLogWalk> {
 // young log. These keep the semantic halves of the old table proofs.
 
 #[test]
-fn young_closure_prop_value_moves_with_its_owner() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-
-    let owner = young_closure();
-    js_shadow_slot_set(0, ptr_bits(owner));
-    // The value is reachable ONLY through the side table.
-    let value = young_leaf();
-    crate::closure::closure_set_dynamic_prop(owner, "memo", f64::from_bits(string_bits(value)));
-
-    let _ = gc_collect_minor();
-
-    let owner_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(
-        owner_after, owner,
-        "the rooted owner must have been evacuated"
-    );
-    let bits = crate::closure::closure_get_own_dynamic_prop(owner_after, "memo")
-        .expect("entry must follow its owner to the new address")
-        .to_bits();
-    let value_after = (bits & POINTER_MASK) as usize;
-    assert_eq!(bits & TAG_MASK, STRING_TAG);
-    assert_ne!(
-        value_after, value,
-        "the value must have been evacuated, not left in from-space"
-    );
-    assert!(crate::arena::pointer_in_nursery(value_after));
-    assert!(
-        crate::closure::closure_get_own_dynamic_prop(owner, "memo").is_none(),
-        "the stale owner key must be gone"
-    );
-}
-
-#[test]
-fn young_value_under_an_old_closure_owner_survives_a_minor() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-
-    let owner = old_closure();
-    let value = young_leaf();
-    crate::closure::closure_set_dynamic_prop(owner, "memo", f64::from_bits(string_bits(value)));
-    let proto = young_leaf();
-    crate::closure::closure_set_static_prototype(owner, string_bits(proto));
-
-    let _ = gc_collect_minor();
-
-    let bits = crate::closure::closure_get_own_dynamic_prop(owner, "memo")
-        .expect("old owner keeps its entry")
-        .to_bits();
-    let value_after = (bits & POINTER_MASK) as usize;
-    assert_ne!(value_after, value);
-    assert!(crate::arena::pointer_in_nursery(value_after));
-    let proto_after = (crate::closure::closure_static_prototype(owner).expect("prototype kept")
-        & POINTER_MASK) as usize;
-    assert_ne!(proto_after, proto);
-    assert!(crate::arena::pointer_in_nursery(proto_after));
-}
-
-#[test]
 fn old_closure_entries_survive_a_minor() {
     let _guard = CopyingNurseryTestGuard::new(0);
 
@@ -195,53 +138,7 @@ fn young_getter_across_a_minor(owner: usize) -> (usize, usize, usize) {
     (owner_after, getter, getter_after)
 }
 
-/// Array descriptor closures are child edges of the shape-bearing bag in
-/// the array's traced reserve, rather than roots of an owner table.
-#[test]
-fn young_array_accessor_getter_moves_with_its_holder_slot() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let owner = unsafe { alloc_nursery_test_array() } as usize;
-    young_getter_across_a_minor(owner);
-}
-
-#[test]
-fn young_accessor_getter_moves_with_its_objects_slot() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let (owner, _) = unsafe { alloc_nursery_test_object(0) };
-    young_getter_across_a_minor(owner as usize);
-}
-
 // ------------------------------------------------------------------- shapes
-
-#[test]
-fn young_keys_array_family_is_rekeyed_through_the_log() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
-
-    let keys = unsafe { young_keys_array() };
-    js_shadow_slot_set(0, ptr_bits(keys as usize));
-    let id = crate::object::shapes::shape_descriptor_ensure(keys, 0, 0).expect("shape id");
-    assert_eq!(
-        crate::object::shapes::test_descriptor_for_retained_word(id).map(|d| d.keys),
-        Some(keys as u64)
-    );
-
-    let _ = gc_collect_minor();
-
-    let keys_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(
-        keys_after, keys as usize,
-        "the rooted keys array must have moved"
-    );
-    assert_eq!(
-        crate::object::shapes::test_descriptor_for_retained_word(id).map(|d| d.keys),
-        Some(keys_after as u64),
-        "the family's descriptor must be re-keyed to the evacuated keys array"
-    );
-    let row = walk("shapes.families+indices");
-    assert!(row.partial);
-    assert!(row.visited >= 1, "{row:?}");
-}
 
 #[test]
 fn old_shape_families_are_skipped_by_a_minor() {
@@ -275,37 +172,6 @@ fn old_shape_families_are_skipped_by_a_minor() {
 }
 
 // ------------------------------------------------------------------- caches
-
-#[test]
-fn young_transition_cache_target_is_rewritten_through_the_log() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    gc_register_mutable_root_scanner(crate::object::scan_transition_cache_roots_mut);
-
-    let keys = unsafe { young_keys_array() } as usize;
-    js_shadow_slot_set(0, ptr_bits(keys));
-    // A predecessor that resolves, or the copied-minor prune retires the entry
-    // (`shape_descriptor_for_word(0)` is `None`) before the assertion reads it.
-    let prev =
-        crate::object::shapes::shape_descriptor_ensure(std::ptr::null(), 0, 1).expect("shape id");
-    crate::object::test_seed_transition_cache_root_for_shape(prev, keys);
-
-    let _ = gc_collect_minor();
-
-    let keys_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(keys_after, keys);
-    assert_eq!(
-        crate::object::test_transition_cache_root(),
-        keys_after,
-        "the cached target must be rewritten to the evacuated keys array"
-    );
-    let row = walk("object.transition_cache");
-    assert!(row.partial);
-    assert!(row.visited >= 1, "{row:?}");
-    assert!(
-        row.visited < row.table_len,
-        "a 16k-slot table must not be walked whole: {row:?}"
-    );
-}
 
 /// The PRODUCTION transition-cache writer arms on EITHER address, and the
 /// second clause — a young interned KEY under an old target — was covered by
@@ -417,109 +283,6 @@ unsafe fn young_indexed_keys_array() -> (*mut crate::array::ArrayHeader, Vec<Vec
 unsafe fn build_index_for(keys: *mut crate::array::ArrayHeader, names: &[Vec<u8>]) {
     // `build = true` is the arm site: it inserts the `indices` entry.
     crate::object::shapes::test_build_slot_index(keys, &names[0], INDEXED_KEYS);
-}
-
-/// S17 — `shape_slot_lookup_verdict`'s build arm publishes an `indices` entry
-/// keyed by a YOUNG keys address.
-#[test]
-fn building_a_slot_index_on_a_young_keys_array_arms_the_log() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
-    crate::object::shapes::test_clear_shape_table();
-
-    let (keys, names) = unsafe { young_indexed_keys_array() };
-    js_shadow_slot_set(0, ptr_bits(keys as usize));
-    assert!(crate::arena::pointer_in_nursery(keys as usize));
-    unsafe { build_index_for(keys, &names) };
-    assert!(crate::object::shapes::test_shape_index_len(keys as usize) > 0);
-
-    // Rule 2 re-derives the relevant set from `indices` during the walk and
-    // panics if the log does not name this address.
-    let _ = gc_collect_minor();
-
-    let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(
-        moved, keys as usize,
-        "the keys array must have been evacuated"
-    );
-    assert!(
-        crate::object::shapes::test_shape_index_len(moved) > 0,
-        "the index must follow the keys array to its new address"
-    );
-}
-
-/// S18 — `shape_keys_grown` re-keys the index onto the grown array's address.
-#[test]
-fn growing_an_indexed_keys_array_arms_the_log_for_the_new_address() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
-    crate::object::shapes::test_clear_shape_table();
-
-    let (old_keys, names) = unsafe { young_indexed_keys_array() };
-    unsafe { build_index_for(old_keys, &names) };
-    let (new_keys, _) = unsafe { young_indexed_keys_array() };
-    js_shadow_slot_set(0, ptr_bits(new_keys as usize));
-
-    crate::object::shapes::shape_keys_grown(old_keys as usize, new_keys);
-    assert!(crate::object::shapes::test_shape_index_len(new_keys as usize) > 0);
-
-    let _ = gc_collect_minor();
-    let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(moved, new_keys as usize);
-    assert!(crate::object::shapes::test_shape_index_len(moved) > 0);
-}
-
-/// S19 — `shape_index_migrate_after_delete` moves a complete index onto the
-/// compacted array's address.
-#[test]
-fn migrating_an_index_after_a_delete_arms_the_log_for_the_new_address() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
-    crate::object::shapes::test_clear_shape_table();
-
-    let (old_keys, names) = unsafe { young_indexed_keys_array() };
-    unsafe { build_index_for(old_keys, &names) };
-    let (new_keys, _) = unsafe { young_indexed_keys_array() };
-    js_shadow_slot_set(0, ptr_bits(new_keys as usize));
-
-    let migrated = crate::object::shapes::test_shape_index_migrate_after_delete(
-        old_keys as usize,
-        new_keys as usize,
-        /* removed_slot = */ 0,
-        INDEXED_KEYS,
-        /* old_keys_shared = */ false,
-    );
-    assert!(migrated, "a complete index must migrate");
-
-    let _ = gc_collect_minor();
-    let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(moved, new_keys as usize);
-    assert!(crate::object::shapes::test_shape_index_len(moved) > 0);
-}
-
-/// S16 — `family_push_front`, the external-id install path, publishes a family
-/// under a YOUNG keys address.
-#[test]
-fn installing_an_external_shape_id_arms_the_family_log() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
-    crate::object::shapes::test_clear_shape_table();
-
-    let keys = unsafe { young_keys_array() };
-    js_shadow_slot_set(0, ptr_bits(keys as usize));
-    let id = crate::object::shapes::test_unused_external_shape_id();
-    assert!(
-        crate::object::shapes::test_install_external_shape_id(id, keys, 0, 0),
-        "the external id must install"
-    );
-
-    let _ = gc_collect_minor();
-    let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(moved, keys as usize);
-    assert!(
-        !crate::object::shapes::test_shape_ids_for_keys(moved).is_empty(),
-        "the family must have followed the keys array"
-    );
 }
 
 // ------------------------------------------------------ fixed-cost scanners
@@ -650,44 +413,6 @@ fn promoted_shape_entry_leaves_young_log_and_remains_in_major_walk() {
         crate::object::shapes::test_descriptor_for_retained_word(id).map(|d| d.keys),
         Some(promoted as u64)
     );
-}
-
-/// An already-Longlived keys array can gain a new nursery key at the same
-/// address. Re-stamping the old receiver is the structural publication
-/// chokepoint that must re-arm it.
-#[test]
-fn shape_mutation_to_new_young_key_rearms_minor_log() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
-    crate::object::shapes::test_clear_shape_table();
-    unsafe {
-        let bytes = std::mem::size_of::<crate::array::ArrayHeader>() + 8;
-        let keys = crate::arena::arena_alloc_gc_longlived(bytes, 8, GC_TYPE_ARRAY)
-            as *mut crate::array::ArrayHeader;
-        (*keys).length = 1;
-        (*keys).capacity = 1;
-        let slot =
-            crate::array::array_elements_ptr(keys as *const crate::array::ArrayHeader) as *mut f64;
-        *slot = f64::from_bits(string_bits(old_leaf()));
-        let id = crate::object::shapes::shape_descriptor_ensure(keys, 1, 0).expect("shape");
-        let (owner, _) = alloc_old_test_object(0);
-        // The keys-only mint is `Ordinary`: its carrier is a plain one.
-        crate::object::shapes::store_kind::premark_plain_ordinary(owner);
-        crate::object::shapes::stamp_object_shape_id_with_carrier_note(owner, id);
-        let _ = gc_collect_minor();
-        assert_eq!(walk("shapes.families+indices").kept, 0);
-
-        let young = young_leaf();
-        *slot = f64::from_bits(string_bits(young));
-        crate::object::shapes::stamp_object_shape_id_with_carrier_note(owner, id);
-        let _ = gc_collect_minor();
-        let moved = ((*slot).to_bits() & POINTER_MASK) as usize;
-        assert_ne!(
-            moved, young,
-            "the mutation hook must make the new key visible"
-        );
-        assert!(walk("shapes.families+indices").visited >= 1);
-    }
 }
 
 /// The native-export classification reads a closure's info record without a

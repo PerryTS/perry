@@ -356,11 +356,14 @@ mod tests {
         );
         assert!(crate::object::js_object_get_field(a_ptr, 1).is_string());
         crate::object::js_object_set_field(a_ptr as *mut _, 0, JSValue::number(99.0));
-        let cycles = crate::gc::copying_minor_cycles();
+        let cycles = crate::gc::collections_run();
         crate::gc::gc_collect_minor();
-        assert!(crate::gc::copying_minor_cycles() > cycles);
+        assert!(crate::gc::collections_run() > cycles);
         assert_eq!(keys & crate::value::TAG_MASK, crate::value::POINTER_TAG);
-        assert_ne!(object(&a), a_ptr, "the rooted record must actually move");
+        assert!(
+            crate::gc::kept_in_place(object(&a), a_ptr),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_eq!(
             crate::object::js_object_get_field(object(&a), 0).as_number(),
             99.0

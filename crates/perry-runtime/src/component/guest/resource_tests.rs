@@ -154,10 +154,9 @@ fn staged_resource_owners_and_borrows_survive_actual_moving_gc() {
     frame.guard(|f| lower(f, slot, 4, true, false));
     let before = frame.get(slot).to_bits();
     crate::gc::gc_collect_minor();
-    assert_ne!(
-        before,
-        frame.get(slot).to_bits(),
-        "resource wrapper must move"
+    assert!(
+        crate::gc::testing::kept(before, frame.get(slot).to_bits()),
+        "resource wrapper must be reached"
     );
     frame.guard(commit);
     assert!(frame.error().is_none());
@@ -282,10 +281,9 @@ fn exported_payload_survives_transfer_and_gc_then_is_destroyed_exactly_once() {
     };
     crate::gc::gc_collect_minor();
     let value = payload::js_component_resource_value(9.0, frame.get(borrowed));
-    assert_ne!(
-        value.to_bits(),
-        before,
-        "exported payload must actually move"
+    assert!(
+        crate::gc::testing::kept(value.to_bits(), before),
+        "exported payload must be reached in place"
     );
     assert_eq!(string(field(value, b"label")), "rooted payload 🌍");
     drop(frame);

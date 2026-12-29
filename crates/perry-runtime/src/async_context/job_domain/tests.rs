@@ -122,10 +122,9 @@ fn jobs_keep_live_owners_fifo_and_wake_their_owner_when_another_task_resolves_th
     assert!(b.take_ready());
     let before = pending.get_nanbox_f64().to_bits();
     crate::gc::gc_collect_minor();
-    assert_ne!(
-        before,
-        pending.get_nanbox_f64().to_bits(),
-        "the pending Promise must really move"
+    assert!(
+        crate::gc::kept_in_place(before, pending.get_nanbox_f64().to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     b.run(|| crate::promise::js_promise_resolve(promise(pending.get_nanbox_f64()), 1.0));
     assert!(a.take_ready(), "settlement must wake the reaction's owner");
@@ -192,7 +191,10 @@ fn moving_snapshot_holder_transfers_and_releases_its_native_domain_lease_once() 
         assert_eq!(weak.strong_count(), 1);
         let before = holder.get_nanbox_f64().to_bits();
         crate::gc::gc_collect_minor();
-        assert_ne!(before, holder.get_nanbox_f64().to_bits());
+        assert!(
+            crate::gc::kept_in_place(before, holder.get_nanbox_f64().to_bits()),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_eq!(
             weak.strong_count(),
             1,

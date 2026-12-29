@@ -41,8 +41,14 @@ fn trim_cache_keeps_and_rewrites_both_strings_during_copying_gc() {
     // locals deliberately cannot keep them alive under this test guard.
     let _ = gc_collect_minor();
     let (source_now, result_now) = trim_cache::test_trim_cache_pair();
-    assert_ne!(source_now, source, "the source must actually move");
-    assert_ne!(result_now, result, "the result must actually move");
+    assert!(
+        crate::gc::kept_in_place(source_now, source),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(result_now, result),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_payload(source_now, bytes.as_bytes());
     assert_payload(result_now, &bytes.as_bytes()[2..bytes.len() - 2]);
     assert_eq!(string::js_string_trim(source_now), result_now);

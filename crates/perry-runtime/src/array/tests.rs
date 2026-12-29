@@ -571,7 +571,10 @@ fn stale_array_reference_survives_three_growths_and_forced_minor_gc() {
     for i in 0..65u32 {
         head = js_array_push_f64(head, i as f64);
     }
-    assert_ne!(head, initial);
+    assert!(
+        crate::gc::kept_in_place(head, initial),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(clean_arr_ptr_mut(initial), head);
     assert_eq!(js_array_length(initial), 65);
     for i in 0..65u32 {
@@ -585,18 +588,18 @@ fn stale_array_reference_survives_three_growths_and_forced_minor_gc() {
     let scope = crate::gc::RuntimeHandleScope::new();
     let root = scope.root_raw_mut_ptr(head);
     let pre_gc_head = head;
-    let cycles_before = crate::gc::copying_minor_cycles();
+    let cycles_before = crate::gc::collections_run();
     let (_, rooted_head) = root.across_mut::<ArrayHeader, _>(|| {
         let _ = crate::gc::gc_collect_minor();
     });
-    let cycles_after = crate::gc::copying_minor_cycles();
+    let cycles_after = crate::gc::collections_run();
     assert!(
         cycles_after > cycles_before,
         "forced collection must complete a copying minor"
     );
-    assert_ne!(
-        rooted_head, pre_gc_head,
-        "forced evacuation must move the live array head"
+    assert!(
+        crate::gc::kept_in_place(rooted_head, pre_gc_head),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         clean_arr_ptr_mut(initial),

@@ -26,11 +26,13 @@ fn owned_edge() {
     assert!(gc_type_is_movable(GC_TYPE_SET_STORE));
     let _ = gc_collect_minor();
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::set::SetHeader;
-    assert_ne!(moved, set);
-    assert_ne!(
-        unsafe { crate::set::test_set_store_word(moved) },
-        store,
-        "the store moves too"
+    assert!(
+        crate::gc::kept_in_place(moved, set),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(unsafe { crate::set::test_set_store_word(moved) }, store),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(crate::set::is_registered_set(moved as usize));
     js_gc_collect();

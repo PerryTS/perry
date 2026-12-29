@@ -521,19 +521,14 @@ impl Heap {
             self.env_read = true;
             self.gaps_first |= std::env::var_os("PHEAP_GAPS_FIRST").is_some();
             self.verify |= std::env::var_os("PHEAP_VERIFY").is_some();
-            self.sabotage_births |=
-                std::env::var("PHEAP_SABOTAGE").is_ok_and(|v| v.split(',').any(|n| n == "births"));
-            self.sabotage_dirty |= std::env::var("PHEAP_SABOTAGE")
-                .is_ok_and(|v| v.split(',').any(|n| n == "dirtybit"));
-            self.sabotage_edge |=
-                std::env::var("PHEAP_SABOTAGE").is_ok_and(|v| v.split(',').any(|n| n == "edge"));
-            if let Ok(v) = std::env::var("PHEAP_SABOTAGE") {
-                let named = |word: &str| v.split(',').any(|n| n == word);
-                self.sabotage_stay |= named("stay");
-                self.sabotage_fullread |= named("fullread");
-                self.sabotage_heldbound |= named("heldbound");
-                self.sabotage_committed |= named("committed");
-            }
+            let sabotage = scan::sabotage_words();
+            self.sabotage_births |= sabotage.contains(&"births");
+            self.sabotage_edge |= sabotage.contains(&"edge");
+            self.sabotage_dirty |= sabotage.contains(&"dirtybit");
+            self.sabotage_stay |= sabotage.contains(&"stay");
+            self.sabotage_fullread |= sabotage.contains(&"fullread");
+            self.sabotage_heldbound |= sabotage.contains(&"heldbound");
+            self.sabotage_committed |= sabotage.contains(&"committed");
             self.madvise_off |= std::env::var_os("PHEAP_NO_MADVISE").is_some();
             if let Ok(v) = std::env::var("PHEAP_YOUNG") {
                 self.young_rule = match (v.as_str(), v.parse::<usize>()) {

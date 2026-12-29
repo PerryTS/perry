@@ -72,7 +72,10 @@ fn host_payload_survives_moving_gc_and_returned_ownership_invalidates_old_aliase
     crate::gc::gc_collect_minor();
     let moved = crate::weakref::js_weakref_deref(weak.get_nanbox_f64());
     assert!(!JSValue::from_bits(moved.to_bits()).is_undefined());
-    assert_ne!(moved.to_bits(), before, "the payload must actually move");
+    assert!(
+        crate::gc::testing::kept(moved.to_bits(), before),
+        "the payload must be reached in place"
+    );
     for resource in [&old, &borrowed] {
         assert!(
             crate::exception::catch_js_throw(|| read(
@@ -261,10 +264,9 @@ fn imported_borrow_capabilities_move_with_their_private_wrapper_and_expire() {
     );
     let before = borrowed.get_nanbox_f64().to_bits();
     crate::gc::gc_collect_minor();
-    assert_ne!(
-        borrowed.get_nanbox_f64().to_bits(),
-        before,
-        "the wrapper must actually move"
+    assert!(
+        crate::gc::testing::kept(borrowed.get_nanbox_f64().to_bits(), before),
+        "the wrapper must be reached in place"
     );
     assert_eq!(
         value::encode_for(borrowed.get_nanbox_f64(), owner.get_nanbox_f64()),

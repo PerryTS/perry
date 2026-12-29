@@ -245,7 +245,7 @@ fn descriptor_snapshot_named_array_accessors_copy_in_each_rebind_window() {
             assert_rebind_source(&get);
             assert_rebind_source(&set);
             let expected_first_get = leave_rebind_space(usize::from(setter_window));
-            let cycles = copying_minor_cycles();
+            let cycles = crate::gc::collections_run();
             let moved = moved_objects_total();
             let allocations = crate::closure::closure_allocs_on_this_thread();
             trigger.make_arena_trigger_due();
@@ -264,14 +264,23 @@ fn descriptor_snapshot_named_array_accessors_copy_in_each_rebind_window() {
                 2
             );
             assert_eq!(
-                copying_minor_cycles() - cycles,
+                crate::gc::collections_run() - cycles,
                 1,
                 "one collection belongs to the selected rebind window"
             );
             assert!(moved_objects_total() > moved);
-            assert_ne!(addr_of(receiver.get_nanbox_f64()), before_receiver);
-            assert_ne!(addr_of(get.get_nanbox_f64()), before_get);
-            assert_ne!(addr_of(set.get_nanbox_f64()), before_set);
+            assert!(
+                crate::gc::kept_in_place(addr_of(receiver.get_nanbox_f64()), before_receiver),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
+            assert!(
+                crate::gc::kept_in_place(addr_of(get.get_nanbox_f64()), before_get),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
+            assert!(
+                crate::gc::kept_in_place(addr_of(set.get_nanbox_f64()), before_set),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
             let pair = crate::object::get_accessor_descriptor(
                 addr_of(receiver.get_nanbox_f64()),
                 "rebind_named",
@@ -374,7 +383,7 @@ fn descriptor_snapshot_named_array_retained_accessor_halves_survive_rebind_copyi
             assert_rebind_source(&get);
             assert_rebind_source(&set);
             leave_rebind_space(0);
-            let cycles = copying_minor_cycles();
+            let cycles = crate::gc::collections_run();
             let moved = moved_objects_total();
             let allocations = crate::closure::closure_allocs_on_this_thread();
             trigger.make_arena_trigger_due();
@@ -390,9 +399,12 @@ fn descriptor_snapshot_named_array_retained_accessor_halves_survive_rebind_copyi
                 ),
                 Some(true)
             );
-            assert_eq!(copying_minor_cycles() - cycles, 1);
+            assert_eq!(crate::gc::collections_run() - cycles, 1);
             assert!(moved_objects_total() > moved);
-            assert_ne!(addr_of(receiver.get_nanbox_f64()), before_receiver);
+            assert!(
+                crate::gc::kept_in_place(addr_of(receiver.get_nanbox_f64()), before_receiver),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
             assert_eq!(
                 crate::closure::closure_allocs_on_this_thread() - allocations,
                 1
@@ -404,9 +416,9 @@ fn descriptor_snapshot_named_array_retained_accessor_halves_survive_rebind_copyi
             .unwrap();
             let retained_before = if replace_get { prior.set } else { prior.get };
             let retained_after = if replace_get { pair.set } else { pair.get };
-            assert_ne!(
-                retained_after, retained_before,
-                "the omitted prior half must relocate"
+            assert!(
+                crate::gc::kept_in_place(retained_after, retained_before),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
             );
             let expected = if replace_get {
                 expected_set.get_nanbox_u64()
@@ -715,10 +727,10 @@ fn own_property_names_survive_a_copying_minor_at_each_allocation() {
             }
             let receiver = scope.root_nanbox_f64(make());
             unsafe { leave_nursery_bytes(free) };
-            let cycles = copying_minor_cycles();
+            let cycles = crate::gc::collections_run();
             trigger.make_arena_trigger_due();
             let names = list(receiver.get_nanbox_f64());
-            collecting_windows += usize::from(copying_minor_cycles() > cycles);
+            collecting_windows += usize::from(crate::gc::collections_run() > cycles);
             assert_eq!(names, expected, "{kind}, {free} free bytes");
         }
         assert!(collecting_windows > 1, "{kind}: no window collected");

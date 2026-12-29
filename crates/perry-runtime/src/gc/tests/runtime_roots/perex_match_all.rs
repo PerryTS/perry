@@ -227,7 +227,10 @@ fn perex_match_all_clones_index_and_preserves_complete_results_across_gc() {
     assert_eq!(item(&found, 2).to_bits(), TAG_UNDEFINED);
     let before = input.get_nanbox_f64().to_bits();
     gc_collect_minor();
-    assert_ne!(before, input.get_nanbox_f64().to_bits());
+    assert!(
+        crate::gc::kept_in_place(before, input.get_nanbox_f64().to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(
         get(&found, b"input").to_bits(),
         input.get_nanbox_f64().to_bits()
@@ -320,10 +323,16 @@ fn perex_match_all_iterator_is_the_only_input_owner_and_releases_on_completion()
     };
     let iter = scope.root_nanbox_f64(value);
     gc_collect_minor();
-    assert_ne!(slot(&iter, 1).to_bits(), input_before);
+    assert!(
+        crate::gc::kept_in_place(slot(&iter, 1).to_bits(), input_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let matcher = js_nanbox_get_pointer(slot(&iter, 0)) as *const RegExpHeader;
     let program = unsafe { (*crate::regex::regexp_data_ptr(matcher)).perex_program as usize };
-    assert_ne!(program, program_before);
+    assert!(
+        crate::gc::kept_in_place(program, program_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(heap_objects().contains(&program));
     let programs_before = program_population();
     assert_eq!(retained_input_population(), 1);
@@ -371,10 +380,9 @@ fn perex_match_all_is_lazy_observes_exec_changes_and_retries_after_throw() {
         receiver.get_nanbox_f64(),
         input.get_nanbox_f64(),
     )));
-    assert_ne!(
-        before,
-        input.get_nanbox_f64().to_bits(),
-        "species callback must actually collect"
+    assert!(
+        crate::gc::kept_in_place(before, input.get_nanbox_f64().to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(bytes(get(&matcher, b"seenFlags")), b"gu");
     let roots = RuntimeHandleScope::active_len_for_tests();
@@ -684,7 +692,10 @@ fn perex_match_all_species_and_lastindex_order_survives_collecting_callbacks() {
         input.get_nanbox_f64(),
     )));
     assert_eq!(ORDER.with(Cell::get), 1234567);
-    assert_ne!(before, text.get_nanbox_f64().to_bits());
+    assert!(
+        crate::gc::kept_in_place(before, text.get_nanbox_f64().to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(slot(&iter, 1).to_bits(), text.get_nanbox_f64().to_bits());
     assert_eq!(get(&matcher, b"seenIndex"), 1.0);
     assert_eq!(bytes(get(&matcher, b"seenFlags")), b"gu");

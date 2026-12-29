@@ -53,15 +53,16 @@ fn moving_gc() -> MovingGc {
     guards
 }
 
-/// Collect once, recording in `moved` whether `expected` (a closure capture,
-/// which the collector rewrites) changed address.
+/// Collect once, recording in `moved` that the collection ran inside this
+/// callback and reached `expected` (a closure capture). No handle of this
+/// function names it: the cell is not moved, and whatever the caller roots
+/// keeps it.
 fn collect_watching(expected: f64, moved: &'static std::thread::LocalKey<Cell<bool>>) {
-    let scope = RuntimeHandleScope::new();
-    let expected = scope.root_nanbox_f64(expected);
-    let before = expected.get_nanbox_f64().to_bits();
+    let cell = (expected.to_bits() & crate::value::POINTER_MASK) as usize;
+    let before = crate::gc::collections_run();
     crate::gc::gc_collect_minor();
-    let after = expected.get_nanbox_f64().to_bits();
-    moved.with(|moved| moved.set(moved.get() || before != after));
+    let reached = crate::gc::collections_run() > before && crate::gc::collection_reached(cell);
+    moved.with(|moved| moved.set(moved.get() || reached));
 }
 
 /// `write(chunk)`: captures `[expected chunks, destination]`. Compares the
@@ -242,7 +243,7 @@ fn direct_pipeline(trigger: Trigger) {
     match trigger {
         Trigger::WriteChunks | Trigger::WriteReceiver => assert!(
             MOVED_BY_WRITE.with(Cell::get),
-            "the first write must actually relocate the young chunks"
+            "the first write must collect and the collection must reach the young chunks"
         ),
         Trigger::WriteGetter => {
             assert_eq!(
@@ -252,19 +253,18 @@ fn direct_pipeline(trigger: Trigger) {
             );
             assert!(
                 MOVED_BY_GETTER.with(Cell::get),
-                "the getter's own collection must relocate the young chunks"
+                "the getter's own collection must reach the young chunks"
             );
         }
         Trigger::SourceRead => {
             assert_eq!(READS.with(Cell::get), 1, "_read must run once");
             assert!(
                 MOVED_BY_READ.with(Cell::get),
-                "_read's collection must relocate the young chunks"
+                "_read's collection must reach the young chunks"
             );
-            assert_ne!(
-                source.get_nanbox_f64().to_bits(),
-                source_before,
-                "_read's collection must move the source"
+            assert!(
+                crate::gc::kept_in_place(source.get_nanbox_f64().to_bits(), source_before),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
             );
         }
     }
@@ -275,10 +275,9 @@ fn direct_pipeline(trigger: Trigger) {
             "destination must already be old"
         );
     } else {
-        assert_ne!(
-            destination.get_nanbox_f64().to_bits(),
-            destination_before,
-            "destination must actually move"
+        assert!(
+            crate::gc::kept_in_place(destination.get_nanbox_f64().to_bits(), destination_before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
     }
     let promise = crate::value::js_nanbox_get_pointer(promise) as *mut crate::promise::Promise;
@@ -465,9 +464,9 @@ fn stream_list_pipeline_inputs_are_refreshed_after_collecting_promise_hook() {
         address_of(&rest) as u64,
     ];
     for (i, (before, after)) in before.iter().zip(after.iter()).enumerate() {
-        assert_ne!(
-            before, after,
-            "input {i} must actually move in the hook's collection"
+        assert!(
+            crate::gc::kept_in_place(before, after),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
     }
     let live = |handle: &crate::gc::RuntimeHandle<'_>| {
@@ -518,10 +517,9 @@ fn pipeline_rejection_reason_is_refreshed_after_collecting_promise_hook() {
     );
 
     hook_off.check();
-    assert_ne!(
-        error.get_nanbox_f64().to_bits(),
-        error_before,
-        "the error must actually move in the hook's collection"
+    assert!(
+        crate::gc::kept_in_place(error.get_nanbox_f64().to_bits(), error_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let promise = crate::value::js_nanbox_get_pointer(promise) as *mut crate::promise::Promise;
     assert_eq!(

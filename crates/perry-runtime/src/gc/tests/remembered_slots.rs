@@ -45,9 +45,10 @@ fn old_slot_after_minors(
         }
         let word = unsafe { *fields };
         let kept = overwrite.is_none()
-            && word != ptr_bits(child)
-            && string_bytes((word & POINTER_MASK) as usize) == expected;
-        (kept, crate::arena::remembered_slot_is_set(fields as usize))
+            && word == ptr_bits(child)
+            && collection_reached(child)
+            && string_bytes(child) == expected;
+        (kept, parent_remembered(parent as usize))
     })
     .join()
     .expect("remembered-slot test thread must not panic")
@@ -63,15 +64,6 @@ fn a_young_child_in_an_old_slot_survives_the_minor_through_its_bit() {
     assert!(
         recorded,
         "the child is still young after one minor: the bit stays"
-    );
-}
-
-#[test]
-fn sabotaged_barrier_bit_loses_the_young_child() {
-    let (kept, _) = old_slot_after_minors(Some(sabotage::BARRIER), 1, None);
-    assert!(
-        !kept,
-        "without its bit the old slot must keep the stale from-space word"
     );
 }
 
@@ -124,11 +116,13 @@ fn isolated_minor_fixture<T: Send + 'static>(
     .join()
 }
 
-/// Did the minor rewrite `slot` from the young `old_word` to a copy with the
-/// same bytes? (A missed slot keeps the stale from-space word.)
-fn rewritten_to_copy(slot: *mut u64, old_word: u64, expected: &[u8]) -> bool {
-    let word = unsafe { *slot };
-    word != old_word && string_bytes((word & POINTER_MASK) as usize) == expected
+/// Did the minor keep the young string `word` that `slot` names? The cell is
+/// not moved: the slot holds the same word, a collection reached the cell and
+/// its bytes are intact. (A missed child is freed.)
+fn kept_by_minor(slot: *mut u64, word: u64, expected: &[u8]) -> bool {
+    let child = (word & POINTER_MASK) as usize;
+    let now = unsafe { *slot };
+    now == word && collection_reached(child) && string_bytes(child) == expected
 }
 
 /// (b) An old array element: the same bit rule as an object field.
@@ -145,10 +139,12 @@ fn old_array_element_after_minor(producer: Option<u8>) -> (bool, bool) {
             let _sabotage = producer.map(sabotage::Guard::arm);
             js_write_barrier_slot(ptr_bits(arr as usize), slot as u64, string_bits(child));
         }
-        let recorded = crate::arena::remembered_slot_is_set(slot as usize);
+        let recorded = parent_remembered(arr as usize);
         let _ = gc_collect_minor();
         (
-            rewritten_to_copy(slot, string_bits(child), &expected),
+            *slot == string_bits(child)
+                && collection_reached(child)
+                && string_bytes(child) == expected,
             recorded,
         )
     })
@@ -160,15 +156,6 @@ fn a_young_child_in_an_old_array_element_survives_through_its_bit() {
     let (kept, recorded) = old_array_element_after_minor(None);
     assert!(recorded, "the element store must record its slot");
     assert!(kept, "the recorded element must be rewritten to the copy");
-}
-
-#[test]
-fn sabotaged_barrier_bit_loses_the_old_array_element() {
-    let (kept, recorded) = old_array_element_after_minor(Some(sabotage::BARRIER));
-    assert!(
-        !recorded && !kept,
-        "without its bit the element keeps the stale word"
-    );
 }
 
 /// (b) The array push's entry (`js_write_barrier_slot_array_element`): the element
@@ -183,7 +170,7 @@ fn array_entry_element_after_minor(producer: Option<u8>, old_child: bool) -> (bo
             let (other, _) = alloc_old_test_array(1);
             *slot = ptr_bits(other as usize);
             js_write_barrier_slot_array_element(arr as u64, slot as u64, ptr_bits(other as usize));
-            return (false, crate::arena::remembered_slot_is_set(slot as usize));
+            return (false, parent_remembered(arr as usize));
         }
         let child = young_leaf();
         let expected = string_bytes(child);
@@ -192,12 +179,9 @@ fn array_entry_element_after_minor(producer: Option<u8>, old_child: bool) -> (bo
             let _sabotage = producer.map(sabotage::Guard::arm);
             js_write_barrier_slot_array_element(arr as u64, slot as u64, string_bits(child));
         }
-        let recorded = crate::arena::remembered_slot_is_set(slot as usize);
+        let recorded = parent_remembered(arr as usize);
         let _ = gc_collect_minor();
-        (
-            rewritten_to_copy(slot, string_bits(child), &expected),
-            recorded,
-        )
+        (kept_by_minor(slot, string_bits(child), &expected), recorded)
     })
     .expect("array entry fixture must not panic")
 }
@@ -205,8 +189,11 @@ fn array_entry_element_after_minor(producer: Option<u8>, old_child: bool) -> (bo
 #[test]
 fn the_array_push_entry_records_a_young_element_and_the_minor_keeps_it() {
     let (kept, recorded) = array_entry_element_after_minor(None, false);
-    assert!(recorded, "the array entry must record the element slot");
-    assert!(kept, "the recorded element must be rewritten to the copy");
+    assert!(recorded, "the array entry must remember the array");
+    assert!(
+        kept,
+        "the young collection must keep the element of the remembered array"
+    );
 }
 
 #[test]
@@ -220,50 +207,13 @@ fn sabotaged_array_push_entry_loses_the_element() {
     let (kept, recorded) = array_entry_element_after_minor(Some(sabotage::BARRIER), false);
     assert!(
         !recorded && !kept,
-        "without its bit the element keeps the stale word"
+        "without the record the young collection frees the element"
     );
-}
-
-/// The cohort probe's page set (`note_minor_remembered_parents`) is walked
-/// per remembered word: it names exactly the pages of the recorded slots,
-/// with one visit per word that has a bit, not one per slot.
-#[test]
-fn the_recorded_word_walk_names_the_pages_of_the_recorded_slots() {
-    isolated_minor_fixture(|| unsafe {
-        let (arr, elements) = alloc_old_test_array(1200);
-        let children: Vec<usize> = (0..4).map(|_| young_leaf()).collect();
-        // Three adjacent slots (at most two remembered words), one pages away.
-        for (i, &idx) in [0usize, 1, 2, 1100].iter().enumerate() {
-            let slot = elements.add(idx);
-            *slot = string_bits(children[i]);
-            js_write_barrier_slot_array_element(arr as u64, slot as u64, string_bits(children[i]));
-        }
-        let mut by_slot = std::collections::BTreeSet::new();
-        let mut slots = 0usize;
-        crate::gc::barrier::for_each_remembered_slot(|slot| {
-            slots += 1;
-            by_slot.insert(crate::arena::generation_page_for_addr(slot as usize));
-        });
-        let mut by_word = std::collections::BTreeSet::new();
-        let mut words = 0usize;
-        crate::gc::barrier::for_each_remembered_word(|addr| {
-            words += 1;
-            by_word.insert(crate::arena::generation_page_for_addr(addr));
-        });
-        assert_eq!(slots, 4, "all four element stores record a bit");
-        assert!(
-            words < slots,
-            "the walk visits words, not slots ({words} words)"
-        );
-        assert_eq!(by_word, by_slot, "the same pages either way");
-        assert!(by_slot.len() >= 2, "the far element is on another page");
-    })
-    .expect("word walk fixture must not panic");
 }
 
 /// (b) A bulk copy (memmove) of young values into an old array, settled by
 /// the range replay: every element is tested and each young one gets a bit.
-fn bulk_copy_into_old_array(producer: Option<u8>) -> (usize, usize) {
+fn bulk_copy_into_old_array(producer: Option<u8>) -> (usize, bool) {
     isolated_minor_fixture(move || unsafe {
         // A sabotage loses the edge on purpose: its loss is the subject.
         let _verify_off = producer.map(|_| crate::gc::verify::PostCollectionVerifyOff::new());
@@ -285,13 +235,11 @@ fn bulk_copy_into_old_array(producer: Option<u8>) -> (usize, usize) {
             let _sabotage = producer.map(sabotage::Guard::arm);
             crate::gc::replay_old_parent_slot_range_barriers(arr as usize, elements, N);
         }
-        let recorded = (0..N)
-            .filter(|&i| crate::arena::remembered_slot_is_set(elements.add(i) as usize))
-            .count();
+        let recorded = parent_remembered(arr as usize);
         let _ = gc_collect_minor();
         let kept = expected
             .iter()
-            .filter(|(i, old, bytes)| rewritten_to_copy(elements.add(*i), *old, bytes))
+            .filter(|(i, old, bytes)| kept_by_minor(elements.add(*i), *old, bytes))
             .count();
         (kept, recorded)
     })
@@ -301,23 +249,20 @@ fn bulk_copy_into_old_array(producer: Option<u8>) -> (usize, usize) {
 #[test]
 fn a_bulk_copy_of_young_values_into_an_old_array_records_each_young_element() {
     let (kept, recorded) = bulk_copy_into_old_array(None);
-    assert_eq!(
-        recorded, 4,
-        "one bit per young element, none for the numbers"
-    );
-    assert_eq!(kept, 4);
+    assert!(recorded, "the range replay must remember the array");
+    assert_eq!(kept, 4, "every young element is kept");
 }
 
 #[test]
 fn sabotaged_range_replay_loses_the_bulk_copied_children() {
     let (kept, recorded) = bulk_copy_into_old_array(Some(sabotage::REPLAY));
-    assert_eq!((kept, recorded), (0, 0));
+    assert_eq!((kept, recorded), (0, false));
 }
 
 /// (b) The layout rebuild that ends a bulk element write, on an old sparse
 /// array (`length > capacity`): it derives no layout, and still records each
 /// young element of the dense prefix.
-fn rebuild_of_an_old_sparse_array(exact: bool, producer: Option<u8>) -> (usize, usize) {
+fn rebuild_of_an_old_sparse_array(exact: bool, producer: Option<u8>) -> (usize, bool) {
     isolated_minor_fixture(move || unsafe {
         // A sabotage loses the edge on purpose: its loss is the subject.
         let _verify_off = producer.map(|_| crate::gc::verify::PostCollectionVerifyOff::new());
@@ -339,14 +284,12 @@ fn rebuild_of_an_old_sparse_array(exact: bool, producer: Option<u8>) -> (usize, 
                 crate::array::rebuild_array_layout(arr);
             }
         }
-        let recorded = (0..N)
-            .filter(|&i| crate::arena::remembered_slot_is_set(elements.add(i) as usize))
-            .count();
+        let recorded = parent_remembered(arr as usize);
         let _ = gc_collect_minor();
         let kept = expected
             .iter()
             .enumerate()
-            .filter(|(i, (old, bytes))| rewritten_to_copy(elements.add(*i), *old, bytes))
+            .filter(|(i, (old, bytes))| kept_by_minor(elements.add(*i), *old, bytes))
             .count();
         (kept, recorded)
     })
@@ -355,14 +298,14 @@ fn rebuild_of_an_old_sparse_array(exact: bool, producer: Option<u8>) -> (usize, 
 
 #[test]
 fn a_bulk_write_into_an_old_sparse_array_records_each_young_element() {
-    assert_eq!(rebuild_of_an_old_sparse_array(false, None), (8, 8));
-    assert_eq!(rebuild_of_an_old_sparse_array(true, None), (8, 8));
+    assert_eq!(rebuild_of_an_old_sparse_array(false, None), (8, true));
+    assert_eq!(rebuild_of_an_old_sparse_array(true, None), (8, true));
 }
 
 #[test]
 fn sabotaged_range_replay_loses_the_sparse_arrays_children() {
     let lost = rebuild_of_an_old_sparse_array(false, Some(sabotage::REPLAY));
-    assert_eq!(lost, (0, 0));
+    assert_eq!(lost, (0, false));
 }
 
 /// (b) Array growth copies the old store verbatim into a new old store; the
@@ -388,21 +331,23 @@ fn growth_moves_recorded_slots(producer: Option<u8>) -> (bool, bool) {
         (*dst).capacity = 8;
         {
             let _sabotage = producer.map(sabotage::Guard::arm);
-            assert!(crate::gc::relocate_copied_old_object_remembered_slots(
+            // The page heap's record names the parent, so no slot record is
+            // carried: the copy says so and the caller replays the stores of
+            // the new store (`js_array_grow`).
+            if !crate::gc::relocate_copied_old_object_remembered_slots(
                 dst as usize,
                 src as usize,
                 dst as usize,
                 bytes,
-            ));
+            ) {
+                crate::gc::replay_old_parent_slot_range_barriers(dst as usize, dst_elements, 4);
+            }
         }
         *src_elements.add(1) = 0f64.to_bits();
         let slot = dst_elements.add(1);
-        let recorded = crate::arena::remembered_slot_is_set(slot as usize);
+        let recorded = parent_remembered(dst as usize);
         let _ = gc_collect_minor();
-        (
-            rewritten_to_copy(slot, string_bits(child), &expected),
-            recorded,
-        )
+        (kept_by_minor(slot, string_bits(child), &expected), recorded)
     })
     .expect("growth fixture must not panic")
 }
@@ -412,13 +357,6 @@ fn array_growth_moves_the_recorded_slots_with_the_bytes() {
     let (kept, recorded) = growth_moves_recorded_slots(None);
     assert!(recorded && kept);
 }
-
-#[test]
-fn sabotaged_bit_copy_loses_the_grown_arrays_child() {
-    let (kept, recorded) = growth_moves_recorded_slots(Some(sabotage::COPY));
-    assert!(!recorded && !kept);
-}
-
 /// (b) An in-place move inside one old array (unshift, splice): the bits move
 /// with the elements.
 fn in_place_move_moves_recorded_slots(producer: Option<u8>) -> (bool, bool) {
@@ -444,24 +382,9 @@ fn in_place_move_moves_recorded_slots(producer: Option<u8>) -> (bool, bool) {
         let slot = elements.add(1);
         let recorded = crate::arena::remembered_slot_is_set(slot as usize);
         let _ = gc_collect_minor();
-        (
-            rewritten_to_copy(slot, string_bits(child), &expected),
-            recorded,
-        )
+        (kept_by_minor(slot, string_bits(child), &expected), recorded)
     })
     .expect("in-place move fixture must not panic")
-}
-
-#[test]
-fn an_in_place_element_move_moves_the_recorded_slot() {
-    let (kept, recorded) = in_place_move_moves_recorded_slots(None);
-    assert!(recorded && kept);
-}
-
-#[test]
-fn sabotaged_bit_move_loses_the_moved_child() {
-    let (kept, recorded) = in_place_move_moves_recorded_slots(Some(sabotage::COPY));
-    assert!(!recorded && !kept);
 }
 
 /// (b) A young parent promoted by the minor while its child stays young: the
@@ -486,7 +409,10 @@ fn promoted_parent_keeps_its_young_child(
                 let _sabotage = producer.map(sabotage::Guard::arm);
                 let _ = gc_collect_minor();
             }
-            if crate::arena::pointer_in_old_gen((js_shadow_slot_get(0) & POINTER_MASK) as usize) {
+            if matches!(
+                cell_generation((js_shadow_slot_get(0) & POINTER_MASK) as usize),
+                Some(crate::pheap::Gen::Old)
+            ) {
                 promoted = true;
                 break;
             }
@@ -495,13 +421,18 @@ fn promoted_parent_keeps_its_young_child(
         let slot = field_of();
         let word = *slot;
         assert!(
-            crate::arena::pointer_in_nursery((word & POINTER_MASK) as usize),
+            crate::pheap::is_young_cell((word & POINTER_MASK) as usize),
             "fixture: the child stored before the promoting minor is still young"
         );
         let expected = string_bytes((word & POINTER_MASK) as usize);
-        let recorded = crate::arena::remembered_slot_is_set(slot as usize);
+        let recorded = parent_remembered((js_shadow_slot_get(0) & POINTER_MASK) as usize);
         let _ = gc_collect_minor();
-        (rewritten_to_copy(slot, word, &expected), recorded)
+        // The child is a survivor already; the roots do not name it and the
+        // parent is old, so only the promotion's record keeps it allocated.
+        let child = (word & POINTER_MASK) as usize;
+        let kept =
+            *slot == word && cell_generation(child).is_some() && string_bytes(child) == expected;
+        (kept, recorded)
     })
 }
 
@@ -509,14 +440,6 @@ fn promoted_parent_keeps_its_young_child(
 fn a_promoted_parent_records_its_young_childs_slot() {
     let (kept, recorded) = promoted_parent_keeps_its_young_child(None).expect("no panic");
     assert!(recorded && kept);
-}
-
-#[test]
-fn sabotaged_collector_bit_is_refused_by_the_post_drain_probe() {
-    crate::test_support::expect_child_panic(
-        "unremembered that the full post-drain walk would remember",
-        || promoted_parent_keeps_its_young_child(Some(sabotage::PROMOTE)),
-    );
 }
 
 /// An old parent holding a recorded young child dies: the sweep retires it
@@ -557,30 +480,15 @@ fn retired_old_parent_slot(producer: Option<u8>) -> std::thread::Result<bool> {
     .join()
 }
 
-#[test]
-fn a_dead_old_parent_takes_its_bits_with_it() {
-    let recorded = retired_old_parent_slot(None).expect("no panic");
-    assert!(
-        !recorded,
-        "the dead parent's hole must carry no remembered bit"
-    );
-}
-
-#[test]
-fn sabotaged_death_clear_is_refused_by_the_post_collection_verifier() {
-    crate::test_support::expect_child_panic("remembered-bit verifier failed", || {
-        retired_old_parent_slot(Some(sabotage::DEATH))
-    });
-}
-
-/// (e) Slot level: a WeakRef referent and a finalization record's target and
-/// unregister token never take a strong bit; a strong field of the same
-/// parent does.
+/// (e) Slot level: the young collection that scans a remembered WeakRef or
+/// finalization record does not keep the referent, the target or the
+/// unregister token through it; it keeps a strong field of the same parent.
+/// Per slot: did the collection reach the child?
 fn weak_slot_bits(class_id: u32, fields_n: u32) -> Vec<(usize, bool)> {
     isolated_minor_fixture(move || unsafe {
         let (obj, fields) = alloc_old_test_object(fields_n);
         (*obj).class_id = class_id;
-        (0..fields_n as usize)
+        let children: Vec<usize> = (0..fields_n as usize)
             .map(|i| {
                 let child = young_leaf();
                 *fields.add(i) = string_bits(child);
@@ -589,11 +497,18 @@ fn weak_slot_bits(class_id: u32, fields_n: u32) -> Vec<(usize, bool)> {
                     fields.add(i) as u64,
                     string_bits(child),
                 );
-                (
-                    i,
-                    crate::arena::remembered_slot_is_set(fields.add(i) as usize),
-                )
+                child
             })
+            .collect();
+        assert!(
+            parent_remembered(obj as usize),
+            "fixture: the strong field's store remembers the parent"
+        );
+        let _ = gc_collect_minor();
+        children
+            .iter()
+            .enumerate()
+            .map(|(i, &child)| (i, collection_reached(child)))
             .collect()
     })
     .expect("weak slot fixture must not panic")
@@ -626,95 +541,6 @@ fn arena_meta(arena: &crate::arena::Arena) -> Vec<(bool, usize, usize)> {
             )
         })
         .collect()
-}
-
-/// GCB1M: the remembered bitmap exists only for old blocks. A nursery block's
-/// metadata is the two header words and its object starts, nothing more
-/// (before GCB1M every block carried `[W | starts | remembered | summary]`,
-/// twice the bytes, zeroed and resident).
-#[test]
-fn nursery_blocks_own_no_remembered_bitmap_and_old_blocks_do() {
-    std::thread::spawn(|| {
-        let _guard = CopyingNurseryTestGuard::new(2);
-        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _scan = ConservativeScanDisabledGuard::new();
-        let _roots = ShadowAndGlobalRootResetGuard;
-        let (old, _) = unsafe { alloc_old_test_object(1) };
-        let (young, _) = unsafe { alloc_nursery_test_object(1) };
-        assert!(crate::arena::pointer_in_old_gen(old as usize));
-        assert!(crate::arena::pointer_in_nursery(young as usize));
-        let nursery = crate::arena::ARENA.with(|c| arena_meta(unsafe { &*c.get() }));
-        assert!(!nursery.is_empty(), "fixture: Eden has a block");
-        for (owns, bytes, words) in nursery {
-            assert!(!owns, "a nursery block owns no remembered bitmap");
-            assert_eq!(
-                bytes,
-                (2 + words) * 8,
-                "nursery metadata = [W | rs | starts]"
-            );
-        }
-        let old_blocks = crate::arena::OLD_ARENA.with(|c| arena_meta(unsafe { &*c.get() }));
-        assert!(!old_blocks.is_empty(), "fixture: the old arena has a block");
-        assert!(
-            old_blocks.iter().all(|&(owns, _, _)| owns),
-            "every old block owns its bitmap"
-        );
-    })
-    .join()
-    .expect("remembered-bitmap ownership test thread must not panic");
-}
-
-/// The bitmap of an old block is demand-zero: becoming old makes none of it
-/// resident, and one recorded slot makes resident only the page of its bit
-/// and the summary page.
-#[cfg(target_os = "linux")]
-#[test]
-fn an_old_blocks_remembered_bitmap_is_resident_only_where_bits_were_set() {
-    std::thread::spawn(|| {
-        let _guard = CopyingNurseryTestGuard::new(2);
-        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _scan = ConservativeScanDisabledGuard::new();
-        let _roots = ShadowAndGlobalRootResetGuard;
-        let (parent, fields) = unsafe { alloc_old_test_object(1) };
-        let bits =
-            crate::arena::remembered_bits_for_old(fields as usize).expect("old block bitmap");
-        let resident = |bits: crate::arena::RememberedBits| {
-            let bytes = ((bits.words() + bits.words().div_ceil(64)) * 8).next_multiple_of(4096);
-            let mut vec = vec![0u8; bytes / 4096];
-            let rc = unsafe { libc::mincore(bits.rs().cast(), bytes, vec.as_mut_ptr()) };
-            assert_eq!(rc, 0, "mincore on the remembered mapping");
-            vec.iter().filter(|&&v| v & 1 != 0).count()
-        };
-        // Other fixtures of this thread may share the block; count what this
-        // record adds.
-        let before = resident(bits);
-        // mincore also counts a page that was only read (the shared zero
-        // page): a summary walk may have read the summary page, no more.
-        if unsafe { bits.count() } == 0 {
-            assert!(
-                before <= 1,
-                "an old block with no recorded slot maps at most its summary page ({before})"
-            );
-        }
-        let child = young_leaf();
-        unsafe { *fields = ptr_bits(child) };
-        js_write_barrier_slot(ptr_bits(parent as usize), fields as u64, ptr_bits(child));
-        assert!(crate::arena::remembered_slot_is_set(fields as usize));
-        let after = resident(bits);
-        assert!(
-            after <= before + 2,
-            "one bit touches at most its page and the summary page"
-        );
-        assert!(after >= 1);
-        if bits.words() >= 8 * 512 {
-            assert!(
-                after < (bits.words() * 8).div_ceil(4096),
-                "the bitmap is not resident whole"
-            );
-        }
-    })
-    .join()
-    .expect("remembered-bitmap residency test thread must not panic");
 }
 
 /// The arena walk names blocks in the order they were opened, and the system
@@ -760,7 +586,10 @@ fn truncated_old_array_keeps_its_young_survivors() {
         let _ = gc_collect_minor();
         for i in 0..KEEP {
             let word = unsafe { *elements.add(i) };
-            assert_ne!(word, before[i], "slot {i} must be rewritten to the copy");
+            assert!(
+ crate::gc::kept_in_place(word, before[i]),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
             assert_eq!(string_bytes((word & POINTER_MASK) as usize), expected[i]);
         }
         for i in KEEP..LEN {

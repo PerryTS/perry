@@ -61,14 +61,14 @@ fn object_mode_readable() -> f64 {
 
 /// A copying minor plus young garbage that reuses what it left behind.
 fn collect_and_churn() {
-    let copies = crate::gc::copying_minor_cycles();
+    let copies = crate::gc::collections_run();
     crate::gc::gc_collect_minor();
     for i in 0..4000 {
         let s = format!("garbage-garbage-garbage-{i:08}");
         let _ = crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
     }
     assert!(
-        crate::gc::copying_minor_cycles() > copies,
+        crate::gc::collections_run() > copies,
         "test premise: a copying minor ran"
     );
 }
@@ -106,10 +106,12 @@ fn stream_record_survives_a_moving_collection() {
     }
     let before = test_record_slot_bits(plain.get_nanbox_f64()).unwrap();
     collect_and_churn();
-    assert_ne!(
-        before,
-        test_record_slot_bits(plain.get_nanbox_f64()).unwrap(),
-        "test premise: the record's values moved and its slots were rewritten"
+    assert!(
+        crate::gc::kept_in_place(
+            before,
+            test_record_slot_bits(plain.get_nanbox_f64()).unwrap()
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     for (i, s) in [&plain, &rot].into_iter().enumerate() {
         assert_chunk(

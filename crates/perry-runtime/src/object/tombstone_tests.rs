@@ -461,7 +461,12 @@ fn an_old_receiver_keeps_its_overflow_at_every_page_offset() {
                 "premise, {at}"
             );
             assert!(
-                crate::gc::old_slot_page_is_remembered_for_test(meta_slot),
+                unsafe {
+                    (*((obj as usize - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader))
+                        .gc_flags
+                        & crate::pheap::REMEMBERED
+                        != 0
+                },
                 "the young metadata edge is not remembered, {at}"
             );
             let _ = crate::gc::gc_collect_minor();

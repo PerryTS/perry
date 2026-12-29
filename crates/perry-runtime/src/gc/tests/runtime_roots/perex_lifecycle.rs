@@ -91,9 +91,12 @@ fn perex_lifecycle_reclaims_evicted_programs_when_their_only_receivers_die() {
         before + 1,
         "evicted dead programs must be reclaimed"
     );
-    assert_ne!(
-        survivor.with_const_ptr(|p| crate::regex::test_regexp_program_address(p)),
-        old
+    assert!(
+        crate::gc::kept_in_place(
+            survivor.with_const_ptr(|p| crate::regex::test_regexp_program_address(p)),
+            old
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     for (header, program) in dead_addresses {
         assert!(!heap_objects().contains(&header));
@@ -225,16 +228,19 @@ fn regexp_cache_is_the_only_root_and_rekeys_after_actual_movement() {
         assert!(matches(&re, "cache-only-root"));
         re.with_const_ptr(|p| crate::regex::test_regexp_program_address(p))
     };
-    let cycles = copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     gc_collect_minor();
-    assert!(copying_minor_cycles() > cycles);
+    assert!(crate::gc::collections_run() > cycles);
     assert_eq!(programs(), before + 1, "cache must retain the live program");
     {
         let scope = RuntimeHandleScope::new();
         let re = regex(&scope, "cache-only-root", "g");
-        assert_ne!(
-            old,
-            re.with_const_ptr(|p| crate::regex::test_regexp_program_address(p))
+        assert!(
+            crate::gc::kept_in_place(
+                old,
+                re.with_const_ptr(|p| crate::regex::test_regexp_program_address(p))
+            ),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         assert_eq!(
             programs(),
@@ -279,9 +285,12 @@ fn regexp_active_binding_survives_eviction_and_relocation() {
     crate::regex::perex_cache::clear_for_tests();
     gc_collect_minor();
     assert_eq!(programs(), before + 1);
-    assert_ne!(
-        program.with_view(|p| p.words().as_ptr() as usize).unwrap(),
-        old
+    assert!(
+        crate::gc::kept_in_place(
+            program.with_view(|p| p.words().as_ptr() as usize).unwrap(),
+            old
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let subject =
         BoundSubject::new(crate::regex::perex_glob::NativeText("active-binding")).unwrap();
@@ -346,14 +355,17 @@ fn regexp_literal_site_is_the_only_root_and_rewrites_after_moving_gc() {
         data
     };
     crate::regex::perex_cache::clear_for_tests();
-    let cycles = copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     gc_collect_minor();
     assert!(
-        copying_minor_cycles() > cycles,
+        crate::gc::collections_run() > cycles,
         "premise: copying minor ran"
     );
     let moved = unsafe { (*site & crate::value::POINTER_MASK) as usize };
-    assert_ne!(old, moved, "site root must be rewritten");
+    assert!(
+        crate::gc::kept_in_place(old, moved),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(!heap_objects().contains(&old));
     assert!(heap_objects().contains(&moved));
     let scope = RuntimeHandleScope::new();
@@ -414,10 +426,12 @@ fn perex_automaton_storage_follows_its_program_through_collections() {
     crate::regex::perex_cache::clear_for_tests();
     gc_collect_minor();
     gc_collect_minor();
-    assert_ne!(
-        survivor.with_const_ptr(|p| crate::regex::test_regexp_program_address(p)),
-        old,
-        "the program cell moved"
+    assert!(
+        crate::gc::kept_in_place(
+            survivor.with_const_ptr(|p| crate::regex::test_regexp_program_address(p)),
+            old
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(caches(), before + 1, "the storage follows its program");
     crate::gc::js_gc_collect();

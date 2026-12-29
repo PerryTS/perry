@@ -72,10 +72,9 @@ fn check_saved(observed: bool) {
     // Both the first batch and all its runtime handles have gone away.
     crate::gc::gc_collect_minor();
     crate::gc::js_gc_collect();
-    assert_ne!(
-        context::imports(owner.get_nanbox_f64()).to_bits(),
-        before,
-        "saved context must actually move between polls"
+    assert!(
+        crate::gc::testing::kept(context::imports(owner.get_nanbox_f64()).to_bits(), before),
+        "saved context must be reached between polls"
     );
     assert!(
         JSValue::from_bits(

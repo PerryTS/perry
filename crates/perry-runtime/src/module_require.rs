@@ -1268,7 +1268,9 @@ pub unsafe extern "C" fn js_run_module_init_catching(init_addr: i64) {
         Ok(_) => {
             MODULE_PATH_REGISTRY.with(|r| r.finish_module_boundary(boundary, None));
         }
-        Err(error) => crate::exception::rethrow_caught(failed_evaluation::finish(boundary, error)),
+        Err(error) => {
+            crate::exception::rethrow_caught(failed_evaluation::leave_failed_body(boundary, error))
+        }
     }
 }
 

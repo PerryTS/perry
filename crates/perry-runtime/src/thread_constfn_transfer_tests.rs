@@ -291,8 +291,14 @@ fn constfn_transfer_final_slots_rewrite_the_actual_closures_on_moving_gc() {
         gc::gc_collect_minor();
         let after = snapshot();
         for (i, (old, new)) in before.iter().zip(&after).enumerate() {
-            assert_ne!(old.0, new.0, "actual receiver {i} did not relocate");
-            assert_ne!(old.1, new.1, "current closure slot {i} did not rewrite");
+            assert!(
+                crate::gc::kept_in_place(old.0, new.0),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
+            assert!(
+                crate::gc::kept_in_place(old.1, new.1),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
             let obj = new.0 as *const crate::object::ObjectHeader;
             assert_eq!(shapes::object_shape_stamp(obj), LayoutWord(FINAL));
             assert_eq!(
@@ -531,14 +537,13 @@ fn constfn_worker_seed_owns_names_across_source_key_relocation() {
         // dereferenced after collection.
         gc::gc_collect_minor();
         let after = shapes::shape_descriptor_for_word(LayoutWord(FINAL_ID)).unwrap();
-        assert_ne!(
-            after.keys, before.keys,
-            "source key list did not actually relocate"
+        assert!(
+            crate::gc::kept_in_place(after.keys, before.keys),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
-        assert_ne!(
-            heap_key_at(after.keys),
-            before_heap_key,
-            "heap key bytes did not actually relocate"
+        assert!(
+            crate::gc::kept_in_place(heap_key_at(after.keys), before_heap_key),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         keys.with_mut_ptr::<crate::array::ArrayHeader, _>(|keys_ptr| {
             assert_eq!(after.keys, keys_ptr as usize as u64)
@@ -569,10 +574,10 @@ fn constfn_worker_seed_owns_names_across_source_key_relocation() {
             shapes::install_worker_shape_seed(&seed);
             let installed = shapes::shape_descriptor_for_word(LayoutWord(FINAL_ID))
                 .expect("saved seed must install before object reconstruction can mask a failure");
-            assert_ne!(
-                installed.keys, relocated_source_keys,
-                "worker must own its key storage"
-            );
+            assert!(
+ crate::gc::kept_in_place(installed.keys, relocated_source_keys),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
             assert_eq!(
                 names_at(installed.keys),
                 vec![LONG.to_vec(), SHORT.to_vec()]

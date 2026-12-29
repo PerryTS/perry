@@ -677,6 +677,15 @@ pub(super) fn assert_copied_minor_trace(
     assert_eq!(trace.copying_nursery.malloc_sweep_due, malloc_sweep_due);
 }
 
+/// The minor request was answered by a young collection, not by a full.
+#[track_caller]
+pub(crate) fn assert_young_collection(trace: &GcCycleTrace) {
+    assert!(
+        matches!(trace.collection_kind, GcCollectionKind::Minor),
+        "the minor request must be answered by a young collection, not by a full"
+    );
+}
+
 // Tests never set a `PERRY_GC_*` knob through the process environment: it is shared by
 // every libtest thread, so a set in one test races every other test's read
 // (`PERRY_GC_FORCE_EVACUATE=1` turns in-place promotion off under
@@ -1292,4 +1301,125 @@ pub(super) fn promote_young_space_for_tests() {
     for _ in 0..4 {
         let _ = gc_collect_minor();
     }
+}
+
+/// The generation of the allocated page-heap cell that holds `addr`; `None`
+/// when no allocated cell does (never allocated, or freed by a collection).
+pub(crate) fn cell_generation(addr: usize) -> Option<crate::pheap::Gen> {
+    crate::pheap::cell_of(addr).map(|cell| cell.generation)
+}
+
+/// A collection reached the cell that holds `addr`: the page heap ages a cell
+/// in place, so a reached cell is a survivor or old, never new and never free.
+pub(crate) fn collection_reached(addr: usize) -> bool {
+    matches!(
+        cell_generation(addr),
+        Some(crate::pheap::Gen::Survivor | crate::pheap::Gen::Old)
+    )
+}
+
+pub(crate) use crate::gc::testing::{
+    Cells as CellWords, collections as collections_run, kept as kept_in_place,
+};
+
+/// The old-to-young record of the page heap names the PARENT: a parent that took a
+/// reference to a cell that is not old is on the remembered list, and its
+/// header carries `pheap::REMEMBERED` while it is.
+pub(crate) fn parent_remembered(parent: impl CellWords) -> bool {
+    let cells = parent.cells();
+    !cells.is_empty()
+        && cells.iter().all(|&user| unsafe {
+            (*((user - GC_HEADER_SIZE) as *const GcHeader)).gc_flags & crate::pheap::REMEMBERED != 0
+        })
+}
+
+/// The subject of every old-to-young store test on the page heap: the store
+/// left `parent` (an old cell, or a malloc object) remembered, and a young
+/// collection, which does not trace old cells from the roots, then reaches the
+/// new cell `child` through that record alone. `PHEAP_SABOTAGE=remembered`
+/// (the young collection skips the list) turns it red, as does a store done by
+/// a raw write.
+#[track_caller]
+pub(crate) fn assert_remembered_parent_keeps(
+    parent: impl CellWords,
+    child: impl CellWords,
+    what: &str,
+) {
+    let (parents, children) = (parent.cells(), child.cells());
+    assert!(
+        !parents.is_empty() && !children.is_empty(),
+        "{what}: the fixture names no cell"
+    );
+    for &p in &parents {
+        assert!(
+            !crate::pheap::is_young_cell(p),
+            "{what}: premise: the parent 0x{p:x} is old or outside the page heap"
+        );
+    }
+    for &c in &children {
+        assert!(
+            matches!(cell_generation(c), Some(crate::pheap::Gen::New)),
+            "{what}: premise: the child 0x{c:x} is a new cell before the collection"
+        );
+    }
+    assert!(
+        parent_remembered(&parents),
+        "{what}: the store did not remember its old parent"
+    );
+    {
+        let _no_stack = ConservativeScanDisabledGuard::new();
+        let _ = gc_collect_minor();
+    }
+    for &c in &children {
+        assert!(
+            collection_reached(c),
+            "{what}: the young collection did not reach the child 0x{c:x} of a remembered parent"
+        );
+    }
+}
+
+/// The negative of the store tests: this store owes no record, so `parent` is
+/// not on the remembered list.
+#[track_caller]
+pub(crate) fn assert_parent_not_remembered(parent: impl CellWords, what: &str) {
+    assert!(
+        !parent_remembered(parent),
+        "{what}: a store that owes no record remembered its parent"
+    );
+}
+
+/// A minor request on the page heap, judged by the precise roots alone (a
+/// stale stack word must not decide whether a weak target is dead): one young
+/// collection. Fails when the request was answered by a full (young
+/// collections off, a malloc sweep due, barriers off).
+#[track_caller]
+pub(crate) fn young_collection_trace() -> GcCycleTrace {
+    let trace = {
+        let _no_stack = ConservativeScanDisabledGuard::new();
+        collect_minor_trace(GcTriggerKind::Direct)
+    };
+    assert_young_collection(&trace);
+    trace
+}
+
+/// A minor request the page heap answers with a full collection (barriers
+/// off, or a malloc sweep due: a young collection sweeps no malloc object),
+/// judged by the precise roots alone.
+#[track_caller]
+pub(crate) fn minor_request_answered_by_full_trace() -> GcCycleTrace {
+    let trace = {
+        let _no_stack = ConservativeScanDisabledGuard::new();
+        collect_minor_trace(GcTriggerKind::Direct)
+    };
+    assert!(
+        matches!(trace.collection_kind, GcCollectionKind::Full),
+        "this minor request must be answered by a full collection"
+    );
+    trace
+}
+
+/// A full collection judged by the precise roots alone.
+pub(crate) fn full_collection_precise() {
+    let _no_stack = ConservativeScanDisabledGuard::new();
+    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
 }

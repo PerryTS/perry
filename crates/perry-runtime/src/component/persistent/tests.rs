@@ -704,6 +704,7 @@ extern "C" fn take_resource(
     crate::closure::js_closure_set_capture_f64(closure.cast_mut(), 0, undefined());
     value.get_nanbox_f64()
 }
+
 #[test]
 fn sync_import_results_remain_rooted_until_their_native_ownership_receipt() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
@@ -771,10 +772,9 @@ fn sync_import_results_remain_rooted_until_their_native_ownership_receipt() {
     // Inspect the actual managed plan instead of strengthening the weak edge.
     let list = crate::array::js_array_get_f64(array_pointer(plan).unwrap(), 0);
     let pair = records::row(list, 0);
-    assert_ne!(
-        records::get(pair, 0).to_bits(),
-        original,
-        "the retained response wrapper must actually evacuate"
+    assert!(
+        crate::gc::testing::kept(records::get(pair, 0).to_bits(), original),
+        "the retained response wrapper must be reached in place"
     );
     unsafe {
         (*engine(component.get_nanbox_f64())).events = vec![(

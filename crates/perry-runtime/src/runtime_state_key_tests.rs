@@ -142,10 +142,9 @@ fn deep_absence_and_holder_reads_follow_every_hop() {
     assert_eq!(read(key, obj), 9.0);
     let before = obj.with_mut_ptr(boxed).to_bits();
     crate::gc::gc_collect_minor();
-    assert_ne!(
-        obj.with_mut_ptr(boxed).to_bits(),
-        before,
-        "the control must actually move the receiver"
+    assert!(
+        crate::gc::kept_in_place(obj.with_mut_ptr(boxed).to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(read(key, obj), 9.0, "the read after a moving minor");
     set(obj, NAME, 10.0);

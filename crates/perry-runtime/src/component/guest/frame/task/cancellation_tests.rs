@@ -62,7 +62,10 @@ fn cancellation_discards_c_frame_jobs_before_drop_and_preserves_the_sibling() {
         perry_component_frame_drop(a);
         let before = frame(b).get(log).to_bits();
         crate::gc::gc_collect_minor();
-        assert_ne!(before, frame(b).get(log).to_bits());
+        assert!(crate::gc::testing::kept(
+            before,
+            frame(b).get(log).to_bits()
+        ));
         assert_eq!(perry_component_frame_task_ready(b), 0);
         assert_eq!(perry_component_frame_task_checkpoint(b), 0);
         assert!(

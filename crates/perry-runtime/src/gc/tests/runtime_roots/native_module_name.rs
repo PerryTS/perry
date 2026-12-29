@@ -14,7 +14,7 @@ fn dynamic_native_module_get_owns_names_across_collection() {
 
     let namespace = crate::object::js_create_native_module_namespace(b"net".as_ptr(), 3);
     crate::object::test_collect_native_export_after_alloc();
-    let cycles_before = copying_minor_cycles();
+    let cycles_before = crate::gc::collections_run();
     let callable = unsafe {
         crate::value::js_dynamic_object_get_property(
             namespace,
@@ -24,7 +24,7 @@ fn dynamic_native_module_get_owns_names_across_collection() {
     };
 
     assert!(
-        copying_minor_cycles() > cycles_before,
+        crate::gc::collections_run() > cycles_before,
         "the test hook must collect after callable allocation"
     );
     let addr = crate::value::js_nanbox_get_pointer(callable) as usize;

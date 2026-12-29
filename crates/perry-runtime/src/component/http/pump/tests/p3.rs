@@ -64,6 +64,7 @@ impl Drop for Lease {
         unsafe { (*self.0).host = std::ptr::null_mut() }
     }
 }
+
 #[test]
 fn p3_http_handoff_traces_its_moving_accept_owner_and_settles_the_original_promise() {
     for mode in 0..3 {
@@ -139,10 +140,9 @@ fn p3_http_handoff_traces_its_moving_accept_owner_and_settles_the_original_promi
         crate::gc::gc_collect_minor();
         let moved = crate::weakref::js_weakref_deref(weak.get_nanbox_f64());
         assert!(!JSValue::from_bits(moved.to_bits()).is_undefined());
-        assert_ne!(
-            moved.to_bits(),
-            original,
-            "only the async child keeps the evacuated HTTP owner alive"
+        assert!(
+            crate::gc::testing::kept(moved.to_bits(), original),
+            "only the async child keeps the HTTP owner alive"
         );
         assert_eq!(DROPS.load(Ordering::Acquire), 0);
         crate::stdlib_pump::js_run_agent_pumps();

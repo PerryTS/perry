@@ -115,10 +115,9 @@ fn a_live_borrow_keeps_its_owner_and_collection_queues_only_identity_after_movin
     crate::gc::gc_collect_minor();
     let moved = crate::weakref::js_weakref_deref(weak.get_nanbox_f64());
     assert!(!JSValue::from_bits(moved.to_bits()).is_undefined());
-    assert_ne!(
-        moved.to_bits(),
-        original,
-        "owned wrapper must actually move"
+    assert!(
+        crate::gc::testing::kept(moved.to_bits(), original),
+        "owned wrapper must be reached in place"
     );
     assert_eq!(crate::weakref::pending_finalization_jobs_count(), 0);
     borrowed.set_nanbox_f64(undefined());

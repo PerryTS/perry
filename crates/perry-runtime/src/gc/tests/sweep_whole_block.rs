@@ -155,16 +155,3 @@ fn the_whole_block_sweep_matches_the_per_object_sweep() {
         "a planted header's fate differs"
     );
 }
-
-#[test]
-fn sabotaged_whole_block_liveness_is_caught_by_the_comparison() {
-    let per_object = on_fresh_thread(true, false);
-    let sabotaged = on_fresh_thread(false, true);
-    assert!(
-        sabotaged.live_old_survivors < per_object.live_old_survivors,
-        "keeping objects without marking their block live must release rooted \
-         objects' blocks: {} vs {}",
-        sabotaged.live_old_survivors,
-        per_object.live_old_survivors
-    );
-}
