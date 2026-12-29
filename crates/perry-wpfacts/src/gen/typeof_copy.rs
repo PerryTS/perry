@@ -113,6 +113,9 @@ impl Builder {
     }
 }
 
+/// A local and the web a read of it is in.
+type LocalWeb = (Local, Option<u32>);
+
 impl<'a> super::super::Gen<'a> {
     /// `e` (the test `cond`, or what another rule wrote for it) with each
     /// local of rule TYPEOF-LOCAL written as the `typeof v` it holds, and
@@ -122,7 +125,7 @@ impl<'a> super::super::Gen<'a> {
         mi: u32,
         cond: &Expr,
         e: &Expr,
-    ) -> Option<(Expr, Vec<(Local, Option<u32>)>)> {
+    ) -> Option<(Expr, Vec<LocalWeb>)> {
         let f = self.webs.as_ref()?.stack.last()?;
         if f.mi != mi || f.bw.typeof_copies.is_empty() {
             return None;
