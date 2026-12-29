@@ -571,6 +571,11 @@ pub const HANDLE_TAG: u64 = 0xFFF9_0000_0000_0000;
 
 pub const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 
+/// What a perry/thread worker finds in a slot whose value stays with the thread
+/// that started it. A compiled read of the slot throws on it, so no other code
+/// meets the word.
+pub const TAG_OTHER_AGENT: u64 = 0x7FFC_0000_0000_0014;
+
 /// The receiver a JS body takes as its second native parameter
 /// ([`JS_BODY_THIS_PARAM`]): the NaN-boxed `this` bits, in an integer
 /// register (`repr(transparent)` over `u64`, so its ABI is exactly a `u64`'s).

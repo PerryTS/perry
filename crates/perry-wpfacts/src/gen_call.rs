@@ -671,8 +671,7 @@ impl<'a> Gen<'a> {
             self.m.born_proto_fns.insert(f);
         }
         self.feed_capture_writes(mi, e, canonical, f);
-        self.m.funcs[f as usize].ret_param =
-            crate::r#gen::ret_param::ret_param(params, body, *is_async || *is_generator);
+        self.split_ret(f, params, body, *is_async || *is_generator);
         let info = self.m.funcs[f as usize].clone();
         // An arrow captures the enclosing `this` only when its body (or an
         // arrow nested in it) reads `this` or `super` (design §14.2 rule
@@ -695,7 +694,7 @@ impl<'a> Gen<'a> {
             module: mi,
             f,
             this: info.this,
-            ret: info.ret,
+            ret: info.rest_ret(),
             class: fx.class,
             ctor_of: None,
             new_target: if fn_ctor { Some(f) } else { fx.new_target },

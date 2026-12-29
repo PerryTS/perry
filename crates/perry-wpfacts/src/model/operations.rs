@@ -537,6 +537,13 @@ impl Model {
         let shape = self.declarations.resolve(&k, self);
         self.toks.push(k.clone(), shape);
         self.tok_index.insert(k, t);
+        if !self.source_text_off && crate::builtins::runs_source_text(self, t) {
+            let w = (t >> 6) as usize;
+            if self.source_text_bits.len() <= w {
+                self.source_text_bits.resize(w + 1, 0);
+            }
+            self.source_text_bits[w] |= 1 << (t & 63);
+        }
         self.builtin_token_created(t);
         t
     }

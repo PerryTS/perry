@@ -242,12 +242,7 @@ pub(crate) fn family_add_of(class_name: &str) -> Option<FamilyAdd> {
 }
 
 /// Whether `key` spells an atom (the descriptor emitter's test).
-pub(crate) fn key_is_atom(key: &str) -> bool {
-    !key.is_empty() && key.len() <= ATOM_MAX_BYTES
-}
-
-/// Longest key spelling that is an atom (the runtime's `INTERN_MAX_BYTE_LEN`).
-const ATOM_MAX_BYTES: usize = 64;
+pub(crate) use perry_hir::key_is_atom;
 
 /// The section of a record the runtime finds by walking its section (atoms,
 /// layout descriptors, the shadow-name descriptor), not by a reference from

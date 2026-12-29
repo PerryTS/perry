@@ -193,11 +193,19 @@ pub(crate) fn collect(g: &Gen) -> Vec<String> {
     // An unknown call's `protocol`: a runtime protocol step the solver runs
     // on a token (`Model::protocol_calls`: ToPrimitive, iteration), one per
     // token and made for no one program call, so its `source` is itself.
+    // Its `unseen`: made by a native that unknown code called itself
+    // (`Model::esc_call`), for no program call either.
+    let unseen = |c: CallId| {
+        m.esc_call != u32::MAX
+            && m.calls
+                .get(c as usize)
+                .is_some_and(|s| s.region == m.esc_call)
+    };
     if let Some(d) = m.diagnostic.as_ref() {
         for (c, (n, top)) in &d.unknown_calls {
             let (root, origin) = n.map_or((NO_NODE, String::new()), |n| m.diagnostic_root(n));
-            out.push(format!("{{\"record\":\"unknown-call\",\"call\":{c},\"source\":{},\"protocol\":{},\"node\":{},\"top\":{top},\"root\":{root},\"rootFunction\":{},\"label\":{},\"origin\":{}}}",
-                opt(src_call(Some(*c))), m.protocol_calls.contains(c), opt(*n), opt(m.diagnostic_owner(root)), quote(n.and_then(|n| m.labels.get(n as usize).copied()).unwrap_or("")), quote(&origin)));
+            out.push(format!("{{\"record\":\"unknown-call\",\"call\":{c},\"source\":{},\"protocol\":{},\"unseen\":{},\"node\":{},\"top\":{top},\"root\":{root},\"rootFunction\":{},\"label\":{},\"origin\":{}}}",
+                opt(src_call(Some(*c))), m.protocol_calls.contains(c), unseen(*c), opt(*n), opt(m.diagnostic_owner(root)), quote(n.and_then(|n| m.labels.get(n as usize).copied()).unwrap_or("")), quote(&origin)));
         }
         for (t, e) in &d.esc_first {
             // ROOTS1: an escape whose unknown value came out of an earlier

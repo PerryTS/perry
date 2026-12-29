@@ -695,3 +695,48 @@ fn a_proven_string_or_set_member_has_no_other_arm() {
         assert!(test < arg, "{key}: {body}");
     }
 }
+
+/// Every method and arity `member_call::typed_array_entry` admits calls its
+/// runtime entry and nothing by name; one argument more than the method takes
+/// and a site without the fact are by name.
+#[test]
+fn a_proven_typed_array_member_calls_its_entry() {
+    use perry_hir::folded_call::{SITE_TYPED_ARRAY, SITE_TYPED_ARRAY_MEMBER_OR_NULLISH};
+    let lower = |key: &str, argc: usize, flags: u16| {
+        let receiver = Expr::PropertyGet {
+            object: Box::new(Expr::GlobalGet(0)),
+            property: "holder".into(),
+            byte_offset: 0,
+            byte_end: 0,
+        };
+        let args = (0..argc).map(|_| Expr::DateNow).collect();
+        let ir = compile_with_site(member_call(receiver, key, args), &[SITE], key, flags);
+        build_body(&ir).to_string()
+    };
+    for (key, most, entry) in [
+        ("set", 2, "js_typed_array_set_from"),
+        ("subarray", 2, "js_typed_array_subarray"),
+        ("slice", 2, "js_typed_array_slice_value"),
+        ("fill", 3, "js_typed_array_fill"),
+        ("copyWithin", 3, "js_typed_array_copy_within"),
+        ("sort", 1, "js_typed_array_sort_"),
+    ] {
+        for argc in 0..=most {
+            let nullish = lower(key, argc, SITE_TYPED_ARRAY_MEMBER_OR_NULLISH);
+            assert!(nullish.contains(entry), "{key}/{argc}: {nullish}");
+            assert_no_by_name(&nullish, key);
+            assert!(nullish.contains(".nullish."), "{key}/{argc}: {nullish}");
+            let exact = lower(
+                key,
+                argc,
+                SITE_TYPED_ARRAY | SITE_TYPED_ARRAY_MEMBER_OR_NULLISH,
+            );
+            assert!(exact.contains(entry), "{key}/{argc}: {exact}");
+            assert_no_by_name(&exact, key);
+            assert!(!exact.contains(".nullish."), "{key}/{argc}: {exact}");
+        }
+        let past = lower(key, most + 1, SITE_TYPED_ARRAY_MEMBER_OR_NULLISH);
+        assert!(!past.contains(entry), "{key}: {past}");
+        assert!(!lower(key, 1, 0).contains(entry), "{key}");
+    }
+}

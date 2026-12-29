@@ -211,11 +211,15 @@ impl Model {
             }
         }
         let r = self.sum.insts[inst as usize].ret;
-        if r == NO_NODE {
-            return;
-        }
         let cret = self.call_result_dst(call, f);
-        if self.ret_param_into(call, f) {
+        if !self.funcs[f as usize].ret_own.is_empty() {
+            let lives = self.sum.insts[inst as usize].own.clone();
+            self.own_into(call, f, &terms, &lives, cret);
+            if self.retown_sabotage {
+                return;
+            }
+        }
+        if r == NO_NODE {
             return;
         }
         // A summary consisting only of an unwritten parameter copied

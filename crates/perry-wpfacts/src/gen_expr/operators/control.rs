@@ -5,6 +5,13 @@ use crate::model::*;
 use perry_hir::{Expr, LogicalOp, UnaryOp};
 
 impl<'a> Gen<'a> {
+    /// Rule R-RET-OWN: an arm's rest (`NO_NODE`: it has none).
+    fn guard_part(&mut self, t: NodeId, test: u8, from: NodeId, dst: NodeId) {
+        if from != NO_NODE {
+            self.m.cons(t, Cons::Guard { test, from, dst });
+        }
+    }
+
     /// Operators that select or suspend.
     pub(in crate::gen_expr) fn expr_control(&mut self, fx: &Fx, e: &Expr) -> NodeId {
         match e {
@@ -33,6 +40,7 @@ impl<'a> Gen<'a> {
                     LogicalOp::Coalesce => 0,
                 };
                 self.conv_operand = cw;
+                let own_at = self.tail_own.len();
                 let r = self.expr_zs(fx, right);
                 self.narrow_pop(k);
                 self.own_guard_done(own);
@@ -59,6 +67,17 @@ impl<'a> Gen<'a> {
                         dst: out,
                     },
                 );
+                // Rule R-RET-OWN: the left operand is in the rest.
+                if let Some(rest) = self.tail_arm(own_at, l, test) {
+                    let part = self.tmp("logical-rest");
+                    match op {
+                        LogicalOp::Coalesce => self.m.cons(l, Cons::NotNullish { dst: part }),
+                        LogicalOp::And => self.m.cons(l, Cons::Falsy { dst: part }),
+                        LogicalOp::Or => self.m.edge(l, part),
+                    }
+                    self.guard_part(l, test, rest, part);
+                    self.tail_rest = Some(part);
+                }
                 out
             }
             // MATHB1B R2: the namespace pair (`namespace_pair`).
@@ -90,14 +109,18 @@ impl<'a> Gen<'a> {
                 let k = self.narrow_guard(fx, condition, true);
                 // R-B1-CONV: a branch is the conditional's value.
                 self.conv_operand = cw;
+                let own_at = self.tail_own.len();
                 let a = self.expr_zs(fx, then_expr);
+                let a_rest = self.tail_arm(own_at, t, then_test);
                 self.narrow_pop(k);
                 self.own_guard_done(own);
                 let after_then = self.narrow_written_all();
                 self.narrow_arm_start(&start);
                 let k = self.narrow_guard(fx, condition, false);
                 self.conv_operand = cw;
+                let own_at = self.tail_own.len();
                 let b = self.expr_zs(fx, else_expr);
+                let b_rest = self.tail_arm(own_at, t, else_test);
                 self.narrow_pop(k);
                 let after_else = self.narrow_written_all();
                 self.narrow_arms_join(&[after_then, after_else]);
@@ -118,6 +141,12 @@ impl<'a> Gen<'a> {
                         dst: out,
                     },
                 );
+                if a_rest.is_some() || b_rest.is_some() {
+                    let part = self.tmp("cond-rest");
+                    self.guard_part(t, then_test, a_rest.unwrap_or(a), part);
+                    self.guard_part(t, else_test, b_rest.unwrap_or(b), part);
+                    self.tail_rest = Some(part);
+                }
                 out
             }
             Expr::Sequence(es) => {

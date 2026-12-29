@@ -494,7 +494,8 @@ impl<'a> Gen<'a> {
             forwards_super: false,
             at_most_once: None,
             parent: fx.f,
-            ret_param: None,
+            ret_own: Vec::new(),
+            ret_rest: crate::model::NO_NODE,
         });
         // A per-key body has no separate HIR deferral point. In a
         // supplied-set solve it would only have been generated when

@@ -322,6 +322,66 @@ impl Model {
         hit
     }
 
+    /// Rule ESC-POP (cost only; the solver's own identity: an arrival that
+    /// does nothing is not made). At a node that holds ⊤ and has the
+    /// `dropped` mark, an escaped value (`escaped_beside_top`) arriving does
+    /// nothing: `add_tokens` decides it after the other tokens, finds ⊤,
+    /// and leaves it out: no member, no delta entry, no successor queued;
+    /// the mark it would set is set. So a pop sets the escaped values of
+    /// its delta apart once (`esc_split`) and such a successor is sent the
+    /// rest: per pop the delta and one unit a successor instead of the
+    /// delta for every successor. The verdict cannot change later: which
+    /// values are escaped only grows, a node never loses ⊤, the mark is
+    /// never cleared. Not while a mode records each arrival
+    /// (`offer_observed`).
+    pub(super) fn esc_target(&self, dst: NodeId) -> bool {
+        let d = &self.nodes[dst as usize];
+        let holds = match self.esc_pop_sabotage {
+            0 => d.dropped() && d.pts.contains_tok(TOP),
+            1 => d.pts.contains_tok(TOP),
+            _ => true,
+        };
+        holds && !self.esc_pop_off && !self.esc_writer_bits.is_empty() && !self.offer_observed()
+    }
+
+    /// Rule ESC-POP: the pop's delta without its escaped values (`None`: it
+    /// has none). One scan of the delta, charged.
+    pub(super) fn esc_split(&mut self, delta: &Delta) -> Option<Delta> {
+        self.charge_work(delta.len() as u64);
+        if let Some(p) = self.prof.as_mut() {
+            p.step[0] += delta.len() as u64;
+        }
+        let esc = &self.esc_writer_bits;
+        let st = &self.source_text_bits;
+        delta.without(|t| super::escaped_beside_top(esc, st, t))
+    }
+
+    /// Rule ESC-POP left `full` less `rest` out of a delivery to `dst`:
+    /// exactly the escaped values, at a node that holds ⊤ and the mark.
+    #[cfg(any(test, debug_assertions))]
+    pub(super) fn esc_pop_check(&self, dst: NodeId, full: Tokens<'_>, rest: Tokens<'_>) {
+        if self.esc_pop_sabotage != 0 {
+            return;
+        }
+        let d = &self.nodes[dst as usize];
+        let esc = &self.esc_writer_bits;
+        let st = &self.source_text_bits;
+        let apart = full
+            .iter()
+            .filter(|&&t| super::escaped_beside_top(esc, st, t))
+            .count();
+        assert!(
+            d.pts.contains_tok(TOP)
+                && d.dropped()
+                && apart == full.len() - rest.len()
+                && !rest.iter().any(|&t| super::escaped_beside_top(esc, st, t)),
+            "ESC-POP: node {dst} ({}) is sent {} of {} values, {apart} of them escaped",
+            self.labels[dst as usize],
+            rest.len(),
+            full.len()
+        );
+    }
+
     #[cfg(any(test, debug_assertions))]
     fn offered_sabotaged(&self) -> bool {
         self.sets.stale_id_sabotage

@@ -74,8 +74,15 @@ mod strs_text;
 
 // Beside TOP a writable escaped value adds nothing. A value held only by contract
 // still needs to receive stores through TOP.
-pub(crate) fn escaped_beside_top(esc_bits: &[u64], t: Tok) -> bool {
-    t != TOP && token_bit(esc_bits, t)
+//
+// Rule R-SITE-TOKEN: a native whose call runs source text
+// (`builtins::runs_source_text`, `Model::source_text_bits`) stays listed
+// beside TOP, and the call and construct rules read one thing of it: a site
+// of interpreted code runs here (`Model::beside_top_sites`). That does not
+// depend on whether it or TOP reached the callee first. No rule takes
+// anything else from it: beside TOP it is that TOP.
+pub(crate) fn escaped_beside_top(esc_bits: &[u64], source_text_bits: &[u64], t: Tok) -> bool {
+    t != TOP && token_bit(esc_bits, t) && !token_bit(source_text_bits, t)
 }
 
 fn index_needs_general_key(toks: Tokens<'_>, prim: u16) -> bool {
@@ -201,7 +208,7 @@ impl Model {
         self.work_before
             .saturating_add(self.work_total())
             .saturating_add(if self.gen_budget && !self.work_sabotage {
-                self.gen_units.get()
+                self.gen_units.get() + self.derive_units.get()
             } else {
                 0
             })
@@ -228,6 +235,14 @@ impl Model {
                 .steps
                 .store(self.phase_work(), std::sync::atomic::Ordering::Relaxed);
         }
+    }
+
+    /// A pass after the solve may leave: the caller asked to stop, or the
+    /// phase's budget ended here. What it left undone is never read
+    /// (`compute_act` claims nothing then). A solve that stopped at its limit
+    /// keeps its shapes for the dump.
+    pub(crate) fn derive_over(&self) -> bool {
+        self.stopped() || (!self.aborted && self.work_exceeded())
     }
 
     pub(crate) fn work_exceeded(&self) -> bool {
@@ -397,7 +412,7 @@ impl Model {
         let mut top_new = false;
         for &t in toks {
             // Defer escaped writers until we know whether TOP arrived with them.
-            if escaped_beside_top(&self.esc_writer_bits, t) {
+            if escaped_beside_top(&self.esc_writer_bits, &self.source_text_bits, t) {
                 later.push(t);
                 continue;
             }
@@ -445,17 +460,20 @@ impl Model {
                     .pts
                     .to_sorted()
                     .into_iter()
-                    .filter(|&t| escaped_beside_top(&self.esc_writer_bits, t))
+                    .filter(|&t| {
+                        escaped_beside_top(&self.esc_writer_bits, &self.source_text_bits, t)
+                    })
                     .collect();
                 self.ledger_again_beside_top(n, &gone);
             }
             let node = &mut self.nodes[n as usize];
             let esc = &self.esc_writer_bits;
+            let st = &self.source_text_bits;
             let old = std::mem::take(&mut node.pts);
             let before = old.len();
-            node.pts = self.sets.retain(old, |t| !escaped_beside_top(esc, t));
+            node.pts = self.sets.retain(old, |t| !escaped_beside_top(esc, st, t));
             self.pending
-                .retain(&mut node.delta, |t| !escaped_beside_top(esc, t));
+                .retain(&mut node.delta, |t| !escaped_beside_top(esc, st, t));
             if node.pts.len() != before {
                 node.set_dropped(true);
                 self.charge_work(before as u64);
@@ -572,6 +590,7 @@ impl Model {
                 | Cons::NotObjectProto { .. }
                 | Cons::NotInstance { .. }
                 | Cons::MemberOf { .. }
+                | Cons::Meet { .. }
                 | Cons::NotRegExp { .. }
                 | Cons::ProtoObjects { .. }
                 | Cons::NotNull { .. }
@@ -631,6 +650,9 @@ impl Model {
     /// whole.
     pub fn extent_region(&mut self, r: NodeId) -> NodeId {
         let t = self.thrown;
+        if r != u32::MAX && r == self.esc_call {
+            return r;
+        }
         if self.caught == t || r == t || r == u32::MAX || r == self.caught {
             return t;
         }
@@ -730,7 +752,9 @@ impl Model {
         for (reason, retained) in sinks {
             let root = l.enter_sink(n);
             for &t in toks {
-                if retained != Some(t) && escaped_beside_top(&self.esc_writer_bits, t) {
+                if retained != Some(t)
+                    && escaped_beside_top(&self.esc_writer_bits, &self.source_text_bits, t)
+                {
                     l.again(t, reason, std::panic::Location::caller());
                 }
             }
@@ -1396,6 +1420,14 @@ impl Model {
         matches!(self.toks[p as usize], TokKind::ObjectProto)
             || (matches!(self.toks[p as usize], TokKind::NativeProto(..))
                 && self.birth_protos.get(&t).is_some_and(|v| v.contains(&p)))
+    }
+
+    /// Is condition `c` of the typed-array member call switched off by the
+    /// negative control (`Model::ta_member_sabotage`, conditions joined by
+    /// `+`)?
+    pub(crate) fn ta_member_off(&self, c: &str) -> bool {
+        let off = self.ta_member_sabotage.as_deref();
+        off.is_some_and(|off| off.split('+').any(|o| o == c))
     }
 
     /// Is the [[Prototype]] of builtin object `t` the one it was born with?

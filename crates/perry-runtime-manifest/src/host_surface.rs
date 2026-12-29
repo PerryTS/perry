@@ -479,6 +479,16 @@ impl HostMember {
     }
 }
 
+/// Every realm name an operand of `effects` spells (a prototype, a native
+/// function value, a namespace, an accessor), nested blocks included.
+pub fn operand_names(effects: &[RealmEffect], out: &mut dyn FnMut(&str)) {
+    let out = std::cell::RefCell::new(out);
+    qualify_effects(&mut effects.to_vec(), &|n| {
+        (out.borrow_mut())(n);
+        n.to_string()
+    });
+}
+
 fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
     fn slot(s: &mut RealmSlot, q: &dyn Fn(&str) -> String) {
         match &mut s.root {

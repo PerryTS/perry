@@ -1,4 +1,4 @@
-//! R9SITES5 fixtures: RULE RP (`gen/ret_param.rs`, `Model::ret_param_into`).
+//! R9SITES5 fixtures: rule R-RET-OWN (`gen/ret_own.rs`, `Model::own_into`).
 //!
 //! A function whose every completion returns one unreassigned plain
 //! parameter returns, at each direct call, the argument that call passes

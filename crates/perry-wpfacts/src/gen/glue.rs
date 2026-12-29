@@ -344,11 +344,9 @@ impl<'a> Gen<'a> {
                 }
                 self.prim_node(prim::BOOL)
             }
-            "arrayRecordCloseAbsent"
-            | "arrayRecordForBound"
-            | "hasPathModule"
-            | "isBuiltin"
-            | "typedArrayForOfAdmits" => self.prim_node(prim::BOOL),
+            "arrayRecordCloseAbsent" | "hasPathModule" | "isBuiltin" | "typedArrayForOfAdmits" => {
+                self.prim_node(prim::BOOL)
+            }
             // What codegen lowers them to: the cursor itself, the payload's
             // length, and `mode ? 0 : update`.
             // Rule DESTR-POS: an array pattern's pull at literal position
@@ -361,7 +359,9 @@ impl<'a> Gen<'a> {
                 (_, Some(a)) => a,
                 (_, None) => self.prim_node(prim::NUM),
             },
-            "arrayRecordLength" => self.prim_node(prim::NUM),
+            // `arrayRecordForBound` is the bound the index is compared with:
+            // the payload's length, or the index or `Infinity` after a step.
+            "arrayRecordForBound" | "arrayRecordLength" => self.prim_node(prim::NUM),
             "arrayRecordForUpdate" => {
                 let out = self.tmp("glue-update");
                 self.m.add_prim(out, prim::NUM);

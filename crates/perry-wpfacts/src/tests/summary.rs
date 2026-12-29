@@ -493,7 +493,8 @@ pub(super) fn single_function_model() -> crate::model::Model {
         at_most_once: None,
         parent: NO_FN,
         captures: Vec::new(),
-        ret_param: None,
+        ret_own: Vec::new(),
+        ret_rest: crate::model::NO_NODE,
     });
     m
 }

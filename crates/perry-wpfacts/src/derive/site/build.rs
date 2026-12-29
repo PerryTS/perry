@@ -177,8 +177,12 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
         (receiver_set(m, &all), dropped)
     };
     for (i, recvs, funcs) in &groups {
+        if m.derive_over() {
+            break;
+        }
         let s = all[*i];
         let (set, dropped) = receivers_of(recvs);
+        m.charge_derive(recvs.len() + set.toks.len());
         let key = m.atoms[s.key as usize].clone();
         let (receivers, top, verdict, fixed_shape, targets, receiver_values, receiver_prims) =
             verdict_of(s, recvs, &set, dropped);

@@ -15,8 +15,12 @@
 //!   `undefined`), no ⊤, no object of another birth, no instance
 //!   of a program class (a subclass of a typed-array constructor is one).
 //!   It says nothing about the MEMBER: an own property or a prototype write
-//!   may still shadow the method (no typed-array member has a
-//!   `NativeMember` verdict; the prototypes carry no shadow bit).
+//!   may still shadow the method.
+//!
+//! - **a typed-array member** ([`TYPED_ARRAY_MEMBER_OR_NULLISH`]): the
+//!   `NativeMember` verdict over the typed-array family, `null` and
+//!   `undefined` left out: the call runs the method
+//!   `%TypedArray%.prototype` owns, whatever the receiver's kind.
 //!
 //! - **an Array member** ([`ARRAY_MEMBER`]): at every copy of the site,
 //!   and every summary instance's copy of it, the solver's `NativeMember`
@@ -54,7 +58,8 @@
 //! `PERRY_FACTS_SABOTAGE=collsite` claims every site a Map and a Set
 //! receiver. The negative controls `PERRY_FACTS_SABOTAGE=tasite` and
 //! `=arraysite` claim every site a typed-array receiver / an Array member,
-//! `=strsite` a String member.
+//! `=strsite` a String member, `=tamember` a typed-array member;
+//! `=tamember:<condition>` leaves one condition of that proof out.
 //! The dump (`PERRY_FACTS_DUMP`) prints one `# method_site` line per site:
 //! `module= site=callee:N|recv:N|local:N key= typed_array=1|0(<why>)
 //! array_member=1|0(<why>)` (a fact that is switched off prints `-`).
@@ -75,6 +80,11 @@ pub const ARRAY_MEMBER: u16 = perry_hir::folded_call::SITE_ARRAY_MEMBER;
 /// [`ARRAY_MEMBER`] over the receiver values but `null` and `undefined`
 /// (whose member read throws before the arguments are evaluated).
 pub const ARRAY_MEMBER_OR_NULLISH: u16 = perry_hir::folded_call::SITE_ARRAY_MEMBER_OR_NULLISH;
+
+/// The site's member is the method `%TypedArray%.prototype` owns on every
+/// receiver value but `null` and `undefined`, each a realm-born typed array.
+pub const TYPED_ARRAY_MEMBER_OR_NULLISH: u16 =
+    perry_hir::folded_call::SITE_TYPED_ARRAY_MEMBER_OR_NULLISH;
 
 /// The site's receiver holds only Maps the realm bore.
 pub const MAP: u16 = perry_hir::folded_call::SITE_MAP;
@@ -153,6 +163,7 @@ enum Family {
     String,
     Map,
     Set,
+    TypedArray,
 }
 
 /// Why the method call `recv.key(..)` over the receiver nodes `recvs` is no
@@ -197,8 +208,12 @@ fn not_member(
     let of_family = |t: crate::model::Tok| match family {
         Family::Array => crate::derive::exact_array(m, t),
         Family::String => false,
-        Family::Map | Family::Set => {
-            let kind = if family == Family::Map { "Map" } else { "Set" };
+        Family::Map | Family::Set | Family::TypedArray => {
+            let kind = match family {
+                Family::Map => "Map",
+                Family::Set => "Set",
+                _ => "TypedArray",
+            };
             matches!(m.toks[t as usize], TokKind::Obj(tm, _)
                 if matches!(m.tmpls[tm as usize].kind, TmplKind::BObj { what, .. } if what == kind))
         }
@@ -206,7 +221,7 @@ fn not_member(
     if !set.toks.iter().all(|&t| of_family(t)) {
         return why(match family {
             Family::Array => "receiver:not-array",
-            Family::String | Family::Map | Family::Set => "receiver:other-kind",
+            _ => "receiver:other-kind",
         });
     }
     let site = crate::r#gen::ReadSite {
@@ -250,6 +265,7 @@ pub(crate) fn collect(
     let sabotage_array_member = sabotage == Some("arraysite");
     let sabotage_string_member = sabotage == Some("strsite");
     let sabotage_collection = sabotage == Some("collsite");
+    let sabotage_typed_member = sabotage == Some("tamember");
     if !(typed || array || collection) || m.aborted {
         return;
     }
@@ -346,6 +362,13 @@ pub(crate) fn collect(
                 not_member(m, family, key, &nodes, NULLISH).filter(|_| !sabotage_collection),
             );
         }
+        fact(
+            "typed_array_member_or_nullish",
+            typed,
+            TYPED_ARRAY_MEMBER_OR_NULLISH,
+            not_member(m, Family::TypedArray, key, &nodes, NULLISH)
+                .filter(|_| !sabotage_typed_member),
+        );
         // Two atoms of one spelling (a private name and a public key) are
         // one key here: the site holds a fact only when both do.
         let slot = out
