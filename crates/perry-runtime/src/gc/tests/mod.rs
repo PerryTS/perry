@@ -24,6 +24,7 @@ pub(super) mod canonical_keys_minor_prune;
 mod census;
 mod cjs_main_module;
 mod classifier_membership;
+mod cmark_malloc_cells;
 mod cmark_weak_reads;
 mod concat_site;
 mod conservative_resolve;

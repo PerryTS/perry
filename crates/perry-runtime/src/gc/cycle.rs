@@ -1455,6 +1455,7 @@ impl GcCycleState {
             }
             if crate::pheap::sweep::judging() {
                 crate::pheap::cmark::lap("weak");
+                super::pheap_cycle::verify_malloc_marks_at_end();
             }
             if self.trace_is_receiver_census(full_trace) {
                 // `PERRY_GC_CENSUS` pass 2: marks are final and nothing is

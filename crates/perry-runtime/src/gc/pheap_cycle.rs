@@ -413,7 +413,23 @@ fn keep_unmarked_pins() {
 /// a marked object (page heap, image, malloc) holds into the page heap names
 /// a marked cell; an unmarked one is about to be freed under it.
 fn verify_marks_after_trace() {
-    let stats = super::verify::verify_marked_heap_stats(&|child| crate::pheap::contains(child));
+    verify_children_marked(&|child| crate::pheap::contains(child));
+}
+
+/// The same for malloc children, in the collection that ends a marking cycle,
+/// before its malloc sweep: an unmarked one is about to be freed.
+pub(super) fn verify_malloc_marks_at_end() {
+    if crate::pheap::verify_enabled() {
+        verify_children_marked(&|child| {
+            child > GC_HEADER_SIZE
+                && !crate::pheap::contains(child)
+                && super::gc_malloc_header_is_tracked((child - GC_HEADER_SIZE) as *const GcHeader)
+        });
+    }
+}
+
+fn verify_children_marked(freed_unmarked: &dyn Fn(usize) -> bool) {
+    let stats = super::verify::verify_marked_heap_stats(freed_unmarked);
     if let Some(m) = stats.first_missing {
         let word = |user: usize| unsafe { *((user - GC_HEADER_SIZE) as *const u64) };
         eprintln!(

@@ -15,6 +15,23 @@
 //!   state byte: `load(Relaxed)` by the marker; they are hints that only
 //!   decide whether a word is followed (M2), never a bound of a read.
 //! - cell words: [`load_word`], the ONE racy read.
+//! - a malloc cell's mark: `fetch_or(Relaxed)` on its header's flag byte
+//!   (`mark_state::set_malloc_row`).
+//!
+//! CELLS OUTSIDE THE PAGE HEAP (`gc_malloc`: native handles, promises with
+//! hooks, large closures and flat strings, interpreter functions) belong to
+//! the cycle as old cells do. The authority is the malloc registry: its rows at
+//! t0 are copied (`Cm::malloc`), as the mappings are (`Cm::spans`), and the mark
+//! is a bit of the cell's own header. A word that names a row marks the cell and
+//! pushes it, and the marker scans it in its slices, so the end finds it done.
+//! No malloc cell is freed or moved before the cycle's end (only a full
+//! collection sweeps them; `gc_realloc` copies while a cycle is open).
+//! A malloc birth inside the cycle is marked and never scanned, by the reasoning
+//! of an old birth of the page heap: each word stored into it was reachable at
+//! t0 (so it is reached from there, or logged when its slot was overwritten or
+//! read from a weak place), or names a cell born since, which is marked itself
+//! or young. A malloc parent of a young cell is on the remembered list, birth
+//! stores included (`gc::newborn_parent_needs_barrier`).
 //!
 //! Cycle: `Idle -> Starting` (a full was asked for) `-> Marking` (the next
 //! young collection ended: the start rule pushed every old cell a root word or
@@ -75,6 +92,10 @@ pub const SAB_NOWEAKLOG: u16 = 1024;
 /// The marker never scans such a cell (it is born marked), so the old cells
 /// only it names stay white.
 pub const SAB_NOPROMOSLOTS: u16 = 2048;
+
+/// Malloc cells are ignored: not marked when named, at birth or by the
+/// starting collection.
+pub const SAB_NOMALLOC: u16 = 4096;
 
 /// WHAT THE CLOSING STEP MAY FEED THE MARKER (`PHEAP_CMARK_OWED`, a list of
 /// the names in [`Cm::read_env`]).
@@ -284,6 +305,15 @@ pub(super) struct Cm {
     cur_end: usize,
     /// The mappings at t0, by address: `(base, regions)`.
     spans: Vec<(usize, usize)>,
+    /// The malloc registry at t0: header addresses, sorted by the marker's
+    /// first step, and their lowest and highest (empty: no address is between).
+    malloc: Vec<usize>,
+    malloc_sorted: bool,
+    malloc_range: (usize, usize),
+    /// Addresses in that range met before the rows are sorted.
+    malloc_later: Vec<usize>,
+    /// Malloc cells the marker marked.
+    pub malloc_cells: u64,
     /// Bytes of old cells scanned and bytes handed out by refills since t0
     /// (the slice rule: scanned >= handed at every refill).
     pub scanned: usize,
@@ -329,6 +359,9 @@ pub(super) struct Cm {
     pub missed: u64,
 }
 
+/// The range of an empty registry.
+const NO_MALLOC: (usize, usize) = (usize::MAX, 0);
+
 impl Cm {
     pub const NEW: Cm = Cm {
         on: false,
@@ -360,6 +393,11 @@ impl Cm {
         cur: 0,
         cur_end: 0,
         spans: Vec::new(),
+        malloc: Vec::new(),
+        malloc_sorted: false,
+        malloc_range: NO_MALLOC,
+        malloc_later: Vec::new(),
+        malloc_cells: 0,
         scanned: 0,
         handed: 0,
         old_unmarked: Vec::new(),
@@ -425,6 +463,7 @@ impl Cm {
                     "norows" => SAB_NOROWS,
                     "noweakread" | "noweaklog" => SAB_NOWEAKLOG,
                     "nopromoslots" => SAB_NOPROMOSLOTS,
+                    "nomalloc" => SAB_NOMALLOC,
                     _ => 0,
                 };
             }
@@ -578,9 +617,101 @@ fn visit_word(cm: &mut Cm, word: u64) {
         return;
     }
     let strict = cm.sab & SAB_NOVALIDATE == 0;
-    if let Some(t) = target(cm, a - HEADER, strict) {
+    let header = a - HEADER;
+    if let Some(t) = target(cm, header, strict) {
         shade(cm, t);
+    } else if header >= cm.malloc_range.0 && header <= cm.malloc_range.1 {
+        visit_malloc(cm, header);
     }
+}
+
+/// An address between the lowest and the highest malloc cell of t0: if it is
+/// a row of the registry, the cell is marked, and pushed when its payload holds
+/// references.
+#[inline(never)]
+fn visit_malloc(cm: &mut Cm, header: usize) {
+    if !cm.malloc_sorted {
+        cm.malloc_later.push(header);
+        return;
+    }
+    if cm.malloc.binary_search(&header).is_err() {
+        return;
+    }
+    // A row of t0: the cell is allocated until the cycle ends.
+    unsafe {
+        if crate::gc::mark_state::set_malloc_row(header as *mut _) {
+            return;
+        }
+        cm.malloc_cells += 1;
+        if crate::gc::cmark_malloc_has_edges(header as *mut _) {
+            cm.stack.push(header);
+        }
+    }
+}
+
+/// The marker's first work of a cycle: the registry's rows by address, then
+/// what was met before.
+#[inline(never)]
+fn sort_malloc(cm: &mut Cm) {
+    cm.malloc.sort_unstable();
+    cm.malloc_sorted = true;
+    for header in std::mem::take(&mut cm.malloc_later) {
+        visit_malloc(cm, header);
+    }
+}
+
+/// `at_begin_young` of the starting collection: no malloc cell is born before
+/// t0 any more, and none is freed before the cycle ends.
+fn copy_malloc_registry(cm: &mut Cm) {
+    forget_malloc(cm);
+    if cm.sab & SAB_NOMALLOC != 0 {
+        return;
+    }
+    let (rows, range, check) = (&mut cm.malloc, &mut cm.malloc_range, cm.check != 0);
+    crate::gc::for_each_malloc_header(|header| {
+        if check && unsafe { crate::gc::mark_state::in_malloc_row(header) } {
+            fatal("[cmark-check] FATAL: a malloc cell is marked before the cycle starts".into());
+        }
+        let header = header as usize;
+        *range = (range.0.min(header), range.1.max(header));
+        rows.push(header);
+    });
+}
+fn forget_malloc(cm: &mut Cm) {
+    (cm.malloc, cm.malloc_later) = (Vec::new(), Vec::new());
+    (cm.malloc_sorted, cm.malloc_range) = (false, NO_MALLOC);
+}
+
+/// The starting collection marked the malloc cell at `header` and scans it
+/// itself, with the start rule for its slots: it is reachable at t0. (The
+/// closing collection of the exact end leaves an unmarked one to the marker.)
+#[inline(never)]
+pub fn start_malloc(header: *mut crate::gc::GcHeader) {
+    let cm = &heap().cm;
+    if cm.starting && !cm.closing && cm.sab & SAB_NOMALLOC == 0 {
+        unsafe { crate::gc::mark_state::set_malloc_row(header) };
+    }
+}
+
+/// The header flag of a malloc cell born now: marked while a cycle is open. Not
+/// in a full collection, whose sweep would not see the cell and leave the mark
+/// behind.
+#[inline]
+pub fn malloc_birth_flag() -> u8 {
+    if !BUILT {
+        return 0;
+    }
+    let h = heap();
+    if h.cm.live && h.mode != Mode::Full && h.cm.sab & SAB_NOMALLOC == 0 {
+        crate::gc::mark_state::MALLOC_ROW
+    } else {
+        0
+    }
+}
+
+/// A cycle is open: its rows name malloc cells by address, so none may move.
+pub fn holds_malloc_rows() -> bool {
+    BUILT && heap().cm.live
 }
 
 /// M1: the end of the cell at `header`, from the page (class table) or the
@@ -603,7 +734,11 @@ fn cell_end(cm: &Cm, header: usize) -> (usize, bool) {
             let (claimed, room) = (run_pages(run) * PAGE, base + n * REGION - run);
             (run + claimed.min(room), claimed > room)
         }
-        None => (header + HEADER, false),
+        // The marker's stack holds page cells and rows of the malloc registry.
+        None => unsafe {
+            let size = (*(header as *const crate::gc::GcHeader)).size as usize;
+            (header + (size & !7).max(HEADER), false)
+        },
     }
 }
 fn has_fmark(cm: &Cm, header: usize) -> bool {
@@ -978,6 +1113,9 @@ fn t0_check(h: &mut Heap) {
 /// Scan at most `budget` words. True when the stack is empty and no cell is
 /// partly scanned (the caller then runs the termination test).
 pub(super) fn step(cm: &mut Cm, mut budget: usize) -> bool {
+    if !cm.malloc_sorted {
+        sort_malloc(cm);
+    }
     loop {
         if cm.cur == cm.cur_end {
             if !cm.inbox.is_empty() {
@@ -1104,6 +1242,8 @@ pub(super) fn at_begin_young(h: &mut Heap) {
     }
     h.cm.spans.clear();
     h.cm.spans.extend(h.regions.iter().map(|s| (s.base, s.n)));
+    copy_malloc_registry(&mut h.cm);
+    h.cm.malloc_cells = 0;
     h.cm.stack.clear();
     h.cm.scanned_cells.clear();
     h.cm.weak.clear();
@@ -1633,6 +1773,8 @@ pub(super) fn close(h: &mut Heap) {
     h.cm.closing = false;
     h.cm.phase = Phase::Idle;
     h.cm.live = false;
+    // The malloc marks go with the exact full's malloc sweep.
+    forget_malloc(&mut h.cm);
     h.cm.stack.clear();
     drop(h.cm.inbox.take());
     (h.cm.cur, h.cm.cur_end) = (0, 0);
@@ -2061,7 +2203,12 @@ pub fn begin_end() -> Vec<usize> {
     let h = heap();
     h.cm.row_roots = seeds.len() as u64;
     super::for_each_remembered(&mut |parent, _, _| {
-        if in_row(parent as usize) {
+        let reached = if super::contains(parent as usize) {
+            in_row(parent as usize)
+        } else {
+            unsafe { crate::gc::mark_state::in_malloc_row(parent as *const _) }
+        };
+        if reached {
             seeds.push(parent as usize);
         }
     });
@@ -2075,12 +2222,15 @@ pub fn begin_end() -> Vec<usize> {
 /// The ending collection is over (`sweep::finish_end`).
 pub(super) fn ended(h: &mut Heap, swept: usize) {
     h.cm.live = false;
+    let malloc_rows = h.cm.malloc.len();
+    forget_malloc(&mut h.cm);
     h.cm.cycles += 1;
     if h.cm.log {
         eprintln!(
-            "[cmark-end] cycle={} live_bytes={} marker_cells={} log_cells={} weak_holders={} end_cells={} swept_in_pause={} regions={}",
+            "[cmark-end] cycle={} live_bytes={} malloc_rows={malloc_rows} malloc_cells={} marker_cells={} log_cells={} weak_holders={} end_cells={} swept_in_pause={} regions={}",
             h.cm.cycles,
             h.cm.live_bytes,
+            h.cm.malloc_cells,
             h.cm.cells,
             h.cm.closing_cells,
             h.cm.row_roots,
