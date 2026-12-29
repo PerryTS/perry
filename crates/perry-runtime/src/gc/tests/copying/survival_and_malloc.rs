@@ -24,7 +24,7 @@ fn test_copying_minor_resets_eden_wholesale() {
 // freed while live on the next MallocCount/ArenaBytes minor.
 #[test]
 fn test_copying_minor_old_to_malloc_child_survives_sweep() {
-    let _guard = CopyingNurseryTestGuard::new(0);
+    let _guard = CopyingNurseryTestGuard::new(1);
     let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     activate_malloc_registry_for_tests();
 
@@ -36,6 +36,16 @@ fn test_copying_minor_old_to_malloc_child_survives_sweep() {
         init_test_closure(malloc_child);
     }
     let (old_arr, elements) = unsafe { alloc_old_test_array(1) };
+    // The sweep of malloc objects is a full collection: the old parent needs a root.
+    js_shadow_slot_set(0, ptr_bits(old_arr as usize));
+    let dead_twin = gc_malloc(
+        std::mem::size_of::<crate::closure::ClosureHeader>(),
+        GC_TYPE_CLOSURE,
+    );
+    unsafe {
+        init_test_closure(dead_twin);
+    }
+    let cycles = gc_collection_count();
     unsafe {
         *elements = ptr_bits(malloc_child as usize);
     }
@@ -55,6 +65,11 @@ fn test_copying_minor_old_to_malloc_child_survives_sweep() {
         steps_before: Some(GcStepSnapshot::current()),
     });
 
+    assert!(gc_collection_count() > cycles, "a collection ran");
+    assert!(
+        !malloc_user_ptr_tracked(dead_twin),
+        "the collection swept the malloc objects"
+    );
     assert!(
         malloc_user_ptr_tracked(malloc_child),
         "malloc child referenced only by a clean old parent must survive \
@@ -68,7 +83,7 @@ fn test_copying_minor_old_to_malloc_child_survives_sweep() {
 // it on the very next minor.
 #[test]
 fn test_copying_minor_old_to_malloc_nursery_grandchild_survives() {
-    let _guard = CopyingNurseryTestGuard::new(0);
+    let _guard = CopyingNurseryTestGuard::new(1);
     let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     activate_malloc_registry_for_tests();
 
@@ -80,6 +95,16 @@ fn test_copying_minor_old_to_malloc_nursery_grandchild_survives() {
     let capture_slot =
         unsafe { init_test_closure_with_one_capture(malloc_child, ptr_bits(grandchild)) };
     let (old_arr, elements) = unsafe { alloc_old_test_array(1) };
+    // The sweep of malloc objects is a full collection: the old parent needs a root.
+    js_shadow_slot_set(0, ptr_bits(old_arr as usize));
+    let dead_twin = gc_malloc(
+        std::mem::size_of::<crate::closure::ClosureHeader>(),
+        GC_TYPE_CLOSURE,
+    );
+    unsafe {
+        init_test_closure(dead_twin);
+    }
+    let cycles = gc_collection_count();
     unsafe {
         *elements = ptr_bits(malloc_child as usize);
     }
@@ -95,6 +120,11 @@ fn test_copying_minor_old_to_malloc_nursery_grandchild_survives() {
         steps_before: Some(GcStepSnapshot::current()),
     });
 
+    assert!(gc_collection_count() > cycles, "a collection ran");
+    assert!(
+        !malloc_user_ptr_tracked(dead_twin),
+        "the collection swept the malloc objects"
+    );
     assert!(
         malloc_user_ptr_tracked(malloc_child),
         "malloc parent must survive the minor via the remembered edge"
