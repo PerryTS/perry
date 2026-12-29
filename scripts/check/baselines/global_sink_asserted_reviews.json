@@ -431,7 +431,7 @@
   "crates/perry-runtime/src/gc/pheap_cycle.rs::ON": {
     "claim": "A lexical name collision, not a reader: a fn-local OnceLock of the PHEAP_YOUNG_TRACE switch; the hits are the word ON in assertion messages. Re-audited for the page heap: ON is still the fn-local switch.",
     "source_sha256": {
-      "crates/perry-runtime/src/gc/pheap_cycle.rs": "d2a33a5c94535de5a7107196c4294408ebe2a4d531933344d683980eaea7caff"
+      "crates/perry-runtime/src/gc/pheap_cycle.rs": "5b70a30f3b55e90e614355216655c664517015879965e48224246cca3c51e44b"
     }
   },
   "crates/perry-runtime/src/pheap/mod.rs::OFF": {
