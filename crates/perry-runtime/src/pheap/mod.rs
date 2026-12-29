@@ -1020,15 +1020,12 @@ pub fn collecting() -> bool {
     heap().mode != Mode::Idle
 }
 
-/// Would the next birth of state `id` need a refill? The runtime's collecting
+/// Would the next birth of `class` need a refill? The runtime's collecting
 /// entries run their trigger first when it would.
 #[inline(always)]
-pub fn needs_refill(id: usize) -> bool {
-    let st = state(id);
-    heap().trigger_owed
-        || unsafe {
-            (*st).offset + classes::cell_bytes((id % classes::SMALL_CLASSES) as u8) > (*st).limit
-        }
+pub fn needs_refill(class: u8, finalize: bool) -> bool {
+    let st = state(alloc::state_id(class, finalize));
+    heap().trigger_owed || unsafe { (*st).offset + classes::cell_bytes(class) > (*st).limit }
 }
 
 /// The trigger is being asked now.

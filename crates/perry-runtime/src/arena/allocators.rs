@@ -148,7 +148,7 @@ pub(crate) fn arena_alloc_gc_no_collect(size: usize, align: usize, obj_type: u8)
     let finalize = hook_kind(obj_type);
     // Null only where a collection is owed first (the nursery budget).
     let raw = if total <= crate::pheap::MAX_SMALL_BYTES {
-        crate::pheap::try_alloc_small(crate::pheap::state_of(total, finalize))
+        crate::pheap::try_alloc_small(crate::pheap::class_of(total), finalize)
     } else if crate::pheap::young_due() {
         std::ptr::null_mut()
     } else {
@@ -590,7 +590,7 @@ pub fn arena_alloc_gc(size: usize, align: usize, obj_type: u8) -> *mut u8 {
     let total = gc_padded_total_size(size, align);
     super::alloc_sample::note(total, obj_type);
     if total <= crate::pheap::MAX_SMALL_BYTES {
-        let raw = small_collecting(crate::pheap::state_of(total, hook_kind(obj_type)));
+        let raw = small_collecting(crate::pheap::class_of(total), hook_kind(obj_type));
         return unsafe { init_young_header(raw, total, obj_type) };
     }
     arena_alloc_gc_slow(size, align, obj_type, total)
@@ -622,7 +622,7 @@ pub(crate) unsafe fn arena_alloc_gc_object_word_offering(
     if total <= crate::pheap::MAX_SMALL_BYTES {
         #[cfg(test)]
         crate::test_support::bootstrap_test_thread();
-        let raw = small_collecting(crate::pheap::state_of(total, hook_kind(GC_TYPE_OBJECT)));
+        let raw = small_collecting(crate::pheap::class_of(total), hook_kind(GC_TYPE_OBJECT));
         // Read only here: the large arm never needs the image.
         return init_young_header_word(raw, *word, GC_TYPE_OBJECT);
     }
@@ -651,7 +651,7 @@ pub(crate) unsafe fn try_bump_young_object(image: u64) -> *mut u8 {
         return std::ptr::null_mut();
     }
     let raw =
-        crate::pheap::try_alloc_small(crate::pheap::state_of(total, hook_kind(GC_TYPE_OBJECT)));
+        crate::pheap::try_alloc_small(crate::pheap::class_of(total), hook_kind(GC_TYPE_OBJECT));
     if raw.is_null() {
         return raw;
     }
@@ -760,11 +760,11 @@ fn hook_kind(obj_type: u8) -> bool {
 /// ladder first (`gc::gc_check_trigger`), as the block allocator did when a
 /// block was full. The ladder reads the page heap (`old_gen_in_use_bytes`).
 #[inline(always)]
-pub(super) fn small_collecting(id: usize) -> *mut u8 {
-    if crate::pheap::needs_refill(id) {
+pub(super) fn small_collecting(class: u8, finalize: bool) -> *mut u8 {
+    if crate::pheap::needs_refill(class, finalize) {
         refill_trigger();
     }
-    crate::pheap::alloc_small(id)
+    crate::pheap::alloc_small(class, finalize)
 }
 
 #[cold]
@@ -779,7 +779,7 @@ fn refill_trigger() {
 #[inline(always)]
 fn paged_young(total: usize, finalize: bool) -> *mut u8 {
     if total <= crate::pheap::MAX_SMALL_BYTES {
-        crate::pheap::alloc_small(crate::pheap::state_of(total, finalize))
+        crate::pheap::alloc_small(crate::pheap::class_of(total), finalize)
     } else {
         crate::pheap::alloc_large(total, false, finalize)
     }

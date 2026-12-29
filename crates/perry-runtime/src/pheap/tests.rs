@@ -54,7 +54,7 @@ fn young(total: usize, finalize: bool) -> usize {
     let c = if total > MAX_SMALL_BYTES {
         alloc_large(total, false, finalize)
     } else {
-        alloc_small(state_of(total, finalize))
+        alloc_small(class_of(total), finalize)
     } as usize;
     init_obj(c, total, ARENA, fresh_id());
     c
@@ -252,7 +252,7 @@ impl Model {
         } else if total > MAX_SMALL_BYTES {
             alloc_large(total, false, finalize)
         } else {
-            alloc_small(state_of(total, finalize))
+            alloc_small(class_of(total), finalize)
         } as usize;
         let (extent, counted) = if total > MAX_SMALL_BYTES {
             let mut n = (16 + total).div_ceil(PAGE);
@@ -561,7 +561,7 @@ fn class_table_and_page_geometry() {
         assert!(hb + n * bytes <= PAGE && hb + (n + 1) * bytes > PAGE && hb <= 104);
         // A cell never starts at offset 16, which marks a large cell.
         assert!(hb >= 32);
-        let pg = page::Page(alloc_small(c) as usize & !(PAGE - 1));
+        let pg = page::Page(alloc_small(c as u8, false) as usize & !(PAGE - 1));
         for off in hb..hb + n * bytes {
             assert_eq!(pg.slot_of(pg.0 + off), (off - hb) / bytes);
         }
@@ -1079,7 +1079,7 @@ fn finalize_hooks_run_once_for_dead_cells() {
     // The freed cells are handed out again with a zero header word.
     set_gaps_first(true);
     for _ in 0..200 {
-        let c = alloc_small(state_of(48, true)) as usize;
+        let c = alloc_small(class_of(48), true) as usize;
         assert_eq!(unsafe { *(c as *const u64) }, 0);
         init_obj(c, 48, ARENA, fresh_id());
     }
@@ -1176,10 +1176,10 @@ fn queries_tell_cells_from_free_space() {
 fn nursery_budget_stops_refills_not_allocation() {
     let mut h = host(&[]);
     set_young_budget(3 * PAGE);
-    let id = state_of(64, false);
+    let (id, class) = (state_of(64, false), class_of(64));
     let mut n = 0;
     loop {
-        let c = try_alloc_small(id) as usize;
+        let c = try_alloc_small(class, false) as usize;
         if c == 0 {
             break;
         }
@@ -1189,10 +1189,12 @@ fn nursery_budget_stops_refills_not_allocation() {
     assert!(young_due() && !refill(id) && young_bytes_since_gc() >= 3 * PAGE);
     assert!(n >= 3 * (PAGE / 64) - 6 && n <= 4 * (PAGE / 64));
     // The collecting path still allocates; other classes are refused a run too.
-    assert!(!alloc_small(id).is_null() && try_alloc_small(state_of(200, false)).is_null());
+    assert!(
+        !alloc_small(class, false).is_null() && try_alloc_small(class_of(200), false).is_null()
+    );
     collect_young(&mut h);
     assert!(!young_due() && young_bytes_since_gc() == 0 && refill(id));
-    assert!(!try_alloc_small(id).is_null());
+    assert!(!try_alloc_small(class, false).is_null());
     set_young_budget(usize::MAX);
     thread_exit();
 }
