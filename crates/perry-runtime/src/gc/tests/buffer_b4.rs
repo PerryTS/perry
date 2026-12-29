@@ -831,15 +831,12 @@ fn pool_identity_alignment_rollover_and_root_are_real_owner_edges() {
     );
     let u8 = buffer::js_uint8array_alloc(3);
     assert_eq!(unsafe { buffer::store::owner(u8 as usize) }, u8 as usize);
-    clear_marks();
-    clear_mark_seeds();
-    let valid = build_valid_pointer_set();
-    mark_mutable_registered_roots(&valid);
-    assert_marked_user_ptr(owner, "pool retained by its per-agent root");
-    clear_marks();
-    clear_mark_seeds();
     let _ =
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    assert!(
+        cell_generation(owner).is_some(),
+        "pool retained by its per-agent root across a full"
+    );
     // No JS view or pin roots the pool at this collection; its own scanner must.
     let next = buffer::pool::copy(3);
     assert_eq!(unsafe { buffer::store::owner(next as usize) }, owner);

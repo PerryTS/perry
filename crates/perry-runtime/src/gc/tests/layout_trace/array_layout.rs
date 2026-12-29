@@ -129,10 +129,9 @@ fn trace_array_root(arr: *mut crate::array::ArrayHeader) {
     clear_mark_seeds();
 
     let valid_ptrs = build_valid_pointer_set();
-    assert!(try_mark_value(
-        POINTER_TAG | (arr as u64 & POINTER_MASK),
-        &valid_ptrs
-    ));
+    // The array itself is the one seed: a page mark is not cleared by hand, so
+    // it is queued directly instead of through `try_mark_value`.
+    push_mark_seed(unsafe { header_from_user_ptr(arr as *const u8) as *mut GcHeader });
     test_reset_trace_slot_reads();
     trace_marked_objects::<{ cfg!(test) }>(&valid_ptrs);
 }
@@ -425,10 +424,8 @@ fn test_numeric_array_layout_metadata_matches_gc_scan_state() {
     clear_marks();
     clear_mark_seeds();
     let valid_ptrs = build_valid_pointer_set();
-    assert!(try_mark_value(
-        POINTER_TAG | (arr as u64 & POINTER_MASK),
-        &valid_ptrs
-    ));
+    assert!(!unsafe { crate::gc::mark_state::is_marked(child_header) });
+    push_mark_seed(unsafe { header_from_user_ptr(arr as *const u8) as *mut GcHeader });
     test_reset_trace_slot_reads();
     trace_marked_objects::<{ cfg!(test) }>(&valid_ptrs);
     assert_eq!(test_trace_slot_reads(), 4);

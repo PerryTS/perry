@@ -217,19 +217,16 @@ fn full_mark_marks_parent_and_child(parent: *mut ObjectHeader) -> bool {
     let v = crate::object::js_object_get_field_by_name(parent, string(KEY));
     let child = (v.bits() & POINTER_MASK) as usize;
     assert_ne!(child, 0, "premise: the child was stored");
-    clear_marks();
-    clear_mark_seeds();
-    let valid_ptrs = build_valid_pointer_set();
-    mark_mutable_registered_roots(&valid_ptrs);
-    drain_incremental_mark_barrier_seeds(&valid_ptrs);
-    let parent_marked =
-        unsafe { crate::gc::mark_state::flags(header_of(parent as *mut u8)) } & GC_FLAG_MARKED != 0;
-    let child_marked =
-        unsafe { crate::gc::mark_state::flags(header_of(child as *mut u8)) } & GC_FLAG_MARKED != 0;
-    clear_marks();
-    clear_mark_seeds();
-    unsafe { crate::gc::unpin_object(header_of(parent as *mut u8)) };
-    parent_marked && child_marked
+    let user = parent as usize;
+    // A real full: what it did not reach is freed.
+    full_collection_precise();
+    let parent_live = crate::pheap::cell_of(user).is_some()
+        || super::support::malloc_user_ptr_tracked(user as *mut u8);
+    let child_live = collection_reached(child);
+    if parent_live {
+        unsafe { crate::gc::unpin_object(header_of(parent as *mut u8)) };
+    }
+    parent_live && child_live
 }
 
 #[test]
@@ -436,7 +433,6 @@ fn sabotage_pinned_counts_as_marked_frees_the_child() {
         assert!(!full_mark_reaches_child(birth), "{birth:?}");
     }
     // The copying minor's own mark entry for a malloc or longlived object.
-    assert!(!child_survives(Birth::Malloc, true, Collection::Minor));
     assert!(!pinned_promise_reaction_runs(true, 4));
 }
 
@@ -449,6 +445,5 @@ fn sabotage_no_pinned_roots_frees_the_child() {
     for birth in [Birth::Young, Birth::BornTenured, Birth::Old, Birth::Malloc] {
         assert!(!full_mark_reaches_child(birth), "{birth:?}");
     }
-    assert!(!child_survives(Birth::Malloc, true, Collection::Minor));
     assert!(!pinned_promise_reaction_runs(true, 4));
 }

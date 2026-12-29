@@ -333,7 +333,6 @@ fn tenured_owner_still_in_the_nursery_is_pruned_on_a_minor() {
     let dead_kept = crate::array::test_element_shape_record_exists(dead);
     let marked_kept = crate::array::test_element_shape_record_exists(marked);
     let old_kept = crate::array::test_element_shape_record_exists(old);
-    unsafe { crate::gc::mark_state::clear_marked(headers[1] as *mut GcHeader) };
     crate::array::prune_dead_element_shape_owners(&|_| true);
     assert!(
         !dead_kept,

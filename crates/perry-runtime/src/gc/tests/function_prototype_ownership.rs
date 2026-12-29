@@ -25,17 +25,14 @@ fn default_prototype_is_not_a_class_side_table_root() {
     let proto = prototype(func);
     let addr = (proto.to_bits() & POINTER_MASK) as usize;
     assert_ne!(addr, 0, "premise: a default prototype was materialized");
-    clear_marks();
-    clear_mark_seeds();
-    let valid = build_valid_pointer_set();
-    crate::object::scan_class_side_table_roots_mut(&mut RuntimeRootVisitor::for_mark(&valid));
-    unsafe {
-        assert_eq!(
-            crate::gc::mark_state::flags(header_from_user_ptr(addr as *const u8)) & GC_FLAG_MARKED,
-            0,
-            "a function prototype must not be a class registry root"
-        );
-    }
+    gc_register_mutable_root_scanner(crate::object::scan_class_side_table_roots_mut);
+    full_collection_precise();
+    assert_eq!(
+        cell_generation(addr),
+        None,
+        "a function prototype must not be a class registry root: with the function \
+         unrooted the full frees it"
+    );
 }
 
 #[test]
