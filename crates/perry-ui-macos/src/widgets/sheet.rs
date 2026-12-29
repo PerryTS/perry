@@ -96,10 +96,10 @@ pub fn set_body(sheet_handle: i64, widget_handle: i64) {
     SHEETS.with(|s| {
         let sheets = s.borrow();
         let idx = (sheet_handle - 1) as usize;
-        if idx < sheets.len() {
-            if let Some(view) = super::get_widget(widget_handle) {
-                sheets[idx].setContentView(Some(&view));
-            }
+        if idx < sheets.len()
+            && let Some(view) = super::get_widget(widget_handle)
+        {
+            sheets[idx].setContentView(Some(&view));
         }
     });
 }

@@ -18,7 +18,10 @@ fn a_run_of_writes_at_a_position_leaves_the_file_where_it_stands() {
     assert_eq!(entry.stream_position().unwrap(), 1);
 
     let mut out = entry.writer_at(None);
-    assert_eq!(out.write_vectored(&slices).unwrap(), 3);
+    // Windows has no gathering write, so its call takes one slice.
+    let taken = if cfg!(windows) { 2 } else { 3 };
+    assert_eq!(out.write_vectored(&slices).unwrap(), taken);
+    out.write_all(&b"ABC"[taken..]).unwrap();
     assert_eq!(out.written(), 3);
     assert_eq!(entry.stream_position().unwrap(), 4);
 

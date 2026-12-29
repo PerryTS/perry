@@ -29,7 +29,7 @@ fn intentional_writer_retirement_is_quiet_without_suppressing_real_cleanup_error
         if let Some(error) = error {
             remember(component.get_nanbox_f64(), 1, error);
         }
-        let result = crate::exception::catch_js_throw(|| poll::poll_components());
+        let result = crate::exception::catch_js_throw(poll::poll_components);
         assert_eq!(result.is_ok(), quiet);
         if let Some(error) = error {
             assert_eq!(result.unwrap_err(), error);

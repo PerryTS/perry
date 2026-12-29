@@ -566,10 +566,10 @@ fn find_project_root_for(input: &Path) -> Option<PathBuf> {
 /// (the wrapper's `#if canImport(...)` fallback keeps the link valid).
 fn resolve_optional_framework_dir(env_name: &str, args_input: &Path) -> Option<PathBuf> {
     // 1. Explicit env var wins (today's behavior).
-    if let Some(dir) = std::env::var_os(env_name) {
-        if !dir.is_empty() {
-            return Some(PathBuf::from(dir));
-        }
+    if let Some(dir) = std::env::var_os(env_name)
+        && !dir.is_empty()
+    {
+        return Some(PathBuf::from(dir));
     }
     // 2. Project-relative `perry.toml [google_auth].framework_dir`.
     let project_root = find_project_root_for(args_input)?;

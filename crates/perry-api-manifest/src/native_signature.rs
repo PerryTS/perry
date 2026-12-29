@@ -12,6 +12,9 @@ pub enum NativeParam {
     /// `bytes`: native code reads the bytes during the call; it writes none
     /// and keeps nothing. Nothing is handed.
     Bytes,
+    /// A typed array whose elements a native file's function reads and
+    /// writes. It cannot hand the array back or change anything else of it.
+    Numbers,
 }
 
 /// The value that the caller receives after ABI conversion.
@@ -23,6 +26,8 @@ pub enum NativeResult {
     String,
     /// Converted native boolean.
     Boolean,
+    /// 64-bit integer of a native file, converted to a `bigint`.
+    BigInt,
     /// Void call.
     Undefined,
     /// Promise handle: what it is fulfilled with, what it is rejected with.

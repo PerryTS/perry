@@ -324,10 +324,10 @@ pub(crate) fn build_fn_ctor_env(module: &ast::Module) -> FnCtorEnv {
         if *decl_count != 1 || writes.get(name).copied().unwrap_or(0) != 0 {
             continue;
         }
-        if let Some(expr) = init {
-            if let Some(kind) = fn_literal_kind_of(expr) {
-                fn_literal_vars.insert(name.clone(), kind);
-            }
+        if let Some(expr) = init
+            && let Some(kind) = fn_literal_kind_of(expr)
+        {
+            fn_literal_vars.insert(name.clone(), kind);
         }
     }
     // Top-level function DECLARATIONS too (`async function f() {}` then

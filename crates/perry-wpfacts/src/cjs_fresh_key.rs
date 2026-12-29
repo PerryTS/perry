@@ -56,10 +56,10 @@ pub(crate) fn compiled_names(sorted: &[(&str, &Module)], wrong: bool) -> Vec<Str
     let mut names = std::collections::BTreeSet::new();
     for (_, module) in sorted {
         perry_hir::walker::module_for_each_expr(module, &mut |e| {
-            if let Some(p) = registered_path(e) {
-                if wrong || !runtime_loads(p) {
-                    names.insert(p.to_string());
-                }
+            if let Some(p) = registered_path(e)
+                && (wrong || !runtime_loads(p))
+            {
+                names.insert(p.to_string());
             }
         });
     }

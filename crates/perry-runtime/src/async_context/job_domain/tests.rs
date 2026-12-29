@@ -234,7 +234,7 @@ fn deferred_destroy_notifications_keep_native_ownership_after_the_resource_conte
     ));
     let a = JobDomain::new();
     let b = JobDomain::new();
-    let promise = scope.root_raw_mut_ptr(a.run(|| crate::promise::js_promise_new()));
+    let promise = scope.root_raw_mut_ptr(a.run(crate::promise::js_promise_new));
     let id = unsafe { (*promise.get_raw_mut_ptr::<crate::promise::Promise>()).async_id };
     assert!(!a.take_ready());
     b.run(|| crate::async_hooks::enqueue_gc_destroy(id));

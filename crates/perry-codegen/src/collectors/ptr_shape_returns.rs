@@ -2,8 +2,8 @@
 //!
 //! ## What this proves, and why it is the cheapest of the three escapes
 //!
-//! `#7034` measured `Ptr<Shape>` promotion on `benchmarks/app-patterns/
-//! kernels/batch.ts` — the object/property-heavy workload the representation
+//! `#7034` measured `Ptr<Shape>` promotion on `benchmarks/apps/batch.ts`
+//! — the object/property-heavy workload the representation
 //! exists for — and found **zero** promoted locals. Every real record escapes
 //! its producing scope, and without the exemptions below `collectors/ptr_shape.rs` rule 2
 //! would disqualify `return`, `call argument` and `array/object element` uses outright, so
@@ -53,7 +53,7 @@
 //! * A conditional expression whose result leaves are fresh `New` allocations
 //!   and all agree on the same class. The condition itself cannot weaken
 //!   freshness because a branch-local allocation does not exist until after
-//! the condition has run. A `LocalGet` leaf is refused:
+//!   the condition has run. A `LocalGet` leaf is refused:
 //!   Phase 3b exempts only a bare `return local`, not one nested in an
 //!   expression.
 //! * A short-circuiting `&&` / `||` expression when every value that can
@@ -331,7 +331,7 @@ fn class_has_legacy_decorators(class: &Class) -> bool {
         || class
             .constructor
             .as_ref()
-            .is_some_and(|constructor| function_has_decorators(constructor))
+            .is_some_and(function_has_decorators)
         || class
             .methods
             .iter()
@@ -734,12 +734,12 @@ fn seeded_class_of_local(stmts: &[Stmt], want: u32) -> Option<&str> {
     let mut found: Option<&str> = None;
     let mut count = 0usize;
     walk_stmts(stmts, &mut |s| {
-        if let Stmt::Let { id, init, .. } = s {
-            if *id == want {
-                count += 1;
-                if let Some(Expr::New { class_name, .. }) = init.as_ref() {
-                    found = Some(class_name.as_str());
-                }
+        if let Stmt::Let { id, init, .. } = s
+            && *id == want
+        {
+            count += 1;
+            if let Some(Expr::New { class_name, .. }) = init.as_ref() {
+                found = Some(class_name.as_str());
             }
         }
     });

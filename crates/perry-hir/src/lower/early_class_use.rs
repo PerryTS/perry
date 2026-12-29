@@ -92,10 +92,10 @@ impl Early {
                 _ => named[at].iter().map(String::as_str).collect(),
             };
             while let Some(name) = next.pop() {
-                if reached.insert(name) {
-                    if let Some(at) = functions.get(name) {
-                        next.extend(named[*at].iter().map(String::as_str));
-                    }
+                if reached.insert(name)
+                    && let Some(at) = functions.get(name)
+                {
+                    next.extend(named[*at].iter().map(String::as_str));
                 }
             }
         }

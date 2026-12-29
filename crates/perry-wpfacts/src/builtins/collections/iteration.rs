@@ -51,6 +51,7 @@ pub(in crate::builtins) fn iterate_in(
                 site,
                 region,
                 fwd_of: None,
+                own_to: None,
             },
         ) else {
             return ret;
@@ -132,6 +133,7 @@ pub(in crate::builtins) fn iterate_async(
                 site,
                 region: rej,
                 fwd_of: None,
+                own_to: None,
             },
         );
         if let Some(c2) = made {

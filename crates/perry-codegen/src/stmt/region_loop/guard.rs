@@ -45,8 +45,8 @@ pub(super) fn store_admission(ctx: &mut FnCtx<'_>, handle: &str, with_kind: bool
     let admitted = ctx.block().icmp_eq(I16, &admit_bits, CLASSLESS_ADMIT_I16);
     let classless = ctx.block().icmp_eq(I32, &class_id, "0");
     let plain = ctx.block().and(I1, &admitted, &classless);
-    let kind_ok = ctx.block().or(I1, &has_class, &plain);
-    kind_ok
+
+    ctx.block().or(I1, &has_class, &plain)
 }
 
 /// Emit the full guard for one receiver from the CURRENT block. Returns the
@@ -298,16 +298,16 @@ fn static_region_word(
     // A body binding can be nominated before its Let is lowered. Keep that
     // supplier fixed when deriving Number flow; only its live ShapeId guard
     // will license the nominated slots and representations.
-    if let Some(slots) = &rv.static_slots {
-        if word_cells::is_wide_operand(&rv.word) {
-            return Some((
-                rv.word.clone(),
-                slots.clone(),
-                rv.r_mask,
-                rv.vt_mask,
-                rv.uses_ptr_shape_class,
-            ));
-        }
+    if let Some(slots) = &rv.static_slots
+        && word_cells::is_wide_operand(&rv.word)
+    {
+        return Some((
+            rv.word.clone(),
+            slots.clone(),
+            rv.r_mask,
+            rv.vt_mask,
+            rv.uses_ptr_shape_class,
+        ));
     }
     let class_name = static_class_name(ctx, rv.recv, None)?;
     static_word_for_class(ctx, rv, &class_name)

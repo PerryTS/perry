@@ -67,6 +67,7 @@ pub const SHORT_STRING_TAG_TOP16_I64: &str = "32761";
 /// the set the #7511 inline pointer-bearing test is built from. Asserted
 /// against the u64 tags in `tag_strings_match_u64_values`.
 pub const POINTER_TAG_TOP16_I64: &str = "32765";
+pub const HANDLE_TAG_TOP16_I64: &str = "65529";
 pub const BIGINT_TAG_TOP16_I64: &str = "32762";
 /// The top 17 bits of a string whose bytes are in the word. A growing string
 /// shares the 16 tag bits and has bit 47 set; its payload names a runtime cell
@@ -124,6 +125,7 @@ mod tests {
         assert_eq!(i64_literal(TAG_HOLE), TAG_HOLE_I64);
         assert_eq!(i64_literal(POINTER_TAG), POINTER_TAG_I64);
         assert_eq!(i64_literal(HANDLE_TAG), HANDLE_TAG_I64);
+        assert_eq!(i64_literal(HANDLE_TAG >> 48), HANDLE_TAG_TOP16_I64);
         assert_eq!(i64_literal(POINTER_MASK), POINTER_MASK_I64);
         assert_eq!(i64_literal(INT32_TAG), INT32_TAG_I64);
         assert_eq!(i64_literal(STRING_TAG), STRING_TAG_I64);

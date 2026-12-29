@@ -186,7 +186,8 @@ fn missing_path_keeps_stat_error_metadata_without_mutation() {
     assert_eq!(property_text(&scope, &error, "code"), "ENOENT");
     assert_eq!(property_text(&scope, &error, "syscall"), "stat");
     assert_eq!(property_text(&scope, &error, "path"), missing);
-    assert_eq!(property(error.get_nanbox_f64(), "errno"), -2.0);
+    let enoent = if cfg!(windows) { -4058.0 } else { -2.0 };
+    assert_eq!(property(error.get_nanbox_f64(), "errno"), enoent);
     assert_eq!(
         property_text(&scope, &error, "message"),
         format!("ENOENT: no such file or directory, stat '{missing}'")

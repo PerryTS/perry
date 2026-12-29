@@ -188,7 +188,6 @@ impl Host {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn new_prepared(
         bytes: &[u8],
         world: &World,

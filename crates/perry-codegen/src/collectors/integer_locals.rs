@@ -188,10 +188,11 @@ pub(crate) fn collect_const_int_ta_views(stmts: &[perry_hir::Stmt]) -> HashMap<u
                 Expr::Number(n) if n.is_finite() && n.fract() == 0.0 => Some(*n as i64),
                 _ => None,
             };
-            if let Some(len) = len {
-                if typed_array_kind_elem_fits_i32(*kind) && (0..=16_000_000).contains(&len) {
-                    views.insert(*id, len);
-                }
+            if let Some(len) = len
+                && typed_array_kind_elem_fits_i32(*kind)
+                && (0..=16_000_000).contains(&len)
+            {
+                views.insert(*id, len);
             }
         }
         for_each_child_stmt(stmt, &mut |child| seed_stmt(child, views));
@@ -380,10 +381,9 @@ fn collect_int_ta_load_let_ids(
             init: Some(init),
             ..
         } = stmt
+            && is_proven_int_ta_load(views, init)
         {
-            if is_proven_int_ta_load(views, init) {
-                out.insert(*id);
-            }
+            out.insert(*id);
         }
         for_each_child_stmt(stmt, &mut |child| {
             collect_int_ta_load_let_ids(std::slice::from_ref(child), views, out);
@@ -1264,10 +1264,10 @@ pub fn collect_flat_row_aliases(
                 mutable: false,
                 ..
             } => {
-                if let Expr::LocalGet(const_id) = object.as_ref() {
-                    if flat_const_ids.contains(const_id) {
-                        out.insert(*id);
-                    }
+                if let Expr::LocalGet(const_id) = object.as_ref()
+                    && flat_const_ids.contains(const_id)
+                {
+                    out.insert(*id);
                 }
             }
             Stmt::If {

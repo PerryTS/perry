@@ -549,19 +549,17 @@ thread_local! {
 /// arm64 macOS triples opt in — every Apple Silicon Mac (M1+) is ≥ ARMv8.4,
 /// while iOS/tvOS device targets can still cover A7–A11 chips (ARMv8.0–8.2,
 /// no JSCVT — `fjcvtzs` would be an illegal instruction) and generic aarch64
-/// (Graviton2/Neoverse-N1) lacks it too. `PERRY_JSCVT=0/off/false` reverts
-/// `toint32_wrap` to the portable guarded `fptosi` + shift/select tower (A/B
-/// bisection; keyed into the object cache). Same thread-local per-module
-/// discipline as `FULL_OUTLINE_IC` above.
+/// (Graviton2/Neoverse-N1) lacks it too: there
+/// `toint32_wrap` emits the portable guarded `fptosi` + shift/select tower.
+/// Same thread-local per-module discipline as `FULL_OUTLINE_IC` above.
 pub(crate) fn jscvt_enabled() -> bool {
     JSCVT.with(|c| c.get())
 }
 
 pub(crate) fn set_jscvt_for_target(triple: &str) {
-    let env_off = !perry_hir::fact_flags::switch_on("PERRY_JSCVT");
     let target_has_jscvt = (triple.starts_with("arm64") || triple.starts_with("aarch64"))
         && target_os_of(triple) == Some("macos");
-    JSCVT.with(|c| c.set(target_has_jscvt && !env_off));
+    JSCVT.with(|c| c.set(target_has_jscvt));
 }
 
 /// Lever B (#5334) full-outline gate for class-field IC diamonds. Set ONCE per
@@ -645,11 +643,19 @@ pub(crate) fn decide_full_outline_ic(callable_count: usize) -> bool {
 ///
 /// `PERRY_CODEGEN_UNIT_SIZE` overrides callables/unit;
 /// `PERRY_CODEGEN_UNIT_BYTES` overrides generated IR bytes/unit.
-pub(crate) fn decide_codegen_units(callable_count: usize, estimated_ir_bytes: usize) -> usize {
-    if let Ok(v) = std::env::var("PERRY_CODEGEN_UNITS") {
-        if let Ok(n) = v.parse::<usize>() {
-            return n.max(1);
-        }
+///
+/// In a debug build (`-O0`) the unit is also what an edit recompiles, so its
+/// size is the goal for every module and there is no size below which a
+/// module stays whole.
+pub(crate) fn decide_codegen_units(
+    callable_count: usize,
+    estimated_ir_bytes: usize,
+    debug: bool,
+) -> usize {
+    if let Ok(v) = std::env::var("PERRY_CODEGEN_UNITS")
+        && let Ok(n) = v.parse::<usize>()
+    {
+        return n.max(1);
     }
     const MIN_CALLABLES_TO_SPLIT: usize = 8_000;
     // Real-app calibration (OpenCode's split CLI): the estimator reports only
@@ -674,6 +680,12 @@ pub(crate) fn decide_codegen_units(callable_count: usize, estimated_ir_bytes: us
     // on every machine.
     const MIN_IR_BYTES_TO_SPLIT: usize = 8 * 1024 * 1024;
     const DEFAULT_IR_BYTES_PER_UNIT: usize = 20 * 1024 * 1024;
+    // After an edit a debug build compiles the units whose text changed again,
+    // so small units keep that short. Each unit has a cost of its own, its
+    // declarations and one more object to write and to link: 15 to 25% of what
+    // 1 MiB of IR costs to compile at -O0 (TypeScript compiler sources), so the
+    // size is 2 MiB: as short after an edit there, half that cost up front.
+    const DEBUG_IR_BYTES_PER_UNIT: usize = 2 * 1024 * 1024;
     const MAX_UNITS: usize = 128;
     let target_callables = std::env::var("PERRY_CODEGEN_UNIT_SIZE")
         .ok()
@@ -684,13 +696,19 @@ pub(crate) fn decide_codegen_units(callable_count: usize, estimated_ir_bytes: us
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .filter(|&n| n > 0)
-        .unwrap_or(DEFAULT_IR_BYTES_PER_UNIT);
+        .unwrap_or(if debug {
+            DEBUG_IR_BYTES_PER_UNIT
+        } else {
+            DEFAULT_IR_BYTES_PER_UNIT
+        });
     let by_callables = if callable_count >= MIN_CALLABLES_TO_SPLIT {
         callable_count.div_ceil(target_callables)
     } else {
         1
     };
-    let by_ir = if estimated_ir_bytes >= MIN_IR_BYTES_TO_SPLIT {
+    let by_ir = if debug {
+        estimated_ir_bytes.div_ceil(target_ir_bytes)
+    } else if estimated_ir_bytes >= MIN_IR_BYTES_TO_SPLIT {
         estimated_ir_bytes.div_ceil(target_ir_bytes).max(2)
     } else {
         1
@@ -704,8 +722,8 @@ mod codegen_unit_tests {
 
     #[test]
     fn splits_medium_generated_modules_before_the_llvm_memory_cliff() {
-        assert_eq!(decide_codegen_units(800, 16 * 1024 * 1024), 2);
-        assert_eq!(decide_codegen_units(800, 45 * 1024 * 1024), 3);
+        assert_eq!(decide_codegen_units(800, 16 * 1024 * 1024, false), 2);
+        assert_eq!(decide_codegen_units(800, 45 * 1024 * 1024, false), 3);
     }
 
     /// A one-module program below the memory gate still gets two LLVM
@@ -713,10 +731,20 @@ mod codegen_unit_tests {
     /// in one serial unit once its proven facts shrank the IR.
     #[test]
     fn splits_a_single_large_module_for_parallel_llvm() {
-        assert_eq!(decide_codegen_units(414, 7 * 1024 * 1024), 1);
-        assert_eq!(decide_codegen_units(414, 8 * 1024 * 1024), 2);
-        assert_eq!(decide_codegen_units(414, 14 * 1024 * 1024), 2);
-        assert_eq!(decide_codegen_units(414, 22 * 1024 * 1024), 2);
+        assert_eq!(decide_codegen_units(414, 7 * 1024 * 1024, false), 1);
+        assert_eq!(decide_codegen_units(414, 8 * 1024 * 1024, false), 2);
+        assert_eq!(decide_codegen_units(414, 14 * 1024 * 1024, false), 2);
+        assert_eq!(decide_codegen_units(414, 22 * 1024 * 1024, false), 2);
+    }
+
+    #[test]
+    fn a_debug_build_splits_every_module_by_size() {
+        const MIB: usize = 1024 * 1024;
+        assert_eq!(decide_codegen_units(10, 0, true), 1);
+        assert_eq!(decide_codegen_units(10, 2 * MIB, true), 1);
+        assert_eq!(decide_codegen_units(10, 2 * MIB + 1, true), 2);
+        assert_eq!(decide_codegen_units(414, 14 * MIB, true), 7);
+        assert_eq!(decide_codegen_units(414, 500 * MIB, true), 128);
     }
 }
 
@@ -1336,12 +1364,8 @@ pub(super) fn emit_namespace_populator(
     let buf_len = n.max(1);
     // The namespace's compiler-owned layout, when it has one: the object is
     // born in its final shape and only the values are passed.
-    let layout_keys = crate::layout_desc::namespace_layout(
-        entries,
-        permanent_image,
-        ctx.target_triple,
-        adopt_cjs_exports,
-    );
+    let layout_keys =
+        crate::layout_desc::namespace_layout(entries, permanent_image, adopt_cjs_exports);
     let layout = layout_keys.is_some();
 
     // Alloca the four parallel buffers — in the entry block, like every
@@ -1424,7 +1448,7 @@ pub(super) fn emit_namespace_populator(
                     // for every user function; hand that wrapper to the same
                     // singleton allocator used by local function exports.
                     let wrapper_name =
-                        crate::symbol_names::function_wrapper(&source_prefix, &source_local);
+                        crate::symbol_names::function_wrapper(source_prefix, source_local);
                     let arity = *param_count;
                     let wrapper_params = crate::expr::body_call::js_body_param_types(arity);
                     ctx.pending_declares
@@ -1687,15 +1711,6 @@ mod native_roots_target_tests {
     }
 }
 
-/// `PERRY_CALLEE_BINDING_RESOLUTION` gate (default on): resolve loop-called
-/// immutable callee bindings once at body entry. `=0`/`off`/`false` restores
-/// per-call `js_closure_callN` dispatch for A/B bisection.
-pub(super) fn callee_binding_resolution_enabled() -> bool {
-    use std::sync::OnceLock;
-    static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_CALLEE_BINDING_RESOLUTION"))
-}
-
 /// Populate `resolved_plain_callback_targets` for loop-called immutable callee
 /// bindings — the generalization of `codegen/method.rs`'s callback-parameter
 /// resolution to plain function and closure bodies, and to captured bindings
@@ -1726,9 +1741,6 @@ pub(super) fn emit_callee_binding_resolutions(
     this_closure_available: bool,
 ) -> anyhow::Result<()> {
     use crate::types::{DOUBLE, I32, I64, PTR};
-    if !callee_binding_resolution_enabled() {
-        return Ok(());
-    }
     // Captures and module globals are admitted only with a module-wide
     // reassignment oracle. The maps are passed as they are: collecting the
     // module's global ids into a fresh set here, once per function, made this

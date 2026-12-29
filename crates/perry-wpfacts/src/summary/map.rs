@@ -250,6 +250,11 @@ pub fn map_cons(
             dst: n(dst),
             includes,
         },
+        Meet { arg, part, dst } => Meet {
+            arg: n(arg),
+            part: n(part),
+            dst: n(dst),
+        },
         NotInstance { ns, hook, dst } => NotInstance {
             ns,
             hook: n(hook),
@@ -914,6 +919,10 @@ pub fn map_call(c: &CallSite, mut n: impl FnMut(NodeId) -> NodeId) -> CallSite {
         site: c.site,
         region: n(c.region),
         fwd_of: None,
+        own_to: c
+            .own_to
+            .as_ref()
+            .map(|to| to.iter().map(|&(i, t, p)| (i, n(t), n(p))).collect()),
     }
 }
 
@@ -1027,6 +1036,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | NotObjectProto { .. }
             | NotInstance { .. }
             | MemberOf { .. }
+            | Meet { .. }
             | NotRegExp { .. }
             | ProtoObjects { .. }
             | NotNull { .. }
@@ -1121,8 +1131,9 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
     )
 }
 
-/// Read rules: their only output is `dst`; per-token effects (getters,
-/// protocols) are the same for every call. (`Plus` has two outputs and is
+/// Read rules, and the copies a condition lets through (`Guard`, `Meet`):
+/// their only output is `dst`; per-token effects (getters, protocols) are
+/// the same for every call. (`Plus` has two outputs and is
 /// none here: it is never dropped as a dead read.)
 pub(super) fn read_dst(c: &Cons) -> Option<NodeId> {
     use Cons::*;
@@ -1158,7 +1169,9 @@ pub(super) fn read_dst(c: &Cons) -> Option<NodeId> {
         | IterNext { dst }
         | FromArrayLike { dst }
         | ProtoOf { dst }
-        | ProtoValues { dst } => Some(dst),
+        | ProtoValues { dst }
+        | Guard { dst, .. }
+        | Meet { dst, .. } => Some(dst),
         _ => None,
     }
 }

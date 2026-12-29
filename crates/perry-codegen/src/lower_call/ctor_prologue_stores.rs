@@ -391,7 +391,6 @@ fn param_store(stmt: &perry_hir::Stmt) -> Option<(&str, u32, Option<f64>)> {
             key,
             value,
             receiver,
-            strict: _,
             ..
         }) if matches!(target.as_ref(), Expr::This) && matches!(receiver.as_ref(), Expr::This) => {
             let Expr::String(property) = key.as_ref() else {

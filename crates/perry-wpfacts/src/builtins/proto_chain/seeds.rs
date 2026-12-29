@@ -32,7 +32,7 @@ pub(in crate::builtins) fn seed_family(m: &Model, t: Tok) -> Option<Family> {
             let tm = &m.tmpls[*tm as usize];
             (tm.parent.is_none() && tm.parent_value.is_none()).then_some(Family::Function)
         }
-        TokKind::Builtin(ns) => Some(members::ns_chain(*ns)),
+        TokKind::Builtin(_) => m.toks.family(t),
         _ => None,
     }
 }

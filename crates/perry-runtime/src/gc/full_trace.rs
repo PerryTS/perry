@@ -29,23 +29,23 @@ pub(crate) fn begin_full_trace() {
     }
     // Armed only when the provider has something to decide this trace, so a
     // program that never parked a reclaimable id pays nothing per word.
-    if let Some(hook) = POOL_TRACE.with(Cell::get) {
-        if (hook.phase)(0) {
-            POOL_TRACE_ARMED.with(|armed| armed.set(true));
-        }
+    if let Some(hook) = POOL_TRACE.with(Cell::get)
+        && (hook.phase)(0)
+    {
+        POOL_TRACE_ARMED.with(|armed| armed.set(true));
     }
 }
 
 pub(crate) fn finish_full_trace() {
-    if FETCH_TRACE_ARMED.with(|armed| armed.replace(false)) {
-        if let Some(hook) = FETCH_TRACE.with(Cell::get) {
-            (hook.phase)(1);
-        }
+    if FETCH_TRACE_ARMED.with(|armed| armed.replace(false))
+        && let Some(hook) = FETCH_TRACE.with(Cell::get)
+    {
+        (hook.phase)(1);
     }
-    if POOL_TRACE_ARMED.with(|armed| armed.replace(false)) {
-        if let Some(hook) = POOL_TRACE.with(Cell::get) {
-            (hook.phase)(1);
-        }
+    if POOL_TRACE_ARMED.with(|armed| armed.replace(false))
+        && let Some(hook) = POOL_TRACE.with(Cell::get)
+    {
+        (hook.phase)(1);
     }
     FULL_TRACE_ACTIVE.with(|active| {
         assert!(active.replace(false), "no full trace active");
@@ -79,6 +79,10 @@ type Observe = extern "C" fn(u64, Mark, *mut c_void) -> bool;
 struct FetchTrace {
     phase: extern "C" fn(u32),
     observe: Observe,
+    /// The verdict of a running trace on a word of the band: does the id it
+    /// names stay? Weak and ephemeron keys ask, so the trace that releases an
+    /// id also deletes every weak entry keyed by it.
+    is_live: extern "C" fn(u64) -> bool,
 }
 crate::perry_thread_local! {
     static FETCH_TRACE: Cell<Option<FetchTrace>> = const { Cell::new(None) };
@@ -91,8 +95,17 @@ crate::perry_thread_local! {
 /// Install this thread's Fetch handle trace provider. The stdlib calls it
 /// once per mutator thread, before that thread's first handle exists.
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ffi_gc_register_fetch_trace(phase: extern "C" fn(u32), observe: Observe) {
-    FETCH_TRACE.with(|hook| hook.set(Some(FetchTrace { phase, observe })));
+pub extern "C" fn perry_ffi_gc_register_fetch_trace(
+    phase: extern "C" fn(u32),
+    observe: Observe,
+    is_live: extern "C" fn(u64) -> bool,
+) {
+    let hook = FetchTrace {
+        phase,
+        observe,
+        is_live,
+    };
+    FETCH_TRACE.with(|slot| slot.set(Some(hook)));
 }
 
 /// The shared native-handle pool's weak-owner provider (#11453): the band
@@ -135,13 +148,22 @@ pub extern "C" fn perry_ffi_gc_register_pool_handle_liveness(is_live: extern "C"
     POOL_LIVENESS.with(|hook| hook.set(Some(is_live)));
 }
 
-/// A weak or ephemeron key that is a boxed shared-pool handle (`HANDLE_TAG`
-/// or `POINTER_TAG` over an id in `[1, 0x40000)`) has no heap object to be
-/// marked: `Some(dead)` gives the pool's verdict instead. Outside an armed
-/// trace no id can be released, so the key is live. `None` for every other
-/// word.
-pub(crate) fn pool_handle_key_is_dead(bits: u64) -> Option<bool> {
-    if !matches!(bits >> 48, 0xFFF9 | 0x7FFD) || !is_pool_handle_word(bits) {
+/// A weak or ephemeron key that is a boxed handle (`HANDLE_TAG` or
+/// `POINTER_TAG` over an id of the shared pool, the Fetch band or the stream band) has no
+/// heap object to be marked: `Some(dead)` gives the verdict of the provider
+/// that owns the id. Outside an armed trace no id can be released, so the key
+/// is live. `None` for every other word.
+pub(crate) fn handle_key_is_dead(bits: u64) -> Option<bool> {
+    if !matches!(bits >> 48, 0xFFF9 | 0x7FFD) {
+        return None;
+    }
+    if is_fetch_handle_word(bits) {
+        let hook = FETCH_TRACE.with(Cell::get);
+        return Some(
+            FETCH_TRACE_ARMED.with(Cell::get) && hook.is_some_and(|hook| !(hook.is_live)(bits)),
+        );
+    }
+    if !is_pool_handle_word(bits) {
         return None;
     }
     if !POOL_TRACE_ARMED.with(Cell::get) {
@@ -205,7 +227,7 @@ pub(super) unsafe fn object_words_may_name_handles(header: *const super::GcHeade
     false
 }
 
-/// Fetch handles are POINTER_TAG-boxed or raw ids inside the fetch band. Pure
+/// Fetch and Web Streams handles are tagged or raw ids inside their bands. Pure
 /// arithmetic, so ordinary heap pointers never pay for the thread-local read
 /// and cross-crate indirect call below.
 #[inline(always)]
@@ -216,6 +238,7 @@ fn is_fetch_handle_word(bits: u64) -> bool {
         _ => return false,
     };
     crate::value::addr_class::is_fetch_handle_band(id as usize)
+        || crate::value::addr_class::is_stream_id_band(id as usize)
 }
 
 /// Shared-pool handles: POINTER_TAG-boxed or raw ids in `[1, 0x40000)`.

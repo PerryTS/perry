@@ -4,7 +4,7 @@
 //! site compiles to the code it had before.
 //!
 //! This file is the only place allowed to name `GC_TYPE_OBJECT` in a
-//! comparison (`scripts/check_object_header_access.sh`).
+//! comparison (`scripts/check/check_object_header_access.sh`).
 
 /// "Is an ordinary object", either header form. S0f meaning (A): `t >= 0xFE`.
 #[macro_export]

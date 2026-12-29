@@ -27,7 +27,7 @@
 //! The one JS-visible thing here is the `new WebSocket(url)` promise, held as
 //! a [`JsNativeAsyncCompletion`] — the runtime's pinned, root-scanned handle
 //! (#9552) — and not as a bare `*mut Promise` in a side table, which is the
-//! shape `scripts/gc_runtime_root_holders.py` exists to catch. Read bytes are
+//! shape `scripts/check/gc_runtime_root_holders.py` exists to catch. Read bytes are
 //! copied out of turnloop's pooled lease before the sink returns.
 
 use std::collections::HashMap;
@@ -467,10 +467,11 @@ fn on_closed(id: i64, teardown: bool) {
     if adopted && !teardown {
         crate::turnloop_link::on_closed(id);
     }
-    if let Some(mut client) = forget(id) {
-        if !adopted && !teardown {
-            settle_pending(&mut client, "socket hang up");
-        }
+    if let Some(mut client) = forget(id)
+        && !adopted
+        && !teardown
+    {
+        settle_pending(&mut client, "socket hang up");
     }
     // The terminal completion: nothing can name this id again, and no JS
     // object holds it, so the id goes back to the shared band rather than

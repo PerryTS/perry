@@ -475,10 +475,11 @@ pub(crate) fn rtf_parts(
         return parts;
     }
     let language = intl_language(locale);
-    if language == "en" && numeric == "auto" {
-        if let Some(word) = rtf_auto_word(value, unit, style) {
-            return vec![("literal", word.to_string())];
-        }
+    if language == "en"
+        && numeric == "auto"
+        && let Some(word) = rtf_auto_word(value, unit, style)
+    {
+        return vec![("literal", word.to_string())];
     }
     let abs = value.abs();
     let mut resolved = nf_resolved_default(locale);
@@ -1013,137 +1014,13 @@ pub(crate) fn plural_rules_select(obj: *const ObjectHeader, value: f64) -> f64 {
         }
     }
     let language = intl_language(&locale);
-    string_value(plural_category(&language, is_ordinal, &notation, n))
+    string_value(plural_category(language, is_ordinal, &notation, n))
 }
 
 /// The own `selectRange` of a PluralRules instance: the exact record a native
 /// host authenticates (`intl::host_auth`).
 pub(crate) fn instance_select_range_info() -> *const crate::closure::JsFunctionInfo {
     crate::fn_info!(#[realm(Intl.PluralRules.prototype.selectRange)] plural_rules_select_range_thunk, 2; with_declared(2))
-}
-
-/// ECMA-402 ResolvePlural's `FormatNumericToString` for the operands: `abs`
-/// rendered with the instance's digit options, plus the compact/scientific
-/// exponent (CLDR `c`/`e`) when the notation scales the value.
-#[cfg(feature = "intl-full-data")]
-use super::number_format::{
-    decimal_msd_exponent, round_to_fraction, round_to_significant, set_round_ctx, trim_fraction,
-};
-
-#[cfg(feature = "intl-full-data")]
-fn plural_operand_digits(
-    obj: &crate::gc::RuntimeHandle<'_>,
-    abs: f64,
-    notation: &str,
-) -> (String, u8) {
-    let num = |key: &str, default: f64| {
-        let raw = get_field_from_raw_handle(obj, key);
-        if JSValue::from_bits(raw.to_bits()).is_number() {
-            raw
-        } else {
-            default
-        }
-    };
-    let use_sig =
-        get_field_from_raw_handle(obj, KEY_PR_USE_SIG).to_bits() == crate::value::TAG_TRUE;
-    let (min_sig, max_sig) = (
-        num(KEY_PR_MIN_SIG, 1.0) as u32,
-        num(KEY_PR_MAX_SIG, 21.0) as u32,
-    );
-    let (min_frac, max_frac) = (
-        num(KEY_PR_MIN_FRAC, 0.0) as usize,
-        num(KEY_PR_MAX_FRAC, 3.0) as usize,
-    );
-    set_round_ctx("halfExpand", false);
-    let shortest = format!("{abs}");
-    let (int_part, frac_part) = shortest.split_once('.').unwrap_or((&shortest, ""));
-    let mut exponent = 0usize;
-    if notation != "standard" && abs >= 1.0 && !(notation == "compact" && abs < 1000.0) {
-        let msd = decimal_msd_exponent(int_part, frac_part).max(0) as usize;
-        exponent = match notation {
-            "scientific" => msd,
-            // Compact patterns step by thousands up to trillions.
-            "compact" => (msd / 3 * 3).min(12),
-            _ => msd / 3 * 3,
-        };
-    }
-    let split = int_part.len() - exponent.min(int_part.len());
-    let int_s = &int_part[..split];
-    let frac_s = format!("{}{}", &int_part[split..], frac_part);
-    let (i, f) = if notation == "compact" && !use_sig {
-        // Compact's default rounding: the more precise of zero fraction
-        // digits and two significant digits (roundingPriority morePrecision).
-        let (fi, _) = round_to_fraction(int_s, &frac_s, 0);
-        let (si, sf) = round_to_significant(int_s, &frac_s, 1, 2);
-        if sf.is_empty() {
-            (fi, String::new())
-        } else {
-            (si, sf)
-        }
-    } else if use_sig {
-        round_to_significant(int_s, &frac_s, min_sig, max_sig)
-    } else {
-        let (i, f) = round_to_fraction(int_s, &frac_s, max_frac);
-        (i, trim_fraction(&f, min_frac))
-    };
-    let i = if i.is_empty() { "0".to_string() } else { i };
-    let digits = if f.is_empty() { i } else { format!("{i}.{f}") };
-    (digits, exponent as u8)
-}
-
-#[cfg(test)]
-mod plural_category_tests {
-    use super::*;
-
-    #[test]
-    fn digit_options_validate_before_flooring() {
-        assert_eq!(plural_digit_integer(20.9, 1.0, 21.0), Some(20.0));
-        assert_eq!(plural_digit_integer(21.9, 1.0, 21.0), None);
-        assert_eq!(plural_digit_integer(100.5, 0.0, 100.0), None);
-        assert_eq!(plural_digit_integer(-0.5, 0.0, 100.0), None);
-        assert_eq!(plural_digit_integer(f64::INFINITY, 0.0, 100.0), None);
-    }
-
-    #[test]
-    fn locale_selectors_only_return_advertised_categories() {
-        let samples = [
-            0.0,
-            0.5,
-            1.0,
-            2.0,
-            3.0,
-            4.0,
-            5.0,
-            10.0,
-            11.0,
-            20.0,
-            21.0,
-            100.0,
-            1_000_000.0,
-        ];
-        for locale in ["ar", "en", "fa", "fr", "gv", "ko", "sl"] {
-            for is_ordinal in [false, true] {
-                for value in samples {
-                    let category = plural_category(locale, is_ordinal, "standard", value);
-                    assert!(
-                        builtin_plural_categories(locale, is_ordinal).contains(&category),
-                        "{locale} ordinal={is_ordinal} value={value} returned {category}"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn locale_specific_cardinal_rules_cover_their_extra_categories() {
-        assert_eq!(plural_category("ar", false, "standard", 0.0), "zero");
-        assert_eq!(plural_category("ar", false, "standard", 2.0), "two");
-        assert_eq!(plural_category("ar", false, "standard", 7.0), "few");
-        assert_eq!(plural_category("ar", false, "standard", 15.0), "many");
-        assert_eq!(plural_category("gv", false, "standard", 1.5), "many");
-        assert_eq!(plural_category("sl", false, "standard", 3.0), "few");
-        assert_eq!(plural_category("ko", true, "standard", 1.0), "other");
-    }
 }
 
 pub(crate) extern "C" fn plural_rules_select_thunk(
@@ -1303,4 +1180,128 @@ pub(crate) extern "C" fn plural_rules_bound_resolved_options_thunk(
 ) -> f64 {
     let obj = captured_intl_object(closure, "resolvedOptions", KIND_PLURAL_RULES);
     plural_rules_resolved_options_object(obj)
+}
+
+/// ECMA-402 ResolvePlural's `FormatNumericToString` for the operands: `abs`
+/// rendered with the instance's digit options, plus the compact/scientific
+/// exponent (CLDR `c`/`e`) when the notation scales the value.
+#[cfg(feature = "intl-full-data")]
+use super::number_format::{
+    decimal_msd_exponent, round_to_fraction, round_to_significant, set_round_ctx, trim_fraction,
+};
+
+#[cfg(feature = "intl-full-data")]
+fn plural_operand_digits(
+    obj: &crate::gc::RuntimeHandle<'_>,
+    abs: f64,
+    notation: &str,
+) -> (String, u8) {
+    let num = |key: &str, default: f64| {
+        let raw = get_field_from_raw_handle(obj, key);
+        if JSValue::from_bits(raw.to_bits()).is_number() {
+            raw
+        } else {
+            default
+        }
+    };
+    let use_sig =
+        get_field_from_raw_handle(obj, KEY_PR_USE_SIG).to_bits() == crate::value::TAG_TRUE;
+    let (min_sig, max_sig) = (
+        num(KEY_PR_MIN_SIG, 1.0) as u32,
+        num(KEY_PR_MAX_SIG, 21.0) as u32,
+    );
+    let (min_frac, max_frac) = (
+        num(KEY_PR_MIN_FRAC, 0.0) as usize,
+        num(KEY_PR_MAX_FRAC, 3.0) as usize,
+    );
+    set_round_ctx("halfExpand", false);
+    let shortest = format!("{abs}");
+    let (int_part, frac_part) = shortest.split_once('.').unwrap_or((&shortest, ""));
+    let mut exponent = 0usize;
+    if notation != "standard" && abs >= 1.0 && !(notation == "compact" && abs < 1000.0) {
+        let msd = decimal_msd_exponent(int_part, frac_part).max(0) as usize;
+        exponent = match notation {
+            "scientific" => msd,
+            // Compact patterns step by thousands up to trillions.
+            "compact" => (msd / 3 * 3).min(12),
+            _ => msd / 3 * 3,
+        };
+    }
+    let split = int_part.len() - exponent.min(int_part.len());
+    let int_s = &int_part[..split];
+    let frac_s = format!("{}{}", &int_part[split..], frac_part);
+    let (i, f) = if notation == "compact" && !use_sig {
+        // Compact's default rounding: the more precise of zero fraction
+        // digits and two significant digits (roundingPriority morePrecision).
+        let (fi, _) = round_to_fraction(int_s, &frac_s, 0);
+        let (si, sf) = round_to_significant(int_s, &frac_s, 1, 2);
+        if sf.is_empty() {
+            (fi, String::new())
+        } else {
+            (si, sf)
+        }
+    } else if use_sig {
+        round_to_significant(int_s, &frac_s, min_sig, max_sig)
+    } else {
+        let (i, f) = round_to_fraction(int_s, &frac_s, max_frac);
+        (i, trim_fraction(&f, min_frac))
+    };
+    let i = if i.is_empty() { "0".to_string() } else { i };
+    let digits = if f.is_empty() { i } else { format!("{i}.{f}") };
+    (digits, exponent as u8)
+}
+
+#[cfg(test)]
+mod plural_category_tests {
+    use super::*;
+
+    #[test]
+    fn digit_options_validate_before_flooring() {
+        assert_eq!(plural_digit_integer(20.9, 1.0, 21.0), Some(20.0));
+        assert_eq!(plural_digit_integer(21.9, 1.0, 21.0), None);
+        assert_eq!(plural_digit_integer(100.5, 0.0, 100.0), None);
+        assert_eq!(plural_digit_integer(-0.5, 0.0, 100.0), None);
+        assert_eq!(plural_digit_integer(f64::INFINITY, 0.0, 100.0), None);
+    }
+
+    #[test]
+    fn locale_selectors_only_return_advertised_categories() {
+        let samples = [
+            0.0,
+            0.5,
+            1.0,
+            2.0,
+            3.0,
+            4.0,
+            5.0,
+            10.0,
+            11.0,
+            20.0,
+            21.0,
+            100.0,
+            1_000_000.0,
+        ];
+        for locale in ["ar", "en", "fa", "fr", "gv", "ko", "sl"] {
+            for is_ordinal in [false, true] {
+                for value in samples {
+                    let category = plural_category(locale, is_ordinal, "standard", value);
+                    assert!(
+                        builtin_plural_categories(locale, is_ordinal).contains(&category),
+                        "{locale} ordinal={is_ordinal} value={value} returned {category}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn locale_specific_cardinal_rules_cover_their_extra_categories() {
+        assert_eq!(plural_category("ar", false, "standard", 0.0), "zero");
+        assert_eq!(plural_category("ar", false, "standard", 2.0), "two");
+        assert_eq!(plural_category("ar", false, "standard", 7.0), "few");
+        assert_eq!(plural_category("ar", false, "standard", 15.0), "many");
+        assert_eq!(plural_category("gv", false, "standard", 1.5), "many");
+        assert_eq!(plural_category("sl", false, "standard", 3.0), "few");
+        assert_eq!(plural_category("ko", true, "standard", 1.0), "other");
+    }
 }

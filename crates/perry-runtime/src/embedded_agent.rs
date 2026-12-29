@@ -32,7 +32,7 @@ pub extern "C" fn perry_embedded_agent_run_v1(entry: EmbeddedMain) -> i32 {
 fn run_contained(entry: EmbeddedMain) -> i32 {
     // A fresh `process.exitCode` for this run (the thread may have run one).
     crate::process::js_process_exit_code_set(f64::from_bits(crate::value::TAG_UNDEFINED));
-    let outcome = crate::exception::run_worker_body(|| entry());
+    let outcome = crate::exception::run_worker_body(entry);
     let stopped = crate::loop_interrupt::take_terminated();
     match outcome {
         Ok(code) => code,

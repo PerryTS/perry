@@ -97,7 +97,7 @@ pub(super) unsafe fn descriptor_route(owner: usize) -> DescriptorRoute {
                 | crate::gc::GC_TYPE_SET
                 | crate::gc::GC_TYPE_PROMISE
                 | crate::gc::GC_TYPE_DATE_CELL,
-            ) => super::cell_expando_get(owner).unwrap_or(std::ptr::null_mut()),
+            ) => super::cell_expando_get(owner).unwrap_or_default(),
             Some(crate::gc::GC_TYPE_TEMPORAL) => super::exotic_expando::property_bag(owner),
             // Native registry ids and native Box backings are stable owners,
             // not GC cells. Their explicit route never admits a managed cell.

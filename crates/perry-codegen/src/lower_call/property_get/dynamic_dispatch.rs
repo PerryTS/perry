@@ -14,8 +14,6 @@ use crate::types::{DOUBLE, I32, I64};
 
 #[path = "dynamic_dispatch_class_switch.rs"]
 mod class_switch;
-#[path = "dynamic_dispatch_collapse.rs"]
-mod collapse;
 #[path = "dispatch_receiver_class.rs"]
 mod dispatch_receiver_class;
 #[path = "dynamic_dispatch_select.rs"]
@@ -27,7 +25,6 @@ pub(crate) use spread::{
 };
 #[path = "dynamic_dispatch_tower.rs"]
 mod tower;
-use collapse::method_dispatch_collapse_enabled;
 use dispatch_receiver_class::*;
 use tower::{emit_tower_pshape_call, tower_layout_proven, tower_pshape_route};
 
@@ -695,27 +692,26 @@ fn lower_instance_method_call(
         if let Some((map, _)) = proven.as_mut() {
             let reps: Vec<usize> = map.iter().map(|&(_, i)| i).collect();
             for (_, i) in map.iter_mut() {
-                if impl_owner[*i].is_none() {
-                    if let Some(&r) = reps.iter().find(|&&r| {
+                if impl_owner[*i].is_none()
+                    && let Some(&r) = reps.iter().find(|&&r| {
                         impl_owner[r].is_none() && implementors[r].1 == implementors[*i].1
-                    }) {
-                        *i = r;
-                    }
+                    })
+                {
+                    *i = r;
                 }
             }
         }
         // A typed receiver takes this route only when the facts close the
         // site over cased implementors; otherwise the guarded typed path
         // below is unchanged.
-        let typed_closed = typed_candidate
-            && !(crate::codegen::full_outline_ic_enabled() && method_dispatch_collapse_enabled())
-            && proven.is_some();
-        if proven.is_none() && spread.is_none() {
-            if let Some(value) =
+        let typed_closed =
+            typed_candidate && !crate::codegen::full_outline_ic_enabled() && proven.is_some();
+        if proven.is_none()
+            && spread.is_none()
+            && let Some(value) =
                 class_switch::try_lower(ctx, object, property, args, call_byte_offset, member)?
-            {
-                return Ok(Some(value));
-            }
+        {
+            return Ok(Some(value));
         }
         if !implementors.is_empty() && (needs_dynamic_dispatch || typed_closed) {
             // #9417: the receiver is lowered FIRST — JS evaluation order requires
@@ -747,7 +743,6 @@ fn lower_instance_method_call(
             // emitted after all source arguments (rest/`arguments` bundles or
             // debug call-location bookkeeping) extends every window.
             let collapse_dynamic = crate::codegen::full_outline_ic_enabled()
-                && method_dispatch_collapse_enabled()
                 && implementors
                     .iter()
                     .all(|(_, f)| !f.starts_with("perry_static_"));
@@ -881,10 +876,10 @@ fn lower_instance_method_call(
                 .enumerate()
                 .filter(|&(i, _)| {
                     cased[i]
-                        && arms.as_ref().map_or(true, |a| a.contains(&i))
+                        && arms.as_ref().is_none_or(|a| a.contains(&i))
                         && proven
                             .as_ref()
-                            .map_or(true, |(map, _)| map.iter().any(|&(_, j)| j == i))
+                            .is_none_or(|(map, _)| map.iter().any(|&(_, j)| j == i))
                 })
                 .map(|(i, _)| (i, ctx.new_block(&format!("idispatch.case{i}"))))
                 .collect();
@@ -1153,12 +1148,13 @@ fn lower_instance_method_call(
     if spread.is_some() {
         return Ok(None);
     }
-    if !is_global && !is_builtin_receiver && !(needs_dynamic_dispatch || typed_candidate) {
-        if let Some(value) =
+    if !is_global
+        && !is_builtin_receiver
+        && !(needs_dynamic_dispatch || typed_candidate)
+        && let Some(value) =
             class_switch::try_lower(ctx, object, property, args, call_byte_offset, member)?
-        {
-            return Ok(Some(value));
-        }
+    {
+        return Ok(Some(value));
     }
     if let Some(class_name) = receiver_class {
         // Step 1: walk parent chain for the static method name.
@@ -1261,7 +1257,6 @@ fn lower_instance_method_call(
             // lowering the receiver. Computing it emits no program IR, so JS
             // evaluation order remains receiver-then-arguments.
             let can_collapse_virtual = crate::codegen::full_outline_ic_enabled()
-                && method_dispatch_collapse_enabled()
                 && !overrides.is_empty()
                 && !fallback_fn.starts_with("perry_static_")
                 && overrides
@@ -1347,10 +1342,9 @@ fn lower_instance_method_call(
                     if let Some(&n) = ctx
                         .method_param_counts
                         .get(&(sub_name.clone(), property.to_string()))
+                        && n > max_explicit_arity
                     {
-                        if n > max_explicit_arity {
-                            max_explicit_arity = n;
-                        }
+                        max_explicit_arity = n;
                     }
                 }
             }

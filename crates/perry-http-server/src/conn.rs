@@ -947,10 +947,10 @@ fn on_shutdown(id: i64) {
 /// During agent teardown only the id and its record go: no JS runs.
 fn on_closed(id: i64, teardown: bool) {
     if !teardown {
-        if upgraded(id) {
-            if let Some(host) = host_of(id) {
-                host.on_upgraded(id, Upgraded::Closed);
-            }
+        if upgraded(id)
+            && let Some(host) = host_of(id)
+        {
+            host.on_upgraded(id, Upgraded::Closed);
         }
         // A peer that vanished mid-request reaches the terminal `Closed`
         // without ever passing through `destroy`.
@@ -993,10 +993,10 @@ fn on_error(id: i64, terminal: bool) {
         }
         return;
     }
-    if upgraded(id) {
-        if let Some(host) = host_of(id) {
-            host.on_upgraded(id, Upgraded::Error("socket error"));
-        }
+    if upgraded(id)
+        && let Some(host) = host_of(id)
+    {
+        host.on_upgraded(id, Upgraded::Error("socket error"));
     }
     destroy(id);
 }

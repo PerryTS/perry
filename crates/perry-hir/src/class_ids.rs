@@ -36,6 +36,24 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// Named ids are below this; ids past a full band count up from it.
 const BAND_LIMIT: u32 = 1 << 16;
 
+/// Every class id is below this. The runtime names a class's prototype
+/// object by a holder id it derives from the class id, and holder ids exist
+/// for the ids below this bound (`perry-runtime`
+/// `class_registry::holder_id`).
+pub const CLASS_ID_END: ClassId = 1 << 30;
+
+/// `id`, about to be given to a class: the one test every numbering passes
+/// its ids through, so none hands out an id at or past [`CLASS_ID_END`].
+#[track_caller]
+fn assigned(id: ClassId) -> ClassId {
+    assert!(
+        id < CLASS_ID_END,
+        "class id {id} is not below the bound {CLASS_ID_END}: a program's class ids, \
+         a native class image's included, end below it"
+    );
+    id
+}
+
 /// The key of the `nth` class named `name` that `module` makes.
 fn key_of(module: &str, name: &str, nth: u32) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -172,6 +190,7 @@ impl Named {
         } else {
             (self.band.place(key), Origin::Free)
         };
+        let id = assigned(id);
         self.given.push(Given {
             class: NamedClass { module, name, id },
             key,
@@ -356,10 +375,14 @@ impl ClassIds {
     /// Would the classes of `then` get the ids they got then?
     pub fn gives_again(&self, then: &TakenClassIds) -> bool {
         match (&mut *self.numbering(), then) {
+            // Ids an older build took past the bound are not given again.
             (Numbering::Sequential { next, .. }, TakenClassIds::Sequential(ids)) => {
-                ids.is_empty() || ids.start == *next
+                ids.is_empty() || (ids.start == *next && ids.end <= CLASS_ID_END)
             }
             (Numbering::Named(named), TakenClassIds::Named(classes)) => {
+                if classes.iter().any(|class| class.id >= CLASS_ID_END) {
+                    return false;
+                }
                 let mark = named.given.len();
                 named.take_again(classes);
                 let same = named.taken_since(mark).eq(classes);
@@ -376,6 +399,9 @@ impl ClassIds {
             (Numbering::Sequential { next, given }, TakenClassIds::Sequential(ids)) => {
                 let count = ids.end - ids.start;
                 let end = next.checked_add(count).expect("class identity overflow");
+                if count != 0 {
+                    assigned(end - 1);
+                }
                 given.extend(*next..end);
                 *next = end;
             }
@@ -397,8 +423,8 @@ impl ModuleClassIds {
     pub fn fresh(&self, name: &str) -> ClassId {
         match &mut *self.ids.numbering() {
             Numbering::Sequential { next, given } => {
-                let id = *next;
-                *next = id.checked_add(1).expect("class identity overflow");
+                let id = assigned(*next);
+                *next = id + 1;
                 given.push(id);
                 id
             }

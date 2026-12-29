@@ -235,9 +235,7 @@ pub(crate) fn promise_try_this(
         (std::ptr::null(), 0)
     } else {
         let len = unsafe { (*args).length as usize };
-        let data = unsafe {
-            crate::array::array_elements_ptr(args as *const crate::array::ArrayHeader) as *const f64
-        };
+        let data = unsafe { crate::array::array_elements_ptr(args) as *const f64 };
         (data, len)
     };
 
@@ -1258,10 +1256,10 @@ pub extern "C" fn js_await_any_promise(value: f64) -> f64 {
 /// - Already a Promise → pass through unchanged (caller's await loop polls it).
 /// - Object whose class chain contains a `then(onFulfilled, onRejected)` method
 ///   → allocate a fresh Promise, build resolve/reject closures bound to it,
-///     invoke `value.then(resolve, reject)`, and return the new Promise (which
-///     the await loop then polls). When the user's `then` calls `resolve(v)`,
-///     our handler resolves the wrapper promise; the await loop sees Fulfilled
-///     and returns `v`.
+///   invoke `value.then(resolve, reject)`, and return the new Promise (which
+///   the await loop then polls). When the user's `then` calls `resolve(v)`,
+///   our handler resolves the wrapper promise; the await loop sees Fulfilled
+///   and returns `v`.
 /// - Anything else (primitives, plain objects without a `then` method, Map /
 ///   Set / Buffer / handle values) → pass through unchanged so the await
 ///   resolves with the value itself per spec.
@@ -1442,7 +1440,7 @@ pub extern "C" fn js_assimilate_thenable(value: f64) -> f64 {
 
 /// Assimilate an object-literal thenable whose `then` is an own/inherited DATA
 /// property (not a class method). Reads `Get(value, "then")`; if it is callable,
-
+///
 /// Build a `{ status: "fulfilled", value: v }` object for Promise.allSettled.
 fn build_settled_fulfilled(value: f64) -> f64 {
     crate::object::runtime_layouts::runtime_record!(obj, RECORD_F470_0);

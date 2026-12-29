@@ -37,43 +37,32 @@ mod lazy_shadow_tests {
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         for i in 0..n {
             let kv = crate::array::js_array_get(arr, i);
-            if let Some(b) = unsafe { crate::string::js_string_key_bytes(kv, &mut scratch) } {
-                if let Ok(t) = std::str::from_utf8(b) {
-                    out.push(t.to_string());
-                }
+            if let Some(b) = unsafe { crate::string::js_string_key_bytes(kv, &mut scratch) }
+                && let Ok(t) = std::str::from_utf8(b)
+            {
+                out.push(t.to_string());
             }
         }
         out
     }
 
-    /// The deferred shadow set must produce the SAME key sequence as the eager
-    /// one, including the case the deferral exists to skip and the case it
-    /// cannot skip.
-    ///
-    /// This is the assertion the optimisation lives or dies on: `for_in_keys_with`
-    /// is run both ways over the same object graph and the two key sequences are
-    /// compared element by element. Deleting the `build_shadow_set` call, or
-    /// emitting level 0 through the set instead of directly, makes the
-    /// shadowing case below disagree and fails this test by name.
+    /// The deferred shadow set must give the key sequence of the specification,
+    /// in the case the deferral exists to skip and in the case it cannot skip.
+    /// Deleting the `build_shadow_set` call makes the shadowing case below fail.
     #[test]
     fn deferring_the_shadow_set_does_not_change_the_key_sequence() {
         // 1. Flat object, prototype contributes nothing enumerable — the case
-        //    the deferral is FOR. Both paths must agree.
+        //    the deferral is FOR.
         let flat = crate::object::js_object_alloc(0, 0);
         crate::object::js_object_set_field_by_name(flat, s("alpha"), 1.0);
         crate::object::js_object_set_field_by_name(flat, s("beta"), 2.0);
         let flat_v = obj_value(flat);
-        let lazy = keys_of(for_in_keys_with(flat_v, true, false));
-        let eager = keys_of(for_in_keys_with(flat_v, false, false));
-        assert_eq!(
-            lazy, eager,
-            "a flat object's for-in keys must not depend on when the shadow set is built"
-        );
-        assert_eq!(lazy, vec!["alpha".to_string(), "beta".to_string()]);
+        let keys = keys_of(for_in_keys_with(flat_v, false));
+        assert_eq!(keys, vec!["alpha".to_string(), "beta".to_string()]);
 
         // 2. Prototype WITH enumerable keys, one of them shadowed by an own
         //    property. This is the case the shadow set exists for, so the
-        //    deferred build must fire and produce the same answer.
+        //    deferred build must fire.
         let proto = crate::object::js_object_alloc(0, 0);
         crate::object::js_object_set_field_by_name(proto, s("beta"), 20.0);
         crate::object::js_object_set_field_by_name(proto, s("gamma"), 30.0);
@@ -83,18 +72,11 @@ mod lazy_shadow_tests {
         let child_v = obj_value(child);
         crate::object::object_ops::js_object_set_prototype_of(child_v, obj_value(proto));
 
-        let lazy = keys_of(for_in_keys_with(child_v, true, false));
-        let eager = keys_of(for_in_keys_with(child_v, false, false));
-        assert_eq!(
-            lazy, eager,
-            "an inherited enumerable key, and an own key shadowing one on the \
-             prototype, must come out identically whether the shadow set was \
-             built eagerly or on demand"
-        );
+        let keys = keys_of(for_in_keys_with(child_v, false));
         // `beta` is owned by the child, so it appears once, at the child's
         // position — never again from the prototype.
         assert_eq!(
-            lazy,
+            keys,
             vec!["alpha".to_string(), "beta".to_string(), "gamma".to_string()],
             "own keys first in insertion order, then unshadowed inherited ones"
         );
@@ -156,20 +138,34 @@ mod lazy_shadow_tests {
         crate::object::js_object_set_field_by_name_nonenum(shadower, s("marker"), 0.0);
 
         let leaf_v = obj_value(*chain.last().unwrap());
-        let lazy = keys_of(for_in_keys_with(leaf_v, true, false));
-        let eager = keys_of(for_in_keys_with(leaf_v, false, false));
-        assert_eq!(
-            lazy, eager,
-            "a chain whose only shadowing level spilled past the inline array \
-             must give the same keys eagerly and on demand"
-        );
+        let keys = keys_of(for_in_keys_with(leaf_v, false));
         assert!(
-            !lazy.contains(&"marker".to_string()),
+            !keys.iter().any(|i| i == "marker"),
             "the only level owning `marker` sits past VISITED_INLINE, so \
              a rebuild that cannot see the spilled levels would leak the root's \
-             enumerable `marker` — got {lazy:?}"
+             enumerable `marker` — got {keys:?}"
         );
-        assert_eq!(lazy, vec!["deep_only".to_string()]);
+        assert_eq!(keys, vec!["deep_only".to_string()]);
+    }
+
+    /// Each level gives its own order (integer keys first), and a name is given
+    /// only at the closest level that owns it.
+    #[test]
+    fn three_levels_keep_their_order_and_give_each_name_once() {
+        let mut parent = None;
+        let levels: [&[&'static str]; 3] = [&["1", "y", "0"], &["z", "y", "3"], &["z", "2", "1"]];
+        for names in levels {
+            let object = crate::object::js_object_alloc(0, 0);
+            for &name in names {
+                crate::object::js_object_set_field_by_name(object, s(name), 1.0);
+            }
+            if let Some(proto) = parent {
+                crate::object::object_ops::js_object_set_prototype_of(obj_value(object), proto);
+            }
+            parent = Some(obj_value(object));
+        }
+        let keys = keys_of(for_in_keys_with(parent.unwrap(), false));
+        assert_eq!(keys, ["1", "2", "z", "3", "y", "0"]);
     }
 
     /// A NON-enumerable own property still shadows the same name on the
@@ -188,18 +184,13 @@ mod lazy_shadow_tests {
         let child_v = obj_value(child);
         crate::object::object_ops::js_object_set_prototype_of(child_v, obj_value(proto));
 
-        let lazy = keys_of(for_in_keys_with(child_v, true, false));
-        let eager = keys_of(for_in_keys_with(child_v, false, false));
-        assert_eq!(
-            lazy, eager,
-            "deferral must not change shadowing by a non-enumerable own name"
-        );
+        let keys = keys_of(for_in_keys_with(child_v, false));
         assert!(
-            !lazy.contains(&"hidden".to_string()),
+            !keys.iter().any(|i| i == "hidden"),
             "a non-enumerable own `hidden` must hide the prototype's enumerable \
-             `hidden` rather than letting it through — got {lazy:?}"
+             `hidden` rather than letting it through — got {keys:?}"
         );
-        assert_eq!(lazy, vec!["shown".to_string()]);
+        assert_eq!(keys, vec!["shown".to_string()]);
     }
 }
 
@@ -210,10 +201,10 @@ fn own_key_strings(arr: *mut ArrayHeader) -> Vec<String> {
     let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     for i in 0..n {
         let kv = crate::array::js_array_get(arr, i);
-        if let Some(b) = unsafe { crate::string::js_string_key_bytes(kv, &mut scratch) } {
-            if let Ok(t) = std::str::from_utf8(b) {
-                out.push(t.to_string());
-            }
+        if let Some(b) = unsafe { crate::string::js_string_key_bytes(kv, &mut scratch) }
+            && let Ok(t) = std::str::from_utf8(b)
+        {
+            out.push(t.to_string());
         }
     }
     out

@@ -162,15 +162,15 @@ pub(crate) fn get_slot(owner: *mut ObjectHeader, index: u32) -> f64 {
     // The own-property step of [[Get]], answered from the owner's layout: an
     // own data property is its slot. An absent key (the chain), an accessor
     // or any other owner takes the generic path below.
-    if family_owner(owner) {
-        if let Some(bits) = unsafe {
+    if family_owner(owner)
+        && let Some(bits) = unsafe {
             crate::object::shaped_symbols::own_data_value(
                 owner,
                 (key & crate::value::POINTER_MASK) as usize,
             )
-        } {
-            return f64::from_bits(bits);
         }
+    {
+        return f64::from_bits(bits);
     }
     if !KEYS[index as usize].1 {
         return unsafe {
@@ -265,17 +265,17 @@ pub(crate) fn link(owner: *mut ObjectHeader, name: &str) -> *mut ObjectHeader {
 
 pub(crate) fn has(owner: *mut ObjectHeader, index: u32) -> bool {
     let key = SYMBOLS.with(|symbols| symbols.borrow()[index as usize]);
-    if key != 0 && family_owner(owner) {
-        if unsafe {
+    if key != 0
+        && family_owner(owner)
+        && unsafe {
             crate::object::shaped_symbols::own_entry(
                 owner,
                 (key & crate::value::POINTER_MASK) as usize,
             )
         }
         .is_some()
-        {
-            return true;
-        }
+    {
+        return true;
     }
     key != 0
         && unsafe {

@@ -138,7 +138,7 @@ fn a_computed_static_member_or_a_static_accessor_is_not_constant() {
     assert!(tmpl(&pf, "Q").statics.is_empty(), "{}", pf.dump_text());
     let r = &tmpl(&pf, "R").statics;
     assert!(
-        r.contains(&"of".to_string()) && !r.contains(&"g".to_string()),
+        r.iter().any(|i| i == "of") && !r.iter().any(|i| i == "g"),
         "{r:?}"
     );
 }

@@ -814,7 +814,11 @@ fn an_issuer_is_reported_only_when_its_key_signed() {
     // The issuer's key signed, but the certificate it is in came from an end
     // entity of the pinned CA, which may issue nothing.
     let chain = ["issuer-by-entity", "issuer-entity", pinned];
-    assert!(!reported(leaf, &chain, &[middle, root], true).contains(&"pinned".to_string()));
+    assert!(
+        !reported(leaf, &chain, &[middle, root], true)
+            .iter()
+            .any(|i| i == "pinned")
+    );
 }
 
 /// The verifier and the object choose among the roots of one name and key alike.

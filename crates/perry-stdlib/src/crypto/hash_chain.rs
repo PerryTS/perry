@@ -290,10 +290,12 @@ impl DigestEncoding {
                     0x7FFF_0000_0000_0000u64 | ((s as u64) & 0x0000_FFFF_FFFF_FFFF),
                 );
             }
-            DigestKind::Hex => perry_hex::encode(bytes),
-            DigestKind::Base64 => perry_base64::engine::general_purpose::STANDARD.encode(bytes),
+            DigestKind::Hex => perry_codec::hex::encode(bytes),
+            DigestKind::Base64 => {
+                perry_codec::base64::engine::general_purpose::STANDARD.encode(bytes)
+            }
             DigestKind::Base64Url => {
-                perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+                perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
             }
             DigestKind::Latin1 => latin1_string(bytes),
             DigestKind::Utf8 => String::from_utf8_lossy(bytes).into_owned(),
@@ -310,8 +312,10 @@ impl DigestEncoding {
 /// byte is dropped, like `Buffer#toString('utf16le')`.
 fn utf16le_to_wtf8(bytes: &[u8]) -> Vec<u8> {
     let units = bytes
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair));
     let mut out = Vec::with_capacity(bytes.len() * 3 / 2);
     for decoded in char::decode_utf16(units) {
         match decoded {

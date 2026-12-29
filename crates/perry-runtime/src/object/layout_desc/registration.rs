@@ -312,12 +312,11 @@ pub(super) unsafe fn register_bound(
         Some(word.load(Ordering::Acquire)).filter(|&id| id != 0)
     };
     let local = binding_symbol_keys(&*desc);
-    if let Some(id) = existing {
-        if (local != 0 && bound.is_empty())
-            || super::super::shapes::shape_descriptor_by_id(ShapeId(id)).is_some()
-        {
-            return (*desc).layout_id;
-        }
+    if let Some(id) = existing
+        && ((local != 0 && bound.is_empty())
+            || super::super::shapes::shape_descriptor_by_id(ShapeId(id)).is_some())
+    {
+        return (*desc).layout_id;
     }
     if local != 0 && !bound.is_empty() && bound.len() != local {
         return 0;
@@ -565,7 +564,6 @@ pub(super) unsafe fn register_bound(
 
 /// The record of `desc` under `id` (unless one is present) and its carrier
 /// note: the computed walk's and a band descriptor row's one install.
-#[allow(clippy::too_many_arguments)]
 unsafe fn install_desc_record(
     desc: *const PerryLayoutDesc,
     id: u32,
@@ -655,7 +653,7 @@ pub(crate) unsafe fn birth_band_desc_rows(
             .and_then(|images| images.get(i))
             .filter(|image| image.flags_and_kind & 1 != 0);
         let addr = row.desc as usize;
-        if addr < start || addr >= end || (addr - start) % size != 0 {
+        if addr < start || addr >= end || !(addr - start).is_multiple_of(size) {
             continue;
         }
         let desc = row.desc as *mut PerryLayoutDesc;

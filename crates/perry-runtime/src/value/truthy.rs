@@ -11,8 +11,8 @@ crate::cteval!(pure);
 /// - "" (empty string)
 /// - null
 /// - undefined
-/// Everything else is truthy.
-/// Returns 1 if truthy, 0 if falsy.
+///   Everything else is truthy.
+///   Returns 1 if truthy, 0 if falsy.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_is_truthy(value: f64) -> i32 {
     let bits = value.to_bits();

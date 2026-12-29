@@ -4,7 +4,7 @@ function's earliest event, strictly backwards by seq. Pure fixture, no compiler.
 chain stopped at `no earlier cause` after the escape."""
 import json, sys, tempfile
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'scripts/top_births'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'scripts/debug/top_births'))
 import chain
 N = 2**32 - 1
 rs = [

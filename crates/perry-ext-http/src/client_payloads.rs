@@ -77,15 +77,7 @@ pub(crate) unsafe fn capture_handle_at(closure: *const RawClosureHeader, index: 
 /// The same slots `scan_http_roots` visits for a native-owned request, plus
 /// the response it produced.
 fn request_edges(req: &ClientRequestHandle, out: &mut Vec<u64>) {
-    out.extend(
-        [
-            req.socket_handle,
-            req.response_callback,
-            req.response_raw_wrapper,
-            req.tls.check_server_identity_callback,
-        ]
-        .map(address_word),
-    );
+    out.extend([req.socket_handle, req.tls.check_server_identity_callback].map(address_word));
     out.extend([
         req.abort_signal_bits,
         req.abort_listener_bits,

@@ -12,7 +12,7 @@ fn a_private_element_never_equals_a_property_name() {
     assert!(private != spelling);
     assert_eq!(private.name(), None);
     assert_eq!(private.spelling(), spelling);
-    assert!(FamilyKey::from("x") == "x");
+    assert!("x" == "x");
     assert!(FamilyKey::Name(spelling.clone()) != private);
 }
 

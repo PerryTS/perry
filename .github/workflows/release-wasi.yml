@@ -50,13 +50,13 @@ jobs:
         shell: bash
         run: |
           # Republishing an older tag must not invent WASI support for it.
-          if test -f scripts/wasi_release.py; then
+          if test -f scripts/wasi/wasi_release.py; then
             echo enabled=true >> "$GITHUB_OUTPUT"
           else
             echo enabled=false >> "$GITHUB_OUTPUT"
           fi
           # A source whose packager predates wasip1 must not claim a bundle.
-          if grep -q wasm32-wasip1 scripts/wasi_release.py 2>/dev/null; then
+          if grep -q wasm32-wasip1 scripts/wasi/wasi_release.py 2>/dev/null; then
             echo wasip1=true >> "$GITHUB_OUTPUT"
           else
             echo wasip1=false >> "$GITHUB_OUTPUT"
@@ -75,9 +75,9 @@ jobs:
           WASIP1: ${{ steps.profile.outputs.wasip1 }}
         run: |
           set -euo pipefail
-          toolchain_env="$(./scripts/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
+          toolchain_env="$(./scripts/wasi/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
           eval "$toolchain_env"
-          source scripts/release_rustflags.sh
+          source scripts/release/release_rustflags.sh
           release_flags wasm32-wasip2
           keys=(RUSTFLAGS CFLAGS WASI_SDK_PATH CC_wasm32_wasip2 AR_wasm32_wasip2 CFLAGS_wasm32_wasip2 CC_SHELL_ESCAPED_FLAGS)
           if [[ "$WASIP1" == true ]]; then
@@ -92,8 +92,8 @@ jobs:
           EXPECTED_SHA: ${{ inputs.checkout-sha }}
         run: |
           python3 tests/tooling/infrastructure/test_wasi_release.py
-          python3 scripts/wasi_build_runtime.py
-          python3 scripts/wasi_release.py package --revision "$EXPECTED_SHA" \
+          python3 scripts/wasi/wasi_build_runtime.py
+          python3 scripts/wasi/wasi_release.py package --revision "$EXPECTED_SHA" \
             --runtime target/wasm32-wasip2/release/libperry_runtime.a --output wasi-release
       - name: Upload the runtime bundle
         if: steps.profile.outputs.enabled == 'true'
@@ -109,12 +109,12 @@ jobs:
           EXPECTED_SHA: ${{ inputs.checkout-sha }}
         run: |
           set -euo pipefail
-          archive="$(python3 scripts/wasi_build_runtime.py wasm32-wasip1 | sed -n 's/^WASI archive: //p' | tail -n 1)"
+          archive="$(python3 scripts/wasi/wasi_build_runtime.py wasm32-wasip1 | sed -n 's/^WASI archive: //p' | tail -n 1)"
           # The optional networking and page-discard members ship in the
           # archive; default linked modules still omit them unless
           # PERRY_WASM_NET=1 / PERRY_WASM_DISCARD=1 is selected.
-          python3 scripts/wasi_imports_check.py "$archive" --allow-perry-net --allow-perry-host
-          python3 scripts/wasi_release.py package --target wasm32-wasip1 --revision "$EXPECTED_SHA" \
+          python3 scripts/wasi/wasi_imports_check.py "$archive" --allow-perry-net --allow-perry-host
+          python3 scripts/wasi/wasi_release.py package --target wasm32-wasip1 --revision "$EXPECTED_SHA" \
             --runtime "$archive" --output wasip1-release
       - name: Upload the wasip1 runtime bundle
         if: steps.profile.outputs.wasip1 == 'true'

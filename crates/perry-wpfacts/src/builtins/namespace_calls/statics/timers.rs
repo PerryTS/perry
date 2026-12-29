@@ -36,10 +36,8 @@ pub(super) fn timer_call(m: &mut Model, call: CallId, name: &str) {
         let global = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
         m.add_tok(this, global);
     }
-    if timed {
-        if let Some(&delay) = c.arg(1) {
-            string_methods::to_prim(m, delay, "timer timeout ToNumber");
-        }
+    if timed && let Some(&delay) = c.arg(1) {
+        string_methods::to_prim(m, delay, "timer timeout ToNumber");
     }
     if let Some(&cb) = c.arg(0) {
         let args = if name == "queueMicrotask" {

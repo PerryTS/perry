@@ -223,10 +223,10 @@ fn find_node_file(path: &Path) -> Option<PathBuf> {
         if path.extension().and_then(|extension| extension.to_str()) == Some("node") {
             return Some(path);
         }
-        if path.is_dir() {
-            if let Some(found) = find_node_file(&path) {
-                return Some(found);
-            }
+        if path.is_dir()
+            && let Some(found) = find_node_file(&path)
+        {
+            return Some(found);
         }
     }
     None
@@ -390,7 +390,7 @@ module.exports = addon
     let control_node_exports = named_exports(&control, "read no-addon exports")
         .into_iter()
         .filter(|export| {
-            let name = String::from_utf8_lossy(&export);
+            let name = String::from_utf8_lossy(export);
             let name = name.trim_start_matches('_');
             name.starts_with("napi_") || name.starts_with("node_api_")
         })
@@ -460,7 +460,7 @@ module.exports = addon
         .split('/')
         .fold(sidecar.clone(), |path, part| path.join(part));
     let staged_bytes = std::fs::read(&staged_addon).expect("read staged addon");
-    let staged_hash = perry_hex::encode(Sha256::digest(&staged_bytes));
+    let staged_hash = perry_codec::hex::encode(Sha256::digest(&staged_bytes));
     let file_record = manifest["addons"][0]["files"]
         .as_array()
         .unwrap()

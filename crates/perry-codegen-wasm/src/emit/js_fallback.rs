@@ -676,10 +676,10 @@ impl WasmModuleEmitter {
             Expr::PropertyGet {
                 object, property, ..
             } => {
-                if let Expr::ExternFuncRef { name, .. } = object.as_ref() {
-                    if let Some(member) = self.js_namespace_member(name, property) {
-                        return member;
-                    }
+                if let Expr::ExternFuncRef { name, .. } = object.as_ref()
+                    && let Some(member) = self.js_namespace_member(name, property)
+                {
+                    return member;
                 }
                 let obj = self.emit_js_expr(object, locals);
                 format!(

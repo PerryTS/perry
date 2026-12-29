@@ -1,11 +1,9 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 /// `Section(title, children)` → labeled vertical group.
 /// Emits `Column({space: 4}) { Text('<title>').fontSize(14).fontColor('#888888'); <children> }`.
 /// The greyed-out small label header matches the iOS UITableView section
 /// header convention; no native ArkUI primitive maps 1:1, so we hand-roll.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_section(
     args: &[Expr],
     bindings: &HashMap<LocalId, Expr>,
@@ -63,29 +61,29 @@ pub(crate) fn emit_section(
     };
 
     // Issue #408 — fold AddChild + ClearChildren mutations.
-    if let Some(id) = local_hint {
-        if let Some(muts) = mutations.get(&id) {
-            let has_unconditional_clear = muts
-                .iter()
-                .any(|e| matches!(e.mutation, Mutation::ClearChildren) && e.condition.is_none());
-            if has_unconditional_clear {
-                children.clear();
-            }
-            let extra = emit_mutation_children(
-                muts,
-                bindings,
-                depth + 1,
-                callbacks,
-                text_slots,
-                arkts_locals,
-                classes,
-                state_registry,
-                lazy_sources,
-                extras,
-                mutations,
-            );
-            children.extend(extra);
+    if let Some(id) = local_hint
+        && let Some(muts) = mutations.get(&id)
+    {
+        let has_unconditional_clear = muts
+            .iter()
+            .any(|e| matches!(e.mutation, Mutation::ClearChildren) && e.condition.is_none());
+        if has_unconditional_clear {
+            children.clear();
         }
+        let extra = emit_mutation_children(
+            muts,
+            bindings,
+            depth + 1,
+            callbacks,
+            text_slots,
+            arkts_locals,
+            classes,
+            state_registry,
+            lazy_sources,
+            extras,
+            mutations,
+        );
+        children.extend(extra);
     }
 
     // Always emit the title Text at the top, regardless of children count.
@@ -119,15 +117,11 @@ pub(crate) fn emit_section(
         outer = outer_indent,
     )
 }
-
-/// Wrap a widget body expression in a complete ArkUI `@Entry @Component
 // ----- Phase 2 v12 widgets -----
-
 /// `Tabs([{label: "A", body: ...}, {label: "B", body: ...}])` →
 /// ArkUI `Tabs() { TabContent() {...}.tabBar('A'); TabContent() {...}.tabBar('B') }`.
 /// Each tab's body harvests like a normal sub-widget tree. Closure-bearing
 /// children compose with the v2 callback registry transparently.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_tabs(
     args: &[Expr],
     bindings: &HashMap<LocalId, Expr>,
@@ -247,8 +241,8 @@ pub(crate) fn emit_modal(_args: &[Expr], _callbacks: &mut Vec<Expr>) -> String {
 /// a modifier on a triggering widget, not a standalone widget. Phase 2 v12
 /// emits the menu as a `Column { Button(label) }` for each item — visible
 /// + functional via the v2 callback registry — and the user can wrap it
-/// in any container they want. Real `.bindMenu()` modifier integration is
-/// v12.5.
+///   in any container they want. Real `.bindMenu()` modifier integration is
+///   v12.5.
 pub(crate) fn emit_menu(args: &[Expr], callbacks: &mut Vec<Expr>) -> String {
     let items: Vec<&Expr> = match args.first() {
         Some(Expr::Array(items, _)) => items.iter().collect(),
@@ -290,7 +284,6 @@ pub(crate) fn emit_menu(args: &[Expr], callbacks: &mut Vec<Expr>) -> String {
 
 /// `Grid(columns, items)` → ArkUI `Grid() { GridItem() {...} }` with
 /// `.columnsTemplate('1fr 1fr ...')` for the column count.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_grid(
     args: &[Expr],
     bindings: &HashMap<LocalId, Expr>,
@@ -383,7 +376,6 @@ pub(crate) fn emit_grid(
 /// state<string> binding harvested by `collect_state_bindings`. If it's
 /// not, emit a placeholder comment + use the first route as fallback so
 /// the page still renders something.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_nav_stack(
     args: &[Expr],
     bindings: &HashMap<LocalId, Expr>,

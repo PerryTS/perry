@@ -299,8 +299,8 @@ fn emit_inline_ta_set(
         let val_bits = blk.bitcast_double_to_i64(val_double);
         // Sign-closed, so a HANDLE_TAG object is not stored as its NaN bits.
         let val_is_plain_number = crate::codegen::emit_plain_number_bits_test(blk, &val_bits);
-        let g = blk.and(I1, &is_ptr, &addr_match);
-        let g = blk.and(I1, &g, &kind_ok);
+        let g = blk.and(I1, is_ptr, addr_match);
+        let g = blk.and(I1, &g, kind_ok);
         let g = blk.and(I1, &g, &idx_ge0);
         let g = blk.and(I1, &g, &val_is_plain_number);
         blk.and(I1, &g, &idx_lt)
@@ -315,7 +315,7 @@ fn emit_inline_ta_set(
         let idx_back = blk.sitofp(I64, &idx_i64, DOUBLE);
         let is_int = blk.fcmp("oeq", &idx_back, idx_d);
         let len = &access.len;
-        let len_i64 = blk.zext(I32, &len, I64);
+        let len_i64 = blk.zext(I32, len, I64);
         let in_bounds = blk.icmp_ult(I64, &idx_i64, &len_i64);
         blk.and(I1, &is_int, &in_bounds)
     };
@@ -475,7 +475,6 @@ fn emit_inline_ta_set(
 /// element address (`data_base + (idx << shift)`), narrows the shared
 /// ToInt32-coerced `val_i32` to `elem_ty`, stores it, and branches to
 /// `merge_label`.
-#[allow(clippy::too_many_arguments)]
 fn emit_inline_ta_int_store(
     ctx: &mut FnCtx<'_>,
     blk_idx: usize,

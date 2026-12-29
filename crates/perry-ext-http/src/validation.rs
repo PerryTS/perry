@@ -53,26 +53,27 @@ pub(crate) fn validate_client_options(opts: &serde_json::Value) {
 
     // `insecureHTTPParser` must be a boolean when present (Node:
     // `validateBoolean(insecureHTTPParser, 'options.insecureHTTPParser')`).
-    if let Some(v) = obj.get("insecureHTTPParser") {
-        if !v.is_boolean() && !v.is_null() {
-            throw_with_code(
-                "The \"options.insecureHTTPParser\" property must be of type boolean.",
-                "ERR_INVALID_ARG_TYPE",
-                ErrorKind::TypeError,
-            );
-        }
+    if let Some(v) = obj.get("insecureHTTPParser")
+        && !v.is_boolean()
+        && !v.is_null()
+    {
+        throw_with_code(
+            "The \"options.insecureHTTPParser\" property must be of type boolean.",
+            "ERR_INVALID_ARG_TYPE",
+            ErrorKind::TypeError,
+        );
     }
 
     // `timeout`, when present, must be a number (Node:
     // `validateNumber(timeout, 'timeout')`). `timeout: null` throws.
-    if let Some(v) = obj.get("timeout") {
-        if !v.is_number() {
-            throw_with_code(
-                "The \"timeout\" argument must be of type number.",
-                "ERR_INVALID_ARG_TYPE",
-                ErrorKind::TypeError,
-            );
-        }
+    if let Some(v) = obj.get("timeout")
+        && !v.is_number()
+    {
+        throw_with_code(
+            "The \"timeout\" argument must be of type number.",
+            "ERR_INVALID_ARG_TYPE",
+            ErrorKind::TypeError,
+        );
     }
 
     // `method`, when a *non-empty* string, must be a valid HTTP token. The
@@ -81,28 +82,29 @@ pub(crate) fn validate_client_options(opts: &serde_json::Value) {
     // method (`if (methodIsString && method)` in lib/_http_client.js); a
     // falsy one (`''`, `undefined`, `null`) falls through to the `'GET'`
     // default instead of throwing (#4970).
-    if let Some(method) = obj.get("method").and_then(|v| v.as_str()) {
-        if !method.is_empty() && !is_valid_token(method) {
-            throw_with_code(
-                &format!("Method must be a valid HTTP token [\"{method}\"]"),
-                "ERR_INVALID_HTTP_TOKEN",
-                ErrorKind::TypeError,
-            );
-        }
+    if let Some(method) = obj.get("method").and_then(|v| v.as_str())
+        && !method.is_empty()
+        && !is_valid_token(method)
+    {
+        throw_with_code(
+            &format!("Method must be a valid HTTP token [\"{method}\"]"),
+            "ERR_INVALID_HTTP_TOKEN",
+            ErrorKind::TypeError,
+        );
     }
 
     // `path` must not contain unescaped characters: Node rejects anything
     // outside `!-ÿ` (`INVALID_PATH_REGEX`).
-    if let Some(path) = obj.get("path").and_then(|v| v.as_str()) {
-        if path.chars().any(|c| {
+    if let Some(path) = obj.get("path").and_then(|v| v.as_str())
+        && path.chars().any(|c| {
             let cp = c as u32;
             !(0x21..=0xff).contains(&cp)
-        }) {
-            throw_with_code(
-                "Request path contains unescaped characters",
-                "ERR_UNESCAPED_CHARACTERS",
-                ErrorKind::TypeError,
-            );
-        }
+        })
+    {
+        throw_with_code(
+            "Request path contains unescaped characters",
+            "ERR_UNESCAPED_CHARACTERS",
+            ErrorKind::TypeError,
+        );
     }
 }

@@ -453,6 +453,7 @@ impl Model {
             site: 0,
             region,
             fwd_of: None,
+            own_to: None,
         });
         if let Some(k) = key {
             let sh = match k {
@@ -581,11 +582,11 @@ impl Model {
     /// trap and its own checks (`Cons::OwnProp`, `Cons::Meta`). Once per
     /// (Proxy, checks).
     fn proxy_inv(&mut self, p: u32, own: Option<(Key, NodeId)>, ext: bool) {
-        if let Some((key, idx)) = own {
-            if !self.proxy_made(p, ProxyOp::Inv(key, idx, false)) {
-                let t = self.proxies[p as usize].target;
-                self.cons(t, Cons::OwnProp { key, idx });
-            }
+        if let Some((key, idx)) = own
+            && !self.proxy_made(p, ProxyOp::Inv(key, idx, false))
+        {
+            let t = self.proxies[p as usize].target;
+            self.cons(t, Cons::OwnProp { key, idx });
         }
         if ext && !self.proxy_made(p, ProxyOp::Inv(Key::any(), NO_NODE, true)) {
             let t = self.proxies[p as usize].target;
@@ -1017,6 +1018,7 @@ impl Model {
             site: 0,
             region: throw,
             fwd_of: None,
+            own_to: None,
         });
         self.protocol_calls.insert(call);
         self.why_mint(call, Some(t), reason);
@@ -1096,6 +1098,7 @@ impl Model {
             site: 0,
             region: throw,
             fwd_of: None,
+            own_to: None,
         });
         self.protocol_calls.insert(call);
         self.why_mint(call, Some(t), reason);
@@ -1660,6 +1663,7 @@ impl Model {
             site: 0,
             region: throw,
             fwd_of: None,
+            own_to: None,
         });
         self.protocol_calls.insert(call);
         self.inspect_hook_calls.insert(call);
@@ -1709,11 +1713,11 @@ impl Model {
         // Array.prototype.toString (23.1.3.36 step 3) on a non-callable
         // `join`: the String of Object.prototype.toString, as for any
         // object without [[Call]] (`call_tok`).
-        if let Cons::Call { call } | Cons::CallThis { call, .. } = c {
-            if self.tostring_join_calls.contains(&call) {
-                let ret = self.calls[call as usize].ret;
-                self.add_prim(ret, prim::STR);
-            }
+        if let Cons::Call { call } | Cons::CallThis { call, .. } = c
+            && self.tostring_join_calls.contains(&call)
+        {
+            let ret = self.calls[call as usize].ret;
+            self.add_prim(ret, prim::STR);
         }
         self.proxies[p as usize].on_callable.push((n, c));
         self.proxy_callee_rule(p, p);
@@ -1818,6 +1822,7 @@ impl Model {
             site: c.site,
             region: c.region,
             fwd_of: Some(c.fwd_of.unwrap_or(call)),
+            own_to: None,
         });
         self.why_mint(call2, None, u32::MAX);
         call2

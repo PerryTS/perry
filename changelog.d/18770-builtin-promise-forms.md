@@ -1,0 +1,1 @@
+`util.promisify(fs.exists)` resolves with the answer; it rejected with it. `child_process.exec`, `execFile` and `fs.exists` carry their promise form as `[util.promisify.custom]`, so `promisify(exec) === promisify(exec)` and the function has its name.

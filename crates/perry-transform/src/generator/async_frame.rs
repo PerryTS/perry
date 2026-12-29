@@ -70,10 +70,10 @@ pub(super) fn admission(module: &Module) -> HashSet<FuncId> {
             if let Expr::LocalGet(id) = value.as_ref() {
                 *local_awaits.entry(*id).or_default() += 1;
             }
-            if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = value.as_ref() {
-                if let Expr::FuncRef(id) = callee.as_ref() {
-                    *consumed.entry(*id).or_default() += 1;
-                }
+            if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = value.as_ref()
+                && let Expr::FuncRef(id) = callee.as_ref()
+            {
+                *consumed.entry(*id).or_default() += 1;
             }
         }
     };
@@ -104,10 +104,9 @@ pub(super) fn admission(module: &Module) -> HashSet<FuncId> {
                 init: Some(Expr::Call { callee, .. } | Expr::RegionCall { callee, .. }),
                 ..
             } = s
+                && let Expr::FuncRef(fid) = callee.as_ref()
             {
-                if let Expr::FuncRef(fid) = callee.as_ref() {
-                    out.entry(*id).or_default().push(*fid);
-                }
+                out.entry(*id).or_default().push(*fid);
             }
             for b in crate::closure_local_inline::nested_stmt_lists(s) {
                 holders(b, out)
@@ -134,10 +133,10 @@ pub(super) fn admission(module: &Module) -> HashSet<FuncId> {
     // Discarding the promise does not publish it. Rejections and all queue
     // ordering remain handled by the existing async machinery.
     for s in &module.init {
-        if let Stmt::Expr(Expr::Call { callee, .. } | Expr::RegionCall { callee, .. }) = s {
-            if let Expr::FuncRef(id) = callee.as_ref() {
-                *consumed.entry(*id).or_default() += 1;
-            }
+        if let Stmt::Expr(Expr::Call { callee, .. } | Expr::RegionCall { callee, .. }) = s
+            && let Expr::FuncRef(id) = callee.as_ref()
+        {
+            *consumed.entry(*id).or_default() += 1;
         }
     }
     functions
@@ -422,22 +421,21 @@ mod tests {
                 args,
                 ..
             } = e
+                && module == "__perry_runtime"
+                && method == "privateAsyncResumeFrame"
             {
-                if module == "__perry_runtime" && method == "privateAsyncResumeFrame" {
-                    let [_, Expr::Sequence(numbers), Expr::Sequence(booleans)] = args.as_slice()
-                    else {
-                        panic!("private async control descriptor absent")
-                    };
-                    assert_eq!(numbers.len(), 1, "private async state fact lost");
-                    assert_eq!(booleans.len(), 2, "private async boolean facts lost");
-                    assert!(
-                        numbers
-                            .iter()
-                            .chain(booleans)
-                            .all(|e| matches!(e,Expr::LocalGet(id) if declared.contains(id)))
-                    );
-                    checked += 1;
-                }
+                let [_, Expr::Sequence(numbers), Expr::Sequence(booleans)] = args.as_slice() else {
+                    panic!("private async control descriptor absent")
+                };
+                assert_eq!(numbers.len(), 1, "private async state fact lost");
+                assert_eq!(booleans.len(), 2, "private async boolean facts lost");
+                assert!(
+                    numbers
+                        .iter()
+                        .chain(booleans)
+                        .all(|e| matches!(e,Expr::LocalGet(id) if declared.contains(id)))
+                );
+                checked += 1;
             }
         });
         assert_eq!(checked, 1);

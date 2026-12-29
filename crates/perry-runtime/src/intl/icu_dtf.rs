@@ -79,7 +79,7 @@ pub(crate) struct Req<'a> {
 /// output. Map both back so Perry byte-matches Node.
 fn normalize(s: &str) -> String {
     if s.contains('\u{202f}') || s.contains('\u{00a0}') {
-        s.replace('\u{202f}', " ").replace('\u{00a0}', " ")
+        s.replace(['\u{202f}', '\u{00a0}'], " ")
     } else {
         s.to_string()
     }
@@ -245,7 +245,7 @@ pub(crate) fn style_parts(req: &Req) -> Option<Vec<(&'static str, String)>> {
         return None;
     }
     let prefs = prefs(req.locale, req.hour_cycle, req.hour12)?;
-    let date = Date::try_new_iso(req.year, req.month.into(), req.day.into()).ok()?;
+    let date = Date::try_new_iso(req.year, req.month, req.day).ok()?;
     let time = Time::try_new(req.hour, req.minute, req.second, 0).ok()?;
     let dt = DateTime { date, time };
 
@@ -262,10 +262,10 @@ pub(crate) fn style_parts(req: &Req) -> Option<Vec<(&'static str, String)>> {
     }
 
     use fieldsets::{T, YMD, YMDE};
-    if let (Some(ds), None) = (req.date_style, req.time_style) {
-        if let Some(parts) = cldr_date_style_parts(req.locale, ds, &dt.date) {
-            return Some(parts);
-        }
+    if let (Some(ds), None) = (req.date_style, req.time_style)
+        && let Some(parts) = cldr_date_style_parts(req.locale, ds, &dt.date)
+    {
+        return Some(parts);
     }
     match (req.date_style, req.time_style) {
         // date + time
@@ -420,7 +420,7 @@ pub(crate) fn format_components_parts(req: &CompReq) -> Option<Vec<(&'static str
     builder.length = month_len.or(weekday_len).or(Some(Length::Medium));
     builder.time_precision = time_precision;
 
-    let date = Date::try_new_iso(req.year, req.month.into(), req.day.into()).ok()?;
+    let date = Date::try_new_iso(req.year, req.month, req.day).ok()?;
     let time = Time::try_new(req.hour, req.minute, req.second, 0).ok()?;
     let dt = DateTime { date, time };
     match (has_date, has_time) {
@@ -456,11 +456,11 @@ impl std::fmt::Write for DatePartsSink {
             .find(|part| part.category == "datetime")
             .map(|part| part.value)
             .unwrap_or("literal");
-        if let Some((last_kind, last_value)) = self.parts.last_mut() {
-            if *last_kind == kind {
-                last_value.push_str(value);
-                return Ok(());
-            }
+        if let Some((last_kind, last_value)) = self.parts.last_mut()
+            && *last_kind == kind
+        {
+            last_value.push_str(value);
+            return Ok(());
         }
         self.parts.push((kind, value.to_string()));
         Ok(())
@@ -511,11 +511,11 @@ fn push_part(parts: &mut Vec<(&'static str, String)>, kind: &'static str, value:
     if value.is_empty() {
         return;
     }
-    if let Some((last_kind, last_value)) = parts.last_mut() {
-        if *last_kind == kind {
-            last_value.push_str(value);
-            return;
-        }
+    if let Some((last_kind, last_value)) = parts.last_mut()
+        && *last_kind == kind
+    {
+        last_value.push_str(value);
+        return;
     }
     parts.push((kind, value.to_string()));
 }
@@ -558,7 +558,7 @@ fn format_default_numeric_parts(req: &CompReq) -> Option<Vec<(&'static str, Stri
     builder.alignment = Some(Alignment::Column);
     builder.year_style = Some(YearStyle::Full);
 
-    let date = Date::try_new_iso(req.year, req.month.into(), req.day.into()).ok()?;
+    let date = Date::try_new_iso(req.year, req.month, req.day).ok()?;
     let dtf = DateTimeFormatter::try_new((&locale).into(), builder.build_date().ok()?).ok()?;
     let mut sink = DatePartsSink::default();
     dtf.format(&date).write_to_parts(&mut sink).ok()?;
@@ -951,7 +951,6 @@ mod tests {
         assert!(mismatches.is_empty(), "\n{}", mismatches.join("\n"));
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn comp(
         locale: &str,
         year: Option<&str>,

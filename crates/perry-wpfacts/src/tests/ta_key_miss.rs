@@ -588,14 +588,17 @@ fn key_miss_judges_every_inlined_copy_of_the_key() {
             two("", "Symbol.iterator", false),
             "key:not-number-or-undefined",
         ),
-        ("dropped".into(), two(held, "d", true), "key:dropped"),
-        // Dropped and never `undefined`: only the first copy has the kind.
-        (
-            "dropped, a value".into(),
-            two(held, "n", true),
-            "key:dropped",
-        ),
     ]);
+    // The unknown value and the object it may be: which copy is judged first
+    // depends on the solve's order, and either condition refuses the read.
+    // `n` is never `undefined`: only the first copy has the kind.
+    for key in ["d", "n"] {
+        let got = two(held, key, true);
+        assert!(
+            ["key:dropped", "key:not-number-or-undefined"].contains(&got.as_str()),
+            "{key}: {got}"
+        );
+    }
 }
 
 /// A function nobody calls: every receiver copy of its read holds nothing,

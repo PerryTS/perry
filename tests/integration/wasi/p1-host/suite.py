@@ -10,7 +10,7 @@ program's stdout and exit status match and the host's observations (poll
 counts, descriptor numbers) satisfy the case's check.
 
     python3 tests/integration/wasi/p1-host/suite.py target/perry-dev/perry \\
-        --host tests/integration/wasi/p1-host/target/debug/perry-p1-host \\
+        --host tests/integration/wasi/p1-host/target/perry-dev/perry-p1-host \\
         --output target/wasi-validation/p1-host --min-cases 10
 """
 
@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Callable
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "scripts/wasi"))
 import wasi_imports_check  # noqa: E402
 import wasi_run  # noqa: E402
 

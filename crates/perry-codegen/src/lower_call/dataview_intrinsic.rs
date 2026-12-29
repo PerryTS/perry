@@ -79,10 +79,9 @@ pub(crate) const DATA_VIEW_BRAND: u8 = crate::runtime_abi::GC_TYPE_BUFFER_DATA_V
 fn classify_data_view_accessor(method: &str) -> Option<(bool, i32)> {
     let (is_set, suffix) = if let Some(s) = method.strip_prefix("get") {
         (false, s)
-    } else if let Some(s) = method.strip_prefix("set") {
-        (true, s)
     } else {
-        return None;
+        let s = method.strip_prefix("set")?;
+        (true, s)
     };
     let kind_code = match suffix {
         "Int8" => 0,
@@ -502,7 +501,6 @@ fn emit_direct_call(
 /// Steps 1 to 5 of the module docs, the access, and the runtime entry on
 /// every miss. `little`: the static byte order, or `None` to test the
 /// operand at run time.
-#[allow(clippy::too_many_arguments)]
 fn emit_inline(
     ctx: &mut FnCtx<'_>,
     proof: Option<&crate::collectors::ByteViewParamAccess>,

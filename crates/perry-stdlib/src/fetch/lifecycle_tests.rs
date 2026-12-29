@@ -396,19 +396,19 @@ fn guards_held_across_allocation(name: &str, text: &str) -> Vec<String> {
         let mut opened = false;
         for (offset, body) in lines[start..].iter().enumerate() {
             let body = code(body);
-            if let Some(binding) = &named {
-                if body.contains(&format!("drop({binding})")) {
-                    break;
-                }
+            if let Some(binding) = &named
+                && body.contains(&format!("drop({binding})"))
+            {
+                break;
             }
-            if offset > 0 {
-                if let Some(call) = ALLOCATES.iter().find(|call| body.contains(*call)) {
-                    offenders.push(format!(
-                        "{name}:{}: {table} guard from line {} is live at `{call}`",
-                        start + offset + 1,
-                        start + 1
-                    ));
-                }
+            if offset > 0
+                && let Some(call) = ALLOCATES.iter().find(|call| body.contains(*call))
+            {
+                offenders.push(format!(
+                    "{name}:{}: {table} guard from line {} is live at `{call}`",
+                    start + offset + 1,
+                    start + 1
+                ));
             }
             for ch in body.chars() {
                 match ch {
@@ -484,4 +484,42 @@ fn no_registry_guard_is_held_across_an_allocation() {
     // And must not flag the fixed shape.
     let fixed = "fn f() {\n    let guard = BLOB_REGISTRY.lock().unwrap();\n    let s = guard.len();\n    drop(guard);\n    js_string_from_bytes(p, s);\n}\n";
     assert!(guards_held_across_allocation("fixed", fixed).is_empty());
+}
+
+/// The trace that releases an id deletes the weak entries keyed by it.
+#[test]
+fn a_weak_entry_does_not_outlive_the_id_that_keys_it() {
+    use perry_runtime::weakref::{js_weakmap_get, js_weakmap_new, js_weakmap_set};
+    let _band = crate::fetch::handle_band_test_lock();
+    std::thread::spawn(|| {
+        perry_runtime::gc::gc_init();
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let map = js_weakmap_new();
+        let map = scope.root_nanbox_f64(perry_runtime::value::js_nanbox_pointer(map as i64));
+        let blob = || handle_to_f64(alloc_blob(BlobData::blob(b"x".to_vec(), String::new())));
+        let (dead, held, url) = (blob(), scope.root_nanbox_f64(blob()), blob());
+        unsafe { crate::fetch_blob::js_url_create_object_url(url) };
+        let has = |key: f64| js_weakmap_get(map.get_nanbox_f64(), key).to_bits() != TAG_UNDEFINED;
+        for (value, key) in [(1.0, dead), (2.0, held.get_nanbox_f64()), (3.0, url)] {
+            js_weakmap_set(map.get_nanbox_f64(), key, value);
+        }
+        perry_runtime::gc::js_gc_collect();
+        assert!(
+            has(dead),
+            "the first trace after the birth of an id keeps it"
+        );
+        perry_runtime::gc::js_gc_collect();
+        assert!(!BLOB_REGISTRY.lock().unwrap().contains_key(&handle_id(dead)));
+        assert!(!has(dead), "the entry must go with the id");
+        assert!(
+            has(held.get_nanbox_f64()),
+            "a reachable key keeps its entry"
+        );
+        assert!(
+            has(url),
+            "a blob that an object URL names stays, and so does its entry"
+        );
+    })
+    .join()
+    .unwrap();
 }

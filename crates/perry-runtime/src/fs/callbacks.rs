@@ -356,6 +356,47 @@ pub extern "C" fn js_fs_exists_callback(path_value: f64, callback: f64) -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }
 
+/// `fs.exists[util.promisify.custom]`: the answer is the callback's only
+/// argument, which the general promisify wrapper would take for an error.
+pub(crate) fn exists_promise_form() -> f64 {
+    let closure = crate::closure::js_closure_alloc(
+        crate::fn_info!(#[realm("node:fs.exists.<promise form>")] export crate::fs::callbacks::fs_exists_promise, 1; with_name("exists"), with_declared(1)),
+        0,
+    );
+    crate::value::js_nanbox_pointer(closure as i64)
+}
+
+extern "C" fn fs_exists_promise(
+    _closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    path_value: f64,
+) -> f64 {
+    let exists = js_fs_exists_sync(path_value) == 1;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let promise = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+        crate::promise::js_promise_new() as i64,
+    ));
+    let settle =
+        crate::closure::js_closure_alloc(crate::fn_info!(fs_exists_settle, 1; with_declared(1)), 1);
+    crate::closure::js_closure_set_capture_f64(settle, 0, promise.get_nanbox_f64());
+    let answer = crate::value::JSValue::bool(exists).bits();
+    defer_fs_callback(settle, &[f64::from_bits(answer)]);
+    promise.get_nanbox_f64()
+}
+
+extern "C" fn fs_exists_settle(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    exists: f64,
+) -> f64 {
+    let promise = crate::closure::js_closure_get_capture_f64(closure, 0);
+    crate::promise::js_promise_resolve(
+        crate::value::js_nanbox_get_pointer(promise) as *mut crate::promise::Promise,
+        exists,
+    );
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
 /// `fs.readdir(path[, options], callback)` — sync readdir + immediate callback.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_readdir_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
@@ -723,6 +764,42 @@ pub extern "C" fn js_fs_readlink_callback(path_value: f64, arg1: f64, arg2: f64)
 crate::realm_decl! { "node:fs.realpath", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); reads(field(arg(1), encoding)); coerce(arg(2), ShallowInspect); calls(arg(1), this = prim(undefined), args = [prim(null), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(2), this = prim(undefined), args = [prim(null), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(1), this = prim(undefined), args = [runtime_error], throws = host); calls(arg(2), this = prim(undefined), args = [runtime_error], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_realpath_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
+    realpath_callback(path_value, arg1, arg2, "lstat")
+}
+
+/// The function that `fs.realpath` carries as `native`. The record sits here
+/// because the realm manifest finds it by the path of its body's own module.
+pub(crate) fn realpath_native_info() -> *const crate::closure::JsFunctionInfo {
+    crate::fn_info!(#[realm("node:fs.realpath.native")] export crate::fs::callbacks::fs_realpath_native, 3; with_declared(3))
+}
+
+/// The function that `fs.realpathSync` carries as `native`.
+pub(crate) fn realpath_sync_native_info() -> *const crate::closure::JsFunctionInfo {
+    crate::fn_info!(#[realm("node:fs.realpathSync.native")] export crate::fs::callbacks::fs_realpath_sync_native, 2; with_declared(2))
+}
+
+/// `fs.realpath.native(path[, options], callback)`: `realpath` of the system.
+extern "C" fn fs_realpath_native(
+    _closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    path_value: f64,
+    arg1: f64,
+    arg2: f64,
+) -> f64 {
+    realpath_callback(path_value, arg1, arg2, "realpath")
+}
+
+/// `fs.realpathSync.native(path[, options])`.
+extern "C" fn fs_realpath_sync_native(
+    _closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    path_value: f64,
+    options: f64,
+) -> f64 {
+    crate::fs::js_fs_realpath_promises_dispatch(path_value, options)
+}
+
+fn realpath_callback(path_value: f64, arg1: f64, arg2: f64, syscall: &'static str) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
     let options = if extract_closure_ptr(arg1).is_null() {
@@ -731,7 +808,7 @@ pub extern "C" fn js_fs_realpath_callback(path_value: f64, arg1: f64, arg2: f64)
         f64::from_bits(TAG_UNDEFINED)
     };
     let cb = callback_or_arg2(arg1, arg2);
-    let value = match crate::fs::js_fs_realpath_value_result(path_value, options, "lstat") {
+    let value = match crate::fs::js_fs_realpath_value_result(path_value, options, syscall) {
         Ok(value) => value,
         Err(err_val) => {
             unsafe { call_cb_err2(cb, err_val.value()) };
@@ -926,7 +1003,19 @@ pub extern "C" fn js_fs_ftruncate_callback(fd_value: f64, len_value: f64, callba
     f64::from_bits(TAG_UNDEFINED)
 }
 
-// `fs.fsync(fd, callback)` — sync fsync + immediate callback.
+/// The callback gets `null`, or the error, once the disk has answered.
+fn sync_then_call(fd: i32, data_only: bool, callback: *const ClosureHeader) {
+    let callback = crate::value::js_nanbox_pointer(callback as i64);
+    request_sync(fd, data_only, callback, |callback, error| {
+        let callback = extract_closure_ptr(callback);
+        match error {
+            None => call_cb0(callback),
+            Some(error) => unsafe { call_cb_err1(callback, error) },
+        }
+    });
+}
+
+// `fs.fsync(fd, callback)` — on the blocking pool, see `sync_request`.
 crate::realm_decl! { "node:fs.fsync", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); calls(arg(1), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fsync_callback(fd_value: f64, callback: f64) -> f64 {
@@ -937,16 +1026,11 @@ pub extern "C" fn js_fs_fsync_callback(fd_value: f64, callback: f64) -> f64 {
         unsafe { call_cb_err1(cb, err_val) };
         return f64::from_bits(TAG_UNDEFINED);
     }
-    unsafe {
-        match crate::fs::fsync_result(fd_value as i32) {
-            Ok(()) => call_cb0(cb),
-            Err(err_val) => call_cb_err1(cb, err_val.value()),
-        }
-    }
+    sync_then_call(fd_value as i32, false, cb);
     f64::from_bits(TAG_UNDEFINED)
 }
 
-// `fs.fdatasync(fd, callback)`.
+// `fs.fdatasync(fd, callback)` — the same.
 crate::realm_decl! { "node:fs.fdatasync", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); calls(arg(1), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fdatasync_callback(fd_value: f64, callback: f64) -> f64 {
@@ -957,12 +1041,7 @@ pub extern "C" fn js_fs_fdatasync_callback(fd_value: f64, callback: f64) -> f64 
         unsafe { call_cb_err1(cb, err_val) };
         return f64::from_bits(TAG_UNDEFINED);
     }
-    unsafe {
-        match crate::fs::fdatasync_result(fd_value as i32) {
-            Ok(()) => call_cb0(cb),
-            Err(err_val) => call_cb_err1(cb, err_val.value()),
-        }
-    }
+    sync_then_call(fd_value as i32, true, cb);
     f64::from_bits(TAG_UNDEFINED)
 }
 
@@ -1103,7 +1182,7 @@ pub(crate) fn fs_read(args: [f64; 6], count: usize) -> f64 {
     let io = if count > 4 {
         IoArgs::given(&scope, [arg(2), arg(3), arg(4)])
     } else {
-        let options = options.map_or(ABSENT, &arg);
+        let options = options.map_or(ABSENT, arg);
         if !is_undefined_value(options) {
             validate_nullable_options(options);
         }

@@ -57,7 +57,7 @@ fn a_canonical_lists_family_lives_on_its_node_whatever_the_holder() {
         assert_eq!(record.keys_node(), keys.node());
         assert!(on_node_family(keys.node(), carried));
         let inner = crate::state::state().shapes.inner.borrow();
-        assert!(inner.owned_families.get(&(keys.as_ptr() as u64)).is_none());
+        assert!(!inner.owned_families.contains_key(&(keys.as_ptr() as u64)));
     }
 }
 

@@ -9,7 +9,7 @@
 //! boundary a boundary rather than a cut.
 //!
 //! The split exists because `new.rs` reached 1,988 lines against
-//! `scripts/check_file_size.sh`'s 2,000-line cap, and the Layer 1 rooting
+//! `scripts/check/check_file_size.sh`'s 2,000-line cap, and the Layer 1 rooting
 //! migration (#7615) has to ADD lines to it — `refresh_rooted_args` and the
 //! `temp_root_scope_*` marker become a `RootedGroup`. Doing the move as its
 //! own commit keeps that diff readable: this file has no rooting decision in
@@ -303,7 +303,6 @@ pub(crate) fn class_born_on_family(ctx: &FnCtx<'_>, _class: &Class, cid: u32) ->
     // has ONE layout, decided at compile time, for a birth in any module: no
     // birth tests the parent at run time.
     ctx.program_layouts.families.contains_key(&cid)
-        && crate::layout_desc::layouts_enabled(true, ctx.target_triple)
 }
 
 fn emit_instance_alloc_inner(

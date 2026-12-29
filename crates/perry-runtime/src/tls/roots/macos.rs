@@ -8,7 +8,7 @@
 use super::macos_policy::{
     DomainSettings, Trust, append_unique, dictionary_trust, expired, selected_by_trust,
 };
-use perry_base64::Engine;
+use perry_codec::base64::Engine;
 use std::collections::HashSet;
 use std::ffi::{c_char, c_void};
 use std::ptr;
@@ -20,7 +20,7 @@ type Cf = *const c_void;
 type Release = unsafe extern "C" fn(Cf);
 
 fn pem(der: &[u8]) -> String {
-    let encoded = perry_base64::engine::general_purpose::STANDARD.encode(der);
+    let encoded = perry_codec::base64::engine::general_purpose::STANDARD.encode(der);
     let mut result = String::from("-----BEGIN CERTIFICATE-----\n");
     for line in encoded.as_bytes().chunks(64) {
         // Base64 output is ASCII by construction.

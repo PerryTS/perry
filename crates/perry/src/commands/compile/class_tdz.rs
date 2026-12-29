@@ -141,10 +141,10 @@ fn link(
         if bindings.contains_key(&key) {
             continue;
         }
-        if let Some(module) = modules.get_mut(&origin.module) {
-            if let Some(name) = class_tdz::export_binding(module, &origin.class) {
-                bindings.insert(key, name);
-            }
+        if let Some(module) = modules.get_mut(&origin.module)
+            && let Some(name) = class_tdz::export_binding(module, &origin.class)
+        {
+            bindings.insert(key, name);
         }
     }
 
@@ -617,10 +617,10 @@ pub(super) fn components(
         count: 0,
     };
     for path in paths {
-        if let Some((node, _)) = edges.get_key_value(path) {
-            if !state.index.contains_key(node) {
-                visit(&mut state, node);
-            }
+        if let Some((node, _)) = edges.get_key_value(path)
+            && !state.index.contains_key(node)
+        {
+            visit(&mut state, node);
         }
     }
     state.out
@@ -833,7 +833,7 @@ mod tests {
             .expect("the reader imports the marker");
         let mut module = PathBuf::from("/p/a.ts");
         for _ in 0..4 {
-            if module == PathBuf::from("/p/owner.ts") {
+            if module == *"/p/owner.ts" {
                 break;
             }
             let (source, imported) = modules[&module]

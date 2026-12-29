@@ -529,14 +529,21 @@ impl Model {
             return t;
         }
         let t = self.toks.len() as Tok;
-        if let TokKind::Obj(tm, ctx) = k {
-            if ctx != NO_CTX {
-                self.site_toks.entry(tm).or_default().push(t);
-            }
+        if let TokKind::Obj(tm, ctx) = k
+            && ctx != NO_CTX
+        {
+            self.site_toks.entry(tm).or_default().push(t);
         }
         let shape = self.declarations.resolve(&k, self);
         self.toks.push(k.clone(), shape);
         self.tok_index.insert(k, t);
+        if !self.source_text_off && crate::builtins::runs_source_text(self, t) {
+            let w = (t >> 6) as usize;
+            if self.source_text_bits.len() <= w {
+                self.source_text_bits.resize(w + 1, 0);
+            }
+            self.source_text_bits[w] |= 1 << (t & 63);
+        }
         self.builtin_token_created(t);
         t
     }

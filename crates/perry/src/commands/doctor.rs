@@ -141,22 +141,22 @@ fn classify_clang(
         .and_then(|output| output.lines().next())
         .unwrap_or("unknown clang version");
     let major = version_output.and_then(perry_codegen::linker::parse_clang_major_version);
-    if let Some(major) = major {
-        if major < perry_codegen::linker::MINIMUM_CLANG_MAJOR {
-            return CheckResult {
-                name: CLANG_CHECK.to_string(),
-                status: unusable_clang(external_backend),
-                details: Some(format!(
-                    "{} at {} is too old ({} < {}); install clang-{}+ or set \
+    if let Some(major) = major
+        && major < perry_codegen::linker::MINIMUM_CLANG_MAJOR
+    {
+        return CheckResult {
+            name: CLANG_CHECK.to_string(),
+            status: unusable_clang(external_backend),
+            details: Some(format!(
+                "{} at {} is too old ({} < {}); install clang-{}+ or set \
                      PERRY_LLVM_CLANG to a supported binary",
-                    version,
-                    path.display(),
-                    major,
-                    perry_codegen::linker::MINIMUM_CLANG_MAJOR,
-                    perry_codegen::linker::MINIMUM_CLANG_MAJOR,
-                )),
-            };
-        }
+                version,
+                path.display(),
+                major,
+                perry_codegen::linker::MINIMUM_CLANG_MAJOR,
+                perry_codegen::linker::MINIMUM_CLANG_MAJOR,
+            )),
+        };
     }
     if major.is_none() {
         return CheckResult {

@@ -67,11 +67,11 @@ fn module_with_init(init: Vec<Stmt>) -> Module {
 /// typed array to it keeps the binding sealed (`collectors/sealed_buffers.rs`).
 fn add_callee_stubs(m: &mut Module) {
     fn visit_expr(e: &Expr, out: &mut HashMap<u32, usize>) {
-        if let Expr::Call { callee, args, .. } = e {
-            if let Expr::FuncRef(f) = callee.as_ref() {
-                let n = out.entry(*f).or_insert(0);
-                *n = (*n).max(args.len());
-            }
+        if let Expr::Call { callee, args, .. } = e
+            && let Expr::FuncRef(f) = callee.as_ref()
+        {
+            let n = out.entry(*f).or_insert(0);
+            *n = (*n).max(args.len());
         }
         perry_hir::walker::walk_expr_children(e, &mut |c| visit_expr(c, out));
     }

@@ -953,13 +953,12 @@ pub(super) fn proxy_for(url: &url::Url) -> Result<Option<url::Url>, Declined> {
         // route derives that header from the proxy URL's userinfo, so a token
         // that is a `Basic <base64>` is folded back into the URL rather than
         // carried as a second channel.
-        if let Some(token) = token {
-            if let Some(encoded) = token.strip_prefix("Basic ") {
-                if let Some((user, pass)) = decode_basic(encoded) {
-                    let _ = parsed.set_username(&user);
-                    let _ = parsed.set_password(Some(&pass));
-                }
-            }
+        if let Some(token) = token
+            && let Some(encoded) = token.strip_prefix("Basic ")
+            && let Some((user, pass)) = decode_basic(encoded)
+        {
+            let _ = parsed.set_username(&user);
+            let _ = parsed.set_password(Some(&pass));
         }
         return Ok(Some(parsed));
     }
@@ -1002,8 +1001,8 @@ fn global_dispatcher_proxy() -> Option<(String, Option<String>)> {
 
 /// Split a `Basic` credential back into user and password.
 fn decode_basic(encoded: &str) -> Option<(String, String)> {
-    use perry_base64::Engine;
-    let raw = perry_base64::engine::general_purpose::STANDARD
+    use perry_codec::base64::Engine;
+    let raw = perry_codec::base64::engine::general_purpose::STANDARD
         .decode(encoded.trim())
         .ok()?;
     let text = String::from_utf8(raw).ok()?;
@@ -1028,12 +1027,12 @@ fn deliver(engine: &mut Engine, id: u64, outcome: Outcome) {
         Outcome::Err(_) => FAILED.fetch_add(1, Ordering::Relaxed),
     };
     let sink = req.sink;
-    if let Some(key) = req.spec.abort_key {
-        if let Some(list) = engine.aborts.get_mut(&key) {
-            list.retain(|other| *other != id);
-            if list.is_empty() {
-                engine.aborts.remove(&key);
-            }
+    if let Some(key) = req.spec.abort_key
+        && let Some(list) = engine.aborts.get_mut(&key)
+    {
+        list.retain(|other| *other != id);
+        if list.is_empty() {
+            engine.aborts.remove(&key);
         }
     }
     flush_emissions(engine, id);

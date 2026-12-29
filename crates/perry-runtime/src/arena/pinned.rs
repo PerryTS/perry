@@ -8,7 +8,7 @@
 //! whole heap to find a handful of pins.
 //!
 //! The summary is set by the pin setters in `gc/pin.rs` (the only sanctioned
-//! writers of the header bit, enforced by `scripts/gc_pin_sites.py`) and
+//! writers of the header bit, enforced by `scripts/check/gc_pin_sites.py`) and
 //! cleared by [`collect_pinned_arena_headers`] when it walks a block and finds
 //! no pinned header left in it. A pinned object is never swept, so a block
 //! holding one is never reset; a set summary on a reset block only costs one

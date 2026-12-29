@@ -313,44 +313,40 @@ impl Model {
                             );
                         }
                     }
-                } else if sym_part {
-                    if self.index_store_done.insert((n, o, src, site, 6)) {
-                        if self.prov.is_some()
-                            && crate::provenance::env("PERRY_FACTS_WHY_SYMREAD").is_some()
-                        {
-                            eprintln!(
-                                "WHY SYMSTORE n{n} [{}|{}] obj=t{o} src=n{src} syms={} work={}",
-                                self.labels.get(n as usize).copied().unwrap_or("?"),
-                                self.why_fn(n),
-                                self.nodes[n as usize].syms,
-                                self.work.get()
-                            );
-                        }
-                        let key = Key::Any(self.any_symbol_shape());
-                        self.cons(
-                            o,
-                            Cons::Store {
-                                key,
-                                src,
-                                site,
-                                region,
-                            },
+                } else if sym_part && self.index_store_done.insert((n, o, src, site, 6)) {
+                    if self.prov.is_some()
+                        && crate::provenance::env("PERRY_FACTS_WHY_SYMREAD").is_some()
+                    {
+                        eprintln!(
+                            "WHY SYMSTORE n{n} [{}|{}] obj=t{o} src=n{src} syms={} work={}",
+                            self.labels.get(n as usize).copied().unwrap_or("?"),
+                            self.why_fn(n),
+                            self.nodes[n as usize].syms,
+                            self.work.get()
                         );
                     }
+                    let key = Key::Any(self.any_symbol_shape());
+                    self.cons(
+                        o,
+                        Cons::Store {
+                            key,
+                            src,
+                            site,
+                            region,
+                        },
+                    );
                 }
-                if digits {
-                    if self.index_store_done.insert((n, o, src, site, 5)) {
-                        let key = self.digits_key();
-                        self.cons(
-                            o,
-                            Cons::Store {
-                                key,
-                                src,
-                                site,
-                                region,
-                            },
-                        );
-                    }
+                if digits && self.index_store_done.insert((n, o, src, site, 5)) {
+                    let key = self.digits_key();
+                    self.cons(
+                        o,
+                        Cons::Store {
+                            key,
+                            src,
+                            site,
+                            region,
+                        },
+                    );
                 }
                 if any && self.index_store_done.insert((n, o, src, site, kind)) {
                     // Diagnostic (off: one flag read): why a store keeps the any key.

@@ -87,14 +87,14 @@ impl<'a> Gen<'a> {
         }
         let Some(c) = self
             .classes_of(mi as usize)
-            .into_iter()
+            .iter()
             .find(|c| c.name == name && !c.is_nested)
         else {
             return Resolved::Other;
         };
         // The only local a never-assigned class declaration has is the
         // immutable one holding the class itself.
-        let written = self.init_of(mi as usize).into_iter().any(|s| match s {
+        let written = self.init_of(mi as usize).iter().any(|s| match s {
             Stmt::Let {
                 name: n,
                 mutable,

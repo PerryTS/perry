@@ -15,11 +15,12 @@ crate-type = ["rlib"]
 perry-runtime = { workspace = true }
 semver.workspace = true
 sha2 = "0.11"
-perry-hex.workspace = true
-perry-base64.workspace = true
+perry-codec.workspace = true
 ed25519-dalek = "3.0"
 
 [dev-dependencies]
+# These tests link the runtime without a compiled program.
+perry-runtime = { workspace = true, features = ["test-layout-descriptors"] }
 tempfile.workspace = true
 
 # Detached spawn (the only thing this crate used libc for) now routes

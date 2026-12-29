@@ -2,12 +2,6 @@
 
 use super::*;
 
-/// With `PERRY_PACKED_LOOP_ABRUPT=0`, any abrupt statement keeps the loop on the generic
-/// path.
-fn packed_loop_abrupt_enabled() -> bool {
-    perry_hir::fact_flags::switch_on("PERRY_PACKED_LOOP_ABRUPT")
-}
-
 pub(super) fn stmt_is_packed_f64_loop_safe(
     ctx: &FnCtx<'_>,
     stmt: &Stmt,
@@ -59,15 +53,12 @@ pub(super) fn stmt_is_packed_f64_loop_safe(
         // do: admitting it made
         //   outer: for (r…) { for (i…) { s += a[i]; if (a[i] === 10 && r === 2) break outer; } }
         // return 4032 instead of 4087, silently dropping the partial iteration.
-        Stmt::Break | Stmt::Continue => packed_loop_abrupt_enabled(),
+        Stmt::Break | Stmt::Continue => true,
         // Same argument, once the returned expression itself is safe — it is
         // evaluated in the loop body like any other operand.
-        Stmt::Return(value, _) => {
-            packed_loop_abrupt_enabled()
-                && value
-                    .as_ref()
-                    .is_none_or(|expr| expr_is_packed_f64_loop_safe(ctx, expr, arr_id, counter_id))
-        }
+        Stmt::Return(value, _) => value
+            .as_ref()
+            .is_none_or(|expr| expr_is_packed_f64_loop_safe(ctx, expr, arr_id, counter_id)),
         // `throw` stays out. Admitting it (#9185) was a silent wrong answer:
         // `break`/`continue`/`return` leave the clone through normal CFG edges
         // that flush the loop-carried locals back to their frame slots, but an
@@ -106,10 +97,7 @@ pub(super) fn stmt_is_packed_f64_loop_safe(
         // The accumulator writeback this needs is emitted at the throw site by
         // `flush_packed_accumulator_locals`; without it this admission is the
         // #9185 wrong answer.
-        Stmt::Throw(value) => {
-            packed_loop_abrupt_enabled()
-                && throw_operand_cannot_unwind(ctx, value, arr_id, counter_id)
-        }
+        Stmt::Throw(value) => throw_operand_cannot_unwind(ctx, value, arr_id, counter_id),
         Stmt::LabeledBreak(_)
         | Stmt::LabeledContinue(_)
         | Stmt::While { .. }
@@ -318,7 +306,7 @@ fn expr_is_packed_f64_loop_safe(
 /// `expr_is_packed_f64_loop_safe` (never from the store matchers) buys: a side
 /// exit re-executes the iteration in the slow clone, which is harmless for
 /// reads and would double-apply a store. `sum = sum + arr[i] + arr[j]` in
-/// `benchmarks/suite/10_nested_loops.ts` is exactly this shape, and paid two
+/// `benchmarks/arrays/nested-loops.ts` is exactly this shape, and paid two
 /// typed-feedback guard calls plus two boxed fallbacks per iteration for it.
 pub(in crate::stmt) fn is_packed_f64_loop_foreign_read_index(
     ctx: &FnCtx<'_>,

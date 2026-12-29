@@ -77,9 +77,10 @@ pub(super) fn source_for_app(
         return None;
     }
     #[cfg(feature = "backend-swiftui")]
-    let source =
-        perry_codegen_swiftui::emit_app_intents(ctx.native_modules.values().flat_map(|m| &m.tools))
-            .map_err(|e| e.to_string());
+    let source = perry_codegen_widget::swiftui::emit_app_intents(
+        ctx.native_modules.values().flat_map(|m| &m.tools),
+    )
+    .map_err(|e| e.to_string());
     #[cfg(not(feature = "backend-swiftui"))]
     let source = Err("this perry is built without the `backend-swiftui` feature".to_string());
     source

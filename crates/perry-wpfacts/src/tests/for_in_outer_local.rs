@@ -30,7 +30,7 @@ fn a_named_read_in_the_body_reaches_the_return() {
     let r = zz(
         "function w(src: any) { let r: any = 0; for (const p in src) { r = src.a; } return r; }\nconst x = w({ a: new Mk() }); console.log(x.zz());\n",
     );
-    assert!(r.contains(&"t.ts:Mk".to_string()), "{r:?}");
+    assert!(r.iter().any(|i| i == "t.ts:Mk"), "{r:?}");
 }
 
 #[test]
@@ -38,7 +38,7 @@ fn a_keyed_read_in_the_body_reaches_the_return() {
     let r = zz(
         "function walk(src: any) { let r: any = 0; for (const p in src) { r = src[p]; } return r; }\nconst x = walk({ a: new Mk() }); console.log(x.zz());\n",
     );
-    assert!(r.contains(&"t.ts:Mk".to_string()), "{r:?}");
+    assert!(r.iter().any(|i| i == "t.ts:Mk"), "{r:?}");
 }
 
 #[test]
@@ -46,7 +46,7 @@ fn a_class_instance_walked_reaches_the_return() {
     let r = zz(
         "class Hd { a: any = new Mk(); }\nfunction walk(src: any) { let r: any = 0; for (const p in src) { r = src[p]; } return r; }\nconst x = walk(new Hd()); console.log(x.zz());\n",
     );
-    assert!(r.contains(&"t.ts:Mk".to_string()), "{r:?}");
+    assert!(r.iter().any(|i| i == "t.ts:Mk"), "{r:?}");
 }
 
 /// Two calls: each run of the enclosing function gets its own body runs,
@@ -57,7 +57,7 @@ fn each_call_of_the_enclosing_function_gets_its_value() {
         "function walk(src: any) { let r: any = 0; for (const p in src) { r = src[p]; } return r; }\nconst x = walk({ a: new Mk() }); const y = walk({ b: new Nk() }); console.log(x.zz(), y.zz());\n",
     );
     assert!(
-        r.contains(&"t.ts:Mk".to_string()) && r.contains(&"t.ts:Nk".to_string()),
+        r.iter().any(|i| i == "t.ts:Mk") && r.iter().any(|i| i == "t.ts:Nk"),
         "{r:?}"
     );
 }
@@ -68,7 +68,7 @@ fn a_write_under_a_test_in_the_body_reaches_the_return() {
     let r = zz(
         "function w(src: any) { let r: any = 0; for (const p in src) { if (p === \"a\") { r = src[p]; } } return r; }\nconst x = w({ a: new Mk() }); console.log(x.zz());\n",
     );
-    assert!(r.contains(&"t.ts:Mk".to_string()), "{r:?}");
+    assert!(r.iter().any(|i| i == "t.ts:Mk"), "{r:?}");
 }
 
 /// `let r;` with no initializer: the same.
@@ -77,5 +77,5 @@ fn a_local_without_initializer_reaches_the_return() {
     let r = zz(
         "function walk(src: any) { let r: any; for (const p in src) { r = src[p]; } return r; }\nconst x = walk({ a: new Mk() }); console.log(x.zz());\n",
     );
-    assert!(r.contains(&"t.ts:Mk".to_string()), "{r:?}");
+    assert!(r.iter().any(|i| i == "t.ts:Mk"), "{r:?}");
 }

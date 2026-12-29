@@ -25,10 +25,10 @@ fn eden_block_index(addr: usize) -> Option<usize> {
 fn fill_eden_through_block(target: usize) -> usize {
     for _ in 0..4_000_000 {
         let filler = crate::array::js_array_alloc(64) as usize;
-        if let Some(index) = eden_block_index(filler) {
-            if index >= target {
-                return index;
-            }
+        if let Some(index) = eden_block_index(filler)
+            && index >= target
+        {
+            return index;
         }
     }
     panic!("filler never reached Eden block {target}");

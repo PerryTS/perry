@@ -15,7 +15,10 @@
 //! an accessor can run with `this`). Conservative by construction:
 //! everything unrecognised closes the phase.
 
-use perry_hir::walker::walk_expr_children;
+use perry_hir::walker::{
+    any_expr_child, expr_writes_local_itself, stmt_any_expr, stmt_for_each_child,
+    stmt_writes_local_itself, walk_expr_children,
+};
 use perry_hir::{Class, Expr, Stmt};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -218,6 +221,10 @@ struct W<'a> {
     /// Rule S: the setter each key resolves to through the class's chain
     /// (`Gen::chain_setters`); `None`: rule S off.
     setters: Option<&'a BTreeMap<String, &'a perry_hir::Function>>,
+    /// The walk of [`own_keys`].
+    own: bool,
+    /// Its `var` aliases ([`this_vars`]): a use of one is that use of `this`.
+    this_vars: BTreeSet<perry_hir::types::LocalId>,
 }
 
 /// Rule M: the methods of `c` a `this.m()` in its constructor may be
@@ -472,7 +479,6 @@ pub fn analyze_closure(params: &[perry_hir::Param], body: &[Stmt], pairs: bool) 
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn analyze_body<'a>(
     shapes: &'a BTreeMap<String, Vec<String>>,
     fields: &[(&Option<Expr>, Option<&str>)],
@@ -491,7 +497,6 @@ fn analyze_body<'a>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn analyze_body_i<'a>(
     shapes: &'a BTreeMap<String, Vec<String>>,
     fields: &[(&Option<Expr>, Option<&str>)],
@@ -507,31 +512,14 @@ fn analyze_body_i<'a>(
     pairs: bool,
 ) -> CtorPhase {
     let mut w = W {
-        pairs,
         inert,
         setters,
-        callees,
-        visiting: Vec::new(),
-        present,
         class_ctor,
-        shapes,
-        ph: CtorPhase::default(),
         methods,
-        late: BTreeSet::new(),
-        read_before: BTreeSet::new(),
-        exits: Vec::new(),
         order,
-        aliases: BTreeSet::new(),
-        alias_pending: BTreeSet::new(),
-        alias_early: BTreeSet::new(),
+        ..W::new(shapes, present, callees, pairs)
     };
-    let mut st = St {
-        open: true,
-        assigned: BTreeSet::new(),
-        top: 0,
-        disordered: false,
-        supered: false,
-    };
+    let mut st = St::start();
     // A base constructor defines its fields right after binding `this`,
     // before the parameter defaults run (node: field, then param). A derived
     // one evaluates its parameter defaults first, but `this` is unbound
@@ -562,40 +550,168 @@ fn analyze_body_i<'a>(
     // alias's own statement; its capture of the alias is a use of `this`
     // from the alias's statement on (`alias_early`).
     w.prescan_aliases(body);
-    w.stmts(&mut st, body);
-    w.exits.push(st.assigned.clone());
-    w.ph.disordered |= st.disordered;
-    let mut definite: Option<BTreeSet<String>> = None;
-    for e in &w.exits {
-        definite = Some(match definite {
-            None => e.clone(),
-            Some(d) => d.intersection(e).cloned().collect(),
-        });
+    w.finish(st, body)
+}
+
+/// Rule FN-OWN: the keys every object a constructor function hands out owns
+/// (`new f()`), and the keys its body reads through the prototype chain
+/// first. They answer one question, whether a [[Get]] of the key passes the
+/// object (`Model::fn_own_sure`); they are no birth layout.
+///
+/// Three forms that [`analyze_closure`] takes as an observation are none here:
+/// - `var x = this`, `x` written nowhere else, and each use of `x` as the
+///   same use of `this`;
+/// - `this instanceof C`: only a `@@hasInstance` of the program sees `this`
+///   (`Model::has_instance_hooks`);
+/// - `return new C(..)` before an observation: `new` gives an object, so the
+///   caller never sees this one (ECMA-262 10.2.2 step 10).
+pub(crate) fn own_keys(
+    params: &[perry_hir::Param],
+    body: &[Stmt],
+    pairs: bool,
+) -> (Vec<String>, Vec<String>) {
+    let (shapes, present, callees) = (BTreeMap::new(), BTreeSet::new(), BTreeMap::new());
+    let this_vars = this_vars(params, body);
+    let mut w = W {
+        own: true,
+        inert: true,
+        aliases: this_vars.clone(),
+        alias_pending: this_vars.clone(),
+        this_vars,
+        ..W::new(&shapes, &present, &callees, pairs)
+    };
+    let mut st = St::start();
+    for d in params.iter().filter_map(|p| p.default.as_ref()) {
+        w.expr(&mut st, d);
     }
-    let definite = definite.unwrap_or_default();
-    w.ph.definite = definite
-        .into_iter()
-        .filter(|k| !w.late.contains(k) && !w.read_before.contains(k))
-        .filter(|k| !w.ph.out_of_order.contains(k))
-        // Declared fields are reported by the caller; keep ctor keys only.
-        .filter(|k| w.ph.assigned_order.contains(k))
-        .collect();
-    // BD-A holds only for a define whose keys are all definite: one some run
-    // skips (a branch, a loop body) or that runs after an observation is a
-    // define on an object that may lack the key, as before (a post-birth add).
-    let dropped: Vec<usize> =
-        w.ph.birth_defines
-            .iter()
-            .filter(|(_, ks)| !ks.iter().all(|(k, _)| w.ph.definite.contains(k)))
-            .map(|(&id, _)| id)
+    let ph = w.finish(st, body);
+    (ph.definite, ph.inert_reads.into_iter().collect())
+}
+
+/// The locals of `body` that hold `this` from one top-level declaration on
+/// and nothing but `undefined` (a hoisted `var`) before it, and are written
+/// nowhere else.
+fn this_vars(params: &[perry_hir::Param], body: &[Stmt]) -> BTreeSet<perry_hir::types::LocalId> {
+    body.iter()
+        .enumerate()
+        .filter_map(|(at, s)| match s {
+            Stmt::Let {
+                id,
+                init: Some(Expr::This),
+                ..
+            } => Some((at, *id)),
+            _ => None,
+        })
+        .filter(|&(at, id)| {
+            let hoisted = |s: &Stmt| {
+                matches!(s, Stmt::Let { id: l, init: None | Some(Expr::Undefined), .. } if *l == id)
+            };
+            !params.iter().any(|p| p.id == id)
+                && body[..at].iter().all(|s| hoisted(s) || !writes(s, id))
+                && !body[at + 1..].iter().any(|s| writes(s, id))
+        })
+        .map(|(_, id)| id)
+        .collect()
+}
+
+/// Some code in `s`, closures included, may write local `id`.
+fn writes(s: &Stmt, id: perry_hir::types::LocalId) -> bool {
+    fn ex(e: &Expr, id: perry_hir::types::LocalId) -> bool {
+        expr_writes_local_itself(e, id)
+            || any_expr_child(e, |c| ex(c, id))
+            || matches!(e, Expr::Closure { body, .. } if body.iter().any(|s| writes(s, id)))
+    }
+    let mut found = stmt_writes_local_itself(s, id) || stmt_any_expr(s, &mut |e| ex(e, id));
+    stmt_for_each_child(s, &mut |c| found = found || writes(c, id));
+    found
+}
+
+impl St {
+    fn start() -> Self {
+        St {
+            open: true,
+            assigned: BTreeSet::new(),
+            top: 0,
+            disordered: false,
+            supered: false,
+        }
+    }
+}
+
+impl<'a> W<'a> {
+    /// A walk that has seen nothing, with every optional rule off.
+    fn new(
+        shapes: &'a BTreeMap<String, Vec<String>>,
+        present: &'a BTreeSet<String>,
+        callees: &'a BTreeMap<String, &'a perry_hir::Function>,
+        pairs: bool,
+    ) -> Self {
+        W {
+            pairs,
+            shapes,
+            ph: CtorPhase::default(),
+            methods: BTreeSet::new(),
+            late: BTreeSet::new(),
+            read_before: BTreeSet::new(),
+            exits: Vec::new(),
+            class_ctor: false,
+            order: None,
+            present,
+            aliases: BTreeSet::new(),
+            alias_pending: BTreeSet::new(),
+            alias_early: BTreeSet::new(),
+            callees,
+            visiting: Vec::new(),
+            inert: false,
+            setters: None,
+            own: false,
+            this_vars: BTreeSet::new(),
+        }
+    }
+
+    /// `e` is `this`, or one of [`Self::this_vars`].
+    fn is_this(&self, e: &Expr) -> bool {
+        matches!(e, Expr::This) || matches!(e, Expr::LocalGet(id) if self.this_vars.contains(id))
+    }
+
+    /// Walks `body` from `st` and settles what holds on every exit.
+    fn finish(mut self, mut st: St, body: &[Stmt]) -> CtorPhase {
+        let w = &mut self;
+        w.stmts(&mut st, body);
+        w.exits.push(st.assigned.clone());
+        w.ph.disordered |= st.disordered;
+        let mut definite: Option<BTreeSet<String>> = None;
+        for e in &w.exits {
+            definite = Some(match definite {
+                None => e.clone(),
+                Some(d) => d.intersection(e).cloned().collect(),
+            });
+        }
+        let definite = definite.unwrap_or_default();
+        w.ph.definite = definite
+            .into_iter()
+            .filter(|k| !w.late.contains(k) && !w.read_before.contains(k))
+            .filter(|k| !w.ph.out_of_order.contains(k))
+            // Declared fields are reported by the caller; keep ctor keys only.
+            .filter(|k| w.ph.assigned_order.contains(k))
             .collect();
-    for id in dropped {
-        let ks = w.ph.birth_defines.remove(&id).unwrap_or_default();
-        w.ph.phase_stores.remove(&id);
-        w.ph.assigned_order
-            .retain(|k| !ks.iter().any(|(x, _)| x == k));
+        // BD-A holds only for a define whose keys are all definite: one some run
+        // skips (a branch, a loop body) or that runs after an observation is a
+        // define on an object that may lack the key, as before (a post-birth add).
+        let dropped: Vec<usize> =
+            w.ph.birth_defines
+                .iter()
+                .filter(|(_, ks)| !ks.iter().all(|(k, _)| w.ph.definite.contains(k)))
+                .map(|(&id, _)| id)
+                .collect();
+        for id in dropped {
+            let ks = w.ph.birth_defines.remove(&id).unwrap_or_default();
+            w.ph.phase_stores.remove(&id);
+            w.ph.assigned_order
+                .retain(|k| !ks.iter().any(|(x, _)| x == k));
+        }
+        self.ph
     }
-    w.ph
 }
 
 impl<'a> W<'a> {
@@ -772,7 +888,6 @@ impl<'a> W<'a> {
             // Rule L: `const scope = this` binds the value and runs no code.
             Stmt::Let {
                 id,
-                mutable: false,
                 init: Some(Expr::This),
                 ..
             } if self.aliases.contains(id) => {
@@ -793,6 +908,10 @@ impl<'a> W<'a> {
             Stmt::Return(e, _) => {
                 if let Some(e) = e {
                     self.expr(st, e);
+                }
+                let made = matches!(e, Some(Expr::New { .. } | Expr::NewDynamic { .. }));
+                if self.own && st.open && made {
+                    return;
                 }
                 self.exits.push(st.assigned.clone());
                 self.ph.disordered |= st.disordered;
@@ -938,10 +1057,10 @@ impl<'a> W<'a> {
                 }
                 // No case matched and there is no `default`: the switch is
                 // left with the dispatch's keys.
-                if !cases.iter().any(|c| c.test.is_none()) {
-                    if let Some(e) = exits.as_mut() {
-                        e.push(st.assigned.clone());
-                    }
+                if !cases.iter().any(|c| c.test.is_none())
+                    && let Some(e) = exits.as_mut()
+                {
+                    e.push(st.assigned.clone());
                 }
                 st.open = open;
                 st.join_order(&through);
@@ -1025,6 +1144,24 @@ impl<'a> W<'a> {
     fn expr(&mut self, st: &mut St, e: &Expr) {
         match e {
             Expr::This => self.leak(st),
+            Expr::ArrayPush { array_id: id, .. }
+            | Expr::ArrayPushSpread { array_id: id, .. }
+            | Expr::ArrayUnshift { array_id: id, .. }
+            | Expr::ArraySplice { array_id: id, .. }
+            | Expr::ArrayCopyWithin { array_id: id, .. }
+            | Expr::ArrayPop(id)
+            | Expr::ArrayShift(id)
+            | Expr::SetAdd { set_id: id, .. }
+                if self.aliases.contains(id) =>
+            {
+                self.leak(st);
+                walk_expr_children(e, &mut |c| self.expr(st, c));
+            }
+            Expr::InstanceOf { expr, ty_expr, .. } if self.own && self.is_this(expr) => {
+                if let Some(t) = ty_expr {
+                    self.expr(st, t);
+                }
+            }
             // MATHB1B: the namespace pair `NamespacePatched(N) ? N.m(…) :
             // <intrinsic>` is the call of the original member, walked as its
             // intrinsic arm (`Gen::namespace_pair`): what a replaced member
@@ -1045,7 +1182,7 @@ impl<'a> W<'a> {
             // their order, its uses of `this` judged as the constructor's.
             Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }
                 if matches!(callee.as_ref(), Expr::PropertyGet { object, property, .. }
-                    if matches!(object.as_ref(), Expr::This) && self.followable(st, property)) =>
+                    if self.is_this(object) && self.followable(st, property)) =>
             {
                 let Expr::PropertyGet { property, .. } = callee.as_ref() else {
                     return;
@@ -1076,7 +1213,7 @@ impl<'a> W<'a> {
             | Expr::RegionCall { callee, .. }
             | Expr::CallSpread { callee, .. }
                 if matches!(callee.as_ref(), Expr::PropertyGet { object, .. }
-                    if matches!(object.as_ref(), Expr::This)) =>
+                    if self.is_this(object)) =>
             {
                 self.leak(st);
                 walk_expr_children(e, &mut |c| self.expr(st, c));
@@ -1095,7 +1232,7 @@ impl<'a> W<'a> {
             // phase closes there.
             Expr::Delete(inner)
                 if matches!(inner.as_ref(), Expr::PropertyGet { object, .. }
-                    if matches!(object.as_ref(), Expr::This)) =>
+                    if self.is_this(object)) =>
             {
                 if let Expr::PropertyGet { property, .. } = inner.as_ref() {
                     st.assigned.remove(property);
@@ -1104,7 +1241,7 @@ impl<'a> W<'a> {
             }
             Expr::PropertyGet {
                 object, property, ..
-            } if matches!(object.as_ref(), Expr::This) => {
+            } if self.is_this(object) => {
                 // Rule K: the read hands out the closure, which holds `this`.
                 if self.ph.closure_keys.contains(property) {
                     self.leak(st);
@@ -1135,7 +1272,7 @@ impl<'a> W<'a> {
                 value,
                 ..
             } if st.open
-                && matches!(object.as_ref(), Expr::This)
+                && self.is_this(object)
                 && !self.setter_key(st, property)
                 && closure_holder(self.shapes, value) =>
             {
@@ -1148,7 +1285,7 @@ impl<'a> W<'a> {
                 property,
                 value,
                 ..
-            } if matches!(object.as_ref(), Expr::This) => {
+            } if self.is_this(object) => {
                 if self.setter_key(st, property) {
                     self.setter_store(st, e, property, value);
                     return;
@@ -1164,8 +1301,8 @@ impl<'a> W<'a> {
                 receiver,
                 ..
             } if st.open
-                && matches!(target.as_ref(), Expr::This)
-                && matches!(receiver.as_ref(), Expr::This)
+                && self.is_this(target)
+                && self.is_this(receiver)
                 && matches!(key.as_ref(), Expr::String(k) if !self.setter_key(st, k))
                 && closure_holder(self.shapes, value) =>
             {
@@ -1181,15 +1318,15 @@ impl<'a> W<'a> {
                 value,
                 receiver,
                 ..
-            } if matches!(target.as_ref(), Expr::This)
-                && matches!(receiver.as_ref(), Expr::This)
+            } if self.is_this(target)
+                && self.is_this(receiver)
                 && matches!(key.as_ref(), Expr::String(_)) =>
             {
-                if let Expr::String(k) = key.as_ref() {
-                    if self.setter_key(st, k) {
-                        self.setter_store(st, e, k, value);
-                        return;
-                    }
+                if let Expr::String(k) = key.as_ref()
+                    && self.setter_key(st, k)
+                {
+                    self.setter_store(st, e, k, value);
+                    return;
                 }
                 self.expr(st, value);
                 if let Expr::String(k) = key.as_ref() {
@@ -1198,7 +1335,7 @@ impl<'a> W<'a> {
             }
             Expr::PropertyUpdate {
                 object, property, ..
-            } if matches!(object.as_ref(), Expr::This) => {
+            } if self.is_this(object) => {
                 if self.ph.closure_keys.contains(property) {
                     self.leak(st);
                 }
@@ -1222,7 +1359,7 @@ impl<'a> W<'a> {
             Expr::ObjectDefineProperty(t, ..) | Expr::ObjectDefineProperties(t, ..)
                 if self.class_ctor
                     && st.open
-                    && matches!(t.as_ref(), Expr::This)
+                    && self.is_this(t)
                     && literal_defines(self.shapes, e)
                         .is_some_and(|ds| ds.iter().all(|d| self.fresh_define(d.0))) =>
             {
@@ -1255,14 +1392,14 @@ impl<'a> W<'a> {
             // value that holds or passes `this` leaks it. The defined key is
             // not assigned: it may be an accessor (an inherited `get` / `set`).
             Expr::ObjectDefineProperty(t, k, d)
-                if matches!(t.as_ref(), Expr::This)
+                if self.is_this(t)
                     && matches!(k.as_ref(), Expr::String(_))
                     && self.data_descriptor(d) =>
             {
                 self.expr(st, d);
             }
             Expr::ObjectDefineProperties(t, ds)
-                if matches!(t.as_ref(), Expr::This)
+                if self.is_this(t)
                     && self.literal_parts(ds).is_some_and(|ps| {
                         ps.iter()
                             .all(|(k, d)| *k != "__proto__" && self.data_descriptor(d))

@@ -125,13 +125,13 @@ pub(crate) fn lower_class_expr(
     // #11153: members of an anonymous class close over the enclosing local.
     // Resolve it dynamically while lowering the body, before capture analysis;
     // the inferred name is not proof that the local holds a template class.
-    if !at_module_top && source_inner_name.is_none() {
-        if let Some(name) = assignment_name.as_ref() {
-            if let Some(local) = ctx.lookup_local(name) {
-                ctx.inferred_class_bindings.remove(name);
-                ctx.inferred_class_bindings.remove_binding(local);
-            }
-        }
+    if !at_module_top
+        && source_inner_name.is_none()
+        && let Some(name) = assignment_name.as_ref()
+        && let Some(local) = ctx.lookup_local(name)
+    {
+        ctx.inferred_class_bindings.remove(name);
+        ctx.inferred_class_bindings.remove_binding(local);
     }
     // Record the source-level inner binding name for the const-assignment
     // guard (assigning to it inside the body throws a TypeError).

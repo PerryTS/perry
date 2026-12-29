@@ -14,7 +14,7 @@
 //!    a. redact successfully,
 //!    b. produce the expected placeholders,
 //!    c. NOT contain any of the forbidden substrings (the raw identifiers,
-//!       string contents, etc.).
+//!    string contents, etc.).
 //!
 //! 2. `reject_corpus` — table of inputs that should already be rejected
 //!    (defence in depth: even if someone wires a future variant that
@@ -221,7 +221,7 @@ fn redact_long_input_truncates_with_ellipsis() {
     // 300 distinct keyword tokens (each token is the preserved keyword
     // `let` — preserved idents survive verbatim, so the redacted output
     // stays long enough to exceed MAX_SNIPPET_LEN and trigger truncation).
-    let long: String = std::iter::repeat("let ").take(80).collect();
+    let long: String = std::iter::repeat_n("let ", 80).collect();
     let r = redact_snippet(&long).unwrap();
     assert!(
         r.chars().count() <= MAX_SNIPPET_LEN,

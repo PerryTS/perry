@@ -494,7 +494,8 @@ impl<'a> Gen<'a> {
             forwards_super: false,
             at_most_once: None,
             parent: fx.f,
-            ret_param: None,
+            ret_own: Vec::new(),
+            ret_rest: crate::model::NO_NODE,
         });
         // A per-key body has no separate HIR deferral point. In a
         // supplied-set solve it would only have been generated when
@@ -703,10 +704,10 @@ impl<'a> Gen<'a> {
     /// - No read or store of the body, and no link `fi` on its holder, may
     ///   run a program accessor (`Cons::ForInAcc` into a probe; a built-in
     ///   accessor runs no program code).
-    /// ⊤ anywhere there opens the gate. The gate only ever opens: the
-    /// ordinary read (`Cons::IdxLoad` with `enumerable: false` on the gate)
-    /// is added, nothing is removed. `None`: the body is not pure, the read
-    /// is the ordinary one.
+    ///   ⊤ anywhere there opens the gate. The gate only ever opens: the
+    ///   ordinary read (`Cons::IdxLoad` with `enumerable: false` on the gate)
+    ///   is added, nothing is removed. `None`: the body is not pure, the read
+    ///   is the ordinary one.
     fn path_watch(&mut self, fx: &Fx, f: &ForIn<'_>, p: &SubjPath) -> Option<NodeId> {
         if !path_body_pure(f.body, f.key) {
             return None;
@@ -866,10 +867,10 @@ impl<'a> Gen<'a> {
     pub(crate) fn enum_key_subject(&mut self, fx: &Fx, index: &Expr) -> NodeId {
         if let (Expr::LocalGet(id), Some(&(mi, key, _, Some(subject)))) =
             (index, self.for_in_key.last())
+            && mi == fx.module
+            && key == *id
         {
-            if mi == fx.module && key == *id {
-                return self.local(mi, subject);
-            }
+            return self.local(mi, subject);
         }
         let src = self
             .enum_subjects(fx.module, index)
@@ -1369,7 +1370,7 @@ impl<'a> Gen<'a> {
             init: self.init_of(mi),
             globals: self
                 .globals_of(mi)
-                .into_iter()
+                .iter()
                 .filter_map(|g| g.init.as_ref())
                 .collect(),
         }

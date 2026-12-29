@@ -7,7 +7,7 @@
 //! before any lookup is generated.
 
 use super::*;
-use perry_hir::tdz_check::for_each_stmt_deep;
+use perry_hir::tdz_check::{for_each_stmt_deep, for_each_stmts_expr_shallow};
 use perry_hir::{Expr, Stmt, WithSetFallback};
 
 /// A constant binding: a local (`false`) or a module global (`true`).
@@ -82,10 +82,9 @@ impl<'a> Gen<'a> {
                                     init: Some(e),
                                     ..
                                 } = s
+                                    && j == id
                                 {
-                                    if j == id {
-                                        found = Some(e.clone());
-                                    }
+                                    found = Some(e.clone());
                                 }
                             });
                             found?
@@ -398,14 +397,15 @@ impl<'a> Gen<'a> {
             let mut lets: Vec<(u32, ConstInit)> = Vec::new();
             let mut decls: FxHashMap<u32, u32> = FxHashMap::default();
             {
-                let mut note = |s: &Stmt| match s {
-                    Stmt::Let {
+                let mut note = |s: &Stmt| {
+                    if let Stmt::Let {
                         id,
                         mutable,
                         lexical,
                         init,
                         ..
-                    } => {
+                    } = s
+                    {
                         *decls.entry(*id).or_default() += 1;
                         if let Some(c) = init.as_ref().and_then(ConstInit::of) {
                             match (*mutable, *lexical) {
@@ -415,7 +415,6 @@ impl<'a> Gen<'a> {
                             }
                         }
                     }
-                    _ => {}
                 };
                 // Each declaration once (`Walked::each_stmt`): a `let` in
                 // a closure is one declaration, however deep the closure.
@@ -452,6 +451,136 @@ impl<'a> Gen<'a> {
         }
     }
 
+    /// Rule R-VAR-MAP-KEYS: a `var` given to `defineProperties` /
+    /// `Object.create` as the descriptor map holds its object literal there,
+    /// with the literal's keys, when all four hold:
+    ///
+    /// 1. One declaration, with the literal as its initializer, and no other
+    ///    write in its function. An `undefined` binding in front of it in
+    ///    its own list is no declaration (the lowering starts a body with
+    ///    one for a hoisted `var`): the literal is written after it.
+    /// 2. The declaration and every define that is given the `var` are
+    ///    statements of one statement list, a function's body or the module's
+    ///    init, the declaration first: a later statement of a list runs only
+    ///    once the earlier ones completed (ECMA-262 14.2.2), so the define
+    ///    never sees the hoisted `undefined` (10.2.11).
+    /// 3. No write in any other body or closure of the module (the writes
+    ///    rule LET-ONCE counts), no direct eval and no `with` in the module.
+    /// 4. The map gains no key before the define: from the declaration to
+    ///    the last define, and in every nested function (it may run in
+    ///    between), a mention of the `var` is the root of a deeper member
+    ///    path (`m.x.get = f`, which writes the descriptor) or the map
+    ///    argument itself.
+    ///
+    /// This only names keys (`Model::accessor_atoms`: more lookups walk
+    /// accessors, none fewer). That the object which arrives has these keys
+    /// and no others is `Model::exact_keys`' claim, not this one's.
+    pub(crate) fn note_var_maps(&mut self) {
+        let [any_write, any_order, any_writer, any_mention] = self.var_map_sabotage;
+        for mi in 0..self.modules.len() {
+            let w = self.walked(mi);
+            let mut maps: FxHashMap<u32, VarMap> = FxHashMap::default();
+            w.each_expr(&mut |e| {
+                if let Some(id) = map_local(e) {
+                    maps.entry(id).or_default().defines += 1;
+                }
+            });
+            if maps.is_empty() {
+                continue;
+            }
+            let mut dynamic_scope = false;
+            w.each_expr(&mut |e| {
+                dynamic_scope |= is_dynamic_scope(e);
+                tally(e, &mut |id, writes, bare| {
+                    if let Some(m) = maps.get_mut(&id) {
+                        m.writes += writes;
+                        m.bare += bare;
+                    }
+                });
+            });
+            w.each_stmt(&mut |s| {
+                let Stmt::Let {
+                    id,
+                    mutable,
+                    lexical,
+                    init,
+                    ..
+                } = s
+                else {
+                    return;
+                };
+                let Some(m) = maps.get_mut(id) else { return };
+                if is_hoisted(s) {
+                    m.hoisted += 1;
+                } else {
+                    m.decls += 1;
+                }
+                if let (true, false, Some(Expr::New { class_name, .. })) = (mutable, lexical, init)
+                {
+                    m.literal.get_or_insert_with(|| class_name.clone());
+                }
+            });
+            maps.retain(|_, m| {
+                m.literal.as_ref().is_some_and(|name| {
+                    self.modules[mi]
+                        .1
+                        .classes
+                        .iter()
+                        .any(|c| c.name == *name && c.is_literal_shape())
+                }) && (m.decls == 1 || any_write)
+                    && (!dynamic_scope || any_writer)
+            });
+            if maps.is_empty() {
+                continue;
+            }
+            let mut named: Vec<u32> = Vec::new();
+            {
+                let mut list = |stmts: &[&Stmt]| {
+                    for (at, s) in stmts.iter().enumerate() {
+                        let Stmt::Let {
+                            id,
+                            init: Some(Expr::New { .. }),
+                            ..
+                        } = s
+                        else {
+                            continue;
+                        };
+                        let Some(m) = maps.get(id) else { continue };
+                        let here = MapList::of(stmts, at, *id);
+                        if ((here.writes == 0 && here.hoisted == m.hoisted) || any_write)
+                            && (here.defines == m.defines || any_order)
+                            && (here.writes == m.writes || any_writer)
+                            && (here.harmless == m.bare || any_mention)
+                        {
+                            named.push(*id);
+                        }
+                    }
+                };
+                for func in &w.fns {
+                    list(&func.body.iter().collect::<Vec<_>>());
+                }
+                w.each_expr(&mut |e| {
+                    if let Expr::Closure { body, .. } = e {
+                        list(&body.iter().collect::<Vec<_>>());
+                    }
+                });
+                list(&w.init.iter().collect::<Vec<_>>());
+            }
+            if any_order {
+                // The control takes a declaration in any statement list.
+                named.extend(
+                    maps.iter()
+                        .filter_map(|(id, m)| (m.writes == 0 && m.bare == 0).then_some(*id)),
+                );
+            }
+            for id in named {
+                if let Some(name) = maps.get(&id).and_then(|m| m.literal.clone()) {
+                    self.var_maps.insert((mi as u32, id), name);
+                }
+            }
+        }
+    }
+
     /// Name the keys of the literal maps `defineProperties` (and
     /// `Object.create`, rule CREATE-PROPS) is given and
     /// the keys `defineProperty` is given by a constant binding.
@@ -467,7 +596,9 @@ impl<'a> Gen<'a> {
                 {
                     let name = match props.as_ref() {
                         Expr::New { class_name, .. } => Some(class_name),
-                        Expr::LocalGet(id) => self.bound_literal((mi as u32, false, *id)),
+                        Expr::LocalGet(id) => self
+                            .bound_literal((mi as u32, false, *id))
+                            .or_else(|| self.var_maps.get(&(mi as u32, *id))),
                         Expr::GlobalGet(id) => self.bound_literal((mi as u32, true, *id)),
                         _ => None,
                     };
@@ -564,6 +695,172 @@ impl<'a> Gen<'a> {
             .chain(c.getters.iter().chain(&c.setters).map(|(n, _)| n.clone()))
             .chain(c.methods.iter().map(|m| m.name.clone()))
             .collect()
+    }
+}
+
+/// What a module does with a `var` that some define is given as its map
+/// (rule R-VAR-MAP-KEYS).
+#[derive(Default)]
+struct VarMap {
+    /// The class of the literal its declaration makes.
+    literal: Option<String>,
+    decls: u32,
+    /// Its `undefined` bindings (`is_hoisted`).
+    hoisted: u32,
+    /// The defines that are given it.
+    defines: u32,
+    writes: i32,
+    /// The mentions that may add a key to the map (`tally`).
+    bare: i32,
+}
+
+/// The part of [`VarMap`] one statement list holds, closures left out, when
+/// statement `at` of it declares the `var`.
+#[derive(Default)]
+struct MapList {
+    /// The `undefined` bindings in front of the declaration.
+    hoisted: u32,
+    /// The defines in later statements that are no compound statement.
+    defines: u32,
+    writes: i32,
+    /// The bare mentions up to the declaration and after the last define.
+    harmless: i32,
+}
+
+impl MapList {
+    fn of(stmts: &[&Stmt], at: usize, id: u32) -> MapList {
+        let mut out = MapList::default();
+        let mut after = 0;
+        for (i, s) in stmts.iter().enumerate() {
+            let (mut defines, mut bare) = (0, 0);
+            for_each_stmts_expr_shallow(std::slice::from_ref(*s), &mut |e| {
+                defines += u32::from(map_local(e) == Some(id));
+                tally(e, &mut |x, w, b| {
+                    if x == id {
+                        out.writes += w;
+                        bare += b;
+                    }
+                });
+            });
+            let simple = matches!(
+                s,
+                Stmt::Let { .. } | Stmt::Expr(_) | Stmt::Return(..) | Stmt::Throw(_)
+            );
+            if i <= at {
+                let hoisted = matches!(s, Stmt::Let { id: x, .. } if *x == id) && is_hoisted(s);
+                out.hoisted += u32::from(hoisted);
+                out.harmless += bare;
+            } else if defines > 0 {
+                if simple {
+                    out.defines += defines;
+                }
+                after = 0;
+            } else {
+                after += bare;
+            }
+        }
+        out.harmless += after;
+        out
+    }
+}
+
+/// A `var` bound to `undefined`: what the lowering puts in front of a body
+/// for a hoisted `var`.
+fn is_hoisted(s: &Stmt) -> bool {
+    matches!(
+        s,
+        Stmt::Let {
+            init: Some(Expr::Undefined),
+            lexical: false,
+            ..
+        }
+    )
+}
+
+/// The local a define (`Object.defineProperties`, `Object.create`) is given
+/// as its map.
+fn map_local(e: &Expr) -> Option<u32> {
+    match e {
+        Expr::ObjectDefineProperties(_, props) => local(props),
+        Expr::ObjectCreate(_, Some(props))
+            if crate::builtins::object_statics::create_props_rule() =>
+        {
+            local(props)
+        }
+        _ => None,
+    }
+}
+
+fn local(e: &Expr) -> Option<u32> {
+    match e {
+        Expr::LocalGet(id) => Some(*id),
+        _ => None,
+    }
+}
+
+/// What expression `e` itself does to a local, its parts not counted:
+/// `f(local, writes, bare mentions)`. A read of the local counts one bare
+/// mention; its parent takes that back where the mention adds no key to the
+/// object it holds: the base of a deeper member path, the map of a define
+/// (and of the same call on a replaced `Object`, the other arm of its
+/// `NamespacePatched` pair).
+fn tally(e: &Expr, f: &mut dyn FnMut(u32, i32, i32)) {
+    let mut deeper = |base: &Expr| {
+        if let Expr::PropertyGet { object, .. } = base
+            && let Some(id) = local(object)
+        {
+            f(id, 0, -1);
+        }
+    };
+    match e {
+        Expr::PropertyGet { object, .. }
+        | Expr::PropertySet { object, .. }
+        | Expr::IndexGet { object, .. }
+        | Expr::IndexSet { object, .. } => deeper(object),
+        Expr::PutValueSet {
+            target, receiver, ..
+        } => {
+            deeper(target);
+            deeper(receiver);
+        }
+        Expr::LocalGet(id) => f(*id, 0, 1),
+        Expr::LocalSet(id, _)
+        | Expr::Update { id, .. }
+        | Expr::ScopedTemp { id, .. }
+        | Expr::WithSet {
+            fallback: WithSetFallback::Local(id),
+            ..
+        } => f(*id, 1, 0),
+        Expr::Conditional {
+            condition,
+            then_expr,
+            else_expr,
+            ..
+        } if matches!(condition.as_ref(), Expr::NamespacePatched(ns) if ns == "Object") => {
+            if let (Some(id), Expr::Call { args, .. }) = (map_local(else_expr), then_expr.as_ref())
+                && args.get(1).and_then(local) == Some(id)
+            {
+                f(id, 0, -1);
+            }
+        }
+        _ => {
+            if let Some(id) = map_local(e) {
+                f(id, 0, -1);
+            }
+        }
+    }
+}
+
+/// Code of a `with` statement, or of a direct eval whose source is not
+/// constant (`js_eval_in_scope`; constant source is lowered in place, its
+/// writes are `LocalSet`s).
+fn is_dynamic_scope(e: &Expr) -> bool {
+    match e {
+        Expr::WithGet { .. } | Expr::WithSet { .. } => true,
+        Expr::ExternFuncRef { name, .. } => {
+            name == "js_eval_in_scope" || name.starts_with("js_with_env")
+        }
+        _ => false,
     }
 }
 

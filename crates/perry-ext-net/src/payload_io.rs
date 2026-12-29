@@ -801,10 +801,10 @@ fn call_write_callback(callback: f64, resource: Option<&perry_ffi::TransientRoot
 fn finish_drained_end(owner: f64, link: OwnerLink) {
     // The last acknowledged write completes an end() the transport could not
     // shut down (a pipe drains instead).
-    if snapshot(link).is_some() {
-        if let Some(user) = socket::take_drained_end(link) {
-            shutdown(owner, user);
-        }
+    if snapshot(link).is_some()
+        && let Some(user) = socket::take_drained_end(link)
+    {
+        shutdown(owner, user);
     }
 }
 

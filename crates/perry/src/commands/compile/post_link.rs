@@ -23,7 +23,6 @@ use super::{CompilationContext, ObjectCache, is_android_target};
 ///
 /// Plugin hosts, macOS Node-API hosts and macOS programs with `@tool` methods
 /// use `strip -x` to retain the symbols they export from the executable.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn strip_final_binary(
     ctx: &CompilationContext,
     exe_path: &Path,
@@ -78,17 +77,38 @@ pub(super) fn strip_final_binary(
     // Apple strip removes executable exports unless asked to preserve them.
     // ELF strip already retains dynamic exports; keeping all ELF globals
     // would add an unrelated static symbol table to the host-size budget.
-    if ctx.needs_plugins
-        || (cfg!(target_os = "macos") && (!ctx.native_addons.is_empty() || ctx.declares_tools))
-    {
-        let _ = std::process::Command::new("strip")
-            .arg("-x")
-            .arg(exe_path)
-            .status();
-    } else {
-        let _ = std::process::Command::new("strip").arg(exe_path).status();
-    }
+    let keep_exports = ctx.needs_plugins
+        || (cfg!(target_os = "macos") && (!ctx.native_addons.is_empty() || ctx.declares_tools));
+    strip_with("strip".as_ref(), exe_path, keep_exports);
     Ok(())
+}
+
+/// Replaces `exe` with its stripped copy once `tool` has written all of it: a
+/// `strip` that works in place leaves a damaged program when the disk is full.
+fn strip_with(tool: &std::ffi::OsStr, exe: &Path, keep_exports: bool) {
+    // A rename would replace a link instead of the program it names.
+    let exe = exe.canonicalize().unwrap_or(exe.to_path_buf());
+    let mut name = std::ffi::OsString::from(".");
+    name.push(exe.file_name().unwrap_or_default());
+    name.push(format!(".strip.{}", std::process::id()));
+    let copy = exe.with_file_name(name);
+    let mut command = std::process::Command::new(tool);
+    if keep_exports {
+        command.arg("-x");
+    }
+    let done = match command.arg("-o").arg(&copy).arg(&exe).status() {
+        Ok(status) if status.success() => fs::metadata(&exe)
+            .and_then(|old| fs::set_permissions(&copy, old.permissions()))
+            .and_then(|()| fs::rename(&copy, &exe))
+            .map_err(|error| error.to_string()),
+        Ok(status) => Err(status.to_string()),
+        // A host without the tool keeps its symbols.
+        Err(_) => return,
+    };
+    if let Err(why) = done {
+        let _ = fs::remove_file(&copy);
+        eprintln!("warning: strip failed ({why}); the program works and keeps its symbols");
+    }
 }
 
 fn wants_macos_dsym(target: Option<&str>) -> bool {
@@ -209,11 +229,11 @@ pub(super) fn emit_attestation_sidecar(
 }
 
 pub(super) fn print_binary_size(format: OutputFormat, exe_path: &Path) {
-    if let OutputFormat::Text = format {
-        if let Ok(meta) = fs::metadata(exe_path) {
-            let size_mb = meta.len() as f64 / 1_048_576.0;
-            println!("Binary size: {:.1}MB", size_mb);
-        }
+    if let OutputFormat::Text = format
+        && let Ok(meta) = fs::metadata(exe_path)
+    {
+        let size_mb = meta.len() as f64 / 1_048_576.0;
+        println!("Binary size: {:.1}MB", size_mb);
     }
 }
 
@@ -243,4 +263,34 @@ pub(super) fn summarize_codegen_cache_stats(
         object_cache.stores(),
         object_cache.store_errors(),
     ))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::strip_with;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_strip_that_fails_half_way_leaves_the_program_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            fs::write(&path, text).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        let exe = file("app", "the whole program");
+        let full = file("full", "#!/bin/sh\necho half > \"$2\"\nexit 1\n");
+        let works = file("works", "#!/bin/sh\necho small > \"$2\"\n");
+        strip_with(full.as_os_str(), &exe, false);
+        assert_eq!(fs::read_to_string(&exe).unwrap(), "the whole program");
+        strip_with(works.as_os_str(), &exe, false);
+        assert_eq!(fs::read_to_string(&exe).unwrap(), "small\n");
+        assert_eq!(
+            fs::metadata(&exe).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+    }
 }

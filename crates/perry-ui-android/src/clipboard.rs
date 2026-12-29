@@ -15,18 +15,14 @@ pub fn read() -> f64 {
             &[],
         );
 
-        if let Ok(val) = result {
-            if let Ok(obj) = val.l() {
-                if !obj.is_null() {
-                    let jstr: jni::objects::JString =
-                        unsafe { jni::objects::JString::from_raw(env, obj.into_raw()) };
-                    let s: String = jstr
-                        .try_to_string(env)
-                        .map(|js| js.into())
-                        .unwrap_or_default();
-                    return perry_ui::js::string(&s);
-                }
-            }
+        if let Ok(val) = result
+            && let Ok(obj) = val.l()
+            && !obj.is_null()
+        {
+            let jstr: jni::objects::JString =
+                unsafe { jni::objects::JString::from_raw(env, obj.into_raw()) };
+            let s: String = jstr.try_to_string(env).unwrap_or_default();
+            return perry_ui::js::string(&s);
         }
 
         perry_ui::js::optional_string(None)

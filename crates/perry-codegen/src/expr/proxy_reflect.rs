@@ -48,8 +48,8 @@ use super::{
     unbox_to_i64,
 };
 
-/// Runtime write-PIC flags that force the miss path. Class-vs-instance kind is
-/// encoded by the authoritative ShapeId and therefore owns no header flag.
+// Runtime write-PIC flags that force the miss path. Class-vs-instance kind is
+// encoded by the authoritative ShapeId and therefore owns no header flag.
 // The runtime prime accepts only an Ordinary ShapeId; a proof sibling
 // cannot match an existing cached token. The transition cache also declines
 // proof predecessors, so a generated transition hit cannot bypass retirement.
@@ -59,7 +59,6 @@ use super::{
 // per KEY, that the receiver's keys record the key as a plain writable data
 // property (`key_attrs::entry_is_plain_writable_data`), and every attribute or
 // integrity change moves the ShapeId, so the token compare proves it.
-
 /// The NaN-boxed `undefined` literal, for an absent optional operand.
 fn undefined_literal() -> String {
     double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
@@ -70,7 +69,7 @@ fn undefined_literal() -> String {
 /// Every helper in this file takes NaN-boxed operands and nothing else, so the
 /// argument vector is always this and the per-arm code is the callee name plus
 /// the operand list.
-fn boxed_args<'v>(values: &'v [String]) -> Vec<(LlvmType, &'v str)> {
+fn boxed_args(values: &[String]) -> Vec<(LlvmType, &str)> {
     values.iter().map(|v| (DOUBLE, v.as_str())).collect()
 }
 
@@ -990,14 +989,13 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> R
             element_offset,
             ..
         } => {
-            if let Expr::String(k) = key.as_ref() {
-                if same_put_value_receiver_expr(target, receiver)
-                    && super::property_set::attributed_class_key(ctx, target, k)
-                {
-                    return super::property_set::lower_runtime_property_set_by_name(
-                        ctx, target, k, value, *strict,
-                    );
-                }
+            if let Expr::String(k) = key.as_ref()
+                && same_put_value_receiver_expr(target, receiver)
+                && super::property_set::attributed_class_key(ctx, target, k)
+            {
+                return super::property_set::lower_runtime_property_set_by_name(
+                    ctx, target, k, value, *strict,
+                );
             }
             // Value records' check mode: a store into a copy.
             super::record_witness::store_into_copy(ctx, target)?;
@@ -1013,12 +1011,12 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> R
             if let Some(floor) = super::rest_elems::write_floor(ctx, expr) {
                 return super::rest_elems::lower_write(ctx, target, key, value, floor);
             }
-            if matches!(receiver.as_ref(), Expr::This) {
-                if let Some(result) = crate::layout_desc::function_families::lower_symbol_store(
+            if matches!(receiver.as_ref(), Expr::This)
+                && let Some(result) = crate::layout_desc::function_families::lower_symbol_store(
                     ctx, target, key, value, *strict,
-                )? {
-                    return Ok(result);
-                }
+                )?
+            {
+                return Ok(result);
             }
             if let Some(value) = crate::try_lower!(
                 ctx,
@@ -1027,61 +1025,57 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> R
                 return Ok(value);
             }
             // Step 4b: a planned-bare store inside a region's F-body.
-            if same_put_value_receiver_expr(target, receiver) {
-                if let Expr::String(k) = key.as_ref() {
-                    // ACCBUILD2 P3: a store proven to call one setter.
-                    if let Some(v) = super::property_set::try_lower_proven_setter(
-                        ctx,
-                        target,
-                        k,
-                        value,
-                        *element_offset,
-                    )? {
-                        return Ok(v);
-                    }
-                    // Object model step 1: adding an `Object.create(P)` family's key.
-                    if let Some(add) = crate::layout_desc::create_families::add_site(ctx, target, k)
-                    {
-                        return crate::layout_desc::create_families::lower_add(
-                            ctx, &add, target, value, *strict,
-                        );
-                    }
-                    // Object model step 1: adding a literal family's key.
-                    if let Some(site) = super::family_slot::site(ctx, target, k, true) {
-                        return super::family_slot::lower_set(
-                            ctx, &site, target, k, value, *strict,
-                        );
-                    }
-                    if let Some(v) = crate::try_lower!(
-                        ctx,
-                        crate::stmt::region_loop::try_lower_bare_put(ctx, expr, target, k, value)
-                    )? {
-                        return Ok(v);
-                    }
+            if same_put_value_receiver_expr(target, receiver)
+                && let Expr::String(k) = key.as_ref()
+            {
+                // ACCBUILD2 P3: a store proven to call one setter.
+                if let Some(v) = super::property_set::try_lower_proven_setter(
+                    ctx,
+                    target,
+                    k,
+                    value,
+                    *element_offset,
+                )? {
+                    return Ok(v);
                 }
-                // #10741: a planned-bare element store (`a[i] = v`).
-            }
-            if let Expr::String(property) = key.as_ref() {
-                if matches!(property.as_str(), "caller" | "arguments")
-                    && same_side_effect_free_receiver(target, receiver)
-                {
-                    return super::property_set::lower(
-                        ctx,
-                        &Expr::PropertySet {
-                            object: target.clone(),
-                            property: property.clone(),
-                            value: value.clone(),
-                            byte_offset: 0,
-                            byte_end: 0,
-                        },
-                        // #9459: the reference's own `Throw` flag, not the
-                        // enclosing function's -- module init is a synthetic
-                        // function whose strictness is `Module::init_is_strict`
-                        // (#9458), and `PutValueSet` already carries the right
-                        // answer for every reference it desugars.
-                        *strict,
+                // Object model step 1: adding an `Object.create(P)` family's key.
+                if let Some(add) = crate::layout_desc::create_families::add_site(ctx, target, k) {
+                    return crate::layout_desc::create_families::lower_add(
+                        ctx, &add, target, value, *strict,
                     );
                 }
+                // Object model step 1: adding a literal family's key.
+                if let Some(site) = super::family_slot::site(ctx, target, k, true) {
+                    return super::family_slot::lower_set(ctx, &site, target, k, value, *strict);
+                }
+                if let Some(v) = crate::try_lower!(
+                    ctx,
+                    crate::stmt::region_loop::try_lower_bare_put(ctx, expr, target, k, value)
+                )? {
+                    return Ok(v);
+                }
+            }
+            // #10741: a planned-bare element store (`a[i] = v`).
+            if let Expr::String(property) = key.as_ref()
+                && matches!(property.as_str(), "caller" | "arguments")
+                && same_side_effect_free_receiver(target, receiver)
+            {
+                return super::property_set::lower(
+                    ctx,
+                    &Expr::PropertySet {
+                        object: target.clone(),
+                        property: property.clone(),
+                        value: value.clone(),
+                        byte_offset: 0,
+                        byte_end: 0,
+                    },
+                    // #9459: the reference's own `Throw` flag, not the
+                    // enclosing function's -- module init is a synthetic
+                    // function whose strictness is `Module::init_is_strict`
+                    // (#9458), and `PutValueSet` already carries the right
+                    // answer for every reference it desugars.
+                    *strict,
+                );
             }
             if let Some(property) =
                 put_value_static_property_fast_path(ctx, target, key, receiver, *strict)
@@ -1133,40 +1127,40 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> R
             // a literal, an immutable `const` string local, or an integer
             // literal; the read of a local that can throw is kept in its
             // place by `value_after_static_key`).
-            if let Some(property) = static_write_key(ctx, key) {
-                if same_put_value_receiver_expr(target, receiver) {
-                    let value = value_after_static_key(ctx, key, value);
-                    // CLS D3: a receiver the facts prove (prefix-stable
-                    // classes, a definite data birth field, no accessor)
-                    // stores into the proven slot; the proven store is the
-                    // same `[[Set]]` as the by-name site for such a receiver.
-                    if super::wpfacts_access::prove(
+            if let Some(property) = static_write_key(ctx, key)
+                && same_put_value_receiver_expr(target, receiver)
+            {
+                let value = value_after_static_key(ctx, key, value);
+                // CLS D3: a receiver the facts prove (prefix-stable
+                // classes, a definite data birth field, no accessor)
+                // stores into the proven slot; the proven store is the
+                // same `[[Set]]` as the by-name site for such a receiver.
+                if super::wpfacts_access::prove(
+                    ctx,
+                    target,
+                    &property,
+                    super::wpfacts_access::Access::Set,
+                )
+                .is_some()
+                {
+                    return super::property_set::lower(
                         ctx,
-                        target,
-                        &property,
-                        super::wpfacts_access::Access::Set,
-                    )
-                    .is_some()
-                    {
-                        return super::property_set::lower(
-                            ctx,
-                            &Expr::PropertySet {
-                                object: target.clone(),
-                                property,
-                                value: Box::new(value.into_owned()),
-                                byte_offset: 0,
-                                byte_end: 0,
-                            },
-                            *strict,
-                        );
-                    }
-                    downgrade_unknown_call_expr(ctx, target);
-                    downgrade_unknown_call_expr(ctx, &value);
-                    downgrade_unknown_call_expr(ctx, receiver);
-                    return super::property_set::lower_put_value_property_set_by_name(
-                        ctx, target, &property, &value, *strict,
+                        &Expr::PropertySet {
+                            object: target.clone(),
+                            property,
+                            value: Box::new(value.into_owned()),
+                            byte_offset: 0,
+                            byte_end: 0,
+                        },
+                        *strict,
                     );
                 }
+                downgrade_unknown_call_expr(ctx, target);
+                downgrade_unknown_call_expr(ctx, &value);
+                downgrade_unknown_call_expr(ctx, receiver);
+                return super::property_set::lower_put_value_property_set_by_name(
+                    ctx, target, &property, &value, *strict,
+                );
             }
             downgrade_unknown_call_expr(ctx, target);
             downgrade_unknown_call_expr(ctx, key);
@@ -1315,12 +1309,12 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> R
                     .cloned(),
                 _ => None,
             };
-            if let Some(cn) = class_name {
-                if let Some(class) = ctx.classes.get(cn.as_str()).copied() {
-                    let bits = ctx.block().bitcast_double_to_i64(&result);
-                    let inst_handle = ctx.block().and(I64, &bits, POINTER_MASK_I64);
-                    crate::lower_call::emit_class_capture_writeback(ctx, class, &inst_handle, &[])?;
-                }
+            if let Some(cn) = class_name
+                && let Some(class) = ctx.classes.get(cn.as_str()).copied()
+            {
+                let bits = ctx.block().bitcast_double_to_i64(&result);
+                let inst_handle = ctx.block().and(I64, &bits, POINTER_MASK_I64);
+                crate::lower_call::emit_class_capture_writeback(ctx, class, &inst_handle, &[])?;
             }
             Ok(result)
         }

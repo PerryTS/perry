@@ -289,11 +289,11 @@ impl Connection {
             }
             let _ = self.flush_tls_output(deadline);
         }
-        if let Some(handle) = self.handle.take() {
-            if self.driver.close(handle, TOK_CLOSE).is_ok() {
-                let _ = self.driver.turn(Timeout::Now, &mut self.completions);
-                self.completions.clear();
-            }
+        if let Some(handle) = self.handle.take()
+            && self.driver.close(handle, TOK_CLOSE).is_ok()
+        {
+            let _ = self.driver.turn(Timeout::Now, &mut self.completions);
+            self.completions.clear();
         }
     }
 

@@ -516,7 +516,6 @@ pub struct CompileOptions {
     /// in the `compile_module` rayon worker is a cheap reference bump
     /// instead of duplicating the (potentially large) `Vec<String>` of
     /// every translated string.
-    #[allow(clippy::type_complexity)]
     pub i18n_table: Option<
         std::sync::Arc<(
             Vec<String>,

@@ -679,7 +679,6 @@ impl ShapeRecord {
     /// list keeps no slots of its own. Equal to [`Self::with_seed_row`] field
     /// for field (asserted in debug builds and by
     /// `template_and_row_are_the_written_record`).
-    #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     pub(super) fn with_plain_row(
         mut self,
@@ -721,7 +720,6 @@ impl ShapeRecord {
     /// derives from the list is derived here by the record's own refreshes;
     /// the prototype cell and runtime base stay 0 (a default prototype, a
     /// list with no symbol key).
-    #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     pub(super) fn with_seed_row(
         mut self,
@@ -1150,7 +1148,6 @@ impl ShapeRecord {
 
     /// [`ShapeRecord::facts_match`] including the prototype identity — the
     /// test every production interning path uses.
-    #[allow(clippy::too_many_arguments)]
     #[inline]
     pub(super) fn facts_match_proto(
         &self,
@@ -1179,7 +1176,6 @@ impl ShapeRecord {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     pub(super) fn facts_match_proto_with_special(
         &self,
@@ -1328,7 +1324,6 @@ pub(super) fn facts_key(
 
 /// The identity facts, the prototype identity, the attribute summary and the
 /// field representation included.
-#[allow(clippy::too_many_arguments)]
 #[inline]
 pub(super) fn facts_key_proto(
     keys: u64,
@@ -1418,7 +1413,6 @@ pub(super) fn list_identity(node: u32, keys: u64) -> u64 {
 /// exact old fold; ConstFn adds a domain-separated ordered body list. Every
 /// word folded is an ordinal or a heap address ([`list_identity`]; a ConstFn
 /// body as its metadata owner and entry ordinal), never an image address.
-#[allow(clippy::too_many_arguments)]
 #[inline(always)]
 pub(super) fn facts_key_proto_with_special(
     list: u64,
@@ -1589,12 +1583,21 @@ impl<T: Level> Slot<T> {
     #[inline]
     fn owned(&self) -> Option<&T> {
         // SAFETY: an owned slot points at a live allocation of this slab.
-        (!self.is_shared()).then(|| unsafe { self.0.as_ref() })
+        if self.is_shared() {
+            // No reference to the shared empty, not even an unused one.
+            None
+        } else {
+            Some(unsafe { self.0.as_ref() })
+        }
     }
     #[inline]
     fn owned_mut(&mut self) -> Option<&mut T> {
         // SAFETY: as `owned`; `&mut self` is the slab's exclusive borrow.
-        (!self.is_shared()).then(|| unsafe { self.0.as_mut() })
+        if self.is_shared() {
+            None
+        } else {
+            Some(unsafe { self.0.as_mut() })
+        }
     }
     /// The owned allocation, allocating it first if this is the shared empty.
     #[inline]

@@ -883,13 +883,12 @@ pub unsafe extern "C-unwind" fn js_private_method_call(
 /// shape or replacement-receiver metadata supplies the evaluation.
 #[inline]
 fn private_receiver_evaluation_brand(receiver: f64) -> Option<f64> {
-    if let Some((object, shape_id)) = unsafe { private_plain_receiver_shape(receiver) } {
-        if crate::object::shapes::shape_object_kind_of_receiver((shape_id).0)
+    if let Some((object, shape_id)) = unsafe { private_plain_receiver_shape(receiver) }
+        && crate::object::shapes::shape_object_kind_of_receiver((shape_id).0)
             .is_some_and(|kind| kind.is_ordinary_layout())
-        {
-            let brand = f64::from_bits(unsafe { private_receiver_evaluation_bits(object) });
-            return super::super::class_registry::is_class_object_value(brand).then_some(brand);
-        }
+    {
+        let brand = f64::from_bits(unsafe { private_receiver_evaluation_bits(object) });
+        return super::super::class_registry::is_class_object_value(brand).then_some(brand);
     }
     private_evaluation_brand_value(receiver)
 }

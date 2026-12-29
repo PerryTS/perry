@@ -568,7 +568,6 @@ fn fallback_parts_with_dtf_obj(
 }
 
 /// Build `formatToParts` parts from individual component options (no dateStyle/timeStyle).
-#[allow(clippy::too_many_arguments)]
 fn build_parts_from_components(
     year: i32,
     month: u32,
@@ -1181,8 +1180,11 @@ fn format_components(
     // combos, and we skip it when era/fractional-second options are in play
     // (unmodeled) or a time part is present (hour-cycle handling stays on the
     // fallback) — so those fall through unchanged.
-    if (has_date || has_weekday) && !has_time && era_opt.is_none() && fractional_digits.is_none() {
-        if let Some(s) = icu_components(
+    if (has_date || has_weekday)
+        && !has_time
+        && era_opt.is_none()
+        && fractional_digits.is_none()
+        && let Some(s) = icu_components(
             locale,
             year,
             month,
@@ -1191,9 +1193,9 @@ fn format_components(
             month_opt,
             day_opt,
             weekday_opt,
-        ) {
-            return s;
-        }
+        )
+    {
+        return s;
     }
 
     let date_part = if has_date {
@@ -1922,12 +1924,12 @@ fn german_phonebook_key(s: &str) -> String {
 /// `null` included — is coerced via `ToString` and rejected with a RangeError
 /// when it is not in `allowed`.
 fn collator_enum_option(options: f64, key: &str, allowed: &[&str]) {
-    if let Some(value) = get_option_string(options, key) {
-        if !allowed.contains(&value.as_str()) {
-            throw_range_error(&format!(
-                "Value {value} out of range for Intl.Collator options property {key}"
-            ));
-        }
+    if let Some(value) = get_option_string(options, key)
+        && !allowed.contains(&value.as_str())
+    {
+        throw_range_error(&format!(
+            "Value {value} out of range for Intl.Collator options property {key}"
+        ));
     }
 }
 
@@ -2069,7 +2071,6 @@ pub(crate) fn collator_compare_object(obj: *const ObjectHeader, left: f64, right
             std::cmp::Ordering::Greater => 1.0,
         };
     }
-    #[allow(unreachable_code)]
     let (mut l, mut r) = (
         value_to_string(left.get_nanbox_f64()),
         value_to_string(right.get_nanbox_f64()),

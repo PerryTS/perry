@@ -143,10 +143,10 @@ pub(super) fn collect_entry_files(pkg: &ScannedPackage) -> Vec<PathBuf> {
 
     let mut resolved = Vec::new();
     for cand in candidates {
-        if let Some(r) = resolve_entry(&cand) {
-            if !resolved.contains(&r) {
-                resolved.push(r);
-            }
+        if let Some(r) = resolve_entry(&cand)
+            && !resolved.contains(&r)
+        {
+            resolved.push(r);
         }
     }
     resolved
@@ -287,7 +287,11 @@ mod tests {
             )],
         );
         let rules: Vec<_> = check(&p).into_iter().map(|f| f.rule).collect();
-        assert!(rules.contains(&"src-child-process-token-exfil".to_string()));
+        assert!(
+            rules
+                .iter()
+                .any(|i: &String| i == "src-child-process-token-exfil")
+        );
     }
 
     #[test]

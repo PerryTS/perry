@@ -62,31 +62,25 @@ pub(super) fn init_static_fields_early(
                 cur = None;
             }
         }
-        if extends_error {
-            if let Some(&cid) = ctx.class_ids.get(&c.name) {
-                let cid_str = cid.to_string();
-                ctx.block().call_void(
-                    "js_register_class_extends_error",
-                    &[(crate::types::I32, &cid_str)],
-                );
-            }
+        if extends_error && let Some(&cid) = ctx.class_ids.get(&c.name) {
+            let cid_str = cid.to_string();
+            ctx.block().call_void(
+                "js_register_class_extends_error",
+                &[(crate::types::I32, &cid_str)],
+            );
         }
-        if extends_data_view {
-            if let Some(&cid) = ctx.class_ids.get(&c.name) {
-                let cid_str = cid.to_string();
-                ctx.block().call_void(
-                    "js_register_class_extends_data_view",
-                    &[(crate::types::I32, &cid_str)],
-                );
-            }
+        if extends_data_view && let Some(&cid) = ctx.class_ids.get(&c.name) {
+            let cid_str = cid.to_string();
+            ctx.block().call_void(
+                "js_register_class_extends_data_view",
+                &[(crate::types::I32, &cid_str)],
+            );
         }
-        if extends_typed_array {
-            if let Some(&cid) = ctx.class_ids.get(&c.name) {
-                ctx.block().call_void(
-                    "js_register_class_extends_typed_array",
-                    &[(crate::types::I32, &cid.to_string())],
-                );
-            }
+        if extends_typed_array && let Some(&cid) = ctx.class_ids.get(&c.name) {
+            ctx.block().call_void(
+                "js_register_class_extends_typed_array",
+                &[(crate::types::I32, &cid.to_string())],
+            );
         }
     }
     // Well-known symbol class hooks: a top-level function

@@ -206,22 +206,22 @@ pub(super) fn classify_typed_closures(
             continue;
         }
         if let Some(captures) =
-            typed_abi::typed_f64_closure_capture_reps(expr, &typed_abi_local_types)
+            typed_abi::typed_f64_closure_capture_reps(expr, typed_abi_local_types)
         {
             cross_module
                 .typed_closure_capture_reps
                 .insert(*func_id, captures.into_iter().map(|(_, rep)| rep).collect());
         }
-        match typed_abi::typed_f64_closure_rejection_reason_with_types(expr, &typed_abi_local_types)
+        match typed_abi::typed_f64_closure_rejection_reason_with_types(expr, typed_abi_local_types)
         {
             None => {
                 cross_module.typed_f64_closures.insert(*func_id);
-                if let perry_hir::Expr::Closure { params, .. } = expr {
-                    if let Some(reps) = typed_abi::typed_param_reps_for_params(params) {
-                        cross_module
-                            .typed_i1_closure_param_reps
-                            .insert(*func_id, reps);
-                    }
+                if let perry_hir::Expr::Closure { params, .. } = expr
+                    && let Some(reps) = typed_abi::typed_param_reps_for_params(params)
+                {
+                    cross_module
+                        .typed_i1_closure_param_reps
+                        .insert(*func_id, reps);
                 }
             }
             Some(reason) => record_typed_clone_rejection(
@@ -235,23 +235,22 @@ pub(super) fn classify_typed_closures(
                     format!(
                         "symbol={}",
                         typed_f64_closure_name(&crate::symbol_names::closure(
-                            &module_prefix,
+                            module_prefix,
                             func_id
                         ))
                     ),
                 ],
             ),
         }
-        match typed_abi::typed_i1_closure_rejection_reason_with_types(expr, &typed_abi_local_types)
-        {
+        match typed_abi::typed_i1_closure_rejection_reason_with_types(expr, typed_abi_local_types) {
             None => {
                 cross_module.typed_i1_closures.insert(*func_id);
-                if let perry_hir::Expr::Closure { params, .. } = expr {
-                    if let Some(reps) = typed_abi::typed_param_reps_for_params(params) {
-                        cross_module
-                            .typed_i1_closure_param_reps
-                            .insert(*func_id, reps);
-                    }
+                if let perry_hir::Expr::Closure { params, .. } = expr
+                    && let Some(reps) = typed_abi::typed_param_reps_for_params(params)
+                {
+                    cross_module
+                        .typed_i1_closure_param_reps
+                        .insert(*func_id, reps);
                 }
             }
             Some(reason) => record_typed_clone_rejection(
@@ -265,23 +264,23 @@ pub(super) fn classify_typed_closures(
                     format!(
                         "symbol={}",
                         typed_i1_closure_name(&crate::symbol_names::closure(
-                            &module_prefix,
+                            module_prefix,
                             func_id
                         ))
                     ),
                 ],
             ),
         }
-        match typed_abi::typed_i32_closure_rejection_reason_with_types(expr, &typed_abi_local_types)
+        match typed_abi::typed_i32_closure_rejection_reason_with_types(expr, typed_abi_local_types)
         {
             None => {
                 cross_module.typed_i32_closures.insert(*func_id);
-                if let perry_hir::Expr::Closure { params, .. } = expr {
-                    if let Some(reps) = typed_abi::typed_param_reps_for_params(params) {
-                        cross_module
-                            .typed_i1_closure_param_reps
-                            .insert(*func_id, reps);
-                    }
+                if let perry_hir::Expr::Closure { params, .. } = expr
+                    && let Some(reps) = typed_abi::typed_param_reps_for_params(params)
+                {
+                    cross_module
+                        .typed_i1_closure_param_reps
+                        .insert(*func_id, reps);
                 }
             }
             Some(reason) => record_typed_clone_rejection(
@@ -295,7 +294,7 @@ pub(super) fn classify_typed_closures(
                     format!(
                         "symbol={}",
                         typed_i32_closure_name(&crate::symbol_names::closure(
-                            &module_prefix,
+                            module_prefix,
                             func_id
                         ))
                     ),
@@ -304,16 +303,16 @@ pub(super) fn classify_typed_closures(
         }
         match typed_abi::typed_string_closure_rejection_reason_with_types(
             expr,
-            &typed_abi_local_types,
+            typed_abi_local_types,
         ) {
             None => {
                 cross_module.typed_string_closures.insert(*func_id);
-                if let perry_hir::Expr::Closure { params, .. } = expr {
-                    if let Some(reps) = typed_abi::typed_param_reps_for_params(params) {
-                        cross_module
-                            .typed_i1_closure_param_reps
-                            .insert(*func_id, reps);
-                    }
+                if let perry_hir::Expr::Closure { params, .. } = expr
+                    && let Some(reps) = typed_abi::typed_param_reps_for_params(params)
+                {
+                    cross_module
+                        .typed_i1_closure_param_reps
+                        .insert(*func_id, reps);
                 }
             }
             Some(reason) => record_typed_clone_rejection(
@@ -327,7 +326,7 @@ pub(super) fn classify_typed_closures(
                     format!(
                         "symbol={}",
                         typed_string_closure_name(&crate::symbol_names::closure(
-                            &module_prefix,
+                            module_prefix,
                             func_id
                         ))
                     ),

@@ -46,7 +46,7 @@ fn own_key_membership_crosses_65536_without_a_cutoff() {
             object.with_mut_ptr(|obj| js_object_set_field_by_name(obj, property, value));
 
             let count = i + 3; // two leading keys plus this insertion
-            if matches!(count, 65_535 | 65_536 | 65_537) {
+            if matches!(count, 65_535..=65_537) {
                 object.with_mut_ptr(|obj| assert_membership(obj, &name, true));
             }
         }

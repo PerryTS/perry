@@ -12,10 +12,10 @@ fn markers(src: &str) -> HashMap<String, Vec<Option<String>>> {
     module_for_each_code_root_mut(&mut module, &mut |root| {
         let class = root.instance_class.map(str::to_string);
         super::super::module_ref::stmts_for_each_expr(root.stmts, &mut |e| {
-            if let Expr::String(s) = e {
-                if s.starts_with('@') {
-                    found.entry(s.clone()).or_default().push(class.clone());
-                }
+            if let Expr::String(s) = e
+                && s.starts_with('@')
+            {
+                found.entry(s.clone()).or_default().push(class.clone());
             }
         });
     });

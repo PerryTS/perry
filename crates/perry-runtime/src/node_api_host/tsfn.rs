@@ -334,7 +334,7 @@ fn invoke_item(inner: &Arc<ThreadsafeFunctionInner>, env: NapiEnv, data: usize, 
     } else {
         function_bits
             .and_then(|bits| add_handle(env, bits).ok())
-            .unwrap_or(std::ptr::null_mut())
+            .unwrap_or_default()
     };
     with_active_module(env, inner.module, || {
         if inner.call_js != 0 {

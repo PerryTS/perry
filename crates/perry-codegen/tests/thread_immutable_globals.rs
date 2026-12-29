@@ -187,7 +187,7 @@ fn eligible_leaves_publish_once_and_read_through_the_agent_cache() {
         let entry_reg = body
             .lines()
             .find(|line| {
-                line.contains(&format!("getelementptr inbounds {{ double, i64 }}, ptr %r"))
+                line.contains("getelementptr inbounds { double, i64 }, ptr %r")
                     && line.ends_with(&format!(", i64 {slot}"))
             })
             .and_then(|line| line.trim().split(' ').next())

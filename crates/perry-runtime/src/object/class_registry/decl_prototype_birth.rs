@@ -263,7 +263,10 @@ pub(super) fn decl_prototype_born_final(class_id: u32, parent_bits: u64) -> Opti
     // is not prototype surgery and invalidates nothing.
     // Born old and never-move (O3): every site memo that answers from this
     // holder is admitted from its first prime.
-    let proto = scope.root_raw_mut_ptr(crate::object::object_alloc_prototype_old(class_id, count));
+    let proto = scope.root_raw_mut_ptr(crate::object::object_alloc_prototype_old(
+        super::state::holder_id(class_id),
+        count,
+    ));
     if proto.with_mut_ptr::<ObjectHeader, _>(|p| p.is_null()) {
         return None;
     }

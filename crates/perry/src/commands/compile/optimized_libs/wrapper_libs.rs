@@ -74,7 +74,7 @@ pub(crate) fn resolve_prebuilt_ext_libs(
                 eprintln!(
                     "error: `{module}` links the prebuilt wrapper archive `{filename}`; {message}"
                 );
-                std::process::exit(1);
+                crate::compile_line::exit(1);
             }
             Err(_) => None,
         };
@@ -83,11 +83,11 @@ pub(crate) fn resolve_prebuilt_ext_libs(
                 "error: `{module}` links the prebuilt wrapper archive `{filename}`, which \
                  was not found. Install Perry's bundled libraries next to the perry binary, \
                  set PERRY_LIB_DIR, or build the workspace (`cargo build --release` builds \
-                 `{}` with the runtime; `scripts/build_instr_runtime.sh` builds the \
+                 `{}` with the runtime; `scripts/build/instr_runtime.sh` builds the \
                  instrumented `_instr` archives a compile with an instrument knob links).",
                 binding.krate
             );
-            std::process::exit(1);
+            crate::compile_line::exit(1);
         };
         if matches!(format, OutputFormat::Text) {
             println!(

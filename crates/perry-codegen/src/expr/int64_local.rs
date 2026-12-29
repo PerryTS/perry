@@ -160,9 +160,7 @@ pub(crate) fn is_slot(ctx: &FnCtx<'_>, id: u32) -> bool {
 
 /// The interval of i64-slot local `id`: every value it holds, at every read.
 pub(crate) fn range(ctx: &FnCtx<'_>, id: u32) -> Option<IntRange> {
-    if number_slot(ctx, id).is_none() {
-        return None;
-    }
+    number_slot(ctx, id)?;
     facts_range(ctx, id)
 }
 
@@ -457,11 +455,12 @@ pub(crate) fn lower_set(
     }
     let native = !matches!(value, Expr::Undefined) && !crate::verify_facts::enabled();
     // R-U32-LANE: `x >>> k` is the unsigned value of its i32 chain.
-    if native && slot.u32 {
-        if let Some(bits) = super::i32_fast_path::lower_ushr_u32(ctx, value)? {
-            ctx.block().store(I32, &bits, &slot.ptr);
-            return Ok(Some(number_of_u32(ctx, &bits)));
-        }
+    if native
+        && slot.u32
+        && let Some(bits) = super::i32_fast_path::lower_ushr_u32(ctx, value)?
+    {
+        ctx.block().store(I32, &bits, &slot.ptr);
+        return Ok(Some(number_of_u32(ctx, &bits)));
     }
     if native && exact::int_bits(ctx, value).is_some() {
         let k = exact::lower(ctx, value, exact::Width::I64)?;

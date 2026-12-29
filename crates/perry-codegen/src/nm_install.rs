@@ -101,7 +101,7 @@ pub(crate) fn runtime_bucket_install_symbol(name: &str) -> Option<&'static str> 
 
 /// All dispatch-install symbols + the dynamic fallback — declared so codegen can
 /// emit calls to them.
-#[cfg(test)] // the tests read it, and `scripts/link_absence.py` reads its source
+#[cfg(test)] // the tests read it, and `scripts/test/link_absence.py` reads its source
 pub(crate) const NM_INSTALL_SYMBOLS: &[&str] = &[
     "js_nm_install_assert",
     "js_nm_install_async_hooks",
@@ -197,12 +197,11 @@ pub(crate) fn namespace_value_dependencies(module: &str) -> Vec<&'static str> {
             continue;
         }
         let source = format!("{module}/{}", entry.name);
-        if perry_hir::is_node_builtin_module(&source) {
-            if let Some(install) =
+        if perry_hir::is_node_builtin_module(&source)
+            && let Some(install) =
                 native_namespace_submodule_key(&source).and_then(nm_submod_install_symbol)
-            {
-                installs.push(install);
-            }
+        {
+            installs.push(install);
         }
     }
     installs.sort_unstable();

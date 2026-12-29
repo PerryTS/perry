@@ -7,6 +7,7 @@ use std::io::{self, BufRead, ErrorKind};
 
 /// A step-local borrow, cleared before the step returns. Only the two sniff
 /// bytes may be retained. There is no native input queue or callback address.
+#[derive(Default)]
 struct Input {
     ptr: *const u8,
     len: usize,
@@ -15,19 +16,6 @@ struct Input {
     prefix_offset: usize,
     ended: bool,
     consumed: usize,
-}
-impl Default for Input {
-    fn default() -> Self {
-        Self {
-            ptr: std::ptr::null(),
-            len: 0,
-            offset: 0,
-            prefix: Vec::new(),
-            prefix_offset: 0,
-            ended: false,
-            consumed: 0,
-        }
-    }
 }
 impl Input {
     fn borrow(&mut self, bytes: &[u8], ended: bool) {
@@ -1020,15 +1008,15 @@ impl Payload {
             .error
             .clone()
             .unwrap_or_else(|| "Decompression failed".into());
-        if let Some(Decoder::Brotli(b)) = &self.decoder {
-            if (b.state.error_code as i32) < 0 {
-                let name = format!("{:?}", b.state.error_code);
-                return (
-                    message,
-                    format!("ERR__{}", name.strip_prefix("BROTLI_DECODER_").unwrap()),
-                    b.state.error_code as i32,
-                );
-            }
+        if let Some(Decoder::Brotli(b)) = &self.decoder
+            && (b.state.error_code as i32) < 0
+        {
+            let name = format!("{:?}", b.state.error_code);
+            return (
+                message,
+                format!("ERR__{}", name.strip_prefix("BROTLI_DECODER_").unwrap()),
+                b.state.error_code as i32,
+            );
         }
         if let Some((code, errno)) = &self.zstd_error {
             return (message, code.clone(), *errno);

@@ -48,9 +48,11 @@ pub(crate) use fastify_net::dispatch_external_net_socket;
 pub(crate) fn install_readline(
     method: super::feature_hooks::MethodArm,
     property: super::feature_hooks::PropertyArm,
+    prototype: super::feature_hooks::HandleArm,
 ) {
     method_dispatch::install_readline(method);
     property_dispatch::install_readline(property);
+    init::install_readline(prototype);
 }
 
 // ---- per-feature installs (see `super::feature_hooks`) ----
@@ -145,5 +147,5 @@ pub(crate) fn install_fetch() {
 pub(crate) const TAG_UNDEFINED_F64: f64 = f64::from_bits(0x7FFC_0000_0000_0001);
 #[cfg(feature = "external-http-client-pump")]
 pub(crate) fn nanbox_handle_value(handle: i64) -> f64 {
-    perry_runtime::value::js_nanbox_pointer(handle as i64)
+    perry_runtime::value::js_nanbox_pointer(handle)
 }

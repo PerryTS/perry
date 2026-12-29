@@ -41,7 +41,7 @@ fn grant(port: u16) -> Address {
 
 fn bind(options: &WasiOptions) -> Result<(), network::ErrorCode> {
     {
-        let mut state = State::new(&options).unwrap();
+        let mut state = State::new(options).unwrap();
         let view = &mut state;
         let socket = bound_socket(view).map_err(|error| error.downcast().unwrap())?;
         udp::HostUdpSocket::drop(view, socket).unwrap();
@@ -145,7 +145,7 @@ fn udp_remote_grant_controls_real_bidirectional_datagrams() {
 
 fn resolve(options: &WasiOptions, name: &str) -> Result<Vec<IpAddr>, network::ErrorCode> {
     {
-        let mut state = State::new(&options).unwrap();
+        let mut state = State::new(options).unwrap();
         let view = &mut state;
         let network = instance_network::Host::instance_network(view).unwrap();
         let stream = ip_name_lookup::Host::resolve_addresses(view, network, name.into())

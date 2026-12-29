@@ -239,7 +239,7 @@ for name, command in {
 ```text
 
 cargo fmt --all -- --check
-./scripts/check_file_size.sh
+./scripts/check/check_file_size.sh
 python3 -m json.tool tests/parity/node_suite_baseline.json
 git diff --check
 ```

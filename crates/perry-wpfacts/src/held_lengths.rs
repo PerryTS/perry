@@ -432,8 +432,15 @@ fn rule_events(m: &Model, info: &mut FxHashMap<Tok, TokInfo>) {
 fn rule_calls(m: &Model, info: &mut FxHashMap<Tok, TokInfo>, holders: &mut Holders) {
     // Calls that bind a function (or an unknown callee): their receiver is
     // handed over too.
-    let mut binds: FxHashSet<u32> = m.bind_done.iter().map(|&(c, _, _)| c).collect();
-    binds.extend(m.sum.composed.iter().map(|&(c, _)| c));
+    // The solve keeps one record per call and callee; a flag per call holds
+    // what is asked here.
+    let mut binds = vec![false; m.calls.len()];
+    let done = m.bind_done.iter().map(|&(c, _, _)| c);
+    for c in done.chain(m.sum.composed.iter().map(|&(c, _)| c)) {
+        if let Some(b) = binds.get_mut(c as usize) {
+            *b = true;
+        }
+    }
     let mut seen: FxHashSet<(usize, Option<FnIdx>)> = FxHashSet::default();
     let hand = |info: &mut FxHashMap<Tok, TokInfo>, t: Tok, by: Option<FnIdx>, c: usize| {
         let Some(i) = info.get_mut(&t) else {
@@ -456,7 +463,7 @@ fn rule_calls(m: &Model, info: &mut FxHashMap<Tok, TokInfo>, holders: &mut Holde
     };
     for (c, cs) in m.calls.iter().enumerate() {
         let by = call_fn(m, c as u32);
-        let bound = binds.contains(&(c as u32));
+        let bound = binds[c];
         let this = match cs.this {
             ThisArg::Node(n) if bound => Some(n),
             ThisArg::Tok(t) => {
@@ -474,10 +481,10 @@ fn rule_calls(m: &Model, info: &mut FxHashMap<Tok, TokInfo>, holders: &mut Holde
             let Some(toks) = holders.of(m, n as usize, info) else {
                 continue;
             };
-            if let Some(id) = node.pts.storage_id() {
-                if !seen.insert((id, by)) {
-                    continue;
-                }
+            if let Some(id) = node.pts.storage_id()
+                && !seen.insert((id, by))
+            {
+                continue;
             }
             for &t in toks {
                 hand(info, t, by, c);

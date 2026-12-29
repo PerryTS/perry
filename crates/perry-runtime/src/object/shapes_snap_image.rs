@@ -109,8 +109,12 @@ pub(crate) fn snap_image_mint_route(id: u32, word: u32) -> u8 {
 pub(crate) fn snap_image_mint_row_jumps(prev: u32, row: u32) -> bool {
     row != prev + 1
         && !(row > prev
-            && (prev + 1).wrapping_sub(DYNAMIC_BASE_ROWS) % shapes_store::DYNAMIC_CHUNK_ROWS == 0
-            && row.wrapping_sub(DYNAMIC_BASE_ROWS) % shapes_store::DYNAMIC_CHUNK_ROWS == 0)
+            && (prev + 1)
+                .wrapping_sub(DYNAMIC_BASE_ROWS)
+                .is_multiple_of(shapes_store::DYNAMIC_CHUNK_ROWS)
+            && row
+                .wrapping_sub(DYNAMIC_BASE_ROWS)
+                .is_multiple_of(shapes_store::DYNAMIC_CHUNK_ROWS))
 }
 
 /// A record minted by a slot-list successor: it has holes, or the family of its key list is not

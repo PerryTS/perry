@@ -26,6 +26,15 @@ fn compile(dir: &Path, files: &[(&str, &str)]) -> Output {
 }
 
 fn compile_with(dir: &Path, files: &[(&str, &str)], flags: &[&str]) -> Output {
+    compile_as(dir, files, flags, &[])
+}
+
+fn compile_as(
+    dir: &Path,
+    files: &[(&str, &str)],
+    flags: &[&str],
+    variables: &[(&str, &str)],
+) -> Output {
     for (name, source) in files {
         std::fs::write(dir.join(name), source).expect("write a source file");
     }
@@ -34,6 +43,7 @@ fn compile_with(dir: &Path, files: &[(&str, &str)], flags: &[&str]) -> Output {
         .current_dir(dir)
         .args(["compile", "main.ts", "-o", "main_bin", "--no-cache"])
         .args(flags)
+        .envs(variables.iter().copied())
         .output()
         .expect("run perry compile")
 }
@@ -1640,4 +1650,94 @@ fn the_numbers_of_the_c_module_are_those_of_the_system() {
     let expected = run("flags_c");
     assert_eq!(expected.lines().count(), names.len(), "{expected}");
     assert_eq!(run("main_bin"), expected);
+}
+
+/// What regular code computes from the result of a native function. Native
+/// code writes the elements of an array it gets, and `await` splits a
+/// function where a value has to be right on both sides.
+#[test]
+fn regular_code_goes_on_after_a_native_call() {
+    let native = format!(
+        "{HEADER}export class Counter {{ value: u32 = 0 }}
+        export function make(): Counter {{ return new Counter() }}
+        export function zero(x: u32): u32 {{ return (x - x) >>> 0 }}
+        export function big(x: u64): u64 {{ return x + 1n }}
+        export function no(x: boolean): boolean {{ return !x }}
+        export function add(counter: Counter, by: u32): void {{ counter.value += by }}
+        export function read(counter: Counter): u32 {{ return counter.value }}
+        export function fill(to: Uint8Array, value: u8): void {{
+          for (let i: u32 = 0; i < to.length; i++) to[i] = value
+        }}"
+    );
+    let main = r#"
+import { add, big, fill, make, no, read, zero } from "./native.ts"
+const tests: [string, () => boolean][] = [
+  ["number", () => zero(3) === 0],
+  ["bigint", () => big(1n) === 2n],
+  ["boolean", () => no(false)],
+  ["nothing", () => add(make(), 1) === undefined],
+]
+const turn = (): Promise<void> => new Promise(done => setImmediate(() => done()))
+async function number(): Promise<string> {
+  let n = 0
+  if (zero(3) === 0) n = 7
+  const kept = n
+  await turn()
+  return `${kept} ${n}`
+}
+async function bigint(): Promise<string> {
+  let n = 0
+  if (big(1n) === 2n) n = 7
+  const kept = n
+  await turn()
+  return `${kept} ${n}`
+}
+async function boolean(): Promise<string> {
+  let n = 0
+  if (no(false)) n = 7
+  const kept = n
+  await turn()
+  return `${kept} ${n}`
+}
+async function nothing(): Promise<string> {
+  const counter = make()
+  let n = 0
+  add(counter, 5)
+  n = 7
+  const kept = n
+  await turn()
+  return `${kept} ${n} ${read(counter)}`
+}
+async function array(): Promise<string> {
+  const bytes = new Uint8Array(4)
+  fill(bytes, 9)
+  const first = bytes[0], sum = bytes[1] + bytes[2]
+  await turn()
+  return `${first} ${sum} ${bytes.join()}`
+}
+async function promised(): Promise<string> {
+  let n = 0
+  void Promise.resolve(zero(3)).then(x => { if (x === 0) n = 7 })
+  await turn()
+  const kept = n
+  await turn()
+  return `${kept} ${n}`
+}
+console.log(await number(), await bigint(), await boolean())
+console.log(await nothing(), await array(), await promised())
+console.log(tests.map(([name, test]) => `${name} ${test()}`).join())
+"#;
+    let expected = "7 7 7 7 7 7\n7 7 5 9 18 9,9,9,9 7 7\n\
+                    number true,bigint true,boolean true,nothing true\n";
+    let files = [("native.ts", native.as_str()), ("main.ts", main)];
+    assert_eq!(run(&files), expected);
+    // Without the signatures the calls are calls of unknown code.
+    let dir = tempfile::tempdir().expect("a directory");
+    let unknown = [("PERRY_FACTS_NATIVE_EXTERN", "0")];
+    let compiled = compile_as(dir.path(), &files, &[], &unknown);
+    assert!(compiled.status.success(), "{compiled:?}");
+    let ran = Command::new(dir.path().join("main_bin"))
+        .output()
+        .expect("run");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), expected, "{ran:?}");
 }

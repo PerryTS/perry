@@ -102,10 +102,10 @@ fn property_type(ctx: &ProofCtx<'_>, owner: &Type, property: &str, depth: usize)
         Type::Union(variants) => {
             let mut found = Vec::new();
             for variant in variants {
-                if let Some(ty) = property_type(ctx, variant, property, depth + 1) {
-                    if !found.contains(&ty) {
-                        found.push(ty);
-                    }
+                if let Some(ty) = property_type(ctx, variant, property, depth + 1)
+                    && !found.contains(&ty)
+                {
+                    found.push(ty);
                 }
             }
             match found.len() {
@@ -515,10 +515,10 @@ fn update_local_from_expr(
     id: u32,
     value: &Expr,
 ) {
-    if let Some(current) = locals.get(&id).cloned() {
-        if expr_proves(ctx, locals, value, &current, 0) {
-            return;
-        }
+    if let Some(current) = locals.get(&id).cloned()
+        && expr_proves(ctx, locals, value, &current, 0)
+    {
+        return;
     }
     if let Some(actual) = infer_expr(ctx, locals, value, 0) {
         locals.insert(id, actual);
@@ -544,7 +544,7 @@ pub(crate) fn is_reference_like(aliases: &crate::TypeAliases, ty: &Type, depth: 
     match ty {
         Type::Named(name) => aliases
             .get(name)
-            .map_or(true, |ty| is_reference_like(aliases, ty, depth + 1)),
+            .is_none_or(|ty| is_reference_like(aliases, ty, depth + 1)),
         Type::Array(_) | Type::Tuple(_) | Type::Object(_) | Type::Generic { .. } => true,
         Type::Union(variants) => variants
             .iter()
@@ -561,13 +561,12 @@ fn invalidate_references_used_by(ctx: &ProofCtx<'_>, locals: &mut HashMap<u32, T
         expr: &Expr,
         escaped: &mut HashSet<u32>,
     ) {
-        if let Expr::LocalGet(id) = expr {
-            if locals
+        if let Expr::LocalGet(id) = expr
+            && locals
                 .get(id)
                 .is_some_and(|ty| is_reference_like(ctx.aliases, ty, 0))
-            {
-                escaped.insert(*id);
-            }
+        {
+            escaped.insert(*id);
         }
         perry_hir::walker::walk_expr_children(expr, &mut |child| {
             collect(ctx, locals, child, escaped)
@@ -591,10 +590,10 @@ fn observe_expr_effects(ctx: &ProofCtx<'_>, locals: &mut HashMap<u32, Type>, exp
         observe_expr_effects(ctx, locals, child)
     });
 
-    if let Some((root, preserves)) = mutation_preserves_proof(ctx, locals, expr) {
-        if !preserves {
-            invalidate_local_and_type_aliases(ctx, locals, root);
-        }
+    if let Some((root, preserves)) = mutation_preserves_proof(ctx, locals, expr)
+        && !preserves
+    {
+        invalidate_local_and_type_aliases(ctx, locals, root);
     }
 
     match expr {
@@ -779,16 +778,16 @@ fn verify_block(
                     return false;
                 }
                 let mut else_locals = before;
-                if let Some(else_branch) = else_branch {
-                    if !verify_block(
+                if let Some(else_branch) = else_branch
+                    && !verify_block(
                         ctx,
                         else_branch,
                         &mut else_locals,
                         expected_return,
                         found_return,
-                    ) {
-                        return false;
-                    }
+                    )
+                {
+                    return false;
                 }
                 *locals = merge_locals(ctx, &then_locals, &else_locals);
             }
@@ -831,16 +830,16 @@ fn verify_block(
                 body,
             } => {
                 let mut loop_locals = locals.clone();
-                if let Some(init) = init {
-                    if !verify_block(
+                if let Some(init) = init
+                    && !verify_block(
                         ctx,
                         std::slice::from_ref(init.as_ref()),
                         &mut loop_locals,
                         expected_return,
                         found_return,
-                    ) {
-                        return false;
-                    }
+                    )
+                {
+                    return false;
                 }
                 if let Some(condition) = condition {
                     observe_expr_effects(ctx, &mut loop_locals, condition);

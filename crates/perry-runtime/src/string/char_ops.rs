@@ -178,10 +178,10 @@ pub extern "C" fn js_string_index_get(s: *const StringHeader, key: f64) -> f64 {
     // polymorphic index-get (which is fully guarded for every receiver kind,
     // and which routes genuine GC_TYPE_STRING receivers back here, so the
     // `!= GC_TYPE_STRING` gate below is also the recursion breaker).
-    if let Some(h) = unsafe { crate::value::addr_class::try_read_gc_header(s as usize) } {
-        if h.obj_type != crate::gc::GC_TYPE_STRING {
-            return crate::object::js_object_get_index_polymorphic(s as i64, key);
-        }
+    if let Some(h) = unsafe { crate::value::addr_class::try_read_gc_header(s as usize) }
+        && h.obj_type != crate::gc::GC_TYPE_STRING
+    {
+        return crate::object::js_object_get_index_polymorphic(s as i64, key);
     }
     heap_string_index_get(s, key)
 }

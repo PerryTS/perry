@@ -290,10 +290,11 @@ impl<'a> Gen<'a> {
                 }
                 // A push-filled birth is born with its final length.
                 let filled = crate::push_fills::born_at(self, e, tm);
-                if self.m.const_arrays && !filled {
-                    if let Some(c) = crate::const_arrays::literal_elems(mi, elems) {
-                        self.m.arr_const.insert(tm, c);
-                    }
+                if self.m.const_arrays
+                    && !filled
+                    && let Some(c) = crate::const_arrays::literal_elems(mi, elems)
+                {
+                    self.m.arr_const.insert(tm, c);
                 }
                 let t = self.m.tok(TokKind::Obj(tm, NO_CTX));
                 let fa = self.m.field_any(t);

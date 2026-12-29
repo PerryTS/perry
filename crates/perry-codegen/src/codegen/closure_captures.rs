@@ -58,7 +58,7 @@ pub(super) fn compile(
             .iter()
             .map(|(id, _)| (DOUBLE, format!("%capture{id}"))),
     );
-    let f = llmod.define_function(&name(&typed_name), DOUBLE, llvm_params);
+    let f = llmod.define_function(name(&typed_name), DOUBLE, llvm_params);
     f.linkage = "internal".into();
     f.force_inline = true;
     let blk = f.create_block("entry");

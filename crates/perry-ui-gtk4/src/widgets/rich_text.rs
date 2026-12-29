@@ -134,7 +134,7 @@ fn apply_or_remove_tag(handle: i64, tag_kind: TagKind) {
             TagKind::Underline => &entry.underline_tag,
         };
         // Toggle: if start already has the tag, remove it; else apply.
-        let probe = start.clone();
+        let probe = start;
         let already_on = probe.has_tag(tag);
         if already_on {
             entry.buffer.remove_tag(tag, &start, &end);

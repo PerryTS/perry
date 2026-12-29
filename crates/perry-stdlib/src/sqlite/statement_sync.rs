@@ -364,7 +364,7 @@ impl<'a, 's> Stepper<'a, 's> {
     }
 
     unsafe fn finalize_guarded(&mut self) -> Result<(), perry_runtime::native_payload::CallEnd> {
-        let stmt = std::mem::replace(&mut self.stmt, std::ptr::null_mut());
+        let stmt = std::mem::take(&mut self.stmt);
         let owned = self.release_owned();
         if stmt.is_null() || !db_is_open(self.db.get_nanbox_f64()) {
             return Ok(());
@@ -382,7 +382,7 @@ impl<'a, 's> Stepper<'a, 's> {
 
     /// End the use of an owned statement; true when this run had one.
     unsafe fn release_owned(&mut self) -> bool {
-        let owned = std::mem::replace(&mut self.owned, std::ptr::null_mut());
+        let owned = std::mem::take(&mut self.owned);
         if owned.is_null() {
             return false;
         }
@@ -399,7 +399,7 @@ impl<'a, 's> Stepper<'a, 's> {
     /// After a guarded call: a deferred close released inside it finalized
     /// every statement of the connection, this one included.
     unsafe fn forget_or_finalize(&mut self) {
-        let stmt = std::mem::replace(&mut self.stmt, std::ptr::null_mut());
+        let stmt = std::mem::take(&mut self.stmt);
         let owned = self.release_owned();
         if stmt.is_null() || !db_is_open(self.db.get_nanbox_f64()) {
             return;

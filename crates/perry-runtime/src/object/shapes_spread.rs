@@ -4,11 +4,16 @@ use super::{ShapeObjectKind, ShapeRecordRef, ShapeSlab, SpreadStep, SpreadTarget
 impl ShapeRecordRef {
     /// An immutable all-default ordinary key list answers identity without
     /// key conversion or a second descriptor/layout probe. Content misses
-    /// still use the common own-position lookup.
+    /// still use the common own-position lookup, and so do long lists: that
+    /// lookup has an index where this one reads every key.
     #[inline]
     pub(crate) unsafe fn plain_own_identity_slot(self, key: u64) -> Option<u32> {
         let r = &*self.0.as_ptr();
-        if !r.proves_no_symbols() || r.hole_count != 0 || r.logical_key_count == 0 {
+        if !r.proves_no_symbols()
+            || r.hole_count != 0
+            || r.logical_key_count == 0
+            || r.logical_key_count >= crate::object::KEYS_INDEX_BUILD_THRESHOLD
+        {
             return None;
         }
         let slots = crate::array::array_elements_ptr(r.keys as usize as *const crate::ArrayHeader);

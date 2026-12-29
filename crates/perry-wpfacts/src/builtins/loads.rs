@@ -1066,15 +1066,14 @@ fn module_object(m: &Model, t: Tok, key: &str) -> Option<BuiltinNs> {
 /// `module_cjs_extensions_value`, which the CommonJS support module's
 /// install replaces): what the program's require reaches there.
 pub(crate) fn module_object_value(m: &mut Model, ns: BuiltinNs, dst: NodeId) {
-    if let BuiltinNs::Module(display) = ns {
-        if m.declarations
+    if let BuiltinNs::Module(display) = ns
+        && m.declarations
             .named(display, m)
             .is_some_and(|i| m.declarations.shape(i).string_array)
-        {
-            let array = m.declared_string_array(display);
-            m.edge(array, dst);
-            return;
-        }
+    {
+        let array = m.declared_string_array(display);
+        m.edge(array, dst);
+        return;
     }
     match ns {
         BuiltinNs::Module("node:module._cache") => {
@@ -1214,6 +1213,40 @@ pub(super) fn descriptor_key_matches(
     p.key
         .strip_prefix("@@")
         .is_some_and(|s| m.key_may_name_str(key, &format!("{WK_PREFIX}{s}")))
+}
+
+/// `dst` gets the data members the declaration of builtin function `t` holds
+/// under a registered or unique symbol `key` may name
+/// (`exec[Symbol.for("nodejs.util.promisify.custom")]`). True where there is
+/// one: under a named key it shadows the function's chain.
+pub(super) fn function_symbol_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) -> bool {
+    use perry_hir::realm_manifest::RealmOwnValue as V;
+    if !matches!(m.toks[t as usize], TokKind::BuiltinFn(_)) {
+        return false;
+    }
+    let Some(entry) = declared_entry(m, t) else {
+        return false;
+    };
+    let mut found = false;
+    for p in entry.own {
+        let unnamed = p.symbol && !(p.unique_symbol.is_none() && p.key.starts_with("@@"));
+        if !unnamed || matches!(p.value, V::Accessor { .. }) || !descriptor_key_matches(m, key, p) {
+            continue;
+        }
+        found = true;
+        let a = match p.unique_symbol {
+            Some(index) => m.runtime_symbol_atom(index),
+            None => {
+                let name = p.key.strip_prefix("@for:").unwrap_or(p.key);
+                m.atom(&format!("{}{name}", crate::model::SF_PREFIX))
+            }
+        };
+        let described = declared_data_value(m, p, None, dst);
+        if !described || opaque_written(m, t, a, NativeMiss::Load(dst)) {
+            opaque_member(m, dst);
+        }
+    }
+    found
 }
 
 /// Project the holder's own data slots, including the program's later
@@ -1407,15 +1440,28 @@ pub(crate) fn descriptor_birth_values(m: &mut Model, t: Tok, key: Key, dst: Node
     };
     if let Some(entry) = entry {
         for p in entry.own {
-            let name = match (p.symbol, p.key.strip_prefix("@@")) {
-                (true, Some(symbol)) => format!("{WK_PREFIX}{symbol}"),
-                _ => p.key.to_owned(),
-            };
-            if !m.key_may_name_str(key, &name) || matches!(p.value, V::Accessor { .. }) {
+            if !descriptor_key_matches(m, key, p) || matches!(p.value, V::Accessor { .. }) {
                 continue;
             }
-            let a = m.atom(&name);
-            if let Some(bits) = realm_prim(p) {
+            let (a, named) = match (p.symbol, p.key.strip_prefix("@@")) {
+                (false, _) => (m.atom(p.key), true),
+                (true, Some(symbol)) => (m.atom(&format!("{WK_PREFIX}{symbol}")), true),
+                // A registered or unique symbol: no named read describes it.
+                (true, None) => match (p.unique_symbol, p.key.strip_prefix("@for:")) {
+                    (Some(index), _) => (m.runtime_symbol_atom(index), false),
+                    (None, name) => {
+                        let name = name.unwrap_or(p.key);
+                        let sf = format!("{}{name}", crate::model::SF_PREFIX);
+                        (m.atom(&sf), false)
+                    }
+                },
+            };
+            if !named {
+                let described = declared_data_value(m, p, None, dst);
+                if !described || opaque_written(m, t, a, NativeMiss::Load(dst)) {
+                    opaque_member(m, dst);
+                }
+            } else if let Some(bits) = realm_prim(p) {
                 m.add_prim(dst, bits);
                 if opaque_written(m, t, a, NativeMiss::Load(dst)) {
                     opaque_member(m, dst);
@@ -1522,13 +1568,13 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
     // (`localStorage.<get>`: one Storage object per kind, born on its first
     // read): the declared result of that getter on the global object,
     // unless the program wrote the key.
-    if ns == BuiltinNs::GlobalThis && !opaque_written(m, t, a, NativeMiss::Load(dst)) {
-        if let Some(e) =
+    if ns == BuiltinNs::GlobalThis
+        && !opaque_written(m, t, a, NativeMiss::Load(dst))
+        && let Some(e) =
             super::effects::declared_at(&name, "<get>").filter(|e| !e.effects.is_empty())
-        {
-            super::effects::getter_load(m, e, t, a, dst);
-            return;
-        }
+    {
+        super::effects::getter_load(m, e, t, a, dst);
+        return;
     }
     // STDOUT-CHAIN: a key the two layouts of `process.stdout` /
     // `process.stderr` do not hold alike reads each layout's value.

@@ -64,7 +64,7 @@ static FILE_URL_TO_PATH_BYTES: Hook<fn(f64, bool) -> Vec<u8>> = Hook::empty();
 pub fn file_url_to_path_bytes(url_f64: f64, windows: bool) -> Vec<u8> {
     FILE_URL_TO_PATH_BYTES
         .get()
-        .map_or_else(|| Vec::new(), |f| f(url_f64, windows))
+        .map_or_else(Vec::new, |f| f(url_f64, windows))
 }
 
 static FILE_URL_TO_PATH_STRING_POSIX: Hook<fn(f64) -> String> = Hook::empty();
@@ -72,7 +72,7 @@ static FILE_URL_TO_PATH_STRING_POSIX: Hook<fn(f64) -> String> = Hook::empty();
 pub fn file_url_to_path_string_posix(url_f64: f64) -> String {
     FILE_URL_TO_PATH_STRING_POSIX
         .get()
-        .map_or_else(|| String::new(), |f| f(url_f64))
+        .map_or_else(String::new, |f| f(url_f64))
 }
 
 static INSTALL_URL_PROTOTYPE_ACCESSORS: Hook<fn(*mut ObjectHeader)> = Hook::empty();
@@ -80,13 +80,13 @@ static INSTALL_URL_PROTOTYPE_ACCESSORS: Hook<fn(*mut ObjectHeader)> = Hook::empt
 pub fn install_url_prototype_accessors(proto: *mut ObjectHeader) {
     INSTALL_URL_PROTOTYPE_ACCESSORS
         .get()
-        .map_or_else(|| (), |f| f(proto))
+        .map_or((), |f| f(proto))
 }
 
 static JS_URL_CAN_PARSE: Hook<extern "C" fn(*mut crate::StringHeader) -> i32> = Hook::empty();
 #[inline]
 pub extern "C" fn url_can_parse(input: *mut crate::StringHeader) -> i32 {
-    JS_URL_CAN_PARSE.get().map_or_else(|| 0, |f| f(input))
+    JS_URL_CAN_PARSE.get().map_or(0, |f| f(input))
 }
 
 static JS_URL_CAN_PARSE_WITH_BASE: Hook<
@@ -99,7 +99,7 @@ pub extern "C" fn url_can_parse_with_base(
 ) -> i32 {
     JS_URL_CAN_PARSE_WITH_BASE
         .get()
-        .map_or_else(|| 0, |f| f(input, base))
+        .map_or(0, |f| f(input, base))
 }
 
 static JS_URL_COERCE_STRING: Hook<extern "C" fn(f64) -> *mut StringHeader> = Hook::empty();
@@ -107,7 +107,7 @@ static JS_URL_COERCE_STRING: Hook<extern "C" fn(f64) -> *mut StringHeader> = Hoo
 pub extern "C" fn url_coerce_string(value: f64) -> *mut StringHeader {
     JS_URL_COERCE_STRING
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |f| f(value))
+        .map_or(std::ptr::null_mut(), |f| f(value))
 }
 
 static JS_URL_DOMAIN_TO_ASCII: Hook<extern "C" fn(f64) -> f64> = Hook::empty();
@@ -223,7 +223,7 @@ static JS_URL_NEW: Hook<extern "C" fn(*mut crate::StringHeader) -> *mut ObjectHe
 pub extern "C" fn url_new(url_str: *mut crate::StringHeader) -> *mut ObjectHeader {
     JS_URL_NEW
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |f| f(url_str))
+        .map_or(std::ptr::null_mut(), |f| f(url_str))
 }
 
 static JS_URL_NEW_WITH_BASE: Hook<
@@ -236,7 +236,7 @@ pub extern "C" fn url_new_with_base(
 ) -> *mut ObjectHeader {
     JS_URL_NEW_WITH_BASE
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |f| f(url_str, base_str))
+        .map_or(std::ptr::null_mut(), |f| f(url_str, base_str))
 }
 
 static JS_URL_PARSE: Hook<extern "C" fn(*mut crate::StringHeader) -> *mut ObjectHeader> =
@@ -245,7 +245,7 @@ static JS_URL_PARSE: Hook<extern "C" fn(*mut crate::StringHeader) -> *mut Object
 pub extern "C" fn url_parse(input: *mut crate::StringHeader) -> *mut ObjectHeader {
     JS_URL_PARSE
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |f| f(input))
+        .map_or(std::ptr::null_mut(), |f| f(input))
 }
 
 static JS_URL_PARSE_WITH_BASE: Hook<
@@ -258,7 +258,7 @@ pub extern "C" fn url_parse_with_base(
 ) -> *mut ObjectHeader {
     JS_URL_PARSE_WITH_BASE
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |f| f(input, base))
+        .map_or(std::ptr::null_mut(), |f| f(input, base))
 }
 
 static JS_URL_PATH_TO_FILE_URL: Hook<extern "C" fn(f64, f64) -> f64> = Hook::empty();
@@ -343,7 +343,7 @@ static JS_URL_SEARCH_PARAMS_NEW_FOR: Hook<extern "C" fn(f64, f64) -> *mut Object
 pub extern "C" fn url_search_params_new_for(init: f64, prototype: f64) -> *mut ObjectHeader {
     JS_URL_SEARCH_PARAMS_NEW_FOR
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |f| f(init, prototype))
+        .map_or(std::ptr::null_mut(), |f| f(init, prototype))
 }
 
 static JS_URL_SEARCH_PARAMS_NEW_EMPTY: Hook<extern "C" fn() -> *mut ObjectHeader> = Hook::empty();
@@ -351,7 +351,7 @@ static JS_URL_SEARCH_PARAMS_NEW_EMPTY: Hook<extern "C" fn() -> *mut ObjectHeader
 pub extern "C" fn url_search_params_new_empty() -> *mut ObjectHeader {
     JS_URL_SEARCH_PARAMS_NEW_EMPTY
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |f| f())
+        .map_or(std::ptr::null_mut(), |f| f())
 }
 
 static JS_URL_SEARCH_PARAMS_TO_STRING: Hook<
@@ -363,7 +363,7 @@ pub extern "C" fn url_search_params_to_string(
 ) -> *mut crate::StringHeader {
     JS_URL_SEARCH_PARAMS_TO_STRING
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |f| f(params))
+        .map_or(std::ptr::null_mut(), |f| f(params))
 }
 
 static JS_URL_SEARCH_PARAMS_VALUES_ARR: Hook<extern "C" fn(*mut ObjectHeader) -> f64> =
@@ -379,73 +379,61 @@ pub extern "C" fn url_search_params_values_arr(params: *mut ObjectHeader) -> f64
 static JS_URL_SET_HASH: Hook<extern "C" fn(*mut ObjectHeader, f64)> = Hook::empty();
 #[inline]
 pub extern "C" fn url_set_hash(url: *mut ObjectHeader, value: f64) {
-    JS_URL_SET_HASH.get().map_or_else(|| (), |f| f(url, value))
+    JS_URL_SET_HASH.get().map_or((), |f| f(url, value))
 }
 
 static JS_URL_SET_HOST: Hook<extern "C" fn(*mut ObjectHeader, f64)> = Hook::empty();
 #[inline]
 pub extern "C" fn url_set_host(url: *mut ObjectHeader, value: f64) {
-    JS_URL_SET_HOST.get().map_or_else(|| (), |f| f(url, value))
+    JS_URL_SET_HOST.get().map_or((), |f| f(url, value))
 }
 
 static JS_URL_SET_HOSTNAME: Hook<extern "C" fn(*mut ObjectHeader, f64)> = Hook::empty();
 #[inline]
 pub extern "C" fn url_set_hostname(url: *mut ObjectHeader, value: f64) {
-    JS_URL_SET_HOSTNAME
-        .get()
-        .map_or_else(|| (), |f| f(url, value))
+    JS_URL_SET_HOSTNAME.get().map_or((), |f| f(url, value))
 }
 
 static JS_URL_SET_HREF: Hook<extern "C" fn(*mut ObjectHeader, f64)> = Hook::empty();
 #[inline]
 pub extern "C" fn url_set_href(url: *mut ObjectHeader, value: f64) {
-    JS_URL_SET_HREF.get().map_or_else(|| (), |f| f(url, value))
+    JS_URL_SET_HREF.get().map_or((), |f| f(url, value))
 }
 
 static JS_URL_SET_PASSWORD: Hook<extern "C" fn(*mut ObjectHeader, f64)> = Hook::empty();
 #[inline]
 pub extern "C" fn url_set_password(url: *mut ObjectHeader, value: f64) {
-    JS_URL_SET_PASSWORD
-        .get()
-        .map_or_else(|| (), |f| f(url, value))
+    JS_URL_SET_PASSWORD.get().map_or((), |f| f(url, value))
 }
 
 static JS_URL_SET_PATHNAME: Hook<extern "C" fn(*mut ObjectHeader, f64)> = Hook::empty();
 #[inline]
 pub extern "C" fn url_set_pathname(url: *mut ObjectHeader, value: f64) {
-    JS_URL_SET_PATHNAME
-        .get()
-        .map_or_else(|| (), |f| f(url, value))
+    JS_URL_SET_PATHNAME.get().map_or((), |f| f(url, value))
 }
 
 static JS_URL_SET_PORT: Hook<extern "C" fn(*mut ObjectHeader, f64)> = Hook::empty();
 #[inline]
 pub extern "C" fn url_set_port(url: *mut ObjectHeader, value: f64) {
-    JS_URL_SET_PORT.get().map_or_else(|| (), |f| f(url, value))
+    JS_URL_SET_PORT.get().map_or((), |f| f(url, value))
 }
 
 static JS_URL_SET_PROTOCOL: Hook<extern "C" fn(*mut ObjectHeader, f64)> = Hook::empty();
 #[inline]
 pub extern "C" fn url_set_protocol(url: *mut ObjectHeader, value: f64) {
-    JS_URL_SET_PROTOCOL
-        .get()
-        .map_or_else(|| (), |f| f(url, value))
+    JS_URL_SET_PROTOCOL.get().map_or((), |f| f(url, value))
 }
 
 static JS_URL_SET_SEARCH: Hook<extern "C" fn(*mut ObjectHeader, f64)> = Hook::empty();
 #[inline]
 pub extern "C" fn url_set_search(url: *mut ObjectHeader, value: f64) {
-    JS_URL_SET_SEARCH
-        .get()
-        .map_or_else(|| (), |f| f(url, value))
+    JS_URL_SET_SEARCH.get().map_or((), |f| f(url, value))
 }
 
 static JS_URL_SET_USERNAME: Hook<extern "C" fn(*mut ObjectHeader, f64)> = Hook::empty();
 #[inline]
 pub extern "C" fn url_set_username(url: *mut ObjectHeader, value: f64) {
-    JS_URL_SET_USERNAME
-        .get()
-        .map_or_else(|| (), |f| f(url, value))
+    JS_URL_SET_USERNAME.get().map_or((), |f| f(url, value))
 }
 
 static JS_URL_TO_HTTP_OPTIONS: Hook<extern "C" fn(f64) -> f64> = Hook::empty();
@@ -460,9 +448,7 @@ pub extern "C" fn url_to_http_options(url_f64: f64) -> f64 {
 static SHAPE_IS_URL_SEARCH_PARAMS: Hook<fn(*const ObjectHeader) -> bool> = Hook::empty();
 #[inline]
 pub fn shape_is_url_search_params(obj: *const ObjectHeader) -> bool {
-    SHAPE_IS_URL_SEARCH_PARAMS
-        .get()
-        .map_or_else(|| false, |f| f(obj))
+    SHAPE_IS_URL_SEARCH_PARAMS.get().is_some_and(|f| f(obj))
 }
 
 static URL_SEARCH_PARAMS_ITERATES_BY_DEFAULT: Hook<fn(*const ObjectHeader) -> bool> = Hook::empty();
@@ -490,9 +476,7 @@ static TRY_READ_AS_SEARCH_PARAMS: Hook<fn(*mut ObjectHeader) -> Option<Vec<(Stri
     Hook::empty();
 #[inline]
 pub fn try_read_as_search_params(params: *mut ObjectHeader) -> Option<Vec<(String, String)>> {
-    TRY_READ_AS_SEARCH_PARAMS
-        .get()
-        .map_or_else(|| None, |f| f(params))
+    TRY_READ_AS_SEARCH_PARAMS.get().and_then(|f| f(params))
 }
 
 static TRY_URL_SEARCH_PARAMS_DYNAMIC_DISPATCH: Hook<
@@ -507,15 +491,13 @@ pub fn try_url_search_params_dynamic_dispatch(
 ) -> Option<f64> {
     TRY_URL_SEARCH_PARAMS_DYNAMIC_DISPATCH
         .get()
-        .map_or_else(|| None, |f| f(object, method_name, args_ptr, args_len))
+        .and_then(|f| f(object, method_name, args_ptr, args_len))
 }
 
 static URL_SEARCH_PARAMS_BACKING_OF: Hook<fn(f64) -> Option<*mut ObjectHeader>> = Hook::empty();
 #[inline]
 pub fn url_search_params_backing_of(object: f64) -> Option<*mut ObjectHeader> {
-    URL_SEARCH_PARAMS_BACKING_OF
-        .get()
-        .map_or_else(|| None, |f| f(object))
+    URL_SEARCH_PARAMS_BACKING_OF.get().and_then(|f| f(object))
 }
 
 pub(crate) fn install_values() {

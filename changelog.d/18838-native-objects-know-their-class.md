@@ -1,0 +1,1 @@
+fix(crypto, http): `Sign`, `Verify`, `ECDH`, `DiffieHellman` and `DiffieHellmanGroup` objects are `instanceof` their class, and they, an `X509Certificate`, an HTTP agent, a client request and its response have that class as `constructor`. It was an object without a name and could not be called.

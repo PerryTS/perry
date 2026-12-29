@@ -323,7 +323,7 @@ fn leaf_box_and_closure_helpers_are_in_the_checker_authority() {
     let t = table();
     let py_path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../scripts/gc_root_dominance_check.py"
+        "/../../scripts/gc/gc_root_dominance_check.py"
     );
     let py_src = std::fs::read_to_string(py_path).expect("read gc_root_dominance_check.py");
     let noncollecting = extract_python_set(&py_src, "NONCOLLECTING");
@@ -458,7 +458,7 @@ fn quoted_literals(s: &str) -> Vec<&str> {
 fn literal_layout_birth_keeps_generic_registration_effect() {
     let t = table();
     let name = "perry_alloc_literal_layout";
-    assert!(t.get(name).is_some(), "the new ABI entry must be present");
+    assert!(t.contains_key(name), "the new ABI entry must be present");
     assert_eq!(class(&t, name), Class::Reenters);
     assert!(throws(&t, name));
 }

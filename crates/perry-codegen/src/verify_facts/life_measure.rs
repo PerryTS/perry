@@ -216,12 +216,12 @@ pub(crate) fn try_depth(ctx: &mut FnCtx<'_>) -> Option<String> {
 /// activation deeper than it left on the throw (`perry_life_catch`, decided
 /// `late`). Called before the exception is taken: the runtime's slot roots it.
 pub(crate) fn caught(ctx: &mut FnCtx<'_>, depth: &Option<String>) {
-    if let Some(d) = depth {
-        if !ctx.block().is_terminated() {
-            let fp = frame(ctx);
-            ctx.block()
-                .call_void("perry_life_catch", &[(I64, d), (PTR, &fp)]);
-        }
+    if let Some(d) = depth
+        && !ctx.block().is_terminated()
+    {
+        let fp = frame(ctx);
+        ctx.block()
+            .call_void("perry_life_catch", &[(I64, d), (PTR, &fp)]);
     }
 }
 

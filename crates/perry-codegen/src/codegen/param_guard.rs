@@ -697,10 +697,8 @@ fn descriptor_for_type_with_walk_bound(
         .iter_mut()
         .zip(visit_tracking_bits(&builder.nodes, root))
     {
-        if tracked {
-            if let Some(op) = body.first_mut() {
-                *op |= OP_TRACK_VISIT;
-            }
+        if tracked && let Some(op) = body.first_mut() {
+            *op |= OP_TRACK_VISIT;
         }
     }
     let node_count: u32 = bodies.len().try_into().ok()?;
@@ -1611,7 +1609,7 @@ mod tests {
             "recursive graph unexpectedly expanded"
         );
         assert!(
-            descriptor.iter().any(|byte| *byte == 14),
+            descriptor.contains(&14),
             "recursive aliases must close with a finite graph edge"
         );
     }
@@ -1990,7 +1988,7 @@ mod tests {
             &HashMap::new(),
         )
         .unwrap();
-        assert!(descriptor.iter().any(|byte| *byte == 15));
+        assert!(descriptor.contains(&15));
 
         let descriptor = descriptor_for_type(
             &Type::Generic {
@@ -2003,6 +2001,6 @@ mod tests {
             &HashMap::new(),
         )
         .unwrap();
-        assert!(descriptor.iter().any(|byte| *byte == 16));
+        assert!(descriptor.contains(&16));
     }
 }

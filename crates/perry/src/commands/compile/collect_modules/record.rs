@@ -478,10 +478,10 @@ impl WalkRecords {
     fn name_result(&mut self) {
         if let Some(record) = self.modules.last_mut() {
             let key = (record.walk, record.stage, record.path.clone());
-            if let Some(earlier) = self.earlier.get(&key) {
-                if record.came_to_the_same(earlier) {
-                    record.result = earlier.result;
-                }
+            if let Some(earlier) = self.earlier.get(&key)
+                && record.came_to_the_same(earlier)
+            {
+                record.result = earlier.result;
             }
         }
     }
@@ -591,10 +591,10 @@ impl WalkRecords {
             let Some(Outcome::Finished { lowered: input }) = &mut record.outcome else {
                 continue;
             };
-            if let Some((own, shared)) = lowered.get(&(record.walk, record.path.clone())) {
-                if Arc::ptr_eq(input, own) {
-                    *input = Arc::clone(shared);
-                }
+            if let Some((own, shared)) = lowered.get(&(record.walk, record.path.clone()))
+                && Arc::ptr_eq(input, own)
+            {
+                *input = Arc::clone(shared);
             }
         }
         match differ.is_empty() {
@@ -779,10 +779,10 @@ pub(super) fn entered(
         let earlier = records.earlier.get(&key);
         if let Some((finish, earlier)) = discovery.finish.as_mut().zip(earlier) {
             let digest = module_digest(&finish.hir_module);
-            if earlier.module_digest() == Some(digest) {
-                if let Some(module) = &earlier.module {
-                    finish.hir_module = Arc::clone(module);
-                }
+            if earlier.module_digest() == Some(digest)
+                && let Some(module) = &earlier.module
+            {
+                finish.hir_module = Arc::clone(module);
             }
             record.digest = digest.into();
         }
@@ -921,6 +921,7 @@ fn settings(config: WalkConfig<'_>) -> Digest {
         native_addon_paths,
         native_addon_wasm,
         strict_eval,
+        checks_stdlib_uses,
         strict_unimplemented,
         strict_dynamic_import,
         cjs_require_diagnostics,
@@ -935,7 +936,7 @@ fn settings(config: WalkConfig<'_>) -> Digest {
         cross_module_class_accessors: _,
         export_prunes,
     } = config;
-    let parts: [&dyn Debug; 37] = [
+    let parts: [&dyn Debug; 38] = [
         &project_root,
         &entry_canonical,
         &cache_root,
@@ -965,6 +966,7 @@ fn settings(config: WalkConfig<'_>) -> Digest {
         &native_addon_paths,
         &native_addon_wasm,
         &strict_eval,
+        &checks_stdlib_uses,
         &strict_unimplemented,
         &strict_dynamic_import,
         &cjs_require_diagnostics,
@@ -974,7 +976,7 @@ fn settings(config: WalkConfig<'_>) -> Digest {
         &cjs_wrap_closed,
         &export_prunes.is_some(),
     ];
-    digest_of(&parts.map(|part| digest_of_text(part)))
+    digest_of(&parts.map(digest_of_text))
 }
 
 /// `PERRY_DEV_RECORD_CHECK`: `1` checks the records of a build; any other

@@ -98,16 +98,14 @@ pub(super) fn sidecar_root(executable: &Path) -> Result<PathBuf> {
         .parent()
         .and_then(Path::file_name)
         .is_some_and(|name| name == "MacOS")
-    {
-        if let Some(contents) = executable
+        && let Some(contents) = executable
             .parent()
             .and_then(Path::parent)
             .filter(|path| path.file_name().is_some_and(|name| name == "Contents"))
-        {
-            return Ok(contents
-                .join("Frameworks")
-                .join(format!("{file_name}.perry-native")));
-        }
+    {
+        return Ok(contents
+            .join("Frameworks")
+            .join(format!("{file_name}.perry-native")));
     }
     Ok(executable.with_file_name(format!("{file_name}.perry-native")))
 }
@@ -124,7 +122,7 @@ fn portable_path(path: &Path) -> String {
 
 fn payload_key(addon: &NativeAddonModule) -> String {
     let digest = Sha256::digest(addon.logical_id.as_bytes());
-    perry_hex::encode(&digest[..8])
+    perry_codec::hex::encode(&digest[..8])
 }
 
 /// Keep runtime data and shared libraries, including versioned filenames. Only
@@ -379,7 +377,7 @@ fn copy_and_hash_file(source: &Path, destination: &Path) -> Result<(String, u64)
         hash.update(&buffer[..count]);
         size += count as u64;
     }
-    Ok((perry_hex::encode(hash.finalize()), size))
+    Ok((perry_codec::hex::encode(hash.finalize()), size))
 }
 
 fn target_tuple(target: Option<&str>) -> String {
@@ -703,7 +701,7 @@ mod tests {
         );
         let (hash, size) = copy_and_hash_file(&source, &destination).unwrap();
         assert_eq!(size, bytes.len() as u64);
-        assert_eq!(hash, perry_hex::encode(Sha256::digest(&bytes)));
+        assert_eq!(hash, perry_codec::hex::encode(Sha256::digest(&bytes)));
         assert_eq!(fs::read(&destination).unwrap(), bytes);
         #[cfg(unix)]
         {

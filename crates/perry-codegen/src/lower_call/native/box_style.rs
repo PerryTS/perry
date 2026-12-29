@@ -292,17 +292,16 @@ pub(super) fn emit_dim_setter(
     cells_fn: &str,
     pct_fn: &str,
 ) -> anyhow::Result<()> {
-    if let Expr::String(s) = val {
-        if let Some(rest) = s.strip_suffix('%') {
-            if let Ok(pct) = rest.trim().parse::<f64>() {
-                let lit = double_literal(pct);
-                ctx.pending_declares
-                    .push((pct_fn.to_string(), DOUBLE, vec![I64, DOUBLE]));
-                ctx.block()
-                    .call(DOUBLE, pct_fn, &[(I64, parent_handle), (DOUBLE, &lit)]);
-                return Ok(());
-            }
-        }
+    if let Expr::String(s) = val
+        && let Some(rest) = s.strip_suffix('%')
+        && let Ok(pct) = rest.trim().parse::<f64>()
+    {
+        let lit = double_literal(pct);
+        ctx.pending_declares
+            .push((pct_fn.to_string(), DOUBLE, vec![I64, DOUBLE]));
+        ctx.block()
+            .call(DOUBLE, pct_fn, &[(I64, parent_handle), (DOUBLE, &lit)]);
+        return Ok(());
     }
     let v = lower_expr(ctx, val)?;
     ctx.pending_declares

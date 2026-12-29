@@ -14,9 +14,7 @@ fn closure(info: &'static perry_ffi::JsFunctionInfo, holder: f64) -> i64 {
     let scope = TransientRootScope::enter();
     let holder = scope.root_nanbox(holder);
     let callback = perry_ffi::alloc_closure(info, 1);
-    unsafe {
-        perry_ffi::set_closure_capture_f64(callback as *mut RawClosureHeader, 0, holder.get())
-    };
+    unsafe { perry_ffi::set_closure_capture_f64(callback, 0, holder.get()) };
     callback as i64
 }
 unsafe extern "C" fn connection(c: *const RawClosureHeader, _: JsThis, socket: f64) -> f64 {
@@ -106,7 +104,7 @@ fn run(valid: bool) {
         let connected = scope.root_addr(closure(perry_ffi::js_function_info!(connection, 1; with_flags(perry_ffi::FN_BUILTIN)), boxed(holder.get())));
         server.listeners.insert("connection".into(), vec![connected.get()]);
         let server = perry_ffi::register_handle(server);
-        let (listener, port, _) = super::super::listen(server, "127.0.0.1", 0, 128, None, false, true, 6000).unwrap();
+        let (listener, port, _) = super::super::listen(server, "127.0.0.1", 0, 128, None, false.into(), true, 6000).unwrap();
         let listener = scope.root_nanbox(listener);
         let (go, admitted) = std::sync::mpsc::channel();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();

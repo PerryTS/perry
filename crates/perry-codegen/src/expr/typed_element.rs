@@ -523,10 +523,10 @@ const NAN_LITERAL: &str = "0x7FF8000000000000";
 /// R-TA-INBOUNDS: the key of an in-bounds site as an i64 index. Check mode
 /// first tests it against the live length `len` and aborts on a miss.
 fn emit_inbounds_index(ctx: &mut FnCtx<'_>, key: &Lane, len: Option<&str>) -> String {
-    if crate::verify_facts::enabled() {
-        if let Some(len) = len {
-            witness_inbounds(ctx, key, len);
-        }
+    if crate::verify_facts::enabled()
+        && let Some(len) = len
+    {
+        witness_inbounds(ctx, key, len);
     }
     in_range_index(ctx.block(), key)
 }
@@ -1726,11 +1726,11 @@ fn emit_read(
         };
         let ptr = emit_admitted_address(ctx, boxed, key, &admit, &slow_l);
         let value = super::ta_element_read::emit_element(ctx.block(), LaneMem::Plain, &ptr, kind);
-        if !is_float_kind(kind) {
-            if let Some(slot) = super::int_twin::wanted(ctx) {
-                let word = emit_int_lane(ctx.block(), &ptr, kind, I32, LaneMem::Plain);
-                ctx.block().store(I32, &word, &slot);
-            }
+        if !is_float_kind(kind)
+            && let Some(slot) = super::int_twin::wanted(ctx)
+        {
+            let word = emit_int_lane(ctx.block(), &ptr, kind, I32, LaneMem::Plain);
+            ctx.block().store(I32, &word, &slot);
         }
         incoming.push((value, ctx.block().label.clone()));
         ctx.block().br(&done_l);
@@ -1950,7 +1950,6 @@ type ExactValue<'a, 'f> = dyn Fn(&mut FnCtx<'f>) -> Result<(String, String)> + '
 /// Returns the assignment's value. The exit can run program code (ToNumber of
 /// an object, an inherited setter) that moves `value`, so past it the value is
 /// the one the runtime kept, joined with the inline arm's unmoved one.
-#[allow(clippy::too_many_arguments)]
 fn emit_store<'f>(
     ctx: &mut FnCtx<'f>,
     boxed: &str,
@@ -2243,7 +2242,6 @@ pub(crate) fn lower_update_key(ctx: &mut FnCtx<'_>, index: &Expr) -> Result<Lane
 /// as `proven` says, `emit_owner_proof`; the bounds test always), then ONE load of
 /// the element at the kind's width. Branches to `miss` otherwise and leaves
 /// the current block on the admitted path (block `label`).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_rmw_load(
     ctx: &mut FnCtx<'_>,
     boxed: &str,
@@ -2295,7 +2293,6 @@ pub(crate) fn emit_rmw_load(
 /// operand; a caller whose right operand can run code or collect calls it
 /// again on the reloaded receiver before the store (the operand may have
 /// detached, shrunk or moved the storage).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_rmw_address(
     ctx: &mut FnCtx<'_>,
     boxed: &str,
@@ -2361,8 +2358,8 @@ pub(crate) fn rmw_compute(
     if bitwise {
         let l = match &elem.lane {
             Some((ty, lane)) if *ty == I32 => lane.clone(),
-            Some((ty, lane)) if is_signed_int_kind(kind) => ctx.block().sext(*ty, lane, I32),
-            Some((ty, lane)) => ctx.block().zext(*ty, lane, I32),
+            Some((ty, lane)) if is_signed_int_kind(kind) => ctx.block().sext(ty, lane, I32),
+            Some((ty, lane)) => ctx.block().zext(ty, lane, I32),
             None => ctx.toint32_wrap(&elem.old),
         };
         let r = match rhs {
@@ -2399,7 +2396,7 @@ pub(crate) fn rmw_compute(
             } else if *ty == I32 {
                 int.clone()
             } else {
-                blk.trunc(I32, &int, *ty)
+                blk.trunc(I32, &int, ty)
             }
         });
         return RmwNew { new, lane };
@@ -2408,9 +2405,9 @@ pub(crate) fn rmw_compute(
     {
         let blk = ctx.block();
         let wide = if is_signed_int_kind(kind) {
-            blk.sext(*ty, lane, I64)
+            blk.sext(ty, lane, I64)
         } else {
-            blk.zext(*ty, lane, I64)
+            blk.zext(ty, lane, I64)
         };
         let sum = if matches!(op, BinaryOp::Sub) {
             blk.sub(I64, &wide, &v.to_string())
@@ -2421,7 +2418,7 @@ pub(crate) fn rmw_compute(
         let stored = if kind == KIND_UINT8_CLAMPED {
             emit_clamp_i64(blk, &sum)
         } else {
-            blk.trunc(I64, &sum, *ty)
+            blk.trunc(I64, &sum, ty)
         };
         return RmwNew {
             new,
@@ -2601,7 +2598,6 @@ fn emit_number_lane_store(
 /// intervene between the load and the store, and an integer kind's store is
 /// always the exact lane (no miss after the load). Returns `(old, new)` as
 /// Numbers; the element stored is the kind's conversion of `new`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_update_arm(
     ctx: &mut FnCtx<'_>,
     boxed: &str,

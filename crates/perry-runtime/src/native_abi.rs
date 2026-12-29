@@ -112,14 +112,12 @@ pub extern "C" fn js_native_abi_check_optional_f64(value: f64) -> f64 {
 /// shared or resizable backing) reaches no program value.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_bytes_result(value: f64) -> f64 {
-    if let Some(addr) = byte_cell(value) {
-        if crate::buffer::is_uint8array_buffer(addr) {
-            if let Ok(copy) =
-                crate::buffer::bytes::copy_value(crate::buffer::bytes::Brand::Uint8Array, value)
-            {
-                return copy;
-            }
-        }
+    if let Some(addr) = byte_cell(value)
+        && crate::buffer::is_uint8array_buffer(addr)
+        && let Ok(copy) =
+            crate::buffer::bytes::copy_value(crate::buffer::bytes::Brand::Uint8Array, value)
+    {
+        return copy;
     }
     throw_type_error("Native library function declared to return bytes did not return a Uint8Array")
 }
@@ -570,6 +568,47 @@ pub extern "C" fn js_native_abi_check_nullable_buffer_byte_len(value: f64) -> us
     nullable_byte_span(value).1
 }
 
+/// The array or typed array that a declared native function takes, as the
+/// address of its header; 0 for `null` and `undefined`. A lazy JSON array gets
+/// its elements here, which collects: the caller roots the result and takes
+/// the elements with [`js_native_declared_array_data`] after its last such step.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_native_declared_array(value: f64) -> i64 {
+    let js_value = JSValue::from_bits(value.to_bits());
+    if js_value.is_null() || js_value.is_undefined() {
+        return 0;
+    }
+    if js_value.is_pointer() {
+        let addr = (value.to_bits() & POINTER_MASK) as usize;
+        if crate::buffer::header::byte_cell_type(addr).is_some() {
+            if crate::buffer::bytes::span(value, false).is_ok() {
+                return addr as i64;
+            }
+        } else {
+            let array = crate::array::clean_arr_ptr(value.to_bits() as *const _);
+            if !array.is_null() {
+                return array as i64;
+            }
+        }
+    }
+    throw_type_error("Expected an array for a native array parameter")
+}
+
+/// The first element of what [`js_native_declared_array`] answered. The
+/// address holds until the next collection.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_native_declared_array_data(array: i64) -> *const u8 {
+    if array == 0 {
+        return std::ptr::null();
+    }
+    if crate::buffer::header::byte_cell_type(array as usize).is_some() {
+        let value = crate::value::js_nanbox_pointer(array);
+        return crate::buffer::bytes::span(value, false)
+            .map_or(std::ptr::null(), |span| span.ptr.cast_const());
+    }
+    unsafe { crate::array::array_elements_ptr(array as *const crate::array::ArrayHeader) as _ }
+}
+
 /// Validate and unwrap a manifest `promise` parameter.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_promise(value: f64) -> i64 {
@@ -979,6 +1018,30 @@ mod tests {
         assert!(catch_runtime_throw(|| {
             js_native_abi_check_nullable_buffer_byte_len(0.0);
         }));
+    }
+
+    #[test]
+    fn a_declared_array_is_its_elements_whatever_holds_them() {
+        let data = |value| js_native_declared_array_data(js_native_declared_array(value));
+        for absent in [crate::value::TAG_NULL, crate::value::TAG_UNDEFINED] {
+            assert!(data(f64::from_bits(absent)).is_null());
+        }
+        let mut array = crate::array::js_array_alloc(2);
+        for i in 0..40 {
+            array = crate::array::js_array_push_f64(array, f64::from(i) + 0.5);
+        }
+        let elements = data(boxed_ptr(array)) as *const f64;
+        for i in 0..40u32 {
+            assert_eq!(unsafe { *elements.add(i as usize) }, f64::from(i) + 0.5);
+        }
+        let bytes = crate::buffer::js_array_buffer_new(32);
+        let view = crate::buffer::js_data_view_new(boxed_ptr(bytes), 8.0, 12.0);
+        assert_eq!(data(view), js_native_abi_check_buffer_data_ptr(view));
+        for wrong in [1.0, boxed_ptr(crate::object::js_object_alloc(0, 0))] {
+            assert!(catch_runtime_throw(|| {
+                js_native_declared_array(wrong);
+            }));
+        }
     }
 
     #[test]

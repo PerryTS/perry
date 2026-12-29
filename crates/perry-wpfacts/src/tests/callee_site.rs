@@ -245,7 +245,8 @@ fn the_helper_shape_keeps_each_result_apart() {
     assert_eq!(classes(&p, "b"), set(&["TexB"]));
     assert_eq!(classes(&p, "v"), set(&["Const"]));
     let p = pf(SHAPE, Some("gatecallee"), WlOrder::Fifo);
-    assert_eq!(classes(&p, "a"), set(&["Const", "NodeA", "TexB"]));
+    // Each call hands back its own argument (R-RET-OWN) also in a shared run.
+    assert_eq!(classes(&p, "a"), set(&["NodeA"]));
     let on = model(SHAPE, WlOrder::Fifo, |_| {});
     let off = model(SHAPE, WlOrder::Fifo, |m| m.gate_callee_off = true);
     for (f, n_on, n_off) in [("obj", 3, 1), ("kind", 3, 1), ("mk", 1, 1), ("wrap", 1, 1)] {

@@ -18,6 +18,7 @@
 use crate::backend::ContainerBackend;
 use crate::error::Result;
 use crate::types::{ComposeService, ContainerHandle};
+use crate::verification::{check_container, checked_service};
 
 /// Orchestrate a single service startup. Returns the container handle when a
 /// fresh container was created or `Ok(None)` when the service was already
@@ -28,6 +29,7 @@ pub async fn orchestrate_service(
     service_name: &str,
     backend: &dyn ContainerBackend,
 ) -> Result<Option<ContainerHandle>> {
+    let service = &checked_service(service_name, service).await?;
     if service.is_running(backend, service_name).await? {
         tracing::info!(service = %service_name, "already running, skipping");
         return Ok(None);
@@ -35,6 +37,11 @@ pub async fn orchestrate_service(
 
     if service.exists(backend, service_name).await? {
         tracing::info!(service = %service_name, "exists but stopped, starting");
+        check_container(
+            backend,
+            &crate::service::service_container_name(service, service_name),
+        )
+        .await?;
         service.start_command(backend, service_name).await?;
         return Ok(None);
     }
@@ -80,7 +87,7 @@ mod tests {
             let svc = svc_with_image("alpine");
             let result = orchestrate_service(&svc, "web", &mock).await.unwrap();
             assert!(
-                matches!(result, None),
+                result.is_none(),
                 "running service should skip and return None"
             );
             let calls = mock.calls().await;
@@ -105,7 +112,7 @@ mod tests {
             let svc = svc_with_image("alpine");
             let result = orchestrate_service(&svc, "web", &mock).await.unwrap();
             assert!(
-                matches!(result, None),
+                result.is_none(),
                 "start path returns None (no fresh handle)"
             );
             let calls = mock.calls().await;
@@ -129,7 +136,7 @@ mod tests {
             mock.set_inspect_not_found().await;
             let svc = svc_with_build(".");
             let result = orchestrate_service(&svc, "api", &mock).await.unwrap();
-            assert!(matches!(result, Some(_)), "fresh run returns a handle");
+            assert!(result.is_some(), "fresh run returns a handle");
             let calls = mock.calls().await;
             let build_idx = calls
                 .iter()

@@ -9,7 +9,7 @@
 //! *every cell an accessor reads is a cell the collector rewrites* — and that
 //! invariant is easiest to keep true when the cells, the accessors and the
 //! scanner are the only things in the file (and it kept `indexing.rs` under
-//! `scripts/check_file_size.sh`'s 2000-line cap).
+//! `scripts/check/check_file_size.sh`'s 2000-line cap).
 //!
 //! # Why the cells are PER-THREAD (#7988)
 //!
@@ -222,10 +222,11 @@ fn function_cell(name: &str) -> Option<&'static Cell<usize>> {
 
 /// Record this realm's original global function `name` (its address).
 pub(crate) fn note_realm_function(name: &str, addr: usize) {
-    if let Some(cell) = function_cell(name) {
-        if addr != 0 && cell.get() == 0 {
-            cell.set(addr);
-        }
+    if let Some(cell) = function_cell(name)
+        && addr != 0
+        && cell.get() == 0
+    {
+        cell.set(addr);
     }
 }
 
@@ -999,10 +1000,9 @@ pub(crate) fn note_prototype_addr_row(
     if let Some(slot) = PROTOTYPE_ADDR_BUILTINS
         .iter()
         .position(|row| *row == identity)
+        && prototype_addrs()[slot].get() == usize::MAX
     {
-        if prototype_addrs()[slot].get() == usize::MAX {
-            prototype_addrs()[slot].set(addr);
-        }
+        prototype_addrs()[slot].set(addr);
     }
 }
 

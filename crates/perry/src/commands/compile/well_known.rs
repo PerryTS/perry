@@ -75,8 +75,8 @@ pub struct WellKnownBinding {
     pub tracking: Option<String>,
     /// Upstream provenance pin — which release of the npm package this
     /// wrapper ports, and when it was last reviewed against it. See
-    /// `docs/src/native-libraries/upstream-pins.md` and the lock-step
-    /// gate in `scripts/binding_pins.mjs`. `None` for entries exempt
+    /// `docs/src/native-libraries/governance.md` and the lock-step
+    /// gate in `scripts/check/binding_pins.mjs`. `None` for entries exempt
     /// from pinning (`node_builtin`, `alias_of`, and perry-owned
     /// packages).
     // Provenance metadata parsed from `well_known_bindings.toml` and consulted
@@ -309,7 +309,7 @@ fn parse_well_known_toml(raw: &str) -> Result<BTreeMap<String, WellKnownBinding>
                 let version = required("version")?;
                 let ported_at = required("ported-at")?;
                 // Parse-time lock-step backstop. The authoritative gate is
-                // `scripts/binding_pins.mjs --check` (CI); failing here too
+                // `scripts/check/binding_pins.mjs --check` (CI); failing here too
                 // means a skewed pin can't even ship inside the binary.
                 if ported_at != version {
                     return Err(format!(
@@ -446,7 +446,8 @@ mod tests {
     /// stay `Partial` and are never silently treated as complete drop-ins.
     #[test]
     fn shipped_subset_bindings_are_partial() {
-        for name in ["@parcel/watcher"] {
+        {
+            let name = "@parcel/watcher";
             let b = lookup_well_known(name).unwrap_or_else(|| panic!("{name} registered"));
             assert_eq!(
                 b.compat,
@@ -822,7 +823,7 @@ mod tests {
         assert!(
             unpinned.is_empty(),
             "bindings without an [bindings.<name>.upstream] pin — provision one with \
-             `node scripts/binding_pins.mjs --set <name>`:\n  {}",
+             `node scripts/check/binding_pins.mjs --set <name>`:\n  {}",
             unpinned.join("\n  ")
         );
     }

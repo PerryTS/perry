@@ -146,6 +146,8 @@ pub struct ListenArgs {
 pub struct ListenTarget {
     pub port: u16,
     pub host: String,
+    /// An IPv6 listener takes no IPv4 client.
+    pub ipv6_only: bool,
 }
 
 impl ListenArgs {
@@ -168,17 +170,18 @@ impl ListenArgs {
                 park_callback(self.callback);
             }
             let v = JsValue::from_bits(self.opts.to_bits());
-            let (port, opts_host) = if v.is_pointer() {
+            let (port, opts_host, ipv6_only) = if v.is_pointer() {
                 let parsed = options_json(v);
                 (
                     parsed.as_ref().and_then(json_port).unwrap_or(default_port),
                     parsed.as_ref().and_then(json_host),
+                    parsed.is_some_and(|options| options["ipv6Only"] == true),
                 )
             } else {
                 let host = (v.is_string() || v.is_short_string())
                     .then(|| jsvalue_to_owned_string(self.opts))
                     .flatten();
-                (extract_port(self.opts, default_port), host)
+                (extract_port(self.opts, default_port), host, false)
             };
             ListenTarget {
                 port,
@@ -186,6 +189,7 @@ impl ListenArgs {
                     .host
                     .or(opts_host)
                     .unwrap_or_else(|| "0.0.0.0".to_string()),
+                ipv6_only,
             }
         }
     }
@@ -249,10 +253,10 @@ pub(super) unsafe fn parse_listen_values(values: impl IntoIterator<Item = f64>) 
                 out.opts = f64::from_bits(bits);
                 continue;
             }
-            if v.is_string() || v.is_short_string() {
-                if let Some(s) = jsvalue_to_owned_string(f64::from_bits(bits)) {
-                    out.host = Some(s);
-                }
+            if (v.is_string() || v.is_short_string())
+                && let Some(s) = jsvalue_to_owned_string(f64::from_bits(bits))
+            {
+                out.host = Some(s);
             }
             // A numeric backlog (or anything else) at i > 0 is ignored.
         }

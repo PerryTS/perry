@@ -244,10 +244,10 @@ fn hint_walk_expr(e: &ast::Expr, hints: &mut std::collections::HashMap<u32, u32>
         }
         E::Object(o) => {
             for prop in &o.props {
-                if let ast::PropOrSpread::Prop(p) = prop {
-                    if let ast::Prop::KeyValue(kv) = p.as_ref() {
-                        hint_walk_expr(&kv.value, hints);
-                    }
+                if let ast::PropOrSpread::Prop(p) = prop
+                    && let ast::Prop::KeyValue(kv) = p.as_ref()
+                {
+                    hint_walk_expr(&kv.value, hints);
                 }
             }
         }

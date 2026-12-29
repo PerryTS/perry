@@ -16,13 +16,13 @@ A SELECTOR is a subject (`test-files`, or `<root>/<subject>` under tests/parity/
 for a root in SUBJECT_ROOTS), a whole root, or a path to a case file or a
 directory of cases. Every case is compiled, run, and
 compared with Node on merged stdout+stderr and exit status after the `unified`
-profile of scripts/parity_normalize.py.
+profile of scripts/test/parity_normalize.py.
 
 `--mode web` compiles a page directory with `--target web` and runs its
 generated perry-host.js under Node against the WASIP1 module (`web-runtime`
 still names this mode).
 `--mode web-legacy` compiles with `--target web-legacy` and runs the emitted
-page under Node through scripts/parity_web_host.cjs; it links no native archive.
+page under Node through scripts/test/parity_web_host.cjs; it links no native archive.
 
 A subject's snapshot, tests/parity/snapshots/<platform>-<mode>/<subject>.json,
 lists its cases that do not pass; an unlisted case must pass. The check runs
@@ -54,7 +54,7 @@ from contextlib import ExitStack
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "test"))
 from parity_normalize import normalize_parity_failure, normalize_unified_output  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -366,7 +366,7 @@ def compile_case(ctx: dict, cid: str, path: Path, text: str, hdr: dict, source: 
         program = [ctx["node"], str(output / "perry-host.js")]
     elif mode == "web-legacy":
         output = work / "case.html"
-        program = [ctx["node"], str(SCRIPTS / "parity_web_host.cjs"), str(output)]
+        program = [ctx["node"], str(SCRIPTS / "test/parity_web_host.cjs"), str(output)]
     else:
         if re.match(r"node-suite/[^/]+/.*(webassembly|wasm)", cid):
             flags.append("--enable-wasm-runtime")
@@ -429,7 +429,7 @@ def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None,
         return "skipped", hdr["skip"]
     work = built[0] if built else Path(tempfile.mkdtemp(dir=ctx["scratch"]))
     try:
-        limits = [sys.executable, "-B", str(SCRIPTS / "parity_fixture_limits.py")]
+        limits = [sys.executable, "-B", str(SCRIPTS / "test/parity_fixture_limits.py")]
         if hdr["rlimit"] and subprocess.run([*limits, "--print-limit", str(path)],
                                             capture_output=True).returncode != 0:
             raise HarnessError(f"{cid}: invalid parity-rlimit-as-mb header")

@@ -1,7 +1,7 @@
 //! Same-process `MessagePort` object surface (#3157 / #3598).
 //!
 //! Split out of `worker_threads.rs` to keep that file under the 2000-line lint
-//! cap (`scripts/check_file_size.sh`). Items are moved verbatim;
+//! cap (`scripts/check/check_file_size.sh`). Items are moved verbatim;
 //! `message_port_object` is widened to `pub(super)` so the parent module's
 //! `MessageChannel` / `moveMessagePortToContext` call sites keep resolving.
 
@@ -137,17 +137,16 @@ pub(super) fn add_event_listener(port_id: u64, event: f64, callback: f64, option
                         state.update_listener_refs(had);
                     }
                 }
-                "close" => {
+                "close"
                     if !state
                         .close_event_cbs
                         .iter()
-                        .any(|listener| listener.callback_bits == cb_bits)
-                    {
-                        state.close_event_cbs.push(EventListener {
-                            callback_bits: cb_bits,
-                            once: listener_once(options),
-                        });
-                    }
+                        .any(|listener| listener.callback_bits == cb_bits) =>
+                {
+                    state.close_event_cbs.push(EventListener {
+                        callback_bits: cb_bits,
+                        once: listener_once(options),
+                    });
                 }
                 _ => {}
             }
@@ -194,10 +193,10 @@ fn port_start(port_id: u64) -> f64 {
 
 fn set_port_ref(port_id: u64, refed: bool) -> f64 {
     MESSAGE_PORTS.with(|ports| {
-        if let Some(state) = ports.borrow_mut().get_mut(&port_id) {
-            if !state.closed() {
-                state.refed = refed;
-            }
+        if let Some(state) = ports.borrow_mut().get_mut(&port_id)
+            && !state.closed()
+        {
+            state.refed = refed;
         }
     });
     js_undefined()

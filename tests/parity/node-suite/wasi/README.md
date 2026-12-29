@@ -260,4 +260,4 @@ separately. For explicit collection coverage, additionally run
 `semantics/context-lifetime.ts` with Node's `--expose-gc` and Perry's `gc()`.
 
 The native hosting profile and limits are documented in
-[WASI_P1_HOSTING.md](../../../../docs/WASI_P1_HOSTING.md).
+[`node:wasi`](../../../../docs/src/stdlib/wasi.md).

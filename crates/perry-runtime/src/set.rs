@@ -247,7 +247,7 @@ pub(crate) fn set_header_moved_for_gc(old_addr: usize, new_addr: usize) {
 
 #[cfg(test)]
 pub(crate) unsafe fn finalize_set_side_allocation_for_gc(set: *mut SetHeader) {
-    let store = std::mem::replace(&mut (*set).store, ptr::null_mut());
+    let store = std::mem::take(&mut (*set).store);
     if !store.is_null() {
         finalize_owned_store(store.cast(), true);
     }
@@ -1818,13 +1818,13 @@ pub(crate) fn set_init_iterable(set: *mut SetHeader, value: f64) -> *mut SetHead
     let adder = crate::collection_iter::normalize_callable_value(adder);
     let adder_handle = scope.root_nanbox_f64(adder);
 
-    if declared || crate::object::is_builtin_set_add_value(adder) {
-        if let Some(source) = copy::plain_source(value_handle.get_nanbox_f64()) {
-            let (_, result) = set_handle.across_mut(|| {
-                copy::copy_elements(set_handle, scope.root_raw_const_ptr(source));
-            });
-            return result;
-        }
+    if (declared || crate::object::is_builtin_set_add_value(adder))
+        && let Some(source) = copy::plain_source(value_handle.get_nanbox_f64())
+    {
+        let (_, result) = set_handle.across_mut(|| {
+            copy::copy_elements(set_handle, scope.root_raw_const_ptr(source));
+        });
+        return result;
     }
 
     let add_value = |element: f64, iter_to_close: Option<crate::gc::RuntimeHandle<'_>>| {

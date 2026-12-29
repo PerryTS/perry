@@ -111,3 +111,31 @@ fn a_retired_agent_drops_its_records() {
         assert!(!crate::common::handle::handle_exists(id));
     }
 }
+
+#[test]
+fn a_constructed_socket_ends_with_the_last_value_that_holds_it() {
+    on_worker(|_| {
+        // SAFETY: undefined arguments run no user code.
+        let make = || unsafe {
+            js_tls_tlssocket_constructor(undefined().to_bits() as i64, undefined().to_bits() as i64)
+        };
+        let roots = RuntimeHandleScope::new();
+        let held = make();
+        let socket = roots.root_nanbox_f64(nanbox_handle(held));
+        let dropped = make();
+        register_listener(held, "error".into(), 0, false, false);
+        register_listener(dropped, "error".into(), 0, false, false);
+        set_payload(held, 73.0);
+        collect();
+        assert!(is_tls_socket_handle(held) && listeners::has_listener(held, 0, false));
+        assert_eq!(payload(held), Some(73.0));
+        assert!(!sockets().lock().unwrap().contains_key(&dropped));
+        assert!(!listeners::has_listener(dropped, 0, false));
+        assert!(!crate::common::handle::handle_exists(dropped));
+
+        socket.set_nanbox_f64(undefined());
+        collect();
+        assert!(!sockets().lock().unwrap().contains_key(&held));
+        assert!(!crate::common::handle::handle_exists(held));
+    });
+}

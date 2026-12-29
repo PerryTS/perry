@@ -1,0 +1,1 @@
+WebCrypto `importKey("pkcs8")` and `createPrivateKey` read an ML-KEM or ML-DSA key that holds both its seed and its expanded key, the form OpenSSL 3.5 writes, and reject one whose halves do not match. `JSON.stringify` leaves out a member that a `toJSON` adds to its holder during the walk. A class that extends the global `Function` keeps its methods.

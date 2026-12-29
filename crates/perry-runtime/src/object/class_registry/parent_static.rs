@@ -85,7 +85,7 @@ pub(crate) fn dynamic_value_class_id(value: f64) -> u32 {
         let ptr = crate::value::js_nanbox_get_pointer(value) as *const ObjectHeader;
         // Ordinary functions carry no class identity. Their evaluated
         // heritage and actual prototype edges already preserve inheritance.
-        js_object_get_class_id(ptr)
+        crate::object::object_member_class_id(ptr)
     } else {
         0
     }
@@ -106,11 +106,11 @@ pub(crate) fn dynamic_value_class_id(value: f64) -> u32 {
 ///   2. POINTER-tagged Object instance (the value a `make<T>(...)`
 ///      factory might return when it constructs and returns an
 ///      object) — read `class_id` from the ObjectHeader.
-/// Anything else (closures, primitives, null/undefined) is a no-op:
-/// the class stays parentless.
-/// Self-registration (`parent_cid == class_id`) is rejected so a
-/// recursive helper that returns its receiver can't create a cycle — and the
-/// VALUE stash below applies the same rejection (`is_self_heritage_value`).
+///      Anything else (closures, primitives, null/undefined) is a no-op:
+///      the class stays parentless.
+///      Self-registration (`parent_cid == class_id`) is rejected so a
+///      recursive helper that returns its receiver can't create a cycle — and the
+///      VALUE stash below applies the same rejection (`is_self_heritage_value`).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_register_class_parent_dynamic(class_id: u32, parent_value: f64) {
     // A re-entered body can evaluate the declaration before its first
@@ -396,7 +396,8 @@ pub(crate) fn register_class_parent_dynamic(
     // the template's static parent stays the first evaluation's.
     if publish_template && tag == POINTER_TAG {
         let ptr = crate::value::js_nanbox_get_pointer(parent_value) as *mut ObjectHeader;
-        if !ptr.is_null() && js_object_get_class_id(ptr as *const ObjectHeader) != 0 {
+        if !ptr.is_null() && crate::object::object_member_class_id(ptr as *const ObjectHeader) != 0
+        {
             class_prototype_object_root_store(class_id, ptr);
         } else if !ptr.is_null() && crate::closure::is_closure_ptr(ptr as usize) {
             // #36 / #321: the parent is a plain FUNCTION value (closure), e.g.
@@ -838,7 +839,6 @@ fn property_key_bytes(property_key: f64) -> Option<Vec<u8>> {
 /// closure-convention entry (`<body>__clo`), the body of its own function object, whose `name` is the
 /// key.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn js_register_class_computed_method(
     class_id: i64,
     key: f64,
@@ -1271,21 +1271,21 @@ pub(crate) fn class_method_bind_length_bytes(class_id: u32, name: &[u8]) -> Opti
     // Static methods: prefer the default-aware spec length recorded by codegen
     // (params before the first default/rest), walking the parent chain; fall
     // back to the raw `CLASS_STATIC_METHODS` param_count otherwise.
-    if let Ok(guard) = CLASS_STATIC_METHOD_BIND_LENGTHS.read() {
-        if let Some(map) = guard.as_ref() {
-            let mut cid = class_id;
-            let mut depth = 0usize;
-            while cid != 0 && depth < 32 {
-                if let Some(&len) = map.get(&(cid, name.to_vec())) {
-                    return Some(len);
+    if let Ok(guard) = CLASS_STATIC_METHOD_BIND_LENGTHS.read()
+        && let Some(map) = guard.as_ref()
+    {
+        let mut cid = class_id;
+        let mut depth = 0usize;
+        while cid != 0 && depth < 32 {
+            if let Some(&len) = map.get(&(cid, name.to_vec())) {
+                return Some(len);
+            }
+            match get_parent_class_id(cid) {
+                Some(p) if p != 0 && p != cid => {
+                    cid = p;
+                    depth += 1;
                 }
-                match get_parent_class_id(cid) {
-                    Some(p) if p != 0 && p != cid => {
-                        cid = p;
-                        depth += 1;
-                    }
-                    _ => break,
-                }
+                _ => break,
             }
         }
     }
@@ -1545,7 +1545,7 @@ pub unsafe extern "C" fn js_class_static_method_call(
         cid
     } else if is_class_object_value(receiver) {
         let obj = crate::value::JSValue::from_bits(bits).as_pointer::<ObjectHeader>();
-        js_object_get_class_id(obj)
+        crate::object::object_member_class_id(obj)
     } else {
         0
     };
@@ -1850,9 +1850,9 @@ pub(crate) fn class_method_slot_value_bytes(class_id: u32, name: &[u8]) -> Optio
         if !v.is_pointer() {
             return None;
         }
-        v.as_pointer::<ObjectHeader>() as *const ObjectHeader
+        v.as_pointer::<ObjectHeader>()
     } else {
-        existing.as_pointer::<ObjectHeader>() as *const ObjectHeader
+        existing.as_pointer::<ObjectHeader>()
     };
     let key = crate::object::native_call_method::class_holder::MethodKey::bytes(name);
     match unsafe { crate::object::native_call_method::class_holder::chain_method(start, &key) } {
@@ -1894,9 +1894,9 @@ pub(crate) fn class_method_slot_owner(class_id: u32, name: &str) -> Option<u32> 
         if !v.is_pointer() {
             return None;
         }
-        v.as_pointer::<ObjectHeader>() as *const ObjectHeader
+        v.as_pointer::<ObjectHeader>()
     } else {
-        existing.as_pointer::<ObjectHeader>() as *const ObjectHeader
+        existing.as_pointer::<ObjectHeader>()
     };
     if crate::object::native_call_method::class_holder::name_is_not_a_prototype_method(
         name.as_bytes(),
@@ -1908,7 +1908,10 @@ pub(crate) fn class_method_slot_owner(class_id: u32, name: &str) -> Option<u32> 
             } {
                 break;
             }
-            let cid = unsafe { (*hop).class_id };
+            // A holder is a class's prototype object: its word names the
+            // class through the holder id.
+            let word = unsafe { (*hop).class_id };
+            let cid = holder_class(word).unwrap_or(word);
             if crate::object::class_has_own_method(cid, name) {
                 return Some(cid);
             }
@@ -1922,7 +1925,8 @@ pub(crate) fn class_method_slot_owner(class_id: u32, name: &str) -> Option<u32> 
     let key = crate::object::native_call_method::class_holder::MethodKey::bytes(name.as_bytes());
     match unsafe { crate::object::native_call_method::class_holder::chain_method(start, &key) } {
         crate::object::native_call_method::class_holder::ChainMethod::Data { holder, .. } => {
-            Some(unsafe { (*holder).class_id })
+            let word = unsafe { (*holder).class_id };
+            Some(holder_class(word).unwrap_or(word))
         }
         _ => None,
     }

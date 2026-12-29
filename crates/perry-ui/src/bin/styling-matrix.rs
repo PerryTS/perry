@@ -7,7 +7,7 @@
 //!             symbol, and that no platform's `lib.rs` exports a symbol the
 //!             matrix doesn't know about. Exits 1 on drift.
 //!
-//! Both modes are run by `scripts/run_ui_styling_matrix.sh` in CI.
+//! Both modes are run by `scripts/test/run_ui_styling_matrix.sh` in CI.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -83,7 +83,7 @@ fn cmd_gen(root: &PathBuf) -> ExitCode {
     let mut md = String::new();
     md.push_str("# perry/ui styling matrix\n\n");
     md.push_str("Auto-generated from `crates/perry-ui/src/styling_matrix.rs` by ");
-    md.push_str("`scripts/run_ui_styling_matrix.sh`. Do not edit by hand — ");
+    md.push_str("`scripts/test/run_ui_styling_matrix.sh`. Do not edit by hand — ");
     md.push_str("CI fails if this file drifts from the source-of-truth.\n\n");
     md.push_str("Legend: `✓` Wired (real native impl), `~` Stub (symbol exists, no-op), ");
     md.push_str("`✗` Missing (FFI symbol not exported), `—` Not applicable to this platform.\n\n");
@@ -160,11 +160,11 @@ fn cmd_gen(root: &PathBuf) -> ExitCode {
     md.push('\n');
 
     let out = root.join("docs/src/ui/styling-matrix.md");
-    if let Some(parent) = out.parent() {
-        if let Err(e) = fs::create_dir_all(parent) {
-            eprintln!("create dir {}: {}", parent.display(), e);
-            return ExitCode::from(2);
-        }
+    if let Some(parent) = out.parent()
+        && let Err(e) = fs::create_dir_all(parent)
+    {
+        eprintln!("create dir {}: {}", parent.display(), e);
+        return ExitCode::from(2);
     }
     if let Err(e) = fs::write(&out, &md) {
         eprintln!("write {}: {}", out.display(), e);

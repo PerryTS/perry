@@ -93,7 +93,7 @@ fn js_gc_collect_body() {
 /// persistent shadow slot bound in the function-entry setup (#6968's
 /// `expr::scalar_slot_root`, #6951/#6972's object-literal rooting), module-level
 /// bindings are `@perry_global_*` cells registered with
-/// `js_gc_register_global_root`, and `scripts/gc_root_dominance_check.py` gates
+/// `js_gc_register_global_root`, and `scripts/gc/gc_root_dominance_check.py` gates
 /// the invariant that a root store must dominate every collection point — with
 /// an **empty** allowlist. `js_gc_collect` is a collection point by that
 /// invariant like any other; nothing about it is special. #4977's own repro
@@ -110,7 +110,7 @@ fn js_gc_collect_body() {
 /// `11_collect_at_depth` respectively (13.80%, 8,273,888 bytes, on
 /// `12_large_live_set` — the case #7558 was filed for was the *smallest* of the
 /// four). It was also non-deterministic run to run, because stack residue is,
-/// which is why `benchmarks/gc_ratchet` had to stop gating that cell (#7554)
+/// which is why `benchmarks/gates/gc_ratchet` had to stop gating that cell (#7554)
 /// and why retention rows were unbelievable without a manual `classify`
 /// cross-check (#7559). And it made this path non-moving, which is why
 /// `PERRY_GC_FORCE_EVACUATE` was inert for every `gc()`-driven test
@@ -228,38 +228,6 @@ pub(in crate::gc) fn gc_blocked_by_unsafe_zone() -> bool {
     GC_UNSAFE_ZONES.load(std::sync::atomic::Ordering::Acquire) > 0
 }
 
-/// Per-thread override of [`gc_blocked_by_unsafe_zone`] for the unit suite
-/// (#7946).
-///
-/// [`GC_UNSAFE_ZONES`] is genuinely process-wide in production — the whole
-/// point is that a *worker thread* holding JSValues on an unscannable stack
-/// stops the main thread collecting. In a test binary that same property makes
-/// `GC_UNSAFE_ZONES.store(1)` a global stop-the-collector: every concurrent
-/// libtest thread's `gc_budgeted_start_blocked()` / `gc_budgeted_resume_
-/// blocked()` starts answering "blocked", and any test driving a budgeted cycle
-/// to completion gets `JS_GC_STEP_STATUS_SKIPPED` instead. That is exactly what
-/// `gc::tests::root_words::bare_address_in_{shadow_slot,global_root}_survives_
-/// a_real_collection` failed with ("budgeted GC cycle stopped before
-/// completion: status 3"), 3 runs in 100.
-///
-/// The unsafe-zone tests are all single-threaded — they set the zone and then
-/// assert about a collection on the same thread — so a per-thread pin tests the
-/// same predicate without reaching outside the test.
-#[cfg(test)]
-pub(in crate::gc) mod unsafe_zone_test_override {
-    use std::cell::Cell;
-
-    thread_local! {
-        pub(super) static OVERRIDE: Cell<Option<bool>> = const { Cell::new(None) };
-    }
-
-    /// Pin (or unpin) `gc_blocked_by_unsafe_zone()` for this thread, returning
-    /// the previous pin so a guard can restore it.
-    pub(crate) fn set_unsafe_zone_blocked_for_test(blocked: Option<bool>) -> Option<bool> {
-        OVERRIDE.with(|c| c.replace(blocked))
-    }
-}
-
 pub(in crate::gc) fn manual_gc_blocked_by_unsafe_zone() -> bool {
     if gc_blocked_by_unsafe_zone() {
         unsafe_zone_manual_gc_warning();
@@ -291,4 +259,36 @@ pub extern "C" fn js_gc_enter_unsafe_zone() {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_gc_exit_unsafe_zone() {
     GC_UNSAFE_ZONES.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+}
+
+/// Per-thread override of [`gc_blocked_by_unsafe_zone`] for the unit suite
+/// (#7946).
+///
+/// [`GC_UNSAFE_ZONES`] is genuinely process-wide in production — the whole
+/// point is that a *worker thread* holding JSValues on an unscannable stack
+/// stops the main thread collecting. In a test binary that same property makes
+/// `GC_UNSAFE_ZONES.store(1)` a global stop-the-collector: every concurrent
+/// libtest thread's `gc_budgeted_start_blocked()` / `gc_budgeted_resume_
+/// blocked()` starts answering "blocked", and any test driving a budgeted cycle
+/// to completion gets `JS_GC_STEP_STATUS_SKIPPED` instead. That is exactly what
+/// `gc::tests::root_words::bare_address_in_{shadow_slot,global_root}_survives_
+/// a_real_collection` failed with ("budgeted GC cycle stopped before
+/// completion: status 3"), 3 runs in 100.
+///
+/// The unsafe-zone tests are all single-threaded — they set the zone and then
+/// assert about a collection on the same thread — so a per-thread pin tests the
+/// same predicate without reaching outside the test.
+#[cfg(test)]
+pub(in crate::gc) mod unsafe_zone_test_override {
+    use std::cell::Cell;
+
+    thread_local! {
+        pub(super) static OVERRIDE: Cell<Option<bool>> = const { Cell::new(None) };
+    }
+
+    /// Pin (or unpin) `gc_blocked_by_unsafe_zone()` for this thread, returning
+    /// the previous pin so a guard can restore it.
+    pub(crate) fn set_unsafe_zone_blocked_for_test(blocked: Option<bool>) -> Option<bool> {
+        OVERRIDE.with(|c| c.replace(blocked))
+    }
 }

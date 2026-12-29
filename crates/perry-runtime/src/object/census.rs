@@ -1,7 +1,7 @@
 //! `PERRY_GC_CENSUS` reporting for the per-thread object side tables.
 //!
 //! Split out of `object/mod.rs` to keep that file under the 2000-line size
-//! gate (`scripts/check_file_size.sh`). This is the whole of the object
+//! gate (`scripts/check/check_file_size.sh`). This is the whole of the object
 //! module's census surface: it reads `RuntimeState`'s object tables and the
 //! two fixed-size caches and renders them as `gc::census::SideTableRow`s. It
 //! is a reporting leaf — nothing in the object module calls it, and its only

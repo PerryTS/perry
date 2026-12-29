@@ -194,7 +194,7 @@ pub fn schedule_calendar(
             triggerWithDateMatchingComponents: &*comps,
             repeats: false
         ];
-        submit_request(&id, &*content, &*trigger);
+        submit_request(&id, &content, &trigger);
     }
 }
 

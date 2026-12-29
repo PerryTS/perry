@@ -8,7 +8,7 @@ use super::super::super::{LoweringContext, lower_expr};
 
 /// Constant source folds before this point. Remaining eval/Function calls
 /// reach the linked interpreter; the program write summary disables proofs
-/// over their reach instead of refusing source through a strict flag.
+/// over their reach.
 pub(crate) fn check_eval_function_call(
     ctx: &mut LoweringContext,
     call: &ast::CallExpr,
@@ -107,8 +107,7 @@ pub(crate) fn check_eval_function_call(
         // reaches (#6559), whichever bucket the body landed in. The call form
         // used to compile a runtime-unknown body to a stub that always threw,
         // and let every other unfolded call (an array parameter list, a
-        // known-library body) fall through to `undefined`. Strict-eval mode
-        // has already refused inside `check_site`.
+        // known-library body) fall through to `undefined`.
         crate::eval_classifier::note_dynamic_function_reachable();
         // `Function(p, body)` is spec-identical to `new Function(p, body)`:
         // take the direct from-strings entry. A spread argument list and the
@@ -267,10 +266,10 @@ fn function_has_violation(func: &ast::Function, name: Option<&str>, strict: bool
             .as_ref()
             .is_some_and(|b| stmts_start_with_use_strict(&b.stmts));
     if body_strict {
-        if let Some(n) = name {
-            if is_restricted_name(n) {
-                return true;
-            }
+        if let Some(n) = name
+            && is_restricted_name(n)
+        {
+            return true;
         }
         if func
             .params
@@ -299,23 +298,20 @@ fn expr_has_violation(expr: &ast::Expr, strict: bool) -> bool {
     use ast::Expr as E;
     match expr {
         E::Assign(assign) => {
-            if strict {
-                if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(id)) = &assign.left
-                {
-                    if is_restricted_name(id.id.sym.as_ref()) {
-                        return true;
-                    }
-                }
+            if strict
+                && let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(id)) = &assign.left
+                && is_restricted_name(id.id.sym.as_ref())
+            {
+                return true;
             }
             expr_has_violation(&assign.right, strict)
         }
         E::Update(update) => {
-            if strict {
-                if let E::Ident(id) = update.arg.as_ref() {
-                    if is_restricted_name(id.sym.as_ref()) {
-                        return true;
-                    }
-                }
+            if strict
+                && let E::Ident(id) = update.arg.as_ref()
+                && is_restricted_name(id.sym.as_ref())
+            {
+                return true;
             }
             expr_has_violation(&update.arg, strict)
         }
@@ -337,12 +333,11 @@ fn expr_has_violation(expr: &ast::Expr, strict: bool) -> bool {
             }
         }
         E::Call(call) => {
-            if let ast::Callee::Expr(c) = &call.callee {
-                if matches!(c.as_ref(), E::Ident(i) if i.sym.as_ref() == "Function")
-                    && function_ctor_body_has_violation(call.args.last())
-                {
-                    return true;
-                }
+            if let ast::Callee::Expr(c) = &call.callee
+                && matches!(c.as_ref(), E::Ident(i) if i.sym.as_ref() == "Function")
+                && function_ctor_body_has_violation(call.args.last())
+            {
+                return true;
             }
             call.args
                 .iter()

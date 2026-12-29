@@ -507,15 +507,15 @@ impl IteratorRecordPlan {
                         args,
                         ..
                     } = expr
+                        && module == "__perry_runtime"
+                        && method == "arrayRecordClose"
                     {
-                        if module == "__perry_runtime" && method == "arrayRecordClose" {
-                            args[1] = Expr::Binary {
-                                byte_offset,
-                                op: BinaryOp::Add,
-                                left: Box::new(args[1].clone()),
-                                right: Box::new(Expr::Integer(1)),
-                            };
-                        }
+                        args[1] = Expr::Binary {
+                            byte_offset,
+                            op: BinaryOp::Add,
+                            left: Box::new(args[1].clone()),
+                            right: Box::new(Expr::Integer(1)),
+                        };
                     }
                 }
                 cursor_after_get(expr, self.byte_offset);
@@ -1187,28 +1187,26 @@ mod tests {
                         args,
                         ..
                     } = expr
+                        && module == "__perry_runtime"
+                        && matches!(
+                            method.as_str(),
+                            "iteratorCloseIfNotDone" | "iteratorCloseOnThrow"
+                        )
                     {
-                        if module == "__perry_runtime"
-                            && matches!(
-                                method.as_str(),
-                                "iteratorCloseIfNotDone" | "iteratorCloseOnThrow"
-                            )
-                        {
-                            let Expr::Compare {
-                                op: CompareOp::Eq,
-                                left,
-                                right,
-                                ..
-                            } = &args[1]
-                            else {
-                                panic!("mutable private done must become a constructed predicate");
-                            };
-                            let Expr::LocalGet(id) = left.as_ref() else {
-                                panic!("private done local");
-                            };
-                            assert!(matches!(right.as_ref(), Expr::Bool(true)));
-                            done_ids.insert(*id);
-                        }
+                        let Expr::Compare {
+                            op: CompareOp::Eq,
+                            left,
+                            right,
+                            ..
+                        } = &args[1]
+                        else {
+                            panic!("mutable private done must become a constructed predicate");
+                        };
+                        let Expr::LocalGet(id) = left.as_ref() else {
+                            panic!("private done local");
+                        };
+                        assert!(matches!(right.as_ref(), Expr::Bool(true)));
+                        done_ids.insert(*id);
                     }
                 })
             });
@@ -1218,14 +1216,14 @@ mod tests {
         for stmt in &mut hir.init {
             walk_stmt(stmt, &mut |expr| {
                 visit(expr, &mut |expr| {
-                    if let Expr::LocalSet(id, value) = expr {
-                        if done_ids.contains(id) {
-                            assert!(
-                                matches!(value.as_ref(), Expr::Bool(_)),
-                                "only a constructed Boolean permits strict completion: {value:?}"
-                            );
-                            writes += 1;
-                        }
+                    if let Expr::LocalSet(id, value) = expr
+                        && done_ids.contains(id)
+                    {
+                        assert!(
+                            matches!(value.as_ref(), Expr::Bool(_)),
+                            "only a constructed Boolean permits strict completion: {value:?}"
+                        );
+                        writes += 1;
                     }
                 })
             });

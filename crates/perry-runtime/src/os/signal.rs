@@ -1034,7 +1034,7 @@ pub(crate) fn take_pending_process_signals() -> Vec<&'static str> {
 
 /// The signals a `wasm32-wasip1` guest can receive. The host writes one byte per
 /// signal to the stream named by `PERRY_SIGNAL_FD`; the byte is Perry's own code
-/// for the signal, the same on every host (`docs/WASI_P1_OUTPUT.md`).
+/// for the signal, the same on every host (`docs/src/platforms/wasi-preview1-host.md`).
 #[cfg(all(target_os = "wasi", target_env = "p1"))]
 const WASI_SIGNALS: [(u8, &str); 5] = [
     (1, "SIGHUP"),
@@ -1199,19 +1199,16 @@ fn throw_invalid_signal_code(value: f64) -> ! {
 
 fn normalize_process_signal(signal: f64) -> i32 {
     let jv = JSValue::from_bits(signal.to_bits());
-    if jv.is_undefined() {
+    // Node reads `sig || "SIGTERM"` for all but a 32-bit integer; a BigInt
+    // throws there.
+    let zero = numeric_value(jv) == Some(0.0) || jv.is_bigint();
+    if !zero && crate::value::js_is_truthy(signal) == 0 {
         return signal_number_by_name("SIGTERM").unwrap_or(15);
-    }
-    if jv.is_null() {
-        return 0;
     }
     if let Some(name) = read_js_string(signal) {
         return signal_number_by_name(&name).unwrap_or_else(|| throw_unknown_signal(signal));
     }
     if let Some(n) = numeric_value(jv) {
-        if n.is_nan() || n == 0.0 {
-            return 0;
-        }
         if !n.is_finite() || n.fract() != 0.0 || n < i32::MIN as f64 || n > i32::MAX as f64 {
             throw_unknown_signal(signal);
         }
@@ -1273,7 +1270,7 @@ fn win_error_to_kill_code(err: u32) -> &'static str {
 ///   like Unix `kill(pid, 0)` on a reaped pid).
 /// * SIGHUP/SIGINT/SIGQUIT/SIGKILL/SIGTERM — `OpenProcess(PROCESS_TERMINATE)`
 ///   + `TerminateProcess(h, 1)`. There is no graceful termination on Windows;
-///   this is exactly what libuv does for all of them.
+///     this is exactly what libuv does for all of them.
 /// * Other signals in `0..NSIG` — ENOSYS (libuv's "unsupported signal");
 ///   outside that range — EINVAL.
 #[cfg(windows)]
