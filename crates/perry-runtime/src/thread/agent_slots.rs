@@ -252,7 +252,7 @@ impl AgentSlots {
         WALK.with(|walk| *walk.borrow_mut() = Some(Walk::Adopting(self.clone(), 0)));
         walk_slots(SLOTS.load(Ordering::Acquire));
         let walk = WALK.with(|walk| walk.borrow_mut().take());
-        debug_assert!(
+        assert!(
             matches!(walk, Some(Walk::Adopting(_, visited)) if visited == self.copies.len()),
             "a worker walks the slots its launch copied"
         );
