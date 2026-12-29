@@ -187,3 +187,88 @@ fn a_weak_map_promoted_in_a_cycle_keeps_its_value() {
     assert!(kept);
     assert!(alive(!value_bits), "the map's value was freed");
 }
+
+/// The atom table in image storage hands out names by the same path.
+#[test]
+fn atom_lookup_in_image_storage_in_a_cycle() {
+    let atom = || {
+        crate::value::STRING_TAG
+            | crate::string::property_atom_from_bytes(b"zz_cmark_image_weak") as u64
+    };
+    check(
+        &mut || {
+            let (_, _, len) = crate::string::test_atom_storage();
+            crate::string::test_move_atoms_to_image_storage(
+                crate::codegen_abi::atom_slot_capacity(len + 64),
+            );
+            atom();
+        },
+        &mut || {
+            assert!(crate::string::test_atom_storage().0, "image storage");
+            atom()
+        },
+    );
+}
+
+/// The table outgrows its image storage while a cycle is open. Names of
+/// before the growth are weak until the program looks them up; every name
+/// looked up in the cycle is found again after its sweep.
+#[test]
+fn image_atom_storage_grows_in_a_cycle() {
+    let text = |i: usize| format!("zz_cmark_grow_{i}").into_bytes();
+    let capacity = std::cell::Cell::new(0);
+    let names = std::cell::RefCell::new(Vec::new());
+    let first = survives(
+        0,
+        &mut || {
+            let (_, _, len) = crate::string::test_atom_storage();
+            capacity.set(crate::codegen_abi::atom_slot_capacity(len + 8));
+            crate::string::test_move_atoms_to_image_storage(capacity.get());
+            for i in 0..4 {
+                crate::string::property_atom_from_bytes(&text(i));
+            }
+        },
+        &mut || {
+            for i in 0..capacity.get() / 2 + 64 {
+                let name = crate::string::property_atom_from_bytes(&text(i));
+                names.borrow_mut().push(name as usize);
+            }
+            let (image, grown, _) = crate::string::test_atom_storage();
+            assert!(!image && grown > capacity.get(), "the table grew");
+            string_bits(names.borrow()[0])
+        },
+    );
+    assert!(first);
+    for (i, &name) in names.borrow().iter().enumerate().take(4) {
+        assert!(alive(ptr_bits(name)), "name {i} was freed");
+        assert_eq!(
+            crate::string::property_atom_from_bytes(&text(i)) as usize,
+            name
+        );
+    }
+}
+
+/// A full collection arrives before the marker is done: the cycle is dropped,
+/// its log is closed, and the atom table answers as before.
+#[test]
+fn an_abandoned_cycle_gives_the_atom_table_back() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let text = b"zz_cmark_abandoned";
+    let name = crate::string::property_atom_from_bytes(text) as usize;
+    js_shadow_slot_set(KEEP, string_bits(name));
+    cmark::configure(true, 0, 0);
+    cmark::end_by_row_in_tests();
+    assert!(cmark::request_start());
+    let _ = gc_collect_minor();
+    assert!(cmark::phase() == cmark::Phase::Marking && satb_marking());
+    // Not through the entry that first lets the marker finish.
+    let _ = GcCycleState::new_full(GcTriggerSnapshot {
+        kind: GcTriggerKind::Direct,
+        steps_before: Some(GcStepSnapshot::current()),
+    })
+    .run_to_completion();
+    assert!(cmark::phase() == cmark::Phase::Idle && !satb_marking());
+    cmark::configure(false, 0, 0);
+    assert_eq!(crate::string::property_atom_from_bytes(text) as usize, name);
+}
