@@ -251,7 +251,10 @@ pub(crate) fn file_url_to_path_bytes(url_f64: f64, windows: bool) -> Vec<u8> {
     } else {
         if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
             throw_url_type_error_with_code(
-                "File URL host must be \"localhost\" or empty on darwin",
+                &format!(
+                    "File URL host must be \"localhost\" or empty on {}",
+                    crate::process::node_platform_name()
+                ),
                 "ERR_INVALID_FILE_URL_HOST",
             );
         }

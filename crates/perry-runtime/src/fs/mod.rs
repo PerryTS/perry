@@ -1698,13 +1698,11 @@ pub(crate) fn real_path(path: impl AsRef<std::path::Path>) -> std::io::Result<st
     #[cfg(windows)]
     {
         let text = real.to_string_lossy();
-        if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
-            return Ok(format!(r"\\{share}").into());
-        }
-        if let Some(plain) = text.strip_prefix(r"\\?\") {
-            return Ok(plain.into());
-        }
+        Ok(perry_abi::source_path::without_verbatim_prefix(&text)
+            .into_owned()
+            .into())
     }
+    #[cfg(not(windows))]
     Ok(real)
 }
 

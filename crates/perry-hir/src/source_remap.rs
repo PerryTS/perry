@@ -122,14 +122,11 @@ pub fn fingerprint() -> Option<String> {
 /// canonical path has there, and `\\` between its components. Any other text is
 /// returned as is.
 fn node_spelling(real: &str) -> Cow<'_, str> {
-    if let Some(share) = real.strip_prefix(r"\\?\UNC\") {
-        return Cow::Owned(format!(r"\\{share}"));
-    }
-    let path = real.strip_prefix(r"\\?\").unwrap_or(real);
-    if is_drive_path(path) && path.contains('/') {
+    let path = perry_abi::source_path::without_verbatim_prefix(real);
+    if is_drive_path(&path) && path.contains('/') {
         return Cow::Owned(path.replace('/', r"\"));
     }
-    Cow::Borrowed(path)
+    path
 }
 
 /// Whether `path` starts with a Windows drive (`C:\` or `C:/`).
