@@ -416,24 +416,23 @@ unsafe fn try_data_lookup_key(
         } else {
             let keys = keys as usize as *const crate::array::ArrayHeader;
             if !keys.is_null() {
+                // A shared list's index hangs on its trie node, which only the
+                // owner's view carries.
+                let view = if key_count >= crate::object::KEYS_INDEX_BUILD_THRESHOLD {
+                    crate::object::object_keys(object)
+                } else {
+                    crate::object::ObjectKeys::new(keys as *mut _, key_count)
+                };
                 // Public reads skip intrinsic and class-private entries.
                 // These facts come from the live owner proof without another
                 // shape lookup or allocation.
                 let slot = if summary & super::key_attrs::SUMMARY_PRIVATE == 0 {
                     super::keys_lookup::keys_find_slot_by_bytes_resolved_hashed(
-                        crate::object::ObjectKeys::new(keys as *mut _, key_count),
-                        key_count,
-                        key_word,
-                        key,
-                        key_hash,
+                        view, key_count, key_word, key, key_hash,
                     )
                 } else {
                     super::keys_lookup::keys_find_property_slot_by_bytes_resolved_hashed(
-                        crate::object::ObjectKeys::new(keys as *mut _, key_count),
-                        key_count,
-                        key_word,
-                        key,
-                        key_hash,
+                        view, key_count, key_word, key, key_hash,
                     )
                 };
                 if let Some(position) = slot {

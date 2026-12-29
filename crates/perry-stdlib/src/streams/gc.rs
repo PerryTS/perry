@@ -22,6 +22,7 @@ unsafe extern "C" {
         scanner_id: usize,
         scanner: FfiNamedMutableRootScanner,
     );
+    fn perry_ffi_gc_root_visitor_is_full_mark(ctx: *mut c_void) -> bool;
     #[link_name = "js_register_stream_consumer_callbacks"]
     fn provider_js_register_stream_consumer_callbacks(
         get_reader: StreamGetReaderFn,
@@ -118,11 +119,20 @@ extern "C" fn scan_stream_roots_ffi(
     visit: FfiMutableRootVisitor,
     ctx: *mut c_void,
 ) {
-    scan_stream_roots_with(&mut FfiStreamRootVisitor { visit, ctx });
+    let mut visitor = FfiStreamRootVisitor { visit, ctx };
+    if unsafe { perry_ffi_gc_root_visitor_is_full_mark(ctx) } {
+        // Full marking reaches a record only through its id
+        // (`idalloc::observe`), except for the ids a Rust frame may hold.
+        idalloc::visit_held_ids(&mut visitor);
+        return;
+    }
+    scan_stream_roots_with(&mut visitor);
 }
 
 pub(super) fn visit_stream_value_slot<V: StreamRootVisitor>(visitor: &mut V, slot: &mut u64) {
-    if perry_runtime::value::is_heap_ref_bits(*slot) {
+    // A Fetch or stream id has no address, but a full trace keeps its record
+    // only through the words that name it.
+    if perry_runtime::value::is_heap_ref_bits(*slot) || *slot >> 48 == 0xfff9 {
         visitor.visit_nanbox_u64_slot(slot);
     }
 }

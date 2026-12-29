@@ -264,6 +264,13 @@ impl WorkloadGraphEngine {
     pub async fn run(&self, options: RunGraphOptions) -> Result<u64> {
         let order = self.resolve_execution_order()?;
 
+        // Every image is checked before the first node starts.
+        let mut images = HashMap::new();
+        for (node_id, node) in &self.graph.nodes {
+            let image = node.image.as_deref().unwrap_or_default();
+            images.insert(node_id, crate::verification::checked_image(image).await?);
+        }
+
         let mut running = self.running_containers.lock().await;
         let mut info_cache = HashMap::new();
 
@@ -327,7 +334,7 @@ impl WorkloadGraphEngine {
             }
 
             let spec = ContainerSpec {
-                image: node.image.clone().unwrap_or_default(),
+                image: images[&node_id].clone(),
                 name: Some(format!("{}-{}", self.graph.name, node.name)),
                 ports: Some(node.ports.clone()),
                 env: Some(env),

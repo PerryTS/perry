@@ -1621,15 +1621,7 @@
     "IDALLOC"
    ],
    "verdict": "no_heap_address",
-   "why": "Web Streams handle-id allocator state (next id, free/retired VecDeques, pooled HashSet of ids) in the fixed STREAM_HANDLE_ID band; ids index the process-global record registries in streams/state.rs, no addresses."
-  },
-  {
-   "file": "crates/perry-stdlib/src/streams/idalloc.rs",
-   "names": [
-    "QUARANTINE"
-   ],
-   "verdict": "no_heap_address",
-   "why": "Stream-id quarantine length limit read once from PERRY_STREAM_ID_QUARANTINE; a config value."
+   "why": "Web Streams handle-id allocator state (next id, free VecDeque of ids) in the fixed STREAM_HANDLE_ID band; ids index the process-global record registries in streams/state.rs, no addresses."
   },
   {
    "file": "crates/perry-runtime/src/cluster_sched.rs",

@@ -7,19 +7,8 @@
 //! stdlib calls would need (`fs:read`, `crypto`, …), and reports
 //! violations against the per-package policy supplied by the driver.
 //!
-//! ## Capability tokens covered by the MVP
-//!
-//! | Token         | Trips on                                          |
-//! |---------------|---------------------------------------------------|
-//! | `fs:read`     | `fs.readFileSync`, `fs.existsSync`, the binary `readFile`, `readdir`, `stat`-shaped calls routed through `NativeMethodCall { module: "fs", method: ... }`. |
-//! | `fs:write`    | `fs.writeFileSync`, `fs.appendFileSync`, `fs.mkdirSync`, `fs.unlinkSync`, `fs.rm*`. |
-//! | `crypto`      | Every dedicated `Crypto*` / `WebCrypto*` HIR variant + `NativeMethodCall { module: "crypto", … }`. |
-//! | `proc:env`    | `process.env` read/write (`Expr::ProcessEnv`, `Expr::EnvGet`). |
-//! | `proc:argv`   | `Expr::ProcessArgv`. |
-//! | `proc:exec`   | Every `ChildProcess*` HIR variant + `NativeMethodCall { module: "child_process", … }`. |
-//! | `net:fetch`   | global fetch calls (including spread), `FetchGetWithAuth`, `FetchPostWithAuth`. |
-//! | `net:listen`  | `NetCreateServer`. |
-//! | `net:connect` | `NetCreateConnection`, `NetConnect`. |
+//! What a module calls comes from its source ([`crate::stdlib_reach`]);
+//! [`permissions_of`] says which token each function needs.
 //!
 //! `*` in a policy means "every capability allowed" — the escape
 //! hatch for `host` code that the policy lookup should never gate.
@@ -39,8 +28,9 @@
 //!   `node_modules/<pkg>/`).
 
 use crate::ir::{Expr, Module, package_name_for_source_path};
+use crate::stdlib_reach::{self, StdlibUse, WHOLE};
 use crate::walker::module_for_each_expr;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One refused stdlib call site under the capability policy. The
 /// driver assembles these across every module and surfaces them as a
@@ -56,7 +46,7 @@ pub struct CapabilityViolation {
     /// Capability token required for the call (e.g. `"fs:read"`).
     pub required: &'static str,
     /// Short kind label for the diagnostic (e.g. `"fs.readFileSync"`).
-    pub kind: &'static str,
+    pub kind: String,
 }
 
 /// Map a (resolved) package name to its allowed capability set. The
@@ -67,7 +57,7 @@ pub struct CapabilityViolation {
 pub type CapabilityPolicy = BTreeMap<String, Vec<String>>;
 
 /// Walk a single HIR module collecting capability violations against
-/// `policy`. `host_package` is the host application's package name
+/// `policy`: a second look at what [`audit_capabilities_of_uses`] judges. `host_package` is the host application's package name
 /// (read from its own `package.json` `name`), used to attribute
 /// violations to the host bucket (always granted `*`).
 pub fn audit_module_capabilities(
@@ -76,44 +66,19 @@ pub fn audit_module_capabilities(
     policy: &CapabilityPolicy,
     host_package: Option<&str>,
 ) -> Vec<CapabilityViolation> {
-    let pkg = package_name_for_source_path(source);
-    // Host code is always granted `*` regardless of policy. The
-    // policy's `*` default applies to non-host packages not
-    // explicitly listed.
-    let is_host = match (&pkg, host_package) {
-        (None, _) => true,
-        (Some(name), Some(host)) if name == host => true,
-        _ => false,
-    };
-    if is_host {
+    let Some((package, allowed)) = checked_package(source, policy, host_package) else {
         return Vec::new();
-    }
-    let pkg_name = pkg.clone();
-    // Resolve the allowed-set for this package once, then walk.
-    let allowed: Vec<&str> = if let Some(name) = &pkg_name {
-        policy
-            .get(name)
-            .or_else(|| policy.get("*"))
-            .map(|v| v.iter().map(|s| s.as_str()).collect())
-            .unwrap_or_default()
-    } else {
-        // Defensive: shouldn't happen because we just established
-        // `is_host = false`. Default-deny still safer than crash.
-        Vec::new()
     };
-    if allowed.contains(&"*") {
-        return Vec::new();
-    }
     let mut violations = Vec::new();
     module_for_each_expr(hir_module, &mut |expr| {
         if let Some((cap, kind)) =
-            required_capability(expr).filter(|(cap, _)| !allowed.contains(cap))
+            required_capability(expr).filter(|(cap, _)| !allows(allowed, cap))
         {
             let v = CapabilityViolation {
                 source: source.to_string(),
-                package: pkg_name.clone(),
+                package: Some(package.clone()),
                 required: cap,
-                kind,
+                kind: kind.to_string(),
             };
             if !violations.contains(&v) {
                 violations.push(v);
@@ -121,6 +86,295 @@ pub fn audit_module_capabilities(
         }
     });
     violations
+}
+
+fn allows(allowed: &[String], permission: &str) -> bool {
+    allowed.iter().any(|name| name == permission)
+}
+
+/// The package that `source` belongs to and what it may do, or `None` where
+/// nothing is checked: the host's own code, and a package that may do all.
+fn checked_package<'p>(
+    source: &str,
+    policy: &'p CapabilityPolicy,
+    host_package: Option<&str>,
+) -> Option<(String, &'p [String])> {
+    let package = package_name_for_source_path(source)?;
+    if host_package == Some(package.as_str()) {
+        return None;
+    }
+    let allowed = policy.get(&package).or_else(|| policy.get("*"));
+    let allowed = allowed.map(Vec::as_slice).unwrap_or_default();
+    (!allows(allowed, "*")).then_some((package, allowed))
+}
+
+/// The violations among `uses`, what the source at `source` takes from the
+/// runtime.
+pub fn audit_capabilities_of_uses(
+    uses: &BTreeSet<StdlibUse>,
+    source: &str,
+    policy: &CapabilityPolicy,
+    host_package: Option<&str>,
+) -> Vec<CapabilityViolation> {
+    let Some((package, allowed)) = checked_package(source, policy, host_package) else {
+        return Vec::new();
+    };
+    let mut violations = Vec::new();
+    for used in uses {
+        for &required in permissions_of(&used.module, &used.member) {
+            let violation = CapabilityViolation {
+                source: source.to_string(),
+                package: Some(package.clone()),
+                required,
+                kind: used.label(),
+            };
+            if !allows(allowed, required) && !violations.contains(&violation) {
+                violations.push(violation);
+            }
+        }
+    }
+    violations
+}
+
+const NONE: &[&str] = &[];
+const ALL: &[&str] = &["*"];
+const FS: &[&str] = &["fs:read", "fs:write"];
+const FS_READ: &[&str] = &["fs:read"];
+const FS_WRITE: &[&str] = &["fs:write"];
+const EXEC: &[&str] = &["proc:exec"];
+const CONNECT: &[&str] = &["net:connect"];
+const LISTEN: &[&str] = &["net:listen"];
+const NET: &[&str] = &["net:connect", "net:listen"];
+
+/// What a package needs to use `member` of `module`. A module or member that
+/// has no line here needs everything it could do.
+fn permissions_of(module: &str, member: &str) -> &'static [&'static str] {
+    let is_constant = !member.is_empty()
+        && member != WHOLE
+        && member
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+    match module {
+        stdlib_reach::GLOBAL => match member {
+            "fetch" => &["net:fetch"],
+            "WebSocket" | "EventSource" | "WebTransport" | "XMLHttpRequest" => CONNECT,
+            WHOLE => ALL,
+            _ => NONE,
+        },
+        "fs" | "fs/promises" => fs_permissions(member),
+        "child_process" | "cluster" | "node-pty" | "bun-pty" | "@lydell/node-pty" => EXEC,
+        "crypto" | "bcrypt" | "argon2" => &["crypto"],
+        "node-fetch" => &["net:fetch"],
+        "http" | "https" | "http2" => match member {
+            "createServer" | "createSecureServer" | "Server" | "performServerHandshake" => LISTEN,
+            "get"
+            | "request"
+            | "connect"
+            | "ClientRequest"
+            | "Agent"
+            | "globalAgent"
+            | "WebSocket"
+            | "setGlobalProxyFromEnv" => CONNECT,
+            "IncomingMessage"
+            | "OutgoingMessage"
+            | "ServerResponse"
+            | "Http2ServerRequest"
+            | "Http2ServerResponse"
+            | "validateHeaderName"
+            | "validateHeaderValue"
+            | "isValidHeaderName"
+            | "isValidHeaderValue"
+            | "maxHeaderSize"
+            | "constants"
+            | "getDefaultSettings"
+            | "getPackedSettings"
+            | "getUnpackedSettings"
+            | "sensitiveHeaders"
+            | "CloseEvent"
+            | "MessageEvent"
+            | "setMaxIdleHTTPParsers" => NONE,
+            _ if is_constant => NONE,
+            _ => NET,
+        },
+        "net" | "tls" => match member {
+            "createServer" | "Server" | "BoundSocket" => LISTEN,
+            "connect" | "createConnection" | "Socket" | "Stream" | "TLSSocket" => CONNECT,
+            "isIP"
+            | "isIPv4"
+            | "isIPv6"
+            | "BlockList"
+            | "SocketAddress"
+            | "getDefaultAutoSelectFamily"
+            | "setDefaultAutoSelectFamily"
+            | "getDefaultAutoSelectFamilyAttemptTimeout"
+            | "setDefaultAutoSelectFamilyAttemptTimeout"
+            | "getCiphers"
+            | "rootCertificates"
+            | "getCACertificates"
+            | "convertALPNProtocols"
+            | "checkServerIdentity"
+            | "createSecureContext"
+            | "SecureContext" => NONE,
+            _ if is_constant => NONE,
+            _ => NET,
+        },
+        "dgram" => NET,
+        "dns" | "dns/promises" => match member {
+            "getServers" | "getDefaultResultOrder" | "setDefaultResultOrder" => NONE,
+            _ if is_constant => NONE,
+            _ => CONNECT,
+        },
+        "sqlite" | "better-sqlite3" | "bun:sqlite" | "sharp" => FS,
+        "@perryts/pdf" => FS_WRITE,
+        "process" => match member {
+            "env" => &["proc:env"],
+            "argv" | "argv0" | "execArgv" => &["proc:argv"],
+            "kill" | "_kill" => EXEC,
+            "loadEnvFile" => &["fs:read", "proc:env"],
+            "report" => &["fs:write", "proc:env"],
+            "binding" | "_linkedBinding" | "dlopen" | "execve" | "_eval" | "_debugProcess" => ALL,
+            WHOLE => &["proc:env", "proc:argv", "proc:exec"],
+            _ => NONE,
+        },
+        "v8" => match member {
+            "writeHeapSnapshot"
+            | "setHeapSnapshotNearHeapLimit"
+            | "setHeapProfileNearHeapLimit"
+            | "takeCoverage"
+            | WHOLE => FS_WRITE,
+            _ => NONE,
+        },
+        "trace_events" => FS_WRITE,
+        "test" => match member {
+            "run" => EXEC,
+            _ => NONE,
+        },
+        "module" => match member {
+            "builtinModules"
+            | "isBuiltin"
+            | "createRequire"
+            | "SourceMap"
+            | "findSourceMap"
+            | "constants"
+            | "stripTypeScriptTypes"
+            | "syncBuiltinESMExports" => NONE,
+            "findPackageJSON" => FS_READ,
+            _ => ALL,
+        },
+        "bun" => match member {
+            "spawn" | "spawnSync" | "$" | "Terminal" => EXEC,
+            "serve" | "listen" => LISTEN,
+            "connect" | "udpSocket" | "redis" | "RedisClient" | "s3" | "S3Client" | "dns" => {
+                CONNECT
+            }
+            "fetch" => &["net:fetch"],
+            "file" | "write" => FS,
+            "Glob" | "which" | "resolveSync" | "resolve" => FS_READ,
+            "env" => &["proc:env"],
+            "argv" => &["proc:argv"],
+            "password" | "CryptoHasher" => &["crypto"],
+            "version"
+            | "revision"
+            | "semver"
+            | "sleep"
+            | "sleepSync"
+            | "deepEquals"
+            | "hash"
+            | "inspect"
+            | "nanoseconds"
+            | "escapeHTML"
+            | "stringWidth"
+            | "stripANSI"
+            | "wrapAnsi"
+            | "color"
+            | "peek"
+            | "gc"
+            | "fileURLToPath"
+            | "pathToFileURL"
+            | "TOML"
+            | "YAML"
+            | "JSONL"
+            | "stdin"
+            | "stdout"
+            | "stderr"
+            | "main"
+            | "Transpiler"
+            | "gzipSync"
+            | "gunzipSync"
+            | "deflateSync"
+            | "inflateSync"
+            | "zstdCompress"
+            | "zstdCompressSync"
+            | "zstdDecompress"
+            | "zstdDecompressSync"
+            | "randomUUIDv7"
+            | "isStandaloneExecutable"
+            | "isMainThread" => NONE,
+            _ => ALL,
+        },
+        "assert"
+        | "assert/strict"
+        | "async_hooks"
+        | "buffer"
+        | "console"
+        | "constants"
+        | "diagnostics_channel"
+        | "domain"
+        | "events"
+        | "os"
+        | "path"
+        | "path/posix"
+        | "path/win32"
+        | "perf_hooks"
+        | "punycode"
+        | "querystring"
+        | "readline"
+        | "readline/promises"
+        | "sea"
+        | "stream"
+        | "stream/consumers"
+        | "stream/promises"
+        | "stream/web"
+        | "streams"
+        | "string_decoder"
+        | "sys"
+        | "test/reporters"
+        | "timers"
+        | "timers/promises"
+        | "tty"
+        | "url"
+        | "util"
+        | "util/types"
+        | "worker_threads"
+        | "zlib"
+        | "perry/gc"
+        | "perry/i18n"
+        | "perry/thread"
+        | "perry/yoga" => NONE,
+        _ if module.starts_with("@parcel/watcher") => FS_READ,
+        _ => ALL,
+    }
+}
+
+fn fs_permissions(member: &str) -> &'static [&'static str] {
+    let name = member.strip_suffix("Sync").unwrap_or(member);
+    match name {
+        "access" | "exists" | "readFile" | "readdir" | "readlink" | "realpath" | "stat"
+        | "statfs" | "lstat" | "fstat" | "read" | "readv" | "opendir" | "glob" | "watch"
+        | "watchFile" | "unwatchFile" | "createReadStream" | "openAsBlob" | "ReadStream"
+        | "FileReadStream" => FS_READ,
+        "appendFile" | "chmod" | "chown" | "createWriteStream" | "fchmod" | "fchown"
+        | "fdatasync" | "fsync" | "ftruncate" | "futimes" | "lchmod" | "lchown" | "lutimes"
+        | "mkdir" | "mkdtemp" | "mkdtempDisposable" | "rm" | "rmdir" | "truncate" | "unlink"
+        | "utimes" | "write" | "writeFile" | "writev" | "WriteStream" | "FileWriteStream"
+        | "Utf8Stream" => FS_WRITE,
+        "close" | "constants" | "Dirent" | "Dir" | "Stats" | "F_OK" | "R_OK" | "W_OK" | "X_OK" => {
+            NONE
+        }
+        // `open`, `copyFile`, `cp`, `rename`, `link` and `symlink` give a file a
+        // second name or both kinds of access.
+        _ => FS,
+    }
 }
 
 /// Map a single HIR expression to the `(capability_token, kind)`
@@ -178,7 +432,6 @@ fn required_capability(expr: &Expr) -> Option<(&'static str, &'static str)> {
         Expr::NativeMethodCall { module, .. } => match module.as_str() {
             "child_process" => ("proc:exec", "child_process.<call>"),
             "crypto" => ("crypto", "crypto.<call>"),
-            "fs" => ("fs:read", "fs.<call>"),
             _ => return None,
         },
 

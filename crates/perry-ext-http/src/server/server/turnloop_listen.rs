@@ -87,6 +87,7 @@ pub(super) fn try_listen_on_turnloop(
     host: &str,
     port: u16,
     resolved: Option<u16>,
+    ipv6_only: bool,
 ) -> Option<bool> {
     if !crate::server::turnloop_serve::enabled() {
         return None;
@@ -106,7 +107,10 @@ pub(super) fn try_listen_on_turnloop(
         bind_port,
         511,
         None,
-        reuse_port,
+        perry_ffi::turnloop_net::BindOptions {
+            reuse_port,
+            ipv6_only,
+        },
         no_delay,
         idle_close_ms,
     ) {

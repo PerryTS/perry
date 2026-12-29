@@ -8,6 +8,7 @@
 //! `perry-tls-session`'s sans-I/O rustls session above them. There is no tokio
 //! in this module (turnloop P8 lane L).
 
+use crate::common::handle::COMMON_PAYLOADS;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, Once, OnceLock};
@@ -352,6 +353,26 @@ fn tls_handle_ended(handle: i64) {
 fn release_ended_handle(handle: i64) {
     if is_closed_tls_handle(handle) && !turnloop_server::is_open(handle) {
         crate::common::handle::release_to_js(handle);
+    }
+}
+
+/// The sockets of `new tls.TLSSocket()`. They never get a transport, so nothing
+/// closes them and no event names them: their state ends with the last
+/// JavaScript value that holds the socket.
+struct ConstructedSockets;
+
+impl perry_ffi::handle_lifecycle::ParkedPayloadOwner for ConstructedSockets {
+    fn release(&self, identity: perry_ffi::NativeRegistrationIdentity) {
+        let handle = identity.numeric_id();
+        // Not dropped under the lock.
+        let socket = sockets().lock().unwrap().remove(&handle);
+        drop(socket);
+        clear_listeners(handle);
+        COMMON_PAYLOADS.release(identity);
+    }
+
+    fn edges(&self, id: i64, out: &mut Vec<u64>) {
+        COMMON_PAYLOADS.edges(id, out);
     }
 }
 
@@ -1117,6 +1138,7 @@ pub unsafe extern "C" fn js_tls_tlssocket_constructor(socket_bits: i64, options_
             quiet: false,
         },
     );
+    crate::common::handle::release_to_js_through(handle, &ConstructedSockets);
     handle
 }
 

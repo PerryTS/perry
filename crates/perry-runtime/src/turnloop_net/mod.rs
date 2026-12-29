@@ -62,6 +62,7 @@ use turnloop::{
 };
 
 pub mod abi;
+pub use abi::BindOptions;
 pub mod census;
 mod closing;
 mod defer_eof;
@@ -516,6 +517,50 @@ pub(crate) fn listen_opts(backlog: u32, reuse_port: bool, nodelay: bool) -> List
     }
 }
 
+fn open_listener(
+    driver: &mut turnloop::Loop,
+    addr: SocketAddr,
+    backlog: u32,
+    options: BindOptions,
+    nodelay: bool,
+) -> NetResult<Handle> {
+    // Windows makes an IPv6 socket that way by itself, and so does WASI.
+    #[cfg(unix)]
+    if options.ipv6_only && addr.is_ipv6() {
+        let socket = ipv6_only_listener(addr, backlog, options.reuse_port, nodelay)
+            .map_err(|e| errors::from_os(e.raw_os_error().unwrap_or(libc::EIO), "listen"))?;
+        return turnloop::Detached::from_listener_fd(socket.into())
+            .and_then(|listener| driver.attach(listener, transport::LINK_NULL))
+            .map_err(|e| map_error(e, "listen"));
+    }
+    driver
+        .tcp_listen(addr, &listen_opts(backlog, options.reuse_port, nodelay))
+        .map_err(|e| map_error(e, "listen"))
+}
+
+/// `IPV6_V6ONLY` must be set before the bind, and turnloop has no option for
+/// it. An accepted connection takes `TCP_NODELAY` from its listener.
+#[cfg(unix)]
+fn ipv6_only_listener(
+    addr: SocketAddr,
+    backlog: u32,
+    reuse_port: bool,
+    nodelay: bool,
+) -> std::io::Result<socket2::Socket> {
+    use socket2::{Domain, Protocol, Socket, Type};
+    let socket = Socket::new(Domain::IPV6, Type::STREAM, Some(Protocol::TCP))?;
+    socket.set_only_v6(true)?;
+    socket.set_reuse_address(true)?;
+    if reuse_port {
+        socket.set_reuse_port(true)?;
+    }
+    socket.set_tcp_nodelay(nodelay)?;
+    socket.set_nonblocking(true)?;
+    socket.bind(&addr.into())?;
+    socket.listen(backlog.min(i32::MAX as u32) as i32)?;
+    Ok(socket)
+}
+
 /// Returns the *actual* local address, which is what `server.address()` must
 /// report after a `listen(0)` ephemeral bind.
 pub fn tcp_listen(
@@ -523,14 +568,12 @@ pub fn tcp_listen(
     subsystem: u8,
     addr: SocketAddr,
     backlog: u32,
-    reuse_port: bool,
+    options: impl Into<BindOptions>,
     nodelay: bool,
 ) -> NetResult<SocketAddr> {
+    let options = options.into();
     with_driver(|driver| {
-        let opts = listen_opts(backlog, reuse_port, nodelay);
-        let handle = driver
-            .tcp_listen(addr, &opts)
-            .map_err(|e| map_error(e, "listen"))?;
+        let handle = open_listener(driver, addr, backlog, options, nodelay)?;
         let local = driver.local_addr(handle).unwrap_or(addr);
         let mut entry = Entry::new(handle, subsystem, true);
         entry.local = Some(local);
