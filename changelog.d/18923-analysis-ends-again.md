@@ -1,0 +1,1 @@
+The whole-program analysis of a large program built on three.js ends again: objects of one template are kept apart by who made them, whatever their number. Programs with zod take as long to analyze as before #18840.
