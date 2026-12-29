@@ -301,17 +301,15 @@ pub fn handle_callback_message(wparam: usize, lparam: isize) {
                 on_click.run();
             }
         }
-        WM_RBUTTONUP => {
-            if menu_handle != 0 {
-                let mut pt = POINT::default();
-                unsafe {
-                    let _ = GetCursorPos(&mut pt);
-                    // Without this, a click elsewhere does not close the menu.
-                    let _ = SetForegroundWindow(hwnd);
-                }
-                let flags = TPM_RIGHTBUTTON | TPM_LEFTALIGN | TPM_BOTTOMALIGN;
-                crate::menu::open(menu_handle, hwnd, pt.x, pt.y, flags);
+        WM_RBUTTONUP if menu_handle != 0 => {
+            let mut pt = POINT::default();
+            unsafe {
+                let _ = GetCursorPos(&mut pt);
+                // Without this, a click elsewhere does not close the menu.
+                let _ = SetForegroundWindow(hwnd);
             }
+            let flags = TPM_RIGHTBUTTON | TPM_LEFTALIGN | TPM_BOTTOMALIGN;
+            crate::menu::open(menu_handle, hwnd, pt.x, pt.y, flags);
         }
         _ => {}
     }

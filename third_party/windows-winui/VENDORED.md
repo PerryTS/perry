@@ -13,6 +13,9 @@ bootstrap DLL, its import library, and the XAML resource PRI in Perry's Cargo
 target directory. Perry also adds an application-exit callback hook so its
 existing lifecycle ABI can run termination handlers when the WinUI window
 closes.
+`windows-result` declares its `windows_slim_errors` cfg. `windows-core` calls
+`try_update`, the present name of `fetch_update`, and `windows-strings` measures
+a C string with `CStr` in place of its own `strlen` declaration.
 Perry also adds a window-created hook and native handle accessor so desktop
 frame persistence can restore placement before the window is activated.
 

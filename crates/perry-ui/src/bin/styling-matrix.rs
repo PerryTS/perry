@@ -27,7 +27,7 @@ fn workspace_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-fn cmd_check(root: &PathBuf) -> ExitCode {
+fn cmd_check(root: &std::path::Path) -> ExitCode {
     let drifts = drift::check_all(root);
     let mut any_drift = false;
     let mut report = String::new();
@@ -79,7 +79,7 @@ fn status_cell(s: Status) -> &'static str {
     }
 }
 
-fn cmd_gen(root: &PathBuf) -> ExitCode {
+fn cmd_gen(root: &std::path::Path) -> ExitCode {
     let mut md = String::new();
     md.push_str("# perry/ui styling matrix\n\n");
     md.push_str("Auto-generated from `crates/perry-ui/src/styling_matrix.rs` by ");
@@ -174,7 +174,7 @@ fn cmd_gen(root: &PathBuf) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn cmd_diff(root: &PathBuf) -> ExitCode {
+fn cmd_diff(root: &std::path::Path) -> ExitCode {
     // Generate fresh content and compare to disk; fail on diff.
     let out = root.join("docs/src/ui/styling-matrix.md");
     let on_disk = fs::read_to_string(&out).unwrap_or_default();

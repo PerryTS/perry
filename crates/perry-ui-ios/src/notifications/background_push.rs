@@ -17,10 +17,12 @@ const UI_BG_FETCH_NEW_DATA: u64 = 0;
 const UI_BG_FETCH_NO_DATA: u64 = 1;
 const UI_BG_FETCH_FAILED: u64 = 2;
 
+type Completion = RcBlock<dyn Fn(u64)>;
+
 thread_local! {
     static ON_BACKGROUND_RECEIVE_CALLBACK: RefCell<Option<Callback>> = const { RefCell::new(None) };
     /// In-flight completion blocks, taken out when the user's promise settles.
-    static PENDING_COMPLETIONS: RefCell<HashMap<i64, RcBlock<dyn Fn(u64)>>> =
+    static PENDING_COMPLETIONS: RefCell<HashMap<i64, Completion>> =
         RefCell::new(HashMap::new());
 }
 
@@ -103,6 +105,10 @@ unsafe fn make_completion_closure(handle: i64, result_code: u64) -> *const u8 {
 /// `completion` is the raw `void(^)(UIBackgroundFetchResult)` block iOS
 /// hands the delegate. We `Block_copy` it (via `RcBlock::copy`) so it
 /// outlives the delegate stack frame.
+///
+/// # Safety
+/// `user_info` is null or a live `NSDictionary` of what JSON can hold. `completion` is null
+/// or a block that takes one `UIBackgroundFetchResult`. The caller is on the main thread.
 pub unsafe fn dispatch_remote_payload_with_completion(
     user_info: *mut AnyObject,
     completion: *mut AnyObject,

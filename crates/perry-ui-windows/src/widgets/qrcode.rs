@@ -46,7 +46,7 @@ thread_local! {
         RefCell::new(std::collections::HashSet::new());
 }
 
-const QR_SUBCLASS_ID: usize = 0x71_72_63_64; // 'q','r','c','d'
+const QR_SUBCLASS_ID: usize = 0x7172_6364; // 'q','r','c','d'
 
 fn generate_matrix(text: &str) -> Option<QrMatrix> {
     use qrcodegen::{QrCode, QrCodeEcc};

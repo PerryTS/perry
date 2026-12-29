@@ -31,7 +31,7 @@ pub extern "C" fn perry_ui_screenshot_capture(out_len: *mut usize) -> *mut u8 {
 
         // drawViewHierarchyInRect:afterScreenUpdates:
         let _: bool =
-            msg_send![&*key_window, drawViewHierarchyInRect: bounds afterScreenUpdates: true];
+            msg_send![&*key_window, drawViewHierarchyInRect: bounds, afterScreenUpdates: true];
 
         let image = UIGraphicsGetImageFromCurrentImageContext();
         UIGraphicsEndImageContext();

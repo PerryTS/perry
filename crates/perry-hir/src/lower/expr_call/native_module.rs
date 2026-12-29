@@ -223,8 +223,8 @@ fn name_is_node_builtin_namespace(ctx: &LoweringContext, name: &str) -> bool {
         .is_some_and(|m| is_node_core(m) && is_top_level_module(m))
 }
 
-/// Reject the slash sub-module tags (`fs/promises`, `dns/promises`,
-/// `assert/strict`).
+/// Reject the slash sub-module tags (`fs/promises`, `dns/promises`) except
+/// `assert/strict`, which has the same kind of namespace as `assert`.
 ///
 /// A NAMED import of one (`import { promises } from "node:fs"`) registers under
 /// the slash tag, but its local does not read back as a dispatchable namespace
@@ -235,7 +235,8 @@ fn name_is_node_builtin_namespace(ctx: &LoweringContext, name: &str) -> bool {
 /// already reaches the generic tail on its own (measured — identical HIR and
 /// `ENOENT` output on both arms), so excluding the slash tags costs nothing.
 fn is_top_level_module(module: &str) -> bool {
-    !module.strip_prefix("node:").unwrap_or(module).contains('/')
+    let module = module.strip_prefix("node:").unwrap_or(module);
+    module == "assert/strict" || !module.contains('/')
 }
 
 /// Is `recv` (a call's RECEIVER) a node-core module namespace, or a

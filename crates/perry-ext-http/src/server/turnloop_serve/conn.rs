@@ -126,8 +126,9 @@ struct BodyFeed {
     /// This feed stopped the socket's read (its request's buffer is full).
     read_stopped: bool,
     /// The response finished first and keeps the connection: the decoder
-    /// restarts once the body has been delivered.
-    reuse: bool,
+    /// restarts once the body has been delivered. Since when the client sent
+    /// nothing: the keep-alive limit runs, as from node's `resOnFinish`.
+    reuse: Option<Instant>,
 }
 
 /// Feeds whose socket read is stopped, so `_read` on any other request
@@ -199,6 +200,11 @@ pub(crate) struct Conn {
     requests: u64,
     /// The idle close the last finished response set, in ms; zero is never.
     idle_close_ms: u64,
+    /// That limit ran out and a `'timeout'` listener kept the connection:
+    /// nothing is due until the client sends again.
+    idle_heard: bool,
+    /// The program set the socket's timeout after that limit, which it replaces.
+    idle_replaced: bool,
     /// `server.keepAliveTimeout` as the current request arrived, which its
     /// `Keep-Alive` response header advertises.
     keep_alive_timeout_ms: f64,
@@ -519,6 +525,8 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
                 seq: 0,
                 requests: 0,
                 idle_close_ms: 0,
+                idle_heard: false,
+                idle_replaced: false,
                 keep_alive_timeout_ms: 0.0,
                 max_requests: 0.0,
                 at_limit: false,
@@ -615,6 +623,7 @@ fn feed_step(c: &mut Conn, bytes: &[u8]) -> Option<Turn> {
     if c.active.is_none() && !c.paused && !bytes.is_empty() {
         c.clock.receiving(Instant::now);
     }
+    c.renew_idle_in_body(bytes);
     c.input.extend_from_slice(bytes);
     if let Some((code, reason)) = c.callback_threw.filter(|_| !bytes.is_empty()) {
         let error = turnloop_http::Error::new(code, reason);
@@ -983,7 +992,7 @@ fn dispatch_streamed(c: &mut Conn) -> Step {
         trailers: Vec::new(),
         ended: false,
         read_stopped: false,
-        reuse: false,
+        reuse: None,
     });
     let (request, mut message, send_continue) = finish_request(c, building);
     message.body_open = true;
@@ -1730,6 +1739,7 @@ pub(crate) fn finish_body_notified(
 
 /// Retire the answered request and decide the connection's fate.
 fn complete_response(conn_id: &RootedSocket, seq: u64, framing: Framing) {
+    let mut body_open = false;
     let decision = with_conn(conn_id, |c| {
         if !owns(c, seq) {
             return None;
@@ -1747,7 +1757,9 @@ fn complete_response(conn_id: &RootedSocket, seq: u64, framing: Framing) {
             // The request's body is still arriving, or not yet pushed. Node
             // keeps the connection and dumps what nobody reads; the next
             // request is decoded once this body has ended (`end_feed`).
-            feed.reuse = reusable;
+            feed.reuse = reusable.then(Instant::now);
+            c.idle_close_ms = 0;
+            body_open = reusable;
             return if reusable { None } else { Some(None) };
         }
         c.paused = false;
@@ -1767,9 +1779,10 @@ fn complete_response(conn_id: &RootedSocket, seq: u64, framing: Framing) {
     match decision {
         Some(Some(Some(turn))) => {
             decode_after(conn_id, Some(turn));
-            arm_idle_close(conn_id);
+            inactivity::arm_idle_close(conn_id);
         }
         Some(Some(None)) => finish_and_close(conn_id),
+        _ if body_open => inactivity::arm_idle_close(conn_id),
         _ => {}
     }
 }
@@ -1860,22 +1873,7 @@ fn await_next(id: &RootedSocket) {
         c.clock = Clock::KeepAlive(Instant::now());
     });
     settle_input(id);
-    arm_idle_close(id);
-}
-
-/// Close a connection that became idle after the interval its server has now.
-/// The connection is already reusable, so a throwing accessor leaves it open
-/// without a limit, as in node.
-fn arm_idle_close(id: &RootedSocket) {
-    let server = with_conn(id, |c| {
-        (matches!(c.clock, Clock::KeepAlive(_)) && !c.closing).then(|| c.server.address())
-    });
-    let Some(Some(server)) = server else { return };
-    let idle = limits::idle_limit(server);
-    if idle > 0 {
-        with_conn(id, |c| c.idle_close_ms = idle);
-        refresh_deadline(id);
-    }
+    inactivity::arm_idle_close(id);
 }
 
 /// `res.destroy()` / `socket.destroy()` on the turnloop connection.
@@ -2212,11 +2210,8 @@ fn on_timer(id: &RootedSocket) {
             );
         }
         Some((Clock::KeepAlive(_), Some(left))) if left.is_zero() => {
-            // Node's idle limit is a timeout of the socket too.
-            if inactivity::heard(id) {
-                with_conn(id, |c| c.idle_close_ms = 0);
-            } else {
-                finish_and_close(id);
+            if !inactivity::waits_for_finish(id) {
+                inactivity::idle_ended(id);
             }
         }
         _ => refresh_deadline(id),
@@ -2269,14 +2264,17 @@ fn conn_deadline(c: &Conn) -> (Clock, Option<Duration>) {
         return (Clock::Off, None);
     }
     let own = clock_deadline(c, c.clock);
-    if c.callback_threw.is_none() {
-        return own;
-    }
     // node runs both timers of such a connection: the first one closes it.
-    let receipt = clock_deadline(c, Clock::Receiving(c.receipt_start));
-    match (own.1, receipt.1) {
+    let (idle, receipt) = if let Some(since) = c.idle_in_body() {
+        (clock_deadline(c, Clock::KeepAlive(since)), own)
+    } else if c.callback_threw.is_some() {
+        (own, clock_deadline(c, Clock::Receiving(c.receipt_start)))
+    } else {
+        return own;
+    };
+    match (idle.1, receipt.1) {
         (Some(idle), Some(left)) if left <= idle => receipt,
-        (Some(_), _) => own,
+        (Some(_), _) => idle,
         (None, _) => receipt,
     }
 }
@@ -2284,6 +2282,9 @@ fn conn_deadline(c: &Conn) -> (Clock, Option<Duration>) {
 fn clock_deadline(c: &Conn, clock: Clock) -> (Clock, Option<Duration>) {
     if matches!(clock, Clock::Off) {
         return (Clock::Off, None);
+    }
+    if (c.idle_heard || c.idle_replaced) && matches!(clock, Clock::KeepAlive(_)) {
+        return (clock, None);
     }
     // The idle limit is the connection's own; only receipt asks the server.
     let (request, headers) = match clock {

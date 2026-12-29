@@ -43,6 +43,7 @@ use crate::jni_bridge::GlobalRef;
 use jni::JValue;
 use jni::objects::JObject;
 use perry_ui::ControlSize;
+use perry_ui::style::{Gradient, Shadow};
 use std::sync::Mutex;
 
 use crate::jni_bridge;
@@ -619,16 +620,12 @@ pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
 ///     elevation model derives shadow direction from the device-level
 ///     light source, not per-widget. Phase C's `style: { shadow: {...} }`
 ///     ergonomic API will document this caveat.
-pub fn set_shadow(
-    handle: i64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-    blur: f64,
-    _offset_x: f64,
-    _offset_y: f64,
-) {
+pub fn set_shadow(handle: i64, shadow: Shadow) {
+    let Shadow {
+        color: [r, g, b, a],
+        blur,
+        ..
+    } = shadow;
     if let Some(view_ref) = get_widget(handle) {
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 8);
@@ -667,18 +664,12 @@ pub fn set_shadow(
 }
 
 /// Set background gradient.
-pub fn set_background_gradient(
-    handle: i64,
-    r1: f64,
-    g1: f64,
-    b1: f64,
-    a1: f64,
-    r2: f64,
-    g2: f64,
-    b2: f64,
-    a2: f64,
-    direction: f64,
-) {
+pub fn set_background_gradient(handle: i64, gradient: Gradient) {
+    let Gradient {
+        from: [r1, g1, b1, a1],
+        to: [r2, g2, b2, a2],
+        direction,
+    } = gradient;
     if let Some(view_ref) = get_widget(handle) {
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 16);

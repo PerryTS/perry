@@ -77,14 +77,13 @@ pub extern "C" fn perry_ui_attributed_text_append(
     widgets::attributed_text::append(
         h,
         t as *const u8,
-        bold,
-        italic,
-        underline,
-        font_size,
-        r,
-        g,
-        b,
-        a,
+        perry_ui::style::TextRun {
+            bold: bold != 0,
+            italic: italic != 0,
+            underline: underline != 0,
+            font_size,
+            color: [r, g, b, a],
+        },
     )
 }
 #[unsafe(no_mangle)]
