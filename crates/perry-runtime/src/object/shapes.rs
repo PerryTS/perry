@@ -2155,7 +2155,7 @@ pub(crate) fn shape_descriptor_kind_twin(
         d.proto_id,
         d.summary,
         d.rep,
-        d.brands(),
+        &d.brands().to_vec(),
         // A twin re-kinds an existing record: never a static-id request.
         None,
         d.integrity_flags,

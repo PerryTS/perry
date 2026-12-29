@@ -790,7 +790,7 @@ unsafe fn publish_key_add_rep(
             d.summary,
             rep,
             infos.as_slice(),
-            d.brands(),
+            &d.brands().to_vec(),
             None,
             d.integrity_flags,
         ),
@@ -851,7 +851,7 @@ pub(crate) unsafe fn private_field_lanes_target(
             d.summary,
             rep,
             &[],
-            d.brands(),
+            &d.brands().to_vec(),
             None,
             d.integrity_flags,
         ),
@@ -1107,7 +1107,7 @@ pub(crate) fn normalized_shape(mut id: LayoutWord) -> LayoutWord {
             d.summary,
             rep,
             &infos,
-            d.brands(),
+            &d.brands().to_vec(),
             // A re-intern of a live record's facts under another rep names
             // no static id.
             None,

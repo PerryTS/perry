@@ -1036,7 +1036,7 @@ fn lower_stmt_inner(
                                         mod_name, method,
                                     )
                                     .filter(|result| *result == ("net", "Socket"));
-                                let native_class = socket_factory.or({
+                                let native_class = socket_factory.or_else(|| {
                                     match (mod_name.as_str(), method.as_str()) {
                                         // Issue #422: `new net.Socket()` lowers to a
                                         // receiver-less `Expr::NativeMethodCall` whose

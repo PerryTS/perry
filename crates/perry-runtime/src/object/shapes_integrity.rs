@@ -116,8 +116,8 @@ pub(crate) unsafe fn transition_object_integrity(
         receiver_extra_summary(obj)
             | crate::object::key_attrs::keys_summary_checked(keys.arr(), keys.count()),
         from.rep,
-        from.constfn_infos(),
-        from.brands(),
+        &from.constfn_infos().to_vec(),
+        &from.brands().to_vec(),
         None,
         flags,
     ));
@@ -201,8 +201,8 @@ unsafe fn transition_owned_integrity(
                 from.logical_key_count,
             ),
         from.rep,
-        from.constfn_infos(),
-        from.brands(),
+        &from.constfn_infos().to_vec(),
+        &from.brands().to_vec(),
         None,
         flags,
     ));
