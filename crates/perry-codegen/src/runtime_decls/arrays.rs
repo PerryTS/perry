@@ -238,10 +238,10 @@ pub fn declare_phase_b_arrays(module: &mut LlModule) {
     // collection can run at a precise-root safepoint. No-op at runtime unless
     // moving mode is on and a collection is pending.
     //
-    // Shadow-stack targets only. A target whose stacks are scanned has no GC
-    // poll: neither name exists in its modules, so an emitter that reached
+    // Only where due work waits for a poll (shadow stacks, wasm). A target that
+    // collects at any allocation has none: neither name exists in its modules, so an emitter that reached
     // one would fail the compile.
-    let polled = !crate::codegen::helpers::scan_roots();
+    let polled = !crate::codegen::helpers::any_allocation_collects();
     if polled {
         module.declare_function("js_gc_loop_safepoint", VOID, &[]);
     }

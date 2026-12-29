@@ -6,6 +6,8 @@
 
 mod abi_adapt;
 mod closure_abi;
+#[cfg(test)]
+mod roots_tests;
 mod shadow_frame;
 
 /// The wasm32 lowering applied to one finished module's IR text.
