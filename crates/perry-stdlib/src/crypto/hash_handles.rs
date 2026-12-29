@@ -533,12 +533,15 @@ fn throw_digest_already_called() -> ! {
 /// `crypto.createHash(alg)` — a new `Hash`. An unsupported algorithm throws
 /// node's `Error: Digest method not supported`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_create_hash(alg_ptr: i64) -> f64 {
+pub(crate) unsafe extern "C" fn js_crypto_create_hash(alg_ptr: i64) -> f64 {
     js_crypto_create_hash_options(alg_ptr, UNDEFINED)
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_create_hash_options(alg_ptr: i64, options_bits: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_crypto_create_hash_options(
+    alg_ptr: i64,
+    options_bits: f64,
+) -> f64 {
     let (state, output_len) = new_hash_state_or_throw(alg_ptr, options_bits);
     digest_object(
         &HASH_FAMILY,
@@ -549,7 +552,11 @@ pub unsafe extern "C" fn js_crypto_create_hash_options(alg_ptr: i64, options_bit
 
 /// `crypto.createMac(algorithm, key, options)` — a new `Mac`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_create_mac(algorithm: f64, key: f64, options: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_crypto_create_mac(
+    algorithm: f64,
+    key: f64,
+    options: f64,
+) -> f64 {
     let context = super::mac::MacContext::create(algorithm, key, options);
     digest_object(
         &MAC_FAMILY,
@@ -564,7 +571,7 @@ pub unsafe extern "C" fn js_crypto_create_mac(algorithm: f64, key: f64, options:
 /// `crypto.createHmac(alg, key)` — a new `Hmac`. An unsupported algorithm
 /// throws node's `ERR_CRYPTO_INVALID_DIGEST`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_create_hmac(alg_ptr: i64, key_ptr: i64) -> f64 {
+pub(crate) unsafe extern "C" fn js_crypto_create_hmac(alg_ptr: i64, key_ptr: i64) -> f64 {
     let state = new_hmac_state_or_throw(alg_ptr, secret_bytes_from_ptr(key_ptr));
     hmac_object(state, UNDEFINED)
 }
@@ -572,7 +579,11 @@ pub unsafe extern "C" fn js_crypto_create_hmac(alg_ptr: i64, key_ptr: i64) -> f6
 /// `crypto.createHmac(alg, key, options)`: `options.encoding` is the encoding of
 /// a string key. Checks its arguments in node's order.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_create_hmac_options(alg: f64, key: f64, options: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_crypto_create_hmac_options(
+    alg: f64,
+    key: f64,
+    options: f64,
+) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let alg = scope.root_nanbox_f64(alg);
     let key = scope.root_nanbox_f64(key);

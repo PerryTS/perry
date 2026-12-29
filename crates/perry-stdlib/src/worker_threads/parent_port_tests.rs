@@ -21,7 +21,7 @@ fn isolated(test: impl FnOnce() + Send + 'static) {
         perry_runtime::gc::gc_init();
         // A program registers the stdlib port provider at startup; listener
         // changes on a stdlib port reach it through the runtime.
-        unsafe { crate::common::dispatch::js_stdlib_init_dispatch() };
+        crate::common::dispatch::js_stdlib_init_dispatch();
         // A running agent loop: port delivery starts after its first timers phase.
         perry_runtime::timer::js_event_loop_timers_phase();
         // A program using ports installs messaging: MessagePort members live on its prototype chain.
@@ -82,9 +82,7 @@ fn parent_port_once_consumes_its_reference_before_calling_js() {
 #[test]
 fn parent_port_close_and_unref_use_the_message_port_handle_state() {
     isolated(|| {
-        unsafe {
-            crate::common::dispatch::js_stdlib_init_dispatch();
-        }
+        crate::common::dispatch::js_stdlib_init_dispatch();
         let port = object_value(parent_port::worker_parent_port_object());
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
         let port = scope.root_nanbox_f64(port);

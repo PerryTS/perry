@@ -17,7 +17,7 @@ unsafe fn signature_member(algo_bits: u64, algo_upper: &str) -> Vec<u8> {
 /// CryptoKey's stored material; ECDSA expects a private key produced by
 /// `generateKey` or `importKey`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_webcrypto_sign(
+pub(crate) unsafe extern "C" fn js_webcrypto_sign(
     algo_bits: f64,
     key_bits: f64,
     data_bits: f64,
@@ -246,7 +246,7 @@ unsafe fn sign(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise {
 
 /// `crypto.subtle.verify(algorithm, key, signature, data)` → Promise<boolean>
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_webcrypto_verify(
+pub(crate) unsafe extern "C" fn js_webcrypto_verify(
     algo_bits: f64,
     key_bits: f64,
     sig_bits: f64,

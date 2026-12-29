@@ -5,7 +5,7 @@
 use super::*;
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_writable_stream_new(
+pub(crate) unsafe extern "C" fn js_writable_stream_new(
     start_bits: f64,
     write_bits: f64,
     close_bits: f64,
@@ -23,7 +23,7 @@ pub unsafe extern "C" fn js_writable_stream_new(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_writable_stream_new_with_sink_type(
+pub(crate) unsafe extern "C" fn js_writable_stream_new_with_sink_type(
     start_bits: f64,
     write_bits: f64,
     close_bits: f64,
@@ -96,7 +96,10 @@ unsafe fn start_writable(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_writable_stream_new_from_sink_object(sink: f64, hwm: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_writable_stream_new_from_sink_object(
+    sink: f64,
+    hwm: f64,
+) -> f64 {
     // Every field read may run a getter (JS): the sink and each value already
     // read are rooted across the later reads.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
@@ -124,12 +127,12 @@ pub unsafe extern "C" fn js_writable_stream_new_from_sink_object(sink: f64, hwm:
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_writable_stream_throw_invalid_sink() -> f64 {
-    throw_invalid_arg_type("The \"sink\" argument must be of type object")
+pub extern "C" fn js_writable_stream_throw_invalid_sink() -> f64 {
+    unsafe { throw_invalid_arg_type("The \"sink\" argument must be of type object") }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_writable_stream_get_writer(stream_handle: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_writable_stream_get_writer(stream_handle: f64) -> f64 {
     ensure_gc_registered();
     let id = stream_id(stream_handle);
     match acquire_writer(WsRef(id)) {
@@ -159,14 +162,14 @@ pub(super) fn acquire_writer(w: WsRef) -> Result<WriterRef, AcquireError> {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_writable_stream_locked(stream_handle: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_writable_stream_locked(stream_handle: f64) -> f64 {
     let id = stream_id(stream_handle);
     let locked = with_ws(WsRef(id), |s| s.writer_handle.is_some()).unwrap_or(false);
     f64::from_bits(if locked { TAG_TRUE } else { TAG_FALSE })
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_writable_stream_close(stream_handle: f64) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_writable_stream_close(stream_handle: f64) -> *mut Promise {
     let id = stream_id(stream_handle);
     let refused = with_ws(WsRef(id), |s| {
         if s.writer_handle.is_some() {
@@ -221,7 +224,10 @@ pub(super) unsafe fn writable_close_propagating(stream_id: usize) -> *mut Promis
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_writable_stream_abort(stream_handle: f64, reason: f64) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_writable_stream_abort(
+    stream_handle: f64,
+    reason: f64,
+) -> *mut Promise {
     js_writable_stream_abort_inner(stream_handle, reason, false)
 }
 
@@ -996,7 +1002,7 @@ fn writer_stream(writer_id: usize) -> Option<usize> {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_writer_write(writer_handle: f64, chunk: f64) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_writer_write(writer_handle: f64, chunk: f64) -> *mut Promise {
     let writer_id = stream_id(writer_handle);
     match writer_stream(writer_id) {
         Some(stream_id) => writable_stream_write(stream_id, writer_id, chunk),
@@ -1005,7 +1011,7 @@ pub unsafe extern "C" fn js_writer_write(writer_handle: f64, chunk: f64) -> *mut
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_writer_desired_size(writer_handle: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_writer_desired_size(writer_handle: f64) -> f64 {
     let Some(stream_id) = writer_stream(stream_id(writer_handle)) else {
         throw_type_error_with_code(WRITER_UNBOUND, "ERR_INVALID_STATE");
     };
@@ -1018,7 +1024,7 @@ pub unsafe extern "C" fn js_writer_desired_size(writer_handle: f64) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_writer_close(writer_handle: f64) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_writer_close(writer_handle: f64) -> *mut Promise {
     let Some(stream_id) = writer_stream(stream_id(writer_handle)) else {
         return rejected_type_error_with_code(WRITER_UNBOUND, "ERR_INVALID_STATE");
     };
@@ -1032,7 +1038,7 @@ pub unsafe extern "C" fn js_writer_close(writer_handle: f64) -> *mut Promise {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_writer_abort(writer_handle: f64, reason: f64) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_writer_abort(writer_handle: f64, reason: f64) -> *mut Promise {
     match writer_stream(stream_id(writer_handle)) {
         Some(stream_id) => js_writable_stream_abort_inner(stream_value(stream_id), reason, true),
         None => rejected_type_error_with_code(WRITER_UNBOUND, "ERR_INVALID_STATE"),
@@ -1040,7 +1046,7 @@ pub unsafe extern "C" fn js_writer_abort(writer_handle: f64, reason: f64) -> *mu
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_writer_release_lock(writer_handle: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_writer_release_lock(writer_handle: f64) -> f64 {
     let undefined = f64::from_bits(TAG_UNDEFINED);
     let writer_id = stream_id(writer_handle);
     let Some(stream_id) = writer_stream(writer_id) else {
@@ -1117,7 +1123,7 @@ unsafe fn observed_promise(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_writer_closed(writer_handle: f64) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_writer_closed(writer_handle: f64) -> *mut Promise {
     observed_promise(
         stream_id(writer_handle),
         |w| &mut w.closed_promise,
@@ -1131,7 +1137,7 @@ pub unsafe extern "C" fn js_writer_closed(writer_handle: f64) -> *mut Promise {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_writer_ready(writer_handle: f64) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_writer_ready(writer_handle: f64) -> *mut Promise {
     observed_promise(
         stream_id(writer_handle),
         |w| &mut w.ready_promise,

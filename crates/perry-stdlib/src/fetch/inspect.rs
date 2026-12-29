@@ -2,7 +2,7 @@
 //! `FormData` and `Headers`: Node's fields, in Node's order.
 
 use super::*;
-use perry_runtime::builtins::NativeInspect;
+use perry_runtime::builtins::{NativeInspect, NativeInspectFields};
 
 pub(crate) fn describe(value: f64) -> Option<NativeInspect> {
     if headers::is_headers(value) {
@@ -16,15 +16,14 @@ pub(crate) fn describe(value: f64) -> Option<NativeInspect> {
     if id == 0 {
         return None;
     }
-    let (name, past_depth, fields): (_, _, fn(f64, &mut dyn FnMut(&str, f64))) =
-        match js_fetch_handle_kind(id) {
-            1 => ("Response", None, response_fields),
-            2 => ("Request", None, request_fields),
-            4 => ("Blob", Some("[Blob]"), blob_fields),
-            5 => ("File", Some("[File]"), blob_fields),
-            6 => ("FormData", None, form_data_inspect_fields),
-            _ => return None,
-        };
+    let (name, past_depth, fields): (_, _, NativeInspectFields) = match js_fetch_handle_kind(id) {
+        1 => ("Response", None, response_fields),
+        2 => ("Request", None, request_fields),
+        4 => ("Blob", Some("[Blob]"), blob_fields),
+        5 => ("File", Some("[File]"), blob_fields),
+        6 => ("FormData", None, form_data_inspect_fields),
+        _ => return None,
+    };
     Some(NativeInspect {
         name,
         past_depth,

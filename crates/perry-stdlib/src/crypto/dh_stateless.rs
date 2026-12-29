@@ -114,7 +114,10 @@ impl KeyPair {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_crypto_diffie_hellman(options: f64, callback: f64) -> f64 {
+pub(crate) unsafe extern "C-unwind" fn js_crypto_diffie_hellman(
+    options: f64,
+    callback: f64,
+) -> f64 {
     validate_object(options, "options");
     let is_async = !JSValue::from_bits(callback.to_bits()).is_undefined();
     if is_async {
