@@ -1,0 +1,12 @@
+direct x y q s undefined
+computed x
+destructured x s undefined
+field x
+reexported x
+later 1 x
+receiver x t
+reachable y y
+callbacks true c r
+method own 2
+method own patched
+untouched 1 2 2,3
