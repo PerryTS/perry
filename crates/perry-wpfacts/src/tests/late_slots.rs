@@ -112,3 +112,25 @@ fn a_delete_of_a_key_outside_the_layout_stays_hard() {
     assert!(!t.prefix_stable);
     assert!(t.late_keys.is_empty());
 }
+
+/// A store that names several keys makes no late key: `o["k" + i]`, which the solve
+/// meets with the key of the first turn and then with any key, and `o[k]` in a
+/// `for...in`. A store of one of those keys elsewhere does.
+#[test]
+fn a_store_of_several_keys_makes_no_late_key() {
+    let late = |stores: &str| {
+        let pf = one(&format!(
+            "const o: any = {{}};\nconst p: any = {{ k0: 1, k1: 2 }};\n{stores}\n\
+             console.log(o.k0, o.z);"
+        ));
+        let keys = pf.templates.iter().map(|t| t.late_keys.clone());
+        keys.max_by_key(Vec::len).expect("the literals")
+    };
+    let computed = "for (let i = 0; i < 9; i++) o['k' + i] = i;";
+    let copied = "for (const k in p) o[k] = p[k];";
+    for stores in [computed, copied] {
+        assert_eq!(late(stores), [""; 0], "{stores}");
+        let named = format!("{stores}\no.k0 = 1;\no.z = 1;");
+        assert_eq!(late(&named), ["k0", "z"], "{named}");
+    }
+}

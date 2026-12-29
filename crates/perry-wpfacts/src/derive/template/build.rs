@@ -542,6 +542,24 @@ pub(crate) fn late_candidates(m: &Model, tm: TmplId, tpl: &Template, ts: &[Tok])
     if !m.late_define_sabotage && m.defined_keys.get(&tm).is_some_and(|k| !k.is_empty()) {
         return Vec::new();
     }
+    // A store of more keys than one (`o[prefix + i]`, which the solve meets with
+    // the first key and then with any key; `o[k]` in a `for (k in p)`) adds them in
+    // an order the layout does not know, and a key added out of layout order costs
+    // more than one of no layout.
+    let mut many: FxHashSet<SiteId> = m
+        .any_writers
+        .get(&tm)
+        .into_iter()
+        .flat_map(|w| w.post.iter().map(|&(s, _)| s))
+        .collect();
+    let mut key_of: FxHashMap<SiteId, Atom> = FxHashMap::default();
+    for &a in ts.iter().filter_map(|t| m.field_keys.get(t)).flatten() {
+        for &s in m.writers.get(&(tm, a)).iter().flat_map(|w| &w.post) {
+            if *key_of.entry(s).or_insert(a) != a {
+                many.insert(s);
+            }
+        }
+    }
     let mut out: Vec<(SiteId, &str, Atom)> = Vec::new();
     for t in ts {
         let Some(fk) = m.field_keys.get(t) else {
@@ -564,11 +582,11 @@ pub(crate) fn late_candidates(m: &Model, tm: TmplId, tpl: &Template, ts: &[Tok])
             {
                 continue;
             }
-            let Some(first) = m
+            let first = m
                 .writers
                 .get(&(tm, a))
-                .and_then(|w| w.post.iter().next().copied())
-            else {
+                .and_then(|w| w.post.iter().copied().find(|s| !many.contains(s)));
+            let Some(first) = first else {
                 continue;
             };
             out.push((first, k, a));
