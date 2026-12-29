@@ -30,6 +30,16 @@
 //!    reproducer is worthless, so the seed is also printed on startup and again
 //!    on any crash, abort or panic.
 //!
+//! # Scan targets
+//!
+//! Where the collector scans the stack (`pheap::scan`), compiled code holds no
+//! poll and the heap does not move. The schedule then considers every evaluated
+//! allocation slow path and every handle registration
+//! (`policy::scheduled_at_allocation_point`): while a seed is resolved no
+//! "nothing is due" watermark is published, so rate 1 collects at each of them.
+//! What is said of loop polls and of moving minors below is about the precise
+//! targets.
+//!
 //! # What the knobs actually gate
 //!
 //! Per CLAUDE.md's GC-knob policy, precisely:
@@ -300,6 +310,16 @@ pub(crate) fn gc_schedule_enabled() -> bool {
     resolved().is_some()
 }
 
+/// Allocation slow paths the schedule considered (scan targets).
+static SCHEDULE_ALLOCATION_POINTS: AtomicU64 = AtomicU64::new(0);
+
+/// [`schedule_tick`] at an evaluated allocation slow path. The point needs no
+/// byte pacing: it is reached once per allocation window, not per iteration.
+pub(crate) fn schedule_allocation_point_tick() -> bool {
+    SCHEDULE_ALLOCATION_POINTS.fetch_add(1, Ordering::Relaxed);
+    schedule_tick()
+}
+
 /// Advance this thread's safepoint ordinal and report whether the schedule
 /// selects it. Called **once per handled safepoint** from
 /// `gc_safepoint_moving_minor`, after its entry guards.
@@ -357,12 +377,41 @@ pub fn schedule_liveness_report() -> Option<Result<String, String>> {
     if threshold < rate_threshold(1.0) {
         return None;
     }
+    if crate::pheap::scan::scanning() {
+        return Some(scan_schedule_verdict(
+            gc_schedule_forced_collections(),
+            SCHEDULE_ALLOCATION_POINTS.load(Ordering::Relaxed),
+        ));
+    }
     Some(schedule_verdict(
         gc_schedule_forced_collections(),
         super::instruments::copying_minor_cycles(),
         super::instruments::moved_objects_total(),
         super::instruments::loop_polls_reached(),
         super::policy::gc_moving_loop_polls_enabled(),
+    ))
+}
+
+/// The verdict of a scan target. Its heap does not move and its compiled code
+/// holds no poll, so neither copying minors nor loop polls can be asked for.
+/// What stands in for both is that the points a loop body does reach, the
+/// allocation slow paths, were considered, and that a collection was forced.
+pub(crate) fn scan_schedule_verdict(forced: u64, allocation_points: u64) -> Result<String, String> {
+    let summary =
+        format!("[gc-schedule] forced_collections={forced} allocation_points={allocation_points}");
+    let cause = if forced == 0 {
+        "no safepoint ever forced a collection"
+    } else if allocation_points == 0 {
+        "NOT ONE allocation slow path was reached, so every collection came from an event-loop \
+         boundary and no loop body was covered"
+    } else {
+        return Ok(summary);
+    };
+    Err(format!(
+        "{summary}\n\
+         [gc-schedule] THIS RUN EXERCISED NOTHING WORTH TRUSTING. \
+         PERRY_GC_SCHEDULE_RATE=1 was set and {cause}. Any \"clean at rate 1\" \
+         conclusion from this run is vacuous."
     ))
 }
 
@@ -946,6 +995,13 @@ fn publish_seed(_seed: u64) {}
 #[cfg(test)]
 mod verdict_tests {
     use super::*;
+
+    #[test]
+    fn the_scan_verdict_asks_for_a_forced_collection_and_an_allocation_point() {
+        assert!(scan_schedule_verdict(0, 9).is_err());
+        assert!(scan_schedule_verdict(9, 0).is_err());
+        assert!(scan_schedule_verdict(1, 1).is_ok());
+    }
 
     /// The verdict must be able to say NO. Every counter combination that means
     /// "the instrument did not fire" is asserted individually, because they have
