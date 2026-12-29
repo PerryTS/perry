@@ -872,6 +872,8 @@ fn generate<'a>(
     g.m.desckey_wrong = cfg.sabotage.as_deref() == Some("desckey-wrong");
     g.m.desc_obj_sabotage = cfg.sabotage.as_deref() == Some("descobj");
     g.m.accrecv_sabotage = cfg.sabotage.as_deref() == Some("accrecv");
+    g.m.accsplit_sabotage = cfg.sabotage.as_deref() == Some("accsplit");
+    g.m.accnumeric_sabotage = cfg.sabotage.as_deref() == Some("accnumeric");
     g.m.thiscallable_sabotage = cfg.sabotage.as_deref() == Some("thiscallable");
     g.m.gencallee_sabotage = cfg.sabotage.as_deref() == Some("gencallee");
     g.m.gencall_sabotage = cfg.sabotage.as_deref() == Some("gencall");

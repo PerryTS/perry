@@ -47,6 +47,12 @@ impl Model {
     /// key may be a canonical numeric name (`numeric_key`: every ToString
     /// of a Number is one, ECMA-262 6.1.6.1.20).
     pub(crate) fn acc_key_admits(&self, key: Key, a: Atom) -> bool {
+        if self.accnumeric_sabotage
+            && matches!(key, Key::Any(_))
+            && crate::solve::numeric_key(&self.atoms[a as usize])
+        {
+            return false;
+        }
         if self.key_may_name(key, a) {
             return true;
         }
@@ -190,9 +196,9 @@ impl Model {
                 }
             }
         }
-        // A key whose shape splits the holder (`shape_splits`) runs only the
+        // A key whose shape splits the holder (`acc_splits`) runs only the
         // accessors named by a name it admits, and the computed-name ones.
-        if self.shape_splits(holder, key).is_some() {
+        if self.acc_splits(holder, key) {
             let star = self.atom(crate::STAR_KEY);
             let names = self.accessor_keys.get(&holder).cloned().unwrap_or_default();
             for a in names {
@@ -794,19 +800,24 @@ impl Model {
             }
         }
         self.add_accessor_atom(key);
-        if replay && !self.acc_groups.contains_key(&(holder, Key::any())) {
+        if replay {
+            // The walks of no shape run the Any group, which holds the named
+            // one once it exists (`group_link`). A walk whose shape splits
+            // the holder ran named groups alone: it runs this one here,
+            // whether another walk made an Any group or not.
+            let any = self.acc_groups.contains_key(&(holder, Key::any()));
             let walks = self
                 .any_walk_holders
                 .get(&holder)
                 .cloned()
                 .unwrap_or_default();
             for (origin, wk, act) in walks {
-                if self.shape_splits(holder, wk).is_some() {
+                if self.acc_splits(holder, wk) {
                     if wildcard || self.acc_key_admits(wk, key) {
                         self.acc_group(holder, k);
                         self.group_hit(origin, holder, k, act);
                     }
-                } else {
+                } else if !any {
                     self.acc_group(holder, Key::any());
                     self.group_hit(origin, holder, Key::any(), act);
                 }
@@ -814,10 +825,23 @@ impl Model {
         }
     }
 
+    /// A lookup under `key` runs on `holder` the accessors of the names its
+    /// shape admits, each by its own group: [[Get]] and [[Set]] ask for one
+    /// property key P (ECMA-262 10.1.8.1 OrdinaryGet step 1, 10.1.9.2). So it
+    /// is where the shape splits the holder's fields (`shape_splits`), and on
+    /// every intrinsic prototype: an element read of an array, whose key is a
+    /// canonical numeric String, runs no `constructor` accessor there.
+    fn acc_splits(&self, holder: Tok, key: Key) -> bool {
+        self.shape_splits(holder, key).is_some()
+            || (matches!(key, Key::Any(s) if s != 0)
+                && self.is_chain_proto(holder)
+                && !self.accsplit_sabotage)
+    }
+
     /// A computed-key lookup `kk` that reached `holder` may name accessor
     /// key `a`: always, unless its shape splits the holder and excludes `a`.
     fn shape_admits(&self, holder: Tok, kk: Key, a: Atom) -> bool {
-        self.shape_splits(holder, kk).is_none() || self.acc_key_admits(kk, a)
+        !self.acc_splits(holder, kk) || self.acc_key_admits(kk, a)
     }
 
     /// Reuse recorded visits and leave nodes to start the walks that were

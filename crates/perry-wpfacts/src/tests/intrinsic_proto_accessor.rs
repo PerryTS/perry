@@ -180,3 +180,123 @@ fn a_program_function_under_an_unknown_key_keeps_its_own_run() {
     assert!(!proven(&define("process.argv[2] ? loud : native")));
     assert!(!proven(&define("process.argv[2] ? quiet : native")));
 }
+
+/// [[Get]] and [[Set]] ask for one key (10.1.8.1, 10.1.9.2): an element
+/// access, whose key is a canonical numeric String, runs no accessor under
+/// `constructor`, one of the program nor one copied under an unknown key.
+/// Control `accsplit`: an access under a computed key runs it (not every
+/// one here: a native's index walk waits for an accessor under an index).
+/// The loop prints no element: the formatter's look at a `V` is an access of
+/// its own, under keys the analysis does not name.
+#[test]
+fn an_element_access_runs_no_constructor_accessor() {
+    let get = r#"Object.defineProperty(Object.prototype, "constructor", {
+        get(this: any) { this[0] = unknown(); return 1; }, configurable: true });"#;
+    let any = r#"Object.defineProperty(Object.prototype, process.argv[2], { get: Math.max });"#;
+    let end = "console.log(o[0].witness());";
+    let mut flipped = 0;
+    for define in [get, any] {
+        for lookup in [
+            "console.log(o.indexOf(2));",
+            "let q: any; for (let i = 0; i < process.argv.length; i++) q = o[i];",
+        ] {
+            for body in [
+                format!("{CELL}{ARR}{define}{lookup}{end}"),
+                format!("{CELL}{ARR}{lookup}{define}{end}"),
+            ] {
+                assert!(proven(&body), "{define}{lookup}");
+                let off = facts_with(
+                    &body,
+                    FactsConfig {
+                        sabotage: Some("accsplit".into()),
+                        ..FactsConfig::default()
+                    },
+                );
+                let site = off.sites.iter().find(|s| s.key == "witness").unwrap();
+                flipped += matches!(site.verdict, crate::Verdict::No(_)) as u32;
+            }
+        }
+    }
+    assert!(flipped > 0, "control");
+}
+
+/// A lookup under a key of known shape made before the install runs the
+/// accessor its shape admits, also where a lookup of another object under a
+/// key of no shape made the holder's group of every key.
+#[test]
+fn an_install_runs_for_the_shaped_lookups_before_it() {
+    let mut late = String::from("const h0: any = { v: Array.prototype };\n");
+    for i in 0..30 {
+        late += &format!("const h{}: any = {{ v: h{i}.v }};\n", i + 1);
+    }
+    let src = format!(
+        r#"{CELL}{ARR}
+        const other: any = [1];
+        (Array.prototype as any).__defineGetter__("foo", function () {{ return 1; }});
+        console.log(other[process.argv[2]]);
+        console.log(o["zo" + process.argv[3]]);
+        {late}
+        h30.v.__defineGetter__("zork", function (this: any) {{ this[0] = unknown(); return 1; }});
+        console.log(o[0].witness());"#
+    );
+    assert!(!proven(&src));
+}
+
+/// An element access runs the accessor of its own index: a numeric name on
+/// `Array.prototype` answers a hole, a read past the end and a store past the
+/// end (10.4.2 has no [[Get]] of its own, 10.1.8.1 step 2).
+/// Control `accnumeric`: a computed key names no numeric accessor.
+#[test]
+fn an_element_access_runs_the_accessor_of_its_index() {
+    let get = "get(this: any) { this[0] = unknown(); return 1; }, configurable: true";
+    let set = "set(this: any, v: any) { this[0] = unknown(); }, configurable: true";
+    let hole = "const o: any = [new V(), , 1];";
+    let rest = "function mk(...r: any[]) { return r; } const o: any = mk(new V());";
+    let sub = "class A extends Array<any> {} const o: any = new A(); o[0] = new V();";
+    let created = "const P0: any = {}; const o: any = Object.create(P0); o[0] = new V();";
+    let end = "console.log(o[0].witness());";
+    let run = "for (let i = 0; i < process.argv.length + 9; i++) console.log(o[i]);";
+    let one = "console.log(o[process.argv.length]);";
+    let put = "o[process.argv.length] = 5;";
+    let mut flipped = 0;
+    for (birth, acc, lookup) in [
+        (ARR, get, run),
+        (ARR, get, one),
+        (ARR, get, "console.log(o[process.argv[2]]);"),
+        (ARR, get, "console.log(o[\"\" + process.argv.length]);"),
+        (ARR, get, "console.log(o.indexOf(2));"),
+        (hole, get, run),
+        (hole, get, "for (const x of o) console.log(x);"),
+        (rest, get, one),
+        (ARR, set, put),
+        (rest, set, put),
+        (sub, get, run),
+        (sub, get, one),
+        (sub, get, "console.log(o[process.argv[2]]);"),
+        (sub, set, put),
+        (created, get, one),
+        (created, set, put),
+    ] {
+        for k in ["\"1\"", "\"2\"", "key(\"\", 2)", "process.argv.length"] {
+            let holder = if birth.contains("class A") {
+                "A.prototype"
+            } else if birth.contains("P0") {
+                "P0"
+            } else {
+                "Array.prototype"
+            };
+            let define = format!("Object.defineProperty({holder}, {k}, {{ {acc} }});");
+            lost(&define, birth, lookup, end);
+            let off = facts_with(
+                &format!("{CELL}{birth}{define}{lookup}{end}"),
+                FactsConfig {
+                    sabotage: Some("accnumeric".into()),
+                    ..FactsConfig::default()
+                },
+            );
+            let site = off.sites.iter().find(|s| s.key == "witness").unwrap();
+            flipped += !matches!(site.verdict, crate::Verdict::No(_)) as u32;
+        }
+    }
+    assert!(flipped > 0, "control");
+}

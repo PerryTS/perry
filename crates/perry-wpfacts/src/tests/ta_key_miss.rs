@@ -313,10 +313,13 @@ fn key_miss_refused_by_each_holder_however_written() {
         "Object.prototype",
     ] {
         for (what, middle) in writes(holder) {
-            // The unknown descriptors may hold a getter that runs with the
-            // array as receiver and defines on it.
+            // A `JSON.parse` result holds no function (25.5.1), so it defines
+            // no accessor (6.2.6.5 step 7.b) and nothing of it runs on the
+            // array: the write to the chain refuses. Of a holder that is a
+            // value of the program the analysis does not know that.
+            let named = matches!(holder, "Uint8Array.prototype" | "Object.prototype");
             let want = match what {
-                "defineProperties unknown" => "own:may-hold-the-name",
+                "defineProperties unknown" if !named => "own:may-hold-the-name",
                 _ => "chain:written",
             };
             cases.push((format!("{holder} {what}"), verdict_k(&middle), want));

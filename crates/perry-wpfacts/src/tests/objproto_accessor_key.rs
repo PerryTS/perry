@@ -134,7 +134,11 @@ fn an_install_replays_the_walks_made_before_it() {
         console.log(o.constructor, o.a.witness());"#
     );
     assert!(!proven(&src));
-    assert!(proven_with(&src, Some("accreplay")), "control");
+    // The suite run in one fixed order (`PERRY_FACTS_TEST_ORDER`) may
+    // install the accessor before the lookups: then nothing is replayed.
+    if crate::model::WlOrder::test_override().is_none() {
+        assert!(proven_with(&src, Some("accreplay")), "control");
+    }
 }
 
 /// An own key answers before `Object.prototype`: the accessor does not run

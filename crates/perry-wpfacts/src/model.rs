@@ -1896,6 +1896,11 @@ pub struct Model {
     pub desc_obj_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=accrecv` (`acc_result`).
     pub accrecv_sabotage: bool,
+    /// Negative control `PERRY_FACTS_SABOTAGE=accsplit` (`acc_splits`).
+    pub accsplit_sabotage: bool,
+    /// Negative control `PERRY_FACTS_SABOTAGE=accnumeric`: a computed key
+    /// names no accessor under a numeric name (`acc_key_admits`).
+    pub accnumeric_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=thiscallable`: the `this`
     /// half takes a function for a value it does nothing with
     /// (`Model::this_acts_on`) and the method node lists none
