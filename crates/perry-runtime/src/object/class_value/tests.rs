@@ -239,7 +239,8 @@ fn write_once_then_minors(cid: u32) -> bool {
     let slot = unsafe { prototype_link_slot(closure) } as usize;
     assert!(
         unsafe {
-            (*((closure as usize - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader))
+            crate::value::addr_class::try_read_gc_header(closure as usize)
+                .unwrap()
                 .gc_flags
                 & crate::pheap::REMEMBERED
                 != 0
@@ -261,7 +262,8 @@ fn write_once_then_minors(cid: u32) -> bool {
         );
         if young
             && !(unsafe {
-                (*((closure as usize - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader))
+                crate::value::addr_class::try_read_gc_header(closure as usize)
+                    .unwrap()
                     .gc_flags
                     & crate::pheap::REMEMBERED
                     != 0
