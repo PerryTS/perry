@@ -1125,7 +1125,10 @@ pub unsafe extern "C" fn js_gc_init_with_layouts(
     crate::startup_knobs::note_program_entry();
     gc_init();
     #[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
-    crate::value::addr_class::wasm_image_selftest();
+    {
+        crate::value::addr_class::wasm_image_selftest();
+        crate::pheap::wasm_checks::run_all();
+    }
     // Optional runtime features install from the program's generated
     // installer (see `crate::feature_hooks`), before any user code runs.
     crate::feature_hooks::run_feature_installer();

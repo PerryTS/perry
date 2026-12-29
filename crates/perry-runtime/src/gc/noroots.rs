@@ -162,23 +162,22 @@ fn returns_into_code(word: u64) -> bool {
 /// The malloc object a word names: a tracked start (boxed or raw), or, raw
 /// only, a tracked header address.
 fn malloc_named(word: u64) -> Option<*mut GcHeader> {
-    let boxed = crate::value::is_heap_ref_bits(word);
-    let a = if boxed {
-        crate::value::heap_ref_addr(word)
-    } else {
-        let raw = scan::raw_address(word);
-        if !(0x1000..1u64 << 48).contains(&raw) {
-            return None;
-        }
-        raw as usize
+    let at_start = |a: usize| {
+        let header = a.wrapping_sub(GC_HEADER_SIZE) as *mut GcHeader;
+        (a >= GC_HEADER_SIZE + 0x1000 && gc_malloc_header_is_tracked(header)).then_some(header)
     };
-    if a >= GC_HEADER_SIZE + 0x1000 {
-        let header = (a - GC_HEADER_SIZE) as *mut GcHeader;
-        if gc_malloc_header_is_tracked(header) {
-            return Some(header);
+    if crate::value::is_heap_ref_bits(word) {
+        let named = at_start(crate::value::heap_ref_addr(word));
+        // With 32-bit pointers the same bits may be two raw words.
+        if named.is_some() || cfg!(target_pointer_width = "64") {
+            return named;
         }
     }
-    (!boxed && gc_malloc_header_is_tracked(a as *const GcHeader)).then_some(a as *mut GcHeader)
+    scan::raw_addresses(word).find_map(|a| {
+        at_start(a).or_else(|| {
+            gc_malloc_header_is_tracked(a as *const GcHeader).then_some(a as *mut GcHeader)
+        })
+    })
 }
 
 /// `[header, header + size)` of every malloc object, by address (fulls only:
@@ -236,6 +235,20 @@ fn seed_malloc(word: u64, roots: &mut u64) -> bool {
     true
 }
 
+/// A collection inside an allocation on a target whose scan does not see the
+/// runtime's own locals (rule NP-6: the slack valves, `minor()`, an emergency
+/// full; every other collection there starts at a precise point). A helper may
+/// hold a cell it has just made and not yet stored or rooted, so every cell
+/// allocated since the last collection is a root of this one. What of them is
+/// garbage the next collection frees.
+fn seed_births() {
+    crate::pheap::for_each_cell(&mut |cell| {
+        if cell.generation == crate::pheap::Gen::New {
+            unsafe { seed_cell(cell.header as usize) };
+        }
+    });
+}
+
 /// `PHEAP_ROOTS=scan`: the stack roots of this collection are the
 /// cells and malloc objects the scan names. Called from the root scan
 /// (ConservativeStack subphase) of every collection.
@@ -282,6 +295,9 @@ pub(super) fn scan_roots(valid_ptrs: &ValidPointerSet) {
     });
     let scan_ns = started.elapsed().as_nanos() as u64;
     let alloc_point = ALLOC_POINT.with(|c| c.replace(false));
+    if cells && alloc_point && !roots::conservative_scan_is_effective() {
+        seed_births();
+    }
     let s = scan::stats();
     s.collections += 1;
     s.young += young as u64;

@@ -216,6 +216,11 @@ pub(crate) fn conservative_stack_scan_decision_for(
 /// there. Anything that treats `Scan` as "register-held objects are already
 /// protected" must also ask this, or it drops its own protection on exactly the
 /// targets where the scan provides none.
+///
+/// The page heap's scan (`pheap::scan`) asks the same question: on wasm it
+/// reads the linear-memory stack, which holds what compiled code stored there
+/// but not a runtime frame's locals, so it too is not effective in this sense
+/// (`pheap::scan::any_point`).
 pub(crate) fn conservative_scan_is_effective() -> bool {
     #[cfg(test)]
     if let Some(forced) = CONSERVATIVE_SCAN_EFFECTIVE_TEST.with(std::cell::Cell::get) {

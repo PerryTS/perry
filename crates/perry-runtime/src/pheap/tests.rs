@@ -3037,3 +3037,29 @@ mod tagged_words {
         assert_eq!(address_bits(boxed, false), boxed);
     }
 }
+
+/// The raw words of a target with 32-bit pointers lie on 4-byte boundaries, two
+/// to an aligned 8-byte word; a value fills the word. (The wasm side of the
+/// same rule runs in the module: `wasm_checks`.)
+#[test]
+fn an_eight_byte_word_holds_two_raw_words_of_a_32_bit_layout() {
+    #[repr(C, align(8))]
+    struct Frame {
+        first: u32,
+        second: u32,
+        value: u64,
+        third: u32,
+    }
+    let frame = Frame {
+        first: 0x20_1008,
+        second: 0xFFE0_1008,
+        value: crate::value::STRING_TAG | 0x40_1008,
+        third: 0x60_1008,
+    };
+    assert_eq!(core::mem::offset_of!(Frame, value), 8);
+    let word = |i: usize| unsafe { *(&raw const frame as *const u64).add(i) };
+    assert_eq!(super::scan::halves(word(0)), [0x20_1008, 0xFFE0_1008]);
+    assert!(crate::value::is_heap_ref_bits(word(1)));
+    assert_eq!(super::scan::halves(word(1))[0], 0x40_1008);
+    assert_eq!(super::scan::halves(word(2))[0], frame.third);
+}

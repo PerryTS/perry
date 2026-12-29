@@ -38,10 +38,12 @@ pub struct LayState {
     epoch_used: u32,
     block_bytes: u64,
     used_bytes: u64,
+    /// To 64 bytes at either pointer width (empty with 64-bit pointers).
+    _pad: [u8; 32 - 4 * std::mem::size_of::<usize>()],
 }
 const _: () = assert!(std::mem::size_of::<LayState>() == 64);
-const _: () = assert!(std::mem::offset_of!(LayState, offset) == 8);
-const _: () = assert!(std::mem::offset_of!(LayState, limit) == 16);
+const _: () = assert!(std::mem::offset_of!(LayState, offset) == std::mem::size_of::<usize>());
+const _: () = assert!(std::mem::offset_of!(LayState, limit) == 2 * std::mem::size_of::<usize>());
 
 const EMPTY: LayState = LayState {
     data: std::ptr::null_mut(),
@@ -54,6 +56,7 @@ const EMPTY: LayState = LayState {
     epoch_used: 0,
     block_bytes: 0,
     used_bytes: 0,
+    _pad: [0; 32 - 4 * std::mem::size_of::<usize>()],
 };
 
 #[repr(transparent)]

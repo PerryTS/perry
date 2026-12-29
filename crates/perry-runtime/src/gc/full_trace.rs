@@ -330,7 +330,7 @@ pub fn handle_birth_point() {
 #[inline(never)]
 fn handle_birth_slow() {
     // The schedule is process-wide; a thread without a collector has no heap.
-    if crate::pheap::scan::scanning() && super::thread_gc_initialized() {
+    if crate::pheap::scan::any_point() && super::thread_gc_initialized() {
         super::evaluate_at_external_birth();
     }
 }

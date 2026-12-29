@@ -47,7 +47,7 @@ fn defer_old_reclaim_to_precise_safepoint() -> bool {
 /// limit first; the same slack and valve as an owed old reclaim (the open full
 /// IS the reclaim, so nothing new is owed). False: drain here.
 pub(super) fn defer_open_full_limit_to_precise_safepoint() -> bool {
-    if !gc_moving_loop_polls_enabled() || crate::pheap::scan::scanning() || !defer_within_slack() {
+    if !gc_moving_loop_polls_enabled() || crate::pheap::scan::any_point() || !defer_within_slack() {
         return false;
     }
     arm_precise_safepoint();
@@ -82,7 +82,7 @@ fn defer_within_slack() -> bool {
 #[inline(never)]
 pub(super) fn old_reclaim_at_allocation_point() {
     if gc_moving_loop_polls_enabled()
-        && !crate::pheap::scan::scanning()
+        && !crate::pheap::scan::any_point()
         && defer_old_reclaim_to_precise_safepoint()
     {
         return;
