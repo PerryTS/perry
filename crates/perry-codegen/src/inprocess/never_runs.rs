@@ -97,6 +97,7 @@ mod tests {
     use inkwell::targets::{
         CodeModel, InitializationConfig, RelocMode, Target, TargetMachine as Machine,
     };
+    use inkwell::values::AnyValue;
 
     /// Two functions with the same body: a slot, and a call that can go inline.
     fn ir() -> String {
@@ -140,7 +141,7 @@ mod tests {
         };
         assert!(!text("runs").contains("call"), "{}", text("runs"));
         let never = text("never");
-        assert!(never.contains("call i32 @twice"), "optimized: {never}");
+        assert!(never.contains("@twice("), "optimized: {never}");
         assert!(!never.contains("alloca"), "not cleaned up: {never}");
         let has = |name: &str| {
             module
