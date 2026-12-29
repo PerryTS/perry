@@ -3,9 +3,10 @@ import http2 from "node:http2";
 import https from "node:https";
 import tls from "node:tls";
 
-// Whatever an ALPNCallback throws refuses the client, a falsy value as a client
-// that hung up. The names it gets are ASCII, without the highest bit, and one of
-// them selects the protocol whose bytes the client sent.
+// Whatever an ALPNCallback, or the text of its answer, throws refuses the
+// client, a falsy value as a client that hung up. The names it gets are ASCII,
+// without the highest bit, and one of them selects the protocol whose bytes the
+// client sent.
 
 const read = (name: string) => readFileSync(new URL(`../fixtures/${name}.pem`, import.meta.url));
 const log: string[] = [];
@@ -17,6 +18,7 @@ const options = {
   key: read("localhost-key"), cert: read("localhost-cert"),
   ALPNCallback({ servername, protocols }: any) {
     if (servername in thrown) throw thrown[servername];
+    if (servername === "answer.test") return { toString() { throw new Error("no text"); } };
     log.push(JSON.stringify(protocols));
     return protocols[servername === "first.test" ? 0 : 1];
   },
@@ -43,7 +45,7 @@ for (const [label, create] of servers) {
     host: "127.0.0.1", port: server.address().port, servername, rejectUnauthorized: false,
     ALPNProtocols,
   });
-  for (const servername of Object.keys(thrown)) {
+  for (const servername of [...Object.keys(thrown), "answer.test"]) {
     const refused = new Promise<void>((done) => (ended = done));
     const client = connect(servername, ["http/1.1"]);
     client.on("error", () => {});
