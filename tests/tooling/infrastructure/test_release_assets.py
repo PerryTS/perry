@@ -55,6 +55,29 @@ class ReleaseAssetTests(unittest.TestCase):
         self.assertIn(f"{NAME}@{VERSION}", npm.call_args.args[0])
 
     @unittest.skipIf(os.name == "nt", "runs the shell steps of a Linux or macOS runner")
+    def test_signing_step_expects_the_packed_version(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/release-packages.yml").read_text())
+        step = next(step for step in workflow["jobs"]["publish-assets"]["steps"]
+                    if "sign-target-assets.sh" in step.get("run", ""))
+        work = self.root / "checkout"
+        script = work / "scripts/release/publish/sign-target-assets.sh"
+        script.parent.mkdir(parents=True)
+        script.write_text('printf %s "$RELEASE_VERSION" > signed-version\n')
+        (work / "npm-targets").mkdir()
+        git = work / "bin/git"
+        git.parent.mkdir()
+        git.write_text("#!/bin/sh\necho built\n")
+        git.chmod(0o755)
+        for mode, release in (("nightly", f"{VERSION}-20261229-r542a1-g26c7f7af"), ("cut-release", VERSION),
+                              ("republish", VERSION)):
+            with self.subTest(mode=mode):
+                result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=work, capture_output=True, text=True,
+                    env=dict(os.environ, PATH=str(git.parent) + os.pathsep + os.environ["PATH"], MODE=mode,
+                             RELEASE_VERSION=release, VERIFY_NPM="false", PACKAGE_SHA="built", PACKAGE_REF="built"))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((work / "signed-version").read_text(), VERSION)
+
+    @unittest.skipIf(os.name == "nt", "runs the shell steps of a Linux or macOS runner")
     def test_recovery_downloads_duplicate_named_artifacts_by_id(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/release-packages.yml").read_text())
         job = workflow["jobs"]["recover-npm-artifacts"]
