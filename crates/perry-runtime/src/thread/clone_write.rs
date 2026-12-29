@@ -328,7 +328,8 @@ struct ViewBounds {
     required: usize,
 }
 
-const CHANGED_CLASS: &str = "class of a function whose members were changed";
+const CHANGED_CLASS: &str =
+    "class of a function whose members were changed or that has a static one with a computed name";
 
 struct Writer<'a> {
     scope: &'a RuntimeHandleScope,

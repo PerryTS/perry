@@ -535,23 +535,36 @@ fn a_class_of_a_function_that_was_changed_is_refused() {
     (K) => { Object.defineProperty(K, 'hidden', { value: 1 }); },
     (K) => { K.prototype.p = () => 'new'; }, (K) => { K.prototype.more = 1; }, (K) => { delete K.prototype.p; },
     (K) => { Object.defineProperty(K.prototype, 'q', { get: () => 'new' }); },
+    (K) => { K.prototype[Symbol.for('s')] = 1; }, (K) => { K[Symbol.iterator] = () => 'new'; },
+    (K) => { K.prototype.p = make().prototype.q; },
   ];
-  const key = 'k' + n;
-  class Computed { static [key]() { return 1; } [key]() { return 2; } plain() { return 3; } }
-  run(() => spawn(() => [new Computed().plain(), (new Computed() as any)[key]()].join()), () => 0);
+  const key = 'k' + n, unique = Symbol('u');
+  class Computed { [key]() { return 2; } plain() { return 3; } get [key + 'g']() { return 4; } [unique]() { return 5; } }
+  run(() => spawn(() => { const c = new Computed() as any; return [c.plain(), c[key](), c[key + 'g']].join(); }), () => 0);
+  class Changed { [key]() { return 2; } } (Changed.prototype as any)[key] = () => 9;
+  class Added { [unique]() { return 2; } } (Added.prototype as any).more = () => 9;
+  class Static { static [key]() { return 2; } }
+  const it = Symbol.iterator, tag = Symbol.toStringTag;
+  class Known { [Symbol.iterator]() { return ['it'][Symbol.iterator](); } get [Symbol.toStringTag]() { return 'tag'; } }
+  run(() => spawn(() => [...new Known() as any, (new Known() as any)[Symbol.toStringTag]].join()), () => 0);
+  class Method { [Symbol.iterator]() { return ['it'][it](); } } (Method.prototype as any)[it] = () => [99][it]();
+  class Gone { [Symbol.iterator]() { return ['it'][it](); } } delete (Gone.prototype as any)[it];
+  class Getter { get [Symbol.toStringTag]() { return 'tag'; } } Object.defineProperty(Getter.prototype, tag, { get: () => 'new' });
   let refused = 0;
-  for (const change of changes) {
-    const K = make(); change(K);
+  for (const change of [...changes, Changed, Added, Static, Method, Gone, Getter]) {
+    const K = changes.includes(change as any) ? make() : change;
+    if (K !== change) (change as any)(K);
     try { spawn(() => all(K)); console.log('ran ' + change); }
-    catch (e: any) { if (e.message.includes('whose members were changed')) refused++; }
+    catch (e: any) { if (e.message.includes('whose members were changed')) refused++; else console.log(e.message); }
   }
   console.log('refused ' + refused);
 }
 main();",
         None,
         &[
-            "refused 8",
-            "resolved 3,2",
+            "refused 17",
+            "resolved 3,2,4",
+            "resolved it,tag",
             "resolved old,old,old,old,b,a first",
             "resolved old,old,old,old,b,a,c",
         ],
