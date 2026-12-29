@@ -23,7 +23,8 @@ struct Fixture {
     /// The `args` array whose element the getter overwrites.
     args: usize,
     /// The watched values: `a`'s default, `c`'s array and its element, the
-    /// non-string argument.
+    /// non-string argument (complemented: a scan of the stack must not find it
+    /// in a copy of this struct).
     default: usize,
     array: usize,
     element: usize,
@@ -87,6 +88,7 @@ extern "C" fn collecting_type_getter(
         crate::array::js_array_set_f64(fixture.args as *mut _, 0, undefined);
     }
     let dead = young_leaf();
+    crate::gc::cycle::scrub_dead_stack_below();
     let before = gc_collection_count();
     let _ = gc_collect_minor();
     let alive = |addr| cell_generation(addr).is_some();
@@ -96,7 +98,7 @@ extern "C" fn collecting_type_getter(
             default: alive(fixture.default),
             array: alive(fixture.array),
             element: alive(fixture.element),
-            argument: alive(fixture.argument),
+            argument: alive(!fixture.argument),
         })
     });
     string_value("boolean")
@@ -199,7 +201,7 @@ unsafe fn collecting_config() -> f64 {
     let argument = new_object(scope).get_nanbox_f64();
     let args = one_element_array(scope, argument);
     fixture.args = addr_of(args);
-    fixture.argument = addr_of(argument);
+    fixture.argument = !addr_of(argument);
 
     let config = new_object(scope);
     set(&config, "args", args);
@@ -235,7 +237,7 @@ unsafe fn run(unrooted_defaults: bool) -> Kept {
         let positionals = addr_of(get(result, "positionals"));
         assert_eq!(
             addr_of(crate::array::js_array_get_f64(positionals as *const _, 0)),
-            fixture.argument,
+            !fixture.argument,
             "positionals[0] is the argument"
         );
     }
@@ -256,6 +258,19 @@ fn parse_args_alone_keeps_its_values_across_a_collecting_getter() {
             argument: true,
         }
     );
+}
+
+/// The same as a compiled program runs it: the stack is scanned and no list of
+/// live handles is visited. The parsed arguments are a list on the Rust heap,
+/// which only a held list makes a root.
+///
+/// Red control: `PERRY_HELD_WORD_SABOTAGE=skip` (held words are not read).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn parse_args_keeps_a_parsed_argument_under_the_stack_scan() {
+    crate::pheap::scan::test_force_scan();
+    let kept = unsafe { run(false) };
+    assert!(kept.argument, "the parsed argument was freed: {kept:?}");
 }
 
 #[test]

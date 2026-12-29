@@ -161,3 +161,76 @@ mod error_prop_order_tests {
         }
     }
 }
+
+/// A publish calls a copy of the subscriber list: raw words on the Rust heap.
+/// The first subscriber drops the channel and collects; the later ones must
+/// still be there to be called.
+///
+/// Red control: `PERRY_HELD_WORD_SABOTAGE=skip` (held words are not read).
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod held_subscribers_tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    thread_local! {
+        static SUBSCRIBERS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+        static CALLS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// The first four values of `PinnedValues` are stack words, which this
+    /// test does not read; the rest are a held list.
+    const ON_THE_STACK: usize = 4;
+
+    extern "C" fn subscriber(
+        _closure: *const crate::closure::ClosureHeader,
+        _this: crate::closure::JsThis,
+        _data: f64,
+        _name: f64,
+    ) -> f64 {
+        CALLS.set(CALLS.get() + 1);
+        if CALLS.get() == 1 {
+            DIAG_CHANNELS.with(|m| m.borrow_mut().clear());
+            crate::gc::js_gc_collect();
+            let live = |at: usize| crate::gc::cell_generation(at).is_some();
+            SUBSCRIBERS.with(|at| {
+                let at = at.borrow();
+                assert!(!live(at[0]), "nothing names the control");
+                assert!(
+                    at[1 + ON_THE_STACK..].iter().all(|&at| live(at)),
+                    "a subscriber of the running publish was freed"
+                );
+            });
+        }
+        undefined()
+    }
+
+    #[test]
+    fn a_subscriber_that_drops_the_channel_and_collects_leaves_the_later_ones_alive() {
+        let born = || js_closure_alloc(crate::fn_info!(subscriber, 2), 0) as usize;
+        let at: Vec<usize> = (0..8).map(|_| born()).collect();
+        SUBSCRIBERS.set(at.clone());
+        let id = next_diag_id();
+        DIAG_CHANNELS.with(|m| {
+            m.borrow_mut().insert(
+                id,
+                DiagChannelState {
+                    name: undefined(),
+                    obj: std::ptr::null_mut(),
+                    subscribers: at[1..]
+                        .iter()
+                        .map(|&at| crate::value::js_nanbox_pointer(at as i64))
+                        .collect(),
+                    stores: Vec::new(),
+                },
+            );
+        });
+        // The first four are called too: the test keeps them.
+        let _called: crate::gc::HeldValues = at[1..=ON_THE_STACK]
+            .iter()
+            .map(|&at| crate::value::js_nanbox_pointer(at as i64))
+            .collect();
+        crate::pheap::scan::test_blind_scan();
+        publish_channel_local(id, undefined());
+        assert_eq!(CALLS.get(), 7);
+    }
+}

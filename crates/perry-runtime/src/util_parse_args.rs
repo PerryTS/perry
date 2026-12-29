@@ -103,7 +103,8 @@ pub extern "C" fn js_util_parse_args(config_value: f64) -> f64 {
     let return_tokens = get_bool_prop(&config, &PARSE_ARGS_ATOM_TOKENS).unwrap_or(false);
 
     let args_value = scope.root_nanbox_f64(get_prop(&config, Name::Atom(&PARSE_ARGS_ATOM_ARGS)));
-    let args = args_from_value(&scope, &args_value);
+    let mut args_keep = crate::gc::RootedSlice::new();
+    let args = args_from_value(&scope, &args_value, &mut args_keep);
     let options = scope.root_nanbox_f64(get_prop(&config, Name::Atom(&PARSE_ARGS_ATOM_OPTIONS)));
     let specs = specs_from_value(&scope, &options);
 
@@ -709,9 +710,11 @@ fn validate_default_element(name: &str, kind: OptionKind, value: f64) {
     }
 }
 
+/// `keep` names the values: the list itself lies on the Rust heap.
 fn args_from_value<'s>(
     scope: &'s RuntimeHandleScope,
     args: &RuntimeHandle<'s>,
+    keep: &mut crate::gc::RootedSlice<'s>,
 ) -> Vec<ArgValue<'s>> {
     let args_value = args.get_nanbox_f64();
     let jsvalue = JSValue::from_bits(args_value.to_bits());
@@ -721,7 +724,7 @@ fn args_from_value<'s>(
             return Vec::new();
         }
         let argv = scope.root_raw_mut_ptr(argv);
-        return args_from_array(scope, || argv.get_raw_const_ptr(), 2);
+        return args_from_array(scope, || argv.get_raw_const_ptr(), 2, keep);
     }
     if jsvalue.is_null() {
         return Vec::new();
@@ -736,24 +739,25 @@ fn args_from_value<'s>(
         scope,
         || array_ptr(args.get_nanbox_f64()).expect("checked above"),
         0,
+        keep,
     )
 }
 
-/// The elements of an array from index `start`, each rooted; `array` reads
-/// the array from its handle.
+/// The elements of an array from index `start`, each rooted in `keep`; `array`
+/// reads the array from its handle.
 fn args_from_array<'s>(
     scope: &'s RuntimeHandleScope,
     array: impl Fn() -> *const crate::array::ArrayHeader,
     start: u32,
+    keep: &mut crate::gc::RootedSlice<'s>,
 ) -> Vec<ArgValue<'s>> {
     let len = js_array_length(array());
-    let mut out_keep = crate::gc::RootedSlice::new();
     let mut out = Vec::with_capacity(len.saturating_sub(start) as usize);
     for i in start..len {
         let value = js_array_get_f64(array(), i);
         out.push(ArgValue {
             text: string_from_value(value),
-            value: scope.root_nanbox_f64(value).held(&mut out_keep),
+            value: scope.root_nanbox_f64(value).held(keep),
         });
     }
     out

@@ -660,3 +660,25 @@ fn a_close_inside_a_chunk_frees_the_interface_after_its_lines() {
     DATA_COUNT.with(|count| assert_eq!(*count.borrow(), 1));
     assert!(with_interface(h, |_| ()).is_none());
 }
+
+/// At EOF the pump takes the `end` list out of its registry, so nothing but
+/// the pump names the listeners while they run: a list on the Rust heap, in a
+/// program without root records. Freed cells are poisoned here.
+///
+/// Red control: `PHEAP_SABOTAGE=nohandles` (held lists are not visited).
+#[test]
+fn an_end_listener_that_collects_leaves_the_later_ones_callable() {
+    let _g = reset();
+    let _gc = PoisonedHeapGuard::new();
+    ensure_gc_scanner_registered();
+    #[inline(never)]
+    fn register() {
+        for _ in 0..8 {
+            js_readline_stdin_on(event_name("end"), collecting_end_listener());
+        }
+    }
+    register();
+    EOF_REACHED.store(true, Ordering::Release);
+    js_readline_process_pending();
+    assert_eq!(DATA_COUNT.with(|n| *n.borrow()), 8);
+}
