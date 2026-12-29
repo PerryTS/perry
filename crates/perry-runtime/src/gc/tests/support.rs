@@ -908,11 +908,6 @@ pub(super) fn remembered_coverage_page_count() -> usize {
     remembered_coverage_pages().len()
 }
 
-/// Is `page` covered by a recorded slot or an owner entry?
-pub(super) fn old_page_has_recorded_slot(page: usize) -> bool {
-    remembered_coverage_pages().contains(&page)
-}
-
 /// Drop the recorded slots of one page (a fixture premise: nothing covers it).
 pub(super) fn clear_recorded_slots_on_page(page: usize) {
     crate::arena::remembered_range_clear(page << 12, crate::arena::GENERATION_PAGE_SIZE);

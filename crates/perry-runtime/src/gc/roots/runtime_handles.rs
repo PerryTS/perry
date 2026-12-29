@@ -303,7 +303,7 @@ pub(crate) fn scan_runtime_handle_roots_mut(visitor: &mut RuntimeRootVisitor<'_>
     for index in 0..stack.len() {
         visit_runtime_handle_slot(stack, index, visitor);
     }
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(all(any(test, feature = "gc-test-hooks"), not(target_arch = "wasm32")))]
     scoped::live_words::visit(visitor);
 }
 
@@ -335,7 +335,7 @@ pub(crate) fn scan_runtime_handle_roots_mut_step(
         *remaining -= 1;
     }
     let done = state.cursor >= stack.len();
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(all(any(test, feature = "gc-test-hooks"), not(target_arch = "wasm32")))]
     if done {
         scoped::live_words::visit(visitor);
     }

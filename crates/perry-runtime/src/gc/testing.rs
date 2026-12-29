@@ -10,9 +10,13 @@
 //! frames of a test hold the very words the test is about, so a collection
 //! the test itself asks for would reach them whatever the product roots.
 //! [`rooted_only`] runs it as the event loop does, with the frames of the
-//! program gone: only registered roots, handles and heap edges count.
+//! program gone: only registered roots, handles and heap edges count. A handle
+//! is a stack word on such a target, so the feature `gc-test-hooks` keeps a
+//! list of the live ones; without it a test crate has no `rooted_only`.
 
-use crate::pheap::{Gen, scan};
+use crate::pheap::Gen;
+#[cfg(any(test, feature = "gc-test-hooks"))]
+use crate::pheap::scan;
 
 /// The cells a test value names: a boxed word, a raw address or a pointer.
 pub trait Cells {
@@ -105,7 +109,9 @@ pub fn poison() {
     crate::pheap::set_poison(true);
 }
 
-/// Runs `f`, whose collections read no stack word and no register.
+/// Runs `f`, whose collections read no stack word and no register, only the
+/// live handles among them.
+#[cfg(any(test, feature = "gc-test-hooks"))]
 pub fn rooted_only<R>(f: impl FnOnce() -> R) -> R {
     struct Restore(u16);
     impl Drop for Restore {
@@ -113,14 +119,16 @@ pub fn rooted_only<R>(f: impl FnOnce() -> R) -> R {
             scan::set_sabotage(self.0);
         }
     }
+    let left_out = scan::NOSTACK | scan::NOGPREG | scan::NOFPREG;
     let _restore = Restore(scan::set_sabotage(
-        scan::sabotage() | scan::NOSTACK | scan::NOGPREG | scan::NOFPREG,
+        scan::sabotage() | left_out | scan::LIVE_HANDLES,
     ));
     f()
 }
 
 /// [`rooted_only`] full collections, as many as `rounds`. An id parked in the
 /// shared handle band is decided by the second.
+#[cfg(any(test, feature = "gc-test-hooks"))]
 pub fn collect_rooted_only(rounds: usize) {
     rooted_only(|| (0..rounds).for_each(|_| super::js_gc_collect()));
 }

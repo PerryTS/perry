@@ -322,6 +322,10 @@ pub(super) fn reconstruct_remembered() {
     if !crate::pheap::ALL_CELLS_PAGED || crate::pheap::collection_off() {
         return;
     }
+    #[cfg(test)]
+    if super::remembered::arming_walk_sabotage::skipping_every_block() {
+        return;
+    }
     let parents = old_parents();
     let young_now = |word: u64| {
         let user = word_addr(word);

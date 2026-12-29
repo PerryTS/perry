@@ -32,7 +32,7 @@ pub struct RuntimeHandleScope {
 
 #[inline(always)]
 fn value_handle<'scope>(word: u64) -> RuntimeHandle<'scope> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "gc-test-hooks"))]
     live_words::add(word);
     RuntimeHandle {
         word: Cell::new(word),
@@ -117,8 +117,9 @@ impl RuntimeHandleScope {
     pub(crate) unsafe fn hold_buffer(&self, first: *const f64, len: usize) -> HeldBuffer<'_> {
         #[cfg(test)]
         let scanned = !crate::pheap::scan::test_visits_handles();
+        // A test crate decides at the collection, not here (`gc::testing::rooted_only`).
         #[cfg(not(test))]
-        let scanned = true;
+        let scanned = cfg!(not(feature = "gc-test-hooks"));
         if len == 0 || (scanned && crate::pheap::scan::on_this_stack(first as usize)) {
             return HeldBuffer {
                 address: 0,
@@ -451,7 +452,7 @@ pub struct RuntimeHandle<'scope> {
 impl Drop for RuntimeHandle<'_> {
     #[inline(always)]
     fn drop(&mut self) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "gc-test-hooks"))]
         live_words::remove(self.word.get());
         // SAFETY: no instruction; the operand only keeps the word live.
         unsafe {
@@ -473,7 +474,7 @@ impl<'scope> RuntimeHandle<'scope> {
 
     #[inline(always)]
     fn store(&self, word: u64) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "gc-test-hooks"))]
         {
             live_words::remove(self.word.get());
             live_words::add(word);
@@ -582,7 +583,8 @@ impl<'scope> RuntimeHandle<'scope> {
 }
 
 /// The words of this thread's live handles, for the unit tests whose
-/// collections read no stack word (`pheap::scan::test_visits_handles`).
+/// collections read no stack word (`pheap::scan::test_visits_handles`), here
+/// and in the crates that test with `gc-test-hooks`.
 ///
 /// Those tests assert that an object dies once nothing names it, which a scan
 /// of the stack cannot promise: it also finds stale words. A handle is a stack
@@ -590,13 +592,13 @@ impl<'scope> RuntimeHandle<'scope> {
 /// handle roots its value from its creation to its drop, wherever it lies. A
 /// test that must show a handle is found where the program keeps it calls
 /// `test_force_scan`.
-#[cfg(test)]
+#[cfg(any(test, feature = "gc-test-hooks"))]
 pub(super) mod live_words {
     use super::RuntimeRootVisitor;
     use std::cell::RefCell;
     use std::collections::HashMap;
 
-    thread_local! {
+    crate::perry_thread_local! {
         static WORDS: RefCell<HashMap<u64, usize>> = RefCell::default();
     }
 

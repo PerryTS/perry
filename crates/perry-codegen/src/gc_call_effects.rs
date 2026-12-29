@@ -269,8 +269,8 @@ impl GcEffects {
     /// R-RELEASE-ENTRY: whether compiled code runs the foreign native
     /// releases it owes ([`NATIVE_ENTRY`]) directly before a call of `name`:
     /// the archive's table says the call can create a native payload cell
-    /// before it reaches a release point of its own, or no row of the archive
-    /// speaks for the symbol an extension crate defines. Only a call that may
+    /// before it reaches a release point of its own, or an extension crate may
+    /// define the symbol, for whose body no row of the archive speaks. Only a call that may
     /// re-enter counts (every cell birth is one): the caller already holds
     /// nothing across it that arbitrary code could break. With no table at all
     /// every runtime symbol may be one.
@@ -285,7 +285,7 @@ impl GcEffects {
         match row {
             Some(f) if f.class != RuntimeClass::Reenters => false,
             None if self.rows.is_empty() => name != "js_gc_loop_safepoint",
-            _ => crate::ext_registry::well_known_owner_for_symbol(name).is_some(),
+            _ => crate::ext_registry::extension_may_define(name),
         }
     }
 
