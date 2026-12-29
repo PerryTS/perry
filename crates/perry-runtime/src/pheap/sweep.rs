@@ -58,6 +58,14 @@ fn small(h: &mut Heap, r: Region, p: usize, hook: Option<Hook<'_>>) {
             }
         }
     }
+    if h.poison {
+        // The check reads the rows as a page pass finds them: `mark` is what
+        // this cycle reached, `age` and `born` are of before the sweep.
+        for w in 0..pg.geom().bw as usize {
+            unsafe { *pg.mark(w) = pg.fmark(w).load(Relaxed) };
+        }
+        super::poison::small_page(pg);
+    }
     let births = pg.flags() & F_BIRTHS != 0;
     pg.set_flags(pg.flags() & !(F_BIRTHS | F_QUEUED));
     let mut occupied = 0usize;
@@ -77,9 +85,6 @@ fn small(h: &mut Heap, r: Region, p: usize, hook: Option<Hook<'_>>) {
             *pg.age(w) = live;
         }
         occupied += live.count_ones() as usize;
-    }
-    if h.poison {
-        super::poison::small_page(pg);
     }
     if occupied == 0 {
         h.free_page(pg.0);

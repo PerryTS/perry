@@ -2585,6 +2585,32 @@ mod cmark_tests {
         assert!(!cmark::owns_log() && cmark::phase() == cmark::Phase::Idle);
     }
 
+    /// `PHEAP_POISON` across the sweep of a marked cycle: the cells it frees are
+    /// overwritten, not taken for cells freed before and written since.
+    #[test]
+    fn poison_overwrites_what_the_sweep_after_a_cycle_frees() {
+        set_verify(false);
+        set_poison(true);
+        cmark::configure(true, 0, 0);
+        cmark::end_by_row_in_tests();
+        let mut h = CmHost::default();
+        let ((p, kids), (dead, dead_kids)) = (family(), family());
+        h.roots.push(p);
+        for _ in 0..2 {
+            assert!(cmark::request_start());
+            collect_young(&mut h);
+            cmark::run_to_end();
+            collect_end(&mut h);
+            sweep::finish(&mut |_| {});
+        }
+        for c in dead_kids.into_iter().chain([dead]) {
+            assert!(!is_cell_start(c));
+            assert_eq!(unsafe { *(c as *const u64) }, super::super::poison::HEADER);
+        }
+        assert!(kids.iter().all(|&k| is_cell_start(k)));
+        set_poison(false);
+    }
+
     /// A large young array with a mapping of its own is named by an old cell at
     /// t0, dropped, and freed by a young collection inside the cycle. The
     /// marker takes the dropped word from the log after the mapping is gone.
