@@ -49,8 +49,8 @@ pub use pass::{for_each_pinned_candidate, note_pinned};
 pub const REGION_BYTES: usize = region::REGION;
 pub use pass::{
     EdgeFacts, Marked, Place, Start, begin_full, begin_young, collect_end, collect_full,
-    collect_full_before, collect_young, died, finish_full, finish_young, for_each_dead_finalizable, place_of,
-    place_of_in, set_mark, test_mark,
+    collect_full_before, collect_young, died, finish_full, finish_young, for_each_dead_finalizable,
+    place_of, place_of_in, set_mark, test_mark,
 };
 pub(crate) use remset::listed_parents;
 pub use remset::{

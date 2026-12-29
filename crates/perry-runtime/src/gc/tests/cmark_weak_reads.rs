@@ -196,10 +196,7 @@ fn a_weak_map_promoted_in_a_cycle_keeps_its_value() {
 /// The atom table in image storage hands out names by the same path.
 #[test]
 fn atom_lookup_in_image_storage_in_a_cycle() {
-    let atom = || {
-        crate::value::STRING_TAG
-            | atom_of(b"zz_cmark_image_weak") as u64
-    };
+    let atom = || crate::value::STRING_TAG | atom_of(b"zz_cmark_image_weak") as u64;
     check(
         &mut || {
             let (_, _, len) = crate::string::test_atom_storage();
@@ -246,10 +243,7 @@ fn image_atom_storage_grows_in_a_cycle() {
     assert!(first);
     for (i, &name) in names.borrow().iter().enumerate().take(4) {
         assert!(alive(ptr_bits(name)), "name {i} was freed");
-        assert_eq!(
-            atom_of(&text(i)) as usize,
-            name
-        );
+        assert_eq!(atom_of(&text(i)) as usize, name);
     }
 }
 

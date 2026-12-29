@@ -6658,12 +6658,7 @@ pub(crate) fn scan_shape_table_rekey_mut(visitor: &mut crate::gc::RuntimeRootVis
 ///
 /// # Safety
 /// `user` is a live object, or an `ObjectMeta` cell when `ty` says so.
-pub(crate) unsafe fn cmark_row_words(
-    ty: u8,
-    user: usize,
-    notes: bool,
-    visit: &mut dyn FnMut(u64),
-) {
+pub(crate) unsafe fn cmark_row_words(ty: u8, user: usize, notes: bool, visit: &mut dyn FnMut(u64)) {
     let record = if ty == crate::gc::GC_TYPE_OBJECT_META {
         let word = ((*(user as *const crate::object::ObjectMeta)).instance_birth >> 32) as u32;
         if word == 0 {
