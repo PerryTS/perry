@@ -562,6 +562,31 @@ fn the_verifier_finds_an_owner_in_blocks_walked_in_any_address_order() {
     }
 }
 
+/// A listed malloc parent that dies leaves the list before the malloc sweep
+/// frees it: the page pass that follows writes the header of every listed
+/// parent.
+#[test]
+fn a_dead_malloc_parent_leaves_the_remembered_list_before_it_is_freed() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _scan = ConservativeScanDisabledGuard::new();
+    let header = {
+        let parent = crate::gc::gc_malloc(std::mem::size_of::<u64>(), GC_TYPE_STRING);
+        unsafe { header_from_user_ptr(parent) }
+    };
+    crate::pheap::remember(header as *mut u8, header as usize);
+    assert!(crate::pheap::listed_parents().contains(&(header as usize)));
+    crate::gc::oldgen::sweep_malloc_objects();
+    assert!(
+        !crate::gc::malloc::gc_malloc_header_is_tracked(header as *const GcHeader),
+        "fixture: the sweep frees the parent"
+    );
+    assert!(
+        !crate::pheap::listed_parents().contains(&(header as usize)),
+        "the list names a freed malloc object"
+    );
+}
+
 /// `length = n` on an old array keeps the remembered edges of the survivors:
 /// a minor after a truncation that rebuilds nothing must still evacuate them.
 #[test]

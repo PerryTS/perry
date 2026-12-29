@@ -48,6 +48,7 @@ pub use pass::{
     finish_full, finish_young, for_each_dead_finalizable, place_of, place_of_in, set_mark,
     test_mark,
 };
+pub(crate) use remset::listed_parents;
 pub use remset::{
     for_each_remembered, reads_slot, record_store, remember, remember_all, remset_keep, remset_len,
     remset_moved, remset_retain,

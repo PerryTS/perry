@@ -96,12 +96,14 @@ pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
 //   remembered  the remembered parents are dropped unscanned
 //   repair      no promotion repair (a promoted parent is not listed)
 //   dirty       remembered LARGE parents are dropped unscanned
+//   deadparent  a malloc parent the sweep frees stays listed
 //   edge        (`pheap::pass`) the mark stops at a survivor as if it were old
 // ---------------------------------------------------------------------------
 
 const SABOTAGE_REMEMBERED: u8 = 1;
 const SABOTAGE_REPAIR: u8 = 2;
 const SABOTAGE_DIRTY: u8 = 4;
+const SABOTAGE_DEADPARENT: u8 = 8;
 
 /// The switches `PHEAP_SABOTAGE` names, decoded once per process into bits.
 #[inline]
@@ -114,6 +116,7 @@ fn sabotage(what: u8) -> bool {
                 "remembered" => SABOTAGE_REMEMBERED,
                 "repair" => SABOTAGE_REPAIR,
                 "dirty" => SABOTAGE_DIRTY,
+                "deadparent" => SABOTAGE_DEADPARENT,
                 _ => 0,
             };
         }
@@ -205,6 +208,50 @@ fn old_parents() -> Vec<*mut GcHeader> {
     });
     super::MALLOC_STATE.with(|m| parents.extend(m.borrow().objects.iter().copied()));
     parents
+}
+
+/// Take the malloc parents the sweep is about to free off the remembered list,
+/// before it frees the first one. The page pass of the same collection and the
+/// next young collection write each listed parent's header, which would then
+/// be freed memory. The marks are final, and nothing reaches a dead object to
+/// list it again.
+pub(super) fn unlist_dead_malloc_parents() {
+    if sabotage(SABOTAGE_DEADPARENT) {
+        return;
+    }
+    crate::pheap::remset_retain(&mut |parent| {
+        let header = parent as *mut GcHeader;
+        unsafe {
+            (*header).gc_flags & super::GC_FLAG_ARENA != 0
+                || !super::oldgen::malloc_sweep_frees(header)
+        }
+    });
+}
+
+/// `PHEAP_VERIFY`, on both sides of the malloc sweep: every listed parent is
+/// an allocated page cell or a tracked malloc object, and before the sweep the
+/// malloc object is one it keeps. A page cell needs no mark: the page pass
+/// empties the list before it frees a cell.
+pub(super) fn verify_listed_parents(before_sweep: bool) {
+    if !crate::pheap::verify_enabled() {
+        return;
+    }
+    let when = if before_sweep { "before" } else { "after" };
+    for parent in crate::pheap::listed_parents() {
+        let live = if crate::pheap::contains(parent) {
+            crate::pheap::is_cell_start(parent)
+        } else {
+            let header = parent as *mut GcHeader;
+            super::malloc::gc_malloc_header_is_tracked(header)
+                && !(before_sweep && unsafe { super::oldgen::malloc_sweep_frees(header) })
+        };
+        if !live {
+            eprintln!(
+                "[pheap-verify] FATAL: {when} the malloc sweep the remembered list names 0x{parent:x}, which is no live cell or malloc object"
+            );
+            std::process::abort();
+        }
+    }
 }
 
 /// `PHEAP_VERIFY`, before a young collection marks anything: every slot of an
