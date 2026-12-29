@@ -254,7 +254,7 @@ const NURSERY_CAP_SCALE_UNIT: u8 = 4;
 ///
 /// Only the effective nursery cap starts low. Everything else that is sized
 /// from the base cap — the survivor target ([`desired_survivor_bytes`]), the
-/// promoted-cohort floor, the allocation-census seed point, the JSON-leaf
+/// promoted-cohort floor, the JSON-leaf
 /// routing gate — keeps the 16 MB base, because each of them measures a
 /// LIFETIME or a volume in bytes allocated, which a smaller Eden must not
 /// shorten. Measured before that decoupling (everything keyed on one 4 MB
@@ -503,15 +503,9 @@ crate::perry_thread_local! {
     static CAP_PHASE_CYCLES: Cell<CapPhaseCycles> = const { Cell::new(CapPhaseCycles::START) };
     /// #7929: mean size of the objects the last copying minor moved. Seeded at
     /// the calibration reference so a process with no completed copying minor
-    /// paces exactly as it did before the object denomination existed — until
-    /// #8122's allocation census (below) replaces the seed with a measurement
-    /// of THIS program's objects, halfway to the first cap.
+    /// paces exactly as it did before the object denomination existed.
     static MEAN_SURVIVING_OBJECT_BYTES: super::TriggerInput<usize> =
         const { super::TriggerInput::new(NURSERY_CAP_REFERENCE_OBJECT_BYTES) };
-    /// #8122: has ANY census — the collector's survivor census or the one-time
-    /// allocation census — replaced the seed? Once true the allocation probe
-    /// never runs again (its walk is paid at most once per process).
-    static OBJECT_CENSUS_SEEDED: super::TriggerInput<bool> = const { super::TriggerInput::new(false) };
 }
 
 #[cfg(test)]
@@ -865,7 +859,6 @@ pub(super) fn note_surviving_object_census(moved_bytes: usize, moved_objects: us
     if mean == 0 {
         return;
     }
-    OBJECT_CENSUS_SEEDED.with(|seeded| seeded.set(true));
     let previous = MEAN_SURVIVING_OBJECT_BYTES.with(|c| c.replace(mean));
     if previous != mean && crate::gc::diagnostic_hooks::enabled() {
         eprintln!(
@@ -876,94 +869,6 @@ pub(super) fn note_surviving_object_census(moved_bytes: usize, moved_objects: us
             nursery_cap_object_scale_permille(mean),
             ladder_nursery_cap_bytes()
         );
-    }
-}
-
-/// #8122: seed the object denomination from an ALLOCATION census, once, before
-/// the first copying minor exists to measure survivors.
-///
-/// # Why
-///
-/// The constant band is denominated in objects (#7929) only once a copying
-/// minor has reported what it moved. Until then `MEAN_SURVIVING_OBJECT_BYTES`
-/// holds the 72 B calibration reference, so the FIRST minor fires on the raw
-/// 16 MB byte band whatever the program's objects actually weigh: for a 56 B
-/// object that is 300k objects, for a 48 B one 350k, against the 233k the band
-/// was calibrated to buy. That first minor is also the one that has to TRACE
-/// (no survival estimate exists yet, so it cannot promote untraced), and a
-/// traced in-place-promotion cycle costs ~1,600 instructions per object.
-/// Measured on `deeplist`/`retain1` when the two-field object went 56 → 48 B:
-/// the whole +8–9% instruction regression was those extra first-cycle objects;
-/// the mutator with no collection at all was byte-identical.
-///
-/// # What it does
-///
-/// Halfway to the configured base cap (8 MB of from-space by default) — a
-/// point every program that will ever reach the cap passes exactly once — hop
-/// the young generation's headers (`arena::young_allocation_census`, ~1M
-/// instructions for 8 MB of small objects, paid ONCE per process) and install
-/// `bytes / objects` as the mean. The first minor is then object-denominated
-/// like every later one, and a smaller representation no longer buys the
-/// collector a bigger first trace. The one-sided clamp still applies: a mean
-/// above the reference leaves the 16 MB band untouched, so an array-dominated
-/// allocation stream cannot raise the cap. The collector's survivor census
-/// overwrites this seed at the first minor, so steady state is unchanged.
-///
-/// Returns without walking when the base cap is not yet half full, when a
-/// census (either kind) already exists, or when the nursery is empty.
-/// Has the object denomination been seeded, by an allocation census or by a
-/// copying minor's survivor census? Once true it stays true for the process
-/// (tests reset it).
-#[inline]
-pub(super) fn object_census_seeded() -> bool {
-    OBJECT_CENSUS_SEEDED.with(TriggerInput::get)
-}
-
-/// The young-generation occupancy at which the one-time allocation census is
-/// taken: halfway to the base cap. Shared with the trigger watermark (#10698),
-/// which must not let a fast-path answer carry past the reading that seeds.
-pub(super) fn object_census_seed_point_bytes() -> usize {
-    super::policy::gc_scavenge_nursery_cap_bytes() / 2
-}
-
-pub(super) fn maybe_seed_object_census_from_allocation(from_space_in_use_bytes: usize) {
-    if OBJECT_CENSUS_SEEDED.with(TriggerInput::get) {
-        return;
-    }
-    if from_space_in_use_bytes < object_census_seed_point_bytes() {
-        return;
-    }
-    // Take the walk at most once even if it yields nothing (an empty or
-    // header-less nursery): the flag is the bound on its cost.
-    OBJECT_CENSUS_SEEDED.with(|seeded| seeded.set(true));
-    let (bytes, objects) = crate::arena::young_allocation_census();
-    if objects == 0 {
-        return;
-    }
-    let mean = bytes / objects;
-    if mean == 0 {
-        return;
-    }
-    let previous = MEAN_SURVIVING_OBJECT_BYTES.with(|c| c.replace(mean));
-    if crate::gc::diagnostic_hooks::enabled() {
-        // Through `raw_stderr`, not `eprintln!`: this runs inside the
-        // nursery-cap probe of a no-collect birth, under helpers that must
-        // not collect (`js_array_grow_for_push`).
-        crate::raw_stderr::Line::new()
-            .str("[gc-tenuring] nursery cap object denomination: allocation census seeded mean_object_bytes ")
-            .dec(previous as u64)
-            .str(" -> ")
-            .dec(mean as u64)
-            .str(" (")
-            .dec(objects as u64)
-            .str(" objects / ")
-            .dec(bytes as u64)
-            .str(" B in from-space; scale ")
-            .dec(nursery_cap_object_scale_permille(mean) as u64)
-            .str(" permille, band ")
-            .dec(ladder_nursery_cap_bytes() as u64)
-            .str(" B)")
-            .emit();
     }
 }
 
@@ -1980,14 +1885,6 @@ pub(super) fn reset_for_test() {
     FIXED_COST_DIAL.with(|d| d.set(FixedCostDial::START));
     FIXED_COST_CLOCK.with(|c| c.set(FixedCostClock::START));
     MEAN_SURVIVING_OBJECT_BYTES.with(|s| s.set(NURSERY_CAP_REFERENCE_OBJECT_BYTES));
-    OBJECT_CENSUS_SEEDED.with(|s| s.set(false));
-}
-
-/// Test-only view of the seed flag (#8122): has any census replaced the
-/// calibration seed yet?
-#[cfg(test)]
-pub(super) fn object_census_seeded_for_test() -> bool {
-    OBJECT_CENSUS_SEEDED.with(TriggerInput::get)
 }
 
 #[cfg(test)]

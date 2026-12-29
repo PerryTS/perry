@@ -168,47 +168,6 @@ fn census_carries_forward_across_a_cycle_that_moved_nothing() {
     assert_eq!(ladder_nursery_cap_bytes(), base);
 }
 
-/// #8122: the allocation census seeds the mean ONCE, only past half the
-/// base cap, and never after a census of either kind exists.
-///
-/// Pure-policy half. The walk itself (a real nursery, real headers) is
-/// driven in `gc::tests::copying::adaptive_tenuring`; this pins the gate
-/// logic that decides whether the walk runs, in isolation from the heap.
-#[test]
-fn allocation_census_seed_is_gated_and_one_shot() {
-    reset_for_test();
-    let base = gc_scavenge_nursery_cap_bytes();
-    assert!(!object_census_seeded_for_test());
-
-    // Below half the base cap: nothing happens, the seed stays armed.
-    maybe_seed_object_census_from_allocation(base / 2 - 1);
-    assert!(
-        !object_census_seeded_for_test(),
-        "the probe must not fire below half the base cap"
-    );
-    assert_eq!(
-        mean_surviving_object_bytes(),
-        NURSERY_CAP_REFERENCE_OBJECT_BYTES
-    );
-
-    // A collector census arriving first disarms the probe for good: the
-    // survivor mean is strictly better information than the allocation
-    // mean, and the walk must never overwrite it.
-    note_surviving_object_census(56 * 1000, 1000);
-    assert!(object_census_seeded_for_test());
-    maybe_seed_object_census_from_allocation(base);
-    assert_eq!(
-        mean_surviving_object_bytes(),
-        56,
-        "an allocation census must never replace a survivor census"
-    );
-    reset_for_test();
-    assert!(
-        !object_census_seeded_for_test(),
-        "reset must re-arm the probe"
-    );
-}
-
 #[test]
 fn target_formula_matches_projected_occupancy() {
     // Largest S with (S-1) * influx <= desired.

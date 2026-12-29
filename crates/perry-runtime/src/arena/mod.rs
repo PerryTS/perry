@@ -170,7 +170,7 @@ pub(crate) use walk::{
     arena_telemetry_snapshot, clear_cycle_tams, for_each_header_born_after,
     for_each_young_region_header, general_block_in_recent_window, general_block_sizes,
     nursery_tenured_bytes, old_arena_walk_all_headers_listing_holes, old_bytes_above_tams,
-    young_allocation_census, young_into_minor, young_out_of_cycle, young_turned_old_live,
+    young_into_minor, young_out_of_cycle, young_turned_old_live,
 };
 pub use walk::{
     ArenaResetStats, arena_block_count, arena_in_use_bytes, arena_total_bytes, arena_walk_objects,
