@@ -4312,6 +4312,8 @@ js_text_encoder_encode_llvm	i64	f64
 js_text_encoder_new	i64	
 js_text_encoder_stream_new	f64	
 js_this_coerce_sloppy	f64	f64
+js_thread_agent_slot	void	ptr,i32u,i32s
+js_thread_agent_slots	void	i64,i64
 js_thread_global_materialize	f64	i64,i64,i64
 js_thread_global_publish	void	i64,i64,i64
 js_thread_global_read_refused	void	f64,ptr,i32u

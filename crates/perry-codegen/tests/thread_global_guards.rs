@@ -77,7 +77,7 @@ fn body<'a>(ir: &'a str, name: &str) -> &'a str {
 
 #[test]
 fn programs_without_shared_slots_have_no_guard() {
-    for (agents, workers) in [(false, false), (false, true), (true, true)] {
+    for (agents, workers) in [(false, false), (false, true)] {
         let ir = ir(agents, workers);
         for name in ["perry_thread_guard_", "PERRY_CURRENT_AGENT", "file-level"] {
             assert!(
@@ -98,4 +98,23 @@ fn shared_slots_are_guarded() {
     let store = write.find("ptr @perry_global_guards_ts__3").expect("store");
     assert!(guard < store, "the guard comes before the store\n{write}");
     assert!(ir.contains("file-level variable 'changed'"));
+}
+
+/// Every agent of a program that also starts Workers has its own slots. A
+/// thread starts with copies, so the read refuses only the word that says a
+/// value was not copied, and the module lists its slots for the launch.
+#[test]
+fn slots_of_a_program_with_workers_are_copied() {
+    let ir = ir(true, true);
+    assert!(body(&ir, "readObject").contains("@perry_thread_guard_read_copy(double"));
+    assert!(!body(&ir, "readCount").contains("perry_thread_guard_"));
+    assert!(body(&ir, "write").contains("@perry_thread_guard_write("));
+    let at = ir
+        .find("define void @__perry_thread_slots_guards_ts(")
+        .expect("the walker");
+    let walker = &ir[at..at + ir[at..].find("\n}").unwrap()];
+    for id in 1..=3 {
+        let slot = format!("@js_thread_agent_slot(ptr @perry_global_guards_ts__{id}, i32 0");
+        assert!(walker.contains(&slot), "{slot} in\n{walker}");
+    }
 }

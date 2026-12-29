@@ -81,8 +81,13 @@ function run(prices: number[]) {
 }
 ```
 
-Both rules also hold for the functions that the thread calls. Where the compiler cannot tell which
-function that is, the access throws a `TypeError` in the thread.
+Both rules also hold for the functions that the thread calls. The error names the variable and the
+line. Where the compiler cannot tell which function that is, such as a callback or a method with a
+computed name, the access throws a `TypeError` in the thread. The variables that a class declared
+inside a function uses are copied with the class.
+
+**Be given by its name.** Write the function in place, `spawn(() => work(1))` and not
+`spawn(work)`, so that the compiler can check it.
 
 **Wait.** The function cannot be `async`, use `await`, or start other threads. Do that on the main
 thread.

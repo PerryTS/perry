@@ -107,7 +107,7 @@ mod bigint_dispatch;
 pub(crate) mod buffer_dispatch;
 mod class_accessor_guard;
 mod class_constructors;
-mod class_env;
+pub(crate) mod class_env;
 mod class_gc_roots;
 mod class_handles;
 pub mod class_image;

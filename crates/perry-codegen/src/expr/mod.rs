@@ -16,7 +16,7 @@ use crate::block::LlBlock;
 
 /// A tagged-template call site's word: a zero-initialized pointer-sized global
 /// of the image's writable data (thread-local when the program starts
-/// workers, so each agent keeps its own template object). The runtime fills
+/// agents, so each keeps its own template object). The runtime fills
 /// it with the site's template object and registers it as a global root
 /// (`js_tagged_template_get_or_init`); an image restore resets it. Returns
 /// the word's address operand.
@@ -24,7 +24,7 @@ pub(crate) fn emit_template_site_word(ctx: &mut FnCtx<'_>) -> String {
     let site = ctx.ic_site_counter;
     ctx.ic_site_counter += 1;
     let slot = format!("@{}_template", inline_cache_global_name(ctx, site));
-    let tls = if ctx.program_has_worker {
+    let tls = if ctx.program_has_worker || ctx.program_has_thread_agents {
         "thread_local "
     } else {
         ""
@@ -35,15 +35,15 @@ pub(crate) fn emit_template_site_word(ctx: &mut FnCtx<'_>) -> String {
 }
 
 /// [`emit_class_value`] behind a per-site cache: a zero-initialised global
-/// (thread-local when the program starts workers, so each agent caches its
-/// own class object) holds the NaN-boxed value after the first use. The object
+/// (thread-local when the program starts agents, so each caches its own class
+/// object) holds the NaN-boxed value after the first use. The object
 /// is pinned for the agent's life, so the cached bits never go stale and the
 /// slot needs no root.
 pub(crate) fn emit_class_value_cached(ctx: &mut FnCtx<'_>, class_id: u32) -> String {
     let site = ctx.ic_site_counter;
     ctx.ic_site_counter += 1;
     let slot = format!("@{}_classval", inline_cache_global_name(ctx, site));
-    let tls = if ctx.program_has_worker {
+    let tls = if ctx.program_has_worker || ctx.program_has_thread_agents {
         "thread_local "
     } else {
         ""

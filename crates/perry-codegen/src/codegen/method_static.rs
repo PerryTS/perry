@@ -57,7 +57,7 @@ pub(in crate::codegen) fn compile_static_method(
     if !generator_owner {
         llmod.add_raw_global(format!(
             "{class_value_slot} = private {}global double 0.0, align 8",
-            if llmod.program_has_worker {
+            if llmod.slots_per_agent() {
                 "thread_local "
             } else {
                 ""

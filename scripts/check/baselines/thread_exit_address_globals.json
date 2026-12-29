@@ -1566,6 +1566,14 @@
    "why": "Pointer to the `static FS_THREAD_CODEC_IMPL` (fs/filehandle.rs:1470) holding two fn pointers, armed by arm_fs_thread_codec; address of a static."
   },
   {
+   "file": "crates/perry-runtime/src/thread/agent_slots.rs",
+   "names": [
+    "SLOTS"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Code address of the program's compiled slot function, stored by js_thread_agent_slots; never a heap pointer."
+  },
+  {
    "file": "crates/perry-runtime/src/thread/pending_results.rs",
    "names": [
     "PENDING_THREAD_RESULTS"
