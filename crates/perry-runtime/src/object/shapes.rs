@@ -6658,7 +6658,12 @@ pub(crate) fn scan_shape_table_rekey_mut(visitor: &mut crate::gc::RuntimeRootVis
 ///
 /// # Safety
 /// `user` is a live object, or an `ObjectMeta` cell when `ty` says so.
-pub(crate) unsafe fn cmark_row_words(ty: u8, user: usize, visit: &mut dyn FnMut(u64)) {
+pub(crate) unsafe fn cmark_row_words(
+    ty: u8,
+    user: usize,
+    notes: bool,
+    visit: &mut dyn FnMut(u64),
+) {
     let record = if ty == crate::gc::GC_TYPE_OBJECT_META {
         let word = ((*(user as *const crate::object::ObjectMeta)).instance_birth >> 32) as u32;
         if word == 0 {
@@ -6671,9 +6676,12 @@ pub(crate) unsafe fn cmark_row_words(ty: u8, user: usize, visit: &mut dyn FnMut(
     if record.is_none() {
         return;
     }
-    note_full_trace_carrier(record);
-    if !old_generation_carrier_already_noted(record) && !crate::arena::pointer_in_nursery(user) {
-        note_old_generation_carrier(record);
+    if notes {
+        note_full_trace_carrier(record);
+        if !old_generation_carrier_already_noted(record) && !crate::arena::pointer_in_nursery(user)
+        {
+            note_old_generation_carrier(record);
+        }
     }
     for_each_row_word(record, visit);
 }

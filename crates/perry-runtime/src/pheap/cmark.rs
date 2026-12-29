@@ -100,6 +100,9 @@ pub const SAB_NOMALLOC: u16 = 4096;
 /// `noids`: the marker drops the handle ids it meets.
 pub const SAB_NOIDS: u16 = 8192;
 
+/// `nonotes`: the marker follows a row's words but leaves no carrier note.
+pub const SAB_NONOTES: u16 = 16384;
+
 /// WHAT THE CLOSING STEP MAY FEED THE MARKER (`PHEAP_CMARK_OWED`, a list of
 /// the names in [`Cm::read_env`]).
 /// By the snapshot argument the marker is owed nothing at the end; the
@@ -483,6 +486,7 @@ impl Cm {
                     "nopromoslots" => SAB_NOPROMOSLOTS,
                     "nomalloc" => SAB_NOMALLOC,
                     "noids" => SAB_NOIDS,
+                    "nonotes" => SAB_NONOTES,
                     _ => 0,
                 };
             }
@@ -1396,7 +1400,8 @@ unsafe fn follow_row(cm: &mut Cm, header: usize) {
     {
         return;
     }
-    crate::object::shapes::cmark_row_words(ty, header + HEADER, &mut |w| visit_word(cm, w));
+    let notes = cm.sab & SAB_NONOTES == 0;
+    crate::object::shapes::cmark_row_words(ty, header + HEADER, notes, &mut |w| visit_word(cm, w));
 }
 
 /// A young collection inside a cycle (its start included) scans `header`. A
