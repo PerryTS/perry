@@ -499,16 +499,22 @@ pub(crate) fn is_array_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         }
         _ => static_type_of(ctx, e),
     };
+    ty.is_some_and(|ty| is_array_type(&ty))
+}
+
+/// Whether a value of type `ty` is an array or a typed array, or that or
+/// nothing.
+pub(crate) fn is_array_type(ty: &HirType) -> bool {
     match ty {
-        Some(HirType::Array(_)) | Some(HirType::Tuple(_)) => true,
-        Some(HirType::Generic { ref base, .. }) if base == "Array" => true,
+        HirType::Array(_) | HirType::Tuple(_) => true,
+        HirType::Generic { base, .. } if base == "Array" => true,
         // #3148: %TypedArray% receivers route their not-already-folded methods
         // (fill / reverse / keys / values / entries / set / subarray) through
         // `lower_array_method`; the generic `js_array_*` helpers delegate to the
         // element-typed `js_typed_array_*` impls via `lookup_typed_array_kind`.
         // Uint8Array / Uint8ClampedArray are intentionally excluded — they are
         // buffer-backed and dispatched by `dispatch_buffer_method`.
-        Some(HirType::Named(ref n))
+        HirType::Named(n)
             if matches!(
                 n.as_str(),
                 "Int8Array"
@@ -531,7 +537,7 @@ pub(crate) fn is_array_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         // unions whose non-nullish variant is an array. Without this
         // `maybeArr.length` falls through to object-field access and
         // prints `undefined`.
-        Some(HirType::Union(variants)) => variants
+        HirType::Union(variants) => variants
             .iter()
             .any(|v| matches!(v, HirType::Array(_) | HirType::Tuple(_))),
         _ => false,

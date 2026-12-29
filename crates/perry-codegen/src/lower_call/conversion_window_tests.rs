@@ -176,7 +176,10 @@ fn ffi_manifest_call_roots_first_string_pointer_across_second_conversion() {
 /// A call of a function the program declares itself, with an argument whose
 /// type is not proven, as in the general body of a function that takes it.
 fn declared_call(name: &str, param_types: Vec<Type>) -> String {
-    let args = vec![object("number"), object("text")];
+    call_with(name, param_types, vec![object("number"), object("text")])
+}
+
+fn call_with(name: &str, param_types: Vec<Type>, args: Vec<Expr>) -> String {
     compile_stmt(
         Expr::Call {
             byte_end: 0,
@@ -215,6 +218,50 @@ fn a_declared_text_parameter_is_a_pointer_whatever_the_argument_is_proven_to_be(
     let ir = declared_call("vendor_label", vec![Type::Number, Type::Any]);
     let call = call_line(&ir, "vendor_label");
     assert!(!call.contains("ptr "), "{call}");
+}
+
+#[test]
+fn a_declared_array_parameter_is_its_elements_whatever_the_argument_is_proven_to_be() {
+    let array = Type::Array(Box::new(Type::Number));
+    let optional = Type::Union(vec![array.clone(), Type::Void]);
+    let proven = Expr::Array(vec![Expr::Integer(1)]);
+    for declared in [array, optional, Type::Named("Float64Array".to_string())] {
+        for argument in [object("array"), proven.clone()] {
+            let params = vec![declared.clone(), Type::String];
+            let ir = call_with("vendor_sum", params, vec![argument, object("text")]);
+            // The elements are taken after the text's conversion, which collects.
+            let text = ir.find("call i64 @js_get_string_pointer_unified(");
+            let elements = ir.find("call ptr @js_native_declared_array_data(");
+            assert!(text.is_some() && text < elements, "{ir}");
+            let call = call_line(&ir, "vendor_sum");
+            assert!(call.contains("(ptr ") && call.contains(", ptr "), "{call}");
+        }
+    }
+}
+
+#[test]
+fn a_declared_perry_call_may_leave_out_arguments() {
+    let ir = call_with(
+        "perry_background_register_task",
+        vec![Type::String, Type::Any],
+        vec![object("text")],
+    );
+    let call = call_line(&ir, "perry_background_register_task");
+    assert!(
+        call.contains("(i64 ") && call.contains(", double "),
+        "{call}"
+    );
+}
+
+#[test]
+fn the_rows_a_declared_symbol_can_be_called_by_agree() {
+    let mut rows = std::collections::HashMap::new();
+    for row in super::ui_tables::declared_runtime_rows() {
+        let shape = format!("{:?} {:?}", row.args, row.ret);
+        let first = rows.entry(row.runtime).or_insert_with(|| shape.clone());
+        assert_eq!(*first, shape, "{}", row.runtime);
+    }
+    assert!(rows.len() > 100);
 }
 
 #[test]

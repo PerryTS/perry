@@ -32,9 +32,14 @@ pub fn perry_ui_table_lookup(method: &str) -> Option<&'static UiSig> {
 
 /// The row of a `perry_*` symbol that a program declares itself
 /// (`declare function perry_ui_text_set_color(..)`): the row says which
-/// arguments are handles and which are texts, a TypeScript type cannot. Rows
-/// whose arguments are read at compile time have no call of that shape.
+/// arguments are handles and which are texts, a TypeScript type cannot.
 pub(super) fn declared_runtime_symbol_lookup(symbol: &str) -> Option<&'static UiSig> {
+    declared_runtime_rows().find(|row| row.runtime == symbol)
+}
+
+/// Every row whose arguments are all values of the call: a row whose arguments
+/// are read at compile time has no call of that shape.
+pub(super) fn declared_runtime_rows() -> impl Iterator<Item = &'static UiSig> {
     [
         PERRY_UI_TABLE,
         PERRY_SYSTEM_TABLE,
@@ -44,18 +49,34 @@ pub(super) fn declared_runtime_symbol_lookup(symbol: &str) -> Option<&'static Ui
         PERRY_I18N_TABLE,
         PERRY_IOS_TABLE,
         PERRY_UPDATER_TABLE,
+        PERRY_PLUGIN_TABLE,
     ]
     .into_iter()
     .flatten()
-    .find(|row| {
-        row.runtime == symbol
-            && !row.args.iter().any(|kind| {
-                matches!(
-                    kind,
-                    UiArgKind::Config(_) | UiArgKind::Widgets | UiArgKind::Style
-                )
-            })
+    .filter(|row| {
+        !row.args.iter().any(|kind| {
+            matches!(
+                kind,
+                UiArgKind::Config(_) | UiArgKind::Widgets | UiArgKind::Style
+            )
+        })
     })
+}
+
+/// The arguments of a declared call that leaves out more than the row itself
+/// lets a call leave out (`declare function perry_ui_x(h: number, id?: number)`):
+/// the native side reads every slot, so a missing one is zero or `undefined`.
+pub(super) fn pad_declared_call(row: &UiSig, args: &[Expr]) -> Option<Vec<Expr>> {
+    let known = perry_dispatch::ui_call_shape(row, args.len(), false).is_some();
+    if known || args.len() > row.args.len() {
+        return None;
+    }
+    let missing = row.args[args.len()..].iter().map(|kind| match kind {
+        UiArgKind::Str => Expr::String(String::new()),
+        UiArgKind::F64 | UiArgKind::Widget | UiArgKind::I64Raw => Expr::Integer(0),
+        _ => Expr::Undefined,
+    });
+    Some(args.iter().cloned().chain(missing).collect())
 }
 
 /// `Canvas.drawImage`'s three HTML overloads as the one runtime ABI,
