@@ -2222,7 +2222,11 @@ fn on_timer(id: &RootedSocket) {
                 false,
             );
         }
-        Some((Clock::KeepAlive(_), Some(left))) if left.is_zero() => inactivity::idle_ended(id),
+        Some((Clock::KeepAlive(_), Some(left))) if left.is_zero() => {
+            if !inactivity::waits_for_finish(id) {
+                inactivity::idle_ended(id);
+            }
+        }
         _ => refresh_deadline(id),
     }
 }

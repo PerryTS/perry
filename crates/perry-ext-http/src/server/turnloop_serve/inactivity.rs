@@ -4,9 +4,13 @@
 
 use super::*;
 use crate::server::server::object;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The response that answers now, once a program uses these timeouts.
 const RESPONSE: &str = "httpTimeoutResponse";
+
+/// Whether a keep-alive limit ever ended before the answer had left.
+static WAITED_FOR_FINISH: AtomicBool = AtomicBool::new(false);
 
 /// Give a new connection the timeout of its server.
 pub(super) fn start(id: &RootedSocket, server: i64) {
@@ -32,6 +36,15 @@ impl Conn {
             self.idle_heard = false;
         }
     }
+
+    fn restart_idle(&mut self) {
+        let now = Instant::now();
+        if let Some(since) = self.feed.as_mut().and_then(|feed| feed.reuse.as_mut()) {
+            *since = now;
+        } else if matches!(self.clock, Clock::KeepAlive(_)) {
+            self.clock = Clock::KeepAlive(now);
+        }
+    }
 }
 
 /// Close a connection that became idle after the interval its server has now.
@@ -51,10 +64,22 @@ fn replace_timeout(id: &RootedSocket) {
     }
 }
 
+/// Whether the client did not take the whole answer yet: the limit counts from
+/// `'finish'`, and until then it starts again.
+pub(super) fn waits_for_finish(id: &RootedSocket) -> bool {
+    if net::queued_bytes(id.value()) == 0 {
+        return false;
+    }
+    WAITED_FOR_FINISH.store(true, Ordering::Relaxed);
+    with_conn(id, Conn::restart_idle);
+    refresh_deadline(id);
+    true
+}
+
 /// The answer to `request` emits `'finish'`, where node sets the limit: a
 /// timeout that the program set since `end()` came before it.
 pub(crate) fn finished(request: f64) {
-    if !net::inactivity_used() {
+    if !net::inactivity_used() && !WAITED_FOR_FINISH.load(Ordering::Relaxed) {
         return;
     }
     let Some(id) = crate::server::server::connection_of(request) else {
@@ -65,6 +90,7 @@ pub(crate) fn finished(request: f64) {
             && (matches!(c.clock, Clock::KeepAlive(_)) || c.idle_in_body().is_some())
     });
     if idle == Some(true) {
+        with_conn(&id, Conn::restart_idle);
         replace_timeout(&id);
         refresh_deadline(&id);
     }
