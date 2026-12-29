@@ -1805,13 +1805,9 @@ pub(crate) unsafe fn decode_option_near(
 /// Both args must be valid NaN-boxed JSValues.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_console_dir_with_options(value: f64, options_value: f64) {
-    // A getter of a length runs, and can move what is used after.
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
-    let options = scope.root_nanbox_f64(options_value);
-    let max_array_length = super::formatting::max_array_length_option(options.get_nanbox_f64());
-    let break_length = super::formatting::break_length_option(options.get_nanbox_f64());
-    let options_value = options.get_nanbox_f64();
+    let options_value = super::formatting::settled_options(options_value);
     let max_depth = decode_dir_depth_option(options_value).unwrap_or(2);
     let show_hidden = decode_dir_show_hidden_option(options_value).unwrap_or(false);
     // Node's `console.dir` defaults to `customInspect: false`, surfacing the
@@ -1826,8 +1822,8 @@ pub unsafe extern "C" fn js_console_dir_with_options(value: f64, options_value: 
     let colors = decode_dir_bool_option(options_value, "colors").unwrap_or(false);
     let default = InspectSettings::DEFAULT;
     let settings = InspectSettings {
-        max_array_length,
-        break_length,
+        max_array_length: super::formatting::max_array_length_option(options_value),
+        break_length: super::formatting::break_length_option(options_value),
         depth: max_depth,
         colors,
         show_hidden,

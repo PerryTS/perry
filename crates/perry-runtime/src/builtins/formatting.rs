@@ -42,7 +42,7 @@ mod native_object;
 pub use native_object::{INSPECT_FETCH_OBJECT, INSPECT_WEB_STREAM, NativeInspect};
 mod hook_arguments;
 mod key_object;
-pub(crate) use hook_arguments::primitive_options;
+pub(crate) use hook_arguments::{primitive_options, settled_options};
 pub use key_object::install_key_printer;
 pub(crate) use key_object::{is_key, key_as_text};
 mod primitive_format;
@@ -414,7 +414,7 @@ fn props_body(base: String, parts: Vec<String>, depth: usize, brace_len: usize) 
     // Beside a bare brace a single entry stays, however wide.
     let is_beside_brace = settings.is_compact_true && parts.len() == 1 && base.is_empty();
     let on_one_line = settings.compact
-        && (total <= settings::break_length() || is_beside_brace)
+        && (!settings::is_too_wide(total) || is_beside_brace)
         && !base.contains('\n')
         && !parts.iter().any(|part| part.contains('\n'));
     let text_len: usize = parts.iter().map(|part| part.len() + 4).sum();

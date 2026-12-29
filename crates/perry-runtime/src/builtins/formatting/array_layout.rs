@@ -11,9 +11,10 @@
 //! the decisions are node's.
 
 use super::colors::{styled, uncoloured};
+use super::settings::is_too_wide;
 
 /// node `inspectDefaultOptions.breakLength`.
-pub(crate) const BREAK_LENGTH: usize = 80;
+pub(crate) const BREAK_LENGTH: f64 = 80.0;
 /// node `inspectDefaultOptions.compact`.
 const COMPACT: usize = 3;
 /// node `kMinLineLength`: shorter strings are never split.
@@ -53,14 +54,13 @@ fn node_width(text: &str, child_indent: usize) -> usize {
 
 /// node `isBelowBreakLength` with `base === ''`.
 fn is_below_break_length(output: &[String], start: usize, child_indent: usize) -> bool {
-    let break_length = super::settings::break_length();
     let mut total = output.len() + start;
-    if total + output.len() > break_length {
+    if is_too_wide(total + output.len()) {
         return false;
     }
     for text in output {
         total += node_len(text, child_indent);
-        if total > break_length {
+        if is_too_wide(total) {
             return false;
         }
     }
@@ -77,7 +77,7 @@ fn group_array_elements(
     pad_start: bool,
 ) -> Option<Vec<String>> {
     let break_length = super::settings::break_length();
-    if break_length == super::InspectSettings::NOT_A_NUMBER {
+    if break_length.is_nan() {
         return None;
     }
     let child_indent = indentation + 2;
@@ -94,7 +94,7 @@ fn group_array_elements(
     let actual_max = max_length + SEPARATOR_SPACE;
     // At least three entries fit next to each other, and no entry is longer
     // than a fifth of all of them together.
-    if !(actual_max * 3 + indentation < break_length
+    if !(((actual_max * 3 + indentation) as f64) < break_length
         && (total_length as f64 / actual_max as f64 > 5.0 || max_length <= 6))
     {
         return None;
@@ -105,7 +105,7 @@ fn group_array_elements(
     let columns = [
         ((approx_char_heights * biased_max * output.len() as f64).sqrt() / biased_max).round()
             as usize,
-        (break_length - indentation) / actual_max,
+        (break_length as usize - indentation) / actual_max,
         COMPACT * 4,
         15,
     ]
@@ -346,8 +346,7 @@ fn quote_inspect(bytes: &[u8], codes: impl Iterator<Item = u32>) -> String {
 /// a string longer than 16 that does not fit the line is printed as one
 /// quoted piece per source line, joined with ` +`.
 pub(crate) fn inspect_wtf8_value(bytes: &[u8], depth: usize) -> String {
-    let break_length = super::settings::break_length();
-    inspect_wtf8_pieces(bytes, depth, break_length as f64)
+    inspect_wtf8_pieces(bytes, depth, super::settings::break_length())
         .into_iter()
         .map(|piece| styled(piece, "string"))
         .collect::<Vec<_>>()
