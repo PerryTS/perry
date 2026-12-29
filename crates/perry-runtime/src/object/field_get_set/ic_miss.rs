@@ -362,13 +362,15 @@ pub(crate) fn get_field_miss(obj: *const ObjectHeader, key: *const crate::String
                 if let Some(ctor) = crate::object::fetch_handle_constructor_value(obj as usize) {
                     return f64::from_bits(ctor.bits());
                 }
-                if let Some(dispatch) = handle_property_dispatch() {
-                    let bits = dispatch(obj as i64, key_ptr, key_len);
-                    if bits.to_bits() != crate::value::TAG_UNDEFINED {
-                        return bits;
-                    }
-                }
-                return crate::object::null_stub_value();
+                let dispatched = match handle_property_dispatch() {
+                    Some(dispatch) => dispatch(obj as i64, key_ptr, key_len),
+                    None => f64::from_bits(crate::value::TAG_UNDEFINED),
+                };
+                let constructor = crate::object::http_handle_prototype::constructor_or_stub(
+                    obj as usize,
+                    dispatched,
+                );
+                return f64::from_bits(constructor.bits());
             }
         }
         if let Some(dispatch) = handle_property_dispatch() {

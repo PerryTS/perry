@@ -65,7 +65,11 @@ pub type HandleOwnPropertyNamesDispatchFn = unsafe extern "C" fn(handle: i64) ->
 /// Function pointer type for resolving `Object.getPrototypeOf(handle)`.
 /// Returns a NaN-boxed object/null, or `undefined` when the handle has no
 /// custom prototype.
-pub type HandlePrototypeDispatchFn = unsafe extern "C" fn(handle: i64) -> f64;
+/// The prototype of a perry-stdlib handle, or undefined. With `for_method_call`
+/// a Sign, Verify, ECDH or DiffieHellman answers undefined: its methods run by
+/// name first, and resolving the prototype costs more than such a method.
+pub type HandlePrototypeDispatchFn =
+    unsafe extern "C" fn(handle: i64, for_method_call: bool) -> f64;
 
 /// #1545: probe for whether a stream-band id (see [`stream_handle_id`]) is a
 /// live Web Streams handle. Registered by the stdlib; callers classify the

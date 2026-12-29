@@ -346,19 +346,6 @@ fn headers_object(handle: Handle) -> f64 {
     header_values::header_object(&names, &values)
 }
 
-/// `{ name: <class name> }` — stands in for `<handle>.constructor` so
-/// `out.constructor.name` discriminates ClientRequest/ServerResponse the
-/// way the corpus outgoing-message tests expect (#4909).
-pub(crate) fn constructor_object(name: &str) -> f64 {
-    f64::from_bits(
-        perry_ffi::alloc_null_proto_object(&[(
-            "name",
-            JsValue::from_string_ptr(alloc_string(name).as_raw()),
-        )])
-        .bits(),
-    )
-}
-
 fn socket_value(handle: Handle) -> f64 {
     if !is_client_request_handle(handle) {
         return undefined_value();
@@ -761,10 +748,6 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
             string_value(&crate::request_target::path(req))
         })
         .unwrap_or_else(undefined_value),
-        // #4909 — `out.constructor.name` discrimination (the corpus
-        // outgoing-message tests branch on it). A plain `{ name }` object:
-        // the real class object isn't reachable from a raw handle.
-        "constructor" => constructor_object("ClientRequest"),
         "aborted" => js_http_client_request_aborted(handle),
         "destroyed" => js_http_client_request_destroyed(handle),
         "closed" => state_bool(handle, "closed"),

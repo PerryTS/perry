@@ -31,11 +31,19 @@ mod perf_instance_bind;
 mod static_exports;
 pub(crate) use perf_instance_bind::instance_bound_perf_method;
 pub(crate) use static_exports::construct as static_export_construct;
-/// `crypto.X509Certificate`, for perry-stdlib. A runtime read that mints a
-/// constructor goes through the export's own body: the generic mint carries no
-/// [[Construct]], and a later `new crypto.X509Certificate()` finds that value.
-pub use static_exports::js_native_export_63727970746f_583530394365727469666963617465 as x509_certificate_export_value;
 pub(crate) use static_exports::selected_value as selected_native_export_value;
+/// The node:crypto classes whose instances are registry handles, for
+/// perry-stdlib. A runtime read that mints a constructor goes through the
+/// export's own body: the generic mint carries no [[Construct]], and a later
+/// `new crypto.X509Certificate()` finds that value.
+pub use static_exports::{
+    js_native_export_63727970746f_583530394365727469666963617465 as x509_certificate_export_value,
+    js_native_export_63727970746f_5369676e as sign_export_value,
+    js_native_export_63727970746f_45434448 as ecdh_export_value,
+    js_native_export_63727970746f_566572696679 as verify_export_value,
+    js_native_export_63727970746f_44696666696548656c6c6d616e as diffie_hellman_export_value,
+    js_native_export_63727970746f_44696666696548656c6c6d616e47726f7570 as diffie_hellman_group_export_value,
+};
 // `assert`'s constructors are read through their own export bodies: whichever
 // path reads one first, the value is the decorated, constructable export.
 pub(crate) use static_exports::{

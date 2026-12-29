@@ -81,14 +81,14 @@ pub(crate) fn get_field_by_name_object_tail(
                             {
                                 return ctor;
                             }
-                            if let Some(dispatch) = handle_property_dispatch() {
-                                let bits = dispatch(raw as i64, key_ptr, key_len);
-                                let value = JSValue::from_bits(bits.to_bits());
-                                if !value.is_undefined() {
-                                    return value;
-                                }
-                            }
-                            return JSValue::from_bits(crate::object::null_stub_value().to_bits());
+                            let dispatched = match handle_property_dispatch() {
+                                Some(dispatch) => dispatch(raw as i64, key_ptr, key_len),
+                                None => f64::from_bits(crate::value::TAG_UNDEFINED),
+                            };
+                            return crate::object::http_handle_prototype::constructor_or_stub(
+                                raw as usize,
+                                dispatched,
+                            );
                         }
                     }
                     if let Some(dispatch) = handle_property_dispatch() {
