@@ -197,7 +197,8 @@ unsafe fn collecting_config() -> f64 {
     fixture.element = addr_of(element);
 
     let b = new_object(scope);
-    let getter = crate::closure::js_closure_alloc(crate::fn_info!(collecting_type_getter, 0), 0);
+    let getter =
+        crate::closure::js_closure_alloc(crate::fn_info!(unwind collecting_type_getter, 0), 0);
     define_getter(&b, "type", getter);
 
     let options = new_object(scope);
