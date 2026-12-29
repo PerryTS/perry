@@ -2,7 +2,7 @@
 
 This page is auto-generated from Perry's compile-time API manifest (`perry-api-manifest::API_MANIFEST`). It is the source of truth for what `perry compile` accepts; references to symbols not listed here produce `R005 UnimplementedApi` (issue #463). Stubs (#464) are flagged ⚠ — they link cleanly but no-op at runtime on the chosen target.
 
-Total: 2977 entries across 108 modules.
+Total: 2979 entries across 108 modules.
 
 ## Modules
 
@@ -342,6 +342,7 @@ Total: 2977 entries across 108 modules.
 
 ### Methods
 
+- `aggregate` — instance
 - `all` — instance
 - `bind` — instance
 - `close` — instance
@@ -350,6 +351,7 @@ Total: 2977 entries across 108 modules.
 - `defaultSafeIntegers` — instance
 - `exec` — instance
 - `expand` — instance
+- `function` — instance
 - `get` — instance
 - `iterate` — instance
 - `loadExtension` — instance
