@@ -178,6 +178,7 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || starts("native prototype may be written")
             || starts("keys of a replaced Object member")
             || starts("E21 native parent")
+            || starts("argument of written constructor ")
         {
             Route::Intrinsic
         } else if starts("dynamic import specifier")
@@ -245,6 +246,15 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || w.strip_prefix("argument of ").is_some_and(|r| r.contains('.') && !r.contains(' '))
             || starts("argument of unmodeled runtime entry")
             || starts("argument of runtime glue")
+            // A built-in that no description covers, called or with a method
+            // the model does not name (`unknown_method`).
+            || starts("call of builtin ")
+            || starts("computed method of ")
+            || starts("argument of a computed method of ")
+            || starts("argument of an unnamed method of ")
+            || starts("registered native handle method")
+            || starts("spread stream write arguments")
+            || starts("spread timer arguments")
             // A host stream's method (`process.stdout.write`, its TTY
             // layout's own and chain methods): beside foreign code or not.
             || starts("argument of host ")
