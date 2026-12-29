@@ -131,6 +131,9 @@ jobs:
       - name: Agent build storage policy tests
         run: python3 -m unittest discover -s tests/tooling/infrastructure -p test_zfs_build_storage.py -v
 
+      - name: Local builds delete only their own old variants
+        run: python3 tests/tooling/infrastructure/test_dev_prune.py -v
+
       - name: Changeset gate self-test
         if: ${{ !cancelled() }}
         run: ./scripts/check/check_changeset_fragment.sh --self-test
