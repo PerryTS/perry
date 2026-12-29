@@ -48,6 +48,9 @@ mod yoga;
 pub(super) enum NativeArgKind {
     /// NaN-boxed f64 — pass as-is (objects, generic JSValues).
     F64,
+    /// Like `F64`, but an argument the call does not give arrives as the hole
+    /// value, so that the callee can tell it from an explicit `undefined`.
+    F64OrHole,
     /// NaN-boxed value → extract/stringify to a raw i64 StringHeader pointer.
     /// Use for Rust signatures like `*const StringHeader`.
     StrPtr,
@@ -126,6 +129,7 @@ pub(super) struct NativeModSig {
 // Visibility note: `pub(super)` (not file-private) so the row tables in
 // each sibling sub-module can reach them via `use super::*;`.
 pub(super) const NA_F64: NativeArgKind = NativeArgKind::F64;
+pub(super) const NA_F64_OR_HOLE: NativeArgKind = NativeArgKind::F64OrHole;
 pub(super) const NA_STR: NativeArgKind = NativeArgKind::StrPtr;
 pub(super) const NA_PTR: NativeArgKind = NativeArgKind::PtrI64;
 pub(super) const NA_JSV: NativeArgKind = NativeArgKind::JsvalI64;
@@ -237,6 +241,7 @@ fn arg_kinds_for(args: &'static [NativeArgKind]) -> &'static [&'static str] {
 fn arg_kind_tag(a: &NativeArgKind) -> &'static str {
     match a {
         NativeArgKind::F64 => "NA_F64",
+        NativeArgKind::F64OrHole => "NA_F64_OR_HOLE",
         NativeArgKind::StrPtr => "NA_STR",
         NativeArgKind::PtrI64 => "NA_PTR",
         NativeArgKind::JsvalI64 => "NA_JSV",

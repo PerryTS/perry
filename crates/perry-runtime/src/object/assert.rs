@@ -204,11 +204,11 @@ fn assert_regexp(
         [
             actual.get_nanbox_f64(),
             expected.get_nanbox_f64(),
-            given_or_undefined(message),
+            given_message(message),
         ],
         not_a_string.as_deref().unwrap_or(fallback),
         operator,
-        Some(crate::value::JSValue::from_bits(message.to_bits()).is_undefined()),
+        Some(is_no_message(message)),
     )
 }
 
@@ -402,10 +402,20 @@ fn invalid_promise_fn_return(value: f64) -> f64 {
     crate::fs::validate::build_type_error_with_code_value(&message, "ERR_INVALID_RETURN_VALUE")
 }
 
+/// The message slot of a call that gives no message. Node refuses an explicit
+/// `undefined`.
+fn no_message() -> f64 {
+    f64::from_bits(crate::value::TAG_HOLE)
+}
+
+fn is_no_message(message: f64) -> bool {
+    message.to_bits() == crate::value::TAG_HOLE
+}
+
 /// Node's `message || default`: a falsy message counts as none.
-fn given_or_undefined(message: f64) -> f64 {
+fn given_message(message: f64) -> f64 {
     if is_falsy(message) {
-        undefined_f64()
+        no_message()
     } else {
         message
     }
@@ -414,14 +424,13 @@ fn given_or_undefined(message: f64) -> f64 {
 /// Node's `innerFail`: the text of the message a failed assertion was given. A
 /// string is the text, an Error is thrown as it is, a function makes the text
 /// from the operands (another result, or a throw, counts as no message), and any
-/// other type is refused. `undefined` counts as absent: the entry points do not
-/// receive the argument count, by which Node refuses an explicit `undefined`.
+/// other type is refused.
 fn message_text(
     actual: &crate::gc::RuntimeHandle<'_>,
     expected: &crate::gc::RuntimeHandle<'_>,
     message: f64,
 ) -> Option<String> {
-    if crate::value::JSValue::from_bits(message.to_bits()).is_undefined() {
+    if is_no_message(message) {
         return None;
     }
     if is_string_value(message) {
@@ -784,7 +793,7 @@ fn expects_error(thrown: Option<f64>, expected: f64, message: f64, operator: &st
             [
                 actual.get_nanbox_f64(),
                 matcher.get_nanbox_f64(),
-                given_or_undefined(label.get_nanbox_f64()),
+                given_message(label.get_nanbox_f64()),
             ],
             &mismatch,
             operator,
@@ -987,7 +996,7 @@ pub extern "C" fn js_assert_ok(value: f64, message: f64) -> f64 {
         return undefined_f64();
     }
     let absent = is_null_or_undefined(message);
-    let message = if absent { undefined_f64() } else { message };
+    let message = if absent { no_message() } else { message };
     let expected = f64::from_bits(crate::value::JSValue::bool(true).bits());
     fail_assertion(
         [value, expected, message],

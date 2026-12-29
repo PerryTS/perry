@@ -187,7 +187,7 @@ pub fn lower_native_module_dispatch(
             }
             let lowered = rooted_args[i].clone();
             match kind {
-                NativeArgKind::F64 => {
+                NativeArgKind::F64 | NativeArgKind::F64OrHole => {
                     llvm_args.push((DOUBLE, lowered));
                     arg_types.push(DOUBLE);
                 }
@@ -228,6 +228,11 @@ pub fn lower_native_module_dispatch(
                         DOUBLE,
                         double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
                     ));
+                    arg_types.push(DOUBLE);
+                }
+                NativeArgKind::F64OrHole => {
+                    let hole = double_literal(f64::from_bits(crate::nanbox::TAG_HOLE));
+                    llvm_args.push((DOUBLE, hole));
                     arg_types.push(DOUBLE);
                 }
                 NativeArgKind::StrPtr | NativeArgKind::PtrI64 => {
