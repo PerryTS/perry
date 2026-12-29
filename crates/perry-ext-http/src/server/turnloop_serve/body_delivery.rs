@@ -226,7 +226,7 @@ fn end_feed(id: &RootedSocket, state: f64) {
     }
     // Still answering: `complete_response` decides. Already closing: it did.
     let waiting = with_conn(id, |c| c.active.is_none() && !c.closing).unwrap_or(false);
-    if !waiting || !feed.reuse {
+    if !waiting || feed.reuse.is_none() {
         return;
     }
     let decision = with_conn(id, |c| {
@@ -242,7 +242,7 @@ fn end_feed(id: &RootedSocket, state: f64) {
     match decision {
         Some(Some(turn)) => {
             decode_after(id, Some(turn));
-            arm_idle_close(id);
+            inactivity::arm_idle_close(id);
         }
         Some(None) => finish_and_close(id),
         None => {}

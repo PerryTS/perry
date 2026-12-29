@@ -265,10 +265,19 @@ fn call_method_no_args(receiver: f64, name: crate::runtime_state_key::NamedState
     unsafe { name.call_value(receiver.get_nanbox_f64(), std::ptr::null(), 0) }
 }
 
+/// The web stream's reader gives up, node's `destroyer(stream, reason)`: without
+/// a reason a stream that is not finished gets an AbortError.
 fn destroy_foreign_readable(stream: f64, reason: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let reason = scope.root_nanbox_f64(reason);
+    if crate::value::js_is_truthy(reason.get_nanbox_f64()) == 0
+        && (js_node_stream_is_readable(stream.get_nanbox_f64()).to_bits() == TAG_TRUE
+            || js_node_stream_is_writable(stream.get_nanbox_f64()).to_bits() == TAG_TRUE)
+    {
+        reason.set_nanbox_f64(crate::event_target::abort::js_abort_error_value());
+    }
+    release_request_socket(&stream);
     let args = [reason.get_nanbox_f64()];
     unsafe {
         let _ = crate::runtime_state_key!(b"destroy").call_value(

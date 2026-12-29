@@ -16,6 +16,43 @@ pub(super) fn start(id: &RootedSocket, server: i64) {
     }
 }
 
+impl Conn {
+    /// Since when an answered request's body waits for its client.
+    pub(super) fn idle_in_body(&self) -> Option<Instant> {
+        self.feed.as_ref()?.reuse
+    }
+
+    /// Every byte counts for the limit of an answered request, also those of a
+    /// chunk's size line or of a trailer.
+    pub(super) fn renew_idle_in_body(&mut self, bytes: &[u8]) {
+        if !bytes.is_empty()
+            && let Some(since) = self.feed.as_mut().and_then(|feed| feed.reuse.as_mut())
+        {
+            *since = Instant::now();
+            self.idle_heard = false;
+        }
+    }
+}
+
+/// Close a connection that became idle after the interval its server has now.
+/// The connection is already reusable, so a throwing accessor leaves it open
+/// without a limit, as in node.
+pub(super) fn arm_idle_close(id: &RootedSocket) {
+    let server = with_conn(id, |c| {
+        let idle = matches!(c.clock, Clock::KeepAlive(_)) || c.idle_in_body().is_some();
+        (idle && !c.closing).then(|| c.server.address())
+    });
+    let Some(Some(server)) = server else { return };
+    let idle = limits::idle_limit(server);
+    if idle > 0 {
+        with_conn(id, |c| {
+            c.idle_close_ms = idle;
+            c.idle_heard = false;
+        });
+        refresh_deadline(id);
+    }
+}
+
 /// The time left, when the timeout is what limits the connection: between two
 /// requests the keep-alive limit takes its place.
 pub(super) fn left(id: &RootedSocket) -> Option<Duration> {
@@ -26,7 +63,8 @@ pub(super) fn left(id: &RootedSocket) -> Option<Duration> {
         !(c.handshaking
             || c.websocket
             || c.destroyed
-            || matches!(c.clock, Clock::KeepAlive(_)) && c.idle_close_ms > 0)
+            || (matches!(c.clock, Clock::KeepAlive(_)) || c.idle_in_body().is_some())
+                && c.idle_close_ms > 0)
     })
     .filter(|own| *own)?;
     net::inactivity_left(id.value())
@@ -57,10 +95,10 @@ pub(crate) fn watch(socket: f64, response: f64) {
 
 /// node's `socketOnTimeout`: the request, the response and the server hear the
 /// timeout. Whether one of them listens, and so decides about the socket.
-pub(super) fn heard(id: &RootedSocket) -> bool {
-    let Some((server, active)) = with_conn(id, |c| {
-        (c.server, c.active.as_ref().map(|a| a.request_handle))
-    }) else {
+fn heard(id: &RootedSocket) -> bool {
+    let Some((server, answering, receiving)) =
+        with_conn(id, |c| (c.server, c.active.is_some(), c.feed.is_some()))
+    else {
         return true;
     };
     let ServerOwner::Http(_) = server else {
@@ -69,11 +107,13 @@ pub(super) fn heard(id: &RootedSocket) -> bool {
     let scope = TransientRootScope::enter();
     let server = scope.root_nanbox(object::value(server.address()));
     let undefined = f64::from_bits(JsValue::UNDEFINED.bits());
-    let request = scope.root_nanbox(match active {
-        Some(request) if request != 0 => object::value(request),
-        _ => undefined,
+    // node's `parser.incoming` while its body is not all here, answered or not.
+    let request = scope.root_nanbox(if receiving {
+        net::own_get(net::state(id.value()), body_delivery::INCOMING_KEY)
+    } else {
+        undefined
     });
-    let response = scope.root_nanbox(if active.is_some() {
+    let response = scope.root_nanbox(if answering {
         net::own_get(net::state(id.value()), RESPONSE)
     } else {
         undefined
@@ -96,6 +136,20 @@ pub(super) fn ended(id: &RootedSocket) {
     if !heard(id) {
         destroy_connection(id);
     }
+    socket_hears(id);
+}
+
+/// The keep-alive limit ended, in node a timeout of the socket too.
+pub(super) fn idle_ended(id: &RootedSocket) {
+    if heard(id) {
+        with_conn(id, |c| c.idle_heard = true);
+    } else {
+        finish_and_close(id);
+    }
+    socket_hears(id);
+}
+
+fn socket_hears(id: &RootedSocket) {
     emit(id.value(), f64::from_bits(JsValue::UNDEFINED.bits()));
     if id.is_current() {
         refresh_deadline(id);
