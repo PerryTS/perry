@@ -32,10 +32,7 @@ impl PCSTR {
     ///
     /// The `PCSTR`'s pointer needs to be valid for reads up until and including the next `\0`.
     pub unsafe fn as_bytes(&self) -> &[u8] {
-        unsafe {
-            let len = strlen(*self);
-            core::slice::from_raw_parts(self.0, len)
-        }
+        unsafe { core::ffi::CStr::from_ptr(self.0.cast()).to_bytes() }
     }
 
     /// Copy the `PCSTR` into a Rust `String`.

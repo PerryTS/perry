@@ -33,6 +33,9 @@ fn current_source() -> Source {
 }
 
 /// `application:openURLs:`, an `NSArray<NSURL *>`.
+///
+/// # Safety
+/// `urls` is null or a live `NSArray` of `NSURL`, and the caller is on the main thread.
 pub unsafe fn dispatch_open_urls(urls: *const AnyObject) {
     if urls.is_null() {
         return;
@@ -44,6 +47,9 @@ pub unsafe fn dispatch_open_urls(urls: *const AnyObject) {
 }
 
 /// The `kAEGetURL` Apple Event, whose direct parameter is the URL string.
+///
+/// # Safety
+/// `event` is null or a live `NSAppleEventDescriptor`, and the caller is on the main thread.
 pub unsafe fn dispatch_apple_event_url(event: *const AnyObject) {
     if event.is_null() {
         return;
@@ -68,6 +74,10 @@ pub unsafe fn dispatch_apple_event_url(event: *const AnyObject) {
 /// Called once from `app_run` after the AppDelegate is in place. The
 /// `selector` we register fires `apple_event_get_url:withReplyEvent:`
 /// on the AppDelegate, which forwards to `dispatch_apple_event_url`.
+///
+/// # Safety
+/// `delegate` is an object that answers `apple_event_get_url:withReplyEvent:` and is never
+/// released, because the event manager does not retain it.
 pub unsafe fn install_apple_event_handler(delegate: *const AnyObject) {
     use objc2::runtime::AnyClass;
     let mgr_cls = AnyClass::get(c"NSAppleEventManager").unwrap();

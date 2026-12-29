@@ -245,6 +245,70 @@ fn l4_a_live_family_makes_what_it_requires_live() {
     assert!(!r.live("regex_engine"));
 }
 
+const PROTO_HELD: &str = "L2:EventTarget.prototype is held as a value";
+
+#[test]
+fn a_question_about_a_prototype_holds_no_value() {
+    // The read of a getter `performance` inherits asks each interface
+    // prototype for a write of the key; the program names none of them.
+    let r = reach("console.log(performance.timeOrigin > 0);\n");
+    assert!(r.live("perf_hooks"), "{:?}", r.dump_lines());
+    assert_ne!(
+        reason(&r, "event_target"),
+        PROTO_HELD,
+        "{:?}",
+        r.dump_lines()
+    );
+}
+
+#[test]
+fn a_prototype_the_program_holds_is_held_whenever_it_is_asked() {
+    // The questions come before the value and after it.
+    for src in [
+        "const t = performance.now();\n\
+         const p: any = Object.getPrototypeOf(Object.getPrototypeOf(performance));\n\
+         console.log(t >= 0, typeof p);\n",
+        "const p: any = Object.getPrototypeOf(Object.getPrototypeOf(performance));\n\
+         console.log(performance.now() >= 0, typeof p);\n",
+        // Held only once a store puts it into a field.
+        "const o: any = { p: null };\n\
+         const t = performance.now();\n\
+         o.p = Object.getPrototypeOf(Object.getPrototypeOf(performance));\n\
+         console.log(t >= 0, typeof o.p);\n",
+    ] {
+        let r = reach(src);
+        assert_eq!(
+            reason(&r, "event_target"),
+            PROTO_HELD,
+            "{src}{:?}",
+            r.dump_lines()
+        );
+    }
+}
+
+/// A token first named by a question becomes held when a rule names it as a
+/// value, and when it arrives in a set by its number alone. Control
+/// `heldarrival`: the arrival is ignored.
+#[test]
+fn an_asked_token_is_held_once_a_set_receives_it() {
+    use crate::model::TokKind;
+    for ignored in [false, true] {
+        let mut m = super::copy_solver_model();
+        m.held_arrival_sabotage = ignored;
+        let kind = TokKind::native_proto("EventTarget");
+        let asked = m.tok_asked(kind.clone());
+        assert!(!m.toks.held(asked));
+        let n = m.node_l("value");
+        m.add_tok(n, asked);
+        assert_eq!(m.toks.held(asked), !ignored);
+        // Asked again, it stays held; named as a value, it is held.
+        assert_eq!(m.tok_asked(kind.clone()), asked);
+        assert_eq!(m.toks.held(asked), !ignored);
+        assert_eq!(m.tok(kind), asked);
+        assert!(m.toks.held(asked));
+    }
+}
+
 #[test]
 fn l4_an_observed_entry_makes_what_it_declares_born_live() {
     // `TextEncoder` declares the birth of a Uint8Array.

@@ -342,6 +342,10 @@ fn duplicate_std_handle(fd: usize) -> io::Result<OwnedHandle> {
 }
 
 fn duplicate_fd(fd: i32) -> io::Result<OwnedHandle> {
+    // A descriptor of `fs.openSync` is an entry of the registry, not of the CRT.
+    if let Some(file) = crate::fs::try_clone_registered_fd(fd) {
+        return duplicate_handle(file.as_raw_handle() as HANDLE);
+    }
     let handle = unsafe { libc::get_osfhandle(fd) } as HANDLE;
     duplicate_handle(handle)
 }

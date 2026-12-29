@@ -89,7 +89,7 @@ fn join_slash(base: &str, child: &str) -> String {
     if child.is_empty() || child == "." {
         return normalize_slashes(base);
     }
-    if Path::new(child).is_absolute() {
+    if Path::new(child).has_root() {
         return normalize_slashes(child);
     }
     let base = trim_trailing_slashes(base);
@@ -105,7 +105,7 @@ fn join_slash(base: &str, child: &str) -> String {
 #[cfg(feature = "regex-engine")]
 fn absolutize_slash(path: &str) -> String {
     let normalized = normalize_slashes(path);
-    if Path::new(&normalized).is_absolute() {
+    if Path::new(&normalized).has_root() {
         normalized
     } else {
         join_slash(&current_dir_slashes(), &normalized)
@@ -175,17 +175,7 @@ fn decode_string_or_file_url(value: f64) -> Option<String> {
     if protocol != "file:" {
         return None;
     }
-    unsafe {
-        crate::fs::validate::validate_file_url_path_object(obj);
-    }
-    let pathname = crate::url::href::component_of(
-        obj as *mut crate::object::ObjectHeader,
-        crate::url::href::Component::Pathname,
-    );
-    if pathname.is_empty() {
-        return None;
-    }
-    Some(crate::string::form_codec::url_decode(&pathname))
+    Some(crate::url_hooks::file_url_to_path_string(value))
 }
 
 fn array_ptr_from_value(value: f64) -> Option<*const crate::array::ArrayHeader> {
@@ -272,7 +262,7 @@ fn compile_exclude_patterns_result<'s>(
             ));
         };
         let normalized = normalize_slashes(&pattern);
-        let absolute = if Path::new(&normalized).is_absolute() {
+        let absolute = if Path::new(&normalized).has_root() {
             normalized
         } else {
             join_slash(cwd_actual, &normalized)
@@ -646,7 +636,7 @@ fn glob_match(found: Found, cwd_display: &str) -> FsGlobMatch {
     fn text(part: Option<&std::ffi::OsStr>) -> std::borrow::Cow<'_, str> {
         part.unwrap_or_default().to_string_lossy()
     }
-    let is_absolute = Path::new(&found.path).is_absolute();
+    let is_absolute = Path::new(&found.path).has_root();
     // The cwd itself and what lies above it are named by their real place.
     let outside = found.path == "." || found.path.starts_with("..");
     let named = Path::new(if outside { &found.actual } else { &found.path });
@@ -661,6 +651,26 @@ fn glob_match(found: Found, cwd_display: &str) -> FsGlobMatch {
         output: found.path,
         actual_path: found.actual,
         kind: found.kind,
+    }
+}
+
+/// The walk joins with `/`; `fs.glob` answers with the separator of the system.
+#[cfg(feature = "regex-engine")]
+fn native_separators(path: &str) -> String {
+    if cfg!(windows) {
+        path.replace('/', "\\")
+    } else {
+        path.to_string()
+    }
+}
+
+#[cfg(feature = "regex-engine")]
+fn fs_glob_match(found: Found, cwd_display: &str) -> FsGlobMatch {
+    let entry = glob_match(found, cwd_display);
+    FsGlobMatch {
+        output: native_separators(&entry.output),
+        dirent_parent: native_separators(&entry.dirent_parent),
+        ..entry
     }
 }
 
@@ -692,9 +702,9 @@ fn excluded_by_function(
                 actual: found.actual.clone(),
                 kind: found.kind,
             };
-            glob_entry_value(&glob_match(found, &options.cwd_display), true)
+            glob_entry_value(&fs_glob_match(found, &options.cwd_display), true)
         } else {
-            string_value(text.as_bytes())
+            string_value(native_separators(text).as_bytes())
         };
         let arg = scope.root_nanbox_f64(arg);
         crate::closure::js_closure_call1(
@@ -719,8 +729,9 @@ impl Visitor for FsGlobVisitor<'_, '_> {
         if !self.matches.contains_key(&found.path)
             && !excluded_by_patterns(&found.actual, self.options)?
         {
-            let entry = glob_match(found, &self.options.cwd_display);
-            self.matches.insert(entry.output.clone(), entry);
+            let path = found.path.clone();
+            let entry = fs_glob_match(found, &self.options.cwd_display);
+            self.matches.insert(path, entry);
         }
         Ok(())
     }

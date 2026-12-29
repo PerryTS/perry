@@ -5523,7 +5523,6 @@ dependencies = [
  "libshumate",
  "perry-audio-miniaudio",
  "perry-ffi",
- "perry-runtime",
  "perry-ui",
  "webkit6",
  "zbus",
@@ -5580,7 +5579,6 @@ dependencies = [
  "objc2-foundation",
  "objc2-ui-kit",
  "perry-ffi",
- "perry-runtime",
  "perry-ui",
  "perry-ui-apple",
 ]
@@ -5596,7 +5594,6 @@ dependencies = [
  "objc2-foundation",
  "objc2-ui-kit",
  "perry-ffi",
- "perry-runtime",
  "perry-ui",
  "perry-ui-apple",
 ]
@@ -5610,7 +5607,6 @@ dependencies = [
  "objc2",
  "objc2-foundation",
  "perry-ffi",
- "perry-runtime",
  "perry-ui",
  "perry-ui-apple",
 ]
@@ -5655,6 +5651,7 @@ dependencies = [
  "semver",
  "sha2 0.11.3",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

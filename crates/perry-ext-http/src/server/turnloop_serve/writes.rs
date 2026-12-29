@@ -41,11 +41,15 @@ pub(super) fn write_two_notified(
         None if empty => return false,
         None => 0,
     };
+    write_two(conn_id, head, bytes, user);
+    armed
+}
+
+pub(super) fn write_two(conn_id: &RootedSocket, head: &[u8], bytes: &[u8], user: u64) {
     if conn_id
         .write_two(head, bytes, user)
         .is_some_and(|result| result.is_err())
     {
         destroy_connection(conn_id)
     }
-    armed
 }

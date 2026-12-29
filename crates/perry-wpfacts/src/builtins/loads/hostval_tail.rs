@@ -163,7 +163,7 @@ pub(crate) fn pn151_note(arm: &str, n: &str) {
     }
 }
 
-/// PN151 what-if Rule B (env PERRY_PN151_RULEB=1): a node module object or
+/// PN151 Rule B: a node module object or
 /// `process` is described by its realm declaration (realm-v1.json, dumped
 /// from the runtime; its shape lists own and inherited keys). A named key
 /// the declaration lacks is absent: `undefined`, or what a write of the key
@@ -233,6 +233,32 @@ pub(super) fn pn151_ruleb_load(
             true
         }
     }
+}
+
+/// Rule R-HOLDER-WRITTEN (ECMA-262 10.1.8.1 OrdinaryGet step 3: a member
+/// the object does not own is found on its [[Prototype]]; 10.1.6.3
+/// ValidateAndApplyPropertyDescriptor: a configurable property there is
+/// replaced). The declaration of a host object lists its own and its
+/// inherited members alike, so a member it inherits lives on its interface
+/// prototype: a read or a call the declaration answers asks the object
+/// itself (`opaque_written`) and that prototype for a write of the key.
+/// Values the records name reach `miss`, and a later write replays it.
+/// True: a write of a value no record names may hold the key; the caller
+/// gives the opaque answer.
+pub fn holder_written(m: &mut Model, t: Tok, a: Atom, miss: NativeMiss) -> bool {
+    let own = opaque_written(m, t, a, miss);
+    if m.holder_written_sabotage {
+        return own;
+    }
+    let proto = m
+        .native_shape(t)
+        .and_then(|s| members::realm_entry(s.name))
+        .and_then(members::interface_proto);
+    let chain = match proto {
+        Some(p) => !intrinsic_miss_on(m, Some(p), a, miss),
+        None => false,
+    };
+    own || chain
 }
 
 /// Did the program write key `a` onto an interface prototype on the declared

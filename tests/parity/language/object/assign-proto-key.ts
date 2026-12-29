@@ -1,4 +1,4 @@
-// parity-env: PERRY_ALLOW_COMPUTED_PROTO_WRITES=1
+// parity-compile-argv: --allow-computed-proto-writes
 // DECISIONS 217: this case writes "__proto__" through a copied key; the flag gives
 // the Node treatment tested here.
 const val = (v: any): string => (typeof v === "string" ? JSON.stringify(v) : typeof v === "function" ? "function" : v !== null && typeof v === "object" ? show(v) : Object.is(v, -0) ? "-0" : String(v));

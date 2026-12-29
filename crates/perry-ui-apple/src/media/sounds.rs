@@ -87,9 +87,6 @@ struct VoiceEntry {
     /// AVAudioUnitEQ with one low-pass band, bypassed until `setLowpass` gives a cutoff.
     lowpass: Option<Retained<AnyObject>>,
     sound_idx: usize,
-    #[allow(dead_code)]
-    // carries the sound's bus handle (read from SoundEntry.bus_handle) into the voice; kept so the value chain stays intact
-    bus_handle: f64,
     is_playing: bool,
     is_paused: bool,
     looping: bool,
@@ -606,7 +603,6 @@ pub extern "C" fn perry_audio_play(
             varispeed: varispeed_opt,
             lowpass: lowpass_opt,
             sound_idx,
-            bus_handle: bus_h,
             is_playing: true,
             is_paused: false,
             looping,
@@ -1369,9 +1365,7 @@ fn reapply_solo_state() {
         let buses = b.borrow();
         for (i, slot) in buses.iter().enumerate() {
             if let Some(entry) = slot.as_ref() {
-                let effective: f32 = if entry.muted {
-                    0.0
-                } else if any_solo && !audible.contains(&i) {
+                let effective: f32 = if entry.muted || (any_solo && !audible.contains(&i)) {
                     0.0
                 } else {
                     entry.volume

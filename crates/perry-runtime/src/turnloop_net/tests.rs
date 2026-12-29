@@ -324,6 +324,23 @@ fn a_full_loopback_exchange_moves_real_bytes_both_ways() {
     );
 }
 
+/// `server.listen(port)` binds `::`, and Node serves IPv4 clients on it too.
+#[test]
+fn a_listener_on_the_ipv6_wildcard_accepts_an_ipv4_peer() {
+    let _fixture = Fixture::start();
+    let server = 1;
+    let wildcard = "[::]:0".parse().unwrap();
+    let local = super::tcp_listen(server, SUBSYSTEM, wildcard, 128, false, true)
+        .expect("bind the wildcard");
+    super::accept_start(server).expect("multishot accept");
+    let _peer = std::net::TcpStream::connect(("127.0.0.1", local.port())).expect("IPv4 connect");
+    assert!(pump_until(|events| {
+        events
+            .iter()
+            .any(|e| e.kind == NET_ACCEPT && e.id == server)
+    }));
+}
+
 #[test]
 fn half_close_ends_the_write_side_and_the_peer_sees_eof() {
     let _fixture = Fixture::start();

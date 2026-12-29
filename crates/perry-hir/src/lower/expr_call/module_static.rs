@@ -1081,27 +1081,16 @@ pub(super) fn try_module_static_methods(
                             encoding,
                         }));
                     }
-                    // `Buffer.compare(a, b)` returns -1/0/1. The runtime
-                    // dispatch already handles `a.compare(b)` as an
-                    // instance method routing through `js_buffer_compare`.
-                    // Synthesize that form so we don't need a dedicated
-                    // HIR variant or runtime entry point.
-                    "compare" if args.len() >= 2 => {
-                        let mut iter = args.into_iter();
-                        let a = iter.next().unwrap();
-                        let b = iter.next().unwrap();
-                        return Ok(Ok(Expr::Call {
-                            byte_end: 0,
-                            callee: Box::new(Expr::PropertyGet {
-                                byte_end: 0,
-                                byte_offset: crate::lower::call_token(call),
-                                object: Box::new(a),
-                                property: "compare".to_string(),
-                            }),
-                            args: vec![b],
-                            type_args: vec![],
+                    // `Buffer.compare(a, b)` is a call of the static: it reads no
+                    // property of `a` (`js_buffer_compare_values`).
+                    "compare" => {
+                        return Ok(Ok(Expr::NativeMethodCall {
                             byte_offset: crate::lower::call_token(call),
-                            callee_text: None,
+                            module: "buffer".to_string(),
+                            class_name: None,
+                            object: None,
+                            method: "compare".to_string(),
+                            args,
                         }));
                     }
                     _ => {} // Fall through to generic handling

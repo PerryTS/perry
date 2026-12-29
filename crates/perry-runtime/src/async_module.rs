@@ -392,7 +392,10 @@ extern "C" fn import_fulfilled(c: *const ClosureHeader, _this: JsThis, _value: f
         } else {
             *(*m).namespace
         };
-        promise::js_promise_resolve(promise_ptr(result), namespace);
+        // ECMA-262 13.3.10.1.1 ContinueDynamicImport step 6.d calls the
+        // capability's resolve function on the namespace: a module that
+        // exports a callable `then` is a thenable (27.2.1.3.2 steps 9-13).
+        promise::assimilate::promise_resolve_assimilating(promise_ptr(result), namespace);
     }
     UNDEFINED
 }

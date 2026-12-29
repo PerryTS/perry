@@ -110,7 +110,10 @@ fn stdin_reader_wakes_the_event_loop_instead_of_waiting_for_the_idle_cap() {
     let mut latencies = Vec::new();
     for i in 0..3 {
         let sent = Instant::now();
-        writeln!(stdin, "chunk{i}").expect("write stdin");
+        // One write: `writeln!` sends the text in parts, and the child may read one.
+        stdin
+            .write_all(format!("chunk{i}\n").as_bytes())
+            .expect("write stdin");
         stdin.flush().expect("flush stdin");
         let (line, arrived) = rx
             .recv_timeout(Duration::from_secs(10))

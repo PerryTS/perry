@@ -167,13 +167,11 @@ pub(crate) fn reap_in_flight_requests() {
     );
     for owner in servers {
         let mut index = 0;
-        loop {
-            let Some((request, response)) = with_base_server(object_handle(owner.get()), |s| {
-                s.in_flight.get(index).map(|e| e.values(owner.get()))
-            })
-            .flatten() else {
-                break;
-            };
+        while let Some((request, response)) = with_base_server(object_handle(owner.get()), |s| {
+            s.in_flight.get(index).map(|e| e.values(owner.get()))
+        })
+        .flatten()
+        {
             // Reading a response's fields below can allocate, or run a getter.
             let request = roots.root_nanbox(request);
             let response = roots.root_nanbox(response);

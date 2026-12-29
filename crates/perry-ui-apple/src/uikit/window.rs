@@ -12,7 +12,7 @@ use objc2_ui_kit::{
 pub fn key_window() -> Option<Retained<UIWindow>> {
     let app = UIApplication::sharedApplication(MainThreadMarker::new()?);
     let behind = |window: &Retained<UIWindow>| {
-        let background = window.windowScene().map_or(true, |scene| {
+        let background = window.windowScene().is_none_or(|scene| {
             scene.activationState() != UISceneActivationState::ForegroundActive
         });
         // UIUserInterfaceActiveAppearanceActive = 1

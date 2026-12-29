@@ -1388,6 +1388,66 @@ fn a_defined_hole_fill_keeps_the_field_guard_bit_clear() {
     });
 }
 
+/// The fields of an HTTP head: a reserved key without a value is none of them,
+/// the others come in order, and a key outside the layout is not proven plain.
+#[test]
+fn http_head_fields_leave_out_a_reserved_key_without_a_value() {
+    crate::gc::initialize_runtime_fixture();
+    let fields = |obj: *mut ObjectHeader| unsafe {
+        let mut out = [0u64; 8];
+        let value = crate::js_nanbox_pointer(obj as i64);
+        let count = crate::object::node_http_plain_fields::js_node_http_plain_fields(
+            value,
+            out.as_mut_ptr(),
+            4,
+        );
+        (count >= 0).then(|| {
+            out[..2 * count as usize]
+                .chunks_exact(2)
+                .map(|pair| {
+                    let name = crate::JSValue::from_bits(pair[0]).as_string_ptr();
+                    (
+                        name == H_A.string,
+                        name == H_B.string,
+                        f64::from_bits(pair[1]),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let [object, later_first] = [(), ()].map(|()| {
+        scope.root_raw_mut_ptr(unsafe {
+            crate::object::layout_desc::perry_alloc_literal_layout(std::ptr::addr_of!(
+                LITERAL_FAMILY
+            ))
+        })
+    });
+    object.with_mut_ptr(|obj: *mut ObjectHeader| {
+        assert_eq!(fields(obj), Some(vec![]));
+        js_object_set_field_by_name(obj, H_A.string, 23.0);
+        assert_eq!(fields(obj), Some(vec![(true, false, 23.0)]));
+        js_object_set_field_by_name(obj, H_B.string, 29.0);
+        assert_eq!(
+            fields(obj),
+            Some(vec![(true, false, 23.0), (false, true, 29.0)])
+        );
+    });
+    // Filled out of order, a key keeps its slot apart from its place.
+    later_first.with_mut_ptr(|obj: *mut ObjectHeader| {
+        js_object_set_field_by_name(obj, H_B.string, 23.0);
+        assert_eq!(fields(obj), None);
+    });
+    let extra = scope.root_string_ptr(crate::string::js_string_from_bytes(
+        b"holes_extra".as_ptr(),
+        11,
+    ));
+    object.with_mut_ptr(|obj: *mut ObjectHeader| {
+        extra.with_const_ptr(|name| js_object_set_field_by_name(obj, name, 31.0));
+    });
+    object.with_mut_ptr(|obj: *mut ObjectHeader| assert_eq!(fields(obj), None));
+}
+
 /// An out-of-order fill of an optional key (a later key present) steps the
 /// object to the sibling key list that lists the filled key last, every key
 /// at its slot (`shapes::fill_last`): no overflow, node's order, and the

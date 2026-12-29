@@ -41,7 +41,6 @@ struct FrameData {
     width: i32,
     height: i32,
     format: String,
-    stride: i32,
 }
 
 pub fn create() -> i64 {
@@ -242,13 +241,13 @@ fn yuy2_to_rgb(data: &[u8], width: usize, _height: usize) -> Vec<u8> {
         let y2 = data[i + 2] as f64;
         let v = data[i + 3] as f64 - 128.0;
 
-        let r1 = (y1 + 1.402 * v).max(0.0).min(255.0) as u8;
-        let g1 = (y1 - 0.344 * u - 0.714 * v).max(0.0).min(255.0) as u8;
-        let b1 = (y1 + 1.772 * u).max(0.0).min(255.0) as u8;
+        let r1 = (y1 + 1.402 * v).clamp(0.0, 255.0) as u8;
+        let g1 = (y1 - 0.344 * u - 0.714 * v).clamp(0.0, 255.0) as u8;
+        let b1 = (y1 + 1.772 * u).clamp(0.0, 255.0) as u8;
 
-        let r2 = (y2 + 1.402 * v).max(0.0).min(255.0) as u8;
-        let g2 = (y2 - 0.344 * u - 0.714 * v).max(0.0).min(255.0) as u8;
-        let b2 = (y2 + 1.772 * u).max(0.0).min(255.0) as u8;
+        let r2 = (y2 + 1.402 * v).clamp(0.0, 255.0) as u8;
+        let g2 = (y2 - 0.344 * u - 0.714 * v).clamp(0.0, 255.0) as u8;
+        let b2 = (y2 + 1.772 * u).clamp(0.0, 255.0) as u8;
 
         rgb.push(r1);
         rgb.push(g1);
@@ -338,9 +337,9 @@ fn nv12_to_rgb(data: &[u8], width: usize, height: usize) -> Vec<u8> {
             let u = uv_plane[uv_idx] as f64 - 128.0;
             let v = uv_plane[uv_idx + 1] as f64 - 128.0;
 
-            let r = (y_val + 1.402 * v).max(0.0).min(255.0) as u8;
-            let g = (y_val - 0.344 * u - 0.714 * v).max(0.0).min(255.0) as u8;
-            let b = (y_val + 1.772 * u).max(0.0).min(255.0) as u8;
+            let r = (y_val + 1.402 * v).clamp(0.0, 255.0) as u8;
+            let g = (y_val - 0.344 * u - 0.714 * v).clamp(0.0, 255.0) as u8;
+            let b = (y_val + 1.772 * u).clamp(0.0, 255.0) as u8;
 
             rgb.push(r);
             rgb.push(g);
@@ -370,9 +369,9 @@ fn i420_to_rgb(data: &[u8], width: usize, height: usize) -> Vec<u8> {
             let u = u_plane[(y / 2) * (width / 2) + (x / 2)] as f64 - 128.0;
             let v = v_plane[(y / 2) * (width / 2) + (x / 2)] as f64 - 128.0;
 
-            let r = (y_val + 1.402 * v).max(0.0).min(255.0) as u8;
-            let g = (y_val - 0.344 * u - 0.714 * v).max(0.0).min(255.0) as u8;
-            let b = (y_val + 1.772 * u).max(0.0).min(255.0) as u8;
+            let r = (y_val + 1.402 * v).clamp(0.0, 255.0) as u8;
+            let g = (y_val - 0.344 * u - 0.714 * v).clamp(0.0, 255.0) as u8;
+            let b = (y_val + 1.772 * u).clamp(0.0, 255.0) as u8;
 
             rgb.push(r);
             rgb.push(g);
@@ -438,7 +437,6 @@ fn create_pipeline(
                     .get::<&str>("format")
                     .unwrap_or("UNKNOWN")
                     .to_string();
-                let stride = structure.get::<i32>("stride").unwrap_or(width * 3);
 
                 let map = buffer
                     .map_readable()
@@ -450,7 +448,6 @@ fn create_pipeline(
                     width,
                     height,
                     format,
-                    stride,
                 });
 
                 Ok(gstreamer::FlowSuccess::Ok)

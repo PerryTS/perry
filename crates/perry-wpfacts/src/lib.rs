@@ -226,8 +226,7 @@ pub struct FactsConfig {
     /// OPTIMISTIC rule, default off, measurement only (owner 2026-11-12;
     /// `PERRY_FACTS_OPTIMISTIC_JSON_KEY=1`): `Model::json_key_optimistic`.
     pub optimistic_json_key: bool,
-    /// DECISIONS 217: `--allow-computed-proto-writes`
-    /// (`PERRY_ALLOW_COMPUTED_PROTO_WRITES=1`). On: a [[Set]] whose key is
+    /// DECISIONS 217: `--allow-computed-proto-writes`. On: a [[Set]] whose key is
     /// computed or copied may name `"__proto__"` where the key's values say so
     /// (the Node treatment, no runtime guard). Off (default): only the source
     /// literal `__proto__` stores under it; codegen guards the rest.
@@ -959,10 +958,21 @@ fn generate<'a>(
     g.m.ta_proto_sabotage = cfg.sabotage.as_deref() == Some("taproto");
     g.m.ta_slice_sabotage = cfg.sabotage.as_deref() == Some("sliceowner");
     g.m.view_species_sabotage = cfg.sabotage.as_deref() == Some("viewspecies");
+    g.m.ns_tag_sabotage = sabotage_names(cfg, "nstag");
+    g.m.null_end_sabotage = sabotage_names(cfg, "nullend");
+    g.m.ta_len_chain_sabotage = sabotage_names(cfg, "talenchain");
+    g.m.reflect_define_sabotage = sabotage_names(cfg, "reflectdefine");
+    g.m.desc_class_proto_sabotage = sabotage_names(cfg, "descclassproto");
+    g.m.static_callee_sabotage = sabotage_names(cfg, "staticcallee");
+    g.m.ns_default_name_sabotage = sabotage_names(cfg, "nsdefaultname");
+    g.m.err_proto_sabotage = sabotage_names(cfg, "errproto");
+    g.m.holder_written_sabotage = sabotage_names(cfg, "holderwritten");
+    g.m.held_arrival_sabotage = sabotage_names(cfg, "heldarrival");
     g.m.ta_from_sabotage = cfg.sabotage.as_deref() == Some("tafrom");
     g.m.bytes_operand_off = !perry_hir::fact_flags::switch_on("PERRY_FACTS_BYTES_OPERAND");
     g.m.bytes_operand_sabotage = cfg.sabotage.as_deref() == Some("bytesoperand");
     g.m.ta_birth_len_sabotage = cfg.sabotage.as_deref() == Some("tabirthlen");
+    g.m.owner_props_sabotage = cfg.sabotage.as_deref() == Some("ownermeta");
     g.m.abuf_len_off = std::env::var("PERRY_FACTS_ABUF_LEN").is_ok_and(|v| v == "0");
     g.m.abuf_view_sabotage = cfg.sabotage.as_deref() == Some("abufview");
     g.m.arr_cap_sabotage = matches!(cfg.sabotage.as_deref(), Some("arrcap" | "densebirth"));
@@ -2400,9 +2410,9 @@ pub fn typed_array_sites_enabled() -> bool {
     method_sites::typed_array_enabled()
 }
 
-/// `PERRY_PROGRAM_FACTS=0` turns the pass off (every fact off; digest 0).
-pub fn enabled_from_env() -> bool {
-    perry_hir::fact_flags::switch_on("PERRY_PROGRAM_FACTS")
+/// `--facts off` turns the pass off (every fact off; digest 0).
+pub fn enabled() -> bool {
+    !perry_hir::compile_settings::get().no_program_facts
 }
 
 /// Rule DYN-SRC is on unless `PERRY_FACTS_DYNSRC=0` (its A/B arm).

@@ -241,6 +241,14 @@ pub(crate) fn temporal_locale_string_at(
     let secs = (epoch_ms as i64).div_euclid(1000);
     let (year, month, day, hour, minute, second) = crate::date::timestamp_to_components(secs);
     let locale = crate::intl::locale_or_default(locale_arg, crate::intl::KIND_DATE_TIME);
+    let locale = match get_opt("numberingSystem") {
+        Some(ns) => {
+            let ns = ns.to_ascii_lowercase();
+            let (locale, ns) = numbering_system::resolve_numbering_system(&locale, Some(&ns));
+            locale_with_digits(locale, &ns)
+        }
+        None => locale,
+    };
 
     // #9414: the `dateStyle` / `timeStyle` arms go through the same `icu_style` as
     // `Intl.DateTimeFormat.prototype.format` (`format_ms_with_dtf_obj`), so both spellings of
@@ -307,7 +315,6 @@ pub(crate) fn temporal_locale_string_at(
         && tz_name_opt.is_none()
         && fractional_digits.is_none()
         && get_opt("calendar").is_none()
-        && get_opt("numberingSystem").is_none()
         && crate::intl::icu_dtf::default_calendar(&locale) == Some("gregory")
     {
         let (want_date, want_time) = match ctx {
@@ -344,6 +351,7 @@ pub(crate) fn temporal_locale_string_at(
             ],
             hour12,
             hour_cycle_in.as_deref(),
+            super::super::icu_dtf::TimeUse::default(),
         ) {
             return string_value(&parts.into_iter().map(|(_, v)| v).collect::<String>());
         }

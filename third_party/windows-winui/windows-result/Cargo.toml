@@ -19,3 +19,7 @@ std = []
 [package.metadata.docs.rs]
 default-target = "x86_64-pc-windows-msvc"
 targets = []
+
+# Added by Perry: a cfg that only the upstream workspace declares.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(windows_slim_errors)"] }

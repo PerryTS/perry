@@ -144,9 +144,9 @@ unsafe extern "C" fn upgraded(
 fn turn_until(mut done: impl FnMut() -> bool) {
     let until = Instant::now() + Duration::from_secs(10);
     while !done() {
-        assert!(Instant::now() < until, "HTTP upgrade stalled");
+        assert!(Instant::now() < until, "the exchange stalled");
         perry_runtime::event_pump::js_loop_turn_bounded(2);
-        crate::server::server::js_node_http_server_process_pending();
+        crate::server::http_server::js_node_http_server_process_pending();
         perry_runtime::promise::js_promise_run_microtasks();
     }
 }
@@ -160,7 +160,7 @@ fn n8_http_upgrade_preserves_socket_cell_read_and_binary_head_and_tail() {
         crate::server::ensure_gc_scanner_registered();
         let scope = TransientRootScope::enter();
         let holder = scope.root_addr(perry_runtime::object::js_object_alloc(0, 0) as i64);
-        let mut server = crate::server::server::HttpServer::with_handler(0);
+        let mut server = crate::server::http_server::HttpServer::with_handler(0);
         for (event, callback) in [
             ("connection", perry_ffi::js_function_info!(connection, 1; with_flags(perry_ffi::FN_BUILTIN))),
             ("upgrade", perry_ffi::js_function_info!(upgraded, 3; with_flags(perry_ffi::FN_BUILTIN))),
@@ -170,7 +170,7 @@ fn n8_http_upgrade_preserves_socket_cell_read_and_binary_head_and_tail() {
             server.listeners.insert(event.into(), vec![callback.get()]);
         }
         let server = perry_ffi::register_handle(server);
-        let (listener, port, _) = super::super::listen(server, "127.0.0.1", 0, 128, None, false.into(), true, 6000).unwrap();
+        let (listener, port, _) = super::super::listen(server, "127.0.0.1", 0, super::super::ListenOptions { backlog: 128, tls: None, bind: false.into(), no_delay: true, idle_close_ms: 6000 }).unwrap();
         let listener = scope.root_nanbox(listener);
         let (go, ready) = std::sync::mpsc::channel();
         let peer = std::thread::spawn(move || {
@@ -199,4 +199,128 @@ fn n8_http_upgrade_preserves_socket_cell_read_and_binary_head_and_tail() {
         perry_runtime::agent::retire_agent(agent);
         perry_ffi::drop_handle(server);
     }).join().unwrap();
+}
+
+thread_local! {
+    static ANSWERS: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Answers with a declared length: text, a long text, bytes and long bytes.
+unsafe extern "C" fn answer(
+    closure: *const RawClosureHeader,
+    _: JsThis,
+    _request: f64,
+    response: f64,
+) -> f64 {
+    use crate::server::{response_lean, response_methods};
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let holder = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let response = scope.root_nanbox(response);
+        let handle = || (response.get().to_bits() & crate::server::types::PTR_MASK) as i64;
+        let turn = ANSWERS.with(Cell::get);
+        let bytes = vec![b'a' + turn as u8; if turn % 2 == 0 { 3 } else { 100_000 }];
+        let body = scope.root_nanbox(if turn < 2 {
+            let text = perry_ffi::alloc_string(std::str::from_utf8(&bytes).unwrap());
+            f64::from_bits(JsValue::from_string_ptr(text.as_raw()).bits())
+        } else {
+            boxed(perry_ffi::alloc_buffer(&bytes) as i64)
+        });
+        // An ordinary object, as the literal of a program is.
+        let headers =
+            scope.root_nanbox(boxed(perry_runtime::object::js_object_alloc_plain(1) as i64));
+        net::own_set(headers.get(), "Content-Length", bytes.len() as f64);
+        assert!(response_lean::is_lean(handle()));
+        response_methods::write_head(handle(), &[200.0, headers.get()]);
+        assert!(response_lean::is_lean(handle()), "writeHead, answer {turn}");
+        response_methods::end(handle(), &[body.get()]);
+        assert!(response_lean::is_lean(handle()), "end, answer {turn}");
+        net::own_set(holder.get(), "response", response.get());
+        ANSWERS.with(|n| n.set(turn + 1));
+        undefined()
+    }
+}
+
+/// A plain answer never needs native state: neither its calls nor the end of
+/// the exchange attach one, and its bytes arrive whole.
+#[test]
+fn a_plain_answer_stays_on_its_object() {
+    std::thread::spawn(|| {
+        crate::test_runtime::install();
+        let agent = perry_runtime::agent::enter_worker_agent();
+        crate::server::ensure_gc_scanner_registered();
+        let scope = TransientRootScope::enter();
+        let holder = scope.root_addr(perry_runtime::object::js_object_alloc(0, 0) as i64);
+        let info = perry_ffi::js_function_info!(answer, 2; with_flags(perry_ffi::FN_BUILTIN));
+        let callback = scope.root_addr(perry_ffi::alloc_closure(info, 1) as i64);
+        unsafe {
+            let closure = callback.get() as *mut RawClosureHeader;
+            perry_ffi::set_closure_capture_f64(closure, 0, boxed(holder.get()));
+        }
+        // What `http.createServer(answer).listen(0, "127.0.0.1")` does.
+        let server = scope.root_addr(crate::server::http_server::js_node_http_create_server(
+            callback.get(),
+        ));
+        let call = |name: &'static [u8], args: &[f64]| unsafe {
+            perry_ffi::runtime_call(boxed(server.get()), name, args)
+        };
+        let host = perry_ffi::alloc_string("127.0.0.1").as_raw();
+        call(
+            b"listen",
+            &[0.0, f64::from_bits(JsValue::from_string_ptr(host).bits())],
+        );
+        turn_until(|| net::server_link(boxed(server.get())).is_ok_and(net::is_listening));
+        let port = net::own_get(call(b"address", &[]), "port");
+        let port = JsValue::from_bits(port.to_bits()).to_number() as u16;
+        let (done, answered) = std::sync::mpsc::channel();
+        let peer = std::thread::spawn(move || {
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            for turn in 0..4u8 {
+                stream
+                    .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                    .unwrap();
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    head.push(byte[0]);
+                }
+                let len = if turn % 2 == 0 { 3 } else { 100_000 };
+                let head = String::from_utf8(head).unwrap();
+                assert!(
+                    head.contains(&format!("Content-Length: {len}\r\n")),
+                    "{head}"
+                );
+                let mut body = vec![0; len];
+                stream.read_exact(&mut body).unwrap();
+                assert!(body.iter().all(|b| *b == b'a' + turn), "answer {turn}");
+                done.send(()).unwrap();
+            }
+            stream
+        });
+        for turn in 0..4 {
+            turn_until(|| answered.try_recv().is_ok());
+            // The turns that finish the exchange: callbacks, 'close', the reaper.
+            for _ in 0..5 {
+                perry_runtime::event_pump::js_loop_turn_bounded(2);
+                crate::server::http_server::js_node_http_server_process_pending();
+                perry_runtime::promise::js_promise_run_microtasks();
+            }
+            let response = net::own_get(boxed(holder.get()), "response").to_bits();
+            let handle = (response & crate::server::types::PTR_MASK) as i64;
+            assert!(!crate::server::http_server::has_in_flight_requests());
+            assert!(
+                crate::server::response_lean::is_lean(handle),
+                "after the exchange, answer {turn}"
+            );
+        }
+        drop(peer.join().unwrap());
+        call(b"close", &[]);
+        perry_runtime::agent::retire_agent(agent);
+    })
+    .join()
+    .unwrap();
 }

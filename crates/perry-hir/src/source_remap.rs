@@ -118,11 +118,38 @@ pub fn fingerprint() -> Option<String> {
         .map(|r| format!("{}\0{}", r.root.display(), r.target))
 }
 
+/// `real` the way Node spells a path: on Windows no verbatim prefix, which a
+/// canonical path has there, and `\\` between its components. Any other text is
+/// returned as is.
+fn node_spelling(real: &str) -> Cow<'_, str> {
+    let path = perry_abi::source_path::without_verbatim_prefix(real);
+    if is_drive_path(&path) && path.contains('/') {
+        return Cow::Owned(path.replace('/', r"\"));
+    }
+    path
+}
+
+/// Whether `path` starts with a Windows drive (`C:\` or `C:/`).
+fn is_drive_path(path: &str) -> bool {
+    matches!(path.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
+}
+
+/// Whether a baked path is a Windows one, whose separator is `\\`.
+pub(crate) fn is_windows_path(baked: &str) -> bool {
+    is_drive_path(baked) || baked.starts_with(r"\\")
+}
+
+/// The baked path of `name` in the baked directory `dir`.
+pub fn baked_child(dir: &str, name: &str) -> String {
+    let separator = if is_windows_path(dir) { '\\' } else { '/' };
+    format!("{dir}{separator}{name}")
+}
+
 /// The path to bake into the program for the module at `real`.
 pub fn baked_path(real: &str) -> Cow<'_, str> {
     match rebased(Path::new(real)) {
         Some(baked) => Cow::Owned(baked),
-        None => Cow::Borrowed(real),
+        None => node_spelling(real),
     }
 }
 
@@ -131,7 +158,7 @@ pub fn baked_path(real: &str) -> Cow<'_, str> {
 /// Stack-parsing libraries read the file name out of it (fastify-plugin names
 /// an anonymous plugin from the caller frame's path).
 pub fn commonjs_frame_label(baked: &str) -> String {
-    format!("{COMMONJS_FRAME}{})", baked.replace('\\', "/"))
+    format!("{COMMONJS_FRAME}{baked})")
 }
 
 /// The start of every [`commonjs_frame_label`]; no other function's display
@@ -142,7 +169,10 @@ pub const COMMONJS_FRAME: &str = "Object.<anonymous> (";
 pub fn baked_path_of(real: &Path) -> Cow<'_, str> {
     match rebased(real) {
         Some(baked) => Cow::Owned(baked),
-        None => real.to_string_lossy(),
+        None => match real.to_string_lossy() {
+            Cow::Borrowed(real) => node_spelling(real),
+            Cow::Owned(real) => Cow::Owned(node_spelling(&real).into_owned()),
+        },
     }
 }
 

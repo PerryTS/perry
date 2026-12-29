@@ -184,7 +184,7 @@ pub(super) fn emit(binary: &Path) -> Result<()> {
         let mut removed = false;
         for tool in ["llvm-objcopy", "objcopy"] {
             let mut command = std::process::Command::new(tool);
-            if std::env::var_os("PERRY_DEBUG_SYMBOLS").is_none() {
+            if !perry_hir::compile_settings::get().debug_symbols {
                 command.arg("--strip-debug");
             }
             match command

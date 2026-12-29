@@ -472,7 +472,7 @@ row: the test that reads one says what it does.
 | `PERRY_FACTS_ARRAY_STORE` | `0` | Writes into a proven array directly. |
 | `PERRY_FACTS_ARRAY_TIER` | `0` | Reads from a proven array directly. |
 | `PERRY_FACTS_BOUNDED_LOOPS` | `0` | Leaves out the collector check in a short loop without calls. |
-| `PERRY_FACTS_COLD` | `0` | Compiles functions that seem never to run for size. |
+| `PERRY_FACTS_COLD` | `0` | Compiles functions that seem never to run for size, and does not optimize them. |
 | `PERRY_FACTS_CONST_LENGTH` | `0` | Replaces the length of an array that never changes with a number. |
 | `PERRY_FACTS_DIRECT_NUMBER_CALLS` | `0` | Knows that a direct call returns a number. |
 | `PERRY_FACTS_FN_BASES` | `0` | Keeps the address of an array in a field over a whole method. |
@@ -816,7 +816,6 @@ Perry can run the start of a program at compile time and store the result in the
 
 | Variable | Values | What it does |
 |---|---|---|
-| `PERRY_DEPRECATED_ENV_TOLD` | `1` | Tells a `perry` that this one starts not to warn about deprecated variables. |
 | `PERRY_DEV_STATE` | file | Where a program under `perry dev` keeps its `State` values between restarts. |
 | `PERRY_WORKER_DATA` | JSON | Hands `workerData` to a worker that runs as a process. |
 | `PERRY_PROCESS_EXEC_ARGV` | JSON | Hands `process.execArgv` to a forked child. |

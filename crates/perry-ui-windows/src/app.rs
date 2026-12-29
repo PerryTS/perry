@@ -308,7 +308,6 @@ struct ShortcutEntry {
 }
 
 struct TimerEntry {
-    interval_ms: u32,
     callback: Callback,
 }
 
@@ -752,7 +751,7 @@ fn find_symbol(key: &str) -> Option<Key> {
         return None;
     };
     let scan = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::VkKeyScanW(unit) };
-    (scan != -1).then(|| Key {
+    (scan != -1).then_some(Key {
         code: scan as u16 & 0xFF,
         shift: scan & 0x100 != 0,
         control: scan & 0x200 != 0,
@@ -798,10 +797,7 @@ pub fn set_timer(interval_ms: f64, callback: f64) {
     TIMERS.with(|t| {
         let mut timers = t.borrow_mut();
         let timer_id = timers.len() + 1;
-        timers.push(TimerEntry {
-            interval_ms: ms,
-            callback,
-        });
+        timers.push(TimerEntry { callback });
 
         if let Some(hwnd) = get_main_hwnd() {
             unsafe { SetTimer(Some(hwnd), timer_id, ms, None) };
@@ -862,8 +858,11 @@ fn run(slot: &'static std::thread::LocalKey<RefCell<Option<Callback>>>) {
     }
 }
 
-/// The size limits of the main window, for WM_GETMINMAXINFO.
-fn size_limits() -> (Option<(f64, f64)>, Option<(f64, f64)>) {
+/// A width and a height, when the program set them.
+type SizeLimit = Option<(f64, f64)>;
+
+/// The smallest and the largest size of the main window, for WM_GETMINMAXINFO.
+fn size_limits() -> (SizeLimit, SizeLimit) {
     main_app(|app| (app.min_size, app.max_size)).unwrap_or_default()
 }
 
@@ -946,7 +945,7 @@ unsafe extern "system" fn wnd_proc(
         // already scaled for the target monitor. Honoring it (instead of
         // letting DefWindowProc bitmap-stretch) keeps text and controls crisp
         // when the window is dragged across monitors with mixed scaling.
-        x if x == 0x02E0 => {
+        0x02E0 => {
             if lparam.0 != 0 {
                 let suggested = &*(lparam.0 as *const RECT);
                 let _ = SetWindowPos(
@@ -979,7 +978,7 @@ unsafe extern "system" fn wnd_proc(
             // Main window has no content to paint — just validate the region
             let mut ps = PAINTSTRUCT::default();
             let _ = BeginPaint(hwnd, &mut ps);
-            EndPaint(hwnd, &ps);
+            let _ = EndPaint(hwnd, &ps);
             LRESULT(0)
         }
         WM_GETMINMAXINFO => {
@@ -1021,7 +1020,7 @@ unsafe extern "system" fn wnd_proc(
         // WM_COMMAND. lparam is `*mut NMHDR { hwndFrom, idFrom, code }`.
         // Calendar's `MCN_SELCHANGE` (-749 / 0xFFFFFD13) and TreeView's
         // `TVN_SELCHANGED` (-402 / 0xFFFFFE6E) are routed here.
-        x if x == 0x004E => {
+        0x004E => {
             crate::widgets::handle_notify(lparam);
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
@@ -1040,7 +1039,7 @@ unsafe extern "system" fn wnd_proc(
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
-        x if x == 0x0133 /* WM_CTLCOLOREDIT */ => {
+        0x0133 /* WM_CTLCOLOREDIT */ => {
             let hdc = HDC(wparam.0 as *mut _);
             let child_hwnd = HWND(lparam.0 as *mut _);
             if let Some(brush) = crate::widgets::textfield::handle_ctlcoloredit(hdc, child_hwnd) {

@@ -938,8 +938,7 @@ fn is_valid(value: f64) -> bool {
     } else if v.is_string() {
         // SAFETY: a STRING_TAG value carries a live `StringHeader`; nothing
         // allocates while its bytes are read.
-        let handle =
-            unsafe { perry_ffi::JsString::from_raw(v.as_string_ptr() as *mut StringHeader) };
+        let handle = unsafe { perry_ffi::JsString::from_raw(v.as_string_ptr()) };
         perry_ffi::read_bytes(handle).is_some_and(header_value_bytes_valid)
     } else {
         let text = unsafe { read_string_header(js_template_string_coerce(value)) };

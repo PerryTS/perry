@@ -28,7 +28,14 @@ macro_rules! export_styling {
             a2: f64,
             direction: f64,
         ) {
-            $($widgets)::+::set_background_gradient(handle, r1, g1, b1, a1, r2, g2, b2, a2, direction);
+            $($widgets)::+::set_background_gradient(
+                handle,
+                $crate::style::Gradient {
+                    from: [r1, g1, b1, a1],
+                    to: [r2, g2, b2, a2],
+                    direction,
+                },
+            );
         }
 
         #[unsafe(no_mangle)]
@@ -110,7 +117,15 @@ macro_rules! export_styling {
             offset_x: f64,
             offset_y: f64,
         ) {
-            $($widgets)::+::set_shadow(handle, r, g, b, a, blur, offset_x, offset_y);
+            $($widgets)::+::set_shadow(
+                handle,
+                $crate::style::Shadow {
+                    color: [r, g, b, a],
+                    blur,
+                    offset_x,
+                    offset_y,
+                },
+            );
         }
 
         #[unsafe(no_mangle)]

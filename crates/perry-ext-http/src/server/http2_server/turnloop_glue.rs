@@ -26,7 +26,7 @@ pub(crate) fn register_turnloop_server_session(
     local_settings: Http2SettingsState,
 ) -> i64 {
     let session_handle = register_handle(Http2SessionHandle {
-        activity_count: crate::server::server::activity::new_session_count(false),
+        activity_count: crate::server::http_server::activity::new_session_count(false),
         socket_value: socket,
         socket_incarnation: perry_ext_net::native_transport::snapshot(socket),
         owner_agent: perry_ffi::agent_post::current_agent(),
@@ -66,7 +66,9 @@ pub(crate) fn register_turnloop_server_session(
 /// handshake is done and its client taken.
 pub(crate) fn announce_session(server_handle: i64, session_handle: i64) {
     let has_session_listener = get_handle::<Http2SecureServer>(server_handle)
-        .map(|server| crate::server::server::server_has_event_listener(&server.base, "session"))
+        .map(|server| {
+            crate::server::http_server::server_has_event_listener(&server.base, "session")
+        })
         .unwrap_or(false);
     if has_session_listener {
         push_h2_event(Http2PendingEvent::Session {
@@ -277,7 +279,7 @@ pub(crate) fn queue_turnloop_remote_settings(session_handle: i64, settings: Http
 
 pub(crate) fn server_has_stream_listener(server_handle: i64) -> bool {
     get_handle::<Http2SecureServer>(server_handle)
-        .map(|server| crate::server::server::server_has_event_listener(&server.base, "stream"))
+        .map(|server| crate::server::http_server::server_has_event_listener(&server.base, "stream"))
         .unwrap_or(false)
 }
 

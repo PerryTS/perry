@@ -491,60 +491,6 @@ pub unsafe extern "C" fn js_node_http_response_head_fields(response: f64, out: *
     on_layout
 }
 
-/// The own enumerable string-keyed data properties of a plain object, as
-/// `(key, value)` words in `out`, in enumeration order; `-1` for any object
-/// this cannot prove plain (attributes, accessors, overflow storage, an
-/// array-index key) or with more than `cap` keys. Runs no code, allocates
-/// nothing.
-///
-/// # Safety
-/// `value` is a live value and `out` has room for `2 * cap` words.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_node_http_plain_fields(value: f64, out: *mut u64, cap: u32) -> i32 {
-    let Some(obj) = crate::object::field_get_set::runtime_read_site::object_receiver(value) else {
-        return -1;
-    };
-    if crate::object::object_has_descriptors(obj as usize) {
-        return -1;
-    }
-    if !crate::object::shapes::shape_object_kind_for_word(LayoutWord((*obj).parent_class_id))
-        .is_some_and(|kind| kind.is_ordinary_layout())
-    {
-        return -1;
-    }
-    let Some(shape) = crate::object::shapes::object_shape_descriptor(obj) else {
-        return -1;
-    };
-    let keys = shape.keys as usize as *const crate::array::ArrayHeader;
-    let count = shape.logical_key_count;
-    if count == 0 {
-        return 0;
-    }
-    if keys.is_null()
-        || !crate::value::addr_class::is_above_handle_band(keys as usize)
-        || count > cap
-        || count > crate::object::object_inline_capacity(obj)
-        || !crate::object::key_attrs::keys_plain_slots(keys, count)
-        || !crate::object::key_attrs::keys_attrs(keys).is_null()
-    {
-        return -1;
-    }
-    let (names, len) = crate::object::keys_array_dense_slots_resolved(keys);
-    if (count as usize) > len {
-        return -1;
-    }
-    let fields = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
-    for i in 0..count as usize {
-        let (key, value) = ((*names.add(i)).to_bits(), *fields.add(i));
-        if value == crate::value::TAG_HOLE || !JSValue::from_bits(key).is_any_string() {
-            return -1;
-        }
-        *out.add(2 * i) = key;
-        *out.add(2 * i + 1) = value;
-    }
-    count as i32
-}
-
 unsafe fn captured_name(closure: *const ClosureHeader) -> (*const u8, usize) {
     (
         crate::closure::js_closure_get_capture_ptr(closure, 0) as *const u8,
@@ -885,7 +831,13 @@ fn message_header_view(receiver: f64, view: HeaderView) -> f64 {
     if crate::value::js_is_truthy(current) != 0 {
         return current;
     }
-    let dst = scope.root_nanbox_f64(boxed(crate::object::js_object_alloc(0, 0)));
+    let count = get_symbol(view.count_symbol(), view.count_slot());
+    let known = known_fields(&scope, this.get_nanbox_f64(), view);
+    let made = known
+        .as_ref()
+        .and_then(|raw| super::node_http_known_headers::made(raw, count));
+    let filled = made.is_some();
+    let dst = scope.root_nanbox_f64(made.unwrap_or_else(super::node_http_known_headers::empty));
     if incoming_field(this.get_nanbox_f64(), view.slot()).is_some() {
         let v = Or::B(Obj::of(dst.get_nanbox_f64()));
         match view {
@@ -907,9 +859,28 @@ fn message_header_view(receiver: f64, view: HeaderView) -> f64 {
             )
         };
     }
-    let count = get_symbol(view.count_symbol(), view.count_slot());
+    if filled {
+        return dst.get_nanbox_f64();
+    }
     fill_header_view(&this, view, &dst, crate::builtins::js_number_coerce(count));
+    if let Some(raw) = known {
+        super::node_http_known_headers::learn(&raw, count, dst.get_nanbox_f64());
+    }
     get_symbol(view.symbol(), view.slot())
+}
+
+/// The `rawHeaders` of a request whose `headers` only the runtime's own
+/// functions make: [`super::node_http_known_headers`] may answer for it.
+fn known_fields<'scope>(
+    scope: &'scope crate::gc::RuntimeHandleScope,
+    receiver: f64,
+    view: HeaderView,
+) -> Option<crate::gc::RuntimeHandle<'scope>> {
+    if !matches!(view, HeaderView::Headers) {
+        return None;
+    }
+    pristine_add_header_line(receiver)?;
+    incoming_field(receiver, view.raw_slot()).map(|raw| scope.root_nanbox_f64(raw))
 }
 
 /// `this._addHeaderLine(raw[n], raw[n + 1], dst)` for each pair below `count`.
@@ -2411,6 +2382,10 @@ mod tests {
 #[cfg(test)]
 #[path = "node_http_status_order_tests.rs"]
 mod status_order_tests;
+
+#[cfg(test)]
+#[path = "node_http_known_headers_tests.rs"]
+mod known_headers_tests;
 
 #[cfg(test)]
 #[path = "node_http_incoming_init_tests.rs"]

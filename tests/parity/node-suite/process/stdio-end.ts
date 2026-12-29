@@ -22,7 +22,7 @@ if (arg) {
   if (arg === "10") { S.end("a\n"); S.end("b\n", (...a: any[]) => note("cb " + show(a))); }
   if (arg === "11") { S.destroy(new Error("x"), (...a: any[]) => note("cb " + show(a))); }
 } else {
-  const self = process.execPath.endsWith("node") ? [process.execPath, "--experimental-strip-types", "--no-warnings", process.argv[1]] : [process.execPath];
+  const self = /node(\.exe)?$/.test(process.execPath) ? [process.execPath, "--experimental-strip-types", "--no-warnings", process.argv[1]] : [process.execPath];
   for (const W of ["out", "err"]) for (const kind of ["pipe", "file"]) for (let i = 1; i <= 11; i++) {
     const N = os.tmpdir() + "/stdio-end-note." + process.pid; fs.writeFileSync(N, "");
     const F = os.tmpdir() + "/stdio-end-out." + process.pid; const f = fs.openSync(F, "w");
