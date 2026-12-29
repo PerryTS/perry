@@ -874,7 +874,7 @@ pub(crate) unsafe fn nm_dispatch_crypto(ctx: &NmCtx, module_name: &str, method_n
             let ptr = crate::value::JS_NATIVE_WEBCRYPTO_DISPATCH
                 .load(std::sync::atomic::Ordering::SeqCst);
             if ptr.is_null() {
-                NOT_RUN
+                missing_export(module_name, method_name)
             } else {
                 let dispatch: unsafe extern "C" fn(*const u8, usize, *const f64, usize) -> f64 =
                     std::mem::transmute(ptr);
@@ -901,7 +901,7 @@ pub(crate) unsafe fn nm_dispatch_crypto(ctx: &NmCtx, module_name: &str, method_n
             let ptr =
                 crate::value::JS_NATIVE_CRYPTO_DISPATCH.load(std::sync::atomic::Ordering::SeqCst);
             if ptr.is_null() {
-                f64::from_bits(JSValue::undefined().bits())
+                missing_provider(module_name, method_name)
             } else {
                 let dispatch: unsafe extern "C" fn(*const u8, usize, *const f64, usize) -> f64 =
                     std::mem::transmute(ptr);

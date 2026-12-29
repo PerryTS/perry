@@ -498,7 +498,12 @@ extern "C" fn own_static_thunk(
     };
     let ptr = provider.load(std::sync::atomic::Ordering::SeqCst);
     if ptr.is_null() {
-        return f64::from_bits(crate::value::TAG_UNDEFINED);
+        let (module, method) = if kind == 3 {
+            ("crypto", "ECDH.convertKey")
+        } else {
+            ("net", method)
+        };
+        return crate::object::native_module_dispatch::missing_provider(module, method);
     }
     // The provider reads these slots across allocations; expose rewriteable
     // argument cells to the collector rather than copying unrooted doubles.

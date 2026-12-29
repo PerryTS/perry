@@ -190,7 +190,10 @@ fn subtle_crypto_dispatch_rest(this: crate::closure::JsThis, method_name: &str, 
     let args = global_this_rest_array_values(rest);
     let ptr = crate::value::JS_NATIVE_WEBCRYPTO_DISPATCH.load(Ordering::SeqCst);
     if ptr.is_null() {
-        return f64::from_bits(crate::value::TAG_UNDEFINED);
+        return super::super::native_module_dispatch::missing_provider(
+            "crypto.subtle",
+            method_name,
+        );
     }
     let dispatch: unsafe extern "C" fn(*const u8, usize, *const f64, usize) -> f64 =
         unsafe { std::mem::transmute(ptr) };
