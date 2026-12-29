@@ -20,6 +20,8 @@ import subprocess
 import threading
 import time
 
+import gc_stress
+
 LENGTHS = [0, 7, 3145865, 17]
 CASES = ["success", "large", "explicit-error", "reused", "retire-1", "retire-2", "retire-4"]
 
@@ -170,9 +172,7 @@ def main():
     for native in ([False, True] if args.moving_gc else [False]):
         run_env = env.copy()
         if native:
-            for key in ["PERRY_GC_FORCE_EVACUATE", "PERRY_GC_VERIFY_EVACUATION", "PERRY_GC_DIAG",
-                        "PERRY_GC_PROTECT_FROMSPACE", "PERRY_GC_INSTRUMENTS"]:
-                run_env[key] = "1"
+            run_env.update(gc_stress.ENV)
         executable = out / ("host-moving" if native else "host")
         run("compile-" + executable.name, [args.perry.resolve(), "compile", out / "fixture/host.ts",
             "--no-cache", "--no-auto-optimize", "-o", executable], run_env)

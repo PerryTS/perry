@@ -15,6 +15,8 @@ import subprocess
 import threading
 import time
 
+import gc_stress
+
 
 async def client(case, address, body, tls, certificates):
     host, port = address.rsplit(':', 1)
@@ -222,7 +224,7 @@ def main():
     payload = bytes((n * 23 + 59) % 256 for n in range(3 * 1024 * 1024 + 137))
     for moving in ([False, True] if args.moving_gc else [False]):
         mode = 'moving' if moving else 'ordinary'
-        knobs = {k: '1' for k in ['PERRY_GC_INSTRUMENTS', 'PERRY_GC_FORCE_EVACUATE', 'PERRY_GC_VERIFY_EVACUATION', 'PERRY_GC_PROTECT_FROMSPACE', 'PERRY_GC_DIAG']} if moving else {}
+        knobs = dict(gc_stress.ENV) if moving else {}
         run_env = env | knobs
         executable = out / ('host-' + mode)
         run('compile-' + mode, [args.perry.resolve(), 'compile', out / 'host.ts', '--no-cache', '--no-auto-optimize', '-o', executable], run_env)

@@ -16,6 +16,8 @@ import subprocess
 import sys
 import time
 
+import gc_stress
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -90,9 +92,7 @@ def main():
     run("run-host", [executable, component],
         expected="PASS Rust component: 51 calls, typed results, callback GC, disposal", timeout=60)
     if args.moving_gc:
-        for knob in ["PERRY_GC_FORCE_EVACUATE", "PERRY_GC_VERIFY_EVACUATION",
-                     "PERRY_GC_PROTECT_FROMSPACE", "PERRY_GC_DIAG", "PERRY_GC_INSTRUMENTS"]:
-            env[knob] = "1"
+        env.update(gc_stress.ENV)
         instrumented = executable.with_name("host-moving" + executable.suffix)
         run("compile-host-moving", [args.perry.resolve(), "compile", work / "host.ts",
             "--no-auto-optimize", "--no-cache", "-o", instrumented])
@@ -115,9 +115,7 @@ def main():
         "--no-auto-optimize", "--no-cache", "-o", executable])
     run("resources-run", [executable, component], expected=marker, timeout=60)
     if args.moving_gc:
-        for knob in ["PERRY_GC_FORCE_EVACUATE", "PERRY_GC_VERIFY_EVACUATION",
-                     "PERRY_GC_PROTECT_FROMSPACE", "PERRY_GC_DIAG", "PERRY_GC_INSTRUMENTS"]:
-            env[knob] = "1"
+        env.update(gc_stress.ENV)
         instrumented = executable.with_name("host-moving" + executable.suffix)
         run("resources-compile-moving", [args.perry.resolve(), "compile", resources / "host.ts",
             "--no-auto-optimize", "--no-cache", "-o", instrumented])
@@ -138,9 +136,7 @@ def main():
         env = normal_env.copy()
         suffix = "-moving" if moving else ""
         if moving:
-            for knob in ["PERRY_GC_FORCE_EVACUATE", "PERRY_GC_VERIFY_EVACUATION",
-                         "PERRY_GC_PROTECT_FROMSPACE", "PERRY_GC_DIAG", "PERRY_GC_INSTRUMENTS"]:
-                env[knob] = "1"
+            env.update(gc_stress.ENV)
         executable = network / ("host" + suffix + (".exe" if sys.platform == "win32" else ""))
         run("network-compile" + suffix, [args.perry.resolve(), "compile", network / "host.ts",
             "--no-auto-optimize", "--no-cache", "-o", executable])
@@ -163,9 +159,7 @@ def main():
         "--no-auto-optimize", "--no-cache", "-o", executable])
     run("host-resources-run", [executable, component], expected=marker, timeout=60)
     if args.moving_gc:
-        for knob in ["PERRY_GC_FORCE_EVACUATE", "PERRY_GC_VERIFY_EVACUATION",
-                     "PERRY_GC_PROTECT_FROMSPACE", "PERRY_GC_DIAG", "PERRY_GC_INSTRUMENTS"]:
-            env[knob] = "1"
+        env.update(gc_stress.ENV)
         instrumented = executable.with_name("host-moving" + executable.suffix)
         run("host-resources-compile-moving", [args.perry.resolve(), "compile", host_resources / "host.ts",
             "--no-auto-optimize", "--no-cache", "-o", instrumented])

@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import sys
 
+import gc_stress
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -67,9 +69,7 @@ def main():
         name = "moving" if moving else "ordinary"
         executable = out / ("host-" + name + (".exe" if sys.platform == "win32" else ""))
         executables.append(executable)
-        instruments = {key: "1" for key in [
-            "PERRY_GC_FORCE_EVACUATE", "PERRY_GC_VERIFY_EVACUATION",
-            "PERRY_GC_PROTECT_FROMSPACE", "PERRY_GC_DIAG", "PERRY_GC_INSTRUMENTS"]} if moving else {}
+        instruments = dict(gc_stress.ENV) if moving else {}
         run("compile-" + name, [args.perry.resolve(), "compile", out / "host.ts",
                                "--no-auto-optimize", "--no-cache", "-o", executable], instruments)
         run(name, [executable, *[out / f"{kind}.wasm" for kind in fixtures]], instruments)

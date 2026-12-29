@@ -16,6 +16,8 @@ import subprocess
 import sys
 import time
 
+import gc_stress
+
 
 def prepare_rust_host_manifest(path, root):
     """Retain the standalone fixture's source selection after copying it."""
@@ -159,7 +161,7 @@ def main():
     # print; a program installs them only when the knob is set while compiling.
     guest_env = env.copy()
     if args.guest_moving_gc:
-        guest_env.update(PERRY_GC_FORCE_EVACUATE="1", PERRY_GC_VERIFY_EVACUATION="1", PERRY_GC_DIAG="1")
+        guest_env.update(gc_stress.ENV)
     resource_component = build_guest(resources, "resources-", guest_env)
     run("run-resources", [host, resource_component, "--resources"], timeout=120,
         expected="PASS Perry guest resources: imported ownership, rollback, nested transfers, exported payload GC, expired borrows, 51 explicit destructions, deferred cleanup, trap")
@@ -182,9 +184,7 @@ def main():
             executable = directory / (source + suffix)
             host_env = native_env.copy()
             if moving:
-                for knob in ["PERRY_GC_FORCE_EVACUATE", "PERRY_GC_VERIFY_EVACUATION",
-                             "PERRY_GC_PROTECT_FROMSPACE", "PERRY_GC_DIAG", "PERRY_GC_INSTRUMENTS"]:
-                    host_env[knob] = "1"
+                host_env.update(gc_stress.ENV)
             run(source + "-compile", [args.perry.resolve(), "compile", directory / (source + ".ts"),
                 "--no-auto-optimize", "--no-cache", "-o", executable], environment=host_env)
             run(source + "-run", [executable, guest, *extra], expected=marker,

@@ -20,6 +20,8 @@ import sys
 import threading
 import time
 
+import gc_stress
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -149,9 +151,7 @@ def main():
     for moving in ([False, True] if args.moving_gc else [False]):
         run_env = env.copy()
         if moving:
-            for key in ["PERRY_GC_FORCE_EVACUATE", "PERRY_GC_VERIFY_EVACUATION",
-                        "PERRY_GC_PROTECT_FROMSPACE", "PERRY_GC_DIAG", "PERRY_GC_INSTRUMENTS"]:
-                run_env[key] = "1"
+            run_env.update(gc_stress.ENV)
         executable = out / (("host-moving" if moving else "host") + (".exe" if sys.platform == "win32" else ""))
         run("compile-" + ("moving" if moving else "ordinary"),
             [args.perry.resolve(), "compile", out / "host.ts", "--no-auto-optimize",

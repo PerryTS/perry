@@ -8,6 +8,8 @@ import re
 import shutil
 import subprocess
 
+import gc_stress
+
 
 def immediate(status):
     return f'''(component
@@ -78,8 +80,7 @@ def main():
     payload = bytes((n * 17 + 31) % 256 for n in range(3 * 1024 * 1024 + 137))
     for moving in ([False, True] if args.moving_gc else [False]):
         name = 'moving' if moving else 'ordinary'
-        instruments = {key: '1' for key in ['PERRY_GC_INSTRUMENTS', 'PERRY_GC_FORCE_EVACUATE',
-            'PERRY_GC_VERIFY_EVACUATION', 'PERRY_GC_PROTECT_FROMSPACE', 'PERRY_GC_DIAG']} if moving else {}
+        instruments = dict(gc_stress.ENV) if moving else {}
         executable = out / ('host-' + name)
         run('compile-' + name, [args.perry.resolve(), 'compile', out / 'host.ts', '--no-cache', '--no-auto-optimize', '-o', executable], instruments)
         results = run(name, [executable, 'cases', out], instruments)
