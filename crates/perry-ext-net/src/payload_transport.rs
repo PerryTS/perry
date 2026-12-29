@@ -50,6 +50,8 @@ pub(crate) struct SocketFields {
     /// activity only records its time here ([`super::native_transport::inactivity_left`]).
     pub shared_deadline: bool,
     pub active_at: Option<std::time::Instant>,
+    /// The timeout was set since [`super::native_transport::forget_timeout_set`].
+    pub timeout_set: bool,
     /// The bytes that waited to be sent when the timeout last ended.
     pub stuck_bytes: usize,
     pub tcp_async_id: u64,

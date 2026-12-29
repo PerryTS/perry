@@ -45,7 +45,7 @@ pub extern "C" fn perry_ui_screenshot_capture(out_len: *mut usize) -> *mut u8 {
         }
         let hbm = CreateCompatibleBitmap(hdc_window, width, height);
         if hbm.is_invalid() {
-            DeleteDC(hdc_mem);
+            let _ = DeleteDC(hdc_mem);
             ReleaseDC(Some(hwnd), hdc_window);
             return std::ptr::null_mut();
         }
@@ -85,7 +85,7 @@ pub extern "C" fn perry_ui_screenshot_capture(out_len: *mut usize) -> *mut u8 {
         // Cleanup GDI
         SelectObject(hdc_mem, old_bm);
         let _ = DeleteObject(hbm.into());
-        DeleteDC(hdc_mem);
+        let _ = DeleteDC(hdc_mem);
         ReleaseDC(Some(hwnd), hdc_window);
 
         if lines == 0 {

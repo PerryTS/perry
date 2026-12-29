@@ -400,7 +400,7 @@ pub fn handle_draw_item(lparam: LPARAM) -> bool {
                     8,
                     8,
                 );
-                windows::Win32::Graphics::Gdi::FillRgn(hdc, rgn, brush);
+                let _ = windows::Win32::Graphics::Gdi::FillRgn(hdc, rgn, brush);
                 let _ = windows::Win32::Graphics::Gdi::DeleteObject(rgn.into());
             } else {
                 FillRect(hdc, &rect, brush);

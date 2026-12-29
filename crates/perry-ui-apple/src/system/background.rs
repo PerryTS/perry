@@ -23,12 +23,14 @@ use std::cell::{Cell, RefCell};
 
 use super::background_tasks;
 
+type LaunchHandler = block2::RcBlock<dyn Fn(*mut AnyObject)>;
+
 thread_local! {
     /// Whether `flush_pending_registrations` has run. The scheduler wants its handlers before
     /// that, so a later `register_task` registers on the spot, which the system can refuse.
     static LAUNCH_COMPLETED: Cell<bool> = const { Cell::new(false) };
     /// Keep-alive table for the launchHandler blocks we hand to BGTaskScheduler.
-    static REGISTERED_BLOCKS: RefCell<Vec<block2::RcBlock<dyn Fn(*mut AnyObject)>>> =
+    static REGISTERED_BLOCKS: RefCell<Vec<LaunchHandler>> =
         const { RefCell::new(Vec::new()) };
 }
 

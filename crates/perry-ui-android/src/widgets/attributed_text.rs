@@ -8,6 +8,7 @@ use crate::jni_bridge;
 use crate::jni_bridge::GlobalRef;
 use jni::objects::JObject;
 use jni::{Env, JValue};
+use perry_ui::style::TextRun;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -69,18 +70,14 @@ pub fn create() -> i64 {
 }
 
 /// Append one styled run. See iOS/macOS twin for parameter semantics.
-pub fn append(
-    handle: i64,
-    text_ptr: *const u8,
-    bold: i64,
-    italic: i64,
-    underline: i64,
-    font_size: f64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-) {
+pub fn append(handle: i64, text_ptr: *const u8, run: TextRun) {
+    let TextRun {
+        bold,
+        italic,
+        underline,
+        font_size,
+        color,
+    } = run;
     let text = unsafe { str_from_header(text_ptr) };
     if text.is_empty() {
         return;
@@ -127,9 +124,9 @@ pub fn append(
         // run spans that don't expand when adjacent text is inserted.
         const SPAN_FLAG: i32 = 33;
 
-        if bold != 0 || italic != 0 {
+        if bold || italic {
             // Build a Typeface style int: BOLD = 1, ITALIC = 2, BOLD_ITALIC = 3.
-            let style: i32 = (bold != 0) as i32 | ((italic != 0) as i32) << 1;
+            let style: i32 = i32::from(bold) | (i32::from(italic) << 1);
             if let Ok(style_span) = env.new_object(
                 jni::jni_str!("android/text/style/StyleSpan"),
                 jni::jni_sig!("(I)V"),
@@ -139,7 +136,7 @@ pub fn append(
             }
         }
 
-        if underline != 0
+        if underline
             && let Ok(u_span) = env.new_object(
                 jni::jni_str!("android/text/style/UnderlineSpan"),
                 jni::jni_sig!("()V"),
@@ -149,8 +146,8 @@ pub fn append(
             set_span(env, ssb_ref.as_obj(), &u_span, start, end, SPAN_FLAG);
         }
 
-        if a > 0.0 {
-            let argb = super::argb([r, g, b, a]);
+        if color[3] > 0.0 {
+            let argb = super::argb(color);
             if let Ok(c_span) = env.new_object(
                 jni::jni_str!("android/text/style/ForegroundColorSpan"),
                 jni::jni_sig!("(I)V"),
