@@ -46,7 +46,13 @@ fn live_function_alone_keeps_prototype_and_constructor_through_copying_and_full_
     let closure = (func.to_bits() & POINTER_MASK) as *const crate::closure::ClosureHeader;
     let bag = unsafe { (*closure).props };
     assert!(!bag.is_null());
+    let twin = young_leaf();
     let _ = gc_collect_minor();
+    assert_eq!(
+        cell_generation(twin),
+        None,
+        "the same collection frees an unrooted twin"
+    );
     let moved_func = f64::from_bits(js_shadow_slot_get(0));
     assert!(
         crate::gc::kept_in_place(moved_func.to_bits(), func.to_bits()),
@@ -59,9 +65,10 @@ fn live_function_alone_keeps_prototype_and_constructor_through_copying_and_full_
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let moved_proto = prototype(moved_func);
+    assert_ne!(moved_proto.to_bits(), crate::value::TAG_UNDEFINED);
     assert!(
-        crate::gc::kept_in_place(moved_proto.to_bits(), crate::value::TAG_UNDEFINED),
-        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        crate::gc::kept_in_place(moved_proto.to_bits(), proto.to_bits()),
+        "page heap: the live function keeps its prototype cell"
     );
     // The prototype may be born old; identity is the refreshed slot, not a raw address.
     let key = crate::string::js_string_from_bytes(b"constructor".as_ptr(), 11);
