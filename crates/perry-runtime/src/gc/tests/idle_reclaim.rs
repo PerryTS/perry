@@ -681,3 +681,61 @@ fn a_full_that_freed_less_than_the_bar_still_backs_off() {
         "an unproductive full doubles the activity requirement"
     );
 }
+
+/// The park's owed full is synchronous, so a wake that is already pending goes
+/// first: nothing runs and the debt stands. Without one the park runs exactly
+/// one full and it is paid. Red control: drop the `main_thread_wake_pending()`
+/// test of `park_sync_full`.
+#[test]
+fn a_pending_wake_goes_before_the_full_owed_at_the_park() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _reducer = IdleReclaimTestGuard::new(0);
+    let owed = || GC_OLD_RECLAIM_PENDING.with(|pending| pending.get());
+
+    let live = young_leaf();
+    js_shadow_slot_set(0, string_bits(live));
+    let dead = unsafe { alloc_old_test_object(0) }.0 as usize;
+    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
+    let before = gc_collection_count();
+
+    crate::event_pump::js_notify_main_thread();
+    assert_eq!(policy::gc_park_try_start_old_reclaim(), None);
+    assert_eq!(gc_collection_count(), before);
+    assert!(owed(), "a declined full stays owed");
+    assert!(cell_generation(dead).is_some());
+
+    crate::event_pump::clear_main_thread_notified_for_test();
+    assert_eq!(policy::gc_park_try_start_old_reclaim(), Some("pending"));
+    assert_eq!(gc_collection_count(), before + 1);
+    assert!(!gc_budgeted_cycle_active());
+    assert!(!owed());
+    assert_eq!(cell_generation(dead), None);
+    assert!(collection_reached(live));
+}
+
+/// The reducer's own full waits for the same wake, and a declined start is no
+/// attempt. Red control: drop the `main_thread_wake_pending()` test of
+/// `gc_idle_reclaim_sync_may_start`.
+#[test]
+fn a_pending_wake_goes_before_the_reducers_full() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _reducer = IdleReclaimTestGuard::new(0);
+    external_collection_observed_at(0);
+    set_test_now_ms(Some(IDLE_RECLAIM_QUIET_MS));
+    let before = gc_collection_count();
+    let blocked = idle_reclaim_start_blocked();
+
+    crate::event_pump::js_notify_main_thread();
+    assert!(parks(idle_reclaim_park_hook(1000)));
+    assert_eq!(idle_reclaim_start_blocked(), blocked + 1);
+    assert_eq!(thread_attempts(), 0);
+    assert_eq!(gc_collection_count(), before);
+
+    crate::event_pump::clear_main_thread_notified_for_test();
+    assert!(resumes(idle_reclaim_park_hook(1000)));
+    assert_eq!(thread_attempts(), 1);
+    assert_eq!(gc_collection_count(), before + 1);
+}
