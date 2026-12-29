@@ -193,11 +193,22 @@ pub(crate) fn length_option(options: f64, name: &str) -> Option<usize> {
     if value.is_null() && name == "maxArrayLength" {
         return Some(usize::MAX);
     }
-    if value.is_undefined() || (value.is_number() && value.as_number().is_nan()) {
+    if value.is_undefined() {
+        return Some(InspectSettings::NOT_A_NUMBER);
+    }
+    // Node compares and computes with what the program wrote.
+    let length = if value.is_number() {
+        value.as_number()
+    } else if value.is_any_string() || value.is_bool() || value.is_null() {
+        crate::builtins::numbers::number_of_primitive(f64::from_bits(value.bits()))
+    } else {
+        return None;
+    };
+    if length.is_nan() {
         return Some(InspectSettings::NOT_A_NUMBER);
     }
     // The cast saturates: a negative length is 0, Infinity is `usize::MAX`.
-    value.is_number().then(|| value.as_number() as usize)
+    Some(length as usize)
 }
 
 /// Whether the first of `options` that has a `compact` says `true`.
