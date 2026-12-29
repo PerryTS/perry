@@ -704,6 +704,7 @@ be	h	ah a – h ahh–h a
 be	hm	ah:mm a – h:mm ahh:mm–h:mm am
 be	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
 be	hv	ah a – h a vhh–h a v
+be	timeFormat/zonedFull	HH:mm:ss,
 be	yM	MM.y – M.yy
 be	yMEd	dE, d.M.y – E, d.M.yMy
 be	yMMM	MLLL–LLL yyLLL y – LLL y
@@ -1299,6 +1300,7 @@ bua	yMMM	My MMM – MMMyy MMM – y MMM
 bua	yMMMEd	dy 'оной' MM 'һарын' d, E – y 'оной' MM 'һарын' d, EME, MM 'һарын' d – E, MM 'һарын' d, yyE, MM 'һарын' d, y – E, MM 'һарын' d, y
 bua	yMMMM	My 'оной' MMMM – MMMMyy 'оной' MMMM – y 'оной' MMMM
 bua	yMMMd	dy 'оной' MMM d – dMy 'оной' MM 'һарын' d – MM 'һарын' dyy 'оной' MMMM d – y 'оной' MMMM d
+byn	timeFormat/zonedFull	h:mm:ss a
 ca	Gy	Gy G – y Gyy–y G
 ca	GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
 ca	GyMEd	dE, d/M/y – E, d/M/y GGGGGGE, d/M/y GGGGG – E, d/M/y GGGGGME, d/M/y – E, d/M/y GGGGGy
@@ -1683,6 +1685,7 @@ cs	hmvvvv	ah:mm a – h:mm a, vvvvhh:mm–h:mm a, vvvvm
 cs	hvvvv	ah a – h a, vvvvhh–h a, vvvv
 cs	timeFormat/medium	H:mm:ss
 cs	timeFormat/short	H:mm
+cs	timeFormat/zonedFull	H:mm:ss,
 cs	yM	MM/y – M/yy
 cs	yMEd	dE dd.MM.y – E dd.MM.yMy
 cs	yMMM	MMMM–MMM yyMMM y – MMM y
@@ -4115,6 +4118,7 @@ fr	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
 fr	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
 fr	yMd	ddd/MM/y – dd/MM/yMy
 fr-BE	dateFormat/short	d/MM/yy
+fr-BE	timeFormat/zonedFull	H 'h' mm 'min' ss 's'
 fr-CA	Bh	Bh 'h' B – h 'h' Bhh – h 'h' B
 fr-CA	Bhm	Bh 'h' mm B – h 'h' mm Bhh 'h' mm – h 'h' mm Bm
 fr-CA	Gy	Gy G – y Gyy–y G
@@ -4223,6 +4227,7 @@ fr-CH	generic/yMMM	MMMM–MMM y GyMMM y 'a'` MMM y G
 fr-CH	generic/yMMMEd	dE, d 'au' E, d MMM y GME, d MMM 'au' E, d MMM y GyE, d MMM y 'au' E, d MMM y G
 fr-CH	generic/yMMMd	dd–d MMM y GMd MMM 'au' d MMM y Gyd MMM y 'au' d MMM y G
 fr-CH	generic/yMd	ddd.MM.y – dd.MM.y GGGGGMy
+fr-CH	timeFormat/zonedFull	HH.mm:ss 'h'
 fr-CH	yM	MMM.y – MM.yy
 fr-CH	yMEd	dE, dd.MM.y – E, dd.MM.yMy
 fr-CH	yMd	ddd.MM.y – dd.MM.yMy
@@ -5710,6 +5715,7 @@ ja	hmv	aaK時mm分～aK時mm分(v)haK時mm分～K時mm分(v)m
 ja	hv	aaK時～aK時(v)haK時～K時(v)
 ja	timeFormat/medium	H:mm:ss
 ja	timeFormat/short	H:mm
+ja	timeFormat/zonedFull	H時mm分ss秒
 ja	y	yy年～y年
 ja	yM	My/MM～y/MMy
 ja	yMEd	dy/MM/dd(E)～y/MM/dd(E)My
@@ -8733,6 +8739,7 @@ pcm	glue/short	{1}, {0}
 pcm	hm	ah:mm a – h:mm ahh:mm–h:mm am
 pcm	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
 pcm	timeFormat/zoned	H:mm:ss
+pcm	timeFormat/zonedFull	HH:mm:ss
 pcm	yM	MMM/y – MM/yyM/y – M/y
 pcm	yMEd	dE, dd/MM/y – E, dd/MM/yMy
 pcm	yMMM	MMMM–MMM yyMMM y – MMM y
@@ -10619,6 +10626,7 @@ sv-FI	hm	ah.mm a–h.mm ahh.mm–h.mm am
 sv-FI	hmv	ah.mm a–h.mm a vhh.mm–h.mm a vm
 sv-FI	timeFormat/medium	H.mm.ss
 sv-FI	timeFormat/short	H.mm
+sv-FI	timeFormat/zonedFull	HH.mm.ss
 sv-FI	yM	MMMM–MMM yyMMMM y–MMMM y
 sv-FI	yMEd	dE d.M.y–E d.M.yMy
 sv-FI	yMd	dd–d.M.yMd.M–d.M.yyd.M.y–d.M.y
@@ -12263,6 +12271,7 @@ yo	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
 yo	timeFormat/medium	H:m:s
 yo	timeFormat/short	H:m
 yo	timeFormat/zoned	H:mm:ss
+yo	timeFormat/zonedFull	HH:mm:ss
 yo	yM	MMM-y – MM-yyy-MM – y-MM
 yo	yMEd	dE, dd-MM-y – E dd-MM-y, EMy-MM-dd, E – y-MM-dd, Ey
 yo	yMMMEd	dMMM d, E – MMM d, E yMyy MMM d y, E – MMM d, E y

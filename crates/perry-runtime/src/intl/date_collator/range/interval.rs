@@ -114,8 +114,18 @@ pub(super) fn range_parts(
         &split_zone_literal(py, separator),
     );
     let (zx, zy) = (zone_start(px), zone_start(py));
+    // An endpoint of a range without an interval pattern, with its zone.
+    let endpoint = |ms, parts: &[Part], one_day: bool| {
+        let mut time = icu_range_endpoint_parts(obj, ms, temporal_kind, one_day)?;
+        time.extend_from_slice(&parts[zone_start(parts)..]);
+        Some(time)
+    };
     if px[zx..] != py[zy..] {
-        return fallback(px, py);
+        // The times take the pattern of a range here too (ro `09:14:32 GMT-03:30`).
+        return match (endpoint(x, px, false), endpoint(y, py, false)) {
+            (Some(a), Some(b)) => fallback(&a, &b),
+            _ => fallback(px, py),
+        };
     }
     let zone = &px[zx..];
     let Some(skeleton) = skeleton_of(obj, &locale, (lx.3, lx.4), &px[..zx]) else {
@@ -132,12 +142,7 @@ pub(super) fn range_parts(
     }
     // Without an interval pattern the time takes the pattern of a range.
     let ranged = |px: &[Part], py: &[Part], one_day: bool| {
-        let endpoint = |ms, parts: &[Part]| {
-            let mut time = icu_range_endpoint_parts(obj, ms, temporal_kind, one_day)?;
-            time.extend_from_slice(&parts[zone_start(parts)..]);
-            Some(time)
-        };
-        let both = has_time.then(|| Some((endpoint(x, px)?, endpoint(y, py)?)));
+        let both = has_time.then(|| Some((endpoint(x, px, one_day)?, endpoint(y, py, one_day)?)));
         both.flatten().unwrap_or_else(|| (px.to_vec(), py.to_vec()))
     };
     if has_date && has_time {
@@ -277,7 +282,9 @@ fn date_portion(
         && asked.iter().any(|option| option.is_some());
     if of_digits {
         let [y, m, d] = [0, 1, 2].map(|at: usize| asked[at].as_deref());
-        if !joined {
+        // ICU leaves a month alone as it is.
+        let month_alone = y.is_none() && d.is_none();
+        if !joined && !month_alone {
             let one = |option: Option<&str>| option.map(|_| "numeric");
             let options = [y, one(m), one(d), None];
             let date = (year, month, day);

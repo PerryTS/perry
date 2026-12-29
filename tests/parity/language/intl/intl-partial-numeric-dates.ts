@@ -140,3 +140,16 @@ for (const locale of ["es-CL", "es-PR", "en-ZA", "gu-IN", "kn-IN", "hy-AM", "de-
   }
 }
 console.log(new Intl.DateTimeFormat("zh-Hans-HK", { year: t, month: n, timeZone: "UTC" }).format(morning));
+// A month alone keeps its zero, the full style's words stand beside an offset,
+// and the times of a range whose zone changes take the pattern of a range too.
+const clock: Opt = { hour: t, minute: t, second: t, timeZone: "UTC" };
+for (const locale of ["de-DE", "es-CL", "ro-RO"]) {
+  for (const alone of [{ month: t }, { month: n }, { day: t }, { year: t }] as Opt[]) {
+    console.log(locale, new Intl.DateTimeFormat(locale, { ...clock, ...alone }).formatRange(morning, +morning + 1.08e7));
+  }
+}
+for (const locale of ["ja-JP", "cs-CZ", "de-DE"]) {
+  console.log(locale, new Intl.DateTimeFormat(locale, { ...clock, timeZoneName: "shortOffset" }).format(morning));
+}
+console.log(new Intl.DateTimeFormat("ja-JP", { ...clock, timeZoneName: "short" }).formatRange(morning, +morning + 1.08e7));
+console.log(new Intl.DateTimeFormat("ro-RO", { ...clock, year: n, hour: n, timeZoneName: "longOffset", timeZone: "America/New_York" }).formatRange(morning, +morning + 40 * 864e5));

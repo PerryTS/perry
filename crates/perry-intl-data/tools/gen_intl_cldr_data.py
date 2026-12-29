@@ -317,6 +317,10 @@ for loc in intervals:
     zoned = styles["long"][:-1].rstrip() if styles["long"].endswith(" z") else styles["medium"]
     if zoned != styles["medium"] or "timeFormat/zoned" in intervals.get(loc.split("-")[0], {}):
         intervals[loc]["timeFormat/zoned"] = check(zoned)
+    # The full style ends in `zzzz`; a row only where the rest differs (ja `H時mm分ss秒`).
+    full = styles["full"].removesuffix(" zzzz")
+    if full != styles["full"] and full != zoned:
+        intervals[loc]["timeFormat/zonedFull"] = check(full)
 # `dayPeriod/<width>/<period>`: the format-context flexible day periods and noon that a `dayPeriod`
 # option writes (CLDR `B`, ICU4X has no data for them). am/pm come from ICU4X, and ICU writes no
 # midnight. `root` `dayPeriodRules/<tag>` lists a rule set's periods as `period U+001F from-before`

@@ -331,13 +331,12 @@ fn cldr_time_pattern(
     } else {
         0
     };
-    // `zones` are the zones that the pattern is written for.
-    let distance = |own: &[usize; 3], zones: &[usize]| {
-        let zone = zone.and_then(|zone| zones.iter().map(|own| zone.abs_diff(*own)).min());
+    // `own_zone` is the zone that the pattern is written for.
+    let distance = |own: &[usize; 3], own_zone: usize| {
         (symbol + widths[0]).abs_diff(own[0])
             + widths[1].abs_diff(own[1])
             + widths[2].abs_diff(own[2])
-            + zone.unwrap_or(0)
+            + zone.map_or(0, |zone| zone.abs_diff(own_zone))
     };
     let available: Vec<_> = skeletons
         .iter()
@@ -347,21 +346,33 @@ fn cldr_time_pattern(
                 Some(_) => pattern.strip_suffix('v')?.trim_end(),
                 None => pattern,
             };
-            Some((distance(own, &[GENERIC]), depth + 1, *own, true, pattern))
+            Some((distance(own, GENERIC), depth + 1, *own, true, pattern))
         })
         .collect();
-    let styles = ["short", "medium"].iter().filter_map(|length| {
-        // The long style ends in `z`, the full one in `zzzz`: both have seconds.
-        let (_, pattern) = zone
-            .and_then(|_| nearest(chain, "timeFormat/zoned"))
-            .or_else(|| nearest(chain, &format!("timeFormat/{length}")))?;
+    let rows: [(&[&str], usize); 2] = match zone {
+        Some(_) => [
+            (
+                &[
+                    "timeFormat/zonedFull",
+                    "timeFormat/zoned",
+                    "timeFormat/medium",
+                ],
+                LONG,
+            ),
+            (&["timeFormat/zoned", "timeFormat/medium"], SHORT),
+        ],
+        None => [(&["timeFormat/short"], 0), (&["timeFormat/medium"], 0)],
+    };
+    let styles = rows.iter().filter_map(|(keys, own_zone)| {
+        // The full style ends in `zzzz`, the long one in `z`: both have seconds.
+        let (_, pattern) = keys.iter().find_map(|key| nearest(chain, key))?;
         let (own, own_clock) = time_widths(pattern)?;
         let same_fields = own.iter().zip(widths).all(|(a, b)| (*a == 0) == (b == 0));
         // A listed skeleton replaces a style's equal one (yo `HH:mm`, not `H:m`).
         let replaced = zone.is_none() && available.iter().any(|(_, _, listed, ..)| *listed == own);
         let zoned = zone.is_none() || widths[2] > 0;
         (same_fields && own_clock == twelve && !replaced && zoned).then_some((
-            distance(&own, &[SHORT, LONG]),
+            distance(&own, *own_zone),
             0,
             own,
             false,
