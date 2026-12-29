@@ -137,3 +137,12 @@ const keyed = withGetter(3, 2);
 keyed.x = 1;
 console.log(inspect(withGetter(2, 1), { maxArrayLength: 1, getters: false }));
 console.log(inspect(keyed, { maxArrayLength: 1, getters: false }), inspect(keyed), reads);
+
+// A length that is no number is converted to one.
+const written: any[] = ["101", "2", " 3 ", "", "abc", true, false];
+for (const length of written) {
+  console.log(inspect(big.slice(0, 101), { maxArrayLength: length }), inspect(new Set([1, 2, 3, 4]), { maxArrayLength: length }));
+}
+for (const length of ["10", "200", "abc", "", true, null] as any[]) {
+  console.log(inspect({ a: 1, b: 2, c: 3 }, { breakLength: length }), inspect(eight, { breakLength: length }));
+}
