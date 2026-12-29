@@ -76,7 +76,24 @@ fn stack_bounds() -> Option<(usize, usize)> {
     (top != 0 && size != 0 && top > size).then(|| (top - size, size))
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+/// `(lowest usable address, size)` of the calling thread's stack: the whole
+/// reservation, which the system commits page by page as frames reach it.
+#[cfg(windows)]
+fn stack_bounds() -> Option<(usize, usize)> {
+    let (mut low, mut high) = (0usize, 0usize);
+    // SAFETY: a query about the calling thread that fills both words.
+    unsafe {
+        windows_sys::Win32::System::Threading::GetCurrentThreadStackLimits(&mut low, &mut high);
+    }
+    (low != 0 && high > low).then(|| (low, high - low))
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_vendor = "apple",
+    windows
+)))]
 fn stack_bounds() -> Option<(usize, usize)> {
     None
 }
@@ -107,14 +124,8 @@ pub(crate) fn runs_on_published_stack() -> bool {
     top == 0 || (low <= here && here < top)
 }
 
-/// `(low, exclusive top)` of the stack `bounds` describes. Windows has no
-/// stack overflow limit (`stack_bounds` is `None` there), but its frames
-/// still need [`on_live_native_stack`]: its top is the TEB's stack base.
+/// `(low, exclusive top)` of the stack `bounds` describes.
 fn stack_range_of(bounds: Option<(usize, usize)>) -> (usize, usize) {
-    #[cfg(target_os = "windows")]
-    if bounds.is_none() {
-        return (0, crate::gc::get_stack_bottom());
-    }
     bounds.map_or((0, 0), |(low, size)| (low, low.saturating_add(size)))
 }
 
@@ -266,7 +277,12 @@ mod tests {
         assert_eq!(super::reserve(8 << 20), 1 << 20);
     }
 
-    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "android",
+        target_vendor = "apple",
+        windows
+    ))]
     #[test]
     fn published_limit_is_below_the_current_frame() {
         std::thread::spawn(|| {
