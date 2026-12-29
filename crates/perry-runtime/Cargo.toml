@@ -164,6 +164,11 @@ hot-diag = []
 # build. Enable it to attribute native-heap bytes to call sites; see the
 # module docs.
 alloc-census = []
+# `PHEAP_AUDIT` (`pheap::audit`): after each mark, does a word on the Rust heap
+# or in a static name a heap object that is about to be freed? OFF by default,
+# never in a shipping build: it replaces the `#[global_allocator]` with one
+# that lists every block and its allocation chain. x86-64 Linux with glibc.
+pheap-audit = []
 # DIAGNOSTIC ONLY — never in `default`, never in a shipping build.
 #
 # Builds mimalloc in secure + debug mode to hunt heap corruption that is

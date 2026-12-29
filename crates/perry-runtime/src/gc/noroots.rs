@@ -626,6 +626,8 @@ pub(super) fn after_trace(valid_ptrs: &ValidPointerSet) -> bool {
     if !crate::pheap::collecting() {
         return true;
     }
+    #[cfg(feature = "pheap-audit")]
+    crate::pheap::audit::before_stack();
     let young = crate::pheap::young_collecting();
     let before = marked_now();
 

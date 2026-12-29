@@ -58,6 +58,8 @@ pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
     keep_unmarked_pins();
     let mut dead_objects = 0u64;
     crate::pheap::for_each_dead_finalizable(&mut |cell| unsafe {
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::note_dead(cell);
         super::oldgen::finalize_dead_arena_payload(
             cell as *mut GcHeader,
             cell.add(GC_HEADER_SIZE),
@@ -66,6 +68,8 @@ pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
         dead_objects += 1;
     });
     let before = crate::pheap::used_bytes();
+    #[cfg(feature = "pheap-audit")]
+    crate::pheap::audit::before_page_pass("full");
     crate::pheap::finish_full();
     super::noroots::live_line("full");
     crate::pheap::verify_after_collection();
@@ -410,6 +414,8 @@ fn finish_young(dead_owners_pruned: bool) -> PagedFullStats {
     }
     let mut dead_objects = 0u64;
     crate::pheap::for_each_dead_finalizable(&mut |cell| unsafe {
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::note_dead(cell);
         super::oldgen::finalize_dead_arena_payload(
             cell as *mut GcHeader,
             cell.add(GC_HEADER_SIZE),
@@ -419,6 +425,8 @@ fn finish_young(dead_owners_pruned: bool) -> PagedFullStats {
     });
     let before = crate::pheap::used_bytes();
     let entry_cap = super::tenuring::scavenge_nursery_cap_effective_bytes();
+    #[cfg(feature = "pheap-audit")]
+    crate::pheap::audit::before_page_pass("young");
     crate::pheap::finish_young();
     super::noroots::live_line("young");
     crate::pheap::verify_after_collection();

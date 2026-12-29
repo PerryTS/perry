@@ -460,6 +460,10 @@ pub fn any_point() -> bool {
 /// `PHEAP_KEEPS=who` in scan mode.
 #[inline]
 pub fn who() -> bool {
+    #[cfg(feature = "pheap-audit")]
+    if super::audit::early() {
+        return scanning();
+    }
     scanning() && KEEPS.get() & KEEPS_WHO != 0
 }
 
