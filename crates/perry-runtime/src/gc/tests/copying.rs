@@ -746,11 +746,10 @@ fn test_copying_minor_rewrites_shadow_and_global_roots() {
         crate::gc::kept_in_place(global_after, global_child),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert!(crate::arena::pointer_in_nursery(shadow_after));
-    assert!(crate::arena::pointer_in_nursery(global_after));
     assert_eq!(
-        crate::arena::classify_heap_space(shadow_after),
-        crate::arena::active_survivor_space()
+        crate::gc::tests::support::cell_generation(shadow_after),
+        Some(crate::pheap::Gen::Survivor),
+        "one young collection makes the reached cell a survivor"
     );
 }
 
@@ -770,8 +769,9 @@ fn test_copying_minor_rewrites_bound_compiled_local_slot() {
     );
     assert_eq!(js_shadow_slot_get(0), compiled_local_slot);
     assert_eq!(
-        crate::arena::classify_heap_space(local_after),
-        crate::arena::active_survivor_space()
+        crate::gc::tests::support::cell_generation(local_after),
+        Some(crate::pheap::Gen::Survivor),
+        "one young collection makes the reached cell a survivor"
     );
 }
 
@@ -1287,8 +1287,9 @@ fn test_copying_minor_rewrites_singleton_closure_caches() {
     assert_eq!(after_entries.len(), 1);
     let captured_after = after_entries[0].1;
     assert_eq!(
-        crate::arena::classify_heap_space(captured_after as usize),
-        crate::arena::active_survivor_space()
+        crate::gc::tests::support::cell_generation(captured_after as usize),
+        Some(crate::pheap::Gen::Survivor),
+        "one young collection makes the reached cell a survivor"
     );
     assert!(
         crate::gc::kept_in_place(captured_after, captured),
@@ -1306,8 +1307,9 @@ fn test_copying_minor_rewrites_singleton_closure_caches() {
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
-        crate::arena::classify_heap_space(capture_after),
-        crate::arena::active_survivor_space()
+        crate::gc::tests::support::cell_generation(capture_after),
+        Some(crate::pheap::Gen::Survivor),
+        "one young collection makes the reached cell a survivor"
     );
 
     assert_eq!(after_entries[0].1, captured_after);

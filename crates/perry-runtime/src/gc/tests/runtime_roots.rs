@@ -542,7 +542,6 @@ fn assert_moved_string_value(value: f64, original: usize, expected: &[u8]) {
         crate::gc::kept_in_place(ptr as usize, original),
         "the heap string value must be the same cell, reached by the collection"
     );
-    assert!(crate::arena::pointer_in_nursery(ptr as usize));
     unsafe {
         assert_string_bytes(ptr, expected);
     }
