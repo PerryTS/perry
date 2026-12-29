@@ -459,6 +459,7 @@ pub(crate) fn classify(origin: &str) -> Option<Unknown> {
             // An import of a native-library package's body-less export
             // (`Gen::declared_native_export`).
             || starts("native-library export")
+            || starts("exports of a native addon")
             || starts("native module ref")
             // A declared member no arm models (`unmodelled_member`).
             || starts("undescribed realm member")

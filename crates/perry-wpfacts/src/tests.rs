@@ -10,6 +10,7 @@ mod accessor_reach;
 mod accessor_receiver;
 mod act_closed;
 mod activation_paths;
+mod addon_exports;
 mod als1;
 mod annexb_accessors;
 mod annexb_define_rule;
