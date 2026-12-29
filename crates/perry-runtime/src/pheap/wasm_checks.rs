@@ -1,0 +1,234 @@
+//! The page heap and its stack scan on wasm32, run inside a linked module.
+//!
+//! This crate's own test target does not build for wasm32, and what is checked
+//! here depends on the link: the linear memory other code grows too, and the
+//! linker's stack bounds. `examples/pheap_wasm.rs` runs the checks alone; an
+//! archive built with `wasm-image-selftest` runs them at program start. Under
+//! `PHEAP_SABOTAGE=nostack` and `=remembered` one of them must fail (the
+//! example's caller asserts it).
+
+use super::scan::{self, Form};
+use super::{REGION_BYTES as REGION, heap, is_cell_start};
+use crate::arena::{map_paged, paged_span, unmap_paged};
+use core::arch::wasm32::{memory_grow, memory_size};
+use core::hint::black_box;
+
+const WASM_PAGE: usize = 1 << 16;
+
+fn zero(a: usize, len: usize) -> bool {
+    (a..a + len)
+        .step_by(8)
+        .all(|p| unsafe { *(p as *const u64) } == 0)
+}
+
+fn fill(a: usize, len: usize, byte: u8) {
+    unsafe { core::ptr::write_bytes(a as *mut u8, byte, len) };
+}
+
+/// Regions are aligned and zeroed whatever else grew the memory in between,
+/// and freed ones are used again before the memory grows.
+fn regions_beside_another_user() {
+    let first = map_paged(1);
+    let other = memory_grow(0, 1) * WASM_PAGE;
+    fill(other, WASM_PAGE, 0xAB);
+    let run = map_paged(3);
+    for (base, n) in [(first, 1), (run, 3)] {
+        assert!(base != 0 && base % REGION == 0);
+        assert!(zero(base, n * REGION));
+        assert_eq!(paged_span(base + n * REGION - 1), Some((base, n)));
+    }
+    assert!(run > other);
+    assert_eq!(paged_span(other), None);
+    fill(run, 3 * REGION, 0xCD);
+    unmap_paged(run, 3);
+    assert_eq!(paged_span(run), None);
+    let pages = memory_size(0);
+    let (one, two) = (map_paged(1), map_paged(2));
+    assert_eq!((one, two), (run, run + REGION));
+    assert!(zero(run, 3 * REGION));
+    assert_eq!(memory_size(0), pages);
+    assert!((other..other + WASM_PAGE).all(|p| unsafe { *(p as *const u8) } == 0xAB));
+    // More than the address space holds is refused, not wrapped.
+    assert_eq!(map_paged(2047), 0);
+    for (base, n) in [(first, 1), (one, 1), (two, 2)] {
+        unmap_paged(base, n);
+    }
+}
+
+fn string(tag: usize) -> usize {
+    let text = format!("a string of the wasm page heap checks, {tag:08}");
+    crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32) as usize
+}
+
+fn forms(word: u64, cell: usize) -> Vec<Form> {
+    let mut seen = Vec::new();
+    scan::named(word, &mut |c, form| {
+        if c.header as usize + crate::gc::GC_HEADER_SIZE == cell {
+            seen.push(form);
+        }
+    });
+    seen
+}
+
+/// Two raw words as a Rust struct on the stack holds them, 4 bytes each.
+#[repr(C, align(8))]
+struct Pair(*const u8, *const u8);
+
+/// Every form a word of the linear stack can have, and the scan reads them
+/// where they lie.
+fn words_of_the_linear_stack() {
+    let cell = string(1);
+    let raw = cell as u64;
+    assert_eq!(forms(crate::value::STRING_TAG | raw, cell), [Form::Boxed]);
+    assert_eq!(forms(raw, cell), [Form::Start]);
+    assert_eq!(forms(raw << 32, cell), [Form::Start]);
+    assert_eq!(forms(raw << 32 | 7, cell), [Form::Start]);
+    assert_eq!(forms(raw + 8, cell), [Form::Interior]);
+    let biased = raw - perry_abi::RECEIVER_HANDLE_FLOOR as u64;
+    assert_eq!(forms(biased, cell), [Form::Bias]);
+    let pair = Pair(8 as *const u8, cell as *const u8);
+    let at = black_box(&raw const pair) as usize;
+    let (low, top) = super::os::stack_bounds();
+    assert!(low <= at && at < top, "{low:#x} <= {at:#x} < {top:#x}");
+    let mut read = false;
+    scan::from_entry(|| {
+        scan::for_each_word(&mut |word, place| {
+            read |= place == at && forms(word, cell) == [Form::Start];
+        })
+    });
+    assert!(read || scan::sabotage() & scan::NOSTACK != 0);
+    black_box(&pair);
+}
+
+/// Hold a new cell in one word of the linear stack only, collect, and say
+/// whether the cell is still there.
+#[inline(never)]
+fn lives_through(collect: fn()) -> bool {
+    let held = [string(2) as u64];
+    black_box(&held);
+    collect();
+    is_cell_start(black_box(&held)[0] as usize)
+}
+
+/// Run `f` with a scan that reads no stack word.
+fn without_stack<R>(f: impl FnOnce() -> R) -> R {
+    let before = scan::set_sabotage(scan::sabotage() | scan::NOSTACK);
+    let result = f();
+    scan::set_sabotage(before);
+    result
+}
+
+fn full() {
+    crate::gc::js_gc_collect();
+}
+
+fn young() {
+    crate::gc::gc_collect_minor();
+}
+
+/// What the slack valves run: a young collection inside an allocation.
+fn young_inside_an_allocation() {
+    let _scan = crate::gc::ManualGcScanGuard::force_full_scan(
+        crate::gc::ConservativeScanSite::NurseryChurnSlackValve,
+    );
+    crate::gc::gc_collect_minor();
+}
+
+/// Red under `PHEAP_SABOTAGE=nostack`.
+fn a_cell_only_the_stack_names_is_kept() {
+    for collect in [full, young] {
+        assert!(
+            !without_stack(|| lives_through(collect)),
+            "nothing was freed"
+        );
+        assert!(lives_through(collect), "the scan missed a stack word");
+    }
+}
+
+/// A runtime frame's locals are out of the scan's sight: a collection inside
+/// an allocation keeps every new cell, and the next one may free it.
+fn births_survive_a_collection_inside_an_allocation() {
+    assert!(!scan::any_point());
+    without_stack(|| {
+        let cell = string(3);
+        young_inside_an_allocation();
+        assert!(is_cell_start(cell));
+        young_inside_an_allocation();
+        assert!(!is_cell_start(cell));
+    });
+}
+
+/// A handle scope keeps its cell, and a store into an old cell its young one
+/// (red under `PHEAP_SABOTAGE=remembered`).
+fn handles_and_remembered_stores() {
+    without_stack(|| {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let array = scope.root_raw_mut_ptr(crate::array::js_array_alloc(8));
+        full();
+        young();
+        young();
+        let header = |a: usize| (a - crate::gc::GC_HEADER_SIZE) as *mut u8;
+        let parent = array.get_raw_mut_ptr::<crate::array::ArrayHeader>();
+        assert!(super::is_old(header(parent as usize)));
+        let child = string(4);
+        let value = f64::from_bits(crate::value::STRING_TAG | child as u64);
+        crate::array::js_array_push_f64(parent, value);
+        young();
+        assert!(is_cell_start(child), "an old cell's young child was freed");
+    });
+}
+
+/// The memory stops growing when the live set does.
+fn garbage_is_reused() {
+    if heap().poison {
+        return; // a quarantined page is never used again
+    }
+    let round = || {
+        for i in 0..20_000 {
+            black_box(string(i));
+        }
+        full();
+    };
+    for _ in 0..4 {
+        round();
+    }
+    let pages = memory_size(0);
+    for _ in 0..40 {
+        round();
+    }
+    assert_eq!(memory_size(0), pages);
+}
+
+/// Run every check on this thread; a failed assertion aborts the program.
+pub fn run_all() {
+    crate::gc::ensure_gc_initialized();
+    let checks: [(&str, fn()); 6] = [
+        ("regions_beside_another_user", regions_beside_another_user),
+        ("words_of_the_linear_stack", words_of_the_linear_stack),
+        (
+            "a_cell_only_the_stack_names_is_kept",
+            a_cell_only_the_stack_names_is_kept,
+        ),
+        (
+            "births_survive_a_collection_inside_an_allocation",
+            births_survive_a_collection_inside_an_allocation,
+        ),
+        (
+            "handles_and_remembered_stores",
+            handles_and_remembered_stores,
+        ),
+        ("garbage_is_reused", garbage_is_reused),
+    ];
+    for (name, check) in checks {
+        check();
+        eprintln!("perry wasm page heap: ok {name}");
+    }
+    eprintln!(
+        "perry wasm page heap: {} checks passed, {} young and {} full collections, memory {} KiB, regions {} KiB",
+        checks.len(),
+        heap().youngs,
+        heap().fulls,
+        memory_size(0) * 64,
+        super::committed_bytes() >> 10
+    );
+}

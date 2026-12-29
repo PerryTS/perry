@@ -28,6 +28,8 @@ pub mod scan;
 #[cfg(test)]
 mod tests;
 mod verify;
+#[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
+pub mod wasm_checks;
 
 use std::cell::UnsafeCell;
 
@@ -75,18 +77,19 @@ pub struct ClassState {
     pub limit: usize,
     /// Byte offset where the cells not yet recorded in `born` start.
     run_start: usize,
-    _spare: [usize; 4],
+    /// To 64 bytes at either pointer width: generated code strides by 64.
+    _spare: [u8; 64 - 4 * std::mem::size_of::<usize>()],
 }
 const _: () = assert!(std::mem::size_of::<ClassState>() == 64);
-const _: () = assert!(std::mem::offset_of!(ClassState, offset) == 8);
-const _: () = assert!(std::mem::offset_of!(ClassState, limit) == 16);
+const _: () = assert!(std::mem::offset_of!(ClassState, offset) == std::mem::size_of::<usize>());
+const _: () = assert!(std::mem::offset_of!(ClassState, limit) == 2 * std::mem::size_of::<usize>());
 
 const EMPTY: ClassState = ClassState {
     data: std::ptr::null_mut(),
     offset: 0,
     limit: 0,
     run_start: 0,
-    _spare: [0; 4],
+    _spare: [0; 64 - 4 * std::mem::size_of::<usize>()],
 };
 
 #[repr(transparent)]

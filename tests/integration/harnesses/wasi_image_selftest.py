@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the runtime's string-image classifier checks as a linked wasm program.
+"""Run the runtime's string-image classifier and page heap checks as a linked wasm program.
 
 perry-runtime's own test target does not build for wasm32, and the checks that
 matter here depend on the linked layout: the section bounds the linker
@@ -33,11 +33,11 @@ FLAVOURS = {
     "p1": ("wasm32-wasip1", ["wasi", "--wasi-preview", "1"], ["-W", "exceptions=y"]),
 }
 MINIMUM_CHECKS = 4
-# Moving collections with the evacuation verifier, and their log. These are GC
-# diagnostics: a program installs them only when they are set while compiling,
-# so the same knobs go to the compile and to the run.
-GC_KNOBS = {"PERRY_GC_FORCE_EVACUATE": "1", "PERRY_GC_VERIFY_EVACUATION": "1",
-            "PERRY_GC_DIAG": "1", "PERRY_GC_LOG": "1"}
+MINIMUM_HEAP_CHECKS = 6
+# The page heap's own verifier around every collection, and the collection log.
+# The log is a GC diagnostic: a program installs it only when it is set while
+# compiling, so the same knobs go to the compile and to the run.
+GC_KNOBS = {"PHEAP_VERIFY": "1", "PERRY_GC_DIAG": "1", "PERRY_GC_LOG": "1"}
 
 
 def main() -> int:
@@ -108,12 +108,13 @@ def main() -> int:
     passed, section_bytes = int(summary.group(1)), int(summary.group(4))
     if passed < MINIMUM_CHECKS or section_bytes == 0:
         sys.exit(f"selftest too weak: {passed} checks, {section_bytes}-byte perry_strings section")
-    # A verified evacuating minor (the `copying_minors` counter is an
-    # instrument, absent from this uninstrumented archive) and one full
+    # The page heap in the linked module (`pheap::wasm_checks`), and one full
     # collection per collect().
-    verified = len(re.findall(r"^\[gc-verify\] minor=\d+ evacuation_ok ", executed.stderr, re.M))
-    if verified == 0 or executed.stderr.count("[gc-log] kind=full") < 4:
-        sys.exit("the moving/full-collection subject was not live")
+    heap = re.search(r"perry wasm page heap: (\d+) checks passed, (\d+) young and (\d+) full", executed.stderr)
+    if not heap or int(heap.group(1)) < MINIMUM_HEAP_CHECKS or 0 in (int(heap.group(2)), int(heap.group(3))):
+        sys.exit("the page heap checks did not run")
+    if executed.stderr.count("[gc-log] kind=full") < 4:
+        sys.exit("the full-collection subject was not live")
     seeds = re.search(r"wasm static seeds: (\d+) seeds, (\d+) image, (\d+) by-names mints", executed.stderr)
     if not seeds or int(seeds.group(1)) < 2 or seeds.group(1) != seeds.group(2) or int(seeds.group(3)) != 0:
         sys.exit("the linked fixture must install at least two image seeds and mint none by names")
@@ -121,7 +122,7 @@ def main() -> int:
     if not atom or atom.group(2) != atom.group(3):
         sys.exit("two-module atom coalescing / intern identity gate did not run")
     if "42\nwrt2cSharedKey,localOnly wrt2cSharedKey,peerOnly\nimage selftest program ran\n" != executed.stdout:
-        sys.exit("moving collections changed the fixture's values or keys")
+        sys.exit("collections changed the fixture's values or keys")
     print(f"wasm image selftest passed: {passed} checks, {section_bytes}-byte perry_strings section; "
           f"{definitions} defining modules, {seeds.group(1)} image seeds, zero by-names mints")
     return 0
