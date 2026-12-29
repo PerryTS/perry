@@ -1834,6 +1834,9 @@ pub struct Model {
     /// `PERRY_FACTS_SABOTAGE=delkeydefinite`: R-DEL-HOLE keeps a deleted
     /// layout key definite (negative control).
     pub del_definite_sabotage: bool,
+    /// `PERRY_FACTS_SABOTAGE=litlayout`: R-DEL-HOLE takes a delete on a
+    /// literal without a compiler-owned layout (negative control).
+    pub literal_layout_sabotage: bool,
     /// Wrong-fact control of rule R-NUM-KEY (`PERRY_FACTS_SABOTAGE=numkey-wrong`,
     /// verify-facts must stop): `defineProperty` under a Number names a
     /// non-numeric key.
