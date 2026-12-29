@@ -171,8 +171,7 @@ export function clearSentinel(sentinelPath: string): number;
 /**
  * Resolve the path to the running executable, accounting for platform quirks:
  * - macOS: returns the surrounding `.app` bundle path if applicable.
- * - Linux: honors `$APPIMAGE` when set (the AppImage runtime points
- *   `current_exe()` inside a read-only squashfs mount).
+ * - Linux: returns the AppImage file when the program runs from one.
  * - Windows / bare ELF / bare Mach-O: returns the canonical exe path.
  */
 export function getExePath(): string;
@@ -198,15 +197,14 @@ export function getSentinelPath(): string;
 /**
  * Atomically replace `targetPath` with `stagedPath`, keeping the displaced
  * version at `<target>.prev`. On Unix, ensures the new binary has 0o755
- * permissions. Returns 1 on success, 0 on any IO error (and attempts to
- * roll back step 1 on a failed step 2).
+ * permissions. Returns 1 on success, 0 on any IO error, with `targetPath`
+ * unchanged.
  */
 export function installUpdate(stagedPath: string, targetPath: string): number;
 
 /**
  * Restore `<target>.prev` over `target`, undoing a prior install.
- * Moves the current (likely-broken) target to `<target>.broken` first as
- * a safety net. Returns 1 on success, 0 if no backup exists.
+ * The replaced target is deleted. Returns 1 on success, 0 if no backup exists.
  */
 export function performRollback(targetPath: string): number;
 

@@ -118,10 +118,48 @@ async function loadUpdater(overrides = {}) {
 }
 
 test("rollback failure preserves the sentinel and does not exit", async () => {
-  const ctx = await loadUpdater({ sentinel: armed("generation-1", 1), rollbackResult: 0 });
+  const exe = join(tmpdir(), `updater-test-${Date.now()}-${Math.random()}`);
+  await writeFile(`${exe}.prev`, "");
+  const ctx = await loadUpdater({
+    sentinel: armed("generation-1", 1),
+    rollbackResult: 0,
+    native: { getExePath: () => exe },
+  });
   try {
     await assert.rejects(ctx.updater.initUpdater({ crashLoopThreshold: 2 }), /rollback failed/);
     assert.equal(ctx.sentinel, armed("generation-1", 1));
+    assert.deepEqual(ctx.exits, []);
+  } finally {
+    await ctx.restore();
+    await rm(`${exe}.prev`);
+  }
+});
+
+test("a program without a backup starts and forgets the sentinel", async () => {
+  const ctx = await loadUpdater({ sentinel: armed("generation-1", 1), rollbackResult: 0 });
+  try {
+    await ctx.updater.initUpdater({ crashLoopThreshold: 2 });
+    assert.equal(ctx.sentinel, "");
+    assert.deepEqual(ctx.exits, []);
+  } finally {
+    await ctx.restore();
+  }
+});
+
+test("an update that ended before the installation never rolls back", async () => {
+  const sentinel = JSON.stringify({ ...JSON.parse(armed("generation-1", 1)), sha256: "ab" });
+  let rollbacks = 0;
+  const ctx = await loadUpdater({
+    sentinel,
+    native: {
+      computeFileSha256: (path) => (path === "/app.staged" ? "ab" : ""),
+      performRollback: () => (rollbacks += 1),
+    },
+  });
+  try {
+    await ctx.updater.initUpdater({ crashLoopThreshold: 2 });
+    assert.equal(ctx.sentinel, "");
+    assert.equal(rollbacks, 0);
     assert.deepEqual(ctx.exits, []);
   } finally {
     await ctx.restore();

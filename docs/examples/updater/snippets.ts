@@ -97,8 +97,7 @@ if (installUpdate(staged, target) !== 1) {
 // ANCHOR_END: install-and-relaunch
 
 // ANCHOR: rollback
-// `performRollback` restores `<target>.prev` over `target` and moves the
-// current (likely-broken) target to `<target>.broken` as a safety net.
+// `performRollback` puts `<target>.prev` back in the place of `target`.
 if (performRollback(getExePath()) !== 1) {
     console.error("no backup to roll back to")
 }

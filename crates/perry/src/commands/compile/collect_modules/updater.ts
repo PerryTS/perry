@@ -185,7 +185,13 @@ export async function checkForUpdate(opts: UpdaterOptions): Promise<Update | nul
     async installAndRelaunch() {
       // The staged file may be missing, or not what `download` checked.
       verify(stagedPath);
-      await applyAndRelaunch(stagedPath, targetPath, opts.currentVersion, manifest.version);
+      await applyAndRelaunch(
+        stagedPath,
+        targetPath,
+        opts.currentVersion,
+        manifest.version,
+        asset.sha256.toLowerCase(),
+      );
       // applyAndRelaunch never returns — process.exit() inside.
       throw new Error("unreachable");
     },
@@ -242,6 +248,14 @@ export async function initUpdater(options: InitOptions = {}): Promise<void> {
 
   if (state.state !== "armed") return;
 
+  // The update ended between the sentinel and the installation: this is still
+  // the old version, and a backup beside it is older yet.
+  const target = getExePath();
+  if (state.sha256 && computeFileSha256(`${target}.staged`) === state.sha256) {
+    clearSentinelIfCurrentOrThrow(sentinelPath, raw, "of an unfinished update");
+    return;
+  }
+
   state.restartCount = (state.restartCount ?? 0) + 1;
 
   if (state.restartCount >= threshold) {
@@ -249,7 +263,13 @@ export async function initUpdater(options: InitOptions = {}): Promise<void> {
     // Do not clear or exit when rollback fails: the armed sentinel is the
     // recoverable evidence needed for a later/manual retry. Exiting here
     // would merely recreate the crash loop without restoring the old binary.
-    if (nativePerformRollback(getExePath()) !== 1) {
+    if (nativePerformRollback(target) !== 1) {
+      if (!fs.existsSync(`${target}.prev`)) {
+        // Nothing to go back to, as after a rollback that ended before it
+        // cleared the sentinel. Failing at every start would help nobody.
+        clearSentinelIfCurrentOrThrow(sentinelPath, raw, "without a backup");
+        return;
+      }
       throw new Error("updater: rollback failed; sentinel retained for recovery");
     }
     clearSentinelIfCurrentOrThrow(sentinelPath, raw, "after rollback");
@@ -284,6 +304,8 @@ export async function initUpdater(options: InitOptions = {}): Promise<void> {
   lifecycle.timer = setTimeout(() => {
     clearLifecycleQuietly(lifecycle, "health check");
   }, healthCheckMs);
+  // A program that is done exits now, and the exit hook clears the sentinel.
+  (lifecycle.timer as any)?.unref?.();
 
   // Register a graceful-exit hook if `process.on` is wired in this build.
   // The check keeps initUpdater portable across UI / CLI / minimal targets
@@ -291,7 +313,12 @@ export async function initUpdater(options: InitOptions = {}): Promise<void> {
   // path and the user can call `markHealthy()` explicitly instead.
   const proc = (globalThis as any).process;
   if (proc && typeof proc.on === "function") {
-    proc.on("exit", () => clearLifecycleQuietly(lifecycle, "graceful exit"));
+    // "exit" also comes after an uncaught error, which is a crash.
+    let crashed = false;
+    proc.on("uncaughtExceptionMonitor", () => { crashed = true; });
+    proc.on("exit", () => {
+      if (!crashed) clearLifecycleQuietly(lifecycle, "graceful exit");
+    });
   }
 }
 
@@ -328,6 +355,8 @@ interface SentinelPayload {
   stagedAt: string;
   currentVersion: string;
   targetVersion: string;
+  /** Hash of the new version. Older sentinels have none. */
+  sha256?: string;
   restartCount: number;
   state: "installing" | "armed";
   /** Opaque install nonce used to reject stale timer and exit callbacks. */
@@ -461,6 +490,7 @@ async function applyAndRelaunch(
   targetPath: string,
   currentVersion: string,
   targetVersion: string,
+  sha256: string,
 ): Promise<void> {
   // This process may have booted the previous installation and armed timer or
   // exit callbacks. Invalidate them before publishing the new generation.
@@ -477,6 +507,7 @@ async function applyAndRelaunch(
     stagedAt: new Date().toISOString(),
     currentVersion,
     targetVersion,
+    sha256,
     restartCount: 0,
     state: "armed",
     generation: nextGeneration(),

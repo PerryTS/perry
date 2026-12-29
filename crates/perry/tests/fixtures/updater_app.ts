@@ -9,7 +9,11 @@ const { STARTED, MANIFEST, KEY, SKIP_DOWNLOAD, CRASH } = process.env;
 async function main(): Promise<void> {
   appendFileSync(STARTED!, VERSION + "\n");
   await initUpdater();
-  if (CRASH) process.abort();
+  if (CRASH === "abort " + VERSION) process.abort();
+  if (CRASH === "throw " + VERSION) {
+    setTimeout(() => { throw new Error("broken version"); }, 1);
+    return;
+  }
   if (!MANIFEST) {
     markHealthy();
     return;

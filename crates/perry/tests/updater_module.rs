@@ -401,6 +401,30 @@ fn an_update_is_installed_only_when_every_check_passes() {
         }
         assert!(std::fs::read(&app.exe).unwrap() == bench.new);
         assert!(std::fs::read(app.beside(".prev")).unwrap() == bench.old);
+
+        // An installed version that crashes: its second start brings the old
+        // one back, which works from then on.
+        for crash in ["abort 1.0.1", "throw 1.0.1"] {
+            let app = bench.install();
+            let manifest = bench.url("/manifest");
+            app.run(&[("MANIFEST", &manifest), ("CRASH", crash)]);
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while app.started() != "1.0.0\n1.0.1\n" {
+                assert!(Instant::now() < deadline, "{crash}: {}", app.started());
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            // The first start is a process of its own, and still has to crash.
+            std::thread::sleep(Duration::from_secs(1));
+            assert!(app.sentinel().is_some(), "{crash}");
+            let output = app.run(&[("CRASH", crash)]);
+            assert!(
+                std::fs::read(&app.exe).unwrap() == bench.old,
+                "{crash}: {output}"
+            );
+            assert_eq!(app.sentinel(), None, "{crash}");
+            assert_eq!(app.run(&[]), "", "{crash}");
+            assert!(app.started().ends_with("1.0.1\n1.0.0\n"), "{crash}");
+        }
     } else {
         assert!(
             output.contains("error: updater: install failed"),
@@ -429,10 +453,10 @@ fn an_update_is_installed_only_when_every_check_passes() {
         r#"{"restartCount":0,"state":"armed"}"#,
     )
     .unwrap();
-    app.run(&[("CRASH", "1")]);
+    app.run(&[("CRASH", "abort 1.0.1")]);
     assert!(std::fs::read(&app.exe).unwrap() == bench.new);
     assert!(app.sentinel().is_some());
-    let output = app.run(&[("CRASH", "1")]);
+    let output = app.run(&[("CRASH", "abort 1.0.1")]);
     if INSTALLS {
         assert!(std::fs::read(&app.exe).unwrap() == bench.old, "{output}");
         assert_eq!(app.sentinel(), None);
