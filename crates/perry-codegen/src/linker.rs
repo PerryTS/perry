@@ -1691,16 +1691,28 @@ pub(crate) fn merge_unit_objects(objs: &[Vec<u8>]) -> Result<Vec<u8>> {
 
     let keep = env::var_os("PERRY_LLVM_KEEP_IR").is_some();
     let mut cleanup = TempPathGuard::new(keep);
+    let archiver = linker_partial::coff_unit_archiver(objs);
+    // An archive records the path of each member as given. A name of this process
+    // or call in it would make two compiles of one module differ.
+    let archive_dir = tmp_dir.join(format!("perry_cgu_{pid}_{nonce}"));
+    if archiver.is_some() {
+        cleanup.push(&archive_dir);
+        fs::create_dir_all(&archive_dir)
+            .with_context(|| format!("failed to create {}", archive_dir.display()))?;
+    }
     let mut obj_paths: Vec<PathBuf> = Vec::with_capacity(objs.len());
     for (i, bytes) in objs.iter().enumerate() {
-        let p = tmp_dir.join(crate::debug_units::unit_object_name(nonce, i));
+        let p = if archiver.is_some() {
+            archive_dir.join(format!("unit_{i}.o"))
+        } else {
+            tmp_dir.join(crate::debug_units::unit_object_name(nonce, i))
+        };
         cleanup.push(&p);
         fs::write(&p, bytes)
             .with_context(|| format!("failed to write codegen-unit object {}", p.display()))?;
         obj_paths.push(p);
     }
 
-    let archiver = linker_partial::coff_unit_archiver(objs);
     let extension = if archiver.is_some() { "lib" } else { "o" };
     let combined = tmp_dir.join(format!("perry_cgu_{pid}_{nonce}_combined.{extension}"));
     cleanup.push(&combined);
@@ -1715,6 +1727,8 @@ pub(crate) fn merge_unit_objects(objs: &[Vec<u8>]) -> Result<Vec<u8>> {
         Some(tool) => {
             cmd = Command::new(&tool);
             cmd.arg(format!("/OUT:{}", combined.display()));
+            cmd.current_dir(&archive_dir);
+            cmd.args(obj_paths.iter().filter_map(|path| path.file_name()));
             operation = format!("COFF archive `{tool}`");
             if !cfg!(target_os = "windows") {
                 hint =
@@ -1740,10 +1754,10 @@ pub(crate) fn merge_unit_objects(objs: &[Vec<u8>]) -> Result<Vec<u8>> {
             if ld64 {
                 cmd.arg("-keep_private_externs");
             }
+            cmd.args(&obj_paths);
             operation = format!("partial link `{tool} -r`");
         }
     }
-    cmd.args(&obj_paths);
     let out = cmd
         .output()
         .with_context(|| format!("failed to invoke {operation}{hint}"))?;

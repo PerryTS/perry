@@ -371,7 +371,7 @@ def collect(root: Path = ROOT):
         for path in sorted(root.glob(glob)):
             hits = scan_file(path)
             if hits:
-                results[str(path.relative_to(root))] = hits
+                results[path.relative_to(root).as_posix()] = hits
     return results
 
 

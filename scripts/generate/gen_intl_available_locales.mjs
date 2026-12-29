@@ -16,8 +16,9 @@
 // l ListFormat, c Collator, p PluralRules.
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = path.join(path.dirname(new URL(import.meta.url).pathname), "../..");
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const cldr = path.join(root, "crates/perry-intl-data/cldr");
 const out = path.join(root, "crates/perry-runtime/src/intl/available_locales.txt");
 

@@ -445,7 +445,8 @@ mod retired_page_tests {
     }
 
     /// A retired page reads as absent, and the same page can be committed and
-    /// written again afterwards.
+    /// written again afterwards. Not on Windows: see [`RESERVATION_READABLE`].
+    #[cfg(not(windows))]
     #[test]
     fn a_retired_page_reads_zero_and_commits_again() {
         let mut region = Region::new();

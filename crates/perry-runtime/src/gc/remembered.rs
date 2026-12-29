@@ -424,6 +424,12 @@ unsafe fn remember_retained_old_to_young_slots<const DIAGNOSTICS: bool>(
     if !barrier_parent_needs_remembering(user_ptr as usize) {
         return;
     }
+    if !require_marked
+        && crate::gc_type_is_object!((*header).obj_type)
+        && crate::object::shapes::object_shape_row_faults(user_ptr.cast())
+    {
+        return;
+    }
     visit_gc_rewrite_slots_shared::<DIAGNOSTICS>(header, |slot| unsafe {
         if crate::weakref::is_weak_target_trace_slot(header, slot.slot)
             && (*header).obj_type != GC_TYPE_WEAK_STORAGE

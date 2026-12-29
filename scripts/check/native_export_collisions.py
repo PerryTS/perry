@@ -698,7 +698,7 @@ def inventory(root=ROOT):
     owners = defaultdict(set)
     crates, scanned = {}, []
     for crate in sorted((root / "crates").iterdir()):
-        sources = {str(p.relative_to(root)): p.read_text() for p in sorted((crate / "src").rglob("*.rs"))}
+        sources = {p.relative_to(root).as_posix(): p.read_text() for p in sorted((crate / "src").rglob("*.rs"))}
         if crate.name in ("perry-runtime", "perry-stdlib", "perry-ffi") or crate.name.startswith("perry-ext-"):
             scanned.append(crate.name)
         else:  # contributes only the macros it shares

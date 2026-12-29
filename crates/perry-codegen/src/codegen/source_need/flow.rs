@@ -1339,7 +1339,9 @@ impl<'a> Build<'a> {
                         paths.iter().map(|p| self.target(mi, p)).collect();
                     // A bare specifier the resolver did not link (`http`,
                     // `node:fs`) names a builtin, not a compiled module.
-                    let file_like = |p: &str| p.starts_with('/') || p.starts_with('.');
+                    let file_like = |p: &str| {
+                        std::path::Path::new(p).is_absolute() || p.starts_with(['/', '.'])
+                    };
                     let unknown_file = paths
                         .iter()
                         .zip(&targets)
