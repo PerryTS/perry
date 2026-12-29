@@ -4,6 +4,7 @@ from pathlib import Path
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -49,7 +50,7 @@ class CoverageLayoutTests(unittest.TestCase):
 
     def run_tool(self, name: str, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
-            [str(self.root / "tests/coverage" / name), *args],
+            [sys.executable if name.endswith(".py") else "bash", str(self.root / "tests/coverage" / name), *args],
             cwd=self.root / "tests/fixtures/programs",
             capture_output=True,
             text=True,
@@ -202,7 +203,7 @@ class CoverageLayoutTests(unittest.TestCase):
 
         shutil.rmtree(fixtures)
         audit = subprocess.run([
-            str(self.root / "tests/coverage/audit.sh"),
+            "bash", str(self.root / "tests/coverage/audit.sh"),
         ], cwd=self.root, capture_output=True, text=True, check=False)
         self.assertEqual(audit.returncode, 0, audit.stderr)
         self.assertIn("TS covered:         0 (0.0%)\n", audit.stdout)

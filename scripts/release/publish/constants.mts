@@ -11,7 +11,7 @@ import path from 'node:path'
 
 /** Repo root = three levels up from scripts/release/publish/. */
 export const REPO_ROOT = path.resolve(
-  path.dirname(new URL(import.meta.url).pathname),
+  path.dirname(fileURLToPath(import.meta.url)),
   '../../..',
 )
 

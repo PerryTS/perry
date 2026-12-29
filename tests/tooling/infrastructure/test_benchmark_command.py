@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -140,6 +141,7 @@ class BrokenRuns(unittest.TestCase):
             with quiet, mock.patch.object(sys, "argv", ["bench.py", "check", str(out), "--baseline", str(baseline)]):
                 self.assertEqual(bench.main(), 1)
 
+    @unittest.skipIf(os.name == "nt", "the watchdog of bench.py stops a Unix process group")
     def test_a_server_that_hangs_is_a_failed_run(self):
         silent = "import time; time.sleep(60)"
         no_answer = "import socket,sys,time; s=socket.create_server(('127.0.0.1',int(sys.argv[2]))); print('up',flush=True); time.sleep(60)"

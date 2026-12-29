@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Public CLI probes for fixture containment, not native GC acceptance."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -18,6 +19,9 @@ def self_test():
         capture_output=True, text=True,
     )
     assert actual.returncode == 0 and actual.stdout == "2048\n", actual
+    if os.name == "nt":
+        print("Fixture limits self-test: needs Unix, Windows has no RLIMIT_AS; skipped")
+        return
     with tempfile.TemporaryDirectory(prefix="parity-limit-test-") as tmp:
         root = Path(tmp)
         fixture, marker = root / "fixture.ts", root / "executed"

@@ -32,6 +32,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+source "$ROOT/scripts/build/python3_on_windows.sh"
 for tool in git python3 cargo sort grep sed env; do
   command -v "$tool" >/dev/null 2>&1 || { echo "error: required tool not found: $tool" >&2; exit 127; }
 done
@@ -43,7 +44,7 @@ BASE_COMMIT="$(git rev-parse --verify --quiet --end-of-options "$BASE^{commit}")
 }
 
 changed_files="$(git diff --name-only "$BASE_COMMIT" -- | LC_ALL=C sort -u)"
-scope="$(printf '%s\n' "$changed_files" | python3 scripts/ci/ci_test_scope.py)"
+scope="$(printf '%s\n' "$changed_files" | python3 scripts/ci/ci_test_scope.py | tr -d '\r')"
 
 echo "Changed files since $BASE:"
 printf '%s\n' "$changed_files"
@@ -65,7 +66,7 @@ if printf '%s\n' "$scope" | grep -qx 'perry-runtime'; then
   run cargo test --lib -p perry-runtime
 fi
 
-rest="$(printf '%s\n' "$scope" | sed '/^perry-runtime$/d' | python3 scripts/ci/ci_test_scope.py --with-tests --targets)"
+rest="$(printf '%s\n' "$scope" | sed '/^perry-runtime$/d' | python3 scripts/ci/ci_test_scope.py --with-tests --targets | tr -d '\r')"
 echo "Crates with unit tests in scope:"
 printf '%s\n' "$rest"
 while read -r package targets; do

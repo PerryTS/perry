@@ -44,7 +44,7 @@ for crate, rel in (
 ):
     for path in sorted((root / rel).rglob("*.rs")):
         text = path.read_text(errors="ignore")
-        source = str(path.relative_to(root))
+        source = path.relative_to(root).as_posix()
         for match in ffi_re.finditer(text):
             ffi_functions.append((crate, match.group(1), source))
 

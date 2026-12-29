@@ -77,7 +77,7 @@ def modules():
     # entire global_this tree and its trunk/declarations.
     for path in sorted(runtime.rglob('*.rs')):
         text = path.read_text(encoding="utf-8")
-        if ('global_this' in str(path.relative_to(runtime)) or re.search(
+        if ('global_this' in path.relative_to(runtime).as_posix() or re.search(
                 r'\bfn\s+(?:install_|populate_)\w*(?:builtin|proto|constructor)|'
                 r'\bfn\s+(?:install_builtin|populate_builtin)\w*', text)):
             yield path, text
