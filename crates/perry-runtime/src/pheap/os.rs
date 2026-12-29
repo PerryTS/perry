@@ -11,6 +11,12 @@
 //! [`discard`] and [`protect`] take any heap range and act on the OS pages
 //! that lie wholly inside it ([`whole_pages`]): an OS page that also holds
 //! bytes outside the range is left as it is.
+//!
+//! wasm has no address space to reserve and none to give back: the linear
+//! memory grows at its end and never shrinks. There [`grow`] stands in for
+//! [`reserve`] and the first [`commit`] of a range; [`decommit`] and
+//! [`discard`] hand pages to the host only when it offers to take them
+//! (`wasm_discard`), and nothing can be made inaccessible ([`PROTECTS`]).
 
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -69,15 +75,28 @@ fn whole(a: usize, len: usize, page: usize) -> (usize, usize) {
     (start, end.saturating_sub(start))
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// Reserve `len` bytes of inaccessible address space that start on a multiple
 /// of `align` (both multiples of a region). 0 when the system refuses.
 pub unsafe fn reserve(len: usize, align: usize) -> usize {
     unsafe { sys::reserve(len, align) }
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// Give a reservation of [`reserve`] back, whole (`a`, `len` as reserved).
 pub unsafe fn unreserve(a: usize, len: usize) {
     unsafe { sys::unreserve(a, len) }
+}
+
+/// Extend the linear memory by `len` zeroed bytes that start on a multiple of
+/// `align` (a power of two, at least a wasm page). Its start, or 0 when the
+/// host refuses or the range would reach the last region of the address space
+/// (`start + len` then always fits a `usize`). Other code grows the same
+/// memory (malloc), so the end need not be aligned; the pages skipped are
+/// never touched and stay unbacked where the host maps on demand.
+#[cfg(target_family = "wasm")]
+pub unsafe fn grow(len: usize, align: usize) -> usize {
+    sys::grow(len, align)
 }
 
 /// Make whole regions of a reservation readable and writable, reading zero.
@@ -87,6 +106,7 @@ pub unsafe fn commit(a: usize, len: usize) -> bool {
     unsafe { sys::commit(a, len, false) }
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// [`commit`] for memory most of which is never written (the reservation's
 /// descriptors): where the system can leave untouched pages out of its
 /// accounting (Linux `MAP_NORESERVE`) it does.
@@ -106,11 +126,20 @@ pub unsafe fn decommit(a: usize, len: usize) -> bool {
 /// system may take the pages later (`PHEAP_RETURN=lazy`).
 pub unsafe fn discard(a: usize, len: usize, lazy: bool) -> usize {
     let (start, bytes) = whole_pages(a, len);
-    if bytes != 0 {
-        unsafe { sys::discard(start, bytes, lazy) };
+    if !RETURNS || bytes == 0 {
+        return 0;
     }
+    unsafe { sys::discard(start, bytes, lazy) };
     bytes
 }
+
+/// Can [`discard`] give memory back at all? Not on wasm without the
+/// `wasm-discard` allocator (freed pages stay with the heap and are reused).
+pub const RETURNS: bool = cfg!(any(not(target_family = "wasm"), wasm_discard));
+
+/// Can [`protect`] make a page inaccessible? Not on wasm: the poison detector
+/// overwrites there instead.
+pub const PROTECTS: bool = cfg!(not(target_family = "wasm"));
 
 /// Does a range handed to [`discard`] have to pass [`reuse`] before it is
 /// written again?
@@ -125,8 +154,12 @@ pub unsafe fn reuse(a: usize, len: usize) {
 }
 
 /// Return the memory of the OS pages wholly inside `[a, a + len)` and make
-/// them inaccessible (the poison detector). Returns the bytes protected.
+/// them inaccessible (the poison detector). Returns the bytes protected: 0
+/// where the system cannot ([`PROTECTS`]).
 pub unsafe fn protect(a: usize, len: usize) -> std::io::Result<usize> {
+    if !PROTECTS {
+        return Ok(0);
+    }
     let (start, bytes) = whole_pages(a, len);
     if bytes != 0 && !unsafe { sys::protect(start, bytes) } {
         return Err(std::io::Error::last_os_error());
@@ -141,12 +174,14 @@ pub unsafe fn test_drop(a: usize, len: usize) {
     unsafe { sys::test_drop(a, len) }
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// The limit on this process's address space, if the system has one
 /// (`RLIMIT_AS`; an unlimited one answers the system's "infinity" value).
 pub fn address_limit() -> Option<u64> {
     sys::address_limit()
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// The most memory the system could ever back for this process: no bound
 /// where the system pages out or over-commits (Linux, macOS); physical
 /// memory where it does neither (iOS family, Android, OpenHarmony); the
@@ -481,6 +516,84 @@ mod sys {
                 *((teb + WORD) as *const usize),
             )
         }
+    }
+}
+
+/// wasm32 (preview 1 and 2; `--target web-runtime` runs the preview 1 archive).
+#[cfg(target_family = "wasm")]
+mod sys {
+    use core::arch::wasm32::{memory_grow, memory_size};
+
+    const WASM_PAGE: usize = 1 << 16;
+
+    pub fn page_size() -> usize {
+        WASM_PAGE
+    }
+
+    pub fn grow(len: usize, align: usize) -> usize {
+        const TOP: usize = usize::MAX & !(crate::pheap::REGION_BYTES - 1);
+        debug_assert!(align.is_power_of_two() && align >= WASM_PAGE);
+        let pages = memory_size(0);
+        let range = pages.checked_mul(WASM_PAGE).and_then(|end| {
+            let start = end.checked_next_multiple_of(align)?;
+            Some((start, start.checked_add(len).filter(|&last| last <= TOP)?))
+        });
+        let Some((start, last)) = range else {
+            return 0;
+        };
+        let before = memory_grow(0, last.div_ceil(WASM_PAGE) - pages);
+        if before == usize::MAX {
+            return 0;
+        }
+        assert_eq!(before, pages, "pheap: the linear memory grew under a grow");
+        start
+    }
+
+    /// A range the memory already has (an earlier tenant wrote it).
+    pub unsafe fn commit(a: usize, len: usize, _sparse: bool) -> bool {
+        unsafe { core::ptr::write_bytes(a as *mut u8, 0, len) };
+        true
+    }
+
+    /// The range stays the heap's; its pages go to the host if it takes them.
+    pub unsafe fn decommit(a: usize, len: usize) -> bool {
+        unsafe { discard(a, len, false) };
+        true
+    }
+
+    #[cfg(wasm_discard)]
+    pub unsafe fn discard(a: usize, len: usize, _lazy: bool) {
+        use crate::wasm_discard::{Source, discard_interior};
+        unsafe { discard_interior(a as *mut u8, len, Source::Pool) };
+    }
+
+    #[cfg(not(wasm_discard))]
+    pub unsafe fn discard(_a: usize, _len: usize, _lazy: bool) {}
+
+    #[inline(always)]
+    pub unsafe fn reuse(_a: usize, _len: usize) {}
+
+    pub unsafe fn protect(_a: usize, _len: usize) -> bool {
+        false
+    }
+
+    /// The linear-memory stack of the program's one thread, from the linker.
+    /// A module with `atomics` could have more threads, each with a stack of
+    /// its own that nothing records yet: unknown, which stops the scan.
+    pub fn stack_bounds() -> (usize, usize) {
+        #[cfg(not(target_feature = "atomics"))]
+        {
+            unsafe extern "C" {
+                static __stack_low: u8;
+                static __stack_high: u8;
+            }
+            (
+                &raw const __stack_low as usize,
+                &raw const __stack_high as usize,
+            )
+        }
+        #[cfg(target_feature = "atomics")]
+        (0, 0)
     }
 }
 

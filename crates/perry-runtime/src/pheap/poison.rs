@@ -80,6 +80,16 @@ pub(super) fn quarantine(a: usize, n: usize, lo: usize, len: usize, large: bool)
         eprintln!("[poison] on: first quarantined page {a:#x}");
     }
     st[if large { 3 } else { 2 }] += n as u64;
+    if large && !os::PROTECTS {
+        // `small_page` overwrote the cells of a small page.
+        unsafe {
+            fill(
+                (a + LARGE_HDR) as *mut u64,
+                (n * PAGE - LARGE_HDR) / 8,
+                false,
+            )
+        };
+    }
     protect(lo, len);
 }
 
@@ -170,7 +180,12 @@ pub(super) fn small_page(pg: Page) {
 pub(super) fn zombify(run: usize, len: usize) {
     unsafe {
         *run_state(run) = L_ZOMBIE;
-        fill((run + LARGE_HDR) as *mut u64, (PAGE - LARGE_HDR) / 8, false);
+        let overwritten = if os::PROTECTS { PAGE } else { PAGE + len };
+        fill(
+            (run + LARGE_HDR) as *mut u64,
+            (overwritten - LARGE_HDR) / 8,
+            false,
+        );
     }
     protect(run + PAGE, len);
     let st = &mut heap().poison_stats;

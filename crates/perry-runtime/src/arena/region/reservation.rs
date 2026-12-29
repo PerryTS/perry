@@ -17,7 +17,12 @@ const _: () = assert!(SLOT == crate::pheap::REGION_BYTES);
 use crate::arena::{HeapGeneration, HeapSpace, RegionOwnership};
 use std::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Mutex, OnceLock};
-const MAX_PAYLOAD: usize = 1 << 40;
+/// 1 TiB, or every whole slot of a 32-bit address space but the last (`base +
+/// len` fits a `usize`).
+const MAX_PAYLOAD: usize = match 1usize.checked_shl(40) {
+    Some(len) => len,
+    None => usize::MAX & !(ALIGN - 1),
+};
 const MIN_PAYLOAD: usize = 16 * ALIGN;
 const MAPPED: u64 = 1;
 const UPDATING: u64 = 2;
@@ -107,6 +112,63 @@ fn initial_payload_len(limit: Option<u64>) -> usize {
 static SNAPSHOT_READS: AtomicUsize = AtomicUsize::new(0);
 
 impl Reservation {
+    /// wasm: the reservation is the index range of the linear memory. A slot
+    /// belongs to it from the first [`Self::grow`] that returned it
+    /// ([`Self::holds`]); every other slot is another user's memory or not
+    /// there yet.
+    #[cfg(target_family = "wasm")]
+    unsafe fn reserve() -> Option<Box<Self>> {
+        let len = MAX_PAYLOAD;
+        let table = len / ALIGN * std::mem::size_of::<Descriptor>();
+        let descriptors = os::grow(table, os::page());
+        (descriptors != 0).then(|| {
+            Box::new(Self {
+                descriptors,
+                base: 0,
+                len,
+                allocation: Mutex::new(()),
+            })
+        })
+    }
+
+    /// `count` new slots at the end of the linear memory, zeroed.
+    #[cfg(target_family = "wasm")]
+    unsafe fn grow(&self, count: usize) -> Option<usize> {
+        let base = os::grow(count * ALIGN, ALIGN);
+        (base != 0).then_some(base >> SLOT_SHIFT)
+    }
+
+    /// The reservation holds all its address space from the start.
+    #[cfg(not(target_family = "wasm"))]
+    unsafe fn grow(&self, _count: usize) -> Option<usize> {
+        None
+    }
+
+    /// Is the slot's address space the reservation's? On wasm a slot that was
+    /// published once is (the incarnation survives retirement).
+    #[inline]
+    fn holds(d: &Descriptor) -> bool {
+        !cfg!(target_family = "wasm") || d.incarnation.load(SeqCst) != 0
+    }
+
+    /// The first of the lowest `count` consecutive free slots.
+    fn free_run(&self, count: usize) -> Option<usize> {
+        let mut run = 0;
+        for slot in 0..self.len / ALIGN {
+            let d = self.descriptor(slot);
+            if d.publication.load(SeqCst) & MAPPED != 0 || !Self::holds(d) {
+                run = 0;
+                continue;
+            }
+            run += 1;
+            if run == count {
+                return Some(slot + 1 - count);
+            }
+        }
+        None
+    }
+
+    #[cfg(not(target_family = "wasm"))]
     unsafe fn reserve() -> Option<Box<Self>> {
         // Never more than the system could back (`os::backing_limit`: no
         // bound on Linux and macOS), in whole slots.
@@ -574,76 +636,67 @@ unsafe fn map_with(bits: u64, meta: usize, mapped: usize) -> *mut u8 {
     if count == 0 || count > r.len / ALIGN {
         return std::ptr::null_mut();
     }
-    let mut first = 0;
-    let mut run = 0;
-    for slot in 0..r.len / ALIGN {
-        let d = r.descriptor(slot);
-        if d.publication.load(SeqCst) & MAPPED != 0 {
-            run = 0;
-            continue;
-        }
-        if run == 0 {
-            first = slot;
-        }
-        run += 1;
-        if run != count {
-            continue;
-        }
-        let base = r.base + first * ALIGN;
+    // Fresh slots (wasm) are zeroed and accessible.
+    let (first, fresh) = match r.free_run(count) {
+        Some(first) => (first, false),
+        None => match r.grow(count) {
+            Some(first) => (first, true),
+            None => return std::ptr::null_mut(),
+        },
+    };
+    let base = r.base + first * ALIGN;
+    #[cfg(test)]
+    let forced = FORCE_COMMIT_FAILURE.with(|f| f.replace(false));
+    #[cfg(not(test))]
+    let forced = false;
+    let committed = if forced {
+        // Model a kernel that unmaps the old range before the commit
+        // check fails: the reservation is left with a hole.
         #[cfg(test)]
-        let forced = FORCE_COMMIT_FAILURE.with(|f| f.replace(false));
-        #[cfg(not(test))]
-        let forced = false;
-        let committed = if forced {
-            // Model a kernel that unmaps the old range before the commit
-            // check fails: the reservation is left with a hole.
-            #[cfg(test)]
-            os::test_drop(base, mapped);
-            false
-        } else {
-            os::commit(base, mapped)
-        };
-        if !committed {
-            // Before Linux 6.12, a failed MAP_FIXED may already have unmapped
-            // the reserved range. Put the uncommitted reservation back, or a
-            // foreign mapping could land in the hole and a later map() would
-            // replace it.
-            #[cfg(test)]
-            if sabotaged("restore") {
-                return std::ptr::null_mut();
-            }
-            assert!(
-                os::decommit(base, mapped),
-                "region reservation restore failed"
-            );
+        os::test_drop(base, mapped);
+        false
+    } else {
+        fresh || os::commit(base, mapped)
+    };
+    if !committed {
+        // Before Linux 6.12, a failed MAP_FIXED may already have unmapped
+        // the reserved range. Put the uncommitted reservation back, or a
+        // foreign mapping could land in the hole and a later map() would
+        // replace it.
+        #[cfg(test)]
+        if sabotaged("restore") {
             return std::ptr::null_mut();
         }
-        // The descriptor names the usable start: the in-band metadata
-        // (`META` bytes at `base`) belongs to the block, not to its space.
-        let data = (base + meta) as *mut u8;
-        let incarnation = serial();
-        for index in first..first + count {
-            let d = r.descriptor(index);
-            d.publication.store(UPDATING, SeqCst);
-            d.base.store(data as usize, SeqCst);
-            d.end.store(base + mapped, SeqCst);
-            d.owner.store(crate::agent::current_agent(), SeqCst);
-            d.thread.store(crate::tls_hot::thread_identity(), SeqCst);
-            d.incarnation.store(incarnation, SeqCst);
-            d.starts.store(0, SeqCst);
-            d.remembered.store(0, SeqCst);
-            d.payload_cells.store(0, SeqCst);
-            #[cfg(test)]
-            if sabotaged("publish") {
-                continue;
-            }
-            d.publication.store(serial() | bits | MAPPED, SeqCst);
-        }
-        #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
-        crate::snap_census::region_mapped(base, mapped);
-        return data;
+        assert!(
+            os::decommit(base, mapped),
+            "region reservation restore failed"
+        );
+        return std::ptr::null_mut();
     }
-    std::ptr::null_mut()
+    // The descriptor names the usable start: the in-band metadata
+    // (`META` bytes at `base`) belongs to the block, not to its space.
+    let data = (base + meta) as *mut u8;
+    let incarnation = serial();
+    for index in first..first + count {
+        let d = r.descriptor(index);
+        d.publication.store(UPDATING, SeqCst);
+        d.base.store(data as usize, SeqCst);
+        d.end.store(base + mapped, SeqCst);
+        d.owner.store(crate::agent::current_agent(), SeqCst);
+        d.thread.store(crate::tls_hot::thread_identity(), SeqCst);
+        d.incarnation.store(incarnation, SeqCst);
+        d.starts.store(0, SeqCst);
+        d.remembered.store(0, SeqCst);
+        d.payload_cells.store(0, SeqCst);
+        #[cfg(test)]
+        if sabotaged("publish") {
+            continue;
+        }
+        d.publication.store(serial() | bits | MAPPED, SeqCst);
+    }
+    #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
+    crate::snap_census::region_mapped(base, mapped);
+    data
 }
 /// `[base, base + len)` of the reservation's payload (empty before it
 /// exists). The SNAP census sizes its page map with it.

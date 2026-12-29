@@ -434,7 +434,7 @@ impl Heap {
     /// (Returning every wholly free region at every young collection made
     /// the next window fault the same pages in again.)
     pub fn return_surplus(&mut self, limit_bytes: usize) {
-        if self.madvise_off {
+        if self.madvise_off || !super::os::RETURNS {
             return;
         }
         let keep = if self.return_all {
