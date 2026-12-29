@@ -62,7 +62,7 @@ pub(super) unsafe fn format_map(map: *const crate::map::MapHeader, depth: usize)
             })
         })
     };
-    let shown = size.min(super::settings::max_array_length());
+    let (shown, rest) = super::settings::shown_items(size);
     let mut parts: Vec<String> = Vec::with_capacity(shown);
     let mut i = 0;
     while parts.len() < shown
@@ -79,7 +79,7 @@ pub(super) unsafe fn format_map(map: *const crate::map::MapHeader, depth: usize)
         entry.push_str(&format_member(value.get_nanbox_f64(), depth));
         parts.push(entry);
     }
-    parts.extend(more_items_label(size - shown));
+    parts.extend(more_items_label(rest));
     super::props_body(format!("Map({size})"), parts, depth, 2)
 }
 
@@ -108,7 +108,7 @@ pub(super) unsafe fn format_set(set: *const crate::set::SetHeader, depth: usize)
             (i < crate::set::set_used_entries(set) as usize).then(|| *(*set).elements.add(i))
         })
     };
-    let shown = size.min(super::settings::max_array_length());
+    let (shown, rest) = super::settings::shown_items(size);
     let mut parts: Vec<String> = Vec::with_capacity(shown);
     let mut i = 0;
     while parts.len() < shown
@@ -120,7 +120,7 @@ pub(super) unsafe fn format_set(set: *const crate::set::SetHeader, depth: usize)
         }
         parts.push(format_member(value, depth));
     }
-    parts.extend(more_items_label(size - shown));
+    parts.extend(more_items_label(rest));
     super::props_body(format!("Set({size})"), parts, depth, 2)
 }
 

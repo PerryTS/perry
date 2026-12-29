@@ -83,7 +83,7 @@ fn group_array_elements(
     let child_indent = indentation + 2;
     // The entry past `maxArrayLength`, "... n more items", keeps its own line.
     let (output, more, entry_count) = match output.split_last() {
-        Some((more, shown)) if super::settings::max_array_length() < output.len() => {
+        Some((more, shown)) if super::settings::max_array_length() < output.len() as f64 => {
             (shown, Some(more), output.len())
         }
         _ => (output, None, output.len()),
@@ -207,9 +207,9 @@ pub(crate) fn format_view(
         return named;
     }
     let mut prefix = format!("{name}({len}) ");
-    let shown = len.min(super::settings::max_array_length());
+    let (shown, rest) = super::settings::shown_items(len);
     let mut entries: Vec<_> = (0..shown).map(element).collect();
-    entries.extend(super::value_repr::more_items_label(len - shown));
+    entries.extend(super::value_repr::more_items_label(rest));
     // A data tag changes inspection, never the underlying element kind.
     let key = crate::symbol::well_known_symbol_if_cached("toStringTag") as usize;
     if key != 0

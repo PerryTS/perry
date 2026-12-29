@@ -49,8 +49,8 @@ mod primitive_format;
 pub(crate) use primitive_format::format as format_primitives;
 mod settings;
 pub(crate) use settings::{
-    Getters, InspectSettings, InspectSettingsGuard, inspect_settings, is_compact_true,
-    length_option, retire_inspect_settings,
+    Getters, InspectSettings, InspectSettingsGuard, break_length_option, inspect_settings,
+    is_compact_true, max_array_length_option, retire_inspect_settings,
 };
 mod strip_vt;
 mod url_search_params;
@@ -926,11 +926,11 @@ unsafe fn format_buffer_value(buf_ptr: *const crate::buffer::BufferHeader, depth
         return "<Buffer >".to_string();
     }
     if crate::buffer::is_uint8array_buffer(buf_ptr as usize) {
-        let limit = settings::max_array_length();
         let (len, shown) = crate::buffer::bytes::no_gc(|scope| {
             let value = crate::value::js_nanbox_pointer(buf_ptr as i64);
             let bytes = crate::buffer::bytes::bytes(value, scope).unwrap_or(&[]);
-            (bytes.len(), bytes[..bytes.len().min(limit)].to_vec())
+            let (shown, _) = settings::shown_items(bytes.len());
+            (bytes.len(), bytes[..shown].to_vec())
         });
         return format_view(buf_ptr as usize, "Uint8Array", len, depth, |i| {
             shown[i].to_string()

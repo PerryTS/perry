@@ -2,7 +2,8 @@
 //! (lib/internal/util/inspect.js `formatValue`, `getUserOptions`).
 
 use super::settings::{
-    Getters, InspectSettings, InspectSettingsGuard, inspect_settings, length_option, user_options,
+    Getters, InspectSettings, InspectSettingsGuard, default_break_length, default_max_array_length,
+    inspect_settings, user_options,
 };
 use crate::closure::{ClosureHeader, JsThis, js_closure_alloc, js_closure_get_capture_ptr};
 use crate::gc::RuntimeHandleScope;
@@ -132,15 +133,21 @@ pub(super) fn depth_and_options(level: usize) -> (f64, f64) {
     if !settings.compact {
         set(&options, "compact", boolean(false));
     }
-    for (name, length) in [
-        ("maxArrayLength", settings.max_array_length),
-        ("breakLength", settings.break_length),
-    ] {
-        // A default that names the length in force stays as the program wrote it.
-        let is_default = length_option(options.get_nanbox_f64(), name) == length;
-        if let Some(length) = length.filter(|_| !is_default) {
-            set(&options, name, InspectSettings::length_value(length));
-        }
+    // A default that names the length in force stays as the program wrote it.
+    let bits = |length: Option<f64>| length.map(f64::to_bits);
+    if let Some(length) = settings.max_array_length
+        && bits(default_max_array_length(options.get_nanbox_f64())) != bits(Some(length))
+    {
+        set(&options, "maxArrayLength", length);
+    }
+    if let Some(length) = settings.break_length
+        && default_break_length(options.get_nanbox_f64()) != Some(length)
+    {
+        set(
+            &options,
+            "breakLength",
+            InspectSettings::width_value(length),
+        );
     }
     let own = scope.root_nanbox_f64(user_options());
     if JSValue::from_bits(own.get_nanbox_u64()).is_reference() {
