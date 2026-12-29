@@ -656,6 +656,21 @@ pub(crate) fn external_birth_point() {
     }
 }
 
+/// Scan targets: the allocation point of a cell that is old from birth. Its
+/// allocator never collects (`pheap::alloc_old`: it is legal inside a
+/// collection and under callers that hold unfinished cells), so the creator of
+/// such cells calls this AFTER the cell is complete, under the same terms as
+/// [`external_birth_point`]. It acts only when the birth took new memory. A
+/// program loop that creates nothing else (byte arrays, views) has no other
+/// allocation point.
+#[inline]
+pub(crate) fn old_birth_point() {
+    if crate::pheap::trigger_owed() && crate::pheap::scan::any_point() {
+        crate::pheap::trigger_asked();
+        evaluate_at_external_birth();
+    }
+}
+
 /// One evaluated allocation slow path for a birth that has none of its own.
 #[cold]
 #[inline(never)]

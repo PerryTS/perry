@@ -74,7 +74,9 @@ pub(crate) use policy::{
 };
 /// Scan targets: the runtime's own service points for work owed to the precise
 /// safepoint. See `gc/policy/safepoint.rs`.
-pub(crate) use policy::{evaluate_at_external_birth, external_birth_point, runtime_loop_safepoint};
+pub(crate) use policy::{
+    evaluate_at_external_birth, external_birth_point, old_birth_point, runtime_loop_safepoint,
+};
 pub(crate) use policy::{gc_boundary_safepoint_poll, gc_runtime_safepoint_poll};
 #[cfg(test)]
 pub(crate) use policy::{

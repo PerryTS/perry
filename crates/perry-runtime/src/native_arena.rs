@@ -207,6 +207,7 @@ pub extern "C" fn js_native_pod_view(
         (*view).stride = stride as u32;
         (*view).alignment = alignment as u32;
         (*view).layout_id = layout_id as u64;
+        crate::gc::old_birth_point();
         view
     }
 }

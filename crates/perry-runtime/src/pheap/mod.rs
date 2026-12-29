@@ -1031,6 +1031,12 @@ pub fn needs_refill(id: usize) -> bool {
         }
 }
 
+/// Does a birth that could not collect owe the trigger?
+#[inline(always)]
+pub fn trigger_owed() -> bool {
+    heap().trigger_owed
+}
+
 /// The trigger is being asked now.
 #[inline]
 pub fn trigger_asked() {

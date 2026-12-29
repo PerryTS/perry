@@ -443,6 +443,8 @@ pub(crate) fn new_view(
             std::ptr::addr_of!((*cell).link) as usize,
             owning as u64,
         );
+        // Asked inside the no-collect region: its end runs what is owed.
+        crate::gc::old_birth_point();
         cell
     }
 }
@@ -548,6 +550,8 @@ fn store_alloc_cell(brand: u8, len: u32, init: Init<'_>) -> *mut BufferHeader {
             ptr
         }
     };
+    // The cell and its bytes are complete, and `ptr` is in this frame.
+    crate::gc::old_birth_point();
     ptr
 }
 
