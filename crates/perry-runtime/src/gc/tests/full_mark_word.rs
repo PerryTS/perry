@@ -295,3 +295,131 @@ extern "C" fn passive_observer(
 ) -> bool {
     false
 }
+
+/// One real full with the pool observer installed and `parent` as the only
+/// root. Returns the observer's calls and whether the cell it names survived.
+unsafe fn observed_full(parent: usize) -> (usize, bool) {
+    let child = young_leaf();
+    let dead = young_leaf();
+    js_shadow_slot_set(0, ptr_bits(parent));
+    js_shadow_slot_set(1, 0);
+    OBSERVER_CHILD.with(|value| value.set(string_bits(child)));
+    OBSERVER_HITS.with(|value| value.set(0));
+    crate::gc::full_trace::perry_ffi_gc_register_pool_handle_trace(
+        observer_phase,
+        non_mutating_observer,
+    );
+    let _scope = ObserverScope;
+    full_collection_precise();
+    assert!(cell_generation(parent).is_some(), "the root lost its cell");
+    assert!(
+        cell_generation(dead).is_none(),
+        "premise: a full collection ran and freed an unnamed cell"
+    );
+    (
+        OBSERVER_HITS.with(Cell::get),
+        cell_generation(child).is_some(),
+    )
+}
+
+/// An old array whose layout says "no pointers", holding one pool handle.
+unsafe fn pointer_free_array_with_handle() -> usize {
+    let (array, slots) = alloc_old_test_array(1);
+    *slots = ptr_bits(7);
+    layout_init_pointer_free(array.cast());
+    assert!(gc_object_yields_no_child_slots(header_from_user_ptr(
+        array.cast()
+    )));
+    array as usize
+}
+
+/// A pointer-free payload has no heap edge, so the mark may skip it, unless a
+/// handle observer is active: then its numeric words can name native handles.
+/// The tag of the edge that reaches the array proves nothing about its class.
+/// Red control: the armed twin below (the gate in `mark_decoded_field_edge`
+/// ignored), which loses the cell the observer names.
+#[test]
+fn a_full_shows_a_pointer_free_arrays_handle_words_to_the_observer() {
+    for tag in [ptr_bits as fn(usize) -> u64, string_bits] {
+        for ignore_gate in [false, true] {
+            isolated(move || unsafe {
+                let array = pointer_free_array_with_handle();
+                let (parent, fields) = alloc_old_test_object(1);
+                *fields = tag(array);
+                layout_note_slot(parent as usize, 0, tag(array));
+                let _control = ignore_gate.then(mark::zero_slot_skip_sabotage::Guard::arm);
+                assert_eq!(
+                    observed_full(parent as usize),
+                    if ignore_gate { (0, false) } else { (1, true) },
+                    "gate ignored: {ignore_gate}"
+                );
+                assert!(cell_generation(array).is_some());
+            });
+        }
+    }
+}
+
+/// Shared shape storage holds keys and scalar attributes, never a handle, so
+/// an active observer is not called for it. Red control: return true from
+/// `full_trace::object_words_may_name_handles`.
+#[test]
+fn a_full_does_not_show_shared_scalar_storage_to_the_observer() {
+    isolated(|| unsafe {
+        let array = crate::array::js_array_alloc_canonical_keys(8, false, false);
+        *crate::array::array_elements_ptr(array) = crate::value::INTERNAL_WORD_TAG | 1;
+        (*array).length = 1;
+        let header = header_from_user_ptr(array.cast());
+        assert_ne!((*header).gc_flags & GC_FLAG_SHAPE_SHARED, 0);
+        assert!(!crate::gc::full_trace::object_words_may_name_handles(
+            header
+        ));
+        assert_eq!(observed_full(array as usize), (0, false));
+    });
+}
+
+/// The shared bit means "shape storage" on arrays only. Red control: drop the
+/// `gc_type_is_not_array!` term of `full_trace::object_words_may_name_handles`.
+#[test]
+fn a_full_observes_an_object_that_carries_the_shared_bit() {
+    isolated(|| unsafe {
+        let (parent, fields) = alloc_old_test_object(1);
+        *fields = ptr_bits(7);
+        layout_note_slot(parent as usize, 0, ptr_bits(7));
+        (*header_from_user_ptr(parent.cast())).gc_flags |= GC_FLAG_SHAPE_SHARED;
+        assert_eq!(observed_full(parent as usize), (1, true));
+    });
+}
+
+/// String words are heap edges, never handles: the observer is not asked and
+/// the strings live. Red control: return true from
+/// `full_trace::is_pool_handle_word` (the observer rejects any other word).
+#[test]
+fn a_full_keeps_string_words_and_does_not_show_them_to_the_observer() {
+    for shared in [false, true] {
+        isolated(move || unsafe {
+            let array = if shared {
+                let array = crate::array::js_array_alloc_canonical_keys(2, true, false);
+                (*array).length = 2;
+                array
+            } else {
+                alloc_old_test_array(2).0
+            };
+            js_shadow_slot_set(0, ptr_bits(array as usize));
+            let kept = [young_leaf(), young_leaf()];
+            for (index, &string) in kept.iter().enumerate() {
+                let bits = string_bits(string);
+                *crate::array::array_elements_ptr(array).add(index) = bits;
+                crate::array::note_array_slot(array, index, bits);
+                runtime_write_barrier_slot(
+                    array as usize,
+                    crate::array::array_elements_ptr(array).add(index) as usize,
+                    bits,
+                );
+            }
+            assert_eq!(observed_full(array as usize), (0, false));
+            for string in kept {
+                assert!(cell_generation(string).is_some(), "shared: {shared}");
+            }
+        });
+    }
+}

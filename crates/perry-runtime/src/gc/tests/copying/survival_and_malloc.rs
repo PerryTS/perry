@@ -338,3 +338,37 @@ fn nursery_regexp_that_dies_young_is_finalized_by_the_copied_minor() {
     assert!(!heap_objects().contains(&dead_program));
     js_shadow_slot_set(0, 0);
 }
+
+/// A young collection that skipped the malloc sweep leaves the malloc-count
+/// trigger where it was: moving it would postpone the sweep of the tracked dead
+/// churn. Red control: drop the `if outcome.malloc_swept` test of
+/// `gc_finish_arena_trigger_collection` (`gc/policy/rebaseline.rs`).
+#[test]
+fn a_young_collection_without_a_malloc_sweep_keeps_the_malloc_trigger() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _pacing = policy::force_moving_gc_pacing();
+    let _scan = ConservativeScanDisabledGuard::new();
+    activate_malloc_registry_for_tests();
+
+    let churn = allocate_dead_malloc_churn_headers(48);
+    let live = young_leaf();
+    js_shadow_slot_set(0, string_bits(live));
+    let dead = young_leaf();
+    let tracked = malloc_object_count();
+    let trigger = tracked + 1;
+    GC_NEXT_MALLOC_TRIGGER.with(|next| next.set(trigger));
+
+    let collections = gc_collection_count();
+    {
+        let _cap = policy::ScavengeNurseryCapTestGuard::due_at_bytes(1);
+        assert!(gc_safepoint_moving_minor());
+    }
+    assert_eq!(gc_collection_count(), collections + 1);
+    assert_eq!(cell_generation(live), Some(crate::pheap::Gen::Survivor));
+    assert_eq!(cell_generation(dead), None);
+
+    assert_eq!(tracked_malloc_headers_matching(&churn), churn.len());
+    assert_eq!(malloc_object_count(), tracked);
+    assert_eq!(GC_NEXT_MALLOC_TRIGGER.with(|next| next.get()), trigger);
+}

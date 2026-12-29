@@ -304,3 +304,37 @@ fn a_retaining_heap_scales_the_byte_pacing_full_by_the_growth_multiplier() {
     policy::note_copying_minor_young_survival(0);
     js_shadow_frame_pop(frame);
 }
+
+/// A burst boundary owes its full either way, but it arms the precise poll only
+/// where compiled loops poll. Red control: drop the
+/// `gc_moving_loop_polls_enabled()` term of `burst_boundary`.
+#[test]
+fn a_burst_boundary_arms_the_poll_only_where_loops_poll() {
+    for polls in [false, true] {
+        let _isolation = GcTestIsolationGuard::new();
+        // This fixture measures old-arena debt, so keep its byte payloads there.
+        let _placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
+        let _pacing = if polls {
+            policy::force_moving_gc_pacing()
+        } else {
+            policy::force_alloc_point_minor_pacing()
+        };
+        let _thresholds = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(usize::MAX / 4));
+        finish_full(0, 4 * MIB, None, 0);
+        for _ in 0..BURST_BUFFERS {
+            crate::buffer::js_buffer_alloc((4 * MIB) as i32, 13);
+        }
+        policy::GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
+        policy::set_safepoint_pending(false);
+
+        assert!(burst_boundary(), "premise: the burst owes a full");
+        assert!(policy::GC_OLD_RECLAIM_PENDING.with(|pending| pending.get()));
+        assert_eq!(
+            policy::GC_SAFEPOINT_PENDING.with(|pending| pending.get()),
+            polls
+        );
+        policy::GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
+        policy::set_safepoint_pending(false);
+    }
+}

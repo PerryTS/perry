@@ -347,3 +347,19 @@ fn full_sweep_frees_a_dead_young_object_once() {
     }
     assert_eq!(js_shadow_slot_get(0) & POINTER_MASK, live as u64);
 }
+
+/// A full ends with the C allocator's trim. Red control: drop the
+/// `run_malloc_trim` call of the `MallocTrim` subphase in `gc/cycle.rs`.
+#[test]
+fn a_full_collection_trims_the_c_allocator() {
+    use crate::gc::cycle_malloc_trim as trim;
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    trim::reset_test_malloc_trim_call_count();
+    #[cfg(any(target_env = "gnu", target_os = "macos"))]
+    trim::reset_test_malloc_trim_executed_count();
+    full_collection_precise();
+    assert_eq!(trim::test_malloc_trim_call_count(), 1);
+    #[cfg(any(target_env = "gnu", target_os = "macos"))]
+    assert_eq!(trim::test_malloc_trim_executed_count(), 1);
+}

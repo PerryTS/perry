@@ -64,9 +64,13 @@ unsafe fn parse_records() -> crate::JSValue {
     crate::json::js_json_parse(source)
 }
 
-unsafe fn first_child(value: crate::JSValue) -> crate::JSValue {
+unsafe fn record(value: crate::JSValue, index: u32) -> crate::JSValue {
     let records = crate::object::js_object_get_field(value.as_pointer(), 0);
-    crate::array::js_array_get(records.as_pointer(), 0)
+    crate::array::js_array_get(records.as_pointer(), index)
+}
+
+unsafe fn first_child(value: crate::JSValue) -> crate::JSValue {
+    record(value, 0)
 }
 
 #[test]
@@ -90,7 +94,6 @@ fn json_deferral_returns_then_discards_siblings_before_actual_moving_collection(
     let _schedule = schedule::ScheduleGuard::off();
     let _moving = knob_overrides::ForcedEvacuationTestGuard::on();
     let _cap = policy::ScavengeNurseryCapTestGuard::due_at_bytes(1);
-    let _trace = policy::TestGcTraceCaptureGuard::force_enabled();
     let scope = RuntimeHandleScope::new();
     unsafe {
         let before = gc_total_collection_count();
@@ -106,6 +109,8 @@ fn json_deferral_returns_then_discards_siblings_before_actual_moving_collection(
         );
         let parent = scope.root_nanbox_u64(value.bits());
         let child = scope.root_nanbox_u64(first_child(value).bits());
+        let sibling = record(value, 1).as_pointer::<u8>() as usize;
+        assert!(cell_generation(sibling).is_some());
         let original = child.get_nanbox_u64();
         for _ in 0..MAX_SAFEPOINTS {
             js_gc_loop_safepoint();
@@ -119,11 +124,9 @@ fn json_deferral_returns_then_discards_siblings_before_actual_moving_collection(
         js_gc_loop_safepoint();
         assert!(gc_total_collection_count() > before);
         assert_eq!(safepoint_drain_count(SafepointDrainKind::NurseryMinor), 1);
-        let trace = take_test_last_gc_trace_json().expect("the deferred collection must emit");
-        let copied = trace["copying_nursery"]["copied_objects"].as_u64().unwrap();
         assert!(
-            copied > 0 && copied < 100,
-            "must copy the child, not 999 siblings: {copied}"
+            cell_generation(sibling).is_none(),
+            "the collection must keep the child, not its 999 siblings"
         );
         assert!(
             crate::gc::kept_in_place(child.get_nanbox_u64(), original),
@@ -183,7 +186,10 @@ fn json_deferral_seeded_collection_bypasses_the_grace_period() {
     ));
     js_gc_loop_safepoint();
     assert!(gc_total_collection_count() > before);
-    assert_ne!(root.get_nanbox_u64(), value.bits());
+    assert!(crate::gc::kept_in_place(
+        root.get_nanbox_u64(),
+        value.bits()
+    ));
 }
 
 #[test]
@@ -268,4 +274,74 @@ fn json_deferral_completion_hook_never_services_post_parse_pressure() {
         gc_total_collection_count() > before,
         "debt must remain serviceable"
     );
+}
+
+/// The deferral is a byte allowance as well as a poll allowance. Red control:
+/// drop the `arena_in_use_bytes() >= limit_bytes` test of `should_defer`.
+#[test]
+fn json_deferral_byte_limit_forces_collection_before_poll_allowance_expires() {
+    let _isolation = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _state = StateGuard::new();
+    let _pacing = policy::force_moving_gc_pacing();
+    let _schedule = schedule::ScheduleGuard::off();
+    let _cap = policy::ScavengeNurseryCapTestGuard::due_at_bytes(1);
+    let scope = RuntimeHandleScope::new();
+    let value = unsafe { parse_records() };
+    let child = scope.root_nanbox_u64(unsafe { first_child(value) }.bits());
+    let original = child.get_nanbox_u64();
+    let before = gc_total_collection_count();
+    {
+        // Occupied space, not a mocked reading, in one step past the limit.
+        let _suppressed = GcSuppressScope::new();
+        let text = vec![b'x'; MAX_EXTRA_BYTES];
+        crate::js_string_from_bytes(text.as_ptr(), text.len() as u32);
+        assert!(matches!(
+            JSON_DEFERRAL.with(Cell::get),
+            Deferral::Waiting { polls_left: 2, .. }
+        ));
+    }
+    assert_eq!(gc_total_collection_count(), before);
+    js_gc_loop_safepoint();
+    assert!(
+        gc_total_collection_count() > before,
+        "the first poll past the limit must collect"
+    );
+    assert!(crate::gc::kept_in_place(child.get_nanbox_u64(), original));
+}
+
+/// Red control: drop the `MIN_INPUT_BYTES` or the `allowance` test of
+/// `JsonParseAllocation::begin` (one document each).
+#[test]
+fn json_deferral_declines_tiny_inputs_and_documents_larger_than_the_allowance() {
+    let _isolation = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _state = StateGuard::new();
+    let _pacing = policy::force_moving_gc_pacing();
+    let _schedule = schedule::ScheduleGuard::off();
+    let _cap = policy::ScavengeNurseryCapTestGuard::due_at_bytes(1);
+    let scope = RuntimeHandleScope::new();
+    for source in [
+        String::from("{}"),
+        format!("{{\"text\":\"{}\"}}", "x".repeat(MAX_EXTRA_BYTES + 1)),
+    ] {
+        unsafe {
+            let text = crate::js_string_from_bytes(source.as_ptr(), source.len() as u32);
+            let value = crate::json::js_json_parse(text);
+            let root = scope.root_nanbox_u64(value.bits());
+            assert_eq!(JSON_DEFERRAL.with(Cell::get), Deferral::Available);
+            let before = gc_total_collection_count();
+            set_safepoint_pending(true);
+            js_gc_loop_safepoint();
+            assert!(
+                gc_total_collection_count() > before,
+                "{} input bytes: the first poll must collect",
+                source.len()
+            );
+            assert!(crate::gc::kept_in_place(
+                root.get_nanbox_u64(),
+                value.bits()
+            ));
+        }
+    }
 }

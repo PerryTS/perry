@@ -146,6 +146,8 @@ fn a_young_accessor_getter_is_kept_by_its_array() {
     young_getter_across_a_minor(crate::array::js_array_alloc(0) as usize);
 }
 
+/// Red control: do not visit `take_meta_child_slot()` of a closure in
+/// `gc/layout_slot_visit.rs` (its `props` bag).
 #[test]
 fn a_young_closure_prop_value_is_kept_by_its_owner() {
     let _guard = CopyingNurseryTestGuard::new(1);
@@ -308,6 +310,118 @@ unsafe fn young_indexed_keys_array() -> (*mut crate::array::ArrayHeader, Vec<Vec
 unsafe fn build_index_for(keys: *mut crate::array::ArrayHeader, names: &[Vec<u8>]) {
     // `build = true` is the arm site: it inserts the `indices` entry.
     crate::object::shapes::test_build_slot_index(keys, &names[0], INDEXED_KEYS);
+}
+
+/// The keys array whose key index was built in place.
+unsafe fn index_built() -> usize {
+    let (keys, names) = young_indexed_keys_array();
+    build_index_for(keys, &names);
+    keys as usize
+}
+
+/// The keys array that took over a grown array's index.
+unsafe fn index_grown() -> usize {
+    let old = index_built();
+    let (grown, _) = young_indexed_keys_array();
+    crate::object::shapes::shape_keys_grown(old, grown);
+    grown as usize
+}
+
+/// The keys array that took over the index of the array a delete cloned.
+unsafe fn index_migrated() -> usize {
+    let old = index_built();
+    let (shrunk, _) = young_indexed_keys_array();
+    (*shrunk).length = INDEXED_KEYS - 1;
+    assert!(
+        crate::object::shapes::test_shape_index_migrate_after_delete(
+            old,
+            shrunk as usize,
+            0,
+            INDEXED_KEYS,
+            false,
+        )
+    );
+    shrunk as usize
+}
+
+/// A key index lives as long as its young keys array: the minor walk must know
+/// the entry from the note its writer made (`debug_assert_logged` runs first),
+/// keep it while the array lives and drop it with the array.
+fn a_young_key_index_follows_its_array(publish: unsafe fn() -> usize) {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _scan = ConservativeScanDisabledGuard::new();
+    gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
+    crate::object::shapes::test_clear_shape_table();
+    let index_len = crate::object::shapes::test_shape_index_len;
+
+    let keys = unsafe { publish() };
+    assert_eq!(cell_generation(keys), Some(crate::pheap::Gen::New));
+    let indexed = index_len(keys);
+    assert_ne!(indexed, 0, "premise: the writer published an index");
+
+    js_shadow_slot_set(0, ptr_bits(keys));
+    let _ = gc_collect_minor();
+    let row = walk("shapes.families+indices");
+    assert!(row.partial && row.visited >= 1, "{row:?}");
+    assert_eq!(cell_generation(keys), Some(crate::pheap::Gen::Survivor));
+    assert_eq!(index_len(keys), indexed);
+
+    js_shadow_slot_set(0, 0);
+    let _ = gc_collect_minor();
+    assert_eq!(cell_generation(keys), None, "nothing else names the array");
+    assert_eq!(index_len(keys), 0, "the index outlived its keys array");
+}
+
+/// Red control: drop the `note_young_keys` call of `shape_slot_lookup`.
+#[test]
+fn a_built_key_index_follows_its_young_array() {
+    a_young_key_index_follows_its_array(index_built);
+}
+
+/// Red control: drop the `note_young_keys` call of `shape_keys_grown`.
+#[test]
+fn a_grown_key_index_follows_its_young_array() {
+    a_young_key_index_follows_its_array(index_grown);
+}
+
+/// Red control: drop the `note_young_keys` call of
+/// `shape_index_migrate_after_delete`.
+#[test]
+fn a_key_index_migrated_by_a_delete_follows_its_young_array() {
+    a_young_key_index_follows_its_array(index_migrated);
+}
+
+/// A shape installed under a given id (worker replay) is a writer of its own.
+/// Red control: drop the `note_young_keys` calls of the shape family append
+/// (`family_append_fresh`, `family_push`).
+#[test]
+fn an_external_shape_with_young_keys_arms_the_log() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _scan = ConservativeScanDisabledGuard::new();
+    gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
+    crate::object::shapes::test_clear_shape_table();
+    let ids = crate::object::shapes::test_shape_ids_for_keys;
+
+    let keys = unsafe { young_keys_array() };
+    assert_eq!(cell_generation(keys as usize), Some(crate::pheap::Gen::New));
+    let id = crate::object::shapes::test_unused_external_shape_id();
+    assert!(crate::object::shapes::test_install_external_shape_id(
+        id, keys, 0, 0
+    ));
+    let published = ids(keys as usize);
+    assert_eq!(published.len(), 1);
+
+    js_shadow_slot_set(0, ptr_bits(keys as usize));
+    let _ = gc_collect_minor();
+    let row = walk("shapes.families+indices");
+    assert!(row.partial && row.visited >= 1, "{row:?}");
+    assert_eq!(
+        cell_generation(keys as usize),
+        Some(crate::pheap::Gen::Survivor)
+    );
+    assert_eq!(ids(keys as usize), published);
 }
 
 // ------------------------------------------------------ fixed-cost scanners

@@ -137,7 +137,7 @@ fn direct_malloc_minor_rebaselines_trigger_above_survivors() {
 /// from the last collection, and a run of `MallocCount` minors walked the
 /// arena total across a threshold that nothing had refreshed. (The asymmetry
 /// in the OTHER direction is correct and is pinned by
-/// `test_gc_check_trigger_copied_minor_without_malloc_sweep_preserves_malloc_trigger`:
+/// `a_young_collection_without_a_malloc_sweep_keeps_the_malloc_trigger`:
 /// an arena minor that skipped the malloc sweep must not move the malloc
 /// trigger.)
 ///
