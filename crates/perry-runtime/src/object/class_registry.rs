@@ -175,6 +175,7 @@ pub use class_meta::{
 // ── prototype_methods.rs ────────────────────────────────────────────────────
 #[cfg(test)]
 pub(crate) use prototype_methods::class_prototype_set;
+pub(crate) use prototype_methods::js_class_object_define_static_private;
 pub use prototype_methods::{
     js_class_register_static_field, js_get_function_prototype_method,
     js_register_function_prototype_method, js_register_prototype_method,

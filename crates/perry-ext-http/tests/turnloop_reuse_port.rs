@@ -27,6 +27,9 @@
 //! is the second half: two successful binds prove `SO_REUSEPORT` only if the
 //! duplicate bind is otherwise refused.
 
+// Windows has no `SO_REUSEPORT`.
+#![cfg(not(windows))]
+
 use perry_ffi::turnloop_net as tl;
 
 /// `server::turnloop_serve`'s own slot in the runtime's completion-sink

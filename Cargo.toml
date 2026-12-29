@@ -33,7 +33,6 @@ members = [
     "crates/perry-ext-ws",
     "crates/perry-ext-net",
     "crates/perry-ext-http",
-    "crates/perry-ext-pdf",
     "crates/perry-ext-parcel-watcher",
     "crates/perry-ext-bun",
     "crates/perry-wasm-host",
@@ -110,7 +109,6 @@ default-members = [
     "crates/perry-ext-argon2",
     "crates/perry-ext-better-sqlite3",
     "crates/perry-ext-parcel-watcher",
-    "crates/perry-ext-pdf",
     "crates/perry-ext-sharp",
     "crates/perry-ext-bun",
 ]

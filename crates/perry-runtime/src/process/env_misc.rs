@@ -232,6 +232,17 @@ pub(crate) fn run_exit_sequence_with_listeners() {
 #[used(compiler)]
 static KEEP_PROCESS_RUN_EXIT_SEQUENCE: extern "C" fn() = js_process_run_exit_sequence;
 
+/// `_exit` of Windows. `ExitProcess` ends the other threads and then runs
+/// destructors, which wait forever for a lock or an answer that such a thread
+/// owed.
+#[cfg(windows)]
+pub(crate) fn end_process_now(exit_code: i32) -> ! {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+    // SAFETY: the pseudo handle of this process is always valid.
+    unsafe { TerminateProcess(GetCurrentProcess(), exit_code as u32) };
+    std::process::abort()
+}
+
 /// Terminate without running process-wide cleanup after thread-local GC state
 /// has been torn down.
 fn terminate_without_atexit(exit_code: i32) -> ! {
@@ -257,14 +268,7 @@ fn terminate_without_atexit(exit_code: i32) -> ! {
         libc::_exit(exit_code);
     }
     #[cfg(windows)]
-    {
-        unsafe extern "system" {
-            fn ExitProcess(uExitCode: u32) -> !;
-        }
-        unsafe {
-            ExitProcess(exit_code as u32);
-        }
-    }
+    end_process_now(exit_code);
     #[cfg(not(any(unix, windows)))]
     std::process::exit(exit_code);
 }

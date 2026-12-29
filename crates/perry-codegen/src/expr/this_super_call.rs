@@ -1828,6 +1828,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                     after_label: parent_after_label.clone(),
                     is_derived: parent_is_derived,
                     family_run: None,
+                    this_replaced: false,
                     bind_watch: None,
                 });
                 ctx.class_stack.push(effective_parent_name.clone());

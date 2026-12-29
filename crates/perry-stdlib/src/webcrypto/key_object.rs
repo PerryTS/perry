@@ -146,45 +146,45 @@ fn asymmetric_key_surrogate(mat: CryptoKeyMaterial, bytes: &[u8]) -> Option<(Str
     match (mat.algo, mat.kind) {
         (KeyAlgo::RsassaPkcs1 | KeyAlgo::RsaPss | KeyAlgo::RsaOaep, KeyKind::Public) => {
             let key = rsa_public_key_from_spki_der(bytes)?;
-            Some((key.to_public_key_pem(Default::default()).ok()?, 1))
+            Some((key.to_public_key_pem(pkcs8::LineEnding::LF).ok()?, 1))
         }
         (KeyAlgo::RsassaPkcs1 | KeyAlgo::RsaPss | KeyAlgo::RsaOaep, KeyKind::Private) => {
             let key = RsaPrivateKey::from_pkcs8_der(bytes).ok()?;
-            Some((key.to_pkcs8_pem(Default::default()).ok()?.to_string(), 1))
+            Some((key.to_pkcs8_pem(pkcs8::LineEnding::LF).ok()?.to_string(), 1))
         }
         (KeyAlgo::EcdsaP256 | KeyAlgo::EcdhP256, KeyKind::Public) => {
             let key = P256PublicKey::from_sec1_bytes(bytes).ok()?;
-            Some((key.to_public_key_pem(Default::default()).ok()?, 2))
+            Some((key.to_public_key_pem(pkcs8::LineEnding::LF).ok()?, 2))
         }
         (KeyAlgo::EcdsaP256 | KeyAlgo::EcdhP256, KeyKind::Private) => {
             let key = P256SecretKey::from_slice(bytes).ok()?;
-            Some((key.to_pkcs8_pem(Default::default()).ok()?.to_string(), 2))
+            Some((key.to_pkcs8_pem(pkcs8::LineEnding::LF).ok()?.to_string(), 2))
         }
         (KeyAlgo::EcdsaP384 | KeyAlgo::EcdhP384, KeyKind::Public) => {
             let key = P384PublicKey::from_sec1_bytes(bytes).ok()?;
             Some((
-                key.to_public_key_pem(Default::default()).ok()?,
+                key.to_public_key_pem(pkcs8::LineEnding::LF).ok()?,
                 ASYM_EC_P384,
             ))
         }
         (KeyAlgo::EcdsaP384 | KeyAlgo::EcdhP384, KeyKind::Private) => {
             let key = P384SecretKey::from_slice(bytes).ok()?;
             Some((
-                key.to_pkcs8_pem(Default::default()).ok()?.to_string(),
+                key.to_pkcs8_pem(pkcs8::LineEnding::LF).ok()?.to_string(),
                 ASYM_EC_P384,
             ))
         }
         (KeyAlgo::EcdsaP521 | KeyAlgo::EcdhP521, KeyKind::Public) => {
             let key = P521PublicKey::from_sec1_bytes(bytes).ok()?;
             Some((
-                key.to_public_key_pem(Default::default()).ok()?,
+                key.to_public_key_pem(pkcs8::LineEnding::LF).ok()?,
                 ASYM_EC_P521,
             ))
         }
         (KeyAlgo::EcdsaP521 | KeyAlgo::EcdhP521, KeyKind::Private) => {
             let key = P521SecretKey::from_slice(bytes).ok()?;
             Some((
-                key.to_pkcs8_pem(Default::default()).ok()?.to_string(),
+                key.to_pkcs8_pem(pkcs8::LineEnding::LF).ok()?.to_string(),
                 ASYM_EC_P521,
             ))
         }

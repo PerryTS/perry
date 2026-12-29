@@ -16,7 +16,7 @@
 import {
     compareVersions,
     verifyHash,
-    verifySignature,
+    verifySignatureV2,
     computeFileSha256,
     writeSentinel,
     readSentinel,
@@ -60,19 +60,19 @@ if (cmp === -1) {
 // ANCHOR_END: compare-versions
 
 // ANCHOR: verify-file
-// SHA-256 + Ed25519 verification of a binary on disk. The signed payload is
-// the *raw 32-byte SHA-256 digest* — not the hex string and not the file
-// bytes themselves. Sign side: `sha256(file) | ed25519_sign(secret_key)`.
+// SHA-256 + Ed25519 verification of a binary on disk. `perry updater sign`
+// signs the raw 32 bytes of the SHA-256 followed by the version.
 const stagedPath = getExePath() + ".staged"
 const expectedHex = "0123456789abcdef..." // from your manifest
 const sigB64 = "...base64..."             // 64-byte signature, base64
 const pubB64 = "...base64..."             // 32-byte public key, base64
+const newVersion = "1.4.1"                // from your manifest
 
 if (verifyHash(stagedPath, expectedHex) !== 1) {
     const actual = computeFileSha256(stagedPath)
     console.error(`hash mismatch — expected ${expectedHex}, got ${actual}`)
 }
-if (verifySignature(stagedPath, sigB64, pubB64) !== 1) {
+if (verifySignatureV2(stagedPath, sigB64, pubB64, newVersion) !== 1) {
     console.error("signature verification failed")
 }
 // ANCHOR_END: verify-file
@@ -136,7 +136,7 @@ if (raw) {
 // running host and ignores the rest.
 //
 // {
-//   "schemaVersion": 1,
+//   "schemaVersion": 2,
 //   "version": "1.4.0",
 //   "pubDate": "2026-04-27T10:00:00Z",
 //   "notes": "Bug fixes and performance improvements",
