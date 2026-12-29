@@ -79,6 +79,15 @@ pub(super) fn format_native_object(value: f64, depth: usize) -> Option<String> {
     if let Some(text) = run_own_hook(value, None, depth) {
         return Some(text);
     }
+    // An object holds its native state, or a subclass its handle, in a private
+    // element: an object without one is no provider's.
+    if crate::native_payload::any_object(value).is_some_and(|object| {
+        // SAFETY: a live ordinary object.
+        let summary = unsafe { crate::object::key_attrs::object_summary(object) };
+        summary & crate::object::key_attrs::SUMMARY_PRIVATE == 0
+    }) {
+        return None;
+    }
     let value = subclass_handle(value).unwrap_or(value);
     let native = describe(value)?;
     Some(format_described(value, depth, native))
@@ -143,7 +152,12 @@ fn subclass_handle(value: f64) -> Option<f64> {
 mod tests {
     use super::*;
 
+    thread_local! {
+        static DESCRIBED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
     fn describe_thing(value: f64) -> Option<NativeInspect> {
+        DESCRIBED.with(|n| n.set(n.get() + 1));
         (value == 1.0 || value == 2.0).then_some(NativeInspect {
             name: "Thing",
             past_depth: (value == 1.0).then_some("[Thing]"),
@@ -192,5 +206,42 @@ mod tests {
         };
         assert_eq!(text(2.0, 0, plain).as_deref(), Some("Thing {}"));
         assert_eq!(text(2.0, 3, plain).as_deref(), Some("[Thing]"));
+    }
+
+    /// #18821: the runtime itself creates the hook's symbol for
+    /// `URLSearchParams.prototype`, and a provider is there once a program used
+    /// `Headers`. A plain object then costs one scan of its own keys more, and
+    /// no question to a provider.
+    #[test]
+    fn a_plain_object_is_neither_walked_nor_described() {
+        INSPECT_FETCH_OBJECT.set(describe_thing);
+        let _live = crate::gc::GcSuppressScope::new();
+        let text =
+            |text: &str| crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);
+        let hook = crate::value::js_nanbox_string(text("nodejs.util.inspect.custom") as i64);
+        let hook = unsafe { crate::symbol::js_symbol_for(hook) };
+        // Codegen gives the objects of a literal an anonymous class id.
+        const LITERAL: u32 = 0x5A00_1882;
+        unsafe { crate::object::declarations::test_declare_anonymous(LITERAL) };
+        for class_id in [0, LITERAL] {
+            let object = crate::object::js_object_alloc(class_id, 2);
+            crate::object::js_object_set_field_by_name(object, text("x"), 1.0);
+            crate::object::js_object_set_field_by_name(object, text("y"), 2.0);
+            let value = crate::value::js_nanbox_pointer(object as i64);
+
+            let scanned = || crate::object::shaped_symbols::SCANNED.with(|n| n.get());
+            let before = scanned();
+            let found = unsafe { inherited_inspect_custom_closure(value) };
+            assert_eq!(found.to_bits(), crate::value::TAG_UNDEFINED);
+            assert_eq!(scanned() - before, 2, "the two own keys, once");
+
+            let before = DESCRIBED.with(|n| n.get());
+            assert_eq!(format_native_object(value, 0), None);
+            assert_eq!(DESCRIBED.with(|n| n.get()), before);
+
+            // An own hook is still found.
+            unsafe { crate::symbol::js_object_set_symbol_property(value, hook, 3.0) };
+            assert_eq!(unsafe { inherited_inspect_custom_closure(value) }, 3.0);
+        }
     }
 }

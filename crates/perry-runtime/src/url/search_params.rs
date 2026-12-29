@@ -52,6 +52,11 @@ unsafe fn keys_lead_with_entries_slot(keys: *const ArrayHeader) -> bool {
 /// object that the inherited method surface actually operates on.
 pub(crate) const URL_SEARCH_PARAMS_BACKING_KEY: &[u8] = b"__perry_usp_backing__";
 
+/// Idle until an instance of a `class X extends URLSearchParams` exists: no
+/// object has a backing before (#18821).
+static ANY_BACKING: crate::registry_latch::RegistryLatch =
+    crate::registry_latch::RegistryLatch::new();
+
 /// Resolve a URLSearchParams method receiver to the native params object it
 /// operates on.
 ///
@@ -78,6 +83,9 @@ pub(crate) fn resolve_search_params_receiver(params: *mut ObjectHeader) -> *mut 
 /// `r.get()`/`r.has()`/… lowered generically (the HIR method-lowering only fires
 /// for a statically `URLSearchParams`-typed receiver, not a subclass type).
 pub(crate) fn url_search_params_backing_of(object: f64) -> Option<*mut ObjectHeader> {
+    if ANY_BACKING.is_idle() {
+        return None;
+    }
     let jv = crate::value::JSValue::from_bits(object.to_bits());
     if !jv.is_pointer() {
         return None;
@@ -158,6 +166,7 @@ pub extern "C" fn js_url_search_params_subclass_init(this: f64, init: f64) -> f6
     );
     let value = backing
         .with_mut_ptr::<ObjectHeader, _>(|backing| crate::value::js_nanbox_pointer(backing as i64));
+    ANY_BACKING.arm();
     this_handle.with_mut_ptr::<ObjectHeader, _>(|this| {
         crate::object::js_object_set_field_by_name(this, key, value);
     });
