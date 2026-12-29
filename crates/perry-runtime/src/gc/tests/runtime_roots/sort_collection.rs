@@ -249,10 +249,11 @@ fn to_sorted_returns_the_live_copy_after_a_collecting_comparator() {
  crate::gc::kept_in_place(array as usize, before_source),
  "page heap: the value must name the same cell after the call, and a collection must have reached it"
 );
-        assert!(
- crate::gc::kept_in_place(returned.cast_const(), array),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        assert_ne!(
+            returned.cast_const(),
+            array,
+            "toSorted must return a distinct copy"
+        );
     });
     // Validate the returned address before reading its payload. A forwarding
     // stub can make generic reads appear correct while leaking a stale return.

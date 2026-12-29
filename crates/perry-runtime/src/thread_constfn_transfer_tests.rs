@@ -574,10 +574,10 @@ fn constfn_worker_seed_owns_names_across_source_key_relocation() {
             shapes::install_worker_shape_seed(&seed);
             let installed = shapes::shape_descriptor_for_word(LayoutWord(FINAL_ID))
                 .expect("saved seed must install before object reconstruction can mask a failure");
-            assert!(
- crate::gc::kept_in_place(installed.keys, relocated_source_keys),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+            assert_ne!(
+                installed.keys, relocated_source_keys,
+                "worker must own its key storage"
+            );
             assert_eq!(
                 names_at(installed.keys),
                 vec![LONG.to_vec(), SHORT.to_vec()]
