@@ -1,0 +1,281 @@
+//! Rule R-DEFKEY-CONV (ECMA-262 20.1.2.4 Object.defineProperty step 2,
+//! B.2.2.2 `__defineGetter__` / B.2.2.3 `__defineSetter__` step 3 ->
+//! 7.1.19 ToPropertyKey): a define under a computed key defines under the
+//! names the converted key has. Rule R-ANNEXB-CALLABLE (step 2 of the
+//! latter two): without a callable it defines nothing. Each `never` has a
+//! twin that runs; each clause has a sabotage that breaks a `runs`.
+use super::prim_eq::{hit_of, never, runs, src};
+use super::*;
+
+/// Does the arm that stores into `holder.hit` run under sabotage `s`?
+fn hit_under(head: &str, s: &str) -> bool {
+    let cfg = FactsConfig {
+        sabotage: Some(s.into()),
+        ..FactsConfig::default()
+    };
+    let (top, n) = hit_of(&facts_with(&src(head), cfg));
+    top || n > 0
+}
+
+const HEAD: &str = r#"
+class Key { z = 1; }
+class N { a: any = 1; }
+const n: any = new N();
+const b: any = new Key();
+let rj: any;
+new Promise((_res: any, rej: any) => { rj = rej; });
+"#;
+
+/// `body`, then: may `n[name]` be a String?
+fn string_at(body: &str, name: &str) -> String {
+    format!("{HEAD}{body}\nif (typeof n[{name:?}] === \"string\") {{ holder.hit = {{ h: 1 }}; }}")
+}
+
+/// The define takes effect at every name of `at` and at none of `not`.
+fn defines(body: &str, at: &[&str], not: &[&str]) {
+    for name in at {
+        runs(&string_at(body, name));
+    }
+    for name in not {
+        never(&string_at(body, name));
+    }
+}
+
+const TAG: &str = "[object Object]";
+const NATIVE: &str = "function () { [native code] }";
+
+#[test]
+fn an_object_key_defines_its_one_name() {
+    for body in [
+        r#"Object.defineProperty(n, b, { value: "s" });"#,
+        r#"Object.defineProperty(n, b, { get: () => "s" });"#,
+        r#"n.__defineGetter__(b, () => "s");"#,
+    ] {
+        defines(body, &[TAG], &["a", "other", NATIVE]);
+    }
+}
+
+/// A String beside the object: both names are defined.
+#[test]
+fn a_string_or_object_key_defines_both_names() {
+    for body in [
+        r#"Object.defineProperty(n, process.argv.length > 3 ? "x" : b, { value: "s" });"#,
+        r#"Object.defineProperty(n, process.argv.length > 3 ? b : "x", { get: () => "s" });"#,
+        r#"n.__defineGetter__(process.argv.length > 3 ? "x" : b, () => "s");"#,
+        r#"const d: any = [Object.defineProperty][process.argv.length - 2]; d(n, process.argv.length > 3 ? "x" : b, { value: "s" });"#,
+    ] {
+        runs(&string_at(body, TAG));
+        runs(&string_at(body, "x"));
+    }
+    defines(
+        r#"Object.defineProperty(n, process.argv.length > 3 ? "x" : b, { value: "s" });"#,
+        &[TAG, "x"],
+        &["a", "other"],
+    );
+    // The converted name left out: the value under it is not seen.
+    let head = string_at(
+        r#"Object.defineProperty(n, process.argv.length > 3 ? "x" : b, { value: "s" });"#,
+        TAG,
+    );
+    assert!(!hit_under(&head, "defkey-noname"));
+    // With the original key the result depends on which part of the key
+    // arrives first: the default order shows the missing name.
+    if crate::model::WlOrder::test_override().is_none() {
+        assert!(!hit_under(&head, "defkey-original"));
+    }
+}
+
+#[test]
+fn null_and_symbols_beside_an_object_keep_their_names() {
+    defines(
+        r#"Object.defineProperty(n, process.argv.length > 3 ? null : b, { value: "s" });"#,
+        &[TAG, "null"],
+        &["a", "undefined"],
+    );
+    defines(
+        r#"Object.defineProperty(n, process.argv.length > 3 ? Symbol.iterator : b, { value: "s" });"#,
+        &[TAG],
+        &["a"],
+    );
+}
+
+#[test]
+fn an_object_with_its_own_conversion_defines_any_name() {
+    for body in [
+        r#"const o: any = { toString() { return "a"; } }; n.__defineGetter__(o, () => "s");"#,
+        r#"const o: any = { [Symbol.toPrimitive]: () => "a" }; n.__defineGetter__(o, () => "s");"#,
+        r#"n.__defineGetter__(["a"], () => "s");"#,
+        r#"Object.defineProperty(n, ["a"] as any, { value: "s" });"#,
+        r#"Object.defineProperty(n, new Proxy(b, {}), { value: "s" });"#,
+    ] {
+        runs(&string_at(body, "a"));
+    }
+}
+
+/// The conversion changes after the define ran, and the define runs again.
+#[test]
+fn a_later_conversion_of_an_object_key_defines_any_name() {
+    for later in [
+        r#"b.toString = () => "a";"#,
+        r#"(Key.prototype as any).toString = () => "a";"#,
+        r#"(Key.prototype as any)[Symbol.toPrimitive] = () => "a";"#,
+    ] {
+        for define in [
+            r#"n.__defineGetter__(k, () => "s")"#,
+            r#"Object.defineProperty(n, k, { value: "s", configurable: true })"#,
+        ] {
+            let head = string_at(
+                &format!("const def = (k: any) => {{ {define}; }}; def(b); {later} def(b);"),
+                "a",
+            );
+            runs(&head);
+            assert!(!hit_under(&head, "defkey-nowiden"), "{later} {define}");
+        }
+    }
+}
+
+/// 20.2.3.5: a resolve or reject function is its NativeFunction text.
+#[test]
+fn a_reject_function_key_defines_its_text() {
+    for body in [
+        r#"n.__defineGetter__(rj, () => "s");"#,
+        r#"Object.defineProperty(n, rj, { value: "s" });"#,
+    ] {
+        runs(&string_at(body, NATIVE));
+    }
+    let inside = |f: &str| format!(r#"new Promise((_r: any, rej: any) => {{ {f} }});"#);
+    defines(
+        &inside(r#"n.__defineGetter__(rej, () => "s");"#),
+        &[NATIVE],
+        &["a", TAG],
+    );
+    defines(
+        &inside(r#"Object.defineProperty(n, process.argv.length > 3 ? b : rej, { value: "s" });"#),
+        &[NATIVE, TAG],
+        &["a"],
+    );
+}
+
+#[test]
+fn a_reject_function_with_another_conversion_defines_any_name() {
+    for change in [
+        r#"rej.toString = () => "a";"#,
+        r#"rej[Symbol.toPrimitive] = () => "a";"#,
+        r#"Object.setPrototypeOf(rej, { toString() { return "a"; } });"#,
+        r#"Function.prototype.toString = () => "a";"#,
+    ] {
+        let head = string_at(
+            &format!(
+                r#"const def = (k: any) => {{ n.__defineGetter__(k, () => "s"); }};
+new Promise((_r: any, rej: any) => {{ def(rej); {change} def(rej); }});"#
+            ),
+            "a",
+        );
+        runs(&head);
+    }
+}
+
+/// Another built-in function has its name in its text: any name.
+#[test]
+fn another_builtin_function_key_defines_any_name() {
+    runs(&string_at(r#"n.__defineGetter__(Object, () => "s");"#, "a"));
+    runs(&string_at(
+        r#"n.__defineGetter__(Math.max, () => "s");"#,
+        "function max() { [native code] }",
+    ));
+}
+
+/// A name spelled at run time reads what the object key defined.
+#[test]
+fn a_run_time_name_reads_the_converted_name() {
+    runs(&format!(
+        r#"{HEAD}
+n.__defineGetter__(b, () => "s");
+const k = ["[object", "Object]"].join(" ");
+if (typeof n[k] === "string") {{ holder.hit = {{ h: 1 }}; }}"#
+    ));
+}
+
+/// B.2.2.2 step 2: no callable, no define; one that arrives later defines.
+#[test]
+fn an_annexb_define_needs_a_callable() {
+    let with = |f: &str| {
+        string_at(
+            &format!(
+                r#"const k = JSON.parse('"a"');
+const def = (f: any) => {{ try {{ n.__defineGetter__(k, f); }} catch (e) {{}} }};
+def(1); def({{}}); {f}"#
+            ),
+            "other",
+        )
+    };
+    never(&with(""));
+    let head = with(r#"def(() => "s");"#);
+    runs(&head);
+    assert!(!hit_under(&head, "defkey-never"));
+}
+
+/// The define that throws marks nothing: the other sites stay proven.
+#[test]
+fn an_annexb_define_without_a_callable_costs_no_site() {
+    let proven = |sabotage: Option<&str>| {
+        let cfg = FactsConfig {
+            sabotage: sabotage.map(Into::into),
+            ..FactsConfig::default()
+        };
+        let program = r#"
+class N { a: any = 1; }
+const n: any = new N();
+const k = String(process.argv[2]);
+try { n.__defineGetter__(k, "s"); } catch (e) {}
+console.log(n.a);
+"#;
+        let pf = facts_with(program, cfg);
+        let sites = pf.sites.iter().filter(|s| s.key == "a");
+        sites
+            .map(|s| !matches!(s.verdict, Verdict::No(_)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(proven(None), [true]);
+    assert_eq!(proven(Some("defkey-throws")), [false]);
+}
+
+/// A method of `Object.prototype` read under an unknown key may be the
+/// setter form (a store to the converted name runs the function) or the
+/// setter lookup.
+#[test]
+fn an_unknown_method_defines_and_finds_setters() {
+    let head = format!(
+        r#"{HEAD}
+const m = JSON.parse('"__defineSetter__"');
+n[m](b, (v: any) => {{ if (v === "stored") holder.hit = {{ h: 1 }}; }});
+n["[object Object]"] = "stored";"#
+    );
+    runs(&head);
+    assert!(!hit_under(&head, "defkey-nosetter"));
+    let head = format!(
+        r#"{HEAD}
+const m = JSON.parse('"__lookupSetter__"');
+n.__defineSetter__("x", (v: any) => {{ if (v === "stored") holder.hit = {{ h: 1 }}; }});
+const s = n[m]("x");
+if (typeof s === "function") s.call(n, "stored");"#
+    );
+    runs(&head);
+    assert!(!hit_under(&head, "defkey-nosetter"));
+}
+
+/// The define's receiver, key and function arrive in any order.
+#[test]
+fn the_nodes_of_a_define_arrive_in_any_order() {
+    for calls in [
+        r#"def(n, b, 1); def(n, b, () => "s"); def({}, "x", () => 1);"#,
+        r#"def(n, "x", 1); def({}, "x", () => 1); def(n, b, () => "s");"#,
+    ] {
+        let body = format!(
+            r#"function def(o: any, k: any, f: any) {{ try {{ o.__defineGetter__(k, f); }} catch (e) {{}} }}
+{calls}"#
+        );
+        runs(&string_at(&body, TAG));
+        never(&string_at(&body, "other"));
+    }
+}

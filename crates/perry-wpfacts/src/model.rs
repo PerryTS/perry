@@ -1778,6 +1778,11 @@ pub struct Model {
     pub(crate) objkey_watch: crate::pts::FxHashMap<Tok, Vec<(NodeId, Tok)>>,
     pub(crate) objkey_node: crate::pts::FxHashMap<NodeId, NodeId>,
     pub(crate) objkey_done: crate::pts::FxHashSet<(NodeId, Tok)>,
+    /// Rule R-DEFKEY-CONV (`Model::converted_define_key`): per key node of a
+    /// computed define, the node of its converted key; the (converted key,
+    /// resolve or reject function) pairs whose text it holds.
+    pub(crate) define_key_node: crate::pts::FxHashMap<NodeId, NodeId>,
+    pub(crate) define_key_texts: crate::pts::FxHashSet<(NodeId, Tok)>,
     pub(crate) regexp_pending: crate::pts::FxHashMap<Tok, Vec<(Tok, NodeId)>>,
     pub(crate) regexp_pending_recs: crate::pts::FxHashSet<Tok>,
     /// Rule M8: each regex literal template whose `source` is its pattern
@@ -2082,6 +2087,9 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=keyobject`): an object key
     /// is the general key (rule R-KEY-OBJECT off).
     pub key_object_sabotage: bool,
+    /// Negative controls of rules R-DEFKEY-CONV and R-ANNEXB-CALLABLE
+    /// (`FactsConfig::sabotage` = `defkey-..`; 0: none).
+    pub define_key_sabotage: u8,
     /// Negative control (`PERRY_FACTS_SABOTAGE=accbfn`): `__defineGetter__`
     /// on a builtin function under a computed key installs an any-key
     /// accessor (rule ACC-KEY-BFN off).

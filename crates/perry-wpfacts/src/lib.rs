@@ -929,6 +929,15 @@ fn generate<'a>(
     ) || std::env::var("PERRY_FACTS_OBS_ALL").is_ok_and(|v| v == "0");
     g.m.mixed_key_sabotage = cfg.sabotage.as_deref() == Some("mixedkey");
     g.m.key_object_sabotage = cfg.sabotage.as_deref() == Some("keyobject");
+    g.m.define_key_sabotage = match cfg.sabotage.as_deref() {
+        Some("defkey-throws") => 1,
+        Some("defkey-never") => 2,
+        Some("defkey-original") => 3,
+        Some("defkey-noname") => 4,
+        Some("defkey-nowiden") => 5,
+        Some("defkey-nosetter") => 6,
+        _ => 0,
+    };
     g.m.key_replay_sabotage = match cfg.sabotage.as_deref() {
         Some("keyreplay") => 1,
         Some("keyreplay-nogeneral") => 2,

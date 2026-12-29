@@ -922,6 +922,7 @@ impl Model {
             && !self.own_define_site(site)
         {
             self.super_relink.insert(t);
+            self.settle_fn_relinked(t);
             // SKINROOT11: a same-key copy's `__proto__` case is its own
             // named store `D["__proto__"] = S["__proto__"]` (gen).
             let named_copy = self

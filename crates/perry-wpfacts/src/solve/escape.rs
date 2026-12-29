@@ -1346,6 +1346,7 @@ impl Model {
         }
         if kind == Hard::E6SetPrototypeOf {
             self.super_relink.insert(t);
+            self.settle_fn_relinked(t);
         }
         if matches!(
             kind,

@@ -454,6 +454,7 @@ impl Model {
     /// Unknown code exists: every String form that held only while it did
     /// not (rule M9's exclusion entries; `realm_str_dsts`) is any string.
     pub(crate) fn realm_widen_strs(&mut self) {
+        self.settle_texts_widen();
         for d in std::mem::take(&mut self.realm_str_dsts) {
             self.add_s(d, &[], prim::STR, STRS_ALL);
         }

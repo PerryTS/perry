@@ -1049,7 +1049,7 @@ impl Model {
 
     /// May node `n` (a descriptor's `get` or `set`) hold a function: ⊤, a
     /// program function, or a callable builtin (`accessor_callable`)?
-    fn may_hold_callable(&self, n: NodeId) -> bool {
+    pub(super) fn may_hold_callable(&self, n: NodeId) -> bool {
         self.nodes[n as usize]
             .pts
             .to_sorted()

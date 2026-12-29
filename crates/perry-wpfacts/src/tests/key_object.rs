@@ -222,7 +222,7 @@ if (o[{name}] === undefined) {{ holder.hit = {{ h: 1 }}; }}
 }
 
 #[test]
-fn a_define_still_writes_any_name() {
+fn a_define_writes_the_one_name() {
     let def = |test: &str| {
         format!(
             r#"
@@ -234,9 +234,8 @@ if ({test}) {{ holder.hit = {{ h: 1 }}; }}
 "#
         )
     };
-    // Not this rule's yet: `Object.defineProperty(o, k, d)` under an
-    // object key defines any name, as before (sound).
-    runs(&def(r#"o.foo === "v""#));
+    never(&def(r#"o.foo === "v""#));
+    assert!(sabotaged(&def(r#"o.foo === "v""#)));
     runs(&def(r#"o["[object Object]"] === "v""#));
 }
 

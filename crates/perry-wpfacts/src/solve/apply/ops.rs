@@ -207,10 +207,17 @@ impl Model {
                     _ => !0,
                 };
                 let name = if key == 1 { "toString" } else { "valueOf" };
+                // Rule R-DEFKEY-CONV: a function that is not relinked
+                // inherits its `toString` from %Function.prototype%
+                // (20.2.3.5), a member the lock keeps (perry-abi lock.rs:
+                // neither replaced nor deleted). The chain read also gives
+                // %Object.prototype.toString%, which that member shadows.
+                let func = key == 1 && matches!(self.toks[t as usize], TokKind::Func(..));
                 let ok = prim & !prim_ok == 0
-                    && toks
-                        .iter()
-                        .all(|&f| (key == 1 || key == 2) && self.object_proto_native(f, name));
+                    && toks.iter().all(|&f| {
+                        (key == 1 || key == 2) && self.object_proto_native(f, name)
+                            || func && self.proto_native(f, "Function", name)
+                    });
                 match (ok, for_key) {
                     (true, _) => {}
                     (false, true) => self.objkey_widen(t),
