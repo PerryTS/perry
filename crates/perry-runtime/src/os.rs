@@ -1113,7 +1113,6 @@ pub use process_streams::{
 pub(crate) use process_streams::{is_process_output_stream, process_stdin_needs_pump};
 pub(crate) use process_streams::{
     process_stream_write_value, set_stdio_default_encoding, write_chunk_in_encoding,
-    write_chunk_to_fd,
 };
 #[cfg(target_os = "wasi")]
 pub(crate) use process_streams::{wasi_stdin_ready, wasi_stdin_wanted};
