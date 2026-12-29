@@ -1486,7 +1486,8 @@ export function f(bytes: Uint8Array): i64 { return pwritee(1, bytes, 0n, 0n) }
     let main = "import { f } from \"./native.ts\"\nconsole.log(f(new Uint8Array(1)))\n";
     let message = refusal(&[("native.ts", native), ("main.ts", main)]);
     assert!(
-        message.contains("`pwritee` is declared as a C function at native.ts:3:1,"),
+        message.contains("`pwritee` is declared as a C function at ")
+            && message.contains("native.ts:3:1, and no library"),
         "{message}"
     );
 }
