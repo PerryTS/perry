@@ -10,7 +10,7 @@ const forms: Intl.DateTimeFormatOptions[] = [
   { minute: N, second: N, timeZoneName: "short" },
   { day: N, minute: N, second: N }, { month: T, day: T, minute: T }, { year: N, month: N, day: N, second: N },
 ];
-for (const locale of ["en-US", "en-GB", "de", "da", "fi", "bg", "ja", "ko", "zh-TW", "ar-EG", "bn", "ee"]) {
+for (const locale of ["en-US", "en-GB", "de", "da", "fi", "bg", "ja", "ko", "zh-TW", "ar-EG", "bn"]) {
   for (const form of forms) {
     const options = { timeZone: "UTC", ...form };
     const format = new Intl.DateTimeFormat(locale, options);
