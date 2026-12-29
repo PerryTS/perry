@@ -81,8 +81,8 @@ pub const IDX_ENUM_READ: u16 = 65;
 pub const IDX_ENUM_CHAIN: u16 = 66;
 /// An index store watched for the hole it may leave (`Cons::IndexHoleIn`).
 pub const IDX_HOLE_IN: u16 = 67;
-/// `Model::instanceof_walk`: the chain walk of one `instanceof` left side.
-pub const IDX_INSTANCEOF_WALK: u16 = 68;
+/// `Model::proto_chain_walk`: the [[GetPrototypeOf]] walk of one value node.
+pub const IDX_PROTO_CHAIN_WALK: u16 = 68;
 /// `Model::instanceof_prototype`: the Get of `prototype` of one right side.
 pub const IDX_INSTANCEOF_PROTO: u16 = 75;
 /// `builtins::concat_operand`: the Gets of one `concat` argument.
@@ -2542,6 +2542,8 @@ pub struct Model {
     /// (key or prototype node, object, dst or call, rule): `IdxLoad` /
     /// `IdxKey` use 0-18; the `IDX_*` rules of DECISIONS 217 the rest.
     pub idx_done: crate::pts::FxHashSet<(NodeId, Tok, NodeId, u16)>,
+    /// The chain links each for-in enumerates (`Model::proto_chain`).
+    pub for_in_links: crate::pts::FxHashSet<NodeId>,
     /// OWN1 census (PERRY_FACTS_PROFILE): own-only reads generated, gates
     /// that made one ordinary, object/⊤ keys that ran the full lookup.
     pub own_read_census: [u64; 3],

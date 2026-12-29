@@ -580,9 +580,11 @@ impl Model {
             return;
         }
         // DECISIONS 217: `__proto__` is Object.prototype's accessor, found on
-        // every chain: it reads the receiver's prototype, as a value.
+        // every chain: it reads the Receiver's prototype, as a value (B.2.2.1.1
+        // step 2, O.[[GetPrototypeOf]]() with O the `this` of the getter: a
+        // Proxy whose [[Get]] the target `t` forwards, not `t`).
         if self.is_proto_key(key) {
-            self.proto_value(t, dst);
+            self.proto_value(origin, dst);
         }
         // An own data key the object surely holds stops the lookup at the
         // object: the chain's end, where a key no link defines reads
@@ -724,7 +726,16 @@ impl Model {
     /// class prototype is its layout, no object (`Cons::ProtoValues`);
     /// `ObjectProto` is %Object.prototype%, whose prototype is null (rule
     /// OPROTO); a module record's (`module.exports` or a namespace) may be null.
+    /// A Proxy's [[GetPrototypeOf]] is 10.5.1: its trap and the forward
+    /// (`proxy_proto_trap`).
     pub fn proto_value(&mut self, t: Tok, dst: NodeId) {
+        if let TokKind::Proxy(p) = self.toks[t as usize] {
+            let pn = self.proxy_proto_trap(p);
+            if pn != dst {
+                self.edge(pn, dst);
+            }
+            return;
+        }
         // A bound value's [[Prototype]] is its root target's
         // (BoundFunctionCreate, ECMA-262 10.4.1.3 step 1); its prototype
         // node holds the root's (`proto_node`).

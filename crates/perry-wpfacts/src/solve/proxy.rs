@@ -652,6 +652,32 @@ impl Model {
         pn
     }
 
+    /// Rule PXPROTO: p.[[SetPrototypeOf]](V) (10.5.2) with V = what `src`
+    /// holds (`Object.setPrototypeOf`, `Reflect.setPrototypeOf`, the
+    /// `__proto__` setter): trap `setPrototypeOf( t, V )`; the forward
+    /// t.[[SetPrototypeOf]](V), the same rule on the target. Once per `src`.
+    pub(super) fn proxy_set_proto(&mut self, p: u32, src: NodeId) {
+        if self.proxy_made(p, ProxyOp::SetProto(src)) {
+            return;
+        }
+        let t = self.proxies[p as usize].target;
+        let ret = self.node_l("proxy-setprototypeof-ret");
+        self.proxy_trap(p, "setPrototypeOf", None, vec![t, src], ret);
+        // Steps 9-ff: IsExtensible(target), then target.[[GetPrototypeOf]]()
+        // compared with V.
+        self.proxy_inv(p, None, true);
+        let r = self.reason("Proxy invariant check: target.[[GetPrototypeOf]]");
+        self.cons(
+            t,
+            Cons::Meta {
+                op: MetaOp::ProtoOf,
+                reason: r,
+            },
+        );
+        let fwd = self.proxy_forward(p, "setPrototypeOf", None);
+        self.cons(fwd, Cons::ProtoFrom { src });
+    }
+
     /// [[Get]] (10.5.8): trap `get( t, key, receiver )`, and the forward.
     /// The result node of the class (`ProxyOp::Get`): made once, with one
     /// trap call returning into it and one forward read of the target into

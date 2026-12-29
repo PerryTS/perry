@@ -444,11 +444,11 @@ pub(in crate::builtins) fn function_method(
                 // Proxy `this` its [[Get]] (10.5.8: the `get` trap, Receiver
                 // the Proxy); steps 5-6 walk V's chain with
                 // [[GetPrototypeOf]] (a Proxy there runs its trap), as the
-                // `instanceof` operator's walk (`Model::instanceof_walk`).
+                // `instanceof` operator's walk (`Model::proto_chain_walk`).
                 // A superset where IsCallable(this) is false (step 1: false
                 // before anything runs).
                 if let Some(&v) = c.arg(0) {
-                    m.instanceof_walk(v);
+                    m.proto_chain_walk(v);
                 }
                 m.instanceof_prototype(t);
                 if let TokKind::Proxy(p) = m.toks[t as usize] {
