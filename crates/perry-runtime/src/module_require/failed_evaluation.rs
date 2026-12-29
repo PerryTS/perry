@@ -75,7 +75,7 @@ pub(super) fn rerun(key: &str, factory: f64) -> Result<(), crate::exception::Cau
             MODULE_PATH_REGISTRY.with(|r| r.finish_module_boundary(boundary, None));
             Ok(())
         }
-        Err(error) => Err(finish(boundary, error)),
+        Err(error) => Err(leave_failed_body(boundary, error)),
     };
     if let Some(mut before) = before {
         before.exports = exports.map(|e| e.get_nanbox_f64().to_bits());

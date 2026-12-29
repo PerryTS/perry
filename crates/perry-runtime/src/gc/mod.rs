@@ -519,6 +519,7 @@ pub fn gen_gc_enabled() -> bool {
 // decision that hasn't been made".
 
 fn gc_verify_evacuation_enabled() -> bool {
+    #[cfg(test)]
     if let Some(forced) = knob_overrides::VERIFY_EVACUATION_TEST_OVERRIDE.with(std::cell::Cell::get)
     {
         return forced;
