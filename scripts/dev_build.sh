@@ -125,7 +125,7 @@ case "${1:-build}" in
       scripts/build/instr_runtime.sh '' perry-dev
     ;;
   *)
-    sed -n '2,20s/^# \{0,1\}//p' "$0" >&2
+    sed -n '2,/^set /s/^# \{0,1\}//p' "$0" >&2
     exit 2
     ;;
 esac

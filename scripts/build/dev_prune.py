@@ -109,10 +109,13 @@ def refuse_when_used(root):
     if not shutil.which("lsof"):
         sys.exit("dev_prune: `clean` needs lsof; nothing deleted")
     for name in ("target", "target-instr"):
-        if (root / name).is_dir() and subprocess.run(
-                ["lsof", "-t", "+D", name], cwd=root, stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL).stdout:
-            sys.exit(f"dev_prune: a process has files open in {name} (lsof +D {name}); nothing deleted")
+        if (root / name).is_dir():
+            # It exits with 1 both when nothing is open and when it failed.
+            found = subprocess.run(["lsof", "-w", "-t", "+D", name], cwd=root, capture_output=True, text=True)
+            if found.stdout:
+                sys.exit(f"dev_prune: a process has files open in {name} (lsof +D {name}); nothing deleted")
+            if found.stderr:
+                sys.exit(f"dev_prune: lsof failed; nothing deleted\n{found.stderr}")
 
 
 def prune(root, clean=False, now=None):
@@ -121,12 +124,15 @@ def prune(root, clean=False, now=None):
     target, out = root / "target", root / "target/perry-dev"
     if not (out / "build").is_dir():
         out.mkdir(parents=True, exist_ok=True)
-    if out.resolve() != root.resolve() / "target/perry-dev":
-        message = f"dev_prune: {out} is a link; nothing deleted"
-        if clean:
-            sys.exit(message)
-        print(message, file=sys.stderr)
-        return None, 0
+    trash = target / ".dev-trash"
+    # `real_dirs` sees the links inside these, not that one of them is a link itself.
+    for path in (out, out / "build", out / "incremental", trash):
+        if path.resolve() != root.resolve() / path.relative_to(root):
+            message = f"dev_prune: {path} is a link; nothing deleted"
+            if clean:
+                sys.exit(message)
+            print(message, file=sys.stderr)
+            return None, 0
     log = out / ".dev-builds"
     with contextlib.ExitStack() as held:
         try:
@@ -151,7 +157,6 @@ def prune(root, clean=False, now=None):
             if (out / ".no-incremental").exists():
                 old = [path for path in old if path.parent.name != "incremental"]
                 old += [path for path in real_dirs(out) if path.name == "incremental"]
-        trash = target / ".dev-trash"
         if not old and not trash.exists():
             return None, 0
         trash.mkdir(exist_ok=True)

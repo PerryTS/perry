@@ -143,6 +143,21 @@ class Prune(unittest.TestCase):
             dev_prune.main(self.root, ["clean"])
         self.assertTrue((other / "perry-dev/build/app/a").is_dir())
 
+    def test_a_linked_directory_of_target_is_refused(self):
+        for name in ("build", "incremental"):
+            with self.subTest(name):
+                self.builds(9, 7, 5, 3)
+                self.unit("a", 90)
+                other = self.root.parent / f"other-{name}"
+                (self.out / name).rename(other)
+                self.link(self.out / name, other)
+                before = sorted(other.rglob("*"))
+                self.assertEqual(dev_prune.prune(self.root), (None, 0))
+                with self.assertRaises(SystemExit):
+                    dev_prune.main(self.root, ["clean"])
+                self.assertEqual(sorted(other.rglob("*")), before)
+                (self.out / name).rmdir() if os.name == "nt" else (self.out / name).unlink()
+
     @unittest.skipIf(os.name == "nt", "Windows refuses to rename a directory with an open file")
     def test_clean_keeps_everything_while_a_process_uses_it(self):
         self.builds(0.3, 0.1)
