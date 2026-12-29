@@ -596,26 +596,23 @@ impl<'scope> RuntimeHandle<'scope> {
 pub(super) mod live_words {
     use super::RuntimeRootVisitor;
     use std::cell::RefCell;
-    use std::collections::HashMap;
 
     crate::perry_thread_local! {
-        static WORDS: RefCell<HashMap<u64, usize>> = RefCell::default();
+        /// One entry per live handle; handles die mostly newest first.
+        static WORDS: RefCell<Vec<u64>> = RefCell::default();
     }
 
     // A handle can be dropped by another thread-local's destructor, after
     // `WORDS` is gone.
     pub(super) fn add(word: u64) {
-        let _ = WORDS.try_with(|words| *words.borrow_mut().entry(word).or_default() += 1);
+        let _ = WORDS.try_with(|words| words.borrow_mut().push(word));
     }
 
     pub(super) fn remove(word: u64) {
         let _ = WORDS.try_with(|words| {
             let mut words = words.borrow_mut();
-            if let Some(count) = words.get_mut(&word) {
-                *count -= 1;
-                if *count == 0 {
-                    words.remove(&word);
-                }
+            if let Some(at) = words.iter().rposition(|live| *live == word) {
+                words.swap_remove(at);
             }
         });
     }
@@ -624,7 +621,7 @@ pub(super) mod live_words {
         if !crate::pheap::scan::test_visits_handles() || crate::pheap::scan::handles_dropped() {
             return;
         }
-        let words: Vec<u64> = WORDS.with(|words| words.borrow().keys().copied().collect());
+        let words: Vec<u64> = WORDS.with(|words| words.borrow().clone());
         for word in words {
             visitor.visit_held_word(word);
         }
