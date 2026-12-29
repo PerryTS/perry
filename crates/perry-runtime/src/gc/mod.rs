@@ -462,7 +462,7 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
         restore_minor_in_alloc(prev_in_alloc);
         return outcome;
     }
-    let mut trace = if DIAGNOSTICS {
+    let trace = if DIAGNOSTICS {
         GcCycleTrace::new(GcCollectionKind::Minor, trigger)
     } else {
         None

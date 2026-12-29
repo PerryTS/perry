@@ -1,7 +1,7 @@
 mod region_class;
 pub(crate) use region_class::{
     classify_heap_generation, classify_heap_space_in_range, classify_heap_storage_in_range,
-    classify_heap_storage_in_range_by, classify_region_ownership, classify_small_block_space_by,
+    classify_region_ownership,
     uniform_heap_generation,
 };
 mod maintenance;
@@ -238,11 +238,6 @@ crate::perry_thread_local! {
     pub(crate) static OLD_GEN_RECLAIM_POOLED_BYTES: Cell<usize> = const { Cell::new(0) };
     pub(crate) static OLD_GEN_RECLAIM_RETURNED_BYTES: Cell<usize> = const { Cell::new(0) };
 
-}
-
-#[cfg(test)]
-thread_local! {
-    static OLD_PAGE_META_SNAPSHOT_CALLS: Cell<usize> = const { Cell::new(0) };
 }
 
 // --- #7469 hot-TLS address providers. See `crate::tls_hot`. ---
@@ -1479,12 +1474,8 @@ mod summary;
 pub(crate) use summary::old_page_summary;
 
 #[cfg(test)]
-#[cfg(test)]
 pub(crate) fn old_page_meta_snapshot() -> Vec<OldPageMeta> {
-    #[cfg(test)]
-    OLD_PAGE_META_SNAPSHOT_CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
-    // #7624 READER (`OLD_GEN_PAGE_META`): this one drives real policy —
-    // `gc/oldgen_defrag.rs` selects evacuation pages from it.
+    // #7624 READER (`OLD_GEN_PAGE_META`).
     flush_deferred_old_page_registrations();
     OLD_GEN_PAGE_META.with(|meta| {
         let mut snapshot = meta
@@ -1495,15 +1486,6 @@ pub(crate) fn old_page_meta_snapshot() -> Vec<OldPageMeta> {
         crate::cold_sort::sort_by_u64_key(&mut snapshot, |page_meta| page_meta.page_base as u64);
         snapshot
     })
-}
-
-pub(crate) fn old_page_meta_snapshot_calls_for_tests() -> usize {
-    OLD_PAGE_META_SNAPSHOT_CALLS.with(Cell::get)
-}
-
-#[cfg(test)]
-pub(crate) fn reset_old_page_meta_snapshot_calls_for_tests() {
-    OLD_PAGE_META_SNAPSHOT_CALLS.with(|calls| calls.set(0));
 }
 
 /// Address ranges of the live old-generation blocks, as

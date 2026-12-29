@@ -10,7 +10,7 @@ pub(crate) use budgeted::gc_runtime_safepoint;
 #[cfg(test)]
 pub(in crate::gc) use budgeted::test_start_budgeted_minor_fallback_state_with_trace;
 pub(in crate::gc) use budgeted::{
-    BudgetedGcTrigger, LimitAsk, ask_open_full_limit, gc_budgeted_full_cycle_active,
+    BudgetedGcTrigger, gc_budgeted_full_cycle_active,
     gc_budgeted_full_holds_young_out, gc_drain_active_budgeted_cycle, gc_idle_reclaim_step,
     gc_idle_reclaim_sync_full, gc_idle_reclaim_sync_may_start, gc_idle_reclaim_try_start,
     gc_park_try_start_old_reclaim, pace_open_full_after_minor,

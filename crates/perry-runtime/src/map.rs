@@ -331,8 +331,7 @@ pub(crate) use store::{
     test_map_side_allocation, test_map_store_word,
 };
 pub(crate) use store::{
-    finalize_owned_store, map_header_moved_for_gc, owned_entry_slot_range,
-    owned_store_moved_for_gc, refresh_entries_alias,
+    finalize_owned_store, owned_entry_slot_range, refresh_entries_alias,
 };
 use string_index::{StringIndex, string_bucket_hash};
 use string_key::StrKey;

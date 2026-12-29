@@ -108,7 +108,7 @@ pub(crate) use block::{
 pub(crate) use page_meta::unregister_old_block_pages;
 pub(crate) use page_meta::{
     OLD_GEN_RECLAIM_POOLED_BYTES, OLD_GEN_RECLAIM_RETURNED_BYTES, OLD_GEN_RECLAIM_REUSABLE_BYTES,
-    register_block_space_with_object_starts, register_old_object_pages, shrink_page_tables,
+    register_block_space_with_object_starts, shrink_page_tables,
     unregister_block_generation, unregister_old_block_range,
 };
 pub(crate) use page_meta::{page_generation_cache_hot_addr, page_generations_hot_addr};
@@ -207,8 +207,8 @@ pub(crate) use page_meta::{
 pub(crate) use page_meta::{
     GENERATION_CLASS_SHIFT, deferred_old_page_registrations_len, generation_page_base,
     old_arena_page_index_clear_for_tests, old_page_meta_for_tests,
-    old_page_meta_snapshot_calls_for_tests, pending_promoted_page_runs, promoted_page_run_pending,
-    register_block_space, reset_old_page_meta_snapshot_calls_for_tests,
+    pending_promoted_page_runs, promoted_page_run_pending,
+    register_block_space,
 };
 
 #[cfg(test)]

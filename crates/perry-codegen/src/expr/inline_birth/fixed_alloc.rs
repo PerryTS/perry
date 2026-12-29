@@ -105,7 +105,7 @@ fn allocate(
     let fast_value = initialize(ctx, &raw);
     let fast_pred = ctx.block().label.clone();
     ctx.block().br(&merge_label);
-    ctx.current_block = if lay.is_some() {
+    ctx.current_block = if class_state.is_some() {
         runtime_block
     } else {
         refused

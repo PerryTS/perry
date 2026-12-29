@@ -169,8 +169,7 @@ pub(crate) fn test_set_side_deallocation_snapshot() -> (u64, u64) {
 mod store;
 use store::{SetStore, alloc_store};
 pub(crate) use store::{
-    finalize_owned_store, owned_element_slot_range, owned_store_moved_for_gc,
-    refresh_elements_alias,
+    finalize_owned_store, owned_element_slot_range, refresh_elements_alias,
 };
 
 #[cfg(test)]
