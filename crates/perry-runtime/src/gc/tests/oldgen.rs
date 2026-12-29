@@ -62,16 +62,7 @@ fn test_remembered_scan_visits_the_recorded_old_slot() {
         fields as u64,
         POINTER_TAG | young as u64,
     );
-    crate::arena::old_pages_begin_gc_cycle();
-
-    let valid_ptrs = build_valid_pointer_set();
-    let stats = mark_remembered_set_roots(&valid_ptrs);
-
-    assert!(
-        stats.dirty_slots_scanned >= 1,
-        "remembered scan should visit at least the written old slot"
-    );
-
+    assert_remembered_parent_keeps(old_obj as usize, young, "recorded old slot");
     clear_marks();
     remembered_set_clear();
 }
@@ -271,99 +262,31 @@ fn test_minor_preserves_old_to_young_edge_across_minors() {
 
     // Re-derived from the parent's slot after every minor (see the loop), so
     // both are `mut`: a relocating minor moves the child.
-    let mut child = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
+    let child = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
     // #7277: no initializer — the loop below re-derives this from the parent's
     // slot after every minor (a relocating minor moves the child), so the
     // initial value was never read.
-    let mut child_header;
-    assert!(crate::arena::pointer_in_nursery(child));
+    assert_eq!(cell_generation(child), Some(crate::pheap::Gen::New));
     unsafe {
         *fields = ptr_bits(child);
         layout_note_slot(parent_user, 0, ptr_bits(child));
     }
     js_write_barrier_slot(ptr_bits(parent_user), fields as u64, ptr_bits(child));
-    assert!(
-        crate::pheap::remset_len() > 0,
-        "barrier must record the old→young edge"
-    );
-
-    // Cycles that actually exercised the old→young RS edge. Asserted non-zero
-    // below so the loop cannot go vacuous if the child is tenured early.
-    let mut rs_covered_cycles = 0;
-
-    for cycle in 0..4 {
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
+    // One young collection per age step: the listing alone keeps the child
+    // while it is young.
+    for generation in [crate::pheap::Gen::Survivor, crate::pheap::Gen::Old] {
+        assert!(
+            parent_remembered(parent_user),
+            "old->young edge must be listed while the child is young"
+        );
+        let trace = young_collection_trace();
         assert_eq!(
             trace.old_to_young_rebuild_objects_scanned, 0,
-            "cycle {cycle}: minor must skip the whole-heap RS rebuild"
+            "minor must skip the whole-heap RS rebuild"
         );
-
-        // Follow the edge through the parent's SLOT — the authoritative root —
-        // rather than through the pre-collection local. A relocating minor
-        // moves the child and rewrites this slot; that rewrite is the property
-        // under test, not a nuisance.
-        let slot = unsafe { *fields };
-        let slot_child = (slot & POINTER_MASK) as usize;
-        assert_eq!(
-            slot,
-            ptr_bits(slot_child),
-            "cycle {cycle}: the parent's slot must still hold a tagged pointer"
-        );
-        if trace.copying_nursery.copied_objects == 0 && trace.copying_nursery.promoted_objects == 0
-        {
-            assert_eq!(
-                slot_child, child,
-                "cycle {cycle}: a minor that moved nothing must leave the parent's slot intact"
-            );
-        }
-        child = slot_child;
-        child_header = unsafe { header_from_user_ptr(child as *const u8) };
-
-        if !crate::arena::pointer_in_nursery(child) {
-            // The child aged out: a relocating minor TENURED it into the old
-            // gen. The edge is now old→old, so the remembered set correctly
-            // retires it and RS coverage no longer applies. The
-            // under-remembering property still has to hold, and here it means
-            // the child is live old-gen memory rather than swept.
-            assert!(
-                crate::arena::pointer_in_old_gen(child),
-                "cycle {cycle}: a child that left the nursery must be in the old gen, \
-                 not swept out from under the parent's slot"
-            );
-            break;
-        }
-
-        // The child (reachable only via the old parent) must still be covered
-        // by the remembered set: RS root marking reaches and marks it.
-        assert!(
-            crate::pheap::remset_len() > 0,
-            "cycle {cycle}: old→young edge must survive the minor"
-        );
-        clear_marks();
-        let valid_ptrs = build_valid_pointer_set();
-        let stats = mark_remembered_set_roots(&valid_ptrs);
-        assert!(
-            stats.newly_marked > 0,
-            "cycle {cycle}: RS root marking must reach the child"
-        );
-        unsafe {
-            assert_ne!(
-                u8::from(crate::gc::mark_state::is_marked(child_header)),
-                0,
-                "cycle {cycle}: young child must be markable via the surviving RS edge"
-            );
-            // Clear the child's mark so the next minor re-derives its coverage
-            // from the remembered set alone (not a stale mark).
-            crate::gc::mark_state::clear_marked(child_header);
-        }
-        rs_covered_cycles += 1;
+        assert_eq!(unsafe { *fields }, ptr_bits(child));
+        assert_eq!(cell_generation(child), Some(generation));
     }
-
-    assert!(
-        rs_covered_cycles >= 2,
-        "the loop must actually exercise the old→young edge across repeated \
-         minors; only {rs_covered_cycles} cycle(s) did"
-    );
 
     unsafe {
         crate::gc::unpin_object(parent_header);

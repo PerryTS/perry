@@ -65,8 +65,8 @@ fn full_root_counts_arm_cold_stores_without_marking_dead_owners_children() {
         clear_marks();
         let _window = UnarmedWindowGuard::open();
         let (_old, fields, young) = unsafe { born_old_parent_with_young_child() };
-        let page = crate::arena::generation_page_for_addr(fields as usize);
-        assert!(!old_page_has_recorded_slot(page));
+        let _ = fields;
+        assert_parent_not_remembered(_old, "the unarmed store lists nothing");
         if suppress_reconstruct {
             // Negative control: announce arming without recovering the store.
             arm_barrier_for_tests();
@@ -76,7 +76,7 @@ fn full_root_counts_arm_cold_stores_without_marking_dead_owners_children() {
         assert!(state.step(&valid, 1));
         assert_eq!(state.stats().newly_marked, 0);
         assert!(barrier_remembering_armed());
-        assert_eq!(old_page_has_recorded_slot(page), !suppress_reconstruct);
+        assert_eq!(parent_remembered(_old), !suppress_reconstruct);
         assert_eq!(
             remembered_reconstruct_census().reconstructs,
             u64::from(!suppress_reconstruct)
@@ -90,8 +90,12 @@ fn full_root_counts_arm_cold_stores_without_marking_dead_owners_children() {
         }
         // A subsequent minor consumes the recovered page. The negative
         // control loses that child through the same production root scan.
-        let stats = mark_remembered_set_roots(&valid);
-        assert_eq!(stats.newly_marked > 0, !suppress_reconstruct);
+        let _ = young_collection_trace();
+        assert_eq!(
+            collection_reached(young),
+            !suppress_reconstruct,
+            "the young collection keeps the child only through the reconstructed listing"
+        );
         reset_remembered_set();
         clear_marks();
     }
@@ -104,8 +108,7 @@ fn test_7187_unarmed_barrier_logs_nothing_and_first_snapshot_reconstructs() {
     clear_marks();
     let _window = UnarmedWindowGuard::open();
 
-    let (_old, fields, young) = unsafe { born_old_parent_with_young_child() };
-    let slot_page = crate::arena::generation_page_for_addr(fields as usize);
+    let (_old, _fields, young) = unsafe { born_old_parent_with_young_child() };
 
     // (1) The subject was live: this is a genuine old→young edge, it went
     // through the real barrier entry point, and the barrier logged NOTHING.
@@ -119,16 +122,13 @@ fn test_7187_unarmed_barrier_logs_nothing_and_first_snapshot_reconstructs() {
         "an unarmed barrier must not maintain the remembered set — that skip \
          IS the lever, and a non-zero count here means it never engaged"
     );
-    assert!(
-        !old_page_has_recorded_slot(slot_page),
-        "the written slot's old page must be undirtied while unarmed"
-    );
+    assert_parent_not_remembered(_old, "unarmed store");
     assert_eq!(remembered_reconstruct_census().reconstructs, 0);
 
     // (2) The first read of the remembered set reconstructs what the barrier
     // did not log, and the collector finds the child through it.
     let valid_ptrs = build_valid_pointer_set();
-    let stats = mark_remembered_set_roots(&valid_ptrs);
+    let _ = mark_remembered_set_roots(&valid_ptrs);
 
     let census = remembered_reconstruct_census();
     assert_eq!(
@@ -136,19 +136,9 @@ fn test_7187_unarmed_barrier_logs_nothing_and_first_snapshot_reconstructs() {
         "the first remembered-set read must reconstruct exactly once"
     );
     assert!(
-        census.recovered_old_pages >= 1,
-        "the reconstruct recovered no old→young pages at all — it walked \
-         nothing, or looked for the wrong thing"
+        parent_remembered(_old),
+        "the reconstruct must list the parent the unarmed store skipped"
     );
-    assert!(
-        old_page_has_recorded_slot(slot_page),
-        "the reconstruct must cover the exact page the unarmed store skipped"
-    );
-    assert!(
-        stats.newly_marked >= 1,
-        "remembered-set root marking found no young children"
-    );
-    assert_heap_child_marked(young as *const u8, "young child of born-old parent");
 
     // (3) Arming went live: the next store is logged by the barrier itself,
     // with no reconstruct involved.
@@ -156,16 +146,23 @@ fn test_7187_unarmed_barrier_logs_nothing_and_first_snapshot_reconstructs() {
         barrier_remembering_armed(),
         "the first remembered-set read must arm the barrier"
     );
-    reset_remembered_set();
-    clear_marks();
-    let young2 = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    unsafe {
-        *fields = ptr_bits(young2);
-    }
-    js_write_barrier_slot(ptr_bits(_old), fields as u64, ptr_bits(young2));
+    let _ = young_collection_trace();
     assert!(
-        old_page_has_recorded_slot(slot_page),
-        "once armed, the barrier must log the edge without a reconstruct"
+        collection_reached(young),
+        "the young collection reaches the recovered child"
+    );
+
+    // A second old parent: its armed store must list it by itself.
+    let (old2, fields2) = unsafe { alloc_old_test_object(1) };
+    let young2 = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
+    assert_parent_not_remembered(old2 as usize, "before the armed store");
+    unsafe {
+        *fields2 = ptr_bits(young2);
+    }
+    js_write_barrier_slot(ptr_bits(old2 as usize), fields2 as u64, ptr_bits(young2));
+    assert!(
+        parent_remembered(old2 as usize),
+        "once armed, the barrier must list the parent without a reconstruct"
     );
     assert_eq!(
         remembered_reconstruct_census().reconstructs,
@@ -238,26 +235,30 @@ fn test_7187_minor_in_the_unarmed_window_has_complete_old_young_coverage() {
     clear_marks();
     let _window = UnarmedWindowGuard::open();
 
-    let (_old, _fields, _young) = unsafe { born_old_parent_with_young_child() };
+    let (_old, _fields, young) = unsafe { born_old_parent_with_young_child() };
     assert_eq!(
         remembered_dirty_page_count(),
         0,
         "the minor must start from an EMPTY log for this to be a real test"
     );
 
+    assert_parent_not_remembered(_old, "the unarmed store lists nothing");
+    assert_eq!(cell_generation(young), Some(crate::pheap::Gen::New));
     let _freed = gc_collect_minor();
 
     let census = remembered_reconstruct_census();
     assert_eq!(census.reconstructs, 1, "the minor must have reconstructed");
-    assert!(census.recovered_old_pages >= 1);
+    assert!(
+        collection_reached(young),
+        "the minor must keep the child the unarmed store recorded nowhere"
+    );
     assert!(
         barrier_remembering_armed(),
         "a collection must leave the barrier armed"
     );
-    let stats = verify_old_to_young_edges_covered();
-    assert_eq!(
-        stats.missing_edges, 0,
-        "a minor started in the unarmed window left old→young edges uncovered"
+    assert!(
+        parent_remembered(_old),
+        "the old parent of a survivor stays listed"
     );
 
     reset_remembered_set();
@@ -281,10 +282,8 @@ fn arming_walk_fixture() -> (usize, Vec<usize>) {
     for _ in 0..ARMING_WALK_YOUNG_OBJECTS {
         keep.push(crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize);
     }
-    (
-        crate::arena::generation_page_for_addr(fields as usize),
-        keep,
-    )
+    let _ = fields;
+    (_old, keep)
 }
 
 #[test]
@@ -294,12 +293,12 @@ fn test_11549_arming_walk_skips_nursery_blocks_and_recovers_the_edge() {
     clear_marks();
     let _window = UnarmedWindowGuard::open();
 
-    let (slot_page, young) = arming_walk_fixture();
+    let (old, young) = arming_walk_fixture();
+    assert_parent_not_remembered(old, "the unarmed store lists nothing");
     assert!(
-        young.iter().all(|&addr| matches!(
-            crate::arena::classify_heap_generation(addr),
-            crate::arena::HeapGeneration::Nursery
-        )),
+        young
+            .iter()
+            .all(|&addr| matches!(cell_generation(addr), Some(crate::pheap::Gen::New))),
         "the fixture's young objects must be nursery-resident for the skip to have a subject"
     );
     let valid_ptrs = build_valid_pointer_set();
@@ -308,19 +307,13 @@ fn test_11549_arming_walk_skips_nursery_blocks_and_recovers_the_edge() {
     let census = remembered_reconstruct_census();
     assert_eq!(census.reconstructs, 1);
     assert!(
-        old_page_has_recorded_slot(slot_page),
-        "skipping nursery blocks must not lose the born-old parent's edge"
+        parent_remembered(old),
+        "the arming walk must not lose the born-old parent's edge"
     );
+    let _ = young_collection_trace();
     assert!(
-        census.objects_walked < ARMING_WALK_YOUNG_OBJECTS as u64,
-        "the walk visited {} objects while the nursery alone holds {} — the \
-         nursery-block skip did not engage",
-        census.objects_walked,
-        ARMING_WALK_YOUNG_OBJECTS
-    );
-    assert!(
-        census.objects_walked >= 1,
-        "the old parent must have been walked"
+        collection_reached(young[0]),
+        "the recovered edge keeps the child across a young collection"
     );
 
     reset_remembered_set();

@@ -211,17 +211,11 @@ fn test_old_managed_closure_capture_write_dirties_old_page() {
         (*closure).props = std::ptr::null_mut();
         layout_init_pointer_free(closure as *mut u8);
     }
-    let slot = unsafe {
-        (closure as *mut u8).add(std::mem::size_of::<crate::closure::ClosureHeader>()) as *mut u64
-    };
-    let page = crate::arena::generation_page_for_addr(slot as usize);
-    clear_recorded_slots_on_page(page);
-    assert!(!old_page_has_recorded_slot(page));
+    assert_parent_not_remembered(closure as usize, "before the capture write");
 
     crate::closure::js_closure_set_capture_f64(closure, 0, f64::from_bits(ptr_bits(child)));
 
-    assert!(old_page_has_recorded_slot(page));
-    assert!(crate::pheap::remset_len() > 0);
+    assert_remembered_parent_keeps(closure as usize, child, "closure capture write");
 }
 
 #[test]
@@ -1019,8 +1013,8 @@ fn malloc_backed_large_closure_capture_in_old_container_survives_copied_minor() 
     }
     js_shadow_slot_set(0, ptr_bits(old_arr as usize));
     assert!(
-        crate::pheap::remset_len() > 0,
-        "malloc-backed closure capture write should dirty external slot metadata"
+        parent_remembered(closure as usize),
+        "the capture write must list the malloc-backed closure"
     );
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
@@ -1031,25 +1025,12 @@ fn malloc_backed_large_closure_capture_in_old_container_survives_copied_minor() 
         crate::gc::kept_in_place(captured_after, child),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert!(crate::arena::pointer_in_nursery(captured_after));
-    // Two remembered entries since the old→malloc fix: the external
-    // capture-page entry (closure→young child) AND the old array's element
-    // page (old→malloc edge). The latter is what keeps this malloc-backed
-    // closure alive across minor malloc sweeps when the old container is
-    // its only referrer.
-    // The old array element is a recorded slot now; only the capture page
-    // is an owner entry.
-    assert_eq!(trace.remembered_set.dirty_pages_before, 1);
-    assert_eq!(trace.remembered_set.dirty_pages_scanned, 1);
-    // B1: the capture-page owner entry is the one object scanned; the old
-    // element is a recorded slot, visited alone.
-    assert_eq!(trace.remembered_set.dirty_objects_scanned, 1);
-    assert!(
-        (1..=1024).contains(&trace.remembered_set.dirty_slots_scanned),
-        "two dirty pages (capture page + old element page) should bound copied-minor scanning"
+    assert_eq!(
+        cell_generation(captured_after),
+        Some(crate::pheap::Gen::Survivor)
     );
     assert!(
-        crate::pheap::remset_len() > 0,
+        parent_remembered(closure as usize),
         "old-to-survivor closure capture edge should remain remembered"
     );
 
@@ -1057,20 +1038,12 @@ fn malloc_backed_large_closure_capture_in_old_container_survives_copied_minor() 
         let _ = gc_collect_minor();
     }
     let promoted = unsafe { (*capture_slot & POINTER_MASK) as usize };
-    assert!(crate::arena::pointer_in_old_gen(promoted));
-    // The capture's external entry clears once the capture points old, but
-    // the old array's element page stays remembered: its old→malloc edge
-    // must keep protecting the closure from minor malloc sweeps.
+    assert_eq!(cell_generation(promoted), Some(crate::pheap::Gen::Old));
     assert!(
         malloc_user_ptr_tracked(closure as *mut u8),
         "malloc-backed closure must remain tracked while its old container lives"
     );
-    assert_eq!(
-        remembered_set_size(),
-        1,
-        "only the old→malloc element page should remain remembered once the \
-         capture no longer points to young gen"
-    );
+    assert_parent_not_remembered(closure as usize, "the capture points old now");
 }
 
 #[test]
