@@ -411,7 +411,8 @@ fn assert_inline_keys_move(fallible: bool, pending: bool) {
         GC_SUPPRESSED_TINY_PARSE_COLLECTION_PENDING.with(|c| c.set(true));
     } else {
         super::runtime_roots::force_next_general_arena_alloc_slow();
-        triggers.make_arena_trigger_due();
+        crate::gc::testing::poison();
+        arm_birth_collection(&triggers);
         GC_TRIGGER_ARMED.with(|c| c.set(true));
     }
     let value = input.with_const_ptr(|input| unsafe {

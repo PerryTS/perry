@@ -31,7 +31,8 @@ fn object_create_refreshes_its_prototype_when_birth_allocation_moves_it() {
     let before = proto as usize;
     js_shadow_slot_set(0, ptr_bits(before));
     force_next_general_arena_alloc_slow();
-    triggers.make_arena_trigger_due();
+    crate::gc::testing::poison();
+    arm_birth_collection(&triggers);
     let born = crate::object::js_object_create(f64::from_bits(ptr_bits(before)));
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     assert!(
@@ -53,6 +54,12 @@ fn object_create_refreshes_its_prototype_when_birth_allocation_moves_it() {
         }),
         Some(crate::object::shapes::ShapeObjectKind::Ordinary)
     );
+    // Old takes a second young collection; hold the newborn across it.
+    {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let _born = scope.root_nanbox_f64(born);
+        let _ = gc_collect_minor();
+    }
     // A marked prototype is never-move (`gc::never_move`): the move inside the
     // birth promoted it, so it is old now and stays where it is.
     assert_eq!(
@@ -98,7 +105,8 @@ fn object_create_retains_its_descriptor_bag_across_birth_collection() {
     let x_key = crate::string::canonical_key(b"x");
     crate::object::js_object_set_field_by_name(bag, x_key, f64::from_bits(ptr_bits(desc as usize)));
     force_next_general_arena_alloc_slow();
-    triggers.make_arena_trigger_due();
+    crate::gc::testing::poison();
+    arm_birth_collection(&triggers);
     // No caller root holds the bag: its lifetime belongs to the adapter.
     let result = crate::object::js_object_create_with_props(
         f64::from_bits(ptr_bits(proto as usize)),

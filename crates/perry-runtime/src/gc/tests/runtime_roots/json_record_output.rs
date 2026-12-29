@@ -313,7 +313,8 @@ fn assert_record_children_move(cold: bool, escaped: bool) {
     }
     let before_ptrs = children();
     force_next_general_arena_alloc_slow();
-    triggers.make_arena_trigger_due();
+    crate::gc::testing::poison();
+    arm_birth_collection(&triggers);
     let before = gc_collection_count();
     let result = unsafe { crate::json::test_json_stringify_record_output(input.get_nanbox_u64()) }
         .expect("the direct record output path must execute");

@@ -194,7 +194,8 @@ fn regexp_exec_materializes_an_owned_snapshot_after_an_alloc_point_minor() {
     // The next general-arena block allocation is the result array created only
     // after the engine has matched and copied the scalar capture spans.
     super::force_next_general_arena_alloc_slow();
-    trigger_guard.make_arena_trigger_due();
+    crate::gc::testing::poison();
+    arm_birth_collection(&trigger_guard);
     let collections_before = gc_collection_count();
     let matched = subject_handle.with_const_ptr::<StringHeader, _>(|subject_now| {
         re_handle.with_mut_ptr::<RegExpHeader, _>(|re_now| {
@@ -251,12 +252,15 @@ fn string_match_fancy_materializes_an_owned_snapshot_after_an_alloc_point_minor(
     }
     fn arm_result_array_minor() {
         super::force_next_general_arena_alloc_slow();
+        crate::pheap::retire_all();
         let just_due = crate::arena::arena_total_bytes().saturating_sub(1);
         crate::gc::policy::GC_NEXT_TRIGGER_BYTES.with(|trigger| trigger.set(just_due));
+        crate::pheap::set_young_budget(0);
     }
     let _hook = HookGuard(crate::regex::perex_api::set_before_result_alloc(Some(
         arm_result_array_minor,
     )));
+    crate::gc::testing::poison();
     let collections_before = gc_collection_count();
     let matched = subject_handle.with_const_ptr::<StringHeader, _>(|subject_now| {
         re_handle.with_const_ptr::<RegExpHeader, _>(|re_now| {

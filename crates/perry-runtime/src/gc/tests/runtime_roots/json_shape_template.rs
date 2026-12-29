@@ -79,7 +79,8 @@ fn assert_initial_prototype_lookup_survives(empty: bool) {
     crate::json::CACHED_OBJECT_PROTO_BITS.with(|c| c.set(0));
     crate::json::OBJECT_PROTO_TOJSON_STATE.with(|c| c.set(0));
     force_next_general_arena_alloc_slow();
-    triggers.make_arena_trigger_due();
+    crate::gc::testing::poison();
+    arm_birth_collection(&triggers);
     let before = gc_collection_count();
     let output = input.with_mut_ptr(|input: *mut crate::ObjectHeader| unsafe {
         crate::json::js_json_stringify_full(
@@ -227,7 +228,8 @@ fn shape_template_element_survives_the_date_field_allocation() {
     let arr_root = arr_scope.root_nanbox_u64(arr_bits);
 
     force_next_general_arena_alloc_slow();
-    trigger_guard.make_arena_trigger_due();
+    crate::gc::testing::poison();
+    arm_birth_collection(&trigger_guard);
     let before = gc_collection_count();
 
     let out = unsafe { crate::json::js_json_stringify(arr_root.get_nanbox_f64(), 0) };

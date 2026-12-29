@@ -120,7 +120,8 @@ fn readdir_options_object_survives_the_with_file_types_key_allocation() {
     let sentinel_before = sentinel.get_raw_mut_ptr::<crate::object::ObjectHeader>() as usize;
 
     force_next_general_arena_alloc_slow();
-    trigger_guard.make_arena_trigger_due();
+    crate::gc::testing::poison();
+    arm_birth_collection(&trigger_guard);
     let before = gc_collection_count();
 
     // SUBJECT. The `js_string_from_bytes` inside this call is the collection

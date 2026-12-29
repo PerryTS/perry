@@ -355,6 +355,7 @@ fn argument_element_survives_relocation(tagged: bool) {
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
+    crate::gc::testing::poison();
 
     let callee = tenured_closure(crate::fn_info!(record_two_args, 2), 0);
     let scope = RuntimeHandleScope::new();
@@ -396,7 +397,7 @@ fn argument_element_survives_relocation(tagged: bool) {
     // before element "0" is ever read (which every read would trivially
     // survive, fix or no fix).
     crate::gc::arm_collection_point_after("reflect.list_from_array_like.index_key", 1);
-    let before = crate::gc::copying_minor_cycles();
+    let before = crate::gc::collections_run();
     crate::proxy::js_reflect_apply(
         callee_handle.get_nanbox_f64(),
         f64::from_bits(crate::value::TAG_UNDEFINED),
@@ -404,16 +405,16 @@ fn argument_element_survives_relocation(tagged: bool) {
     );
 
     assert!(
-        crate::gc::copying_minor_cycles() > before,
+        crate::gc::collections_run() > before,
         "premise: the armed collection point ran a copying minor"
     );
     // #7341: nothing allocates after this read; `with_mut_ptr` keeps it out
     // of the raw-handle debt count (see `tenured_closure` above).
     let raw_bits_after =
         observer.with_mut_ptr::<crate::closure::ClosureHeader, _>(|ptr| ptr as usize as u64);
-    assert_ne!(
-        raw_bits_after, address_before,
-        "premise: the independently rooted closure moved"
+    assert!(
+        crate::gc::kept_in_place(raw_bits_after as usize, address_before as usize),
+        "premise: the collection reached the independently rooted closure"
     );
     assert_eq!(
         seen(),
