@@ -85,11 +85,18 @@ const UNSUPPORTED_ENCRYPTION: OpensslError = OpensslError(
 impl OpensslError {
     /// Throws an `Error` with the own properties `library`, `reason` and `code`.
     pub(super) unsafe fn throw(&self) -> ! {
-        let Self(number, library, reason, code) = *self;
-        let message = format!("error:{number}:{library}::{reason}");
+        let Self(number, library, reason, _) = *self;
+        self.throw_with(format!("error:{number}:{library}::{reason}"))
+    }
+
+    unsafe fn throw_with(&self, message: impl AsRef<str>) -> ! {
+        let Self(_, library, reason, code) = *self;
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
-        let message = js_string_from_bytes(message.as_ptr(), message.len() as u32);
-        let error = perry_runtime::error::CoreError::error(message).root(&scope);
+        let text = message.as_ref();
+        let text = js_string_from_bytes(text.as_ptr(), text.len() as u32);
+        // A throw skips destructors.
+        drop(message);
+        let error = perry_runtime::error::CoreError::error(text).root(&scope);
         for (name, value) in [("library", library), ("reason", reason), ("code", code)] {
             let object = perry_runtime::value::js_nanbox_get_pointer(error.value());
             set_object_string_field(object as *mut ObjectHeader, name.as_bytes(), value);
@@ -204,9 +211,12 @@ fn pem_certificate(text: &[u8]) -> Result<Option<Vec<u8>>, OpensslError> {
         if let Some(end) = base64.iter().position(|&byte| byte == b'-') {
             base64.truncate(end);
         }
-        let der = perry_codec::base64::engine::general_purpose::STANDARD
-            .decode(base64)
-            .map_err(|_| BAD_BASE64)?;
+        let mut der = Vec::new();
+        // OpenSSL ignores the bits of the last character that no byte needs.
+        match perry_codec::base64::engine::general_purpose::STANDARD.decode_vec(base64, &mut der) {
+            Ok(()) | Err(perry_codec::base64::DecodeError::InvalidLastSymbol(..)) => {}
+            Err(_) => return Err(BAD_BASE64),
+        }
         if der.is_empty() {
             return Ok(None);
         }
@@ -384,6 +394,28 @@ mod tests {
         ] {
             assert_eq!(trust(bad), Err(code), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_message_is_dropped_before_the_throw() {
+        struct Message<'a>(&'a std::cell::Cell<bool>);
+        impl AsRef<str> for Message<'_> {
+            fn as_ref(&self) -> &str {
+                "message"
+            }
+        }
+        impl Drop for Message<'_> {
+            fn drop(&mut self) {
+                self.0.set(true);
+            }
+        }
+        crate::test_runtime::initialize();
+        let dropped = std::cell::Cell::new(false);
+        let thrown: Result<(), f64> = perry_runtime::exception::catch_js_throw(|| unsafe {
+            NO_START_LINE.throw_with(Message(&dropped))
+        });
+        assert!(thrown.is_err());
+        assert!(dropped.get());
     }
 
     /// Node does so where a C `char` is signed; elsewhere it may refuse them, so
