@@ -215,7 +215,7 @@ pub(super) fn run(
         !ctx.native_addons.is_empty(),
         host,
         args.target.as_deref(),
-    );
+    )?;
     ctx.analysis_out_of_memory = super::super::facts_memory::take_left_out();
     // A facts phase that claims nothing (production mode past its budget,
     // owner 2026-12-17) leaves the program as the pass off has it: the

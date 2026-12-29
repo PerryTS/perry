@@ -137,6 +137,7 @@ fn run(
     verbose: u8,
 ) -> Result<CompileResult> {
     let _strip_tmp = super::strip_dedup::StripTmpGuard;
+    perry_wpfacts::forget_disk();
     let _line = compile_line::show(format, args.quiet, verbose);
     let mut args = args;
     args.input = crate::commands::run::resolve_entry_file(Some(&args.input))?;

@@ -337,3 +337,24 @@ fn compile_time_constants_keep_their_uninitialized_binding() {
         "control: other bindings keep their initializer: {control:?}"
     );
 }
+
+#[test]
+fn a_declared_function_records_what_each_argument_is() {
+    use crate::types::{REST_PARAMETER, Type};
+    let hir = lower(
+        "declare function all(this: void, n: number, ...texts: string[]): void;
+         declare function pick(a: string, b: string): void;
+         declare function pick(a: number, b: string): void;",
+    );
+    let params = |name: &str| {
+        let found = hir.extern_funcs.iter().find(|f| f.0 == name);
+        found.expect("declared").1.clone()
+    };
+    let rest = Type::Generic {
+        base: REST_PARAMETER.into(),
+        type_args: vec![Type::String],
+    };
+    assert_eq!(params("all"), [Type::Number, rest]);
+    let either = Type::Union(vec![Type::String, Type::Number]);
+    assert_eq!(params("pick"), [either, Type::String]);
+}
