@@ -941,11 +941,6 @@ jobs:
       - route
     env:
       CARGO_TERM_COLOR: always
-  # scripts/gc/gc_repsel_matrix.py deliberately does NOT set
-  # PERRY_NO_AUTO_OPTIMIZE (see its own header): the auto-optimizer decides
-  # whether the linked runtime carries the `diagnostics` feature, which
-  # changes the GC trace format the harness parses for its liveness evidence.
-  # Setting it here from outside could silently turn every cell UNVER.
 
     name: gc-ptr-shape-off-witness / gc-ptr-shape-off-witness
   gc-ptr-shape-off-witness:
