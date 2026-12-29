@@ -691,6 +691,7 @@ impl GcCycleState {
     pub(super) fn new_full(trigger: GcTriggerSnapshot) -> Self {
         crate::snap_funnel!(Gc);
         super::allocation_pacing::begin_full();
+        crate::closure::forget_captured_singletons();
         // R-BASELINE-MARKED: old bit-births are counted from this snapshot on.
         let _ = super::barrier::take_cycle_old_bit_birth_bytes();
         // Build the lazy stack-map index HERE, not only at the entry points.
