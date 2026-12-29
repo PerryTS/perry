@@ -346,7 +346,7 @@ pub fn static_shape_seed_ll(seeds: &[(u32, crate::BirthShape)]) -> String {
 /// (`codegen::string_pool`, R-CLASS-KEYS-IMAGE). The seeds are linked before
 /// any other list of the agent, so the cell is the canonical list of its
 /// sequence in every agent (`js_shape_run_static_seed`). Only meaningful where
-/// image keys are on (`layout_desc::layouts_enabled`).
+/// image keys are on (a permanent image).
 pub(crate) fn seed_list_symbol(shape: &crate::BirthShape) -> Option<String> {
     let names: Vec<&[u8]> = shape
         .keys
@@ -1267,7 +1267,7 @@ pub fn static_shape_seed_ll_with_plan(
         .unwrap_or_else(crate::codegen::default_target_triple);
     let mut llmod = LlModule::new(triple.as_str());
     // Image keys are atoms in a permanent image.
-    let image_keys = crate::layout_desc::layouts_enabled(permanent_image, &triple);
+    let image_keys = permanent_image;
     if let Some(layouts) = layouts {
         crate::layout_desc::set_colours(layouts);
     }

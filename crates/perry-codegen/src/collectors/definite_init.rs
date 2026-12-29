@@ -76,13 +76,6 @@ use std::collections::{HashMap, HashSet};
 use perry_hir::types::Type as HirType;
 use perry_hir::{Expr, Module, Stmt};
 
-/// `PERRY_DEFINITE_INIT=0` turns the facts off (A/B control).
-pub(crate) fn enabled() -> bool {
-    use std::sync::OnceLock;
-    static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_DEFINITE_INIT"))
-}
-
 fn trace_enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
@@ -94,7 +87,7 @@ fn trace_enabled() -> bool {
 /// `early_read`, `tainted_name`, `tainted_closure`, `class`, `export`,
 /// `outside`; `confined` admits every proven array as confined), so the gap
 /// fixtures can show each one is load-bearing. Keyed
-/// into the object cache like the facts switch.
+/// into the object cache.
 fn sabotaged(check: &str) -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<Vec<String>> = OnceLock::new();
@@ -1137,9 +1130,6 @@ fn is_cjs_factory(m: &Model<'_>, b: u32) -> bool {
 /// Compute the facts of one module.
 pub(crate) fn collect(hir: &Module) -> DefiniteInit {
     let mut out = DefiniteInit::default();
-    if !enabled() {
-        return out;
-    }
     let trace = trace_enabled();
     let m = Model::build(hir);
     let mut reverse: Option<Reverse> = None;

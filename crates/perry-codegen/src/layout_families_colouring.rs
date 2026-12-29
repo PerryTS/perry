@@ -4,9 +4,6 @@ pub(super) fn colouring(
     modules: &[(&str, &HirModule)],
     census: &dyn ModuleCensus,
 ) -> ProgramLayouts {
-    if colouring_disabled() {
-        return ProgramLayouts::default();
-    }
     let mut used = KeyUse::default();
     let mut by_id: HashMap<u32, &Class> = HashMap::new();
     for (_, hir) in modules {

@@ -648,7 +648,8 @@ fn cp_default_node_interpreter() -> String {
         .unwrap_or_else(|| "node".to_string())
 }
 
-pub(super) fn cp_shell_command(line: &str, opts_val: f64) -> Command {
+/// `<shell> -c line`, and the shell's name as the `shell` option gives it.
+pub(super) fn cp_shell_command(line: &str, opts_val: f64) -> (Command, String) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts_val);
     let shell = cp_get_field(opts_val, b"shell");
@@ -678,7 +679,22 @@ pub(super) fn cp_shell_command(line: &str, opts_val: f64) -> Command {
     }
     #[cfg(not(windows))]
     command.arg("-c").arg(line);
-    command
+    (command, shell_bin)
+}
+
+/// The command of `file` with `args`, and the name of the program it starts: a
+/// truthy `shell` option joins them into a single line for the shell.
+pub(super) fn cp_file_command(file: &str, args: &[String], opts_val: f64) -> (Command, String) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let opts = scope.root_nanbox_f64(opts_val);
+    let shell = cp_get_field(opts_val, b"shell");
+    if crate::value::js_is_truthy(shell) != 0 {
+        let line = cp_file_cmd_display(file, args);
+        return cp_shell_command(&line, opts.get_nanbox_f64());
+    }
+    let mut command = cp_command_for_program(file, opts.get_nanbox_f64());
+    command.args(args);
+    (command, file.to_string())
 }
 
 /// Build a `Command` for `spawn(cmd, args, opts)`, honoring the `shell` option
@@ -687,11 +703,6 @@ pub(super) fn cp_shell_command(line: &str, opts_val: f64) -> Command {
 pub(crate) fn cp_build_command(cmd: &str, args: &[String], opts_val: f64) -> Command {
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts_val);
-    let shell = if cp_object_ptr(opts_val).is_some() {
-        cp_get_field(opts_val, b"shell")
-    } else {
-        cp_undefined()
-    };
 
     // A compiled Perry program is not a Node CLI, so relaunching itself with
     // `-e` would rerun its AOT entry point. Use the same configurable Node
@@ -702,18 +713,7 @@ pub(crate) fn cp_build_command(cmd: &str, args: &[String], opts_val: f64) -> Com
         cmd.to_string()
     };
 
-    let mut command = if crate::value::js_is_truthy(shell) != 0 {
-        let line = std::iter::once(program.as_str())
-            .chain(args.iter().map(String::as_str))
-            .collect::<Vec<_>>()
-            .join(" ");
-        cp_shell_command(&line, opts.get_nanbox_f64())
-    } else {
-        let mut c = cp_command_for_program(&program, opts.get_nanbox_f64());
-        c.args(args);
-        c
-    };
-
+    let (mut command, _) = cp_file_command(&program, args, opts.get_nanbox_f64());
     cp_apply_argv0(&mut command, opts.get_nanbox_f64());
     cp_apply_options(&mut command, opts.get_nanbox_f64());
     cp_apply_detached(&mut command, opts.get_nanbox_f64());
