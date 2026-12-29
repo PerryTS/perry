@@ -286,12 +286,31 @@ pub(super) fn file_stream_id(stream: f64) -> usize {
     crate::node_stream::file_stream_id(stream).unwrap_or(0)
 }
 
+/// A key of the fresh options object of a stream.
+fn set_option(
+    scope: &crate::gc::RuntimeHandleScope,
+    options: &crate::gc::RuntimeHandle<'_>,
+    name: &[u8],
+    value: f64,
+) {
+    use crate::object::builtin_proto::{BuiltinProto, pristine};
+    if pristine(BuiltinProto::Object) {
+        let value = scope.root_nanbox_f64(value);
+        let key = crate::string::intern_ascii_literal(name);
+        if let Some(obj) = object_ptr_from_value(options.get_nanbox_f64()) {
+            crate::object::js_object_set_field_by_name(obj, key, value.get_nanbox_f64());
+        }
+        return;
+    }
+    set_object_field_rooted(scope, options, name, value);
+}
+
 /// The options of the `node:stream` object behind an fs stream.
 pub(super) fn stream_options(auto_close: bool, emit_close: bool) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(object_value(crate::object::js_object_alloc(0, 0)));
-    set_object_field_rooted(&scope, &options, b"autoDestroy", bool_value(auto_close));
-    set_object_field_rooted(&scope, &options, b"emitClose", bool_value(emit_close));
+    set_option(&scope, &options, b"autoDestroy", bool_value(auto_close));
+    set_option(&scope, &options, b"emitClose", bool_value(emit_close));
     options.get_nanbox_f64()
 }
 
@@ -342,7 +361,7 @@ pub(super) fn create_read_stream_with_state(state: StreamState) -> f64 {
     });
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(stream_options(auto_close, emit_close));
-    set_object_field_rooted(&scope, &options, b"highWaterMark", high_water_mark as f64);
+    set_option(&scope, &options, b"highWaterMark", high_water_mark as f64);
     if let Some(encoding) = encoding {
         set_object_field_str_rooted(&scope, &options, b"encoding", &encoding);
     }
