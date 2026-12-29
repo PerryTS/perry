@@ -169,6 +169,9 @@ fn promoted_carriers_are_noted(armed: u8) -> bool {
         leaf::set(armed);
         young();
         assert!(!shapes::old_generation_carrier_already_noted(record));
+        // The check after a collection walks every old cell with the visitor
+        // that makes this note, so it would stand in for the collector.
+        let _off = crate::gc::verify::PostCollectionVerifyOff::new();
         young();
         assert!(crate::pheap::is_old(
             header_from_user_ptr(f.objects[0] as *const u8) as *mut u8
