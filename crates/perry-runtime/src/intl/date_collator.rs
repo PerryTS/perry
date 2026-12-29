@@ -12,8 +12,8 @@ pub(crate) use compare::CollatorCompareOptions;
 use compare::collator_compare_order;
 mod icu;
 use icu::{
-    dtf_locale, icu_component_parts, icu_components, icu_numeric_time_parts, icu_style,
-    icu_style_parts,
+    dtf_locale, icu_component_parts, icu_components, icu_numeric_time_parts,
+    icu_range_endpoint_parts, icu_style, icu_style_parts,
 };
 #[cfg(all(test, feature = "intl-datetime"))]
 mod calendar_option_tests;
@@ -148,13 +148,20 @@ fn dtf_zone_local_secs(
 fn dtf_format_locale(obj: *const ObjectHeader) -> String {
     let locale = dtf_locale(obj);
     match get_string_field(obj, KEY_NUMBERING_SYSTEM) {
-        Some(ns)
-            if numbering_system::numbering_system_from_locale(&locale).is_none()
-                && ns != numbering_system::default_numbering_system(&locale) =>
-        {
-            numbering_system::with_numbering_system_keyword(&locale, &ns)
-        }
-        _ => locale,
+        Some(ns) => locale_with_digits(locale, &ns),
+        None => locale,
+    }
+}
+
+/// `locale` with the resolved numbering system `ns` as its `nu` keyword, unless
+/// it has one or `ns` is its default.
+fn locale_with_digits(locale: String, ns: &str) -> String {
+    if numbering_system::numbering_system_from_locale(&locale).is_none()
+        && ns != numbering_system::default_numbering_system(&locale)
+    {
+        numbering_system::with_numbering_system_keyword(&locale, ns)
+    } else {
+        locale
     }
 }
 
