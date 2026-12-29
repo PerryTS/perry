@@ -338,6 +338,8 @@ pub(super) struct Cm {
     pub handed: usize,
     /// The old bytes at t0 and one band of the full's trigger more.
     grow_limit: usize,
+    /// `PHEAP_CMARK_LOG`: the longest slice of the cycle.
+    slice_max_us: u64,
     /// `PHEAP_CMARK_CHECK`, between `close` and the comparison: the old cells
     /// that had no `fmark` when marking ended, by address.
     old_unmarked: Vec<usize>,
@@ -424,6 +426,7 @@ impl Cm {
         scanned: 0,
         handed: 0,
         grow_limit: 0,
+        slice_max_us: 0,
         old_unmarked: Vec::new(),
         checking: false,
         ctx: ("", "", 0),
@@ -1244,8 +1247,15 @@ pub(super) fn slice(h: &mut Heap, bytes: usize) {
         return;
     }
     let owed = h.cm.handed.saturating_sub(h.cm.scanned) / 8;
-    if owed != 0 && step(&mut h.cm, owed) {
+    if owed == 0 {
+        return;
+    }
+    let start = h.cm.log.then(std::time::Instant::now);
+    if step(&mut h.cm, owed) {
         try_finish(h);
+    }
+    if let Some(start) = start {
+        h.cm.slice_max_us = h.cm.slice_max_us.max(start.elapsed().as_micros() as u64);
     }
 }
 
@@ -1256,6 +1266,7 @@ pub fn run_to_end(why: u32) {
     match h.cm.phase {
         Phase::Marking => {
             let (cells, bytes) = (h.cm.cells, h.cm.scanned);
+            let start = std::time::Instant::now();
             loop {
                 step(&mut h.cm, usize::MAX);
                 if try_finish(h) {
@@ -1264,11 +1275,12 @@ pub fn run_to_end(why: u32) {
             }
             if h.cm.log {
                 eprintln!(
-                    "[cmark-sync] cycle={} trigger={why} cells={} bytes={} before={bytes} handed={}",
+                    "[cmark-sync] cycle={} trigger={why} cells={} bytes={} before={bytes} handed={} us={}",
                     h.cm.cycles + 1,
                     h.cm.cells - cells,
                     h.cm.scanned - bytes,
-                    h.cm.handed
+                    h.cm.handed,
+                    start.elapsed().as_micros()
                 );
             }
         }
@@ -1385,6 +1397,7 @@ pub(super) fn at_finish_young(h: &mut Heap) {
     h.cm.late_left = h.cm.late;
     h.cm.phase = Phase::Marking;
     h.cm.grow_limit = crate::gc::cmark_growth_limit();
+    h.cm.slice_max_us = 0;
     if h.cm.check == 3 {
         t0_copy(h);
     }
@@ -2334,7 +2347,7 @@ pub(super) fn ended(h: &mut Heap, swept: usize) {
     h.cm.cycles += 1;
     if h.cm.log {
         eprintln!(
-            "[cmark-end] cycle={} live_bytes={} malloc_rows={malloc_rows} malloc_cells={} marker_cells={} log_cells={} weak_holders={} end_cells={} swept_in_pause={} regions={}",
+            "[cmark-end] cycle={} live_bytes={} malloc_rows={malloc_rows} malloc_cells={} marker_cells={} log_cells={} weak_holders={} end_cells={} swept_in_pause={} regions={} handed={} slice_max_us={}",
             h.cm.cycles,
             h.cm.live_bytes,
             h.cm.malloc_cells,
@@ -2343,7 +2356,9 @@ pub(super) fn ended(h: &mut Heap, swept: usize) {
             h.cm.row_roots,
             h.cm.end_cells,
             swept,
-            h.regions.len()
+            h.regions.len(),
+            h.cm.handed,
+            h.cm.slice_max_us
         );
     }
 }
