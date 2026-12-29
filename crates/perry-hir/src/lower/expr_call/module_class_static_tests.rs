@@ -131,6 +131,73 @@ fn named_native_function_members_are_value_receivers() {
 }
 
 #[test]
+fn members_of_a_named_process_function_are_not_process_exports() {
+    for prefix in ["", "node:"] {
+        for receiver in ["f", "(f as any)", "f!"] {
+            let h = hir(&format!(
+                "import {{ hrtime as f }} from '{prefix}process'; {receiver}.bigint();"
+            ));
+            assert!(h.contains("ProcessHrtimeBigint"), "{receiver}: {h}");
+            let h = hir(&format!(
+                "import {{ memoryUsage as f }} from '{prefix}process'; {receiver}.rss();"
+            ));
+            assert!(
+                h.contains("ProcessMemoryUsage") && h.contains("property: \"rss\""),
+                "{receiver}: {h}"
+            );
+        }
+    }
+    // `process` that is a parameter, a local, a function or another import.
+    for receiver in [
+        "process.hrtime",
+        "(process.hrtime as any)",
+        "process.hrtime!",
+        "(process.hrtime)",
+    ] {
+        let call = format!("{receiver}.bigint()");
+        assert!(
+            hir(&format!("{call};")).contains("ProcessHrtimeBigint"),
+            "{call}"
+        );
+        for src in [
+            format!("export function g(process: any) {{ return {call}; }}"),
+            format!("export function g(f: any) {{ const process = f; return {call}; }}"),
+            format!("function process() {{}} {call};"),
+            format!("import process from './mine'; {call};"),
+            format!("import * as process from './mine'; {call};"),
+        ] {
+            let h = hir(&src);
+            assert!(!h.contains("ProcessHrtimeBigint"), "{src}: {h}");
+        }
+    }
+    for src in [
+        "import process from 'node:process'; process.hrtime.bigint();",
+        "import * as process from 'process'; process.hrtime.bigint();",
+    ] {
+        let h = hir(src);
+        assert!(h.contains("ProcessHrtimeBigint"), "{src}: {h}");
+    }
+    // Arguments are kept.
+    for src in [
+        "process.hrtime.bigint(globalThis.marker);",
+        "process.memoryUsage.rss(globalThis.marker);",
+    ] {
+        let h = hir(src);
+        assert!(h.contains("Sequence") && h.contains("marker"), "{src}: {h}");
+    }
+    // The members of another function, of a local, and of no function.
+    for src in [
+        "import { cwd } from 'node:process'; cwd.bigint();",
+        "import { hrtime } from 'node:process'; export function g(hrtime: any) { hrtime.bigint(); }",
+        "import { nextTick } from 'node:process'; nextTick.missing();",
+    ] {
+        let h = hir(src);
+        assert!(!h.contains("ProcessHrtimeBigint"), "{src}: {h}");
+        assert!(!h.contains("not implemented in Perry"), "{src}: {h}");
+    }
+}
+
+#[test]
 fn named_data_exports_dispatch_their_own_members() {
     for (module, export, method) in [
         ("worker_threads", "parentPort", "close"),
