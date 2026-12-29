@@ -110,16 +110,16 @@ pub(super) unsafe fn key_usage_sequence(
 ) -> Result<u32, (String, &'static str)> {
     let value = f64::from_bits(bits);
     let iterator = if JSValue::from_bits(bits).is_pointer() {
-        perry_runtime::symbol::js_get_iterator(value)
+        perry_runtime::symbol::iterator_of(value)
     } else {
-        value
+        None
     };
-    if iterator.to_bits() == bits {
+    let Some(iterator) = iterator else {
         return Err((
             format!("{what} cannot be converted to sequence."),
             "ERR_INVALID_ARG_TYPE",
         ));
-    }
+    };
     // Each element is converted before the next is requested, as WebIDL does.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let iterator = scope.root_nanbox_f64(iterator);
@@ -157,6 +157,24 @@ pub(super) unsafe fn key_usage_sequence(
         index += 1;
     }
     Ok(usages)
+}
+
+/// The `keyUsages` argument of a `SubtleCrypto` method, its `nth` one.
+pub(super) unsafe fn key_usages_argument(
+    usages: &perry_runtime::gc::RuntimeHandle<'_>,
+    method: &str,
+    nth: &str,
+) -> Result<u32, *mut Promise> {
+    let what = format!("Failed to execute '{method}' on 'SubtleCrypto': {nth} argument");
+    // A throw runs no destructor on its way: it ends here, below what this
+    // function and the caller own.
+    let converted = perry_runtime::exception::catch_js_throw(|| {
+        key_usage_sequence(usages.get_nanbox_u64(), &what)
+    });
+    match converted {
+        Ok(usages) => usages.map_err(|(message, code)| reject_type_error_with_code(&message, code)),
+        Err(error) => Err(perry_runtime::js_promise_rejected(error)),
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -289,6 +307,49 @@ mod tests {
                 .collect();
             assert_eq!(digest, public_sha256, "{algo:?}");
         }
+    }
+
+    extern "C" fn throwing_iterator(
+        _closure: *const perry_runtime::closure::ClosureHeader,
+        _this: perry_runtime::JsThis,
+    ) -> f64 {
+        perry_runtime::exception::throw_open(7.0)
+    }
+
+    /// The caller's own allocations are dropped, and the promise is rejected
+    /// with what the iterator threw.
+    #[test]
+    fn a_throwing_usages_iterator_skips_no_destructor_of_the_caller() {
+        struct Owned<'a>(&'a std::cell::Cell<bool>);
+        impl Drop for Owned<'_> {
+            fn drop(&mut self) {
+                self.0.set(true);
+            }
+        }
+        crate::test_runtime::initialize();
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let pointer = |address: *const u8| f64::from_bits(JSValue::pointer(address).bits());
+        let usages = scope.root_nanbox_f64(pointer(js_object_alloc(0, 0) as *const u8));
+        let method = perry_runtime::closure::js_closure_alloc(
+            perry_runtime::fn_info!(throwing_iterator, 0),
+            0,
+        );
+        let symbol = perry_runtime::symbol::well_known_symbol("iterator");
+        let dropped = std::cell::Cell::new(false);
+        let promise = unsafe {
+            perry_runtime::symbol::js_object_set_symbol_property(
+                usages.get_nanbox_f64(),
+                pointer(symbol as *const u8),
+                pointer(method as *const u8),
+            );
+            rejecting(|| {
+                let _owned = Owned(&dropped);
+                key_usages_argument(&usages, "unwrapKey", "7th").expect_err("the iterator throws")
+            })
+        };
+        assert!(dropped.get());
+        assert_eq!(perry_runtime::promise::js_promise_state(promise), 2);
+        assert_eq!(perry_runtime::promise::js_promise_reason(promise), 7.0);
     }
 
     #[test]

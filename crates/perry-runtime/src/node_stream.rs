@@ -221,9 +221,11 @@ extern "C" fn ns_set_default_encoding(
     let stream = scope.root_nanbox_f64(this_value(closure, this));
     let encoding = crate::validators::default_encoding(encoding.get_nanbox_f64());
     let key = hidden_writable_default_encoding_key();
-    // process.stdout inherits the method and has no writable state.
     if get_hidden_value(stream.get_nanbox_f64(), key).is_some() {
         set_hidden_value(stream.get_nanbox_f64(), key, encoding);
+    } else {
+        // process.stdout inherits the method and has no writable state.
+        crate::os::set_stdio_default_encoding(stream.get_nanbox_f64(), encoding);
     }
     stream.get_nanbox_f64()
 }

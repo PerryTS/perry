@@ -283,6 +283,12 @@ pub(crate) fn lower_module_decl(
                                 && !(source == "perry/ui"
                                     && perry_dispatch::ui_model::const_enum_members(&imported).is_some())
                             {
+                                if source == "perry/ui" && imported == "AdBanner" {
+                                    crate::lower_bail!(
+                                        named.span,
+                                        "`AdBanner` of `perry/ui` was removed because it never showed ads."
+                                    );
+                                }
                                 ctx.deferred_unknown_native_imports.insert(
                                     local.clone(),
                                     super::DeferredNamedImport::Unimplemented {

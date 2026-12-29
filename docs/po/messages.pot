@@ -34189,10 +34189,6 @@ msgstr ""
 msgid "`write` — instance _(class: `TuiStdout`)_"
 msgstr ""
 
-#: src/api/reference.md:2499
-msgid "`AdBanner` — module"
-msgstr ""
-
 #: src/api/reference.md:2500
 msgid "`App` — module"
 msgstr ""

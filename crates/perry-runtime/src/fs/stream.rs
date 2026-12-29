@@ -509,7 +509,7 @@ fn set_object_field_rooted(
     let value = scope.root_nanbox_f64(value);
     #[cfg(test)]
     stream_property_allocation_point(obj);
-    let key_ptr = js_string_from_bytes(name.as_ptr(), name.len() as u32);
+    let key_ptr = crate::string::intern_ascii_literal(name).cast_mut();
     let key = scope.root_nanbox_f64(f64::from_bits(JSValue::string_ptr(key_ptr).bits()));
     if let Some(obj) = object_ptr_from_value(obj.get_nanbox_f64()) {
         let key_ptr = JSValue::from_bits(key.get_nanbox_f64().to_bits()).as_string_ptr();
@@ -523,7 +523,9 @@ fn set_object_field_rooted(
             name.as_ptr(),
             name.len(),
         );
-        if own.to_bits() == crate::value::TAG_UNDEFINED {
+        if own.to_bits() == value.get_nanbox_u64() && own.to_bits() != crate::value::TAG_UNDEFINED {
+            // The property holds the value.
+        } else if own.to_bits() == crate::value::TAG_UNDEFINED {
             crate::proxy::create_data_property(
                 obj_value_of(obj),
                 key.get_nanbox_f64(),
@@ -545,6 +547,22 @@ fn set_object_field_str_rooted(
     name: &[u8],
     value: &str,
 ) {
+    let own = object_ptr_from_value(obj.get_nanbox_f64()).map(|obj| {
+        crate::object::js_object_get_own_field_or_undef(
+            obj_value_of(obj),
+            name.as_ptr(),
+            name.len(),
+        )
+    });
+    let own = own.map(|own| JSValue::from_bits(own.to_bits()));
+    let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    if own.filter(JSValue::is_any_string).is_some_and(|own| {
+        // SAFETY: a live string value; nothing allocates while it is read.
+        let bytes = unsafe { crate::string::js_string_key_bytes(own, &mut scratch) };
+        bytes == Some(value.as_bytes())
+    }) {
+        return;
+    }
     let value = scope.root_nanbox_f64(string_value_str(value));
     set_object_field_rooted(scope, obj, name, value.get_nanbox_f64());
 }

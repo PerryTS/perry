@@ -1,6 +1,6 @@
 // Auto-generated from Perry's API manifest (#465). Do not edit by hand.
 // Source: perry-api-manifest::API_MANIFEST
-// Coverage: 2187 entries across 104 modules
+// Coverage: 2186 entries across 104 modules
 
 type PerryI8 = number & { readonly __perryI8?: never };
 type PerryI16 = number & { readonly __perryI16?: never };
@@ -2910,8 +2910,6 @@ declare module "perry/tui" {
 }
 
 declare module "perry/ui" {
-  /** stdlib */
-  export function AdBanner(...args: any[]): any;
   /** stdlib */
   export function App(...args: any[]): any;
   /** stdlib */

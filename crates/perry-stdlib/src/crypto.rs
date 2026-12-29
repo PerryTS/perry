@@ -39,6 +39,7 @@ pub(crate) mod util;
 mod uuid;
 mod wide_digest;
 mod x509;
+mod x509_pem;
 
 // Private imports keep sibling modules able to share `pub(super)` helpers.
 use self::{

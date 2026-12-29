@@ -282,6 +282,19 @@ pub(crate) fn get_field_miss(obj: *const ObjectHeader, key: *const crate::String
     unsafe { crate::object::field_rep_store::migrate_on_miss(obj as usize) };
     let gc_header = unsafe { crate::value::addr_class::try_read_gc_header(obj as usize) };
     let gc_kind = gc_header.map(|h| h.obj_type);
+    // A module namespace: `crypto.randomUUID` answers from the last complete
+    // read of it (#17617).
+    use crate::object::native_module::WebCryptoRead;
+    let mut unread = None;
+    if gc_kind == Some(crate::gc::GC_TYPE_OBJECT)
+        && unsafe { (*obj).class_id } == crate::object::native_module::NATIVE_MODULE_CLASS_ID
+    {
+        match unsafe { crate::object::native_module::web_crypto_read(obj, key) } {
+            WebCryptoRead::Method(value) => return value,
+            WebCryptoRead::Unread(index, name) => unread = Some((index, name)),
+            WebCryptoRead::Complete => {}
+        }
+    }
     if gc_kind == Some(crate::gc::GC_TYPE_OBJECT)
         && unsafe { super::super::native_this_alias::object_alias(obj) }.is_some()
     {
@@ -393,6 +406,15 @@ pub(crate) fn get_field_miss(obj: *const ObjectHeader, key: *const crate::String
     }
     if (obj as usize) < 0x10000 {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
+    }
+    if let Some((index, name)) = unread {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let receiver = scope.root_raw_const_ptr(obj);
+        let value = super::get_field_by_name::get_field_by_name_after_site_miss(obj, key);
+        receiver.with_const_ptr(|obj| unsafe {
+            crate::object::native_module::note_web_crypto_read(obj, index, name, value.bits())
+        });
+        return f64::from_bits(value.bits());
     }
     let value = super::get_field_by_name::get_field_by_name_after_site_miss(obj, key);
     f64::from_bits(value.bits())
