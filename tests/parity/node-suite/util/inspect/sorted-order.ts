@@ -50,5 +50,15 @@ class Shown {
 }
 console.dir([new Shown()], { sorted: backwards, customInspect: true } as any);
 
+// A hook that replaces the comparison function does not change the rest.
+const replaced: any = { sorted: backwards };
+const replaces = { [inspect.custom]: () => ((replaced.sorted = false), "hook") };
+console.log(inspect({ a: replaces, b: { x: 1, y: 2 }, c: 1 }, replaced), replaced.sorted);
+replaced.sorted = backwards;
+console.log(formatWithOptions(replaced, "%O", { a: replaces, b: { x: 1, y: 2 }, c: 1 }));
+inspect.defaultOptions.sorted = backwards;
+const replacesDefault = { [inspect.custom]: () => ((inspect.defaultOptions.sorted = false), "hook") };
+console.log(inspect({ a: replacesDefault, b: { x: 1, y: 2 }, c: 1 }), inspect({ a: 1, b: 2 }));
+
 inspect.defaultOptions.sorted = true;
 console.log(inspect({ b: 1, a: 2 }));

@@ -30,3 +30,10 @@ console.log(empty, new Response("text").body, new Response(""));
 await empty.getReader().read();
 console.log(empty);
 console.log(new ReadableStream({ type: "bytes", start: (c) => c.close() }));
+
+// The fields are read before the hook of the first one runs.
+const hooked: any = new WritableStream();
+const released = hooked.getWriter();
+hooked[inspect.custom] = () => (released.releaseLock(), "changed");
+const shown = inspect(released);
+console.log(shown.includes("stream: changed"), shown.includes("desiredSize: 1"));

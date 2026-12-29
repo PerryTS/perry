@@ -18,7 +18,7 @@ pub struct NativeInspect {
     /// with a fresh depth, so the limit never hides it.
     pub past_depth: Option<&'static str>,
     /// Passes each field and its value to the callback, in print order. The
-    /// callback runs user code and collects, so no raw value is held over it.
+    /// callback allocates, so no raw value is held over it.
     pub fields: fn(f64, &mut dyn FnMut(&str, f64)),
 }
 
@@ -108,14 +108,48 @@ pub(super) fn format_described(value: f64, depth: usize, native: NativeInspect) 
         None => 0,
     };
 
-    let mut entries: Vec<(String, String)> = Vec::new();
-    (native.fields)(value, &mut |key, field| {
-        let text = format_jsvalue_for_json(field, depth + 1);
-        let line = format!("{}: {text}", styled_property_key(key));
-        entries.push((key.to_string(), line));
+    // A heap object can hold itself in a field that the program defined.
+    let is_heap_object = crate::value::JSValue::from_bits(value.to_bits()).is_pointer();
+    if is_heap_object
+        && let Err(back_edge) =
+            super::circular::enter(crate::value::js_nanbox_get_pointer(value) as usize)
+    {
+        return back_edge;
+    }
+    let text = format_fields(value, depth, native);
+    if is_heap_object {
+        super::circular::finish(text)
+    } else {
+        text
+    }
+}
+
+/// The name and the fields of `native`. Node reads them all before it prints
+/// the first one, whose hook can change the others.
+fn format_fields(value: f64, depth: usize, native: NativeInspect) -> String {
+    let name = native.name;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let fields = crate::array::js_array_alloc(8);
+    let fields = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(fields as i64));
+    let mut keys: Vec<String> = Vec::new();
+    (native.fields)(value.get_nanbox_f64(), &mut |key, field| {
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let array = super::value_repr::rooted_array(&fields).cast_mut();
+        let array = crate::array::js_array_push_f64(array, field);
+        fields.set_nanbox_f64(crate::value::js_nanbox_pointer(array as i64));
+        keys.push(key.to_string());
     });
-    if entries.is_empty() {
+    if keys.is_empty() {
         return format!("{name} {{}}");
+    }
+    let mut entries: Vec<(String, String)> = Vec::new();
+    for (index, key) in keys.into_iter().enumerate() {
+        let fields = super::value_repr::rooted_array(&fields);
+        let field = crate::array::js_array_get_f64(fields, index as u32);
+        let text = format_jsvalue_for_json(field, depth + 1);
+        let line = format!("{}: {text}", styled_property_key(&key));
+        entries.push((key, line));
     }
     crate::cold_sort::sort_by_key(&mut entries, |(key, _)| {
         crate::object::canonical_array_index(key).map_or(u64::MAX, u64::from)
@@ -156,6 +190,23 @@ mod tests {
     fn text(value: f64, depth: usize, settings: InspectSettings) -> Option<String> {
         let _guard = InspectSettingsGuard::new(settings);
         format_native_object(value, depth)
+    }
+
+    #[test]
+    fn a_field_that_holds_its_object_is_a_back_edge() {
+        let _live = crate::gc::GcSuppressScope::new();
+        let object = crate::object::js_object_alloc(0, 0);
+        let object = crate::value::js_nanbox_pointer(object as i64);
+        let native = NativeInspect {
+            name: "Thing",
+            past_depth: Some("undefined"),
+            fields: |value, emit| emit("self", value),
+        };
+        let _run = super::super::circular::InspectRun::begin(object);
+        assert_eq!(
+            format_described(object, 0, native),
+            "<ref *1> Thing { self: [Circular *1] }"
+        );
     }
 
     #[test]

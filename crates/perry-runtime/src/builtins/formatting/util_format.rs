@@ -442,8 +442,11 @@ pub extern "C" fn js_util_format_with_options(
         is_compact_true: super::settings::is_compact_true(&[options]),
         ..default
     };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let arr = scope.root_raw_const_ptr(arr_ptr);
+    let options = super::sorting::options_to_keep(sorted, options);
     let _settings = InspectSettingsGuard::with_options(settings, options);
-    js_util_format(arr_ptr)
+    arr.with_const_ptr(|arr| js_util_format(arr))
 }
 
 #[unsafe(no_mangle)]
@@ -487,7 +490,11 @@ pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
         is_compact_true: super::settings::is_compact_true(&[options, default_options]),
         ..default
     };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let options = super::sorting::options_to_keep(sorted, options);
     let _settings = InspectSettingsGuard::with_options(settings, options);
+    let value = value.get_nanbox_f64();
     let out = if crate::validators::is_string(value) {
         let s = super::jsvalue_string_wtf8(value).unwrap_or_default();
         styled(super::array_layout::quote_inspect_wtf8(&s), "string")

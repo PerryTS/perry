@@ -38,18 +38,28 @@ fn new_object() -> f64 {
 
 /// `{ ...options, ...forced }`, or undefined when the program gave no options.
 pub(super) fn overlay_user_options(forced: &[(&str, f64)]) -> f64 {
-    let scope = RuntimeHandleScope::new();
-    let options = scope.root_nanbox_f64(user_options());
-    if !JSValue::from_bits(options.get_nanbox_u64()).is_reference() {
+    let options = user_options();
+    if !JSValue::from_bits(options.to_bits()).is_reference() {
         return undefined();
     }
+    copy_with(options, forced)
+}
+
+/// `{ ...options, ...forced }`.
+pub(super) fn copy_with(options: f64, forced: &[(&str, f64)]) -> f64 {
+    let scope = RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options);
+    let values: Vec<f64> = forced.iter().map(|(_, value)| *value).collect();
+    let values = scope.root_nanbox_f64_slice(&values);
     let merged = scope.root_nanbox_f64(new_object());
-    // SAFETY: both are live values.
-    unsafe {
-        crate::object::js_object_assign_one(merged.get_nanbox_f64(), options.get_nanbox_f64());
+    if JSValue::from_bits(options.get_nanbox_u64()).is_reference() {
+        // SAFETY: both are live values.
+        unsafe {
+            crate::object::js_object_assign_one(merged.get_nanbox_f64(), options.get_nanbox_f64());
+        }
     }
-    for (name, value) in forced {
-        set(&merged, name, *value);
+    for ((name, _), value) in forced.iter().zip(&values) {
+        set(&merged, name, value.get_nanbox_f64());
     }
     merged.get_nanbox_f64()
 }
