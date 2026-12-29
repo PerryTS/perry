@@ -156,6 +156,7 @@ fn t2_cell_ref_keeps_owner_and_callback_through_full_gc() {
         np::link_ref(link);
     }
     let owner_addr = (value.get_nanbox_f64().to_bits() & POINTER_MASK) as usize;
+    drop(value);
     drop(scope);
     // Prove marking itself reaches the owner. Reading stale-but-not-reused
     // bytes after a sweep would otherwise let a missing mark look green.
@@ -204,6 +205,7 @@ fn t2_cell_ref_keeps_owner_and_callback_through_full_gc() {
     unsafe {
         np::link_unref(link);
     }
+    drop(value);
     drop(scope);
     full();
     assert_eq!(DROPS.load(Ordering::SeqCst), 0, "one ref still remains");

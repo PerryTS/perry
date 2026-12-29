@@ -184,6 +184,7 @@ fn handle_storage_teardown_clears_cache_before_late_scope_drop() {
         let root = scope.root_nanbox_f64(7.0);
         assert_eq!(root.get_nanbox_f64(), 7.0);
         assert!(!crate::tls_hot::hot().runtime_handle_stack.get().is_null());
+        drop(root);
         BEFORE_BUFFER.with(|late| *late.0.borrow_mut() = Some(scope));
     })
     .join()

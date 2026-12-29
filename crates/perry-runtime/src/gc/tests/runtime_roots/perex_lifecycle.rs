@@ -101,6 +101,7 @@ fn perex_lifecycle_reclaims_evicted_programs_when_their_only_receivers_die() {
     }
     assert!(matches(&survivor, "pre77"));
     assert!(!matches(&survivor, "nope77"));
+    drop(survivor);
     drop(survivor_scope);
     gc_collect_minor();
     assert_eq!(
@@ -430,6 +431,7 @@ fn perex_automaton_storage_follows_its_program_through_collections() {
     assert!(matches(&survivor, "1999-01 needle7"));
     assert!(!matches(&survivor, "1999-01 nope7"));
     assert_eq!(caches(), before + 1, "no second allocation");
+    drop(survivor);
     drop(survivor_scope);
     crate::regex::perex_cache::clear_for_tests();
     gc_collect_minor();

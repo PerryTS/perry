@@ -329,6 +329,7 @@ fn n1_a_handle_holding_payload_lives_until_its_closed_is_dispatched() {
         addr
     };
     assert!(crate::turnloop_net::live_handles() >= 1);
+    drop(value);
     drop(scope);
     // Prove marking reaches the unreferenced owner through the pinned cell:
     // after a sweep, a stale-but-not-reused owner would otherwise look alive.
@@ -1300,6 +1301,7 @@ fn n6_teardown_discards_owed_completions_without_dispatch() {
                 .unwrap();
         }
         assert!(destroy(link));
+        drop(value);
         drop(scope);
         assert_eq!(DROPS.load(Ordering::SeqCst), 1);
         // The agent's teardown sets the discard rule before its last turns.

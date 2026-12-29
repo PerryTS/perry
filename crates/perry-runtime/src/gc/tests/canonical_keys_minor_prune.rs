@@ -123,6 +123,7 @@ fn published_key_moves_to_old_on_its_first_minor_without_pinning_liveness() {
         unsafe { list(b"first_copy_tenured_key").addr() },
         keys.addr()
     );
+    drop(root);
     drop(scope);
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
     assert!(canonical_keys::published_lists_for_test().is_empty());

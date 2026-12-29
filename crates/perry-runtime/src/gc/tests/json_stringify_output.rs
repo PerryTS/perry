@@ -83,6 +83,7 @@ fn large_json_output_is_a_complete_malloc_leaf_and_obeys_runtime_roots() {
         result as usize
     });
 
+    drop(rooted);
     drop(scope);
     // This test isolates root/lifetime behavior. Automatic scheduling is
     // covered by the repeated-output budget test below.

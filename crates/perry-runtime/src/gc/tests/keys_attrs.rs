@@ -125,6 +125,7 @@ fn stationary_attributes_are_reclaimable_with_their_unreachable_keys() {
         [true, true],
         "the rooted pair must survive a full trace"
     );
+    drop(_root);
     drop(scope);
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
     // Arena page membership can outlive cells, and whole-block retirement

@@ -144,3 +144,17 @@ impl<'a> IntoIterator for &'a HeldValues {
         self.iter()
     }
 }
+
+#[cfg(test)]
+impl std::fmt::Debug for HeldValues {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        (**self).fmt(f)
+    }
+}
+
+#[cfg(test)]
+impl PartialEq<Vec<f64>> for HeldValues {
+    fn eq(&self, other: &Vec<f64>) -> bool {
+        **self == **other
+    }
+}

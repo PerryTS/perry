@@ -60,6 +60,7 @@ fn l4_release_then_unrooted_sweep_finalizes_without_another_drop() {
     assert_eq!(finalized(), before, "release must not finalize");
     assert_eq!(DROPS.load(Ordering::SeqCst), 1);
     assert_eq!(unsafe { (*cell(link)).refs }, 0);
+    drop(value);
     drop(scope);
     full();
     assert_eq!(finalized(), before + 1, "an unrooted closed cycle must die");
@@ -252,6 +253,7 @@ fn terminal_item_keeps_closed_owner_through_moves_and_reads_late_listener() {
         closure(crate::fn_info!(returns, 0)),
     );
     let before = value.get_nanbox_f64().to_bits();
+    drop(value);
     drop(scope);
     let trace = collect_minor_trace(GcTriggerKind::MallocCount);
     assert!(trace.copying_nursery.eligible);
@@ -277,6 +279,7 @@ fn terminal_item_keeps_closed_owner_through_moves_and_reads_late_listener() {
     assert_eq!(out, 19.0);
     assert_eq!(CALLS.load(Ordering::SeqCst), 1);
     unsafe { np::link_unref(link) };
+    drop(value);
     drop(scope);
     let before = finalized();
     full();
