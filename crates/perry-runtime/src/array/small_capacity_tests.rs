@@ -105,3 +105,42 @@ fn small_old_array_growth_keeps_young_elements_through_copying_minors() {
         }
     }
 }
+
+/// Every array birth that writes its slots before anything can read them, at
+/// every capacity of a small cell and past it: the slots start right behind
+/// the header and all of them are holes.
+#[test]
+fn newborn_slots_start_behind_the_header_and_are_all_holes() {
+    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let births: [(&str, fn(u32) -> *mut ArrayHeader); 4] = [
+        ("alloc", |n| js_array_alloc(n)),
+        ("with_length", |n| js_array_alloc_with_length(n)),
+        ("exact", |n| alloc::js_array_alloc_with_length_exact(n)),
+        ("unfilled", |n| {
+            let arr = js_array_try_alloc_tag_scanned_unfilled(n);
+            if !arr.is_null() {
+                unsafe { fill_capacity_with_holes_from(arr, 0) };
+            }
+            arr
+        }),
+    ];
+    for (name, birth) in births {
+        for n in (0..=270).chain([1000, 5000]) {
+            let arr = birth(n);
+            if arr.is_null() {
+                continue;
+            }
+            unsafe {
+                let first = arr.add(1) as *mut u64;
+                assert_eq!(first, array_elements_ptr(arr), "{name} {n}");
+                for i in 0..(*arr).capacity as usize {
+                    let word = *first.add(i);
+                    assert_eq!(word, crate::value::TAG_HOLE, "{name} {n} slot {i}");
+                }
+            }
+        }
+    }
+    // A list with a front reserve is not such a birth.
+    let keys = js_array_alloc_key_list_reserved(4, false);
+    unsafe { assert_ne!(keys.add(1) as *mut u64, array_elements_ptr(keys)) };
+}

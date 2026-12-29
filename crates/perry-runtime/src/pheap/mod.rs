@@ -46,9 +46,9 @@ pub use pass::{for_each_pinned_candidate, note_pinned};
 /// Bytes of one region (one slot of the reservation).
 pub const REGION_BYTES: usize = region::REGION;
 pub use pass::{
-    EdgeFacts, Marked, Place, Start, begin_full, begin_young, collect_full, collect_young, died,
-    finish_full, finish_young, for_each_dead_finalizable, place_of, place_of_in, set_mark,
-    test_mark,
+    EdgeFacts, Marked, Place, Start, begin_full, begin_young, collect_full, collect_full_before,
+    collect_young, died, finish_full, finish_young, for_each_dead_finalizable, place_of,
+    place_of_in, set_mark, test_mark,
 };
 pub(crate) use remset::listed_parents;
 pub use remset::{
@@ -463,6 +463,14 @@ pub fn return_surplus(limit_bytes: usize) {
     let h = heap();
     h.read_env();
     h.return_surplus(limit_bytes);
+}
+
+/// After a full collection, unmap the empty regions the next window (nursery
+/// limit `next_limit`) cannot reach; None: all of them (`Heap::release_empty`).
+pub fn release_empty(next_limit: Option<usize>) {
+    let h = heap();
+    h.read_env();
+    h.release_empty(next_limit);
 }
 
 /// Regions returned to the system so far (`madvise` calls).
@@ -1036,15 +1044,12 @@ pub fn collecting() -> bool {
     heap().mode != Mode::Idle
 }
 
-/// Would the next birth of state `id` need a refill? The runtime's collecting
+/// Would the next birth of `class` need a refill? The runtime's collecting
 /// entries run their trigger first when it would.
 #[inline(always)]
-pub fn needs_refill(id: usize) -> bool {
-    let st = state(id);
-    heap().trigger_owed
-        || unsafe {
-            (*st).offset + classes::cell_bytes((id % classes::SMALL_CLASSES) as u8) > (*st).limit
-        }
+pub fn needs_refill(class: u8, finalize: bool) -> bool {
+    let st = state(alloc::state_id(class, finalize));
+    heap().trigger_owed || unsafe { (*st).offset + classes::cell_bytes(class) > (*st).limit }
 }
 
 /// Does a birth that could not collect owe the trigger?

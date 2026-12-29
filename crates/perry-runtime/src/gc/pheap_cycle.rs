@@ -15,7 +15,8 @@
 //!    (`pheap::for_each_dead_finalizable`, which zeroes the header word after
 //!    the hook so the cell is never reported again), then
 //! 5. the page pass (`pheap::finish_full`): every marked cell is old, every
-//!    other cell is free, empty pages go to the pool, empty regions are unmapped.
+//!    other cell is free, empty pages go to the pool. The cycle's trim step
+//!    then unmaps empty regions (`pheap::release_empty`).
 //!
 //! Why hooks come after the prune: the hook releases what the dead object
 //! owns outside the heap, and the tables hold what is keyed BY its address. A

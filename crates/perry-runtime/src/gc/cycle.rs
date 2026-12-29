@@ -1729,6 +1729,16 @@ impl GcCycleState {
                                 trace.sweep.deallocated_bytes.saturating_add(drained.bytes);
                         }
                     }
+                    if matches!(self.collection_kind, GcCollectionKind::Full) {
+                        // The empty regions of the page heap: all of them where
+                        // the memory is owed now or the program is idle, else
+                        // those the next window cannot reach.
+                        let all =
+                            memory_owed || matches!(self.trigger_kind, GcTriggerKind::IdleReclaim);
+                        crate::pheap::release_empty(
+                            (!all).then(|| super::tenuring::scavenge_nursery_cap_effective_bytes()),
+                        );
+                    }
                     // #9612: release the capacity pruning left behind BEFORE
                     // purging, so the freed table pages are part of what the
                     // purge below hands back to the OS.
