@@ -346,7 +346,7 @@ fn an_update_is_installed_only_when_every_check_passes() {
     assert!(output.contains("staged: false"), "{output}");
     bench
         .server
-        .set("/app", Answer::Body(bench.old[1..].into()));
+        .set("/app", Answer::Body(bench.new[1..].into()));
     let output = bench.refused();
     assert!(
         output.contains("download: updater: the download has"),
