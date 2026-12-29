@@ -84,9 +84,8 @@ Keep these evidence levels separate:
   cache hits. Zero executions alone does not prove the lowering was absent.
 
 The [existing compiler tests](https://github.com/PerryTS/perry/blob/main/crates/perry/tests/concat_site_cache.rs)
-pin positive and negative admission, the disable switch, and Node parity under
-evacuation. The [runtime lifecycle test](https://github.com/PerryTS/perry/blob/main/crates/perry-runtime/src/gc/tests/concat_site.rs)
-checks that collection rewrites a filled slot. These cover the public admitted
+pin positive and negative admission, the disable switch, and Node parity. The [runtime lifecycle test](https://github.com/PerryTS/perry/blob/main/crates/perry-runtime/src/gc/tests/concat_site.rs)
+checks that a filled slot is registered as a root. These cover the public admitted
 shape even when the application bundle legitimately has no eligible sites.
 
 ## Parallel callable lowering

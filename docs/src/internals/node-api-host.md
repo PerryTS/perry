@@ -47,7 +47,7 @@ Perry facade remains on that facade: the host never supersedes a
 | Advertised API | Node-API version 10 (`napi_get_version`); modules declaring 1 through 10 load |
 | `napi_env` | One environment per Perry agent/realm, owned by its JavaScript thread; per-module facts are attributed to the running addon |
 | `napi_value` | Opaque host token containing an index and generation for an environment-local handle slot; never a Perry heap address |
-| Handle roots | Open handle scopes are mutable GC roots and are rewritten after evacuation |
+| Handle roots | Open handle scopes are mutable GC roots |
 | `napi_ref` | Strong references root their value; zero-count references use Perry's existing weak-target machinery |
 | Finalizers | Address-keyed object metadata is rekeyed on moves and death-pruned after marking; callbacks are queued and run on the owning main thread outside GC |
 | Exceptions | Perry throws are trapped inside the host, stored in the environment, and returned as `napi_pending_exception`; no unwind crosses addon code |
@@ -137,7 +137,7 @@ before creating ordinary return values.
 
 All live scope slots are visited by `scan_node_api_roots_mut`, registered in
 `gc_init()` with a descriptive name. The scanner uses mutable NaN-box visits,
-so a copied minor or old-generation evacuation rewrites each slot in place.
+so every collection reads the current value of each slot.
 The pending exception, strong references, callbacks, deferred resolutions, and
 queued main-thread completions are visited by the same scanner. The new tables
 must be classified in `scripts/check/baselines/gc_runtime_root_holders.json` in the commit that
