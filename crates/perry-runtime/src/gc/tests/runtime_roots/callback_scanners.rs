@@ -544,11 +544,11 @@ fn test_json_tape_force_materialize_sparse_cache_handles_survive_copied_minor_gc
         GC_TYPE_ARRAY,
         "…and the handle must still resolve to the live (now materialized) header"
     );
-    // The MATERIALIZED ARRAY moves too, and its handle must refresh for the
-    // same reason.
-    assert!(
-        crate::gc::kept_in_place(arr as usize, original_arr),
-        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    // The hook saw the reparsed array. It only fills the header's own slots
+    // and is garbage afterwards; the result is the header's cell.
+    assert_ne!(
+        arr as usize, original_arr,
+        "the reparsed array must not be the result"
     );
     unsafe {
         assert_eq!(
