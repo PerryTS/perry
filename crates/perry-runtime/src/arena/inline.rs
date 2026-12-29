@@ -148,7 +148,7 @@ fn js_inline_arena_slow_alloc_body(
     // heap, or the shared state (sizes without a class).
     if let Some(id) = crate::pheap::state_index(state as *const u8) {
         debug_assert_eq!(id, crate::pheap::state_of((size + 7) & !7, false));
-        return super::allocators::small_collecting(id);
+        return super::allocators::small_collecting(id as u8, false);
     }
     crate::gc::gc_check_trigger();
     super::allocators::paged_raw(size)

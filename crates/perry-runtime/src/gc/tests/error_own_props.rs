@@ -152,6 +152,12 @@ fn test_error_user_props_survive_copied_minor_move() {
     );
     js_shadow_slot_set(0, error_bits(err));
 
+    let twin = crate::error::js_error_new() as usize;
+    crate::node_submodules::diagnostics::set_error_user_prop(
+        twin,
+        "code",
+        f64::from_bits(crate::value::TAG_TRUE),
+    );
     let _ = gc_collect_minor();
 
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
@@ -166,10 +172,14 @@ fn test_error_user_props_survive_copied_minor_move() {
         "user prop must be readable at the error's post-move address \
          (the side tables were keyed by the stale pre-move address)"
     );
+    assert_eq!(
+        cell_generation(twin),
+        None,
+        "the same collection frees an unrooted twin"
+    );
     assert!(
-        crate::node_submodules::diagnostics::error_user_prop(err, "code").is_none(),
-        "the stale pre-move key must be gone (a recycled address would \
-         inherit it otherwise)"
+        crate::node_submodules::diagnostics::error_user_prop(twin, "code").is_none(),
+        "a dead error's props must be dropped (a recycled address would inherit them)"
     );
 }
 

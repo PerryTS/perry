@@ -92,6 +92,35 @@ fn every_birth_is_allocation_debt_once_and_only_large_objects_are_large() {
     );
 }
 
+/// Which fulls give every empty region back: one that somebody asked for and
+/// the idle one. A full the allocation asked for keeps what the next window
+/// takes. Red control: `release_empty(None)` for every full.
+#[test]
+fn a_full_nobody_waits_for_keeps_the_regions_of_the_next_window() {
+    std::thread::spawn(|| {
+        let _guard = CopyingNurseryTestGuard::new(0);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        let left_after = |kind| {
+            for _ in 0..100_000 {
+                let _ = young_leaf();
+            }
+            let before = crate::pheap::committed_bytes();
+            let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(kind));
+            (crate::pheap::committed_bytes(), before)
+        };
+        let (left, before) = left_after(GcTriggerKind::OldGenBytes);
+        assert!(before >= 2 * crate::pheap::REGION_BYTES);
+        assert_eq!(left, before, "the window that ended took them all");
+        for kind in [GcTriggerKind::IdleReclaim, GcTriggerKind::Manual] {
+            let (left, before) = left_after(kind);
+            assert!(left < before, "{left} of {before} bytes stay mapped");
+        }
+    })
+    .join()
+    .unwrap();
+}
+
 const BUFFER: usize = 8 * 1024 * 1024;
 
 fn buffer() -> usize {

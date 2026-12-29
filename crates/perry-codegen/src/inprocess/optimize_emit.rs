@@ -376,6 +376,10 @@ pub(super) fn optimize_and_emit(
         }
     }
     super::loop_alignment::apply(module, &target);
+    // Where LLVM runs its own: on the final loops, last before selection.
+    if scan_roots && !fast_compile && !crate::linker::keeps_base_rewrites(effective_target) {
+        super::loop_reduce::apply(module, &tm);
+    }
     // Include small units as well as budget offenders, so before/after size
     // audits do not lose their subject when a fix brings it below the cap.
     if std::env::var_os("PERRY_CODEGEN_UNIT_TIMINGS").is_some() {

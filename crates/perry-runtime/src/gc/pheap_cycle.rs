@@ -15,7 +15,8 @@
 //!    (`pheap::for_each_dead_finalizable`, which zeroes the header word after
 //!    the hook so the cell is never reported again), then
 //! 5. the page pass (`pheap::finish_full`): every marked cell is old, every
-//!    other cell is free, empty pages go to the pool, empty regions are unmapped.
+//!    other cell is free, empty pages go to the pool. The cycle's trim step
+//!    then unmaps empty regions (`pheap::release_empty`).
 //!
 //! Why hooks come after the prune: the hook releases what the dead object
 //! owns outside the heap, and the tables hold what is keyed BY its address. A
@@ -60,6 +61,8 @@ pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
     keep_unmarked_pins();
     let mut dead_objects = 0u64;
     crate::pheap::for_each_dead_finalizable(&mut |cell| unsafe {
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::note_dead(cell);
         super::oldgen::finalize_dead_arena_payload(
             cell as *mut GcHeader,
             cell.add(GC_HEADER_SIZE),
@@ -77,6 +80,8 @@ pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
             finish_pending_sweep();
         }
     } else {
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::before_page_pass("full");
         crate::pheap::finish_full();
     }
     super::noroots::live_line("full");
@@ -482,6 +487,8 @@ fn finish_young(dead_owners_pruned: bool) -> PagedFullStats {
     }
     let mut dead_objects = 0u64;
     crate::pheap::for_each_dead_finalizable(&mut |cell| unsafe {
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::note_dead(cell);
         super::oldgen::finalize_dead_arena_payload(
             cell as *mut GcHeader,
             cell.add(GC_HEADER_SIZE),
@@ -491,6 +498,8 @@ fn finish_young(dead_owners_pruned: bool) -> PagedFullStats {
     });
     let before = crate::pheap::used_bytes();
     let entry_cap = super::tenuring::scavenge_nursery_cap_effective_bytes();
+    #[cfg(feature = "pheap-audit")]
+    crate::pheap::audit::before_page_pass("young");
     crate::pheap::finish_young();
     crate::pheap::sweep::after_young(&mut finalize_swept);
     super::noroots::live_line("young");

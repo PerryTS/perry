@@ -52,11 +52,17 @@ include!(concat!(env!("OUT_DIR"), "/realm-metadata.rs"));
     target_pointer_width = "64",
     feature = "alloc-mimalloc",
     not(feature = "alloc-census"),
+    not(feature = "pheap-audit"),
     // AddressSanitizer only sees blocks of the system allocator.
     not(sanitize = "address")
 ))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+// `pheap-audit` builds list every block (`pheap::audit`).
+#[cfg(feature = "pheap-audit")]
+#[global_allocator]
+static GLOBAL: pheap::audit::AuditAlloc<mimalloc::MiMalloc> =
+    pheap::audit::AuditAlloc(mimalloc::MiMalloc);
 #[cfg(all(
     not(all(target_pointer_width = "64", feature = "alloc-mimalloc")),
     not(wasm_discard),

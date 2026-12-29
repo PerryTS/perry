@@ -54,6 +54,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/inprocess/unique_sections.cpp");
     println!("cargo:rerun-if-changed=src/inprocess/inline_frames.cpp");
     println!("cargo:rerun-if-changed=src/inprocess/cpu_features.cpp");
+    println!("cargo:rerun-if-changed=src/inprocess/loop_reduce.cpp");
     let llvm_config = linked_llvm();
     let prefix_var = "LLVM_SYS_231_PREFIX";
     let wasi = std::env::var_os("CARGO_FEATURE_TARGET_WASI").is_some();
@@ -95,6 +96,7 @@ fn main() {
             if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
                 build.file("src/inprocess/inline_frames.cpp");
                 build.file("src/inprocess/cpu_features.cpp");
+                build.file("src/inprocess/loop_reduce.cpp");
             }
         }
         build.compile("perry_llvm_target_options");

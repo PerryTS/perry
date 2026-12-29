@@ -33,9 +33,14 @@ fn old_backings_survive_both_minor_paths_and_die_at_full_trace() {
         if !copying {
             js_gc_write_barriers_emitted(0);
         }
+        let twin = young_leaf();
         let trace = collect_minor_trace(GcTriggerKind::Direct);
         assert!(matches!(trace.collection_kind, GcCollectionKind::Minor));
-        assert_eq!(trace.copying_nursery.eligible, copying);
+        assert_eq!(
+            cell_generation(twin),
+            None,
+            "the minor frees an unrooted twin"
+        );
         assert_eq!(
             canonical_keys::published_lists_for_test(),
             vec![keys.as_ptr()]
@@ -96,7 +101,7 @@ fn stationary_backing_rewrites_young_keys_through_remembered_slots() {
 }
 
 #[test]
-fn published_key_moves_to_old_on_its_first_minor_without_pinning_liveness() {
+fn published_key_is_old_after_two_minors_without_pinning_liveness() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _age = crate::gc::tenuring::set_survivals_for_test(4);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -108,6 +113,9 @@ fn published_key_moves_to_old_on_its_first_minor_without_pinning_liveness() {
     let before = crate::array::js_array_get(keys.as_ptr(), 0).as_string_ptr();
     assert!(crate::arena::pointer_in_nursery(before as usize));
     let trace = collect_minor_trace(GcTriggerKind::Direct);
+    // A cell is old once it has survived two young collections.
+    assert!(!crate::arena::pointer_in_old_gen(before as usize));
+    collect_minor_trace(GcTriggerKind::Direct);
     root.with_const_ptr(|p: *const crate::ArrayHeader| unsafe {
         assert_eq!(p as usize, keys.addr());
         let after = crate::array::js_array_get(p, 0).as_string_ptr();

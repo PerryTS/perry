@@ -1151,9 +1151,9 @@ fn assert_moved_callable_closure(bits: u64, original: usize) {
 fn assert_moved_closure_ptr(bits: u64, original: usize) -> usize {
     assert_eq!(bits & TAG_MASK, POINTER_TAG);
     let rewritten = (bits & POINTER_MASK) as usize;
-    assert_ne!(
-        rewritten, original,
-        "runtime callback root should be rewritten after copied-minor GC"
+    assert!(
+        crate::gc::kept_in_place(rewritten, original),
+        "the runtime callback root keeps its cell through the collection"
     );
     assert!(crate::arena::pointer_in_nursery(rewritten));
     rewritten
@@ -1177,7 +1177,8 @@ fn string_value_content(value: f64) -> String {
 }
 
 thread_local! {
-    static SORT_COPIED_OBJECTS: Cell<usize> = const { Cell::new(0) };
+    static SORT_REACHED: Cell<usize> = const { Cell::new(0) };
+    static SORT_CALLS: Cell<usize> = const { Cell::new(0) };
 }
 
 extern "C" fn test_sort_comparator_force_minor_gc(
@@ -1189,14 +1190,14 @@ extern "C" fn test_sort_comparator_force_minor_gc(
     let scope = RuntimeHandleScope::new();
     let a_handle = scope.root_nanbox_f64(a);
     let b_handle = scope.root_nanbox_f64(b);
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    SORT_COPIED_OBJECTS.with(|count| {
-        count.set(
-            count.get()
-                + trace.copying_nursery.copied_objects
-                + trace.copying_nursery.promoted_objects,
-        );
-    });
+    let _ = collect_minor_trace(GcTriggerKind::Direct);
+    SORT_CALLS.with(|count| count.set(count.get() + 1));
+    if crate::gc::testing::kept(
+        (a_handle.get_nanbox_f64(), b_handle.get_nanbox_f64()),
+        (a, b),
+    ) {
+        SORT_REACHED.with(|count| count.set(count.get() + 1));
+    }
     let a_str = string_value_content(a_handle.get_nanbox_f64());
     let b_str = string_value_content(b_handle.get_nanbox_f64());
     match a_str.cmp(&b_str) {
@@ -1218,7 +1219,8 @@ fn test_array_sort_comparator_rooted_buffers_survive_copied_minor_gc() {
     register_runtime_handle_root_scanner_for_tests();
 
     for (count, shuffled) in [(8usize, false), (40, true), (128, false), (128, true)] {
-        SORT_COPIED_OBJECTS.with(|count| count.set(0));
+        SORT_REACHED.with(|count| count.set(0));
+        SORT_CALLS.with(|count| count.set(0));
         let scope = RuntimeHandleScope::new();
         let comparator =
             js_closure_alloc(crate::fn_info!(test_sort_comparator_force_minor_gc, 2), 0);
@@ -1250,14 +1252,18 @@ fn test_array_sort_comparator_rooted_buffers_survive_copied_minor_gc() {
         );
         assert!(
             gc_collection_count() > before,
-            "comparator should force copied-minor GCs during the sort"
+            "comparator should force young collections during the sort"
         );
-        SORT_COPIED_OBJECTS.with(|copied| {
-            assert!(
-                copied.get() >= count,
-                "the sort must actually relocate heap values"
-            );
-        });
+        let calls = SORT_CALLS.with(|calls| calls.get());
+        assert!(
+            calls >= count - 1,
+            "every merge step goes through the comparator"
+        );
+        assert_eq!(
+            SORT_REACHED.with(|reached| reached.get()),
+            calls,
+            "every collection inside the comparator reached both operands"
+        );
         unsafe {
             assert_eq!((*sorted).length as usize, count);
             let elems = crate::array::array_elements_ptr(sorted as *const crate::array::ArrayHeader)

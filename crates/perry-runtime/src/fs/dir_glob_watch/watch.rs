@@ -572,9 +572,13 @@ fn close_fs_watcher(id: usize) {
     drop(backend);
     crate::async_hook_slots::destroy(async_ids.async_id);
     remove_abort_listener(signal, abort_listener);
-    let close_listeners = take_event_listeners(&mut listeners, "close");
-    for listener in close_listeners {
-        emit_listener0(object_value, listener.callback);
+    // The watcher is out of its registry: nothing else names its listeners.
+    let close_listeners: crate::gc::HeldValues = take_event_listeners(&mut listeners, "close")
+        .iter()
+        .map(|listener| listener.callback)
+        .collect();
+    for &callback in &close_listeners {
+        emit_listener0(object_value, callback);
     }
 }
 
@@ -592,14 +596,21 @@ fn close_watch_file_state(id: usize) {
     }
 }
 
-fn close_promise_watcher_return(id: usize) -> Vec<*mut crate::promise::Promise> {
+/// The pending promises, as values.
+fn close_promise_watcher_return(id: usize) -> crate::gc::HeldValues {
     let removed = PROMISE_WATCHERS.with(|watchers| watchers.borrow_mut().remove(&id));
     let Some(state) = removed else {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     };
+    let pending = state
+        .pending
+        .iter()
+        .copied()
+        .map(promise_value_from_ptr)
+        .collect();
     drop(state.backend);
     remove_abort_listener(state.signal, state.abort_listener);
-    state.pending.into_iter().collect()
+    pending
 }
 
 fn set_named_field(obj: *mut crate::object::ObjectHeader, name: &[u8], value: f64) {
@@ -1374,8 +1385,10 @@ extern "C" fn promise_watcher_return_impl(
 ) -> f64 {
     let id = js_closure_get_capture_f64(closure, 0) as usize;
     let pending = close_promise_watcher_return(id);
-    for promise in pending {
-        resolve_promise_done(promise);
+    for &promise in &pending {
+        resolve_promise_done(
+            crate::value::js_nanbox_get_pointer(promise) as *mut crate::promise::Promise
+        );
     }
     resolved_iterator_promise(undefined_value(), true)
 }

@@ -152,10 +152,7 @@ fn json_grown_array_getter_flags_live_head_and_survives_movement() {
     for index in 2..20 {
         grown = crate::array::js_array_push(grown, crate::JSValue::number(index as f64));
     }
-    assert!(
-        crate::gc::kept_in_place(grown, original),
-        "page heap: the value must name the same cell after the call, and a collection must have reached it"
-    );
+    assert_ne!(grown, original, "array grew into a new cell");
     let getter = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
         crate::fn_info!(array_getter_collects, 0),
         0,
@@ -313,7 +310,8 @@ fn assert_record_children_move(cold: bool, escaped: bool) {
     }
     let before_ptrs = children();
     force_next_general_arena_alloc_slow();
-    triggers.make_arena_trigger_due();
+    crate::gc::testing::poison();
+    arm_birth_collection(&triggers);
     let before = gc_collection_count();
     let result = unsafe { crate::json::test_json_stringify_record_output(input.get_nanbox_u64()) }
         .expect("the direct record output path must execute");

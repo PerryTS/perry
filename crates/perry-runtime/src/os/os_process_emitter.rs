@@ -251,14 +251,16 @@ fn register_process_listener(
         return process_namespace_value();
     };
 
+    // Made before the borrow: its allocations can collect, and the root
+    // scanner borrows the emitter.
+    let raw_wrapper = if once {
+        create_process_once_raw_wrapper(callback)
+    } else {
+        std::ptr::null()
+    };
     PROCESS_EMITTER.with(|emitter| {
         let mut emitter = emitter.borrow_mut();
         emitter.ensure_event_order(&event);
-        let raw_wrapper = if once {
-            create_process_once_raw_wrapper(callback)
-        } else {
-            std::ptr::null()
-        };
         let listener = ProcessListener {
             callback,
             raw_wrapper,

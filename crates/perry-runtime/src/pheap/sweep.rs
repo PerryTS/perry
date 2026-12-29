@@ -284,7 +284,11 @@ pub fn finish_end() {
         h.young_reads = [new_cells, h.young_reads[0]];
         h.note_window_share(h.window_at_full, new_bytes);
     }
-    h.outcome = super::YoungOutcome::NONE;
+    // `release_empty` reads the pages this window took from the pool.
+    h.outcome = super::YoungOutcome {
+        pool_pages: h.pool_taken,
+        ..super::YoungOutcome::NONE
+    };
     h.pool_taken = 0;
     h.young_bytes = 0;
     h.mode = Mode::Idle;

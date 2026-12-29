@@ -24,7 +24,7 @@ fn test_copying_minor_resets_eden_wholesale() {
 // freed while live on the next MallocCount/ArenaBytes minor.
 #[test]
 fn test_copying_minor_old_to_malloc_child_survives_sweep() {
-    let _guard = CopyingNurseryTestGuard::new(0);
+    let _guard = CopyingNurseryTestGuard::new(1);
     let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     activate_malloc_registry_for_tests();
 
@@ -36,6 +36,16 @@ fn test_copying_minor_old_to_malloc_child_survives_sweep() {
         init_test_closure(malloc_child);
     }
     let (old_arr, elements) = unsafe { alloc_old_test_array(1) };
+    // The sweep of malloc objects is a full collection: the old parent needs a root.
+    js_shadow_slot_set(0, ptr_bits(old_arr as usize));
+    let dead_twin = gc_malloc(
+        std::mem::size_of::<crate::closure::ClosureHeader>(),
+        GC_TYPE_CLOSURE,
+    );
+    unsafe {
+        init_test_closure(dead_twin);
+    }
+    let cycles = gc_collection_count();
     unsafe {
         *elements = ptr_bits(malloc_child as usize);
     }
@@ -55,6 +65,11 @@ fn test_copying_minor_old_to_malloc_child_survives_sweep() {
         steps_before: Some(GcStepSnapshot::current()),
     });
 
+    assert!(gc_collection_count() > cycles, "a collection ran");
+    assert!(
+        !malloc_user_ptr_tracked(dead_twin),
+        "the collection swept the malloc objects"
+    );
     assert!(
         malloc_user_ptr_tracked(malloc_child),
         "malloc child referenced only by a clean old parent must survive \
@@ -68,7 +83,7 @@ fn test_copying_minor_old_to_malloc_child_survives_sweep() {
 // it on the very next minor.
 #[test]
 fn test_copying_minor_old_to_malloc_nursery_grandchild_survives() {
-    let _guard = CopyingNurseryTestGuard::new(0);
+    let _guard = CopyingNurseryTestGuard::new(1);
     let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     activate_malloc_registry_for_tests();
 
@@ -80,6 +95,16 @@ fn test_copying_minor_old_to_malloc_nursery_grandchild_survives() {
     let capture_slot =
         unsafe { init_test_closure_with_one_capture(malloc_child, ptr_bits(grandchild)) };
     let (old_arr, elements) = unsafe { alloc_old_test_array(1) };
+    // The sweep of malloc objects is a full collection: the old parent needs a root.
+    js_shadow_slot_set(0, ptr_bits(old_arr as usize));
+    let dead_twin = gc_malloc(
+        std::mem::size_of::<crate::closure::ClosureHeader>(),
+        GC_TYPE_CLOSURE,
+    );
+    unsafe {
+        init_test_closure(dead_twin);
+    }
+    let cycles = gc_collection_count();
     unsafe {
         *elements = ptr_bits(malloc_child as usize);
     }
@@ -95,6 +120,11 @@ fn test_copying_minor_old_to_malloc_nursery_grandchild_survives() {
         steps_before: Some(GcStepSnapshot::current()),
     });
 
+    assert!(gc_collection_count() > cycles, "a collection ran");
+    assert!(
+        !malloc_user_ptr_tracked(dead_twin),
+        "the collection swept the malloc objects"
+    );
     assert!(
         malloc_user_ptr_tracked(malloc_child),
         "malloc parent must survive the minor via the remembered edge"
@@ -267,16 +297,9 @@ fn nursery_regexp_that_dies_young_is_finalized_by_the_copied_minor() {
     set_regexp_expando(dead_addr, "tag", crate::value::JSValue::number(7.0));
     set_regexp_expando(live_addr, "tag", crate::value::JSValue::number(42.0));
     fn programs() -> usize {
-        let mut cursor =
-            crate::arena::ArenaObjectCursor::new(crate::arena::ArenaWalkOrder::Address);
-        let mut remaining = usize::MAX;
-        let mut count = 0;
-        while let Some((header, _)) = cursor.next_budgeted(&mut remaining) {
-            if unsafe { (*(header as *const GcHeader)).obj_type == GC_TYPE_REGEX_PROGRAM } {
-                count += 1;
-            }
-        }
-        count
+        crate::gc::tests::support::count_cells(|header, _| unsafe {
+            (*header).obj_type == GC_TYPE_REGEX_PROGRAM
+        })
     }
     let dead_program = crate::regex::test_regexp_program_address(dead);
     let live_program = crate::regex::test_regexp_program_address(live);

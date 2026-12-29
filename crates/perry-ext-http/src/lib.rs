@@ -694,6 +694,14 @@ impl ClientRequestHandle {
     }
 }
 
+/// Emit the destroy hook of the request's provider and forget its id. The id
+/// is the address of the provider's state cell, which lives until this call:
+/// kept longer, it could name the state of another resource made there.
+pub(crate) fn destroy_request_provider(request: Handle, async_id: u64) {
+    with_handle_mut::<ClientRequestHandle, _, _>(request, |request| request.async_id = 0);
+    unsafe { js_async_hooks_provider_destroy(async_id) };
+}
+
 fn make_request_handle(
     method: String,
     url: String,

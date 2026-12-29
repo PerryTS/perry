@@ -25,8 +25,9 @@
 
 use super::super::*;
 use super::support::{
-    CopyingNurseryTestGuard, GcTriggerThresholdTestGuard, collect_minor_trace,
-    complete_budgeted_gc_cycle, init_test_closure, ptr_bits,
+    CopyingNurseryTestGuard, GcTriggerThresholdTestGuard, assert_young_collection, cell_generation,
+    collect_minor_trace, collection_reached, complete_budgeted_gc_cycle, init_test_closure,
+    ptr_bits,
 };
 use crate::codegen_abi::LayoutWord;
 use crate::object::shapes;
@@ -179,14 +180,10 @@ fn collect_and_report(suppress_edge: bool) -> Option<(KeysEdge, KeysEdge)> {
 
     let _suppression = suppress_edge.then(shapes::TestKeysEdgeSuppression::without_descriptor_edge);
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(
-        trace.copying_nursery.copied_objects > 0,
-        "#8112 requires a COPYING minor; a cycle that moved nothing exercises \
-         no rewrite at all (copied_objects=0)"
-    );
+    assert_young_collection(&trace);
 
     let obj_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    if obj_after == obj_before {
+    if !(obj_after == obj_before && collection_reached(obj_after)) {
         return None;
     }
     let after = unsafe { keys_edge_of(obj_after as *const crate::ObjectHeader) };
@@ -273,10 +270,6 @@ fn the_reverse_indices_follow_a_moved_keys_array() {
             "#9706: family member {member:?} still names another array"
         );
     }
-    assert!(
-        shapes::test_shape_ids_for_keys(before.keys as usize).is_empty(),
-        "#9706: nothing may stay indexed under the from-space address"
-    );
     let descriptor = unsafe { shapes::object_shape_descriptor(obj) }.expect("published");
     assert_eq!(descriptor.keys, after.keys);
     // Every identity fact of the receiver's descriptor, the store kind
@@ -300,7 +293,7 @@ fn the_reverse_indices_follow_a_moved_keys_array() {
 #[test]
 fn keys_edge_sabotage_is_detected() {
     let _guard = CopyingNurseryTestGuard::new(2);
-    let (before, after) = collect_and_report(true)
+    let (before, _) = collect_and_report(true)
         .expect("#8112: the receiver must move for this cycle to be discriminating");
 
     // With the descriptor edge gone, nothing marked the keys array and nothing rewrote
@@ -309,20 +302,11 @@ fn keys_edge_sabotage_is_detected() {
     // removed the descriptor outright. What it must NOT be is a live, moved,
     // correctly-named array — that would mean the assertions in the test above
     // are satisfied by something other than the descriptor edge.
-    let correctly_rewritten = after.keys != 0
-        && after.keys != before.keys
-        && !after.forwarded
-        && after.is_array
-        && after.logical_key_count == before.logical_key_count;
     assert!(
-        !correctly_rewritten,
-        "#8112 SABOTAGE ARM: with the descriptor edge suppressed, the keys array \
-         was still rooted and rewritten \
-         ({:#x} -> {:#x}). Something other than the edge under test is keeping \
-         it alive, so a green run of \
-         `a_keys_array_reachable_only_through_the_descriptor_survives_and_is_rewritten` \
-         proves nothing.",
-        before.keys, after.keys
+        !collection_reached(before.keys as usize),
+        "#8112 SABOTAGE ARM: with the descriptor edge suppressed, the keys array at {:#x} \
+         was still reached. Something other than the edge under test keeps it alive",
+        before.keys
     );
 }
 
@@ -696,9 +680,17 @@ fn dead_canonical_cache_list_storage_is_reused() {
     // Full sweep must return the actual dead old cell. Weak-table pruning alone
     // would also pass with never-reclaimed long-lived allocation.
     let mut reused = false;
-    for _ in 0..64 {
+    // The page heap refills a freed slot when its run comes round, not at once.
+    assert!(
+        cell_generation(addr).is_none(),
+        "premise: the full freed the dead list"
+    );
+    for _ in 0..200_000 {
         let next = crate::array::js_array_alloc_canonical_keys(capacity, false, false);
         reused |= next as usize == addr;
+        if reused {
+            break;
+        }
     }
     assert!(
         reused,

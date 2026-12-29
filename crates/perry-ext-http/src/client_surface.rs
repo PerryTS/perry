@@ -152,15 +152,12 @@ pub extern "C" fn js_http_status_message(handle: Handle) -> *mut StringHeader {
     if let Some(s) = crate::server::request_payload::get_str(handle, b"statusMessage") {
         return s;
     }
-    let mut out: *mut StringHeader = std::ptr::null_mut();
-    with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {
-        out = alloc_string(&res.status_message).as_raw();
-    });
-    if out.is_null() {
-        alloc_string("").as_raw()
-    } else {
-        out
-    }
+    // Copied out: a collection scans the payload, so nothing is allocated
+    // while it is borrowed.
+    let text =
+        with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| res.status_message.clone())
+            .unwrap_or_default();
+    alloc_string(&text).as_raw()
 }
 
 /// `res.headers` — returns a NaN-boxed object (bits returned as f64).
@@ -171,10 +168,11 @@ pub extern "C" fn js_http_response_headers(handle: Handle) -> f64 {
     if let Some(v) = crate::server::request_payload::get(handle, b"headers") {
         return v;
     }
-    let mut out = f64::from_bits(TAG_UNDEFINED);
-    with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {
-        out = build_response_headers_object(&res.headers);
-    });
+    // The object is built with the payload not borrowed: a collection scans it.
+    let out = with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| res.headers.clone())
+        .map_or(f64::from_bits(TAG_UNDEFINED), |raw| {
+            build_response_headers_object(&raw)
+        });
     if out.to_bits() == TAG_UNDEFINED {
         if let Some(server_out) = server_incoming_property(handle, "headers") {
             return server_out;
@@ -189,10 +187,11 @@ pub extern "C" fn js_http_response_trailers(handle: Handle) -> f64 {
     if let Some(v) = crate::server::request_payload::get(handle, b"trailers") {
         return v;
     }
-    let mut out = f64::from_bits(TAG_UNDEFINED);
-    with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {
-        out = build_response_headers_object(&res.trailers);
-    });
+    // The object is built with the payload not borrowed: a collection scans it.
+    let out = with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| res.trailers.clone())
+        .map_or(f64::from_bits(TAG_UNDEFINED), |raw| {
+            build_response_headers_object(&raw)
+        });
     if out.to_bits() == TAG_UNDEFINED {
         if let Some(server_out) = server_incoming_property(handle, "trailers") {
             return server_out;
@@ -252,10 +251,11 @@ pub extern "C" fn js_http_response_raw_headers(handle: Handle) -> f64 {
     if let Some(v) = crate::server::request_payload::get(handle, b"rawHeaders") {
         return v;
     }
-    let mut out = f64::from_bits(TAG_UNDEFINED);
-    with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {
-        out = crate::response_headers::build_raw_headers_array(&res.headers);
-    });
+    // The object is built with the payload not borrowed: a collection scans it.
+    let out = with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| res.headers.clone())
+        .map_or(f64::from_bits(TAG_UNDEFINED), |raw| {
+            crate::response_headers::build_raw_headers_array(&raw)
+        });
     if out.to_bits() == TAG_UNDEFINED {
         if let Some(server_out) = server_incoming_property(handle, "rawHeaders") {
             return server_out;

@@ -749,7 +749,6 @@ pub fn finish_full() {
         h.free_run(run, run_pages(run));
     }
     prune_queues(h, stale);
-    h.release_empty();
     h.young_large.clear();
     h.old_bytes = old;
     h.old_after_full = old;
@@ -760,7 +759,12 @@ pub fn finish_full() {
         h.note_window_share(h.window_at_full, new.bytes);
     }
     // No survivor is left: every reached cell is old.
-    h.outcome = super::YoungOutcome::NONE;
+    // Empty regions are still mapped: the collector calls `release_empty`,
+    // which reads the pages this window took from the pool.
+    h.outcome = super::YoungOutcome {
+        pool_pages: h.pool_taken,
+        ..super::YoungOutcome::NONE
+    };
     h.pool_taken = 0;
     h.young_bytes = 0;
     h.mode = Mode::Idle;
@@ -994,7 +998,14 @@ pub fn collect_end(host: &mut dyn Host) {
 }
 
 /// A whole full collection for a host that leaves the trace to the heap.
+/// Every empty region is unmapped.
 pub fn collect_full(host: &mut dyn Host) {
+    collect_full_before(host, None);
+}
+
+/// As [`collect_full`], before a window of nursery limit `next_limit`
+/// ([`super::release_empty`]).
+pub fn collect_full_before(host: &mut dyn Host, next_limit: Option<usize>) {
     begin_full();
     let mut work: Vec<usize> = Vec::new();
     host.roots(Kind::Full, &mut |v| {
@@ -1012,6 +1023,7 @@ pub fn collect_full(host: &mut dyn Host) {
     super::cmark::check_after_trace();
     for_each_dead_finalizable(&mut |c| host.finalize(c));
     finish_full();
+    super::release_empty(next_limit);
     if check {
         verify(When::AfterCollection, Some(host));
     }

@@ -158,9 +158,11 @@ fn image_atom_survives_without_a_scanner() {
     let hash = crate::object::key_bytes_hash(bytes.as_ptr(), bytes.len());
     let atom = crate::string::js_string_pool_atom(bytes.as_ptr(), bytes.len() as u32, hash, 0);
     assert_eq!(
-        crate::arena::classify_heap_space(atom as usize),
-        crate::arena::HeapSpace::Longlived
+        crate::gc::tests::support::cell_generation(atom as usize),
+        Some(crate::pheap::Gen::Old),
+        "born old"
     );
+    let twin = young_leaf();
     let header = unsafe { header_from_user_ptr(atom.cast()) };
     assert_ne!(unsafe { (*header).gc_flags } & GC_FLAG_PINNED, 0);
     assert_eq!(unsafe { (*header).gc_flags } & GC_FLAG_INTERNED, 0);
@@ -168,6 +170,16 @@ fn image_atom_survives_without_a_scanner() {
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert_young_collection(&trace);
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    assert_eq!(
+        crate::gc::tests::support::cell_generation(twin),
+        None,
+        "the full frees an unrooted young cell"
+    );
+    assert_eq!(
+        crate::gc::tests::support::cell_generation(atom as usize),
+        Some(crate::pheap::Gen::Old),
+        "and keeps the image atom"
+    );
     assert_eq!(
         crate::string::atom_lookup(bytes, hash),
         Some(atom as *const _)
@@ -196,10 +208,22 @@ fn non_atom_pool_literals_are_immortal_image_strings() {
         let string =
             crate::string::js_string_pool_atom(bytes.as_ptr(), bytes.len() as u32, hash, wtf8);
         assert_eq!(
-            crate::arena::classify_heap_space(string as usize),
-            crate::arena::HeapSpace::Longlived
+            crate::gc::tests::support::cell_generation(string as usize),
+            Some(crate::pheap::Gen::Old),
+            "born old"
         );
+        let twin = young_leaf();
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+        assert_eq!(
+            crate::gc::tests::support::cell_generation(twin),
+            None,
+            "the full frees an unrooted young cell"
+        );
+        assert_eq!(
+            crate::gc::tests::support::cell_generation(string as usize),
+            Some(crate::pheap::Gen::Old),
+            "and keeps the image string"
+        );
         unsafe {
             assert_string_bytes(string, bytes);
         }

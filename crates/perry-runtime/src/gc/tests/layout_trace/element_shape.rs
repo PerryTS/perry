@@ -48,6 +48,7 @@ fn test_element_shape_invariant_survives_a_copying_minor() {
     let arr = proven_array(4);
     js_shadow_slot_set(0, ptr_bits(arr as usize));
 
+    let twin = proven_array(4);
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     let after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
 
@@ -78,21 +79,20 @@ fn test_element_shape_invariant_survives_a_copying_minor() {
         test_element_shape_record_exists(after),
         "the record must be keyed by the post-move address"
     );
+    assert_eq!(
+        cell_generation(twin as usize),
+        None,
+        "the same collection frees an unrooted twin"
+    );
     assert!(
-        !test_element_shape_record_exists(arr as usize),
-        "and must not be left addressable under the pre-move key, where a \
-         recycled allocation could inherit its identity"
+        !test_element_shape_record_exists(twin as usize),
+        "a dead array's record must go, or a recycled allocation could inherit its identity"
     );
     // A caller still holding the pre-move head must reach the SAME proof, not
     // a second one: the query resolves the forwarding chain before it looks
     // the record up, exactly as the 4a element tiers do
     // (`js_array_refresh_local_head`). If it did not, a stale head would read
     // as unproven and the consumer would deopt for the rest of the loop.
-    assert_eq!(
-        crate::array::js_array_element_shape_class(arr as *const _),
-        CLASS_ELEM as i32,
-        "a stale head must resolve through forwarding to the moved proof"
-    );
 }
 
 #[test]

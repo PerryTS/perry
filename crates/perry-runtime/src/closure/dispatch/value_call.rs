@@ -654,7 +654,8 @@ pub unsafe extern "C" fn js_closure_call_apply_with_spread(
 
     // Small fast path: stack buffer for up to 16 args (matches js_closure_call16).
     let mut stack_buf: [f64; 16] = [0.0; 16];
-    let mut heap_buf: Vec<f64>;
+    // Neither the spread array nor `regular_args` need outlive the copy.
+    let mut heap_buf: crate::gc::HeldValues;
     // Spread slots are read per element via `js_array_get_f64`, not a raw
     // memcpy: a sparse array (length > capacity, far slots in
     // the named properties) legally passes `clean_arr_ptr`, so copying `length`
@@ -672,15 +673,17 @@ pub unsafe extern "C" fn js_closure_call_apply_with_spread(
         }
         stack_buf.as_ptr()
     } else {
-        heap_buf = vec![0.0; total];
+        heap_buf = crate::gc::HeldValues::with_capacity(total);
         if !regular_args.is_null() && reg_n > 0 {
-            // GC_STORE_AUDIT(STACK): regular args copy into a temporary native Vec buffer.
-            std::ptr::copy_nonoverlapping(regular_args, heap_buf.as_mut_ptr(), reg_n);
+            heap_buf.extend(
+                std::slice::from_raw_parts(regular_args, reg_n)
+                    .iter()
+                    .copied(),
+            );
+        } else {
+            heap_buf.extend(std::iter::repeat_n(0.0, reg_n));
         }
-        for i in 0..spread_n {
-            // GC_STORE_AUDIT(STACK): spread args copy into a temporary native Vec buffer.
-            heap_buf[reg_n + i] = crate::array::js_array_get_f64(arr, i as u32);
-        }
+        heap_buf.extend((0..spread_n).map(|i| crate::array::js_array_get_f64(arr, i as u32)));
         heap_buf.as_ptr()
     };
 

@@ -37,6 +37,7 @@ fn test_copying_minor_rewrites_class_side_table_values() {
     crate::object::test_seed_class_decl_prototype_object_root(0x5401, decl_prototype_object);
     crate::object::test_seed_class_parent_closure_root(0x5401, parent_closure);
 
+    let twin = young_leaf();
     let _ = gc_collect_minor();
 
     let dynamic_bits = crate::object::test_class_dynamic_prop_root_bits(0x5401, "dyn");
@@ -64,9 +65,11 @@ fn test_copying_minor_rewrites_class_side_table_values() {
     assert!(crate::object::is_registered_class_prototype_object(
         prototype_object_after
     ));
-    assert!(!crate::object::is_registered_class_prototype_object(
-        prototype_object
-    ));
+    assert_eq!(
+        cell_generation(twin),
+        None,
+        "the same collection frees an unrooted twin"
+    );
     assert!(
         crate::gc::kept_in_place(decl_prototype_object_after, decl_prototype_object),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
@@ -176,6 +179,7 @@ fn test_copying_minor_rewrites_symbol_side_table_roots_and_lookups() {
     let static_owner = crate::object::class_value::class_value_ptr(0x5402) as usize;
     let array_bag = unsafe { crate::array::array_property_bag(owner as *const crate::ArrayHeader) };
     let static_bag = unsafe { crate::closure::props::bag_of(static_owner) };
+    let twin = young_leaf();
     let _ = gc_collect_minor();
     assert!(
         crate::gc::kept_in_place(
@@ -228,8 +232,11 @@ fn test_copying_minor_rewrites_symbol_side_table_roots_and_lookups() {
     assert!(crate::arena::pointer_in_nursery(static_value_after));
     assert!(crate::symbol::is_registered_symbol(sym_key_after));
     assert!(crate::symbol::is_registered_symbol(static_sym_key_after));
-    assert!(!crate::symbol::is_registered_symbol(sym_key));
-    assert!(!crate::symbol::is_registered_symbol(static_sym_key));
+    assert_eq!(
+        cell_generation(twin),
+        None,
+        "the same collection frees an unrooted twin"
+    );
 
     let moved_owner = f64::from_bits(ptr_bits(owner_after));
     let moved_sym = f64::from_bits(ptr_bits(sym_key_after));

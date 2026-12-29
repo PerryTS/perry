@@ -48,6 +48,17 @@ fn live_large_array_is_promoted_by_identity_and_remembers_its_young_child() {
         crate::array::js_array_set_f64_extend(arr, 0, f64::from_bits(ptr_bits(child as usize)));
         let trace = collect_minor_trace(GcTriggerKind::Direct);
         assert_young_collection(&trace);
+        // A cell is old after two young collections. A child written between
+        // them stays young when the container becomes old.
+        assert!(
+            crate::gc::kept_in_place(slot_value(arr, 0), child as usize),
+            "the collection must have reached the first child"
+        );
+        let child = small_array();
+        crate::array::js_array_set_f64_extend(arr, 0, f64::from_bits(ptr_bits(child as usize)));
+        let trace = collect_minor_trace(GcTriggerKind::Direct);
+        assert_young_collection(&trace);
+        assert_eq!(cell_generation(p), Some(crate::pheap::Gen::Old));
         assert_eq!(
             (js_shadow_slot_get(0) & POINTER_MASK) as usize,
             p,
@@ -106,6 +117,12 @@ fn old_parent_retains_young_large_array_and_a_later_full_reclaims_it() {
         runtime_write_barrier_slot(old as usize, elements as usize, ptr_bits(p));
         assert!(remembered_child_needs_tracking(p));
         let _ = collect_minor_trace(GcTriggerKind::Direct);
+        let _ = collect_minor_trace(GcTriggerKind::Direct);
+        assert_eq!(
+            cell_generation(p),
+            Some(crate::pheap::Gen::Old),
+            "old after two young collections"
+        );
         assert_eq!((*elements & POINTER_MASK) as usize, p);
         assert_eq!(
             crate::arena::classify_heap_generation(p),
@@ -148,14 +165,17 @@ fn growth_past_the_cutoff_forwards_into_young_large_storage() {
         );
         let trace = collect_minor_trace(GcTriggerKind::Direct);
         assert_young_collection(&trace);
-        assert_eq!(
-            (js_shadow_slot_get(0) & POINTER_MASK) as usize,
-            g,
-            "root rewritten past the stub"
+        assert!(
+            crate::gc::kept_in_place(js_shadow_slot_get(0), source as usize),
+            "the root still names the stub"
         );
-        assert_eq!(
-            crate::arena::classify_heap_generation(g),
-            HeapGeneration::Old
+        assert!(
+            collection_reached(g),
+            "the grown array is reached through the stub"
+        );
+        assert!(
+            collection_reached(child as usize),
+            "the element is reached through the grown array"
         );
         let kept = slot_value(grown, 1);
         assert_eq!(crate::array::js_array_get_f64(kept as *mut _, 0), 42.0);
@@ -164,6 +184,8 @@ fn growth_past_the_cutoff_forwards_into_young_large_storage() {
         let big = large_array();
         js_shadow_slot_set(0, ptr_bits(big as usize));
         let bigger = crate::array::js_array_grow(big, 2 * LARGE_CAPACITY) as usize;
+        // Nothing names the stub from here on: the root names the grown array.
+        js_shadow_slot_set(0, ptr_bits(bigger));
         assert_eq!(
             crate::arena::classify_heap_generation(bigger),
             HeapGeneration::Nursery
@@ -171,12 +193,13 @@ fn growth_past_the_cutoff_forwards_into_young_large_storage() {
         let _ = collect_minor_trace(GcTriggerKind::Direct);
         assert_eq!((js_shadow_slot_get(0) & POINTER_MASK) as usize, bigger);
         assert_eq!(
-            crate::arena::classify_heap_space(big as usize),
-            HeapSpace::Unknown
+            cell_generation(big as usize),
+            None,
+            "the unnamed stub dies at the minor"
         );
-        assert_eq!(
-            crate::arena::classify_heap_generation(bigger),
-            HeapGeneration::Old
+        assert!(
+            collection_reached(bigger),
+            "the grown large array is reached"
         );
     })
     .join()

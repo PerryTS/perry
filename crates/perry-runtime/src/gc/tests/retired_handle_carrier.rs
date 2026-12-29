@@ -34,21 +34,23 @@ fn a_full_after_a_full_survives_retired_owned_handles() {
         );
     }
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
-    let old_in_use = crate::arena::old_gen_in_use_bytes();
-    GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(old_in_use));
-    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
-    let mut result = JsGcStepResult::default();
+    let twin = young_leaf();
+    full_collection_precise();
     assert_eq!(
-        js_gc_step_work_units(1, &mut result),
-        JS_GC_STEP_STATUS_ACTIVE
+        cell_generation(twin),
+        None,
+        "the second full frees an unrooted twin"
     );
-    complete_budgeted_gc_cycle();
     for i in 0..24 {
         let bits = crate::object::js_object_get_field_by_name(
             rooted.get_raw_mut_ptr::<ObjectHeader>(),
             key(&format!("k{i}")),
         )
         .bits();
+        assert!(
+            collection_reached((bits & POINTER_MASK) as usize),
+            "field {i}'s string survived both fulls"
+        );
         unsafe {
             assert_string_bytes(
                 (bits & POINTER_MASK) as *const crate::StringHeader,

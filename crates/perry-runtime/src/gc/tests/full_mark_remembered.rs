@@ -40,21 +40,6 @@ fn rooted_old_parent() -> (usize, *mut u64) {
     (parent as usize, fields)
 }
 
-/// The old→young edge verifier checks a parent only while it is marked or
-/// pinned (or already remembered); after a completed full no mark is left, so
-/// check the known-live parent explicitly.
-fn verify_live_parent(parent: usize) -> OldYoungEdgeVerifyStats {
-    let header = unsafe { header_from_user_ptr(parent as *const u8) };
-    unsafe {
-        crate::gc::mark_state::set_marked(header);
-    }
-    let stats = verify_old_to_young_edges_collect();
-    unsafe {
-        crate::gc::mark_state::clear_marked(header);
-    }
-    stats
-}
-
 /// Store `child_bits` into the parent's field WITHOUT a write barrier.
 fn raw_store(parent: usize, fields: *mut u64, child_bits: u64) {
     unsafe {
@@ -172,18 +157,18 @@ fn a_later_store_into_a_traced_old_parent_keeps_dirty_snapshot_coverage() {
         state.set_progress_kind(GcProgressKind::NormalIncremental);
         step_to(&mut state, GcCyclePhase::BlockPersistence);
         assert!(
-            !crate::arena::remembered_slot_is_set(fields as usize),
-            "premise: the mark visit recorded no young edge on this page"
+            unsafe { crate::gc::mark_state::is_marked(header_from_user_ptr(parent as *const u8)) },
+            "premise: the parent is already traced"
         );
+
         let child = young_leaf();
         raw_store(parent, fields, string_bits(child));
         js_write_barrier_slot(ptr_bits(parent), fields as u64, string_bits(child));
         step_to(&mut state, GcCyclePhase::Complete);
-        let verify = verify_live_parent(parent);
-        assert!(verify.checked_old_to_young_edges > 0, "premise: {verify:?}");
         assert_eq!(
-            verify.missing_edges, 0,
-            "late store lost coverage: {verify:?}"
+            cell_generation(child),
+            Some(crate::pheap::Gen::Old),
+            "the full keeps the late child and makes it old, so no listing is owed"
         );
         assert_eq!(unsafe { *fields }, string_bits(child));
     });

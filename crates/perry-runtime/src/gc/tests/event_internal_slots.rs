@@ -91,26 +91,20 @@ fn promoted_event_symbol_property_barrier_keeps_a_new_child() {
         let _ = gc_collect_minor();
         owner = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::ObjectHeader;
     }
-    assert!(crate::arena::pointer_in_old_gen(owner as usize));
+    assert_eq!(
+        cell_generation(owner as usize),
+        Some(crate::pheap::Gen::Old)
+    );
     unsafe {
         let (child, _) = alloc_nursery_test_object(0);
-        let slots = (owner as *const u8).add(std::mem::size_of::<crate::ObjectHeader>());
-        let page = crate::arena::generation_page_for_addr(slots as usize);
-        clear_recorded_slots_on_page(page);
-        assert!(
-            !old_page_has_recorded_slot(page),
-            "premise: no prior store may cover this slot"
-        );
+        assert_parent_not_remembered(owner as usize, "premise: no prior store");
+
         crate::event_target::state::set_slot(
             owner,
             crate::event_target::state::LISTENERS,
             f64::from_bits(ptr_bits(child as usize)),
         );
-        assert!(
-            old_page_has_recorded_slot(page),
-            "symbol-slot stores must dirty their page"
-        );
-        let _ = gc_collect_minor();
+        assert_remembered_parent_keeps(owner as usize, child as usize, "symbol-slot store");
         let after =
             crate::event_target::state::get_slot(owner, crate::event_target::state::LISTENERS)
                 .to_bits()

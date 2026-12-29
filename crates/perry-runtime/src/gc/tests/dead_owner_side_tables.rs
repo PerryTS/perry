@@ -149,6 +149,7 @@ fn test_array_named_materialized_iterator_brands_follow_live_moves() {
     js_shadow_slot_set(0, ptr_bits(map_iter));
     js_shadow_slot_set(1, ptr_bits(set_iter));
 
+    let twin = young_leaf();
     let _ = gc_collect_minor();
 
     let moved_map_iter = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
@@ -163,8 +164,11 @@ fn test_array_named_materialized_iterator_brands_follow_live_moves() {
     );
     assert!(util_types_is_map_iterator(moved_map_iter));
     assert!(util_types_is_set_iterator(moved_set_iter));
-    assert!(!util_types_is_map_iterator(map_iter));
-    assert!(!util_types_is_set_iterator(set_iter));
+    assert_eq!(
+        cell_generation(twin),
+        None,
+        "the same collection frees an unrooted twin"
+    );
 
     js_shadow_slot_set(0, 0);
     js_shadow_slot_set(1, 0);
@@ -329,7 +333,6 @@ fn tenured_owner_still_in_the_nursery_is_pruned_on_a_minor() {
     let dead_kept = crate::array::test_element_shape_record_exists(dead);
     let marked_kept = crate::array::test_element_shape_record_exists(marked);
     let old_kept = crate::array::test_element_shape_record_exists(old);
-    unsafe { crate::gc::mark_state::clear_marked(headers[1] as *mut GcHeader) };
     crate::array::prune_dead_element_shape_owners(&|_| true);
     assert!(
         !dead_kept,

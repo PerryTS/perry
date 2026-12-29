@@ -342,6 +342,21 @@ fn test_registry_tracks_holder_across_three_moving_minors() {
         prev_map = map_now;
     }
 
+    // The key that died on cycle 3 had survived two young collections, so it
+    // is old: only a full drops it.
+    let temp = temp_key as usize;
+    assert_eq!(
+        cell_generation(temp),
+        Some(crate::pheap::Gen::Old),
+        "premise: the dead key is old"
+    );
+    let cycles = gc_collection_count();
+    full_collection_precise();
+    assert!(gc_collection_count() > cycles);
+    assert!(
+        cell_generation(temp).is_none(),
+        "premise: the full freed the dead key"
+    );
     let map_after = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::ObjectHeader;
     let entries = crate::weakref::weak_collection_entries(map_after);
     assert_eq!(
@@ -662,10 +677,9 @@ fn test_copied_minor_finreg_promoted_live_target_not_collected() {
     );
 }
 
-/// An old registry whose young target dies in a copied minor: the minor cannot
-/// queue the job (it never marks the old registry, which may be dead), but it
-/// must clear the cell. Left set, the slot names from-space that the flip hands
-/// back to new objects, and the full collection judges whatever lives there.
+/// An old registry whose young target dies in a young collection: the
+/// collection reaches the registry through its root or the remembered list,
+/// clears the cell and queues the cleanup job once.
 #[test]
 fn test_copied_minor_clears_young_dead_target_of_old_registry() {
     let _guard = CopyingNurseryTestGuard::new(1);
@@ -688,21 +702,26 @@ fn test_copied_minor_clears_young_dead_target_of_old_registry() {
     let reg_v = f64::from_bits(js_shadow_slot_get(0));
     assert_eq!(
         crate::weakref::test_support::finreg_cell_states(reg_v),
-        [crate::weakref::FinregCellState::Collected],
-        "the copied minor must clear the dead young target of an old registry"
+        [crate::weakref::FinregCellState::Queued],
+        "the young collection must clear the dead young target of an old registry and queue its job"
     );
-    assert_eq!(crate::weakref::pending_finalization_jobs_count(), 0);
+    assert_eq!(crate::weakref::pending_finalization_jobs_count(), 1);
 
     crate::gc::js_gc_collect();
     assert_eq!(
         crate::weakref::test_support::finreg_cell_states(f64::from_bits(js_shadow_slot_get(0))),
         [crate::weakref::FinregCellState::Queued],
-        "the full collection queues the cleared cell of the live registry"
+        "the full collection keeps the queued cell of the live registry"
+    );
+    assert_eq!(
+        crate::weakref::pending_finalization_jobs_count(),
+        1,
+        "the full must not queue the job a second time"
     );
 }
 
-/// The non-copying minor frees dead young objects too, so it owes an old
-/// registry it did not mark the same clearing, with the job left to a full.
+/// The same with a pinned young object among the roots: it does not change
+/// what the young collection owes the old registry.
 #[test]
 fn test_fallback_minor_clears_young_dead_target_of_old_registry() {
     let _guard = CopyingNurseryTestGuard::new(2);
@@ -741,14 +760,19 @@ fn test_fallback_minor_clears_young_dead_target_of_old_registry() {
     let _ = young_collection_trace();
     assert_eq!(
         crate::weakref::test_support::finreg_cell_states(registry()),
-        [crate::weakref::FinregCellState::Collected],
-        "the fallback minor must clear the dead young target of an old registry"
+        [crate::weakref::FinregCellState::Queued],
+        "a young collection beside a pinned object must clear the dead young target of an old registry and queue its job"
     );
-    assert_eq!(crate::weakref::pending_finalization_jobs_count(), 0);
+    assert_eq!(crate::weakref::pending_finalization_jobs_count(), 1);
 
     crate::gc::js_gc_collect();
     assert_eq!(
         crate::weakref::test_support::finreg_cell_states(registry()),
         [crate::weakref::FinregCellState::Queued]
+    );
+    assert_eq!(
+        crate::weakref::pending_finalization_jobs_count(),
+        1,
+        "the full must not queue the job a second time"
     );
 }

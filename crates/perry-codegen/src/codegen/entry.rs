@@ -802,6 +802,8 @@ pub(super) fn compile_module_entry(
             }
             if write_barriers_enabled() {
                 blk.call_void("js_gc_write_barriers_emitted", &[(I32, "1")]);
+            } else {
+                blk.call_void("js_gc_write_barriers_omitted", &[]);
             }
             // macOS `.app` assets live in `Contents/Resources/`, but a Finder
             // launch starts at CWD=`/`. chdir there before any user code or

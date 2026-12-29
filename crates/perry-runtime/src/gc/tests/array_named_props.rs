@@ -99,7 +99,12 @@ fn test_array_named_dead_owner_cannot_leak_property_across_eden_page_reuse() {
     // property — the flag word is zeroed by the allocator and the reserve is
     // INSIDE the allocation, so there is no address-keyed state to inherit.
     let mut recycled = false;
-    for _ in 0..8 {
+    assert!(
+        cell_generation(dead_addr).is_none(),
+        "premise: the collection freed the dead owner"
+    );
+    // The page heap refills the freed slot when its run comes round.
+    for _ in 0..200_000 {
         let candidate = crate::array::js_array_alloc(0);
         assert!(
             unsafe { crate::array::array_named_property_get_by_name(candidate, "inherited") }
@@ -111,7 +116,10 @@ fn test_array_named_dead_owner_cannot_leak_property_across_eden_page_reuse() {
             (false, 0, 0),
             "the allocator zeroes the flag word, so the reserve does not outlive its owner"
         );
-        recycled |= (candidate as usize).abs_diff(dead_addr) < 4096;
+        recycled |= candidate as usize == dead_addr;
+        if recycled {
+            break;
+        }
     }
     assert!(
         recycled,

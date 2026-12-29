@@ -288,3 +288,48 @@ console.log(bad === 0 ? "CLONE_STRESS_OK" : "CLONE_STRESS_CORRUPT " + bad);
     let run = compile_and_run(&source);
     assert_ok_output(&run, "CLONE_STRESS_OK\n");
 }
+
+/// A program compiled with write barriers off, run by a process that knows
+/// nothing of that choice, must not lose the young values its old objects hold.
+#[test]
+fn program_compiled_without_barriers_keeps_old_to_young_edges() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let entry = dir.path().join("main.ts");
+    let output = dir.path().join("main_bin");
+    let source = r#"
+class Box { v: any; constructor() { this.v = null; } }
+const N = 2000;
+const boxes: Box[] = [];
+for (let i = 0; i < N; i++) boxes.push(new Box());
+let sink: any = null;
+function churn(n: number) { let l: any = null; for (let i = 0; i < n; i++) l = i % 1000 ? { i, l } : null; sink = l; }
+churn(3000000);
+let bad = 0;
+for (let r = 0; r < 3; r++) {
+  for (let i = 0; i < N; i++) boxes[i].v = { r, i, s: "v" + i };
+  churn(1500000);
+  for (let i = 0; i < N; i++) { const v = boxes[i].v; if (!v || v.r !== r || v.i !== i || v.s !== "v" + i) bad++; }
+}
+console.log("bad", bad);
+"#;
+    std::fs::write(&entry, source).expect("write entry");
+    let compile = Command::new(perry_bin())
+        .current_dir(dir.path())
+        .env("PERRY_WRITE_BARRIERS", "0")
+        .arg("compile")
+        .arg(&entry)
+        .arg("-o")
+        .arg(&output)
+        .output()
+        .expect("run perry compile");
+    assert!(
+        compile.status.success(),
+        "perry compile failed: {}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let mut run = Command::new(&output);
+    run.env_remove("PERRY_WRITE_BARRIERS");
+    let run = run_compiled_binary_with_timeout(run, COMPILED_BINARY_TIMEOUT);
+    assert!(run.status.success(), "status {:?}", run.status);
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "bad 0");
+}

@@ -11,15 +11,22 @@ use super::{ClassState, EMPTY, Heap, STATES, heap, state, verify, young_due};
 /// most `MAX_SMALL_BYTES`). `finalize`: the kind has a finalize hook.
 #[inline]
 pub fn state_of(total: usize, finalize: bool) -> usize {
-    class_of(total) as usize + if finalize { SMALL_CLASSES } else { 0 }
+    state_id(class_of(total), finalize)
 }
 
-/// A new cell of state `id`, uninitialised (zero header word on finalize
+/// The allocation state of `class`.
+#[inline]
+pub fn state_id(class: u8, finalize: bool) -> usize {
+    class as usize + if finalize { SMALL_CLASSES } else { 0 }
+}
+
+/// A new cell of `class`, uninitialised (zero header word on finalize
 /// pages). Never fails and never collects: the caller runs its trigger first.
 #[inline]
-pub fn alloc_small(id: usize) -> *mut u8 {
+pub fn alloc_small(class: u8, finalize: bool) -> *mut u8 {
+    let id = state_id(class, finalize);
     let st = state(id);
-    let bytes = cell_bytes((id % SMALL_CLASSES) as u8);
+    let bytes = cell_bytes(class);
     unsafe {
         if (*st).offset + bytes > (*st).limit {
             refill_slow(id);
@@ -33,13 +40,13 @@ pub fn alloc_small(id: usize) -> *mut u8 {
 /// As [`alloc_small`], but null when the state is empty and the nursery
 /// budget is spent (the caller must collect first).
 #[inline]
-pub fn try_alloc_small(id: usize) -> *mut u8 {
-    let st = state(id);
-    let bytes = cell_bytes((id % SMALL_CLASSES) as u8);
+pub fn try_alloc_small(class: u8, finalize: bool) -> *mut u8 {
+    let st = state(state_id(class, finalize));
+    let bytes = cell_bytes(class);
     if unsafe { (*st).offset + bytes > (*st).limit } && young_due() {
         return std::ptr::null_mut();
     }
-    alloc_small(id)
+    alloc_small(class, finalize)
 }
 
 /// Give state `id` its next free run. False, with the state unchanged, when
@@ -74,11 +81,20 @@ pub fn refill_quiet(id: usize) -> bool {
 
 /// A cell that is old from birth: its mark and age bits are set here; the
 /// caller writes the header with `GC_FLAG_TENURED`. Legal during a collection.
+///
+/// It never collects, so new memory (a large cell, a new run) owes the
+/// trigger: the next collecting birth asks it ([`super::needs_refill`]), or
+/// the creator does once the cell is complete (`gc::old_birth_point`).
 pub fn alloc_old(total: usize, finalize: bool) -> *mut u8 {
     if total > MAX_SMALL_BYTES {
+        heap().trigger_owed = true;
         return alloc_large(total, true, finalize);
     }
-    let c = alloc_small(state_of(total, finalize));
+    let class = class_of(total);
+    if super::needs_refill(class, finalize) {
+        heap().trigger_owed = true;
+    }
+    let c = alloc_small(class, finalize);
     let pg = Page::of(c as usize);
     let i = pg.slot_of(c as usize);
     unsafe {
@@ -201,6 +217,14 @@ fn refill_slow(id: usize) {
                     // (`finish_full` writes its TENURED). Independent of main's birth colour.
                     let birth_in_gc = h.mode != super::Mode::Idle;
                     let e = if birth_in_gc { s + 1 } else { e };
+                    #[cfg(feature = "pheap-audit")]
+                    let e = if super::audit::every_alloc() {
+                        s + 1
+                    } else {
+                        e
+                    };
+                    #[cfg(feature = "pheap-audit")]
+                    super::audit::note_refill();
                     (*st).offset = hb + s * bytes;
                     (*st).run_start = (*st).offset;
                     (*st).limit = hb + e * bytes;

@@ -175,7 +175,8 @@ pub(crate) unsafe fn call_vtable_method_value(
     // only the tail after the fixed formals, while the second contains every
     // supplied argument. Treating the flags as mutually exclusive bound the
     // first scalar argument directly to `user_rest`.
-    let adjusted_args_storage: Option<Vec<f64>>;
+    // The rest and `arguments` arrays have no other name after this block.
+    let adjusted_args_storage: Option<crate::gc::HeldValues>;
     let (call_args_ptr, call_args_len) = if needs_packed_args {
         let supplied_args: Vec<f64> = (0..args_len)
             .map(|i| arg_or_undefined(args_ptr, args_len, i))
@@ -206,7 +207,7 @@ pub(crate) unsafe fn call_vtable_method_value(
             None
         };
 
-        let mut args = Vec::with_capacity(param_count as usize);
+        let mut args = crate::gc::HeldValues::with_capacity(param_count as usize);
         for i in 0..fixed_params {
             args.push(
                 supplied_arg_handles

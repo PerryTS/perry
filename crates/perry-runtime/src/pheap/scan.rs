@@ -461,6 +461,10 @@ pub fn any_point() -> bool {
 /// `PHEAP_KEEPS=who` in scan mode.
 #[inline]
 pub fn who() -> bool {
+    #[cfg(feature = "pheap-audit")]
+    if super::audit::early() {
+        return scanning();
+    }
     scanning() && KEEPS.get() & KEEPS_WHO != 0
 }
 
@@ -489,6 +493,39 @@ pub fn test_visits_handles() -> bool {
 pub fn test_force_scan() {
     read_env();
     MODE.set(SCAN);
+    FORCED.set(true);
+}
+
+// The test itself chose the scan (`test_force_scan`).
+#[cfg(test)]
+#[thread_local]
+static FORCED: Tls<bool> = Tls::new(false);
+
+/// Unit tests: while this lives, `PHEAP_ROOTS=scan` of the environment does
+/// not hold on this thread. For a test that asserts an object's death: a dead
+/// frame's word may still name the object under the scan. A test that chose
+/// the scan itself keeps it.
+#[cfg(test)]
+pub struct NoStackGuard(u8);
+
+#[cfg(test)]
+impl NoStackGuard {
+    pub fn new() -> Self {
+        let before = mode();
+        if before == SCAN && !FORCED.get() {
+            MODE.set(PRECISE);
+        }
+        Self(before)
+    }
+}
+
+#[cfg(test)]
+impl Drop for NoStackGuard {
+    fn drop(&mut self) {
+        if !FORCED.get() {
+            MODE.set(self.0);
+        }
+    }
 }
 
 /// Unit tests: the scan of this thread reads no stack word and no register,

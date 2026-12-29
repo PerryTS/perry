@@ -217,6 +217,7 @@ pub fn declare_phase_b_arrays(module: &mut LlModule) {
     module.declare_function("js_shadow_slot_set", VOID, &[I32, I64]);
     module.declare_function("js_shadow_slot_bind", VOID, &[I32, PTR]);
     module.declare_function("js_gc_write_barriers_emitted", VOID, &[I32]);
+    module.declare_function("js_gc_write_barriers_omitted", VOID, &[]);
     // #6951: precise roots for expression temporaries the shadow stack has no
     // slot for — the argument accumulator of a variadic call, an operand
     // waiting for its sibling. Push before the collection point, read back

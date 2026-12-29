@@ -54,7 +54,7 @@ fn young(total: usize, finalize: bool) -> usize {
     let c = if total > MAX_SMALL_BYTES {
         alloc_large(total, false, finalize)
     } else {
-        alloc_small(state_of(total, finalize))
+        alloc_small(class_of(total), finalize)
     } as usize;
     init_obj(c, total, ARENA, fresh_id());
     c
@@ -252,7 +252,7 @@ impl Model {
         } else if total > MAX_SMALL_BYTES {
             alloc_large(total, false, finalize)
         } else {
-            alloc_small(state_of(total, finalize))
+            alloc_small(class_of(total), finalize)
         } as usize;
         let (extent, counted) = if total > MAX_SMALL_BYTES {
             let mut n = (16 + total).div_ceil(PAGE);
@@ -562,7 +562,7 @@ fn class_table_and_page_geometry() {
         assert!(hb + n * bytes <= PAGE && hb + (n + 1) * bytes > PAGE && hb <= 136);
         // A cell never starts at offset 16, which marks a large cell.
         assert!(hb >= 32);
-        let pg = page::Page(alloc_small(c) as usize & !(PAGE - 1));
+        let pg = page::Page(alloc_small(c as u8, false) as usize & !(PAGE - 1));
         for off in hb..hb + n * bytes {
             assert_eq!(pg.slot_of(pg.0 + off), (off - hb) / bytes);
         }
@@ -1080,7 +1080,7 @@ fn finalize_hooks_run_once_for_dead_cells() {
     // The freed cells are handed out again with a zero header word.
     set_gaps_first(true);
     for _ in 0..200 {
-        let c = alloc_small(state_of(48, true)) as usize;
+        let c = alloc_small(class_of(48), true) as usize;
         assert_eq!(unsafe { *(c as *const u64) }, 0);
         init_obj(c, 48, ARENA, fresh_id());
     }
@@ -1177,10 +1177,10 @@ fn queries_tell_cells_from_free_space() {
 fn nursery_budget_stops_refills_not_allocation() {
     let mut h = host(&[]);
     set_young_budget(3 * PAGE);
-    let id = state_of(64, false);
+    let (id, class) = (state_of(64, false), class_of(64));
     let mut n = 0;
     loop {
-        let c = try_alloc_small(id) as usize;
+        let c = try_alloc_small(class, false) as usize;
         if c == 0 {
             break;
         }
@@ -1190,10 +1190,12 @@ fn nursery_budget_stops_refills_not_allocation() {
     assert!(young_due() && !refill(id) && young_bytes_since_gc() >= 3 * PAGE);
     assert!(n >= 3 * (PAGE / 64) - 6 && n <= 4 * (PAGE / 64));
     // The collecting path still allocates; other classes are refused a run too.
-    assert!(!alloc_small(id).is_null() && try_alloc_small(state_of(200, false)).is_null());
+    assert!(
+        !alloc_small(class, false).is_null() && try_alloc_small(class_of(200), false).is_null()
+    );
     collect_young(&mut h);
     assert!(!young_due() && young_bytes_since_gc() == 0 && refill(id));
-    assert!(!try_alloc_small(id).is_null());
+    assert!(!try_alloc_small(class, false).is_null());
     set_young_budget(usize::MAX);
     thread_exit();
 }
@@ -1276,6 +1278,49 @@ fn only_regions_beyond_the_next_window_are_returned() {
     // That window took them all again: nothing more goes back.
     return_surplus(0);
     assert_eq!(returned_regions(), n + regions - 2);
+    collect_full(&mut h);
+    assert_eq!(committed_bytes(), 0);
+    thread_exit();
+}
+
+/// A full collection unmaps only the empty regions the next window cannot
+/// reach: a window as large as the last one maps nothing again, and after a
+/// small window the regions of the large one go.
+#[test]
+fn a_full_unmaps_only_regions_beyond_the_next_window() {
+    let mut h = host(&[]);
+    let window = |cells: usize| {
+        for _ in 0..cells {
+            young(64, false);
+        }
+    };
+    window(120_000);
+    let mapped = committed_bytes();
+    assert!(mapped >= 4 * REGION);
+    let calls = |h: &Heap| (h.map_calls, h.unmap_calls);
+    let before = calls(heap());
+    // Shrinking and growing limits: the window that ended bounds the next.
+    for limit in [REGION, 3 * REGION, 0] {
+        collect_full_before(&mut h, Some(limit));
+        assert_eq!(committed_bytes(), mapped);
+        window(120_000);
+    }
+    assert_eq!(
+        calls(heap()),
+        before,
+        "no region was unmapped or mapped again"
+    );
+    // The limit alone reaches as far.
+    collect_full_before(&mut h, Some(mapped));
+    window(10_000);
+    collect_full_before(&mut h, Some(mapped));
+    assert_eq!(committed_bytes(), mapped);
+    // Demand drops: a window of less than one region under a limit of one
+    // region (512 pages; a region has 511) reaches two regions.
+    window(10_000);
+    collect_full_before(&mut h, Some(REGION));
+    assert_eq!(committed_bytes(), 2 * REGION);
+    // No window follows.
     collect_full(&mut h);
     assert_eq!(committed_bytes(), 0);
     thread_exit();

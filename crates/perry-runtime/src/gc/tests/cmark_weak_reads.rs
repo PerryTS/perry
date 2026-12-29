@@ -65,6 +65,11 @@ fn check(seed: &mut dyn FnMut(), read: &mut dyn FnMut() -> u64) {
     );
 }
 
+fn atom_of(name: &[u8]) -> *const crate::StringHeader {
+    // SAFETY: called on the thread that owns the atom table, outside a collection.
+    unsafe { crate::string::property_atom_from_bytes(name) }
+}
+
 fn weak_ref_to(bits: u64) -> u64 {
     ptr_bits(crate::weakref::js_weakref_new(f64::from_bits(bits)) as usize)
 }
@@ -193,7 +198,7 @@ fn a_weak_map_promoted_in_a_cycle_keeps_its_value() {
 fn atom_lookup_in_image_storage_in_a_cycle() {
     let atom = || {
         crate::value::STRING_TAG
-            | crate::string::property_atom_from_bytes(b"zz_cmark_image_weak") as u64
+            | atom_of(b"zz_cmark_image_weak") as u64
     };
     check(
         &mut || {
@@ -225,12 +230,12 @@ fn image_atom_storage_grows_in_a_cycle() {
             capacity.set(crate::codegen_abi::atom_slot_capacity(len + 8));
             crate::string::test_move_atoms_to_image_storage(capacity.get());
             for i in 0..4 {
-                crate::string::property_atom_from_bytes(&text(i));
+                atom_of(&text(i));
             }
         },
         &mut || {
             for i in 0..capacity.get() / 2 + 64 {
-                let name = crate::string::property_atom_from_bytes(&text(i));
+                let name = atom_of(&text(i));
                 names.borrow_mut().push(name as usize);
             }
             let (image, grown, _) = crate::string::test_atom_storage();
@@ -242,7 +247,7 @@ fn image_atom_storage_grows_in_a_cycle() {
     for (i, &name) in names.borrow().iter().enumerate().take(4) {
         assert!(alive(ptr_bits(name)), "name {i} was freed");
         assert_eq!(
-            crate::string::property_atom_from_bytes(&text(i)) as usize,
+            atom_of(&text(i)) as usize,
             name
         );
     }
@@ -255,7 +260,7 @@ fn an_abandoned_cycle_gives_the_atom_table_back() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let text = b"zz_cmark_abandoned";
-    let name = crate::string::property_atom_from_bytes(text) as usize;
+    let name = atom_of(text) as usize;
     js_shadow_slot_set(KEEP, string_bits(name));
     cmark::configure(true, 0, 0);
     cmark::end_by_row_in_tests();
@@ -270,5 +275,5 @@ fn an_abandoned_cycle_gives_the_atom_table_back() {
     .run_to_completion();
     assert!(cmark::phase() == cmark::Phase::Idle && !satb_marking());
     cmark::configure(false, 0, 0);
-    assert_eq!(crate::string::property_atom_from_bytes(text) as usize, name);
+    assert_eq!(atom_of(text) as usize, name);
 }

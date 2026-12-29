@@ -18,7 +18,20 @@ const TEXT: &[u8] = b"first chunk written through the unborn site";
 
 fn moving_minor() {
     let _ = collect_minor_trace(GcTriggerKind::Direct);
+    if cell_generation(ARGUMENT.with(std::cell::Cell::get)).is_none() {
+        eprintln!("{ARGUMENT_FREED}");
+    }
 }
+
+thread_local! {
+    static ARGUMENT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Printed by the hook when the collection inside the birth freed the argument.
+const ARGUMENT_FREED: &str = "stdout birth: the collection freed the argument";
+/// Printed by the twin's child if the unrooted call still delivered.
+const NOT_DETECTED: &str = "SABOTAGE NOT DETECTED";
+const TWIN_CHILD: &str = "PERRY_STDOUT_BIRTH_TWIN_CHILD";
 
 /// The user `write`: records the chunk's address and bytes.
 extern "C" fn recording_write(
@@ -70,6 +83,7 @@ fn first_write(sabotaged: bool) -> (bool, Vec<u8>, u64) {
                 crate::arena::pointer_in_nursery(before),
                 "premise: the argument is young"
             );
+            ARGUMENT.with(|a| a.set(before));
             // A young collection at the start of the birth frees every
             // unrooted young cell.
             let _ = &triggers;
@@ -112,14 +126,35 @@ fn the_first_stdout_write_survives_the_collection_inside_its_birth() {
 
 #[test]
 fn the_unrooted_twin_of_the_first_stdout_write_goes_red() {
-    let (kept, bytes, ran) = first_write(true);
+    // The twin calls through freed cells and may die of it, so it runs in a
+    // child of this binary.
+    if std::env::var_os(TWIN_CHILD).is_some() {
+        let (kept, bytes, _) = first_write(true);
+        if kept && bytes == TEXT {
+            eprintln!("{NOT_DETECTED}");
+        }
+        return;
+    }
+    let child = std::process::Command::new(std::env::current_exe().expect("current test exe"))
+        .args([
+            "--exact",
+            "gc::tests::stdout_write_birth::the_unrooted_twin_of_the_first_stdout_write_goes_red",
+            "--nocapture",
+            "--test-threads",
+            "1",
+        ])
+        .env(TWIN_CHILD, "1")
+        .output()
+        .expect("spawn the twin");
+    let stderr = String::from_utf8_lossy(&child.stderr);
     assert!(
-        ran > 0,
-        "a minor ran inside the birth (else the twin is vacuous)"
+        stderr.contains(ARGUMENT_FREED),
+        "without the rooting the collection inside the birth must free the argument \
+         (child ended {}): {stderr}",
+        child.status
     );
-    let intact = kept && bytes == TEXT;
     assert!(
-        !intact,
-        "SABOTAGE NOT DETECTED: without the rooting the call still delivered the moved argument"
+        !stderr.contains(NOT_DETECTED),
+        "{NOT_DETECTED}: without the rooting the call still delivered the argument"
     );
 }

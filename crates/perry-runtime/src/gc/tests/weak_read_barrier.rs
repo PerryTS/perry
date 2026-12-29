@@ -51,18 +51,6 @@ fn run_cycle_until_phase(state: &mut GcCycleState, target: GcCyclePhase) {
     panic!("GC cycle did not reach {target:?} within step limit");
 }
 
-/// Push the freshly-allocated holders/targets out of the block-persistence
-/// window (the 5 most recent general blocks are conservatively force-marked),
-/// so a weak-only target really is white when finalization decides.
-fn age_out_of_block_persist_window() {
-    let aged_from = crate::arena::general_block_count();
-    while crate::arena::general_block_count().saturating_sub(aged_from) < 7 {
-        for _ in 0..64 {
-            let _ = crate::arena::arena_alloc_gc(4096, 8, GC_TYPE_STRING);
-        }
-    }
-}
-
 /// An old ordinary object. The weak targets, keys and values here are old:
 /// the young space is outside the budgeted full (R-YOUNG-OUT), so a young one
 /// would read live and never be the white subject these tests need.
@@ -89,10 +77,6 @@ fn alloc_remark_witness() -> usize {
     // Old: the young space is outside the budgeted full (R-YOUNG-OUT), so a
     // young witness would read marked whether or not the remark ran.
     let (witness, _) = unsafe { alloc_old_test_object(1) };
-    unsafe {
-        let header = header_from_user_ptr(witness as *const u8);
-        crate::gc::mark_state::clear_marked(header);
-    }
     witness as usize
 }
 
@@ -174,7 +158,6 @@ fn weak_read_after_final_remark_survives_full_budgeted_cycle() {
     seed_weak_refs(HOLDERS);
     promote_young_space_for_tests();
     let witness = alloc_remark_witness();
-    age_out_of_block_persist_window();
 
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::ArenaBytes));
     state.set_progress_kind(GcProgressKind::NormalIncremental);
@@ -261,7 +244,6 @@ fn weak_map_read_after_remark(key_only: bool) {
     }
     promote_young_space_for_tests();
     let witness = alloc_remark_witness();
-    age_out_of_block_persist_window();
 
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::ArenaBytes));
     state.set_progress_kind(GcProgressKind::NormalIncremental);
@@ -366,7 +348,6 @@ fn weak_map_growth_after_remark_does_not_shade_copied_weak_keys() {
     }
     promote_young_space_for_tests();
     let witness = alloc_remark_witness();
-    age_out_of_block_persist_window();
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::ArenaBytes));
     state.set_progress_kind(GcProgressKind::NormalIncremental);
     park_inside_weak_processing(&mut state, ENTRIES, witness, ENTRIES + 1);
@@ -477,7 +458,6 @@ fn late_weakmap_key_read_revives_a_previously_skipped_weakref_holder() {
     );
     let value = value_addr as *mut crate::ObjectHeader;
     let witness = alloc_remark_witness();
-    age_out_of_block_persist_window();
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::ArenaBytes));
     state.set_progress_kind(GcProgressKind::NormalIncremental);
     run_cycle_until_phase(&mut state, GcCyclePhase::AtomicFinalize);

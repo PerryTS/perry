@@ -126,10 +126,7 @@ fn negative_key_proof_resolves_growth_and_completed_copying_evacuation() {
     for i in 0..65 {
         head = js_array_push_f64(head, i as f64);
     }
-    assert!(
-        crate::gc::kept_in_place(head, initial),
-        "page heap: the value must name the same cell after the call, and a collection must have reached it"
-    );
+    assert_ne!(head, initial, "array grew into a new cell");
     assert!(negative_integer_key_is_absent(initial));
     let scope = crate::gc::RuntimeHandleScope::new();
     let root = scope.root_raw_mut_ptr(head);

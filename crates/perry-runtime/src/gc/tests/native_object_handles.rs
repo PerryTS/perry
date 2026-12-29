@@ -141,7 +141,10 @@ fn a_minor_that_frees_handles_takes_them_out_of_the_table() {
     let dropped = handle(0x2000, A);
     triggers.make_malloc_sweep_due();
     let trace = collect_minor_trace(GcTriggerKind::MallocCount);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, true);
+    assert!(
+        matches!(trace.collection_kind, GcCollectionKind::Full),
+        "a due malloc sweep answers the minor request with a full"
+    );
     assert!(!malloc_user_ptr_tracked(cell(dropped) as *mut u8));
     assert_eq!(table_len(), 1);
     assert_eq!(handle(0x1000, A), held);

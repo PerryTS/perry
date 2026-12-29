@@ -16,6 +16,8 @@
 //! `GcHeader`, which is the cell start.
 
 mod alloc;
+#[cfg(feature = "pheap-audit")]
+pub mod audit;
 mod classes;
 pub mod cmark;
 mod large;
@@ -47,7 +49,7 @@ pub use pass::{for_each_pinned_candidate, note_pinned};
 pub const REGION_BYTES: usize = region::REGION;
 pub use pass::{
     EdgeFacts, Marked, Place, Start, begin_full, begin_young, collect_end, collect_full,
-    collect_young, died, finish_full, finish_young, for_each_dead_finalizable, place_of,
+    collect_full_before, collect_young, died, finish_full, finish_young, for_each_dead_finalizable, place_of,
     place_of_in, set_mark, test_mark,
 };
 pub(crate) use remset::listed_parents;
@@ -352,6 +354,11 @@ pub fn trace3_window_bytes(reads: [usize; 2], held_bytes: usize) -> usize {
 pub fn young_window_bytes() -> Option<usize> {
     let h = heap();
     h.read_env();
+    #[cfg(feature = "pheap-audit")]
+    if audit::every_alloc() {
+        // Due now, or asked again at the next birth.
+        return Some(if audit::due() { 1 } else { h.young_bytes + 1 });
+    }
     if h.stress_every_slow {
         // `PHEAP_STRESS=everyslow`: `young_due` sends every slow path to the trigger, and the
         // trigger finds the window spent as soon as anything young was handed out.
@@ -467,6 +474,14 @@ pub fn return_surplus(limit_bytes: usize) {
     let h = heap();
     h.read_env();
     h.return_surplus(limit_bytes);
+}
+
+/// After a full collection, unmap the empty regions the next window (nursery
+/// limit `next_limit`) cannot reach; None: all of them (`Heap::release_empty`).
+pub fn release_empty(next_limit: Option<usize>) {
+    let h = heap();
+    h.read_env();
+    h.release_empty(next_limit);
 }
 
 /// Regions returned to the system so far (`madvise` calls).
@@ -1056,15 +1071,24 @@ pub fn collecting() -> bool {
     heap().mode != Mode::Idle
 }
 
-/// Would the next birth of state `id` need a refill? The runtime's collecting
+/// Would the next birth of `class` need a refill? The runtime's collecting
 /// entries run their trigger first when it would.
 #[inline(always)]
-pub fn needs_refill(id: usize) -> bool {
-    let st = state(id);
+pub fn needs_refill(class: u8, finalize: bool) -> bool {
+    let st = state(alloc::state_id(class, finalize));
+    heap().trigger_owed || unsafe { (*st).offset + classes::cell_bytes(class) > (*st).limit }
+}
+
+/// A birth that cannot collect took new memory: the next collecting birth asks.
+#[inline]
+pub fn owe_trigger() {
+    heap().trigger_owed = true;
+}
+
+/// Does a birth that could not collect owe the trigger?
+#[inline(always)]
+pub fn trigger_owed() -> bool {
     heap().trigger_owed
-        || unsafe {
-            (*st).offset + classes::cell_bytes((id % classes::SMALL_CLASSES) as u8) > (*st).limit
-        }
 }
 
 /// The trigger is being asked now.
@@ -1125,6 +1149,10 @@ pub(crate) fn note_peak() {
 #[inline]
 pub fn young_due() -> bool {
     let h = heap();
+    #[cfg(feature = "pheap-audit")]
+    if h.young_bytes > 0 && audit::due() {
+        return true;
+    }
     h.young_bytes >= h.young_budget || (h.stress_every_slow && h.young_bytes > 0)
 }
 
@@ -1169,6 +1197,8 @@ pub fn mapped_ranges() -> Vec<(usize, usize)> {
 /// contract of every cell (`ARENA` on every cell, `TENURED` exactly
 /// on old cells, the object no larger than its cell), and print one line.
 pub fn report_at_exit() {
+    #[cfg(feature = "pheap-audit")]
+    audit::end();
     let h = heap();
     h.read_env();
     poison::report();

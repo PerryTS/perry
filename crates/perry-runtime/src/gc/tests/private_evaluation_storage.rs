@@ -142,8 +142,14 @@ fn evaluation_holder_survives_full(suppress: bool) -> bool {
         // Full collection first drains the nursery, whose young-word log
         // deliberately roots every candidate. Promote the class while it is
         // explicitly rooted so the negative control isolates the full edge.
+        let _ = collect_minor_trace(GcTriggerKind::Direct);
         let trace = collect_minor_trace(GcTriggerKind::Direct);
         let class = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
+        assert_eq!(
+            cell_generation(class),
+            Some(crate::pheap::Gen::Old),
+            "the class is old before the full"
+        );
         assert!(!crate::arena::pointer_in_nursery(class));
         // The class survives solely through the receiver's birth-shape edge.
         js_shadow_slot_set(1, 0);

@@ -52,7 +52,8 @@ starts from the roots and from the remembered parents, and stops at old cells.
 
 **A full collection** clears every mark, traces the whole heap, and frees every
 cell it does not reach. What it reaches is old afterwards. Empty pages return to
-the pool and empty regions are unmapped.
+the pool and the empty regions the next allocation window cannot
+reach are unmapped (all of them after `gc()`, an emergency or an idle collection).
 
 The program thread does the collection. A collection runs from start to end
 before that thread continues.

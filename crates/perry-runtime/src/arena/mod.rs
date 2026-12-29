@@ -95,8 +95,6 @@ mod tests_promoted_runs;
 pub(crate) use allocators::{
     inactive_survivor_index, with_survivor_arena, with_survivor_arena_mut,
 };
-#[cfg(test)]
-pub(crate) use block::old_gen_in_use_bytes_slot_index;
 pub(crate) use block::{
     ACTIVE_SURVIVOR, ARENA, ARENA_TOTAL_BYTES, Arena, ArenaBlock, ArenaBlockRelease, BLOCK_SIZE,
     FRESH_GENERAL_BLOCK_MIN_USED_BYTES, INLINE_STATE, LONGLIVED_ARENA, OBJECT_START_SHIFT,
@@ -153,7 +151,8 @@ pub(crate) use allocators::{
     arena_alloc_gc_collecting_holder, arena_alloc_gc_large_young_no_collect,
     arena_alloc_gc_no_collect, arena_alloc_gc_object_word_offering,
     arena_alloc_gc_old_born_tenured, arena_alloc_gc_old_excluding_pages, arena_alloc_gc_promoted,
-    arena_alloc_gc_realmless, arena_alloc_gc_survivor, try_bump_young_object,
+    arena_alloc_gc_realmless, arena_alloc_gc_survivor, arena_alloc_gc_young_owing,
+    try_bump_young_object,
 };
 
 // walk.rs

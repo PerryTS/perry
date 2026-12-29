@@ -365,7 +365,6 @@ const OBJECT_SCANNERS: &[&str] = &[
     "crate::builtins::scan_console_log_singleton_roots_mut",
     "crate::builtins::scan_inspect_runs_mut",
     "crate::weakref::scan_pending_finalization_jobs_roots_mut",
-    "ephemeron::scan_ephemeron_seeds_roots_mut",
     "crate::node_submodules::scan_node_submodule_singleton_roots_mut",
     "crate::promise::scan_iter_result_root_mut",
     "crate::promise::scan_async_step_thunk_cache_mut",

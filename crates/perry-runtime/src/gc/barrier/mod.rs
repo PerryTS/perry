@@ -455,6 +455,12 @@ per_test_global! {
     pub(super) static GENERATED_WRITE_BARRIERS_EMITTED: AtomicUsize = AtomicUsize::new(0);
 }
 
+per_test_global! {
+    /// Set by `js_gc_write_barriers_omitted`, never cleared.
+    static GENERATED_WRITE_BARRIERS_OMITTED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+}
+
 /// Number of threads whose incremental mark barrier is currently active.
 ///
 /// Generated code reads this before calling a root barrier from a persistent
@@ -950,6 +956,15 @@ pub extern "C" fn js_gc_write_barriers_emitted(active: u32) {
     }
 }
 
+/// The entry of a module compiled without write barriers calls this before any
+/// of its stores. Those stores record no old-to-young edge, so no young
+/// collection may run from here on, also not in a host whose own code has
+/// barriers.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_gc_write_barriers_omitted() {
+    GENERATED_WRITE_BARRIERS_OMITTED.store(true, Ordering::Release);
+}
+
 #[inline]
 pub(super) fn generated_write_barriers_emitted() -> bool {
     GENERATED_WRITE_BARRIERS_EMITTED.load(Ordering::Acquire) > 0
@@ -963,9 +978,10 @@ pub(crate) fn write_barriers_enabled() -> bool {
     })
 }
 
+/// Has a module compiled without write barriers been entered?
 #[inline]
-pub(super) fn old_to_young_tracking_complete() -> bool {
-    generated_write_barriers_emitted() && write_barriers_enabled()
+pub(super) fn generated_write_barriers_omitted() -> bool {
+    GENERATED_WRITE_BARRIERS_OMITTED.load(Ordering::Acquire)
 }
 
 #[inline]

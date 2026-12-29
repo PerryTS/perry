@@ -1575,12 +1575,6 @@ pub(crate) static PERRY_INLINE_ARENA_STATE: InlineStateCell =
 
 pub(crate) use PERRY_INLINE_ARENA_STATE as INLINE_STATE;
 
-/// Hot-cache slot claimed by `OLD_GEN_IN_USE_BYTES`. See above.
-#[cfg(test)]
-pub(crate) fn old_gen_in_use_bytes_slot_index() -> u32 {
-    OLD_GEN_IN_USE_BYTES.slot_index()
-}
-
 // --- #7469 hot-TLS address providers. See `crate::tls_hot`. ---
 
 /// Address of this thread's `ARENA`. Resolving it once and caching it is what

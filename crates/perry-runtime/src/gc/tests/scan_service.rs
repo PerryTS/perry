@@ -246,6 +246,48 @@ fn a_call_of_a_native_function_value_runs_owed_foreign_releases_first() {
     assert_eq!(DROPS.load(Ordering::SeqCst), 1);
 }
 
+/// The same for a runtime builtin with fixed parameters, whose body the
+/// per-arity entry enters without its ladder (`enters_builtin_body`).
+#[test]
+fn a_call_of_a_builtin_function_value_runs_owed_foreign_releases_first() {
+    static DROPS: AtomicUsize = AtomicUsize::new(0);
+    let _guard = GcTestIsolationGuard::new();
+    crate::pheap::scan::test_force_scan();
+    let info = crate::fn_info!(native_body, 1; with_flags(crate::closure::FN_BUILTIN));
+    let closure = crate::closure::js_closure_alloc(info, 0);
+    let call =
+        || crate::closure::js_closure_call1(closure, crate::closure::plain_call_receiver(), 4.0);
+    owe_one_release(&DROPS);
+    test_sabotage_scan_service(true);
+    assert_eq!(call(), 41.0);
+    test_sabotage_scan_service(false);
+    assert_eq!(call(), 40.0, "the builtin ran before the owed release");
+    assert_eq!(DROPS.load(Ordering::SeqCst), 1);
+}
+
+/// The same through `f.apply(this, list)`, which enters the body directly.
+#[test]
+fn an_apply_of_a_builtin_function_value_runs_owed_foreign_releases_first() {
+    static DROPS: AtomicUsize = AtomicUsize::new(0);
+    let _guard = GcTestIsolationGuard::new();
+    crate::pheap::scan::test_force_scan();
+    let info = crate::fn_info!(native_body, 1; with_flags(crate::closure::FN_BUILTIN));
+    let closure = crate::closure::js_closure_alloc(info, 0);
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let target = f64::from_bits(crate::value::JSValue::pointer(closure as *const u8).bits());
+    let apply = || unsafe { crate::closure::try_native_apply(target, undefined, undefined) };
+    owe_one_release(&DROPS);
+    test_sabotage_scan_service(true);
+    assert!(
+        apply().is_some(),
+        "premise: the direct entry serves the call"
+    );
+    assert_eq!(DROPS.load(Ordering::SeqCst), 0);
+    test_sabotage_scan_service(false);
+    assert!(apply().is_some());
+    assert_eq!(DROPS.load(Ordering::SeqCst), 1);
+}
+
 unsafe extern "C" fn collect_and_churn(resource: *mut c_void, _hint: *mut c_void) {
     (*(resource as *const AtomicUsize)).fetch_add(1, Ordering::SeqCst);
     crate::gc::js_gc_collect();
@@ -471,6 +513,9 @@ fn owed_handle_trace_runs_at_an_external_birth_on_scan_targets() {
 fn owed_handle_trace_runs_at_a_handle_registration_on_scan_targets() {
     let _guard = GcTestIsolationGuard::new();
     let _schedule = schedule::ScheduleGuard::off();
+    // A handle birth serves nothing on a thread whose collector is not set up,
+    // and this test allocates nothing.
+    crate::gc::gc_init();
     crate::pheap::scan::test_force_scan();
     let before = progress::gc_total_collection_count();
     arm_precise_safepoint();
@@ -493,6 +538,8 @@ fn owed_handle_trace_runs_at_a_handle_registration_on_scan_targets() {
 
 /// Rate 1 forces a collection at every allocation slow path and every handle
 /// registration, with nothing due; rate 0 forces none.
+// The seeded schedule is an instrument; a release test binary has none.
+#[cfg(perry_gc_instruments)]
 #[test]
 fn a_rate_one_schedule_collects_at_every_allocation_slow_path_on_scan_targets() {
     let _guard = GcTestIsolationGuard::new();
@@ -513,6 +560,8 @@ fn a_rate_one_schedule_collects_at_every_allocation_slow_path_on_scan_targets() 
 /// A target whose scan does not see runtime frames (wasm: rule NP-6): what is
 /// due at an allocation waits for the precise safepoint, and a collection that
 /// runs inside an allocation all the same keeps every new cell once.
+// The seeded schedule is an instrument; a release test binary has none.
+#[cfg(perry_gc_instruments)]
 #[test]
 fn a_scan_without_runtime_frames_defers_and_keeps_births() {
     let _guard = GcTestIsolationGuard::new();

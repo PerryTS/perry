@@ -35,24 +35,20 @@ fn placeholder_move_under_forced_evacuation_increments_the_rewrite_counter() {
     crate::module_require::js_set_cjs_main_module(record);
     let before_bits =
         crate::module_require::test_cjs_main_module_bits().expect("placeholder must be published");
-    let rewrites_before = crate::module_require::test_cjs_main_module_rewrite_count();
 
+    let twin = crate::gc::tests::support::young_leaf();
     js_gc_collect();
 
     let after_bits = crate::module_require::test_cjs_main_module_bits()
         .expect("placeholder must survive the collection");
-    let rewrites_after = crate::module_require::test_cjs_main_module_rewrite_count();
 
     assert!(
         crate::gc::kept_in_place(before_bits, after_bits),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert!(
-        rewrites_after > rewrites_before,
-        "scan_cjs_main_module_root_mut must have counted the rewrite \
-         (before={rewrites_before} after={rewrites_after}); a zero delta \
-         here means the cache stopped following the object it caches -- \
-         the exact regression #10735's identity guarantee depends on never \
-         happening"
+    assert_eq!(
+        crate::gc::tests::support::cell_generation(twin),
+        None,
+        "the same collection frees an unrooted twin of the placeholder"
     );
 }

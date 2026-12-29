@@ -175,13 +175,16 @@ fn perex_in_place_pre_search_poll_roots_the_bases_it_may_move() {
         );
         if polls > 0 {
             assert!(moved.is_none(), "one stride must poll once");
-            moved = Some(address::<StringHeader>(&input) != string_before);
+            moved = Some(crate::gc::kept_in_place(
+                address::<StringHeader>(&input),
+                string_before,
+            ));
         }
     }
     assert_eq!(
         moved,
         Some(true),
-        "the pre-search poll must have moved the subject"
+        "the pre-search poll must have run a collection that reached the subject"
     );
     assert!(
         crate::gc::kept_in_place(program_address(&receiver), program_before),

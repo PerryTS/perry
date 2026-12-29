@@ -161,7 +161,8 @@ fn birth_survives_collection_inside_allocation(small: bool) {
     ];
     let count = if small { 3 } else { captures.len() as u32 };
     super::runtime_roots::force_next_general_arena_alloc_slow();
-    triggers.make_arena_trigger_due();
+    crate::gc::testing::poison();
+    arm_birth_collection(&triggers);
 
     let header =
         (u64::from(crate::codegen_abi::FUNCTION_LAYOUT_WORD) << 32) | u64::from(flags | count);
@@ -259,7 +260,8 @@ fn plain_bulk_birth_refreshes_tagged_captures_inside_allocation() {
     let child = young_leaf();
     let captures = [string_bits(child), crate::value::TAG_UNDEFINED];
     super::runtime_roots::force_next_general_arena_alloc_slow();
-    triggers.make_arena_trigger_due();
+    crate::gc::testing::poison();
+    arm_birth_collection(&triggers);
     let closure = crate::closure::js_closure_alloc_init(std::ptr::null(), 2, captures.as_ptr());
     let installed = unsafe { *crate::closure::closure_capture_slots_mut(closure) };
     assert!(
