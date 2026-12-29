@@ -1257,9 +1257,9 @@ fn artifact_records_native_owned_typed_array_facts() {
         }),
         "expected native-owned f64 typed-array store record:\n{artifact:#}"
     );
-    // Each access records its view and its element: the store once, the read
-    // once in each copy of its loop (generic and poll-free).
-    assert_eq!(artifact["summary"]["native_owned_view_count"], 2 * (1 + 2));
+    // Each access records its view and its element: the store once and the
+    // read once (its loop has one copy).
+    assert_eq!(artifact["summary"]["native_owned_view_count"], 2 * (1 + 1));
 }
 
 #[test]
