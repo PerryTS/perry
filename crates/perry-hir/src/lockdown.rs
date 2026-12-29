@@ -33,7 +33,9 @@
 //!   common obfuscation shapes.
 
 use crate::ir::{Expr, Module};
+use crate::stdlib_reach::{StdlibUse, WHOLE};
 use crate::walker::module_for_each_expr;
+use std::collections::BTreeSet;
 
 /// One refused call site under `--lockdown` mode. The driver
 /// collects these across every module and emits a single combined
@@ -47,7 +49,7 @@ pub struct LockdownViolation {
     /// Specific surface that was tripped — `"child_process.exec"`,
     /// `"child_process.spawn"`, etc. The string is consumed by the
     /// diagnostic so reviewers know which entrypoint is at fault.
-    pub kind: &'static str,
+    pub kind: String,
 }
 
 /// Walk a single HIR module collecting `--lockdown` violations. Pure
@@ -59,7 +61,7 @@ pub fn audit_module_lockdown(hir_module: &Module, source: &str) -> Vec<LockdownV
         if let Some(kind) = forbidden_call(expr) {
             let v = LockdownViolation {
                 source: source.to_string(),
-                kind,
+                kind: kind.to_string(),
             };
             if !violations.contains(&v) {
                 violations.push(v);
@@ -67,6 +69,36 @@ pub fn audit_module_lockdown(hir_module: &Module, source: &str) -> Vec<LockdownV
         }
     });
     violations
+}
+
+/// The modules whose every function starts a program.
+const STARTS_PROGRAMS: [&str; 5] = [
+    "child_process",
+    "cluster",
+    "node-pty",
+    "bun-pty",
+    "@lydell/node-pty",
+];
+
+/// The violations among `uses`, what the source at `source` takes from the
+/// runtime. A load by a computed name can be any module.
+pub fn audit_lockdown_of_uses(uses: &BTreeSet<StdlibUse>, source: &str) -> Vec<LockdownViolation> {
+    let starts = |used: &&StdlibUse| match used.module.as_str() {
+        "bun" => matches!(
+            used.member.as_str(),
+            "spawn" | "spawnSync" | "$" | "Terminal" | WHOLE
+        ),
+        "process" => matches!(
+            used.member.as_str(),
+            "execve" | "binding" | "_linkedBinding" | "dlopen"
+        ),
+        module => STARTS_PROGRAMS.contains(&module),
+    };
+    let violation = |used: &StdlibUse| LockdownViolation {
+        source: source.to_string(),
+        kind: used.label(),
+    };
+    uses.iter().filter(starts).map(violation).collect()
 }
 
 /// Recognise the HIR variants that constitute a `child_process.*`

@@ -87,6 +87,13 @@ pub const SITE_STRING_MEMBER: u16 = 2048;
 /// `undefined` (whose member read throws before the arguments).
 pub const SITE_STRING_MEMBER_OR_NULLISH: u16 = 4096;
 
+/// Every receiver value is `null`, `undefined` or a typed array the realm
+/// bore whose member is the method `%TypedArray%.prototype` owns under the
+/// name, at every copy of the site (R-TA-MEMBER). It names the function
+/// called and nothing else: no index, length or buffer is claimed valid.
+/// Beside [`SITE_TYPED_ARRAY`] no receiver is nullish.
+pub const SITE_TYPED_ARRAY_MEMBER_OR_NULLISH: u16 = 8192;
+
 /// Every value reaching the receiver is a `Map` the realm bore (`new Map`),
 /// at every copy of the site (wpfacts `method_sites`). Nothing about the
 /// member: an own or prototype `get` is the own-override guard's question.

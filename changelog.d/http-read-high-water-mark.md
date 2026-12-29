@@ -1,0 +1,1 @@
+An HTTP server stops reading a connection while a request is being answered and what the client sent behind it is above a high-water mark, and goes on once that request is answered. Pipelined requests are answered in order as before.

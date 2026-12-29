@@ -61,6 +61,7 @@ mod method_sites;
 pub mod model;
 mod named_lengths;
 pub mod native_effects;
+mod owner_writes;
 mod provenance;
 pub mod pts;
 mod push_fills;
@@ -592,8 +593,46 @@ enum Hold {
     /// which then runs again `Seeded`.
     Once,
     /// Held from the seed, for the first hold's unknown code when its site
-    /// named it (`Model::hold_why`).
-    Seeded(Option<String>),
+    /// named it (`Model::hold_why`), and with what the stopped solve had
+    /// derived about interpreted code in force from the seed.
+    Seeded(Option<String>, InterpCause),
+    /// Rule R-HOLD-FIRST: held from the seed with the interpreter's effects
+    /// in force and no site named (`Model::dyn_eval` unset), before any
+    /// unheld solve. A provenance or ledger run (they trace the first hold
+    /// of the unheld solve) takes it as `Once`.
+    First,
+}
+
+/// Rule R-HOLD-CAUSE: what the solve that stopped at its first hold had
+/// derived about interpreted code. The hold came through it whenever
+/// `Model::interp_runs` is set (`builtins::interpreted_code_runs` sets it
+/// before it holds the realm). The stopped solve derived that from fewer
+/// values than the seeded one has, and every rule is monotone, so it holds
+/// in the seeded solve too: the seed states it. A seeded solve that had to
+/// find the site again could miss it (the Function constructor, held from
+/// the seed, is dropped beside an unknown callee) and publish facts solved
+/// as if no interpreted code ran. Negative control `holdcause`: the seeded
+/// solve starts without it.
+#[derive(Clone, PartialEq, Eq)]
+enum InterpCause {
+    /// The hold did not come through interpreted code.
+    None,
+    /// Interpreted code runs; no site named itself.
+    Runs,
+    /// Interpreted code runs at this site (`Model::dyn_eval`).
+    Site(String),
+}
+
+impl InterpCause {
+    fn of(m: &mut model::Model, cfg: &FactsConfig) -> Self {
+        if !m.interp_runs || sabotage_names(cfg, "holdcause") {
+            return Self::None;
+        }
+        match m.dyn_eval.take() {
+            Some(why) => Self::Site(why),
+            None => Self::Runs,
+        }
+    }
 }
 
 /// The control `name` is in `PERRY_FACTS_SABOTAGE`, read as a comma list:
@@ -630,9 +669,23 @@ fn generate<'a>(
     g.m.json_names = json_names::text_names(sorted);
     // DECISIONS 225: a body is walked once its function can run.
     g.m.act = act;
-    match hold {
+    if sabotage_names(cfg, "sitetoken") {
+        g.m.source_text_off = true;
+        g.m.source_text_bits.clear();
+    }
+    let hold = match hold {
+        Hold::First if g.m.prov.is_some() || g.m.ledger.is_some() => Hold::Once,
+        h => h,
+    };
+    match &hold {
+        Hold::First => {
+            let r =
+                g.m.reason("an intrinsic of the realm: unknown code holds the realm");
+            g.m.hold_realm(r);
+            g.m.held_first = true;
+        }
         Hold::Once => g.m.restart_on_hold = loud && g.m.prov.is_none(),
-        Hold::Seeded(why) => {
+        Hold::Seeded(why, _) => {
             let r = match why {
                 Some(w) => g.m.reason(&format!(
                     "an intrinsic of the realm: unknown code holds the realm ({w})"
@@ -711,6 +764,8 @@ fn generate<'a>(
     g.m.arr_len_sabotage = cfg.sabotage.as_deref() == Some("arrlen");
     g.m.seal_name_sabotage = cfg.sabotage.as_deref() == Some("sealname");
     g.m.held_state_sabotage = cfg.sabotage.as_deref() == Some("heldstate");
+    g.m.held_pool_sabotage = cfg.sabotage.as_deref() == Some("heldpool");
+    g.m.thrown_call_sabotage = cfg.sabotage.as_deref() == Some("throwncall");
     g.m.protodef_sabotage = sabotage_names(cfg, "protodef");
     g.m.work_sabotage = cfg.sabotage.as_deref() == Some("work");
     g.m.sets.stale_id_sabotage = matches!(
@@ -721,6 +776,11 @@ fn generate<'a>(
     g.m.offered_node_sabotage = cfg.sabotage.as_deref() == Some("offered-other-node");
     g.m.offered_epoch_sabotage = cfg.sabotage.as_deref() == Some("offered-epoch");
     g.m.offered_pop_sabotage = cfg.sabotage.as_deref() == Some("offered-pop-late");
+    g.m.esc_pop_sabotage = match cfg.sabotage.as_deref() {
+        Some("esc-pop-mark") => 1,
+        Some("esc-pop-top") => 2,
+        _ => 0,
+    };
     g.m.copy_edge_sabotage = match cfg.sabotage.as_deref() {
         Some("copyedge-foreign") => crate::model::CopyEdgeSabotage::Foreign,
         Some("copyedge-late") => crate::model::CopyEdgeSabotage::Late,
@@ -757,6 +817,7 @@ fn generate<'a>(
         _ => 0,
     };
     g.m.born_iter_sabotage = cfg.sabotage.as_deref() == Some("borniter");
+    g.m.iter_own_sabotage = cfg.sabotage.as_deref() == Some("iterown");
     g.m.numkey_sabotage = cfg.sabotage.as_deref() == Some("numkey");
     g.m.fnproto_noenum_sabotage = match cfg.sabotage.as_deref() {
         Some("fnprotoarrow") => 1,
@@ -765,6 +826,8 @@ fn generate<'a>(
     };
     g.m.globget_sabotage = cfg.sabotage.as_deref() == Some("globget");
     g.m.ns_own_acc_sabotage = cfg.sabotage.as_deref() == Some("nsownacc");
+    g.m.retown_sabotage = cfg.sabotage.as_deref() == Some("retown");
+    g.m.retmeet_sabotage = cfg.sabotage.as_deref() == Some("retmeet");
     g.m.stopown_sabotage = cfg.sabotage.as_deref() == Some("stopown");
     g.m.stopvisit_sabotage = cfg.sabotage.as_deref() == Some("stopvisit");
     g.m.forininst_sabotage = cfg.sabotage.as_deref() == Some("forininst");
@@ -778,8 +841,12 @@ fn generate<'a>(
     g.m.late_symbol_sabotage = cfg.sabotage.as_deref() == Some("latesymbol");
     g.m.late_define_sabotage = cfg.sabotage.as_deref() == Some("latedefine");
     g.m.del_definite_sabotage = cfg.sabotage.as_deref() == Some("delkeydefinite");
+    g.m.literal_layout_sabotage = cfg.sabotage.as_deref() == Some("litlayout");
     g.m.numkey_wrong = cfg.sabotage.as_deref() == Some("numkey-wrong");
     g.m.mapkeys_sabotage = cfg.sabotage.as_deref() == Some("mapkeys");
+    g.var_map_sabotage =
+        ["varmap1", "varmap2", "varmap3", "varmap4"].map(|name| sabotage_names(cfg, name));
+    g.m.acc_replay_sabotage = sabotage_names(cfg, "accreplay");
     g.m.nogetter_sabotage = cfg.sabotage.as_deref() == Some("nogetter");
     g.m.store_relay_sabotage = match cfg.sabotage.as_deref() {
         Some("storerelay") => 1,
@@ -877,6 +944,11 @@ fn generate<'a>(
     g.m.match_indices_sabotage = cfg.sabotage.as_deref() == Some("nomatchindices");
     g.m.new_target_adder_sabotage = cfg.sabotage.as_deref() == Some("nonewtargetadder");
     g.m.birth_proto_sabotage = cfg.sabotage.as_deref() == Some("nobirthproto");
+    g.m.ta_member_sabotage = cfg
+        .sabotage
+        .as_deref()
+        .and_then(|s| s.strip_prefix("tamember:"))
+        .map(str::to_string);
     g.m.copy_holes_sabotage = cfg.sabotage.as_deref() == Some("copyholes");
     g.m.number_call_sabotage = cfg.sabotage.as_deref() == Some("numbercall");
     g.m.const_numbers = !cfg.no_const_numbers;
@@ -1082,9 +1154,10 @@ fn generate<'a>(
         g.m.rel(|| format!("readsite {m0} {o} {k} {r} {c}"));
     }
     g.m.prof_mark(crate::model::NO_NODE, "generation");
-    if !loud {
+    if !loud || cfg.sabotage.as_deref() == Some("onerun") {
         // The activation pass: one body for every call of each function,
         // the sound coarser analysis, enough to say which bodies can run.
+        // (`onerun` is no wrong fact: a test sees a shared run with it.)
         for f in g.m.funcs.iter_mut() {
             f.no_summary = true;
         }
@@ -1138,6 +1211,21 @@ fn generate<'a>(
     }
     if (cfg.profile || cfg.explain) && loud {
         eprintln!("perry: wpfacts {}", g.m.sum.stats);
+    }
+    // R-HOLD-CAUSE, R-HOLD-FIRST: interpreted code runs from the first step
+    // of the solve. Stated here, after generation, it meets what a site met
+    // in the solve meets: every global and field generation made. The place
+    // decides no fact: a global made later is handed over as it is made
+    // (`builtins::global_field` under `global_in_top`), and a store of a
+    // global solved after this statement still takes the global's field
+    // (`Model::store_into`), so the facts are those of stating it before
+    // generation.
+    match &hold {
+        Hold::Seeded(_, InterpCause::Site(why)) => builtins::set_dyn_eval(&mut g.m, why),
+        Hold::Seeded(_, InterpCause::Runs) | Hold::First => {
+            builtins::interpreted_code_runs(&mut g.m)
+        }
+        _ => {}
     }
     (g, gen_ms, t1)
 }
@@ -1337,10 +1425,12 @@ fn activation_pass<'a>(
     Ok(Some((a, std::mem::take(&mut g.dynimport_seen))))
 }
 
-/// What an analysis its caller stopped returns (`FactsConfig::stop`): no
+/// What an analysis returns that its caller stopped (`FactsConfig::stop`) or
+/// whose budget ended after the solve: no
 /// fact, `Stats::aborted`, and how far it got. The graph is dropped here.
-fn stopped_facts(g: r#gen::Gen, t0: std::time::Instant) -> ProgramFacts {
+fn stopped_facts(g: r#gen::Gen, t0: std::time::Instant, rounds: usize) -> ProgramFacts {
     ProgramFacts {
+        activation_rounds: rounds,
         bound_error: Some(g.m.bound_error("precise solve", t0)),
         stats: Stats {
             modules: g.modules.len(),
@@ -1397,20 +1487,69 @@ fn compute_act<'a>(
     let (mut g, gen_ms, t1, activation, first_solve_ms) = {
         let activation = act.as_ref().map(|a| a.on.len());
         let again = act.clone();
-        let (mut g, mut gen_ms, mut t1) = generate(&sorted, cfg, act.take(), Hold::Once, t0, spent);
+        // Rule R-HOLD-FIRST (the whole program, the interpreter linked): the
+        // held analysis is solved first, the realm held and the
+        // interpreter's effects in force from the seed. A held analysis is
+        // sound for every program: it only withdraws premises.
+        // - A site of interpreted code ran in it (`Model::dyn_eval`; a held
+        //   realm runs none by itself, `solve/escape.rs`), or the program
+        //   imports a `data:` URL: it is the result. The unheld solve, which
+        //   would meet that site, stop and start again held, is never made.
+        //   Where the unheld solve would meet no site, the held result is
+        //   kept all the same: sound, and coarser there only.
+        // - No site ran: the unheld analysis below, unchanged. With no call
+        //   of an unknown callee either, the unheld solve cannot hold: each
+        //   of its values is a value of the held one or covered by an unknown
+        //   value there, and a covered callee is a call of an unknown callee.
+        // Negative control `holdfirst`: the unheld analysis only.
+        let hold_first = (cfg.dynamic_code.is_some() || cfg.dynamic_code_reach.globals)
+            && act.as_ref().is_none_or(|a| a.fixed || a.inert)
+            && !sabotage_names(cfg, "holdfirst");
+        let (mut g, mut gen_ms, mut t1) = generate(
+            &sorted,
+            cfg,
+            act.take(),
+            if hold_first { Hold::First } else { Hold::Once },
+            t0,
+            spent,
+        );
         crate::diagnostics::keysnap_plan(&mut g);
+        let solved = g.m.held_first;
+        if solved {
+            g.m.solve();
+            let kept = g.m.dyn_eval.is_some() || cfg.data_url_import || g.m.work_exceeded();
+            if !kept {
+                let never_holds = g.m.top_calls == 0;
+                spent = g.m.phase_work();
+                drop(g);
+                let t2 = std::time::Instant::now();
+                let (g2, _, t3) = generate(&sorted, cfg, again.clone(), Hold::Once, t2, spent);
+                g = g2;
+                gen_ms += t3.duration_since(t2).as_secs_f64() * 1000.0;
+                t1 = t3;
+                crate::diagnostics::keysnap_plan(&mut g);
+                g.m.solve();
+                debug_assert!(
+                    !(never_holds && g.m.hold_restart),
+                    "R-HOLD-FIRST: the held solve met no site and no unknown callee, the unheld one holds"
+                );
+            }
+        }
         let activation =
             activation.map(|n| format!("active={n} functions={} rounds={rounds}", g.m.funcs.len()));
         // The whole program: a hold met in generation or the solve restarts the
         // analysis with the realm held from the seed (`Model::restart_on_hold`).
         // Provenance runs (they trace the first hold) keep the one analysis.
-        g.m.solve();
+        if !solved {
+            g.m.solve();
+        }
         if g.m.hold_restart && !g.m.work_exceeded() {
             let why = g.m.hold_why.take();
+            let cause = InterpCause::of(&mut g.m, cfg);
             spent = g.m.phase_work();
             drop(g);
             let t2 = std::time::Instant::now();
-            let (g2, _, t3) = generate(&sorted, cfg, again, Hold::Seeded(why), t2, spent);
+            let (g2, _, t3) = generate(&sorted, cfg, again, Hold::Seeded(why, cause), t2, spent);
             g = g2;
             gen_ms += t3.duration_since(t2).as_secs_f64() * 1000.0;
             t1 = t3;
@@ -1429,12 +1568,12 @@ fn compute_act<'a>(
         }
         (g, gen_ms, t1, activation, first_solve_ms)
     };
-    // The caller asked to stop: nothing more is computed, so the graph can
-    // go at once.
+    // The caller asked to stop, or the budget ended in a pass after the
+    // solve: nothing more is computed, so the graph can go at once.
     macro_rules! stop_point {
         () => {
-            if g.m.stopped() {
-                return stopped_facts(g, t0);
+            if g.m.derive_over() {
+                return stopped_facts(g, t0, rounds);
             }
         };
     }

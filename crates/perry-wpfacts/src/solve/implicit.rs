@@ -739,6 +739,7 @@ impl Model {
             site: 0,
             region: throw,
             fwd_of: None,
+            own_to: None,
         });
         self.protocol_calls.insert(call);
         if proto == Protocol::HasInstance {

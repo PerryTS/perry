@@ -36,7 +36,6 @@ mod fill_tests;
 #[cfg(test)]
 mod lost_element_tests;
 mod slice_ops;
-pub(crate) use slice_ops::slice_with_length;
 #[cfg(test)]
 mod species_tests;
 #[cfg(test)]
@@ -69,7 +68,7 @@ pub(crate) use iterate::{
 };
 pub use slice_ops::{
     js_typed_array_fill, js_typed_array_join, js_typed_array_join_value, js_typed_array_reverse,
-    js_typed_array_slice, js_typed_array_subarray,
+    js_typed_array_slice, js_typed_array_slice_value, js_typed_array_subarray,
 };
 #[cfg(feature = "native-host-objects")]
 pub(crate) use transform::typed_array_default_number_cmp;

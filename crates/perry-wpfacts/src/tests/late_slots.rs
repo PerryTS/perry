@@ -113,11 +113,11 @@ fn a_delete_of_a_key_outside_the_layout_stays_hard() {
     assert!(t.late_keys.is_empty());
 }
 
-/// A store that names several keys makes no late key: `o["k" + i]`, which the solve
-/// meets with the key of the first turn and then with any key, and `o[k]` in a
-/// `for...in`. A store of one of those keys elsewhere does.
+/// A store of several keys in an order nobody knows makes no late key:
+/// `o["k" + i]`, which the solve meets with the key of the first turn and then with
+/// any key, and `o[k]` in a `for...in`. A store of one of those keys elsewhere does.
 #[test]
-fn a_store_of_several_keys_makes_no_late_key() {
+fn a_store_of_several_keys_in_no_known_order_makes_no_late_key() {
     let late = |stores: &str| {
         let pf = one(&format!(
             "const o: any = {{}};\nconst p: any = {{ k0: 1, k1: 2 }};\n{stores}\n\
@@ -128,9 +128,35 @@ fn a_store_of_several_keys_makes_no_late_key() {
     };
     let computed = "for (let i = 0; i < 9; i++) o['k' + i] = i;";
     let copied = "for (const k in p) o[k] = p[k];";
+    assert_eq!(late(&format!("console.log('k1'); {copied}")), [""; 0]);
     for stores in [computed, copied] {
         assert_eq!(late(stores), [""; 0], "{stores}");
         let named = format!("{stores}\no.k0 = 1;\no.z = 1;");
         assert_eq!(late(&named), ["k0", "z"], "{named}");
     }
+}
+
+/// The late keys of the object that `names` gives its keys.
+fn keys_of_table(names: &str) -> Vec<String> {
+    let src = format!(
+        r#"
+const names = [{names}];
+function make(id: number) {{
+  const out: Record<string, number> = {{}};
+  for (let i = 0; i < names.length; i++) out[names[i]] = id + i;
+  return out;
+}}
+console.log(make(1), make(2));
+"#
+    );
+    let pf = one(&src);
+    let made = |t: &&crate::TemplateFacts| t.birth_keys.is_empty() && !t.fields.is_empty();
+    let t = pf.templates.iter().find(made);
+    let t = t.unwrap_or_else(|| panic!("no template\n{}", pf.dump_text()));
+    t.late_keys.clone()
+}
+
+#[test]
+fn the_keys_of_one_store_are_in_the_order_of_the_program() {
+    assert_eq!(keys_of_table(r#""z", "slug", "a""#), ["z", "slug", "a"]);
 }

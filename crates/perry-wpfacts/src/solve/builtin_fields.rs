@@ -448,6 +448,7 @@ impl Model {
             self.realm_hold_tok(h, Some(reason));
         }
         builtins::note_realm_held(self);
+        builtins::realm_reaches_pools(self);
     }
 
     /// Unknown code exists: every String form that held only while it did
@@ -538,5 +539,6 @@ impl Model {
             self.builtin_fields_sink(h, None);
         }
         builtins::note_realm_held(self);
+        builtins::realm_reaches_pools(self);
     }
 }

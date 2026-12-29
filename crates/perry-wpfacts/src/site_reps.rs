@@ -63,13 +63,14 @@ pub(crate) fn collect(
             _ => *slot = None,
         }
     }
+    let writes = crate::owner_writes::OwnerWrites::new(m);
     for ((mi, offset), recv) in recvs {
         let Some(recv) = recv else { continue };
         let live = m.dead_copies_dropped(recv);
         if live.iter().all(|&n| m.holds_nothing(n)) {
             continue;
         }
-        let Some(rep) = arr_rep_beside(m, &live, prim::UNDEF | prim::NULL) else {
+        let Some(rep) = arr_rep_beside(&writes, &live, prim::UNDEF | prim::NULL) else {
             continue;
         };
         let nullish = !sabotage

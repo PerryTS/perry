@@ -101,6 +101,7 @@ use server::response::header_values;
 mod client_payloads;
 mod pending_dispatch;
 mod root_scanner;
+mod socket_handover;
 pub use pending_dispatch::js_http_process_pending;
 use root_scanner::scan_http_roots;
 
@@ -520,30 +521,17 @@ unsafe fn read_str(ptr: *const StringHeader) -> Option<String> {
     }
 }
 
-/// Pull a string out of a NaN-boxed JS value, accepting STRING_TAG,
-/// POINTER_TAG (some heap strings come in tagged this way) and bare
-/// raw pointers (legacy codegen path).
-unsafe fn extract_string_value(val_f64: f64) -> Option<String> {
-    unsafe {
-        let bits = val_f64.to_bits();
-        let upper = bits >> 48;
-        if JsValue::from_bits(bits).is_short_string() {
-            // Inline SSO string (#11519).
-            return JsValue::from_bits(bits).to_owned_string();
-        }
-        let ptr: *const StringHeader = if JsValue::from_bits(bits).is_string() {
-            JsValue::from_bits(bits).as_string_ptr()
-        } else if upper == 0x7FFD {
-            (bits & PTR_MASK) as *const StringHeader
-        } else if upper == 0 && bits >= 0x10000 {
-            bits as *const StringHeader
-        } else {
-            return None;
-        };
-        if ptr.is_null() {
-            return None;
-        }
-        read_str(ptr)
+/// The text of a string value, `None` for any other.
+fn extract_string_value(value: f64) -> Option<String> {
+    JsValue::from_bits(value.to_bits()).to_owned_string()
+}
+
+/// The header of a string argument, null for a value of any other type.
+fn string_header_arg(value: f64) -> *const StringHeader {
+    if JsValue::from_bits(value.to_bits()).is_any_string() {
+        perry_ffi::string_arg_ptr(value)
+    } else {
+        std::ptr::null()
     }
 }
 
@@ -557,7 +545,7 @@ unsafe fn string_url(arg: f64) -> Option<String> {
     if !is_string_value(arg) {
         return None;
     }
-    let raw = unsafe { extract_string_value(arg) }.unwrap_or_default();
+    let raw = extract_string_value(arg).unwrap_or_default();
     validate_client_url_string(&raw); // #4907
     Some(raw)
 }
@@ -1288,6 +1276,17 @@ unsafe fn detach_upgraded_socket(request_handle: Handle) {
     agent::pool::set_message(socket.get(), f64::from_bits(JsValue::NULL.bits()));
 }
 
+/// Node's `validateFunction` for a listener that arrives as an address, zero
+/// for a value that has none.
+fn listener_address(callback: i64) -> i64 {
+    let value = match callback {
+        0 => JsValue::UNDEFINED,
+        address => JsValue::from_object_ptr(address as *mut u8),
+    };
+    let value = f64::from_bits(value.bits());
+    server::http2_server::server_stream::function_arg("listener", Some(value))
+}
+
 /// `req.on(event, cb)` / `res.on(event, cb)` — register an event
 /// listener. Works on both ClientRequest and IncomingMessage handles
 /// (we try ClientRequest first, then IncomingMessage).
@@ -1297,7 +1296,7 @@ pub unsafe extern "C" fn js_http_on(
     event_ptr: *const StringHeader,
     callback: i64,
 ) -> Handle {
-    unsafe { http_on_impl(handle, event_ptr, callback) }
+    unsafe { http_on_impl(handle, event_ptr, listener_address(callback)) }
 }
 
 /// `req.once(event, cb)` / client `res.once(event, cb)` — register a wrapper
@@ -1313,9 +1312,7 @@ pub unsafe extern "C" fn js_http_once(
         let Some(event) = read_str(event_ptr) else {
             return handle;
         };
-        if callback == 0 {
-            return handle;
-        }
+        let callback = listener_address(callback);
         let roots = perry_ffi::TransientRootScope::enter();
         let callback = roots.root_addr(callback);
         let wrapper = client_request_surface::create_client_once_wrapper(
@@ -1361,9 +1358,6 @@ unsafe fn http_on_impl(handle: Handle, event_ptr: *const StringHeader, callback:
             Some(e) => e,
             None => return handle,
         };
-        if callback == 0 {
-            return handle;
-        }
 
         let mut matched = false;
         with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {

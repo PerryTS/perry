@@ -15,7 +15,9 @@ use crate::model::{Model, TmplKind, Tok, TokKind};
 ///    collection of one kind, or every object a RegExp, or every object a
 ///    native Promise, or every primitive a Number and no object, or every
 ///    object a Buffer (a method `Buffer.prototype` owns), or every object a
-///    URL (a URL.prototype member). TOP cannot prove a native family.
+///    URL (a URL.prototype member), or every object a typed array (a member of
+///    `%TypedArray%.prototype`, [`super::typed_chain_kept`]). TOP cannot prove
+///    a native family.
 ///    R-NULLISH-FAMILY: `null`/`undefined` may sit beside the objects when
 ///    their family is DataView or TypedArray. Each is a TypeError arm: GetV
 ///    (7.3.2) runs ToObject (7.1.18), which throws for them before any
@@ -122,7 +124,16 @@ pub(crate) fn native_member(
             return Err(None);
         }
     }
-    builtin_protos_unwritten_for(m, Some(fam), toks, a).map_err(Some)?;
+    // R-TA-MEMBER: a typed array's chain has more holders than the shared
+    // checks ask for each call.
+    let typed_call = s.is_call && fam == NativeFamily::TypedArray;
+    if !(typed_call && m.ta_member_off("4")) {
+        builtin_protos_unwritten_for(m, Some(fam), toks, a).map_err(Some)?;
+    }
+    if typed_call {
+        super::typed_chain_kept(m, toks, a)
+            .map_err(|why| Some(format!("native member: typed array {why}")))?;
+    }
     receivers.sort();
     receivers.dedup();
     Ok(receivers)

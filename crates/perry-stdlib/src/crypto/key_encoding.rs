@@ -134,7 +134,10 @@ impl KeyEncoding {
             Some(_) => "pkcs8",
             None => self.kind,
         };
-        if asym_type == ASYM_UNSUPPORTED && kind != "pkcs8" {
+        if asym_type == ASYM_UNSUPPORTED
+            && kind != "pkcs8"
+            && (kind != "spki" || unsupported_public_key(text).is_none())
+        {
             throw_key_refusal(UNSUPPORTED_KEY_TYPE);
         }
         let pem = key_pem(text, key_kind, asym_type, kind)
@@ -246,7 +249,7 @@ pub(super) unsafe fn der_input_pem(
             match known {
                 Some(_) => Some(pem),
                 None if private => unsupported_private_key(&pem),
-                None => None,
+                None => unsupported_public_key(&pem).map(Zeroizing::new),
             }
         })
     };

@@ -171,14 +171,18 @@ impl<'a> Gen<'a> {
         g
     }
 
-    fn presence_read(&mut self, fx: &Fx, n: NodeId) -> NodeId {
+    /// The presence test a read at `fx` passes (`region_read`).
+    pub(crate) fn presence_guard(&self, fx: &Fx) -> Option<(NodeId, u8)> {
         use crate::model::guard::*;
-        let Some((t, test)) = fx.guard else {
+        fx.guard.filter(|&(_, test)| {
+            matches!(test, UNDEF | NOT_UNDEF | NULLISH | NOT_NULLISH) && guard_regions_on()
+        })
+    }
+
+    fn presence_read(&mut self, fx: &Fx, n: NodeId) -> NodeId {
+        let Some((t, test)) = self.presence_guard(fx) else {
             return n;
         };
-        if !matches!(test, UNDEF | NOT_UNDEF | NULLISH | NOT_NULLISH) || !guard_regions_on() {
-            return n;
-        }
         let g = self.tmp("guard-read");
         self.zs_carrier(g);
         self.m.nodes[g as usize].set_relay(true);

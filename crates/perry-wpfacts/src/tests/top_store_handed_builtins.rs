@@ -143,7 +143,9 @@ fn the_global_object_handed_puts_no_builtin_in_reach_of_a_top_store() {
 /// A direct eval is the control: it runs in the module's scope (ECMA-262
 /// 19.2.1.1 PerformEval, the caller's environment; `js_eval_in_scope`), so
 /// it reaches `o` and `v` themselves and keeps their fields open, with or
-/// without the store into ⊤.
+/// without the store into ⊤. `console.warn(o)` gives `o` to the subscribers
+/// of a channel interpreted code can name, which is no store into ⊤
+/// (`interpreted_code_subscribes_to_a_console_channel`).
 #[test]
 fn dynamic_code_puts_no_builtin_in_reach_of_a_top_store() {
     for (d, scope) in [
@@ -157,7 +159,7 @@ fn dynamic_code_puts_no_builtin_in_reach_of_a_top_store() {
                 let pf = facts_with(&src, interp_cfg());
                 assert_eq!(
                     proven(&pf, c.key),
-                    !scope,
+                    !scope && c.what != "console.warn",
                     "{}: {src}\n{}",
                     c.what,
                     pf.dump_text()
@@ -169,9 +171,10 @@ fn dynamic_code_puts_no_builtin_in_reach_of_a_top_store() {
 
 /// Interpreted code replaces no member of a builtin namespace (owner rule
 /// 2026-11-29): with no store into ⊤, `console.warn(o)` calls the host's
-/// `warn`, which hands `o` to no one. The call lowers onto the global
-/// sentinel; its member is `console`'s, not the global object's key `warn`
-/// that interpreted code may write (`PROGRAM_GLOBAL_KEY`).
+/// `warn`. The call lowers onto the global sentinel; its member is
+/// `console`'s, not the global object's key `warn` that interpreted code may
+/// write (`PROGRAM_GLOBAL_KEY`). The channel `warn` publishes on is left out
+/// (`heldpool` off): `interpreted_code_subscribes_to_a_console_channel`.
 #[test]
 fn interpreted_code_replaces_no_console_member() {
     let pre = PRE.replace("arr[kk] = 1;", "");
@@ -184,9 +187,34 @@ fn interpreted_code_replaces_no_console_member() {
         "(0, eval)(process.argv[4]);",
     ] {
         let src = format!("{pre}{d}\n{}\n", c.body);
-        let pf = facts_with(&src, interp_cfg());
+        let cfg = FactsConfig {
+            sabotage: Some("heldpool".into()),
+            ..interp_cfg()
+        };
+        let pf = facts_with(&src, cfg);
         assert!(proven(&pf, c.key), "{src}\n{}", pf.dump_text());
     }
+}
+
+/// `console.warn(o)` is a message on the channel `console.warn` (node
+/// lib/internal/console/constructor.js): interpreted code may subscribe to it
+/// (`process.getBuiltinModule("diagnostics_channel")`) and change `o`. node
+/// prints `u` with such a subscriber that sets `o.zz` to `"u"`. Without
+/// interpreted code, and with the rule off, `o` stays exact.
+#[test]
+fn interpreted_code_subscribes_to_a_console_channel() {
+    let pre = PRE.replace("arr[kk] = 1;", "");
+    let body = "const o: A = new A(); console.warn(o); console.log(o.zz);";
+    let d = "new Function(process.argv[4])();";
+    let exact =
+        |dynamic: &str, cfg| proven(&facts_with(&format!("{pre}{dynamic}\n{body}\n"), cfg), "zz");
+    assert!(!exact(d, interp_cfg()));
+    assert!(exact("", interp_cfg()));
+    let off = FactsConfig {
+        sabotage: Some("heldpool".into()),
+        ..interp_cfg()
+    };
+    assert!(exact(d, off));
 }
 
 /// Control: the interpreter linked, no dynamic code reached: nothing

@@ -244,6 +244,15 @@ extern "C" fn perry_alloc_literal_layout_from(
     unsafe { perry_alloc_literal_layout_body(desc, Some(crate::gc::WalkOrigin { pc, sp, fp })) }
 }
 
+/// [`perry_alloc_literal_layout`] for a caller in the runtime, whose frame is
+/// no compiled code's: a collection finds its roots by the ordinary walk.
+///
+/// # Safety
+/// As [`perry_alloc_literal_layout`].
+pub(crate) unsafe fn alloc_literal_layout(desc: *const PerryLayoutDesc) -> *mut ObjectHeader {
+    unsafe { perry_alloc_literal_layout_body(desc, None) }
+}
+
 unsafe fn perry_alloc_literal_layout_body(
     desc: *const PerryLayoutDesc,
     origin: Option<crate::gc::WalkOrigin>,

@@ -108,6 +108,9 @@ perry compile app.ts -o app --facts-budget 4000000000
 The next compile of the same source with the same limit skips the analysis at once.
 `PERRY_FACTS_REPORT=1` shows how much work and time it took.
 
+After **30 minutes** Perry stops the analysis in the same way. `PERRY_FACTS_BUDGET_SECS`
+sets another limit in seconds; zero means no limit.
+
 ### Values that the analysis cannot know
 
 `--facts dev` stops at the first value that Perry cannot follow, with its place and the
