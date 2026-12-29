@@ -481,7 +481,14 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
         let handle = callback_scope.root_raw_const_ptr(l.cb as *const ClosureHeader);
         (handle, l.once)
     };
-    let mut keypress_callback_handles: Vec<_> = keypress_callbacks.iter().map(&root).collect();
+    let mut keypress_keep = perry_runtime::gc::RootedSlice::new();
+    let mut keypress_callback_handles: Vec<_> = keypress_callbacks
+        .iter()
+        .map(|l| {
+            let (handle, once) = root(l);
+            (handle.held(&mut keypress_keep), once)
+        })
+        .collect();
     for chunk in chunks {
         // #9490: decode ONCE per chunk, above the listener loop. The UTF-8
         // decoder is stateful; decoding per listener fed the same bytes

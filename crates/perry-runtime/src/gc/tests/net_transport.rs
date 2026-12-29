@@ -1277,6 +1277,7 @@ fn n1_a_handle_holding_payload_lives_until_its_closed_is_dispatched() {
         addr
     };
     assert!(crate::turnloop_net::live_handles() >= 1);
+    drop(value);
     drop(scope);
     // The pinned cell is the only name of the owner: a collection that reaches the owner went through it.
     let owner_addr =

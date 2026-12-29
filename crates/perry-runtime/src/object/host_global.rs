@@ -124,7 +124,6 @@ pub(crate) fn reject_codegen(kind: u32, function: u64) -> ! {
         "native AOT code generation must return a denial"
     );
     let reason = scope.root_nanbox_u64(result.bits).get_nanbox_f64();
-    drop(scope);
     crate::exception::throw_open(reason)
 }
 extern "C" fn native_eval(

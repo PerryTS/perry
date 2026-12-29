@@ -1389,7 +1389,7 @@ pub(crate) unsafe fn native_function_proto_intrinsic(
     let list = if which == "apply" {
         function_apply_args(input.get(1).copied().unwrap_or(undefined))
     } else {
-        input.get(1..).unwrap_or(&[]).to_vec()
+        crate::gc::HeldValues::from(input.get(1..).unwrap_or(&[]))
     };
     let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
     Some(crate::object::host_global::call_function(
