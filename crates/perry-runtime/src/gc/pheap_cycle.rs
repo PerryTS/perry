@@ -65,11 +65,11 @@ pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
         );
         dead_objects += 1;
     });
-    let before = crate::pheap::old_bytes() + crate::pheap::young_bytes_since_gc();
+    let before = crate::pheap::used_bytes();
     crate::pheap::finish_full();
     super::noroots::live_line("full");
     crate::pheap::verify_after_collection();
-    let live = crate::pheap::old_bytes();
+    let live = crate::pheap::used_bytes();
     PagedFullStats {
         freed_bytes: before.saturating_sub(live) as u64,
         live_bytes: live as u64,
@@ -413,7 +413,7 @@ fn finish_young(dead_owners_pruned: bool) -> PagedFullStats {
         );
         dead_objects += 1;
     });
-    let before = crate::pheap::old_bytes() + crate::pheap::young_bytes_since_gc();
+    let before = crate::pheap::used_bytes();
     let entry_cap = super::tenuring::scavenge_nursery_cap_effective_bytes();
     crate::pheap::finish_young();
     super::noroots::live_line("young");
@@ -422,9 +422,7 @@ fn finish_young(dead_owners_pruned: bool) -> PagedFullStats {
     // The policy has set the next window's limit; free regions
     // beyond what that window takes go back to the system.
     crate::pheap::return_surplus(super::tenuring::scavenge_nursery_cap_effective_bytes());
-    // Survivors are not counted by either reading: `freed_bytes` is high by
-    // the survivors' bytes, `live_bytes` low by them.
-    let live = crate::pheap::old_bytes();
+    let live = crate::pheap::used_bytes();
     PagedFullStats {
         freed_bytes: before.saturating_sub(live) as u64,
         live_bytes: live as u64,

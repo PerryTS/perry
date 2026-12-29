@@ -1290,7 +1290,7 @@ pub(in crate::gc) fn gc_idle_reclaim_sync_full() -> u64 {
     let _reentry = OldReclaimReentryGuard::enter();
     GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
     GC_TRIGGER_BUMPED.with(|c| c.set(false));
-    let before = crate::pheap::old_bytes() + crate::pheap::young_bytes_since_gc();
+    let before = crate::pheap::used_bytes();
     super::diagnostic_hooks::site_set_full_site("park_idle_reclaim");
     // The entry of the idle full.
     crate::pheap::scan::from_entry(|| {
@@ -1299,7 +1299,7 @@ pub(in crate::gc) fn gc_idle_reclaim_sync_full() -> u64 {
         ))
     })
     .emit_after_current();
-    before.saturating_sub(crate::pheap::old_bytes()) as u64
+    before.saturating_sub(crate::pheap::used_bytes()) as u64
 }
 
 /// IDLEFULL1, rule R-PARK-OWED: at the park, open the pacer's own budgeted

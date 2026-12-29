@@ -60,9 +60,6 @@ pub(super) struct ArenaSweepObjectsState {
     pub(super) arena_live_bytes: u64,
     /// See `SweepTraceStats::arena_large_live_bytes`.
     pub(super) arena_large_live_bytes: u64,
-    /// #7901: see `SweepTraceStats::arena_live_from_space_bytes`.
-    pub(super) arena_live_from_space_bytes: u64,
-    active_survivor_blocks: std::ops::Range<usize>,
     /// Blocks this sweep reclaims without entering (`skip_dead_blocks`), and
     /// their bump bytes.
     dead_blocks: u64,
@@ -115,8 +112,6 @@ impl ArenaSweepObjectsState {
             eden_dead_bytes: 0,
             arena_live_bytes: 0,
             arena_large_live_bytes: 0,
-            arena_live_from_space_bytes: 0,
-            active_survivor_blocks: crate::arena::active_survivor_block_index_range(),
             dead_blocks: 0,
             dead_block_bytes: 0,
             dead_objects: 0,
@@ -248,14 +243,6 @@ impl ArenaSweepObjectsState {
             if block_idx < self.resettable_general_n {
                 self.eden_live_bytes = self.eden_live_bytes.saturating_add(bytes);
             }
-            if crate::arena::block_in_copying_from_space(
-                block_idx,
-                self.resettable_general_n,
-                &self.active_survivor_blocks,
-            ) {
-                self.arena_live_from_space_bytes =
-                    self.arena_live_from_space_bytes.saturating_add(bytes);
-            }
         }
         if any {
             self.cursor.set_skip_blocks(skip);
@@ -358,7 +345,7 @@ impl ArenaSweepObjectsState {
     /// handles each exactly as `process_object` would. The common case — a
     /// marked, unpinned, unforwarded object in a block that does not age-bump —
     /// is `keep_live_object` with the per-block constants (old or general,
-    /// from-space membership, age bumping) hoisted out of the loop; every other
+    /// age bumping) hoisted out of the loop; every other
     /// header goes through `process_object` unchanged.
     ///
     /// # Safety
@@ -374,12 +361,6 @@ impl ArenaSweepObjectsState {
         let is_old = block_idx >= self.old_block_start;
         let general = block_idx < self.resettable_general_n && !self.large_block(block_idx);
         let age_bump = self.do_age_bump && general;
-        let from_space = general
-            && crate::arena::block_in_copying_from_space(
-                block_idx,
-                self.resettable_general_n,
-                &self.active_survivor_blocks,
-            );
         #[cfg(test)]
         let record_live = super::dead_blocks::sabotage::get()
             & super::dead_blocks::sabotage::FORGET_WHOLE_BLOCK_LIVE
@@ -429,11 +410,6 @@ impl ArenaSweepObjectsState {
             self.arena_live_bytes = self.arena_live_bytes.saturating_add(total_size as u64);
             if total_size as u64 >= super::LARGE_LIVE_MIN_BYTES {
                 self.arena_large_live_bytes += total_size as u64;
-            }
-            if from_space {
-                self.arena_live_from_space_bytes = self
-                    .arena_live_from_space_bytes
-                    .saturating_add(total_size as u64);
             }
             (*header).gc_flags = flags & !GC_FLAG_MARKED;
             crate::gc::mark_state::clear_marked_in(marks, header);
@@ -673,19 +649,6 @@ impl ArenaSweepObjectsState {
             if size >= super::LARGE_LIVE_MIN_BYTES {
                 self.arena_large_live_bytes += size;
             }
-            // #7901: the from-space share of the census, so a following copied
-            // minor can remove exactly what it replaces.
-            // The cheap block-index test first: only a from-space block can
-            // hold a young leaf, so old objects never pay the storage lookup.
-            if crate::arena::block_in_copying_from_space(
-                block_idx,
-                self.resettable_general_n,
-                &self.active_survivor_blocks,
-            ) && !self.large_block(block_idx)
-            {
-                self.arena_live_from_space_bytes =
-                    self.arena_live_from_space_bytes.saturating_add(size);
-            }
         }
         if age_bump_this && flags & GC_FLAG_TENURED == 0 {
             // I1: a never-move object tenures at its first survival here too.
@@ -850,7 +813,7 @@ unsafe fn invalidate_dead_young_arena_header(header: *mut GcHeader) {
 /// reaches them. They are live by construction and never reclaimed by this
 /// cycle. The cycle walks them at its completion, against the sweep's own
 /// snapshot and the blocks it released (`released_live`), so the live census
-/// it publishes (`record_arena_live_census`, `allocation_pacing::finish_full`)
+/// it publishes (`allocation_pacing::finish_full`)
 /// holds everything that survived it.
 pub(in crate::gc) struct SweepBirthWindow {
     snapshots: Vec<crate::arena::ArenaBlockSnapshot>,

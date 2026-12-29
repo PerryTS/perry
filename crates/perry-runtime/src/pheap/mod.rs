@@ -54,6 +54,7 @@ pub use verify::{When, verify};
 
 use large::{L_AGE, L_FINALIZE, L_MARK, LARGE_HDR, run_pages, run_state};
 use page::Page;
+pub use region::REGION;
 use region::{K_LHEAD, K_SMALL, Loc, PAGES, Region, Span};
 
 /// Allocation states: one per size class, then one per class for kinds with
@@ -946,6 +947,37 @@ fn open_bytes() -> usize {
 pub fn born_bytes() -> (usize, usize) {
     let h = heap();
     (h.born - open_bytes(), h.born_large)
+}
+
+impl Heap {
+    /// Bytes of the cells that lived through one young collection and are not
+    /// old: neither `old_bytes` nor `young_bytes` holds them. While a young
+    /// collection runs, those it has not yet made old.
+    fn survivor_bytes(&self) -> usize {
+        if self.mode == Mode::Young {
+            let promoted = self.old_bytes.saturating_sub(self.old_at_begin);
+            return self.outcome.entry_survivor_bytes.saturating_sub(promoted);
+        }
+        self.outcome.new_live_bytes
+    }
+}
+
+/// See `Heap::survivor_bytes`.
+pub fn survivor_bytes() -> usize {
+    heap().survivor_bytes()
+}
+
+/// The bytes charged to cells of every age, the open runs whole.
+pub fn occupied_bytes() -> usize {
+    let h = heap();
+    h.old_bytes + h.survivor_bytes() + h.young_bytes
+}
+
+/// The bytes of the cells handed out and not yet found dead (whole pages for
+/// large runs). Every such cell lies in a mapped region and is counted once,
+/// so this never exceeds [`committed_bytes`].
+pub fn used_bytes() -> usize {
+    occupied_bytes().saturating_sub(open_bytes())
 }
 
 /// Bytes of the large objects the last full collection kept.

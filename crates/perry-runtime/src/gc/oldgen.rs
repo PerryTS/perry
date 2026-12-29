@@ -146,12 +146,6 @@ pub(super) struct SweepTraceStats {
     /// [`LARGE_LIVE_MIN_BYTES`]: the large births a full found live, which
     /// bound the burst debt it leaves (`allocation_pacing::finish_full`).
     pub(super) arena_large_live_bytes: u64,
-    /// #7901: the share of `arena_live_bytes` sitting in the copying
-    /// collector's FROM-SPACE (Eden + active survivor). A following copied
-    /// minor replaces from-space wholesale and must remove exactly this — see
-    /// `arena::arena_live_from_space_bytes` for why the block high-water is the
-    /// wrong quantity to subtract.
-    pub(super) arena_live_from_space_bytes: u64,
     /// GCCOUNT1: objects this sweep reclaimed one by one (arena walk and
     /// malloc walk). Objects in wholly dead blocks reclaimed unwalked are not
     /// visited; their bytes are `dead_block_bytes`.
@@ -759,14 +753,12 @@ fn legacy_sweep_with_age_bump_and_old_reclaim_targets(
         retained_forwarded_stub_objects,
         retained_forwarded_stub_bytes,
         // Legacy unbudgeted path, not reached in production and not wired to
-        // the #7598 seed nor to #7901's live census — the cycle stepper's
-        // `IncrementalSweepState` is the only publisher of either, so leaving
-        // these zero cannot feed a wrong number to `record_arena_live_census`.
+        // the #7598 seed: the cycle stepper's `IncrementalSweepState` is its
+        // only publisher.
         eden_live_bytes: 0,
         eden_dead_bytes: 0,
         arena_live_bytes,
         arena_large_live_bytes: 0,
-        arena_live_from_space_bytes: 0,
         dead_objects: 0,
         dead_block_bytes: 0,
     }
@@ -967,7 +959,6 @@ impl IncrementalSweepState {
                         eden_dead_bytes: self.arena.eden_dead_bytes,
                         arena_live_bytes: self.arena.arena_live_bytes,
                         arena_large_live_bytes: self.arena.arena_large_live_bytes,
-                        arena_live_from_space_bytes: self.arena.arena_live_from_space_bytes,
                         dead_objects: self
                             .malloc
                             .dead_objects

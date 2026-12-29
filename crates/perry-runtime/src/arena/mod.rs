@@ -135,7 +135,6 @@ pub(crate) use region::reservation::cell_extent_end as region_cell_extent_end;
 pub(crate) use region::reservation::classify as region_classify;
 pub(crate) use region::reservation::{PagedProbe, map_paged, paged_span, unmap_paged};
 pub(crate) use stats::arena_free_list_bytes;
-pub(crate) use walk::arena_space_census;
 
 // --- Public API (explicit named re-exports) ---
 
@@ -186,8 +185,7 @@ pub(crate) use walk::{old_arena_block_for_test, old_arena_note_listed_hole_for_t
 // reset.rs
 pub(crate) use reset::{
     ArenaResetEmptyBlocksState, OldArenaReclaimDeadBlocksState,
-    SurvivorArenaReclaimDeadBlocksState, active_survivor_block_index_range,
-    block_in_copying_from_space, copying_active_survivor_in_use_bytes,
+    SurvivorArenaReclaimDeadBlocksState, copying_active_survivor_in_use_bytes,
     copying_from_space_in_use_bytes, discard_previously_idle_eden_pages,
     old_arena_reclaim_dead_blocks, old_arena_reclaim_selected_dead_blocks,
     survivor_arena_reclaim_dead_blocks, survivor_block_index_range,
@@ -206,7 +204,6 @@ pub use stats::{
     arena_live_allocated_bytes, js_arena_stats, longlived_in_use_bytes, old_gen_in_use_bytes,
     pointer_in_nursery, pointer_in_old_gen,
 };
-pub(crate) use stats::{arena_live_from_space_bytes, record_arena_live_census};
 #[cfg(test)]
 pub(crate) use stats::{old_gen_in_use_bytes_recomputed, old_gen_in_use_bytes_resync};
 

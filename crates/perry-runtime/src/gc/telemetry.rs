@@ -73,12 +73,13 @@ fn temp_root_depth() -> usize {
 /// where the sweep already reclaims.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct CollectionCounts {
-    /// Copying minor: objects/bytes moved to the survivor space and promoted.
+    /// Young collection: nothing is copied (`copied` stays 0); cells and bytes
+    /// that became old where they are.
     pub(super) copied_objects: u64,
     pub(super) copied_bytes: u64,
     pub(super) promoted_objects: u64,
     pub(super) promoted_bytes: u64,
-    /// Copying minor: remembered slots visited.
+    /// Young collection: remembered parents it began with.
     pub(super) rem_slots: u64,
     /// Budgeted/full cycle: objects the mark drained, and live arena bytes
     /// the sweep found after it.
