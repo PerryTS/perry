@@ -224,7 +224,7 @@ fn a_declared_text_parameter_is_a_pointer_whatever_the_argument_is_proven_to_be(
 fn a_declared_array_parameter_is_its_elements_whatever_the_argument_is_proven_to_be() {
     let array = Type::Array(Box::new(Type::Number));
     let optional = Type::Union(vec![array.clone(), Type::Void]);
-    let proven = Expr::Array(vec![Expr::Integer(1)]);
+    let proven = Expr::Array(vec![Expr::Integer(1)], None);
     for declared in [array, optional, Type::Named("Float64Array".to_string())] {
         for argument in [object("array"), proven.clone()] {
             let params = vec![declared.clone(), Type::String];
