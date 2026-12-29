@@ -490,6 +490,9 @@ fn owed_handle_trace_runs_at_an_external_birth_on_scan_targets() {
 fn owed_handle_trace_runs_at_a_handle_registration_on_scan_targets() {
     let _guard = GcTestIsolationGuard::new();
     let _schedule = schedule::ScheduleGuard::off();
+    // A handle birth serves nothing on a thread whose collector is not set up,
+    // and this test allocates nothing.
+    crate::gc::gc_init();
     crate::pheap::scan::test_force_scan();
     let before = progress::gc_total_collection_count();
     arm_precise_safepoint();
@@ -512,6 +515,8 @@ fn owed_handle_trace_runs_at_a_handle_registration_on_scan_targets() {
 
 /// Rate 1 forces a collection at every allocation slow path and every handle
 /// registration, with nothing due; rate 0 forces none.
+// The seeded schedule is an instrument; a release test binary has none.
+#[cfg(perry_gc_instruments)]
 #[test]
 fn a_rate_one_schedule_collects_at_every_allocation_slow_path_on_scan_targets() {
     let _guard = GcTestIsolationGuard::new();
@@ -532,6 +537,8 @@ fn a_rate_one_schedule_collects_at_every_allocation_slow_path_on_scan_targets() 
 /// A target whose scan does not see runtime frames (wasm: rule NP-6): what is
 /// due at an allocation waits for the precise safepoint, and a collection that
 /// runs inside an allocation all the same keeps every new cell once.
+// The seeded schedule is an instrument; a release test binary has none.
+#[cfg(perry_gc_instruments)]
 #[test]
 fn a_scan_without_runtime_frames_defers_and_keeps_births() {
     let _guard = GcTestIsolationGuard::new();

@@ -114,10 +114,7 @@ fn json_lazy_growth_owner_alone_retains_forwarded_array_and_children_across_mino
                     grown =
                         crate::array::js_array_push(grown, crate::JSValue::number(index as f64));
                 }
-                assert!(
- crate::gc::kept_in_place(original, grown),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+                assert_ne!(original, grown, "array grew into a new cell");
                 let old_child = crate::array::js_array_get(grown, 0).bits();
                 assert_eq!(lazy.cast(), original, "materialization is in place");
                 (grown, old_child)

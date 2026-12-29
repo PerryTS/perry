@@ -680,9 +680,17 @@ fn dead_canonical_cache_list_storage_is_reused() {
     // Full sweep must return the actual dead old cell. Weak-table pruning alone
     // would also pass with never-reclaimed long-lived allocation.
     let mut reused = false;
-    for _ in 0..64 {
+    // The page heap refills a freed slot when its run comes round, not at once.
+    assert!(
+        cell_generation(addr).is_none(),
+        "premise: the full freed the dead list"
+    );
+    for _ in 0..200_000 {
         let next = crate::array::js_array_alloc_canonical_keys(capacity, false, false);
         reused |= next as usize == addr;
+        if reused {
+            break;
+        }
     }
     assert!(
         reused,

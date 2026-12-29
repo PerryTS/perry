@@ -56,7 +56,8 @@ fn trim_cache_keeps_and_rewrites_both_strings_during_copying_gc() {
 
 #[test]
 fn trim_roots_source_across_destination_allocation() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
+    let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
+    crate::gc::testing::poison();
     let _guard = CopyingNurseryTestGuard::new(0);
     let triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _cache = TrimCacheGuard::new();
@@ -67,7 +68,7 @@ fn trim_roots_source_across_destination_allocation() {
     let source = string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
     assert!(crate::arena::pointer_in_nursery(source as usize));
     force_next_general_arena_alloc_slow();
-    triggers.make_arena_trigger_due();
+    arm_birth_collection(&triggers);
     let before = gc_collection_count();
     let result = string::js_string_trim(source);
     let scope = RuntimeHandleScope::new();
@@ -77,6 +78,10 @@ fn trim_roots_source_across_destination_allocation() {
         assert_payload(result_now, &bytes.as_bytes()[2..bytes.len() - 2]);
         assert_eq!(unsafe { (*result_now).utf16_len }, 1500);
         let (source_now, cached_result) = trim_cache::test_trim_cache_pair();
+        assert!(
+            crate::gc::kept_in_place(source_now, source),
+            "the collection must have reached the source at its address"
+        );
         assert_payload(source_now, bytes.as_bytes());
         assert_eq!(cached_result.cast_const(), result_now);
     });

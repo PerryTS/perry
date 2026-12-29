@@ -464,7 +464,8 @@ fn helper_birth_refreshes_source_and_callback_during_allocation() {
         js_shadow_slot_set(0, helper.to_bits());
         js_shadow_slot_set(1, callback.to_bits());
         force_next_general_arena_alloc_slow();
-        triggers.make_arena_trigger_due();
+        crate::gc::testing::poison();
+        arm_birth_collection(&triggers);
         // Enter this dispatcher directly so its first allocation is the
         // helper birth, rather than any work in the outer method tower.
         let mapped = crate::iterator_helpers::dispatch_iterator_helper_method(
@@ -524,7 +525,8 @@ fn raw_iterator_adapters_refresh_arguments_after_wrapper_birth_relocation() {
             js_shadow_slot_set(0, iterator.to_bits());
             js_shadow_slot_set(1, callback.to_bits());
             force_next_general_arena_alloc_slow();
-            triggers.make_arena_trigger_due();
+            crate::gc::testing::poison();
+            arm_birth_collection(&triggers);
             let args = [callback];
             let mapped = if builtin {
                 crate::iterator_helpers::maybe_dispatch_helper_on_builtin_iterator(

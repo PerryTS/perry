@@ -1439,3 +1439,36 @@ pub(crate) fn full_collection_precise() {
     let _no_stack = ConservativeScanDisabledGuard::new();
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
 }
+
+/// Arms a young collection inside the next birth. The open runs are closed (a
+/// birth served from one asks nothing), the arena trigger is made due, and the
+/// nursery budget is spent (a no-collect birth is refused and falls back to
+/// its collecting entry).
+pub(super) fn arm_birth_collection(triggers: &GcTriggerThresholdTestGuard) {
+    crate::pheap::retire_all();
+    triggers.make_arena_trigger_due();
+    crate::pheap::set_young_budget(0);
+}
+
+/// A young large cell made old where it is: a cell is old after it survived two
+/// young collections.
+pub(super) unsafe fn age_young_large<T>(p: *mut T) -> *mut T {
+    let addr = p as usize;
+    assert!(
+        crate::arena::is_large_storage(addr) && crate::arena::pointer_in_nursery(addr),
+        "fixture: a young large cell"
+    );
+    let mut slot = Box::new(ptr_bits(addr));
+    let root: *mut u64 = &mut *slot;
+    register_global_root(root);
+    let _ = collect_minor_trace(GcTriggerKind::Direct);
+    let _ = collect_minor_trace(GcTriggerKind::Direct);
+    GLOBAL_ROOTS.with(|roots| roots.borrow_mut().retain(|&r| r != root));
+    assert_eq!((*slot & POINTER_MASK) as usize, addr, "aged at its address");
+    assert_eq!(
+        cell_generation(addr),
+        Some(crate::pheap::Gen::Old),
+        "fixture: old before the subject step"
+    );
+    p
+}

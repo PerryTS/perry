@@ -36,7 +36,8 @@ fn a_spread_birth_that_moves_its_source_reads_it_at_its_new_address() {
     let before = words(source);
     js_shadow_slot_set(0, ptr_bits(source as usize));
     force_next_general_arena_alloc_slow();
-    triggers.make_arena_trigger_due();
+    crate::gc::testing::poison();
+    arm_birth_collection(&triggers);
     let born = crate::array::js_array_clone_for_spread(f64::from_bits(ptr_bits(source as usize)));
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *const ArrayHeader;
     assert!(

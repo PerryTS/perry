@@ -104,6 +104,12 @@ fn json_construction_wide_record_is_traced_in_place_and_keeps_sparse_children() 
         let last_before = last_child(value);
         assert!(crate::JSValue::from_bits(last_before).is_pointer());
         gc_collect_minor();
+        gc_collect_minor();
+        assert_eq!(
+            cell_generation(record),
+            Some(crate::pheap::Gen::Old),
+            "old after two young collections"
+        );
         let live = crate::JSValue::from_bits(root.get_nanbox_u64());
         assert_eq!(
             live.as_pointer::<u8>() as usize,

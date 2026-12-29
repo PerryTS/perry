@@ -342,6 +342,21 @@ fn test_registry_tracks_holder_across_three_moving_minors() {
         prev_map = map_now;
     }
 
+    // The key that died on cycle 3 had survived two young collections, so it
+    // is old: only a full drops it.
+    let temp = temp_key as usize;
+    assert_eq!(
+        cell_generation(temp),
+        Some(crate::pheap::Gen::Old),
+        "premise: the dead key is old"
+    );
+    let cycles = gc_collection_count();
+    full_collection_precise();
+    assert!(gc_collection_count() > cycles);
+    assert!(
+        cell_generation(temp).is_none(),
+        "premise: the full freed the dead key"
+    );
     let map_after = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::ObjectHeader;
     let entries = crate::weakref::weak_collection_entries(map_after);
     assert_eq!(

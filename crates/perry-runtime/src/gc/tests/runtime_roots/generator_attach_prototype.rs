@@ -283,6 +283,11 @@ fn the_shipped_default_defers_the_trigger_out_of_the_callees_window() {
     let (obj_value, before) = rooted_instance();
     let collections_before = gc_collection_count();
     arm_collection_on_next_block(&trigger_guard);
+    // Default pacing on the page heap asks its young window, not the arena
+    // trigger, and only on a birth that leaves its run.
+    let _cap = crate::gc::policy::ScavengeNurseryCapTestGuard::due_at_bytes(1);
+    crate::pheap::retire_all();
+    crate::pheap::set_young_budget(0);
 
     let returned = crate::object::js_generator_attach_prototype(obj_value, 0);
 
