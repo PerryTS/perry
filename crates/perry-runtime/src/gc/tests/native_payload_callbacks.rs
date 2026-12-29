@@ -638,6 +638,7 @@ fn callback_cell_slot_marks_its_array_without_another_edge() {
     let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let scope = RuntimeHandleScope::new();
     // This walk reads the registered roots, not the stack.
+    register_runtime_handle_root_scanner_for_tests();
     let mut held = crate::gc::RootedSlice::new();
     held.push(scope.root_nanbox_f64(owner()));
     let value = &held[0];

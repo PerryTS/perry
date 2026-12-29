@@ -112,7 +112,7 @@ fn deep_absence_and_holder_reads_follow_every_hop() {
         terminal.with_mut_ptr(boxed),
         f64::from_bits(TAG_NULL),
     );
-    let mut chain = vec![terminal];
+    let mut chain: crate::gc::RootedSlice<'_> = [terminal].into_iter().collect();
     for _ in 0..270 {
         chain.push(inherit(&scope, chain.last().unwrap()));
     }

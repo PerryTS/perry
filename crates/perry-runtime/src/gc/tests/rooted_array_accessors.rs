@@ -616,7 +616,7 @@ fn reflect_own_keys_survives_a_copying_minor_at_each_allocation() {
                 1.0,
             );
         }
-        let symbols: Vec<_> = (0..SYMBOLS)
+        let symbols: crate::gc::RootedSlice<'_> = (0..SYMBOLS)
             .map(|_| unsafe {
                 let symbol = scope.root_nanbox_f64(crate::symbol::js_symbol_new_empty());
                 crate::symbol::js_object_set_symbol_property(

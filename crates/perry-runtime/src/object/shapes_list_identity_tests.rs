@@ -99,7 +99,7 @@ fn the_facts_fold_does_not_depend_on_the_lists_address() {
             let scope = crate::gc::RuntimeHandleScope::new();
             // Move every later allocation: the backings of run 2 land
             // elsewhere, as an image moved by the link would.
-            let _pad: Vec<_> = (0..shift)
+            let _pad: crate::gc::RootedSlice<'_> = (0..shift)
                 .map(|_| scope.root_raw_mut_ptr(crate::array::js_array_alloc(64)))
                 .collect();
             let _old_pad = crate::object::key_attrs::alloc_canonical_key_list(

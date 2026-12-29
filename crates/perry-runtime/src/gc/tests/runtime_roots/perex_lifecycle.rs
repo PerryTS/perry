@@ -174,7 +174,7 @@ fn perex_lifecycle_literal_and_dynamic_construction_have_independent_state() {
     let source = text(&scope, "born[0-9]+built");
     let flags = text(&scope, "g");
     let site = Box::leak(Box::new([0u64; 2])).as_mut_ptr();
-    let mut owners = Vec::new();
+    let mut owners = crate::gc::RootedSlice::new();
     for _ in 0..2 {
         owners.push(scope.root_raw_mut_ptr(source.with_const_ptr(|source| {
             flags.with_const_ptr(|flags| {

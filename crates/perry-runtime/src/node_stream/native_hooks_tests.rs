@@ -352,7 +352,8 @@ fn bytes_of(value: f64) -> Vec<u8> {
 
 fn closure0(info: *const crate::closure::JsFunctionInfo, captures: &[f64]) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let roots: Vec<_> = captures.iter().map(|c| scope.root_nanbox_f64(*c)).collect();
+    let roots: crate::gc::RootedSlice<'_> =
+        captures.iter().map(|c| scope.root_nanbox_f64(*c)).collect();
     let c = js_closure_alloc(info, roots.len() as u32);
     for (i, r) in roots.iter().enumerate() {
         js_closure_set_capture_f64(c, i as u32, r.get_nanbox_f64());

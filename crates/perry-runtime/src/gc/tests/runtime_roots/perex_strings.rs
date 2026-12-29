@@ -179,7 +179,6 @@ fn perex_capture_output_itself_moves_during_bounded_construction() {
 
 #[test]
 fn perex_capture_cancellation_and_limits_release_partial_output_roots() {
-    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();

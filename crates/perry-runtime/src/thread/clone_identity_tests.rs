@@ -29,7 +29,7 @@ fn at(array: f64, index: u32) -> f64 {
 fn define(target: f64, name: &str, attributes: &[(&str, f64)]) {
     let scope = RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
-    let values: Vec<_> = attributes
+    let values: crate::gc::RootedSlice<'_> = attributes
         .iter()
         .map(|&(_, value)| scope.root_nanbox_f64(value))
         .collect();

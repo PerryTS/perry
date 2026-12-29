@@ -745,7 +745,7 @@ fn once_native_arguments_survive_a_collecting_remove_listener_override() {
         );
         let handles = (0..argc)
             .map(|_| scope.root_nanbox_f64(boxed(crate::object::js_object_alloc(0, 1))))
-            .collect::<Vec<_>>();
+            .collect::<crate::gc::RootedSlice<'_>>();
         let before = handles
             .iter()
             .map(|h| h.get_nanbox_f64())

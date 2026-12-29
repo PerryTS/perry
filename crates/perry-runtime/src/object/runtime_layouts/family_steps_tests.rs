@@ -287,7 +287,7 @@ fn an_accessor_beside_an_index_key_moves_no_slot() {
 /// sibling of a family with other slots, and one that got the keys one by
 /// one. Each has an index key or a symbol too, the steps the walk takes by
 /// comparing records.
-unsafe fn foreign(scope: &crate::gc::RuntimeHandleScope) -> Vec<crate::gc::RuntimeHandle<'_>> {
+unsafe fn foreign(scope: &crate::gc::RuntimeHandleScope) -> crate::gc::RootedSlice<'_> {
     let permuted = born(HOLEY_PERMUTED::desc(), scope);
     let plain = scope.root_raw_mut_ptr(js_object_alloc(0, 4));
     for object in [&permuted, &plain] {
@@ -298,7 +298,7 @@ unsafe fn foreign(scope: &crate::gc::RuntimeHandleScope) -> Vec<crate::gc::Runti
         add_symbol(object);
         add_index(object);
     }
-    vec![permuted, plain]
+    [permuted, plain].into_iter().collect()
 }
 
 #[test]

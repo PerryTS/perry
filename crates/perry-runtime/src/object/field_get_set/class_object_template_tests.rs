@@ -78,12 +78,12 @@ fn later_evaluations_are_born_in_the_template_shapes() {
     let cell = cell(64);
     let scope = crate::gc::RuntimeHandleScope::new();
     let before = template_hits();
-    let classes: Vec<_> = (0..3)
+    let classes: crate::gc::RootedSlice<'_> = (0..3)
         .map(|_| {
             scope.root_raw_mut_ptr(js_class_evaluation_object(cid, 6, 0, cell) as *mut ObjectHeader)
         })
         .collect();
-    let protos: Vec<_> = classes
+    let protos: crate::gc::RootedSlice<'_> = classes
         .iter()
         .map(|c| {
             let p = c.with_mut_ptr::<ObjectHeader, _>(|c| unsafe {
@@ -243,7 +243,7 @@ fn every_class_object_names_its_template_cell() {
     }
     let cell = cell(64);
     let scope = crate::gc::RuntimeHandleScope::new();
-    let classes: Vec<_> = (0..2)
+    let classes: crate::gc::RootedSlice<'_> = (0..2)
         .map(|_| {
             scope.root_raw_mut_ptr(js_class_evaluation_object(cid, 6, 0, cell) as *mut ObjectHeader)
         })

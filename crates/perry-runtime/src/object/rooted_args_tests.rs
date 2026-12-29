@@ -51,7 +51,7 @@ fn pointer(addr: usize) -> f64 {
 #[inline(never)]
 fn sole_operands(numbers: &[f64]) -> Vec<f64> {
     let scope = RuntimeHandleScope::new();
-    let handles: Vec<_> = numbers.iter().map(|n| operand(&scope, *n)).collect();
+    let handles: crate::gc::RootedSlice<'_> = numbers.iter().map(|n| operand(&scope, *n)).collect();
     handles.iter().map(|h| h.get_nanbox_f64()).collect()
 }
 
