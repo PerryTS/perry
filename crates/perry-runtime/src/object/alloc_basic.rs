@@ -378,7 +378,7 @@ fn object_alloc_with_parent_impl<
             // What it stops naming is noted here.
             let replaced = KEYLESS_BIRTH.with(|birth| birth.replace(id.0));
             if replaced != 0 && replaced != id.0 {
-                crate::object::shapes::log_stamped_shape_keys(replaced);
+                crate::object::shapes::note_raw_stamps_of(replaced);
             }
             crate::object::shape_carriers::note_shape_id(id);
         }

@@ -39,9 +39,22 @@ pub const SAB_NOYOUNGHOLDERS: u32 = 1 << 16;
 /// `noyoungpages`: a young collection ages pages the last cycle left unswept.
 pub const SAB_NOYOUNGPAGES: u32 = 1 << 17;
 
+/// `noyounglarge`: the sweep takes a young large run for dead.
+pub const SAB_NOYOUNGLARGE: u32 = 1 << 18;
+/// `noendlist`: the end forgets the remembered parents.
+pub const SAB_NOENDLIST: u32 = 1 << 19;
+/// `norawnote`: a raw birth, a replaced memo and a replaced spread row note nothing.
+pub const SAB_NORAWNOTE: u32 = 1 << 20;
+/// `nosweptbase`: external bytes the sweep releases stay in the baseline.
+pub const SAB_NOSWEPTBASE: u32 = 1 << 21;
+/// `nogrowth`: the baseline holds the births of the cycle.
+pub const SAB_NOGROWTH: u32 = 1 << 22;
+/// `nopay`: external births do not pay for the sweep.
+pub const SAB_NOPAY: u32 = 1 << 23;
+
 /// The marker's `PHEAP_SABOTAGE` words. `scan::SABOTAGE_WORDS` lists them too:
 /// a word that is not there ends the process.
-pub const WORDS: [(&str, u32); 19] = [
+pub const WORDS: [(&str, u32); 25] = [
     ("nostart", SAB_NOSTART),
     ("noyoungsnap", SAB_NOYOUNGSNAP),
     ("nobornmark", SAB_NOBORNMARK),
@@ -61,4 +74,10 @@ pub const WORDS: [(&str, u32); 19] = [
     ("nocopies", SAB_NOCOPIES),
     ("noyoungholders", SAB_NOYOUNGHOLDERS),
     ("noyoungpages", SAB_NOYOUNGPAGES),
+    ("noyounglarge", SAB_NOYOUNGLARGE),
+    ("noendlist", SAB_NOENDLIST),
+    ("norawnote", SAB_NORAWNOTE),
+    ("nosweptbase", SAB_NOSWEPTBASE),
+    ("nogrowth", SAB_NOGROWTH),
+    ("nopay", SAB_NOPAY),
 ];

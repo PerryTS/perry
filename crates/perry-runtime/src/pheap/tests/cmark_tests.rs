@@ -119,7 +119,7 @@ fn no_action_marks_everything() {
 
 /// The cycle ends by the marker's row: nothing old is freed in the pause,
 /// a dead old cell goes with the sweep of its page, a live one stays, and
-/// young cells are judged at once.
+/// young cells wait for their own collection.
 #[test]
 fn the_end_by_row_leaves_the_sweep_to_refills() {
     set_verify(false);
@@ -143,13 +143,18 @@ fn the_end_by_row_leaves_the_sweep_to_refills() {
     let mut live = 0;
     for_each_cell(&mut |c| {
         let c = c.header as usize;
-        assert!(c != dead && !dead_kids.contains(&c) && c != garbage);
-        live += [p, y, o].contains(&c) as usize + kids.contains(&c) as usize;
+        assert!(c != dead && !dead_kids.contains(&c));
+        live += [p, y, o, garbage].contains(&c) as usize + kids.contains(&c) as usize;
     });
-    assert_eq!(live, 3 + W);
-    let old = old_bytes();
-    // A young collection over unswept pages, then the program's own refills.
+    assert_eq!(live, 4 + W);
+    let marked = old_bytes();
+    // Two young collections over unswept pages, then the program's own refills.
     collect_young(&mut h);
+    assert!(!is_cell_start(garbage) && is_cell_start(y));
+    assert_eq!(old_bytes(), marked);
+    collect_young(&mut h);
+    let old = old_bytes();
+    assert!(old > marked, "the young cell is old now");
     let mut n = 0;
     while sweep::pending() && n < 1 << 20 {
         super::young(TOTAL, false);
@@ -206,10 +211,10 @@ fn poison_overwrites_what_the_sweep_after_a_cycle_frees() {
     set_poison(false);
 }
 
-/// An old array with young children on many separate pages is one parent:
-/// the ending collection scans it once, not once per range of dirty pages.
+/// An old array with young children on many separate pages: the ending
+/// collection does not scan it, and the next young collection finds each child.
 #[test]
-fn the_end_scans_a_large_remembered_parent_once() {
+fn the_end_leaves_a_large_remembered_parent_to_the_young_collection() {
     struct Counting {
         inner: CmHost,
         big: usize,
@@ -255,7 +260,8 @@ fn the_end_scans_a_large_remembered_parent_once() {
     h.scans = 0;
     collect_end(&mut h);
     sweep::finish(&mut |_| {});
-    assert_eq!(h.scans, 1);
+    assert_eq!(h.scans, 0);
+    collect_young(&mut h);
     assert!(kids.iter().all(|&k| is_cell_start(k)));
 }
 

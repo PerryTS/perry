@@ -568,7 +568,9 @@ fn finalize_swept(cell: *mut u8) {
     };
     let released = held.saturating_sub(super::policy::cmark_external_bytes());
     if released != 0 {
-        super::policy::note_swept_external(released);
+        if !crate::pheap::cmark::sabotaged(crate::pheap::cmark::SAB_NOSWEPTBASE) {
+            super::policy::note_swept_external(released);
+        }
         crate::pheap::sweep::gave_back(released);
     }
 }

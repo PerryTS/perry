@@ -3160,7 +3160,18 @@ pub(crate) fn debug_assert_keyless_stamp(id: u32) {
 #[inline(always)]
 pub(crate) unsafe fn note_keyless_stamp(id: u32) {
     debug_assert_keyless_stamp(id);
-    log_stamped_shape_keys(id);
+    note_raw_stamps_of(id);
+}
+
+/// A row that raw stamps name without a note loses its other holder, or is
+/// stamped raw now: it is noted while a cycle is open.
+#[inline(always)]
+pub(crate) unsafe fn note_raw_stamps_of(id: u32) {
+    if crate::gc::satb_marking()
+        && !crate::pheap::cmark::sabotaged(crate::pheap::cmark::SAB_NORAWNOTE)
+    {
+        log_stamped_shape_keys_marking(id);
+    }
 }
 
 /// How a stamp publishes the layout word's shadow bit.

@@ -1325,6 +1325,11 @@ pub fn request_start() -> bool {
     true
 }
 
+/// Is the word `sab` (a `SAB_*` bit) on? For the places outside the heap.
+pub fn sabotaged(sab: u32) -> bool {
+    BUILT && heap().cm.sab & sab != 0
+}
+
 /// Bytes handed out on this thread so far, heap and external.
 fn handed_out(h: &Heap) -> usize {
     super::born_bytes().0.saturating_add(h.cm.ext_born)
@@ -1337,7 +1342,10 @@ pub fn take_growth() -> (usize, usize) {
         return (0, 0);
     }
     let h = heap();
-    let growth = h.cm.growth.take();
+    let mut growth = h.cm.growth.take();
+    if h.cm.sab & SAB_NOGROWTH != 0 {
+        growth = growth.map(|_| (0, 0));
+    }
     h.cm.out_base = if growth.is_some() {
         h.cm.out_t0
     } else {

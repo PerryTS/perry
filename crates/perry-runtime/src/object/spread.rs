@@ -511,16 +511,23 @@ impl Spreads {
                 old.key == 0 || (old.key == way.key && old.literal & !NOT_PLAIN == keys.packed)
             });
             let at = free.or_else(|| Self::rows(way.key, keys).next()).unwrap();
-            // The emitted copy stamps a row's layout without a note: the table
-            // carries it. What it stops naming is noted here.
-            let old = &*table.0.add(at);
-            if old.key != 0 && old.layout != way.layout {
-                old.note_layout();
-            }
-            // GC_STORE_AUDIT(POINTER_FREE): layout words and an address of the program, in
-            // native memory.
-            table.0.add(at).write(way);
+            table.put(at, way);
         });
+    }
+
+    /// Row `at` becomes `way`. The emitted copy stamps a row's layout without a
+    /// note: the table carries it. What it stops naming is noted here.
+    unsafe fn put(&self, at: usize, way: SpreadWay) {
+        let old = &*self.0.add(at);
+        if old.key != 0
+            && old.layout != way.layout
+            && !crate::pheap::cmark::sabotaged(crate::pheap::cmark::SAB_NORAWNOTE)
+        {
+            old.note_layout();
+        }
+        // GC_STORE_AUDIT(POINTER_FREE): layout words and an address of the program, in
+        // native memory.
+        self.0.add(at).write(way);
     }
 
     fn memory() -> std::alloc::Layout {
@@ -532,6 +539,20 @@ impl Spreads {
 /// a row again.
 pub(super) fn forget_copies() {
     SPREADS.with(|table| *table.borrow_mut() = Spreads(ptr::null_mut()));
+}
+
+/// A row of the table names the layout `id`, in place of the one that did.
+#[cfg(test)]
+pub(crate) fn test_spread_row(id: u32) {
+    SPREADS.with(|table| unsafe {
+        let mut table = table.borrow_mut();
+        if table.0.is_null() {
+            // SAFETY: `ROWS` rows, zeroed as `learn` makes them.
+            table.0 = std::alloc::alloc_zeroed(Spreads::memory()).cast();
+            crate::agent_ptrs::publish_spreads(table.0.cast_const().cast());
+        }
+        table.put(0, SpreadWay::of(1, id));
+    });
 }
 
 /// The end of a marking cycle, while its log is open: a young cell no

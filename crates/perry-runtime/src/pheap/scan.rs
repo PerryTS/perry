@@ -268,7 +268,7 @@ pub const NOSHADOW: u16 = 2048;
 pub const LIVE_HANDLES: u16 = 4096;
 
 /// Every `PHEAP_SABOTAGE` word. The scan, the cycle and the heap each decode their own words from it.
-pub const SABOTAGE_WORDS: [&str; 41] = [
+pub const SABOTAGE_WORDS: [&str; 47] = [
     "noregs",
     "halfstack",
     "noheader",
@@ -311,6 +311,12 @@ pub const SABOTAGE_WORDS: [&str; 41] = [
     "nocopies",
     "noyoungholders",
     "noyoungpages",
+    "noyounglarge",
+    "noendlist",
+    "norawnote",
+    "nosweptbase",
+    "nogrowth",
+    "nopay",
 ];
 
 /// The words `PHEAP_SABOTAGE` names.

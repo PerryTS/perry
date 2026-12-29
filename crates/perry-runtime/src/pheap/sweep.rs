@@ -92,7 +92,8 @@ fn small(h: &mut Heap, r: Region, p: usize, hook: Option<Hook<'_>>) {
 fn large(h: &mut Heap, run: usize, hook: Option<Hook<'_>>) -> bool {
     let sp = run_state(run);
     let s = unsafe { *sp };
-    if !dead_unswept(s) {
+    let kill_young = s & L_MARK == 0 && h.cm.sab & super::cmark::SAB_NOYOUNGLARGE != 0;
+    if !dead_unswept(s) && !kill_young {
         if s & L_MARK != 0 {
             unsafe { *sp = (s & (L_FINALIZE | L_PINNED)) | L_MARK | L_AGE };
         }
@@ -205,6 +206,9 @@ pub fn gave_back(bytes: usize) {
 /// bytes came back as external births owe, or nothing is left. Hooks may run.
 pub fn pay(hook: Hook<'_>) {
     let h = heap();
+    if h.cm.sab & super::cmark::SAB_NOPAY != 0 {
+        return;
+    }
     h.sweep_given = 0;
     while h.sweeping() && h.sweep_given < h.sweep_owed {
         pages(h, 1, None);
@@ -250,6 +254,9 @@ pub fn finish_end() {
     assert!(h.judge && h.mode == Mode::Full && !h.sweeping());
     if h.poison {
         super::poison::check_zombies();
+    }
+    if h.cm.sab & super::cmark::SAB_NOENDLIST != 0 {
+        remset::clear_all();
     }
     // A dead parent is about to be swept. A live one still names young cells.
     remset::remset_retain(&mut |parent| super::cmark::kept_at_end(parent));
