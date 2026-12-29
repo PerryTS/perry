@@ -154,19 +154,20 @@ impl EntryRuns {
     }
 
     fn finish(mut self, len: usize, next_is_numeric: bool) -> Vec<ArrayEntry> {
-        if len > self.next {
-            let rest = len - self.next;
-            let rest_of_limit = if self.is_sparse {
-                rest as f64
-            } else {
-                len as f64 - self.limit
-            };
-            if self.has_room() || self.is_sparse && self.parts.len() as f64 != self.limit {
-                self.parts
-                    .push(ArrayEntry::new(empty_items_label(rest), false));
-            } else if let Some(more) = more_items_label(rest_of_limit) {
-                self.parts.push(ArrayEntry::new(more, next_is_numeric));
-            }
+        let rest = len.saturating_sub(self.next);
+        // A limit with a fraction leaves a rest also where every slot is shown.
+        let rest_of_limit = if self.is_sparse {
+            rest as f64
+        } else {
+            len as f64 - self.limit
+        };
+        let is_empty_run =
+            self.has_room() || self.is_sparse && self.parts.len() as f64 != self.limit;
+        if rest > 0 && is_empty_run {
+            self.parts
+                .push(ArrayEntry::new(empty_items_label(rest), false));
+        } else if let Some(more) = more_items_label(rest_of_limit) {
+            self.parts.push(ArrayEntry::new(more, next_is_numeric));
         }
         self.parts
     }
