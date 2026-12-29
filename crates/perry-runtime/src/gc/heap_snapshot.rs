@@ -199,7 +199,7 @@ unsafe fn node_label(rec: &NodeRec) -> (u32, String) {
         }
         crate::gc_object_type_pat!() => {
             let obj = rec.user as *const crate::object::ObjectHeader;
-            let class_id = (*obj).class_id;
+            let class_id = crate::object::member_class_id((*obj).class_id);
             let name = if class_id != 0 {
                 crate::object::class_name_for_id(class_id).unwrap_or_else(|| "Object".to_string())
             } else {

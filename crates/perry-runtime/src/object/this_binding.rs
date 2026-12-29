@@ -354,7 +354,9 @@ impl<'scope> SuperNewTargetScope<'scope> {
                 if !super::object_is_shaped(obj) || (*obj).class_id == 0 {
                     return None;
                 }
-                Some(super::class_constructor_ref_value((*obj).class_id))
+                Some(super::class_constructor_ref_value(
+                    crate::object::class_registry::member_class_id((*obj).class_id),
+                ))
             });
             if let Some(target) = target {
                 js_new_target_set(target);
@@ -623,7 +625,7 @@ pub extern "C" fn js_static_method_entry_enter_home(class_id: u32, this_bits: u6
     };
     let home = f64::from_bits(home);
     let is_home = super::class_registry::is_class_object_value(home)
-        && super::js_object_get_class_id(
+        && crate::object::object_member_class_id(
             crate::value::JSValue::from_bits(home.to_bits()).as_pointer::<super::ObjectHeader>(),
         ) == class_id;
     // A private static method of the template's first evaluation has the class
@@ -747,7 +749,7 @@ fn method_entry_home(callee: i64) -> f64 {
 #[inline(always)]
 fn is_evaluation_of_template(home: f64, class_id: u32) -> bool {
     let object = crate::value::JSValue::from_bits(home.to_bits()).as_pointer();
-    super::js_object_get_class_id(object) == class_id
+    crate::object::object_member_class_id(object) == class_id
 }
 
 /// The brand of a call on `this` of a method whose home is `home`.

@@ -610,7 +610,7 @@ pub(crate) unsafe fn ordinary_object_prototype_property_value(
     if super::super::class_registry::is_class_object_ptr(obj as *const u8) {
         return class_object_function_prototype_value(obj, key);
     }
-    let class_id = (*obj).class_id;
+    let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
     // Declared ES class instances have a registered class id, but still end
     // their implicit prototype chain at Object.prototype.  Their class
     // methods/accessors have already been consulted before this fallback, so

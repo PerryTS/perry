@@ -272,7 +272,7 @@ pub(crate) fn set_field_by_name_object_tail(
         // Own descriptors are per-key: a descriptor on another key does not
         // disqualify this store, but an accessor on this key must reach the
         // short-circuit below.
-        let obj_class_id = (*obj).class_id;
+        let obj_class_id = crate::object::class_registry::member_class_id((*obj).class_id);
         // #6595: class objects are excluded by their authoritative ShapeId
         // kind — their
         // writes must always reach the `mirror_class_object_static_write`
@@ -343,7 +343,7 @@ pub(crate) fn set_field_by_name_object_tail(
             && (key as usize) > 0x10000
             && !super::object_ops::own_key_present(obj as *mut ObjectHeader, key)
         {
-            let class_id = (*obj).class_id;
+            let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
             if class_id != 0 {
                 let key_bytes = {
                     let name_ptr =
@@ -468,7 +468,7 @@ pub(crate) fn set_field_by_name_object_tail(
             || key.is_null()
             || !super::plain_data_write_may_intercept(
                 obj as usize,
-                (*obj).class_id,
+                crate::object::class_registry::member_class_id((*obj).class_id),
                 f64::from_bits(JSValue::string_ptr(key as *mut _).bits()),
             );
         if !chain_clear {

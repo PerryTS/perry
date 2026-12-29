@@ -148,7 +148,7 @@ pub(crate) fn capture_owner_for_template(start: f64, class_id: u32) -> Option<f6
             if object.is_null() {
                 return None;
             }
-            let cid = super::js_object_get_class_id(object);
+            let cid = crate::object::object_member_class_id(object);
             if cid == class_id {
                 return Some(current);
             }
@@ -697,7 +697,7 @@ pub unsafe extern "C-unwind" fn js_super_construct_apply(
             let parent_ptr = crate::value::JSValue::from_bits(parent_value.to_bits())
                 .as_pointer::<ObjectHeader>();
             if !parent_ptr.is_null() {
-                let parent_cid = super::js_object_get_class_id(parent_ptr);
+                let parent_cid = crate::object::object_member_class_id(parent_ptr);
                 if parent_cid != 0 {
                     return replay_class_object_super_constructor(
                         parent_value,
@@ -1327,7 +1327,7 @@ pub(crate) fn pinned_class_object_for_ancestor(start: f64, target_cid: u32) -> O
         if object.is_null() {
             return None;
         }
-        if super::js_object_get_class_id(object) == target_cid {
+        if crate::object::object_member_class_id(object) == target_cid {
             return Some(current);
         }
         current = super::class_registry::class_object_pinned_parent(object)?;

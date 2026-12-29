@@ -81,7 +81,7 @@ pub use capability::{CapabilityPolicy, CapabilityViolation, audit_module_capabil
 pub use class_accessors::{
     ClassAccessorNames, ImportedClassAccessors, ImportedClassFields, install_imported_classes,
 };
-pub use class_ids::{ClassIds, ModuleClassIds, NamedClass, TakenClassIds};
+pub use class_ids::{CLASS_ID_END, ClassIds, ModuleClassIds, NamedClass, TakenClassIds};
 pub use deferral::{DeferredRefusal, arm_deferral_sink, disarm_deferral_sink, try_defer_refusal};
 pub use dynamic_import::{
     DYNAMIC_IMPORT_PATH_CAP, ExportBindings, FlatExport, Resolution, WorkerUrl,

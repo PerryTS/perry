@@ -339,9 +339,9 @@
     }
   },
   "crates/perry-runtime/src/disposable.rs::RAN": {
-    "claim": "A test-module AtomicUsize bumped only by count_disposal, the disposer program_properties_leave_the_stack_slots_intact registers; that test is its only user, stores 0 at the top of each pass and asserts 2 after dispose. The other asserted RAN is an AtomicBool in timer/tests_inline.rs. Under panic-abort-tests (.cargo/config.toml) each test runs in its own process.",
+    "claim": "A test-module AtomicUsize bumped only by count_disposal, the disposer program_properties_leave_the_stack_slots_intact registers; that test is its only user, stores 0 at the top of each pass and asserts 2 after dispose. The other asserted RAN is an AtomicBool in timer/tests_inline.rs. Under panic-abort-tests (.cargo/config.toml) each test runs in its own process. Re-audited 2026-12-28: one class id read outside the test module now decodes the holder id of a class prototype object; no static, RAN and its readers are unchanged.",
     "source_sha256": {
-      "crates/perry-runtime/src/disposable.rs": "f071d4cd46f01fa60ec6437232b8013870ba923e579c6e2b842a39cc0471344c",
+      "crates/perry-runtime/src/disposable.rs": "025f66f69fbc1c4d0e9bddb0eb06457d4f9b4df0f22b5e6149db94bcf1b20f3f",
       "crates/perry-runtime/src/timer/tests_inline.rs": "5ca5a3137a1621bb644ed9efbde1b3e2da56131d884a56f00c085050eb402b0c"
     }
   },
