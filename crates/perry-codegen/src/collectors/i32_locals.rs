@@ -170,7 +170,6 @@ pub struct StrictWriteFacts {
 }
 
 /// Judge one write to `id` against the oracle and fold the verdict into `out`.
-#[allow(clippy::too_many_arguments)]
 fn record_strict_write(
     id: u32,
     value: &perry_hir::Expr,

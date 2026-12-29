@@ -109,12 +109,11 @@ pub(crate) fn generator_function_proto_of(closure_ptr: usize) -> Option<f64> {
                 }
             })
         };
-        if let Some(family) = family {
-            if let Some(proto) =
+        if let Some(family) = family
+            && let Some(proto) =
                 super::host_function_kind_intrinsics::realm_intrinsic(closure_ptr, family)
-            {
-                return Some(proto);
-            }
+        {
+            return Some(proto);
         }
     }
     if is_plain_async_function(closure_ptr) {
@@ -531,7 +530,6 @@ pub(crate) fn set_intrinsic_to_string_tag(obj: *mut ObjectHeader, tag: &str) {
 
 /// Build a `TypeError` value for a `%Generator.prototype%` method invoked on a
 /// receiver that isn't a generator object (NaN-boxed pointer, not thrown). (#3664)
-
 fn generator_receiver_type_error(method: &[u8]) -> crate::error::CoreError {
     let mut msg = b"Generator.prototype.".to_vec();
     msg.extend_from_slice(method);

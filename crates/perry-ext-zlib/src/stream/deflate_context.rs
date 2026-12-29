@@ -109,7 +109,7 @@ impl Context {
         let flush = if op.op == StreamOp::FINAL {
             z::Z_FINISH
         } else if op.op == StreamOp::FLUSH {
-            op.flush_kind as i32
+            op.flush_kind
         } else {
             z::Z_NO_FLUSH
         };

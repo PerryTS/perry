@@ -279,7 +279,6 @@ fn kind_is(kind_id: LocalId, kind: f64, byte_offset: u32) -> Expr {
 /// result. The read happens unconditionally even at statement level (where the
 /// value is discarded), because a `value` getter that throws must still fire and
 /// reject the generator (test262 yield-star-next-call-value-get-abrupt).
-#[allow(clippy::too_many_arguments)]
 fn emit_yield_star_loop(
     inner: &Expr,
     byte_offset: u32,
@@ -662,7 +661,7 @@ pub fn linearize_body(
     current: &mut Vec<Stmt>,
     state_num: &mut u32,
     state_id: LocalId,
-    #[allow(unused_variables)] next_local_id: &mut u32,
+    next_local_id: &mut u32,
     sent_id: LocalId,
     catches: &mut Vec<CatchRoute>,
     finallys: &mut Vec<FinallyRoute>,

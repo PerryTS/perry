@@ -897,7 +897,7 @@ unsafe fn copy_rest_symbol_properties(
     let scope = crate::gc::RuntimeHandleScope::new();
     let symbols_handle = scope.root_raw_mut_ptr(symbols);
     let symbol_count = symbols_handle
-        .with_const_ptr::<crate::array::ArrayHeader, _>(|p| crate::array::js_array_length(p));
+        .with_const_ptr::<crate::array::ArrayHeader, _>(crate::array::js_array_length);
     let exclude_count = exclude_handle.with_const_ptr::<crate::array::ArrayHeader, _>(|p| {
         if p.is_null() {
             0

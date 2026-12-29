@@ -448,6 +448,14 @@ unimplemented = "deny"
 # convention (500+ sites), and `unsafe fn` is meaningless to those callers.
 # Rust-facing helpers should still document SAFETY at the site.
 not_unsafe_ptr_arg_deref = "allow"
+# For the same reason a `# Safety` section on each of those functions would
+# repeat one contract: the caller is generated code that passes live values.
+missing_safety_doc = "allow"
+# The parameters of an FFI entry are its ABI, and lowering functions pass the
+# values of one site. A struct built for one call hides which are read.
+too_many_arguments = "allow"
+# A nested type that one item uses reads better in place than behind a name.
+type_complexity = "allow"
 
 [workspace.dependencies]
 perry-codec = { path = "crates/perry-codec" }

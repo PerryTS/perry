@@ -601,31 +601,29 @@ pub(crate) fn own_set_descriptor(target: f64, key: f64) -> Option<OwnSetDescript
         return None;
     }
     #[cfg(feature = "native-host-objects")]
-    if crate::gc::host_active() {
-        if let Some(error) = crate::object::global_this::host_error_intrinsics::owned_error(target)
-        {
-            if let Some(accessor) = crate::object::get_accessor_descriptor(obj_ptr, &key_name) {
-                return Some(OwnSetDescriptor::Accessor {
-                    setter_bits: accessor.set,
-                });
-            }
-            let builtin =
-                unsafe { crate::error::js_error_has_builtin_own_property(error, &key_name) };
-            if builtin
-                || crate::object::exotic_expando::value_lookup(
-                    crate::object::exotic_expando::ExoticKind::Error,
-                    obj_ptr,
-                    &key_name,
-                )
-                .is_some()
-            {
-                return Some(OwnSetDescriptor::Data {
-                    writable: crate::object::get_property_attrs(obj_ptr, &key_name)
-                        .is_none_or(|attrs| attrs.writable()),
-                });
-            }
-            return None;
+    if crate::gc::host_active()
+        && let Some(error) = crate::object::global_this::host_error_intrinsics::owned_error(target)
+    {
+        if let Some(accessor) = crate::object::get_accessor_descriptor(obj_ptr, &key_name) {
+            return Some(OwnSetDescriptor::Accessor {
+                setter_bits: accessor.set,
+            });
         }
+        let builtin = unsafe { crate::error::js_error_has_builtin_own_property(error, &key_name) };
+        if builtin
+            || crate::object::exotic_expando::value_lookup(
+                crate::object::exotic_expando::ExoticKind::Error,
+                obj_ptr,
+                &key_name,
+            )
+            .is_some()
+        {
+            return Some(OwnSetDescriptor::Data {
+                writable: crate::object::get_property_attrs(obj_ptr, &key_name)
+                    .is_none_or(|attrs| attrs.writable()),
+            });
+        }
+        return None;
     }
     // A typed array keeps its ordinary (non-index) own expando properties and
     // their descriptors in the typed-array side tables, which the generic

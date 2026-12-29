@@ -144,10 +144,10 @@ unsafe fn check_id(entry: &str, recv: f64, method_id: i64) {
 /// A value an entry hands back: a function value must be [`admitted`] (the
 /// program may call it later with no runtime entry in between).
 fn check_value(entry: &str, v: f64) {
-    if closure_info(v).is_some() {
-        if let Err(why) = admitted(v) {
-            trip(entry, format!("read {why}"));
-        }
+    if closure_info(v).is_some()
+        && let Err(why) = admitted(v)
+    {
+        trip(entry, format!("read {why}"));
     }
 }
 

@@ -3,7 +3,7 @@ use super::*;
 
 #[inline(always)]
 unsafe fn array_elements_ptr(arr: *const ArrayHeader) -> *const f64 {
-    crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64
+    crate::array::array_elements_ptr(arr) as *const f64
 }
 
 #[inline(always)]
@@ -516,7 +516,7 @@ pub extern "C" fn js_array_last_index_of_jsvalue(
                 value.get_nanbox_f64(),
             ) == 1
             {
-                return i as i64;
+                return i;
             }
             i -= 1;
         }

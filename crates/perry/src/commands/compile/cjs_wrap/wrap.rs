@@ -334,7 +334,6 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_body_offset(
 /// The graph collector and generated loader calls must use the same logical id.
 /// `closed_program`: the program is CommonJS-closed (R-CJS-FLAT, `flat`):
 /// the module is emitted flat when it is eligible, else as a factory.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     source: &str,
     source_path: &Path,
@@ -462,7 +461,6 @@ fn first_free_import_number(source: &str, names: &[String], count: usize) -> usi
 /// [`wrap_commonjs_with_addon_paths`] in one form: flat when
 /// `closed_program` and the module is eligible (E1, E2), else the factory.
 /// `None`: the flat form's body collides with its module scope (E3).
-#[allow(clippy::too_many_arguments)]
 fn wrap_form(
     source: &str,
     source_path: &Path,

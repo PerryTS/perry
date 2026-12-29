@@ -501,7 +501,6 @@ fn emit_direct_call(
 /// Steps 1 to 5 of the module docs, the access, and the runtime entry on
 /// every miss. `little`: the static byte order, or `None` to test the
 /// operand at run time.
-#[allow(clippy::too_many_arguments)]
 fn emit_inline(
     ctx: &mut FnCtx<'_>,
     proof: Option<&crate::collectors::ByteViewParamAccess>,

@@ -739,7 +739,6 @@ fn results_in_own_closure(
 /// One function's slice from `roots`: grown by the closure values of its
 /// children with an outer term in it, and (`bare`, rule R-FN-BIRTH) of every
 /// child, and by KEYBIRTH roots, until none is new.
-#[allow(clippy::too_many_arguments)]
 fn grow(
     m: &Model,
     ix: &Index,

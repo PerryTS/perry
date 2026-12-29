@@ -119,7 +119,6 @@ pub(super) fn maybe_init_type_checker(
 /// `CompilationContext` as the user entry. Returns `(canonical_path,
 /// plugin_id)` pairs so the orchestrator can later embed the plugin
 /// IDs in the final binary.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn bundle_extensions_into_ctx(
     ext_dir: &Path,
     args: &CompileArgs,
@@ -217,7 +216,6 @@ pub(super) fn admit_open_native_addons(ctx: &mut CompilationContext) -> bool {
 /// `prepared_sources` are the module sources pass 1 prepared; pass 2 uses
 /// each one prepared for the settings and classification it computes, and
 /// they are dropped when it returns.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn rerun_collect_with_class_field_types(
     args: &CompileArgs,
     ctx: &mut CompilationContext,

@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 /// `Button("label", onPress)` → `Button('label').onClick(() => { ... })`.

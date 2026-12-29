@@ -196,7 +196,7 @@ fn packed_arraylike_loop_guard(
                 return None;
             }
         }
-        let gc_word = unsafe { ptr::read_unaligned((raw as *const u8).sub(8).cast::<u64>()) };
+        let gc_word = unsafe { ptr::read_unaligned(raw.sub(8).cast::<u64>()) };
         let array_word = (u64::from(capacity) << 32) | u64::from(length);
         unsafe {
             out.add(0).write(1);
@@ -247,7 +247,7 @@ fn packed_arraylike_loop_guard(
     {
         return None;
     }
-    let gc_word = unsafe { ptr::read_unaligned((raw as *const u8).sub(8).cast::<u64>()) };
+    let gc_word = unsafe { ptr::read_unaligned(raw.sub(8).cast::<u64>()) };
     let receiver_word = unsafe { ptr::read_unaligned(raw.cast::<u64>()) };
     unsafe {
         out.add(0).write(2);
@@ -326,7 +326,7 @@ pub extern "C" fn js_packed_ecs_u32_loop_guard(
         if address == 0 || addresses[..index].contains(&address) {
             return 0;
         }
-        let length = unsafe { crate::buffer::store::raw_length(address as usize) };
+        let length = unsafe { crate::buffer::store::raw_length(address) };
         if common_length.is_some_and(|common| common != length) {
             return 0;
         }

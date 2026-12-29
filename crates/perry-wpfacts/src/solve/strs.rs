@@ -449,9 +449,6 @@ pub(crate) const NUMBER_KEY_NAMES: [&str; 3] = ["NaN", "Infinity", "-Infinity"];
 impl Model {
     /// The interned set of `atoms` (sorted, distinct; `STRS_TOP` past
     /// `STRS_K`).
-    // `STRS_K` is a tuning bound; at `usize::MAX` the cap is off and the
-    // comparison is always false, which clippy flags.
-    #[allow(clippy::absurd_extreme_comparisons)]
     pub(crate) fn str_set(&mut self, atoms: &[Atom]) -> StrSet {
         let hash = atoms.iter().fold(0u64, |h, &a| h.wrapping_add(mix(a)));
         self.str_set_hashed(atoms, hash)

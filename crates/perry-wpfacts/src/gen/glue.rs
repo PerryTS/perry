@@ -50,7 +50,6 @@ impl<'a> Gen<'a> {
     /// a constant key the definition is an accessor key on every layout that
     /// does not hold the key as data, and either descriptor a key of a
     /// prototype (`Cons::DefineKey`), not E5 HARD.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn define_property(
         &mut self,
         fx: &Fx,
@@ -195,7 +194,6 @@ impl<'a> Gen<'a> {
     /// constant key; any other run defines a computed key. `own`: the
     /// descriptor's own get and set values when it is a literal written in
     /// place (else they are read from `desc`).
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn define_keyed(
         &mut self,
         fx: &Fx,

@@ -703,10 +703,10 @@ impl<'a> Gen<'a> {
     /// - No read or store of the body, and no link `fi` on its holder, may
     ///   run a program accessor (`Cons::ForInAcc` into a probe; a built-in
     ///   accessor runs no program code).
-    /// ⊤ anywhere there opens the gate. The gate only ever opens: the
-    /// ordinary read (`Cons::IdxLoad` with `enumerable: false` on the gate)
-    /// is added, nothing is removed. `None`: the body is not pure, the read
-    /// is the ordinary one.
+    ///   ⊤ anywhere there opens the gate. The gate only ever opens: the
+    ///   ordinary read (`Cons::IdxLoad` with `enumerable: false` on the gate)
+    ///   is added, nothing is removed. `None`: the body is not pure, the read
+    ///   is the ordinary one.
     fn path_watch(&mut self, fx: &Fx, f: &ForIn<'_>, p: &SubjPath) -> Option<NodeId> {
         if !path_body_pure(f.body, f.key) {
             return None;

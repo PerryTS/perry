@@ -11,7 +11,6 @@ const SINGLE_UNDERLINE: isize = 1;
 
 /// Add a run after the text that the label shows. A `font_size` of 0 is the system's, and a
 /// color without alpha is the label's.
-#[allow(clippy::too_many_arguments)]
 pub fn append(
     handle: i64,
     text_ptr: *const u8,

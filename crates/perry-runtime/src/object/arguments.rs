@@ -404,7 +404,6 @@ pub(super) fn thrower_closure_value() -> f64 {
 
 /// The attribute entry of a mapped/sloppy arguments object's `length` and
 /// `callee`: `{ writable: true, enumerable: false, configurable: true }`.
-
 #[unsafe(no_mangle)]
 pub extern "C" fn js_arguments_object_alloc(
     raw_args: f64,
@@ -1269,7 +1268,7 @@ pub(crate) unsafe fn arguments_object_descriptor(
     let value = if let Some(index) = super::canonical_array_index(&name) {
         arguments_state(obj)
             .and_then(|state| state.mapped_box(index))
-            .map(|box_ptr| crate::r#box::js_box_get(box_ptr))
+            .map(crate::r#box::js_box_get)
             .unwrap_or_else(|| f64::from_bits(read_ordinary_own_value(obj, key).bits()))
     } else {
         f64::from_bits(read_ordinary_own_value(obj, key).bits())

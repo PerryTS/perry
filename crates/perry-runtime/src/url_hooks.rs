@@ -64,7 +64,7 @@ static FILE_URL_TO_PATH_BYTES: Hook<fn(f64, bool) -> Vec<u8>> = Hook::empty();
 pub fn file_url_to_path_bytes(url_f64: f64, windows: bool) -> Vec<u8> {
     FILE_URL_TO_PATH_BYTES
         .get()
-        .map_or_else(|| Vec::new(), |f| f(url_f64, windows))
+        .map_or_else(Vec::new, |f| f(url_f64, windows))
 }
 
 static FILE_URL_TO_PATH_STRING: Hook<fn(f64) -> String> = Hook::empty();
@@ -72,7 +72,7 @@ static FILE_URL_TO_PATH_STRING: Hook<fn(f64) -> String> = Hook::empty();
 pub fn file_url_to_path_string(url_f64: f64) -> String {
     FILE_URL_TO_PATH_STRING
         .get()
-        .map_or_else(|| String::new(), |f| f(url_f64))
+        .map_or_else(String::new, |f| f(url_f64))
 }
 
 static INSTALL_URL_PROTOTYPE_ACCESSORS: Hook<fn(*mut ObjectHeader)> = Hook::empty();

@@ -73,7 +73,6 @@ pub(crate) unsafe fn install_declared_layout(
 
 /// The record [`install_declared_layout`] publishes, before the slab's
 /// derivations (`ShapeSlab::write_record`).
-#[allow(clippy::too_many_arguments)]
 #[inline(always)]
 fn declared_record(
     keys: u64,
@@ -129,7 +128,6 @@ thread_local! {
 ///
 /// # Safety
 /// `list` is the row's live image list on its band node; GC is suppressed.
-#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 pub(crate) unsafe fn birth_declared_row(
     id: ShapeId,

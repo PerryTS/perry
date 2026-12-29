@@ -29,7 +29,7 @@ fn the_object_array_loop_guards_refuse_while_a_cycle_marks() {
     let _guard = GcTestIsolationGuard::new();
     let _no_gc = GcSuppressScope::new();
     incremental_mark_barrier_disable();
-    const CLASS: u32 = 0x5c68_0a;
+    const CLASS: u32 = 0x005c_680a;
     let names = b"satb_loop_a\0satb_loop_v\0";
     let keys =
         crate::object::js_build_class_keys_array(CLASS, 2, names.as_ptr(), names.len() as u32, 0);
@@ -71,7 +71,7 @@ fn the_key_table_guard_refuses_an_accessor_or_a_hole_without_reading_it() {
     let _guard = GcTestIsolationGuard::new();
     let _no_gc = GcSuppressScope::new();
     incremental_mark_barrier_disable();
-    const CLASS: u32 = 0x5c68_0b;
+    const CLASS: u32 = 0x005c_680b;
     let names = b"table_get_a\0table_get_v\0";
     let keys =
         crate::object::js_build_class_keys_array(CLASS, 2, names.as_ptr(), names.len() as u32, 0);
@@ -100,9 +100,7 @@ fn the_key_table_guard_refuses_an_accessor_or_a_hole_without_reading_it() {
 
     let holey = new_table();
     // SAFETY: slot 1 is inside the two-element array built above.
-    unsafe {
-        *(crate::array::array_elements_ptr(holey) as *mut u64).add(1) = crate::value::TAG_HOLE
-    };
+    unsafe { *crate::array::array_elements_ptr(holey).add(1) = crate::value::TAG_HOLE };
     assert_eq!(ask(holey), refused, "a hole reads the prototype chain");
 
     let table = new_table();

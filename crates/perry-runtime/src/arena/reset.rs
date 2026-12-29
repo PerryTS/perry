@@ -86,7 +86,7 @@ fn poison_region_in_place(arena: &mut Arena) {
                     .write(crate::arena::quarantine::QUARANTINE_POISON_WORD);
             }
             let tail = block.offset % 8;
-            let base = block.data as *mut u8;
+            let base = block.data;
             for i in 0..tail {
                 // GC_STORE_AUDIT(POINTER_FREE): trailing dead bytes repeat
                 // the non-pointer poison pattern.

@@ -79,10 +79,10 @@ pub(super) fn try_enqueue(value: f64, step: ClosurePtr) -> Option<*mut Promise> 
 ///     null metadata (the `try_enqueue` admission);
 ///  5. the microtask queue is empty, so T would be the next job popped;
 ///  6. the job domain is not cancelled (eligible by construction).
-/// On admission the awaited result is returned and the step loops in place
-/// with it as the next resume value. Otherwise nothing changed, `TAG_TDZ` (a
-/// value no await can produce) is returned, and the caller takes the ordinary
-/// FIFO path. Never restarts. Leaf: no JS, no allocation, no collection.
+///     On admission the awaited result is returned and the step loops in place
+///     with it as the next resume value. Otherwise nothing changed, `TAG_TDZ` (a
+///     value no await can produce) is returned, and the caller takes the ordinary
+///     FIFO path. Never restarts. Leaf: no JS, no allocation, no collection.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_async_step_resume_now(value: f64, step: ClosurePtr) -> f64 {
     resume_now(value, step).unwrap_or_else(|| f64::from_bits(crate::value::TAG_TDZ))
@@ -208,7 +208,6 @@ fn notify_published(next: *mut Promise) -> *mut Promise {
 
 /// The observed and unobserved routes publish the identical scanned Task.
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn publish(
     step: ClosurePtr,
     value: f64,

@@ -406,8 +406,7 @@ fn an_untraced_promotion_indexes_the_objects_it_could_not_prove_live() {
             as *mut crate::array::ArrayHeader;
         (*arr).length = 1;
         (*arr).capacity = 1;
-        let elements =
-            crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader) as *mut u64;
+        let elements = crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader);
         *elements = 0;
         (arr, elements)
     };

@@ -52,7 +52,7 @@ fn numeric_write_guards_refuse_constfn_targets_and_preserve_mixed_shapes() {
     let _lock = crate::gc::global_side_table_test_lock();
     let _no_gc = crate::gc::GcSuppressScope::new();
 
-    const CLASS: u32 = 0x5c68_09;
+    const CLASS: u32 = 0x005c_6809;
     let names = b"cf_numeric_method\0cf_numeric_any\0cf_numeric_f64\0";
     let keys =
         crate::object::js_build_class_keys_array(CLASS, 3, names.as_ptr(), names.len() as u32, 0);

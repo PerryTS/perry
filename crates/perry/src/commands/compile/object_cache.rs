@@ -1505,7 +1505,6 @@ impl ObjectCache {
     /// The seed lines are decoded here: an entry whose sidecar does not
     /// decode is unreadable, and an unreadable entry is a miss like a missing
     /// one (the module recompiles and the entry is rewritten), never an error.
-    #[allow(clippy::type_complexity)]
     pub fn lookup_path_with_ffi(
         &self,
         key: u64,

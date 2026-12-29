@@ -117,7 +117,7 @@ pub extern "C" fn js_http_connection_listener_noop(_socket: f64) -> f64 {
 /// Dispatch a method call on a native module namespace object.
 /// Extracts the module name from the object and dispatches to the appropriate
 /// runtime function based on (module_name, method_name).
-
+///
 /// Per-call marshalling context shared by every `nm_dispatch_<module>` fn.
 pub(crate) struct NmCtx {
     pub obj: *const ObjectHeader,

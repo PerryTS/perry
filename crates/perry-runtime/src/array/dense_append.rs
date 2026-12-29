@@ -238,7 +238,7 @@ unsafe fn append_words<const KEEP: bool>(
     if count == 0 {
         return;
     }
-    let to = array_elements_ptr(dest).add(start as usize) as *mut u64;
+    let to = array_elements_ptr(dest).add(start as usize);
     let pointers = claims & GC_LAYOUT_ALL_POINTERS != 0;
     let (mut any_pointer, mut all_pointers, mut all_numbers) = (pointers, pointers, !pointers);
     copy_words(from, to, n);

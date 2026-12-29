@@ -9592,6 +9592,7 @@ native	node:tty.WriteStream.prototype	clearLine	node:tty.WriteStream.prototype.c
 native	node:tty.WriteStream.prototype	clearScreenDown	node:tty.WriteStream.prototype.clearScreenDown
 native	node:tty.WriteStream.prototype	constructor	node:tty.WriteStream
 native	node:tty.WriteStream.prototype	cursorTo	node:tty.WriteStream.prototype.cursorTo
+native	node:tty.WriteStream.prototype	end	node:tty.WriteStream.prototype.end
 native	node:tty.WriteStream.prototype	getColorDepth	node:tty.WriteStream.prototype.getColorDepth
 native	node:tty.WriteStream.prototype	getWindowSize	node:tty.WriteStream.prototype.getWindowSize
 native	node:tty.WriteStream.prototype	hasColors	node:tty.WriteStream.prototype.hasColors
@@ -10751,7 +10752,7 @@ native	process.stderr	constructor	node:stream.Writable
 native	process.stderr	cork	node:stream.Writable.prototype.cork
 native	process.stderr	destroy	process.stderr.destroy
 native	process.stderr	emit	process.stderr.emit
-native	process.stderr	end	node:stream.Writable.prototype.end
+native	process.stderr	end	process.stdio.<prototype>.end
 native	process.stderr	eventNames	node:stream.Stream.prototype.eventNames
 native	process.stderr	getMaxListeners	node:events.EventEmitter.prototype.getMaxListeners
 native	process.stderr	hasOwnProperty	Object.prototype.hasOwnProperty
@@ -10823,7 +10824,7 @@ native	process.stdout	constructor	node:stream.Writable
 native	process.stdout	cork	node:stream.Writable.prototype.cork
 native	process.stdout	destroy	process.stdout.destroy
 native	process.stdout	emit	process.stdout.emit
-native	process.stdout	end	node:stream.Writable.prototype.end
+native	process.stdout	end	process.stdio.<prototype>.end
 native	process.stdout	eventNames	node:stream.Stream.prototype.eventNames
 native	process.stdout	getMaxListeners	node:events.EventEmitter.prototype.getMaxListeners
 native	process.stdout	hasOwnProperty	Object.prototype.hasOwnProperty

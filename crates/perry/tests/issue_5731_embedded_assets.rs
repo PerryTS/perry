@@ -6,7 +6,7 @@
 //!   * `import { readEmbedded } from "perry"` — bytes as a `Buffer`
 //!   * `node:fs` reads, existence, metadata, and directory listing through the
 //!     `$perryfs/<path>` virtual filesystem
-//! plus `isStandaloneExecutable` (always `true` in a compiled binary).
+//!     plus `isStandaloneExecutable` (always `true` in a compiled binary).
 //!
 //! Asset embedding is host-targeted: Unix-like systems compile a `cc` object;
 //! Windows uses clang's COFF output and a `.CRT$XCU` startup initializer.

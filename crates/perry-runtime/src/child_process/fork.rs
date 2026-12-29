@@ -401,7 +401,6 @@ type ForkFailure = (std::io::Error, ());
 /// Wire up the platform IPC transport, launch the child, and register it with
 /// the reactor.
 #[cfg(unix)]
-#[allow(clippy::too_many_arguments)]
 fn fork_launch(
     cp: f64,
     parents: Vec<(usize, std::os::fd::OwnedFd)>,
@@ -491,7 +490,6 @@ fn fork_launch(
 }
 
 #[cfg(windows)]
-#[allow(clippy::too_many_arguments)]
 fn fork_launch(
     cp: f64,
     stdio: ForkStdio,
@@ -554,7 +552,6 @@ fn fork_launch(
 }
 
 #[cfg(not(any(unix, windows)))]
-#[allow(clippy::too_many_arguments)]
 fn fork_launch(
     cp: f64,
     stdio: ForkStdio,

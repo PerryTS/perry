@@ -114,7 +114,6 @@ macro_rules! define_ops {
     ($($name:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {
         /// One field per host entry point, named after its symbol.
         #[repr(C)]
-        #[allow(clippy::type_complexity)]
         pub struct WasmHostOps {
             $(pub $name: unsafe extern "C" fn($($ty),*) -> $ret,)*
         }

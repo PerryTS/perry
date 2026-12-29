@@ -770,7 +770,7 @@ fn span(e: &Expr) -> (u32, u32) {
 /// site no analysis recorded gets a `site` line with its reason, and each
 /// kind a `completeness` line: `hir` = `recorded` + `recordedThroughCopy`
 /// + `calleeOfCall` + `unrecorded`; `recordedNotInHir` (a recorded site
-/// with a source span that pairs with no HIR site) must be 0.
+///   with a source span that pairs with no HIR site) must be 0.
 pub(crate) fn census(
     modules: &[(&str, &Module)],
     sites: &[(usize, String, &'static str, u32)],

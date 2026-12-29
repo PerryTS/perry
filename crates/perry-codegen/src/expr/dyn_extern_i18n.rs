@@ -1301,7 +1301,6 @@ fn lower_i18n_string(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn lower_i18n_rows(
     ctx: &mut FnCtx<'_>,
     key: &str,

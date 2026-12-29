@@ -1159,8 +1159,7 @@ pub(crate) unsafe fn alloc_old_test_array(
     (*arr).length = length;
     (*arr).capacity = length;
     (*arr).named = std::ptr::null_mut();
-    let elements =
-        crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader) as *mut u64;
+    let elements = crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader);
     for i in 0..length as usize {
         *elements.add(i) = 0;
     }
@@ -1168,7 +1167,7 @@ pub(crate) unsafe fn alloc_old_test_array(
 }
 
 pub(super) fn old_test_header_and_size(user: usize) -> (*mut GcHeader, usize) {
-    let header = unsafe { header_from_user_ptr(user as *const u8) as *mut GcHeader };
+    let header = unsafe { header_from_user_ptr(user as *const u8) };
     let total = unsafe { (*header).size as usize };
     (header, total)
 }

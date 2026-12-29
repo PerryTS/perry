@@ -475,7 +475,6 @@ fn emit_inline_ta_set(
 /// element address (`data_base + (idx << shift)`), narrows the shared
 /// ToInt32-coerced `val_i32` to `elem_ty`, stores it, and branches to
 /// `merge_label`.
-#[allow(clippy::too_many_arguments)]
 fn emit_inline_ta_int_store(
     ctx: &mut FnCtx<'_>,
     blk_idx: usize,

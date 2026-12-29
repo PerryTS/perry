@@ -23,7 +23,7 @@ fn regex<'s>(scope: &'s RuntimeHandleScope, source: &str, flags: &str) -> Runtim
 }
 
 fn program(re: &RuntimeHandle<'_>) -> usize {
-    re.with_const_ptr(|p| crate::regex::test_regexp_program_address(p))
+    re.with_const_ptr(crate::regex::test_regexp_program_address)
 }
 
 #[test]
@@ -42,7 +42,7 @@ fn identical_content_and_canonical_flags_share_programs() {
             b.with_const_ptr(|p: *const RegExpHeader| p)
         );
         a.with_mut_ptr(|p| crate::regex::set_last_index(p, 17.0));
-        assert_eq!(b.with_const_ptr(|p| crate::regex::get_last_index(p)), 0.0);
+        assert_eq!(b.with_const_ptr(crate::regex::get_last_index), 0.0);
     }
 }
 
@@ -189,8 +189,5 @@ fn a_cached_program_without_a_data_cell_constructs_independent_state() {
     let second_data = second.with_const_ptr::<RegExpHeader, _>(crate::regex::regexp_data_ptr);
     assert_ne!(first_data, second_data);
     first.with_mut_ptr(|p| crate::regex::set_last_index(p, 17.0));
-    assert_eq!(
-        second.with_const_ptr(|p| crate::regex::get_last_index(p)),
-        0.0
-    );
+    assert_eq!(second.with_const_ptr(crate::regex::get_last_index), 0.0);
 }

@@ -270,7 +270,6 @@ fn same_reference(read: &Expr, callee: &Expr) -> bool {
 /// `callee == null ? undefined : callee(args)`, the optional-chain lowering of
 /// `callee?.(args)` on a member: the call, and the rest of the chain it is
 /// bound for. Its guard's read is the call's own method read, not a second one.
-#[allow(clippy::type_complexity)]
 pub(crate) fn optional_member_call<'e>(
     condition: &Expr,
     then_expr: &Expr,

@@ -917,7 +917,7 @@ pub(crate) fn canonicalize_array_numeric_store_value_from_flags(flags: u16, valu
 
 #[inline]
 unsafe fn array_slot_bits(arr: *const ArrayHeader, index: usize) -> u64 {
-    let slot = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const u64;
+    let slot = crate::array::array_elements_ptr(arr) as *const u64;
     *slot.add(index)
 }
 
@@ -1487,7 +1487,6 @@ pub(crate) unsafe fn array_numeric_raw_f64_set_inbounds(
 }
 
 #[inline]
-
 /// [`array_numeric_raw_f64_push_inbounds`] for an already-resolved receiver.
 ///
 /// The append chain re-entered `clean_arr_ptr` — allocator-ownership plus

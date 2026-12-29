@@ -87,7 +87,7 @@ pub unsafe extern "C" fn js_sqlite_open(filename_ptr: *const StringHeader) -> Ha
                 unsafe extern "C" {
                     fn getenv(name: *const i8) -> *const i8;
                 }
-                let home = getenv(b"HOME\0".as_ptr() as *const i8);
+                let home = getenv(c"HOME".as_ptr().cast());
                 if !home.is_null() {
                     let home_str = std::ffi::CStr::from_ptr(home).to_str().unwrap_or("");
                     let docs = format!("{}/Documents", home_str);
@@ -212,8 +212,7 @@ pub(crate) unsafe fn params_from_array(
         return vec![];
     }
     let len = (*arr_ptr).length as usize;
-    let elements =
-        perry_runtime::array::array_elements_ptr(arr_ptr as *const ArrayHeader) as *const f64;
+    let elements = perry_runtime::array::array_elements_ptr(arr_ptr) as *const f64;
     let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::with_capacity(len);
 
     for i in 0..len {

@@ -27,7 +27,6 @@ pub(crate) struct PendingCompletion {
 /// encloses the suspended state, the activation completes: pending
 /// non-yielding finallys run (innermost first; a `return` inside one
 /// supersedes the error) and the error propagates.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_throw_routing(
     catches: &[CatchRoute],
     finallys: &[FinallyRoute],
@@ -152,7 +151,6 @@ pub(crate) fn finally_abrupt_condition(
 /// Only the finallys whose interval holds `at` are routed to: listing the
 /// others would make the transformed function grow with the square of its
 /// `finally` count.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_return_resume_stmts(
     value_id: LocalId,
     at: u32,
@@ -200,7 +198,6 @@ pub(crate) fn build_return_resume_stmts(
 /// (and re-routed by the dispatch wrapper to an enclosing handler, or propagated
 /// when unhandled) and a pending return completes the generator with its value.
 /// On the normal path (`kind == 0`) both checks are skipped.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_completion_resume_stmts(
     route: &FinallyRoute,
     check: u32,
@@ -270,7 +267,6 @@ pub(crate) fn build_completion_resume_stmts(
 /// routes. `with_continue` appends `continue` (dispatch wrapper) vs falling
 /// through (the throw/return closures, which append their own continuation
 /// loop). When nothing matches the current state, `fallback` runs.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_abrupt_routing(
     catches: &[CatchRoute],
     finallys: &[FinallyRoute],
@@ -380,7 +376,6 @@ pub(crate) fn build_abrupt_routing(
 /// (`continue`) or runs pending non-yielding finallys + completes + rethrows
 /// when unhandled. Used for the `.next()` loop and the `.throw()`/`.return()`
 /// continuation loops alike.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn wrap_dispatch_loop(
     loop_body: Vec<Stmt>,
     catches: &[CatchRoute],
@@ -417,7 +412,6 @@ pub(crate) fn wrap_dispatch_loop(
 /// executing inside a try (during a normal `.next()`) to the matching catch's
 /// or yielding finally's states (and `continue`s the loop), or runs pending
 /// non-yielding finallys + completes + rethrows when unhandled.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_dispatch_catch_handler(
     catches: &[CatchRoute],
     finallys: &[FinallyRoute],
@@ -489,7 +483,6 @@ pub(crate) fn build_finally_run_stmts(
 /// `false` when injected while suspended at a yield/await. `interval` is the
 /// first and last state that handler protects: a finally that shares no state
 /// with it belongs to a `try` beside the handler's, not inside it.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_finally_run_stmts_inner_to(
     finallys: &[FinallyRoute],
     seq: u32,
@@ -598,7 +591,6 @@ fn suspended_in(route: &DelegationRoute, state_id: LocalId) -> Expr {
 
 /// An error of the inner iterator happens at the `yield *`: hand it to the
 /// enclosing `catch` or `finally`, or run the pending finallys and throw it.
-#[allow(clippy::too_many_arguments)]
 fn handle_delegate_error(
     route: &DelegationRoute,
     body: Vec<Stmt>,
@@ -647,7 +639,6 @@ fn handle_delegate_error(
 /// of the outer generator, which runs its enclosing finallys; an unfinished
 /// result is returned as it is. An async generator does this in the states of
 /// its delegation loop (`async_delegate`).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_yield_star_return_routes(
     delegations: &[DelegationRoute],
     state_id: LocalId,
@@ -735,7 +726,6 @@ pub(crate) fn build_yield_star_return_routes(
 /// dispatcher appended by the caller. Keeping that dispatcher outside the
 /// chain is load-bearing: cloning it into every route makes transformed HIR
 /// quadratic in the number of `yield*` sites.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_yield_star_throw_routes(
     delegations: &[DelegationRoute],
     catches: &[CatchRoute],

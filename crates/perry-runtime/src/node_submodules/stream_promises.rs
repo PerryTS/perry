@@ -190,7 +190,7 @@ fn write_chunks_to_destination(
     chunks: &crate::gc::RuntimeHandle<'_>,
 ) {
     let undef = undefined_value();
-    let len = chunks.with_const_ptr(|array| crate::array::js_array_length(array));
+    let len = chunks.with_const_ptr(crate::array::js_array_length);
     for i in 0..len {
         let _ = invoke_destination_method(destination, b"write", || {
             let chunk = chunks.with_const_ptr(|array| crate::array::js_array_get_f64(array, i));

@@ -564,7 +564,6 @@ pub(super) unsafe fn register_bound(
 
 /// The record of `desc` under `id` (unless one is present) and its carrier
 /// note: the computed walk's and a band descriptor row's one install.
-#[allow(clippy::too_many_arguments)]
 unsafe fn install_desc_record(
     desc: *const PerryLayoutDesc,
     id: u32,

@@ -115,7 +115,7 @@ fn slot_bound_global_equals_a_defined_global() {
         let plain = super::super::js_object_alloc(0, 0);
         let scope = crate::gc::RuntimeHandleScope::new();
         let plain = scope.root_raw_mut_ptr(plain);
-        plain.with_mut_ptr::<ObjectHeader, _>(|plain| populate_global_this_builtins(plain));
+        plain.with_mut_ptr::<ObjectHeader, _>(populate_global_this_builtins);
         let plain_value =
             crate::value::js_nanbox_pointer(plain.get_raw_mut_ptr::<ObjectHeader>() as i64);
         let plain_names: Vec<String> = own_names(plain_value)

@@ -44,7 +44,6 @@ pub fn set_corner_radius(handle: i64, radius: f64) {
 }
 
 /// A layer ignores the alpha of the color, so it goes in the opacity of the shadow.
-#[allow(clippy::too_many_arguments)]
 pub fn set_shadow(
     handle: i64,
     r: f64,
