@@ -625,7 +625,7 @@ fn a_dead_weak_keys_entry_is_dropped_before_its_storage_is_reused() {
     let mut reused = false;
     // The page heap refills a freed slot when its run comes round, not at once.
     assert!(
-        super::cell_generation(addr).is_none(),
+        cell_generation(addr).is_none(),
         "premise: the full freed the dead list"
     );
     for _ in 0..200_000 {
@@ -769,7 +769,7 @@ fn list_written_across_old_backing_collection(with_atom: bool) {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
     let _scan = NoConservativeScan::new();
-    let trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_object_model_scanners();
     canonical_keys::reset_for_test();
     let name = if with_atom {
@@ -793,15 +793,27 @@ fn list_written_across_old_backing_collection(with_atom: bool) {
         let copy = scope.root_string_ptr(nursery_key(name));
         let before = copy.with_const_ptr(|k: *const crate::StringHeader| k as usize);
         assert!(crate::arena::pointer_in_nursery(before));
-        // Fill a whole old block before arming the trigger. Clear available
-        // holes so the backing allocation must enter the old-block slow path.
+        // An old-born backing never collects on the page heap. A dead young
+        // cell shows which collection ran.
+        let twin = young_leaf();
         let full_capacity = ((crate::arena::BLOCK_SIZE
             - crate::gc::GC_HEADER_SIZE
             - std::mem::size_of::<crate::array::ArrayHeader>())
             / 8) as u32;
-        let _ = crate::array::js_array_alloc_canonical_keys(full_capacity, true, false);
-        old_free::old_free_reset_for_test();
-        arm_collection_on_next_block(&trigger);
+        let cycles = crate::gc::collections_run();
+        // Old births until the old-growth rule is due: a collection is owed.
+        let due = || {
+            crate::gc::policy::old_reclaim_pressure_due_inner(
+                crate::arena::old_gen_in_use_bytes(),
+                crate::gc::policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.get()),
+            )
+        };
+        let mut births = 0;
+        while !due() {
+            let _ = crate::array::js_array_alloc_canonical_keys(full_capacity, true, false);
+            births += 1;
+            assert!(births < 4096, "premise: old births make an old reclaim due");
+        }
         let list = copy.with_const_ptr(|k: *const crate::StringHeader| {
             canonical_keys::extend_key(
                 &SharedLayout::shape_cache_entry(),
@@ -809,7 +821,33 @@ fn list_written_across_old_backing_collection(with_atom: bool) {
                 k,
             )
         });
+        assert_eq!(
+            crate::gc::collections_run(),
+            cycles,
+            "an old birth never collects"
+        );
         assert!(crate::arena::pointer_in_old_gen(list.addr()));
+        assert_eq!(
+            copy.with_const_ptr(|k: *const crate::StringHeader| k as usize),
+            before
+        );
+        assert_eq!(
+            crate::array::js_array_get(list.as_ptr(), 0).bits(),
+            atom_bits(atom.unwrap_or(before)),
+            "the raw pointer held across the old birth is the key"
+        );
+        // The next collection point pays the debt.
+        let _list_root = scope.root_raw_mut_ptr(list.as_ptr() as *mut ArrayHeader);
+        crate::gc::gc_check_trigger();
+        assert_eq!(
+            crate::gc::collections_run(),
+            cycles + 1,
+            "the collection point after the old births collects"
+        );
+        assert!(
+            cell_generation(twin).is_none(),
+            "the collection freed the dead twin"
+        );
         let after = copy.with_const_ptr(|k: *const crate::StringHeader| k as usize);
         assert!(
             crate::gc::kept_in_place(after, before),
