@@ -542,12 +542,27 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
 /// This thread's heap. Callers keep the borrow short: never across a callback.
 #[inline]
 fn heap() -> &'static mut Heap {
-    unsafe { &mut *HEAP.0.get() }
+    let cell = crate::native_tls_addr!(HEAP, HeapCell, |hot| hot.pheap_heap);
+    // SAFETY: this thread's const-initialised, non-dropping static (or the
+    // hot cache's copy of its address), valid for the thread's life.
+    unsafe { &mut *(*cell).0.get() }
+}
+
+/// [`HEAP`]'s address on this thread, for `HotTls::fill`.
+pub(crate) fn heap_hot_addr() -> *mut u8 {
+    std::ptr::addr_of!(HEAP) as *mut u8
+}
+
+/// [`PERRY_PHEAP_STATES`]'s address on this thread, for `HotTls::fill`.
+pub(crate) fn states_hot_addr() -> *mut u8 {
+    std::ptr::addr_of!(PERRY_PHEAP_STATES) as *mut u8
 }
 
 #[inline]
 fn state(id: usize) -> *mut ClassState {
-    unsafe { (PERRY_PHEAP_STATES.0.get() as *mut ClassState).add(id) }
+    let states = crate::native_tls_addr!(PERRY_PHEAP_STATES, States, |hot| hot.pheap_states);
+    // SAFETY: as in `heap`; callers pass `id < STATES`.
+    unsafe { ((*states).0.get() as *mut ClassState).add(id) }
 }
 
 #[inline]
@@ -748,7 +763,7 @@ pub fn collector_only(what: &str) -> ! {
 /// [`PERRY_PHEAP_STATES`] (generated code passes its state to the slow arm).
 #[inline]
 pub fn state_index(state: *const u8) -> Option<usize> {
-    let off = (state as usize).wrapping_sub(PERRY_PHEAP_STATES.0.get() as usize);
+    let off = (state as usize).wrapping_sub(state(0) as usize);
     (off < STATES * 64).then_some(off / 64)
 }
 
