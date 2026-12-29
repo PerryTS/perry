@@ -298,6 +298,17 @@ impl Model {
             self.arr_len_into(t, dst);
             return;
         }
+        // An array the runtime makes (`process.argv`, an own-keys result) has
+        // the same own `length` (10.4.2, 10.1.8.1 step 2): a Number below
+        // 2^32, whatever was stored (10.4.2.4 ArraySetLength steps 3-5).
+        // Control `hostlen`: any primitive.
+        if matches!(key, Key::Named(a) if self.atoms[a as usize] == "length")
+            && builtins::array_chain(self, t)
+            && !self.hostlen_sabotage
+        {
+            self.len_u32_into(dst);
+            return;
+        }
         // Rule C1 (`ta_length_getter`): the getter's Number, and no own field
         // until one may exist (`ta_len_open`).
         if matches!(key, Key::Named(a) if self.atoms[a as usize] == "length")

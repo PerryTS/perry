@@ -1901,6 +1901,9 @@ pub struct Model {
     /// Negative control `PERRY_FACTS_SABOTAGE=accnumeric`: a computed key
     /// names no accessor under a numeric name (`acc_key_admits`).
     pub accnumeric_sabotage: bool,
+    /// Negative control `PERRY_FACTS_SABOTAGE=hostlen`: the `length` of an
+    /// array the runtime makes is any primitive.
+    pub hostlen_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=thiscallable`: the `this`
     /// half takes a function for a value it does nothing with
     /// (`Model::this_acts_on`) and the method node lists none

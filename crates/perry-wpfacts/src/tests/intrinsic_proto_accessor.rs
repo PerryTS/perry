@@ -515,3 +515,29 @@ fn an_accessor_on_an_unknown_holder_runs_beside_an_unseen_module() {
     );
     assert!(proven(&src));
 }
+
+/// The `length` of an array the runtime makes is a Number (10.4.2), so an
+/// element read under it runs no accessor of a name.
+/// Control `hostlen`: it may be any primitive.
+#[test]
+fn the_length_of_a_runtime_array_is_an_index_key() {
+    let zork = r#"Object.defineProperty(Array.prototype, "zork", {
+        get(this: any) { this[0] = unknown(); return 1; }, configurable: true });"#;
+    for len in ["process.argv.length", "Reflect.ownKeys(o).length"] {
+        let src = format!("{CELL}{ARR}{zork} const q = o[{len}]; console.log(o[0].witness());");
+        assert!(proven(&src), "{len}");
+        // The own-keys result's `length` was a Number before the rule.
+        if len != "process.argv.length" {
+            continue;
+        }
+        let off = facts_with(
+            &src,
+            FactsConfig {
+                sabotage: Some("hostlen".into()),
+                ..FactsConfig::default()
+            },
+        );
+        let site = off.sites.iter().find(|s| s.key == "witness").unwrap();
+        assert!(matches!(site.verdict, crate::Verdict::No(_)), "off {len}");
+    }
+}
