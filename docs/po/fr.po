@@ -39593,11 +39593,6 @@ msgstr "`waitUntilExit` — instance _(classe : `TuiApp`)_"
 msgid "`write` — instance _(class: `TuiStdout`)_"
 msgstr "`write` — instance _(classe : `TuiStdout`)_"
 
-#: src/api/reference.md:2499
-#, fuzzy
-msgid "`AdBanner` — module"
-msgstr "`Spinner` — module"
-
 #: src/api/reference.md:2500
 msgid "`App` — module"
 msgstr "`App` — module"

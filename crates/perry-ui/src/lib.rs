@@ -1,4 +1,3 @@
-pub mod ad_banner;
 pub mod assets;
 pub mod binding;
 pub mod bottom_nav;
