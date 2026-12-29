@@ -12,6 +12,7 @@ impl Model {
         self.instanceof_walk(lhs);
         let unknown = t == TOP || matches!(self.toks[t as usize], TokKind::Bound(_));
         if unknown {
+            self.has_instance_hooks.push(lhs);
             self.sink_node(lhs, reason);
             match self.toks[t as usize] {
                 // `instanceof` a bound function runs its target's.
@@ -93,6 +94,15 @@ impl Model {
         self.nodes[a as usize].frame = 0;
         self.has_instance_arg.insert(t, a);
         a
+    }
+
+    /// `call` runs `callee`: an `instanceof` whose method is not the intrinsic
+    /// one hands its left side to that method.
+    pub(super) fn note_has_instance_hook(&mut self, call: CallId, callee: Tok) {
+        if self.has_instance_calls.contains(&call) && !self.is_function_has_instance(callee) {
+            let arg = self.calls[call as usize].args[0];
+            self.has_instance_hooks.push(arg);
+        }
     }
 
     /// JSON's touch of `t` reads its own values only (`implicit`): a callable
@@ -731,6 +741,9 @@ impl Model {
             fwd_of: None,
         });
         self.protocol_calls.insert(call);
+        if proto == Protocol::HasInstance {
+            self.has_instance_calls.insert(call);
+        }
         self.why_mint(call, Some(t), reason);
         self.rel(|| format!("implicitcall {call} {t} {ret} {arg}"));
         if implsrc_on() {

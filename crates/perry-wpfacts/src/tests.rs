@@ -211,6 +211,7 @@ mod fn_birth;
 mod fn_inst_default_proto;
 mod fn_intrinsic_proto;
 mod fn_ohop;
+mod fn_own;
 mod fn_proto_members;
 mod fnproto_absent;
 mod fnproto_noenum;

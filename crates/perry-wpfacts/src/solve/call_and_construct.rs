@@ -117,6 +117,7 @@ impl Model {
             return;
         }
         self.diagnostic_callee(call, t);
+        self.note_has_instance_hook(call, t);
         if !self.named_own_member(call, t, this_tok) {
             crate::family_reach::callee(self, t);
         }
