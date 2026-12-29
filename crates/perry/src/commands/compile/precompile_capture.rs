@@ -80,6 +80,14 @@ fn run_capture(args: &CompileArgs, format: OutputFormat) -> Result<HashMap<(Stri
         .arg("-o")
         .arg(&tmp_bin)
         .args(super::compile_env::options_for_helper())
+        .args(args.fast_math.then_some("--fast-math"))
+        .args(
+            args.fp_contract
+                .iter()
+                .flat_map(|mode| ["--fp-contract", mode]),
+        )
+        // The steps ran before this one, or the user said no.
+        .arg("--no-codegen")
         .env(CAPTURE_ENV, "1")
         // Keep the build-time helper fast and faithful to source.
         .env("PERRY_NO_AUTO_OPTIMIZE", "1")

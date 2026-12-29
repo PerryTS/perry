@@ -15,3 +15,5 @@
 - `PERRY_ALLOW_COMPUTED_BUILTIN_WRITES`: `--allow-computed-builtin-writes`
 
 `perry run` and `perry dev` do not have these options.
+
+The program that `precompile` builds and runs at build time gets `--fast-math`, `--fp-contract`, `--function-source`, `--facts off` and the two `--allow-computed-*` options of the build, and no longer runs the `perry.codegen` commands a second time.
