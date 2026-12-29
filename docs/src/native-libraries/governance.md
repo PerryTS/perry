@@ -30,7 +30,6 @@ table from both, and CI compares it.
 <!-- BEGIN GENERATED BINDING GOVERNANCE -->
 | Crate | Package mapping(s) | Category | Migration target | Current status |
 |---|---|---|---|---|
-| `perry-ext-ads` | `perry/ads` | Obsolete integration | Remove after compatibility review | Bundled; removal pending |
 | `perry-ext-argon2` | `argon2` | External integration | Move to an external native package | Bundled; migration pending |
 | `perry-ext-bcrypt` | `bcrypt` | External integration | Move to an external native package | Bundled; migration pending |
 | `perry-ext-better-sqlite3` | `better-sqlite3` | External integration | Move to an external native package | Bundled; migration pending |
