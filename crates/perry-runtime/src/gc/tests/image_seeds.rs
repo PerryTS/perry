@@ -251,6 +251,7 @@ fn a_cell_that_does_not_hold_the_atoms_strings_stops_startup() {
 /// and a by-names walk of the same keys still answers the cell.
 #[test]
 fn an_object_born_from_the_cell_keeps_its_identity_through_collections() {
+    crate::pheap::scan::test_force_scan();
     let _list = hold_list();
     crate::test_support::bootstrap_test_thread();
     // The handle scope is the object's only root. A full collection traces

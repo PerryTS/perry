@@ -1199,6 +1199,7 @@ fn n6_teardown_discards_owed_completions_without_dispatch() {
                 .unwrap();
         }
         assert!(destroy(link));
+        drop(value);
         drop(scope);
         assert_eq!(DROPS.load(Ordering::SeqCst), 1);
         // The agent's teardown sets the discard rule before its last turns.

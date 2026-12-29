@@ -532,24 +532,25 @@ pub(crate) fn typed_array_set_element(cell: TypedArrayCell, index: i64, value: f
         .get()
         .map_or_else(|| (), |run| run(cell, index, value))
 }
-static TYPED_ARRAY_FROM_SOURCE_RAW_VALUES: Hook<unsafe fn(f64) -> Vec<f64>> = Hook::empty();
-pub(crate) unsafe fn typed_array_from_source_raw_values(val: f64) -> Vec<f64> {
+static TYPED_ARRAY_FROM_SOURCE_RAW_VALUES: Hook<unsafe fn(f64) -> crate::gc::HeldValues> =
+    Hook::empty();
+pub(crate) unsafe fn typed_array_from_source_raw_values(val: f64) -> crate::gc::HeldValues {
     TYPED_ARRAY_FROM_SOURCE_RAW_VALUES
         .get()
-        .map_or_else(|| Vec::new(), |run| unsafe { run(val) })
+        .map_or_else(crate::gc::HeldValues::new, |run| unsafe { run(val) })
 }
 
 /// What `%TypedArray%.from` reads its elements from.
 pub(crate) enum TypedArraySource {
     /// An exhausted iterable.
-    Values(Vec<f64>),
+    Values(crate::gc::HeldValues),
     /// An array-like of this length, read index by index between callbacks.
     ArrayLike(u32),
 }
 static TYPED_ARRAY_FROM_SOURCE: Hook<unsafe fn(f64) -> TypedArraySource> = Hook::empty();
 pub(crate) unsafe fn typed_array_from_source(val: f64) -> TypedArraySource {
     TYPED_ARRAY_FROM_SOURCE.get().map_or_else(
-        || TypedArraySource::Values(Vec::new()),
+        || TypedArraySource::Values(crate::gc::HeldValues::new()),
         |run| unsafe { run(val) },
     )
 }

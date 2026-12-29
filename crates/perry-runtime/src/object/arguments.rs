@@ -620,7 +620,7 @@ pub(super) fn arguments_object_alloc_general(
     let callee = scope.root_nanbox_f64(callee);
     // Snapshot before birth: even a descriptor-bearing input Array can run
     // getters. Every earlier value remains rooted across the next read.
-    let values: Vec<_> = (0..len)
+    let values: crate::gc::RootedSlice = (0..len)
         .map(|i| {
             let arr = crate::array::clean_arr_ptr(crate::value::js_nanbox_get_pointer(
                 raw_args.get_nanbox_f64(),
@@ -1286,7 +1286,9 @@ pub(crate) unsafe fn arguments_object_descriptor(
     ))
 }
 
-pub(crate) unsafe fn arguments_object_to_vec(obj: *const ObjectHeader) -> Option<Vec<f64>> {
+pub(crate) unsafe fn arguments_object_to_vec(
+    obj: *const ObjectHeader,
+) -> Option<crate::gc::HeldValues> {
     if !is_arguments_object(obj) {
         return None;
     }
@@ -1302,7 +1304,7 @@ pub(crate) unsafe fn arguments_object_to_vec(obj: *const ObjectHeader) -> Option
             };
             if len <= born_len && !value.is_infinite() {
                 let state = arguments_state(obj)?;
-                let values: Option<Vec<f64>> =
+                let values: Option<crate::gc::HeldValues> =
                     (0..len).map(|i| present_element(state, i)).collect();
                 if let Some(values) = values {
                     return Some(values);
@@ -1398,7 +1400,8 @@ pub unsafe extern "C-unwind" fn js_arguments_call_spread(
     let target = scope.root_nanbox_f64(target);
     let receiver = scope.root_nanbox_f64(receiver);
     let args = scope.root_nanbox_f64(args);
-    let mut values = vec![receiver];
+    let mut values = crate::gc::RootedSlice::new();
+    values.push(receiver);
     let symbol = crate::symbol::well_known_symbol("iterator");
     let own_iterator = crate::symbol::js_object_has_own_symbol_property(
         args.get_nanbox_f64(),

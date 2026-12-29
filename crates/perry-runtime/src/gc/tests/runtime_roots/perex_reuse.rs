@@ -115,9 +115,9 @@ fn perex_reuse_serves_a_whole_global_loop_across_moving_collections() {
 
     let input = text(&scope, SUBJECT.as_bytes());
     let reused = regex(&scope, PATTERN, "gu");
-    let subject = BoundSubject::new(unsafe { HeapSubject::new(input) }.unwrap()).unwrap();
+    let subject = BoundSubject::new(unsafe { HeapSubject::new(input.dup()) }.unwrap()).unwrap();
     let mut setup = Budget::new(api::WORK);
-    let reuse = Reuse::new(&scope, &reused, input, &subject, &mut setup);
+    let reuse = Reuse::new(&scope, &reused, input.dup(), &subject, &mut setup);
     let input_before = input.with_const_ptr::<StringHeader, _>(|p| p as usize);
     let program_before =
         unsafe { (*crate::regex::regexp_data_ptr(receiver_ptr(&reused))).perex_program as usize };
@@ -176,11 +176,11 @@ fn perex_reuse_uses_the_receivers_current_program_after_recompile() {
     let scope = RuntimeHandleScope::new();
     let input = text(&scope, b"aaa bbb aaa");
     let receiver = regex(&scope, "a+", "g");
-    let subject = BoundSubject::new(unsafe { HeapSubject::new(input) }.unwrap()).unwrap();
+    let subject = BoundSubject::new(unsafe { HeapSubject::new(input.dup()) }.unwrap()).unwrap();
     let reuse = Reuse::new(
         &scope,
         &receiver,
-        input,
+        input.dup(),
         &subject,
         &mut Budget::new(api::WORK),
     );
@@ -229,7 +229,8 @@ fn perex_reuse_binds_a_different_string_afresh() {
     let bound_input = text(&scope, b"x1");
     let other_input = text(&scope, b"yy22");
     let receiver = regex(&scope, "\\d+", "");
-    let subject = BoundSubject::new(unsafe { HeapSubject::new(bound_input) }.unwrap()).unwrap();
+    let subject =
+        BoundSubject::new(unsafe { HeapSubject::new(bound_input.dup()) }.unwrap()).unwrap();
     let reuse = Reuse::new(
         &scope,
         &receiver,
@@ -262,9 +263,9 @@ fn non_ascii_loop_work(repeats: usize, reuse: bool) -> usize {
     let local = RuntimeHandleScope::new();
     let input = text(&local, "ä1 ö22 ".repeat(repeats).as_bytes());
     let receiver = regex(&local, "[a-zäö]+\\d+", "gu");
-    let subject = BoundSubject::new(unsafe { HeapSubject::new(input) }.unwrap()).unwrap();
+    let subject = BoundSubject::new(unsafe { HeapSubject::new(input.dup()) }.unwrap()).unwrap();
     let mut setup = Budget::new(api::WORK);
-    let reused = Reuse::new(&local, &receiver, input, &subject, &mut setup);
+    let reused = Reuse::new(&local, &receiver, input.dup(), &subject, &mut setup);
     let (matches, work) =
         global_loop_collecting(&receiver, &input, reuse.then_some(&reused), false);
     assert_eq!(matches.len(), 2 * repeats);

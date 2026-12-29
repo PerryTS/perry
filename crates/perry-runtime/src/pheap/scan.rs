@@ -455,11 +455,29 @@ pub fn who() -> bool {
     scanning() && KEEPS.get() & KEEPS_WHO != 0
 }
 
-/// Unit tests: this thread runs in scan mode.
+/// Whether `PHEAP_SABOTAGE=nohandles` drops the buffers of handles.
+#[inline]
+pub(crate) fn handles_dropped() -> bool {
+    mode();
+    SABOTAGE.get() & NOHANDLES != 0
+}
+
+/// Unit tests: this thread runs in scan mode, as every compiled program does.
+/// The test build's default reads no stack word, so that a test can assert an
+/// object's death; a test whose subject lives in a handle across a collection
+/// calls this first, because on this target a handle is a stack word.
 #[cfg(test)]
 pub fn test_force_scan() {
     read_env();
     MODE.set(SCAN);
+}
+
+/// Unit tests: the scan of this thread reads no stack word and no register,
+/// so an object survives only through a root that is not a local.
+#[cfg(test)]
+pub fn test_blind_scan() {
+    mode();
+    SABOTAGE.set(NOSTACK | NOREGS);
 }
 
 #[inline]
@@ -632,9 +650,33 @@ pub enum Form {
 
 pub const FORM_NAMES: [&str; 6] = ["boxed", "start", "header", "interior", "end", "bias"];
 
+#[thread_local]
+static STACK_TOP: Tls<usize> = Tls::new(0);
+
+#[cold]
+#[inline(never)]
+fn find_stack_top() -> usize {
+    let top = stack_top();
+    STACK_TOP.set(top);
+    top
+}
+
 /// The exclusive upper bound of this thread's stack (0: unknown).
 fn stack_top() -> usize {
     super::os::stack_bounds().1
+}
+
+/// Whether `address` lies in the part of this thread's stack that a collection
+/// from here reads: between this frame and the stack's upper bound. False
+/// when the bound is unknown.
+#[inline(always)]
+pub(crate) fn on_this_stack(address: usize) -> bool {
+    let here = 0u8;
+    let mut top = STACK_TOP.get();
+    if top == 0 {
+        top = find_stack_top();
+    }
+    address >= &raw const here as usize && address < top
 }
 
 /// Call `f(word, where)` for the captured registers (`where` = 0..REGS) and

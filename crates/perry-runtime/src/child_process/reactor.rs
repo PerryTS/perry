@@ -1781,15 +1781,15 @@ fn cp_reactor_pump_inner() {
     // every item's abort signal, listener and exec callback is rooted for the
     // whole drain and handed on from the roots.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let held: Vec<_> = to_finish
+    let held: crate::gc::RootedSlice = to_finish
         .iter()
-        .map(|item| {
+        .flat_map(|item| {
             let cb_bits = item.exec.as_ref().map_or(0, |exec| exec.cb_bits);
             [item.abort_signal_bits, item.abort_listener_bits, cb_bits]
                 .map(|bits| scope.root_nanbox_u64(bits))
         })
         .collect();
-    for (mut item, held) in to_finish.into_iter().zip(&held) {
+    for (mut item, held) in to_finish.into_iter().zip(held.chunks_exact(3)) {
         item.abort_signal_bits = held[0].get_nanbox_u64();
         item.abort_listener_bits = held[1].get_nanbox_u64();
         if let Some(exec) = item.exec.as_mut() {

@@ -4,6 +4,7 @@ use crate::value::JSValue;
 
 #[test]
 fn placement_capacity_and_native_output_copies() {
+    crate::pheap::scan::test_force_scan();
     let _lock = crate::gc::global_side_table_test_lock();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let _policy = crate::gc::ByteStorePolicyTestGuard::new(256);
@@ -121,6 +122,7 @@ fn the_place_of_a_new_uint8_array_follows_from_its_length() {
 
 #[test]
 fn large_concat_uses_native_store_and_preserves_buffer_identity() {
+    crate::pheap::scan::test_force_scan();
     let Some(_isolated) = crate::test_support::isolated_process_guard() else {
         return;
     };
@@ -172,6 +174,7 @@ fn large_concat_uses_native_store_and_preserves_buffer_identity() {
 
 #[test]
 fn every_typed_owner_uses_native_placement_and_header_length() {
+    crate::pheap::scan::test_force_scan();
     let _lock = crate::gc::global_side_table_test_lock();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -327,6 +330,7 @@ fn generic_byte_copy_has_no_buffer_pool_provenance() {
 
 #[test]
 fn native_typed_transfer_preserves_owner_byte_extent() {
+    crate::pheap::scan::test_force_scan();
     let _lock = crate::gc::global_side_table_test_lock();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -372,6 +376,7 @@ fn native_typed_transfer_preserves_owner_byte_extent() {
 
 #[test]
 fn structured_clone_copies_native_typed_owners_before_detach() {
+    crate::pheap::scan::test_force_scan();
     let _lock = crate::gc::global_side_table_test_lock();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let scope = crate::gc::RuntimeHandleScope::new();

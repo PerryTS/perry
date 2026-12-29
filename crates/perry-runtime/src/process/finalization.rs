@@ -145,12 +145,15 @@ fn run_process_finalization_callbacks(kind: ProcessFinalizationKind) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let event_handle =
         scope.root_nanbox_f64(module_string_value(process_finalization_event_name(kind)));
+    let mut handles_keep = crate::gc::RootedSlice::new();
     let handles = entries
         .iter()
         .map(|entry| {
             (
-                scope.root_nanbox_f64(entry.obj),
-                scope.root_nanbox_f64(entry.callback),
+                scope.root_nanbox_f64(entry.obj).held(&mut handles_keep),
+                scope
+                    .root_nanbox_f64(entry.callback)
+                    .held(&mut handles_keep),
             )
         })
         .collect::<Vec<_>>();

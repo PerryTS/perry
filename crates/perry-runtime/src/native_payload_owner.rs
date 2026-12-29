@@ -111,13 +111,21 @@ pub fn owned_layout(
             object::shaped_symbols::INTERNAL_SLOT_ENTRY
         ));
     }
+    let mut properties_keep = crate::gc::RootedSlice::new();
     let mut properties: Vec<_> = fields
         .iter()
-        .map(|name| BirthProperty::Frozen(name, scope.root_nanbox_f64(undefined())))
+        .map(|name| {
+            BirthProperty::Frozen(
+                name,
+                scope
+                    .root_nanbox_f64(undefined())
+                    .held(&mut properties_keep),
+            )
+        })
         .collect();
     properties.push(BirthProperty::Getter {
         name: getter,
-        get: scope.root_nanbox_f64(fn_value),
+        get: scope.root_nanbox_f64(fn_value).held(&mut properties_keep),
         enumerable: true,
         configurable: false,
     });

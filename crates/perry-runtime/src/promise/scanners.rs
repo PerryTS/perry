@@ -748,31 +748,37 @@ extern "C" fn with_resolvers_reject_handler(
 /// A cancellation snapshot is outside TASK_QUEUE while native releases can GC.
 /// Preserve exactly the same typed fields as the registered queue scanner.
 #[cfg(feature = "native-host-jobs")]
-pub(super) fn root_pending_tasks(
-    scope: &crate::gc::RuntimeHandleScope,
+#[must_use]
+pub(super) fn root_pending_tasks<'s>(
+    scope: &'s crate::gc::RuntimeHandleScope,
     tasks: &std::collections::VecDeque<Task>,
+) -> (
+    crate::gc::RootedSlice<'s>,
+    Vec<crate::async_context::AsyncContextSnapshotRoots<'s>>,
 ) {
+    let mut roots = crate::gc::RootedSlice::new();
+    let mut contexts = Vec::with_capacity(tasks.len());
     for task in tasks {
         match task {
             Task::Host(_) => {} // Opaque C++ contexts own their Persistent captures.
             Task::Promise(promise, value, _, context) => {
-                scope.root_raw_mut_ptr(*promise);
-                scope.root_nanbox_f64(*value);
-                crate::async_context::root_snapshot(scope, context);
+                roots.push(scope.root_raw_mut_ptr(*promise));
+                roots.push(scope.root_nanbox_f64(*value));
+                contexts.push(crate::async_context::root_snapshot(scope, context));
             }
             Task::PromiseAll(state, value, _, context) => {
-                scope.root_raw_mut_ptr(state.result_promise);
-                scope.root_raw_mut_ptr(state.results_arr);
-                scope.root_raw_mut_ptr(state.state_arr);
-                scope.root_nanbox_f64(*value);
-                crate::async_context::root_snapshot(scope, context);
+                roots.push(scope.root_raw_mut_ptr(state.result_promise));
+                roots.push(scope.root_raw_mut_ptr(state.results_arr));
+                roots.push(scope.root_raw_mut_ptr(state.state_arr));
+                roots.push(scope.root_nanbox_f64(*value));
+                contexts.push(crate::async_context::root_snapshot(scope, context));
             }
             Task::Inline(callback, value, next, _, context)
             | Task::AsyncStep(callback, value, next, _, context, _, _, _) => {
-                scope.root_raw_const_ptr(*callback);
-                scope.root_nanbox_f64(*value);
-                scope.root_raw_mut_ptr(*next);
-                crate::async_context::root_snapshot(scope, context);
+                roots.push(scope.root_raw_const_ptr(*callback));
+                roots.push(scope.root_nanbox_f64(*value));
+                roots.push(scope.root_raw_mut_ptr(*next));
+                contexts.push(crate::async_context::root_snapshot(scope, context));
             }
             Task::Microtask {
                 callback,
@@ -780,9 +786,9 @@ pub(super) fn root_pending_tasks(
                 resource,
                 ..
             } => {
-                scope.root_raw_const_ptr(*callback);
-                scope.root_nanbox_f64(*resource);
-                crate::async_context::root_snapshot(scope, context);
+                roots.push(scope.root_raw_const_ptr(*callback));
+                roots.push(scope.root_nanbox_f64(*resource));
+                contexts.push(crate::async_context::root_snapshot(scope, context));
             }
             Task::Adopt {
                 inner,
@@ -790,9 +796,9 @@ pub(super) fn root_pending_tasks(
                 context,
                 ..
             } => {
-                scope.root_raw_mut_ptr(*outer);
-                scope.root_nanbox_f64(*inner);
-                crate::async_context::root_snapshot(scope, context);
+                roots.push(scope.root_raw_mut_ptr(*outer));
+                roots.push(scope.root_nanbox_f64(*inner));
+                contexts.push(crate::async_context::root_snapshot(scope, context));
             }
         }
         let token = match task {
@@ -802,9 +808,10 @@ pub(super) fn root_pending_tasks(
             _ => None,
         };
         if let Some(state) = token.and_then(crate::async_hooks::resource_state::get) {
-            scope.root_raw_mut_ptr(state);
+            roots.push(scope.root_raw_mut_ptr(state));
         }
     }
+    (roots, contexts)
 }
 
 // Exact current runtime endpoints and their real allocation capture layouts.

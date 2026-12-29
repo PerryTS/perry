@@ -979,12 +979,12 @@ fn with_hook_callbacks(
     // the first hook could evacuate the remaining hooks while their copied raw
     // pointers stayed stale in this Rust Vec.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let rooted: Vec<_> = callbacks
+    let rooted: crate::gc::RootedSlice<'_> = callbacks
         .iter()
         .map(|callbacks| scope.root_raw_const_ptr(callbacks.for_phase(phase)))
         .collect();
     let mut thrown = None;
-    for callback in rooted {
+    for callback in rooted.iter() {
         let outcome = callback.with_const_ptr::<ClosureHeader, _>(|callback| {
             if !callback.is_null() {
                 return crate::exception::catch_thrown(|| {
@@ -1166,9 +1166,7 @@ fn emit_init(async_id: u64, type_name: &str, trigger_async_id: u64, resource: f6
     let scope = crate::gc::RuntimeHandleScope::new();
     // A native context can have no JavaScript resource owner. Retain its
     // newborn cell through the init hook until the caller publishes it.
-    if let Some(state) = resource_state::get(async_id) {
-        scope.root_raw_mut_ptr(state);
-    }
+    let _state = resource_state::get(async_id).map(|state| scope.root_raw_mut_ptr(state));
     let resource_handle = scope.root_nanbox_f64(resource);
     let type_ptr = js_string_from_bytes(type_name.as_ptr(), type_name.len() as u32);
     let type_value_handle = scope.root_nanbox_f64(box_string(type_ptr as *const u8));

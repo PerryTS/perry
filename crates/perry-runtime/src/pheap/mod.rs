@@ -196,6 +196,9 @@ struct Heap {
     /// `PHEAP_POISON`: freed cells are overwritten or made inaccessible and never
     /// handed out again (pheap/poison.rs); the zombie runs; counters for the exit line.
     poison: bool,
+    /// `PHEAP_STRESS=everyslow` (tests): a young collection is due at every allocation slow
+    /// path that finds young bytes handed out since the last collection.
+    stress_every_slow: bool,
     zombies: Vec<usize>,
     poison_stats: [u64; 6],
     /// Bytes `PHEAP_POISON` made inaccessible (whole OS pages).
@@ -337,6 +340,11 @@ pub fn trace3_window_bytes(reads: [usize; 2], held_bytes: usize) -> usize {
 pub fn young_window_bytes() -> Option<usize> {
     let h = heap();
     h.read_env();
+    if h.stress_every_slow {
+        // `PHEAP_STRESS=everyslow`: `young_due` sends every slow path to the trigger, and the
+        // trigger finds the window spent as soon as anything young was handed out.
+        return Some(1);
+    }
     match h.young_rule {
         YoungRule::Trace => Some(trace_window_bytes(h.young_reads, h.old_bytes)),
         YoungRule::Trace2 => Some(trace2_window_bytes(h.young_reads)),
@@ -509,6 +517,7 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     return_all: false,
     return_lazy: false,
     poison: false,
+    stress_every_slow: false,
     zombies: Vec::new(),
     poison_stats: [0; 6],
     poison_protected: 0,
@@ -557,6 +566,8 @@ impl Heap {
             }
             self.poison |=
                 std::env::var_os("PHEAP_POISON").is_some_and(|v| v != "0" && !v.is_empty());
+            self.stress_every_slow |=
+                std::env::var("PHEAP_STRESS").is_ok_and(|v| v.split(',').any(|n| n == "everyslow"));
             if let Ok(v) = std::env::var("PHEAP_RETURN") {
                 self.return_all |= v.split(',').any(|n| n == "all");
                 self.return_lazy |= v.split(',').any(|n| n == "lazy");
@@ -1078,7 +1089,7 @@ pub(crate) fn note_peak() {
 #[inline]
 pub fn young_due() -> bool {
     let h = heap();
-    h.young_bytes >= h.young_budget
+    h.young_bytes >= h.young_budget || (h.stress_every_slow && h.young_bytes > 0)
 }
 
 /// Refill order: free runs inside used pages before whole free pages

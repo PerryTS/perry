@@ -553,7 +553,7 @@ unsafe fn construct_apply_text_impl(
         );
     }
     let len = crate::array::js_array_length(arr_ptr) as usize;
-    let mut buf: Vec<f64> = Vec::with_capacity(len);
+    let mut buf: crate::gc::HeldValues = crate::gc::HeldValues::with_capacity(len);
     for i in 0..len {
         let v = crate::array::js_array_get(arr_ptr, i as u32);
         buf.push(f64::from_bits(v.bits()));
@@ -751,14 +751,14 @@ pub(crate) unsafe fn unwrap_bound_construct_chain(
     args_ptr: *const f64,
     args_len: usize,
     new_target: f64,
-) -> Option<(f64, Vec<f64>, f64)> {
+) -> Option<(f64, crate::gc::HeldValues, f64)> {
     let mut cur = func_value;
     let mut nt = new_target;
     let mut unwrapped = false;
-    let mut args: Vec<f64> = if args_ptr.is_null() {
-        Vec::new()
+    let mut args: crate::gc::HeldValues = if args_ptr.is_null() {
+        crate::gc::HeldValues::new()
     } else {
-        std::slice::from_raw_parts(args_ptr, args_len).to_vec()
+        crate::gc::HeldValues::from(std::slice::from_raw_parts(args_ptr, args_len))
     };
     loop {
         let Some(ptr) = bound_function_target_ptr(cur) else {
@@ -771,8 +771,8 @@ pub(crate) unsafe fn unwrap_bound_construct_chain(
         }
         let bound_args = crate::closure::bound_function_args(ptr);
         if !bound_args.is_empty() {
-            let mut prefix = Vec::with_capacity(bound_args.len() + args.len());
-            prefix.extend_from_slice(bound_args);
+            let mut prefix = crate::gc::HeldValues::with_capacity(bound_args.len() + args.len());
+            prefix.extend(bound_args.iter().copied());
             prefix.extend(args);
             args = prefix;
         }
@@ -837,6 +837,7 @@ unsafe fn construct_registered_class_ref_entry(
     // Proxy newTarget's `prototype` get runs JS, and the birth allocates. The
     // caller's buffer is read here and never again.
     let scope = crate::gc::RuntimeHandleScope::new();
+    let _buffer = unsafe { scope.hold_buffer(args_ptr, args_len) };
     let args = scope.root_args_raw(args_ptr, args_len);
     let new_target_root = scope.root_nanbox_f64(new_target);
     // GetPrototypeFromConstructor(newTarget) (ECMA-262 10.1.13) for a
@@ -1157,7 +1158,8 @@ unsafe fn new_function_construct_with_new_target_impl(
             {
                 let scope = crate::gc::RuntimeHandleScope::new();
                 let nt = scope.root_nanbox_f64(nt);
-                let args: Vec<_> = args.iter().map(|&v| scope.root_nanbox_f64(v)).collect();
+                let args: crate::gc::RootedSlice<'_> =
+                    args.iter().map(|&v| scope.root_nanbox_f64(v)).collect();
                 let proto = new_target_custom_object_prototype(nt.get_nanbox_f64());
                 let receiver = scope
                     .root_nanbox_f64(ordinary_object_from_new_target(nt.get_nanbox_f64(), proto));
@@ -1175,7 +1177,8 @@ unsafe fn new_function_construct_with_new_target_impl(
             let scope = crate::gc::RuntimeHandleScope::new();
             let nt = scope.root_nanbox_f64(nt);
             let func = scope.root_nanbox_f64(func_value);
-            let args: Vec<_> = args.iter().map(|&v| scope.root_nanbox_f64(v)).collect();
+            let args: crate::gc::RootedSlice<'_> =
+                args.iter().map(|&v| scope.root_nanbox_f64(v)).collect();
             // A typed-array content conversion is observed before the custom
             // prototype Get; preserve the existing ordering for that family.
             let typed = matches!(
@@ -1207,7 +1210,7 @@ unsafe fn new_function_construct_with_new_target_impl(
                     .map(|bits| scope.root_nanbox_u64(bits))
             };
             let values: Vec<_> = args.iter().map(|h| h.get_nanbox_f64()).collect();
-            let result = match proto {
+            let result = match &proto {
                 Some(proto) if identity == BuiltinConstructorIdentity::URLSearchParams => {
                     let proto = proto.get_nanbox_f64();
                     Some(super::builtin_alias_construct::construct_search_params(
@@ -1236,7 +1239,7 @@ unsafe fn new_function_construct_with_new_target_impl(
                     &scope,
                     result.get_nanbox_f64(),
                     &nt,
-                    proto,
+                    proto.as_ref().map(crate::gc::RuntimeHandle::dup),
                 ) {
                     return object;
                 }

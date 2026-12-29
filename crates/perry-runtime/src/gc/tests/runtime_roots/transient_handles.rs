@@ -1,5 +1,7 @@
 use super::*;
 
+// Real handle scopes exist only where the collector does not scan the stack.
+#[cfg(target_arch = "wasm32")]
 #[test]
 fn test_transient_runtime_handle_slots_mark_and_rewrite() {
     clear_marks();
@@ -60,6 +62,8 @@ fn test_transient_runtime_handle_slots_mark_and_rewrite() {
     heap_word.with_mut_ptr(|ptr: *mut u8| assert_eq!(ptr, heap_word_user));
 }
 
+// Real handle scopes exist only where the collector does not scan the stack.
+#[cfg(target_arch = "wasm32")]
 #[test]
 fn test_transient_runtime_handle_scope_drop_removes_roots() {
     clear_marks();

@@ -128,7 +128,7 @@ pub(crate) unsafe fn adopt(cell: *mut NativeHandleHeader, kind: Kind, handle: *m
 pub(crate) unsafe fn publish_snapshot(cell: *mut NativeHandleHeader, words: &[RootWord]) {
     let scope = RuntimeHandleScope::new();
     let cell = scope.root_raw_mut_ptr(cell);
-    let roots: Vec<_> = words
+    let roots: crate::gc::RootedSlice = words
         .iter()
         .map(|word| {
             assert_eq!(word.reserved, 0);

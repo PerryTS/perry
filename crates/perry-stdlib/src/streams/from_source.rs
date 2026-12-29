@@ -109,7 +109,7 @@ pub unsafe extern "C" fn js_readable_stream_from_iterable(value: f64) -> f64 {
     let next = scope.root_nanbox_f64(property(iterator.get_nanbox_f64(), "next"));
     let pull = scope.root_raw_mut_ptr(capturing(
         perry_runtime::fn_info!(from_iterable_pull, 1; with_declared(1)),
-        &[iterator, next],
+        &[iterator.dup(), next],
     ));
     let cancel = capturing(
         perry_runtime::fn_info!(from_iterable_cancel, 1; with_declared(1)),

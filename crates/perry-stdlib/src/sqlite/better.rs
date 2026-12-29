@@ -361,7 +361,7 @@ fn query_owned_rows(
 
 unsafe fn owned_row_to_js(values: &[SqliteValue], shape: Option<&(Vec<u8>, u32)>) -> JSValue {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let values: Vec<_> = values
+    let values: perry_runtime::gc::RootedSlice<'_> = values
         .iter()
         .map(|value| scope.root_nanbox_u64(sqlite_value_to_jsvalue(value).bits()))
         .collect();
@@ -382,7 +382,7 @@ unsafe fn owned_row_to_js(values: &[SqliteValue], shape: Option<&(Vec<u8>, u32)>
         JSValue::object_ptr(obj.get_raw_mut_ptr::<ObjectHeader>().cast())
     } else {
         let mut arr = js_array_alloc(0);
-        for value in values {
+        for value in values.iter() {
             arr = js_array_push(arr, JSValue::from_bits(value.get_nanbox_f64().to_bits()));
         }
         JSValue::object_ptr(arr.cast())

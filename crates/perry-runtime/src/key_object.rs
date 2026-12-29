@@ -570,6 +570,7 @@ mod tests {
 
     #[test]
     fn a_dead_key_object_drops_its_key_once() {
+        crate::pheap::scan::test_force_scan();
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
         crate::gc::register_runtime_handle_root_scanner_for_tests();
         let scope = crate::gc::RuntimeHandleScope::new();

@@ -315,8 +315,8 @@ fn interp_thunk_impl(
     let wasm_allowed = crate::closure::js_closure_get_capture_f64(closure, 6) != 0.0;
     let raw_args =
         (raw_args.to_bits() & crate::value::POINTER_MASK) as *const crate::array::ArrayHeader;
-    let args = if raw_args.is_null() {
-        Vec::new()
+    let args: crate::gc::HeldValues = if raw_args.is_null() {
+        crate::gc::HeldValues::new()
     } else {
         (0..crate::array::js_array_length(raw_args))
             .map(|index| crate::array::js_array_get_f64(raw_args, index))
@@ -1460,6 +1460,7 @@ pub(crate) fn construct_derived_default(func: f64, args: &[f64], new_target: f64
     let scope = crate::gc::RuntimeHandleScope::new();
     let func = scope.root_nanbox_f64(func);
     let new_target = scope.root_nanbox_f64(new_target);
+    let _buffer = unsafe { scope.hold_buffer(args.as_ptr(), args.len()) };
     let rooted = scope.root_args(args);
     let mut array = crate::array::js_array_alloc(args.len() as u32);
     for index in 0..rooted.len() {

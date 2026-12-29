@@ -35,7 +35,7 @@ pub(super) fn abort_promise_watcher(id: usize, reason: f64) -> Vec<*mut crate::p
         let state = watchers.get_mut(&id)?;
         let signal = scope.root_nanbox_f64(state.signal);
         let listener = scope.root_nanbox_f64(state.abort_listener);
-        let pending: Vec<_> = state
+        let pending: crate::gc::RootedSlice<'_> = state
             .pending
             .drain(..)
             .map(|promise| scope.root_raw_mut_ptr(promise))
@@ -70,7 +70,7 @@ pub(super) fn abort_promise_watcher(id: usize, reason: f64) -> Vec<*mut crate::p
 pub(super) fn settle_watch_error(pending: Vec<*mut crate::promise::Promise>, reason: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let reason = scope.root_nanbox_f64(reason);
-    let pending: Vec<_> = pending
+    let pending: crate::gc::RootedSlice<'_> = pending
         .into_iter()
         .map(|promise| scope.root_raw_mut_ptr(promise))
         .collect();

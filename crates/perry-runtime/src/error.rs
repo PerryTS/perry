@@ -1051,7 +1051,8 @@ pub extern "C" fn js_error_new_with_cause_from_value(value: f64, cause: f64) -> 
     // The message conversion (a `toString` runs JS) and the error allocation
     // can run a moving collection: `cause` is read from its root after them.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let cause = scope.root_args(&[cause]);
+    let cause_buf = [cause];
+    let cause = scope.root_args(&cause_buf);
     unsafe {
         let ptr = js_error_new_from_value(value);
         error_set_cause(ptr, cause.at(0));

@@ -547,7 +547,7 @@ pub extern "C" fn js_stdlib_process_pending() -> i32 {
     // Converters allocate and settling runs JS, so root every promise of the
     // batch before the first one: none is in the scanned queue any more.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let promises: Vec<_> = deferred_resolutions
+    let promises: perry_runtime::gc::RootedSlice<'_> = deferred_resolutions
         .iter()
         .map(|resolution| {
             scope.root_raw_mut_ptr(perry_runtime::promise::native_promise_from_raw(
@@ -1121,7 +1121,7 @@ mod tests {
         let _queues = own_pending_queues();
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
         arm_promise_resolve_hook(&scope, collect_in_hook);
-        let promises: Vec<_> = (0..3)
+        let promises: perry_runtime::gc::RootedSlice<'_> = (0..3)
             .map(|_| scope.root_raw_mut_ptr(perry_runtime::js_promise_new_cross_thread()))
             .collect();
         let results: Vec<_> = (0..3)
@@ -1198,7 +1198,7 @@ mod tests {
         arm_promise_resolve_hook(&scope, || {
             abort_pending_resolutions(SIGNAL, 50.0f64.to_bits())
         });
-        let promises: Vec<_> = (0..2)
+        let promises: perry_runtime::gc::RootedSlice<'_> = (0..2)
             .map(|_| scope.root_raw_mut_ptr(perry_runtime::js_promise_new_cross_thread()))
             .collect();
         let promise = |i: usize| promises[i].get_raw_mut_ptr::<perry_runtime::Promise>();

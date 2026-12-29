@@ -720,9 +720,10 @@ unsafe fn wait_for_shutdown_actions(
     let action = if actions.len() == 1 {
         actions[0]
     } else {
-        let actions: Vec<_> = actions.iter().map(|p| scope.root_raw_mut_ptr(*p)).collect();
+        let actions: perry_runtime::gc::RootedSlice<'_> =
+            actions.iter().map(|p| scope.root_raw_mut_ptr(*p)).collect();
         let values = scope.root_raw_mut_ptr(perry_runtime::js_array_alloc(actions.len() as u32));
-        for action in actions {
+        for action in actions.iter() {
             perry_runtime::js_array_push(
                 values.get_raw_mut_ptr(),
                 JSValue::pointer(action.get_raw_mut_ptr::<u8>()),

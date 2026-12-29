@@ -486,6 +486,7 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
         // absorbed whole into a held partial (a code point split across this
         // read boundary), for which Node emits no `'data'` event.
         let chunk_scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let mut data_callback_keep = perry_runtime::gc::RootedSlice::new();
         let data_callback_handles: Vec<_> = if data_flowing {
             DATA_CALLBACKS
                 .lock()
@@ -493,7 +494,12 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
                     v.iter()
                         .map(|l| {
                             let ptr = l.cb as *const ClosureHeader;
-                            (chunk_scope.root_raw_const_ptr(ptr), l.once)
+                            (
+                                chunk_scope
+                                    .root_raw_const_ptr(ptr)
+                                    .held(&mut data_callback_keep),
+                                l.once,
+                            )
                         })
                         .collect()
                 })

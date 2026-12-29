@@ -22,6 +22,7 @@ extern "C" fn collect_during_tick_initialization(
 
 #[test]
 fn finalization_delivery_keeps_every_pending_job_rooted_across_init_hook_collections() {
+    crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
@@ -163,7 +164,9 @@ fn finalization_registry_does_not_keep_an_unreachable_component_cycle_alive() {
     let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
-    let weak = scope.root_nanbox_f64(undefined());
+    let mut held = crate::gc::RootedSlice::new();
+    held.push(scope.root_nanbox_f64(undefined()));
+    let weak = &held[0];
     {
         let temporary = RuntimeHandleScope::new();
         let owner = temporary.root_nanbox_f64(context::publish(json!({}), undefined()));

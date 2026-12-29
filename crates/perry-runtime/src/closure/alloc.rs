@@ -1303,7 +1303,7 @@ pub extern "C" fn js_closure_alloc_with_captures_singleton(
     if streak == CAPTURED_DISABLED_SENTINEL {
         crate::promise::bump(&CLOSURE_CAP_SINGLETON_MISS);
         let capture_scope = crate::gc::RuntimeHandleScope::new();
-        let capture_handles: Vec<_> = captures_slice
+        let capture_handles: crate::gc::RootedSlice<'_> = captures_slice
             .iter()
             .map(|bits| capture_scope.root_nanbox_u64(*bits))
             .collect();
@@ -1346,7 +1346,7 @@ pub extern "C" fn js_closure_alloc_with_captures_singleton(
     // Slow path: allocate, populate captures, and insert with a fresh usage
     // timestamp. If the entry list is full, replace its oldest timestamp.
     let capture_scope = crate::gc::RuntimeHandleScope::new();
-    let capture_handles: Vec<_> = captures_slice
+    let capture_handles: crate::gc::RootedSlice<'_> = captures_slice
         .iter()
         .map(|bits| capture_scope.root_nanbox_u64(*bits))
         .collect();

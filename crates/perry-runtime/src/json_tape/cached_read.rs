@@ -408,9 +408,10 @@ mod tests {
     unsafe fn test_index_definition(receiver: f64, fields: &[(&str, f64)], reflect: bool) -> f64 {
         let scope = crate::gc::RuntimeHandleScope::new();
         let receiver = scope.root_nanbox_f64(receiver);
+        let mut fields_keep = crate::gc::RootedSlice::new();
         let fields: Vec<_> = fields
             .iter()
-            .map(|(name, value)| (*name, scope.root_nanbox_f64(*value)))
+            .map(|(name, value)| (*name, scope.root_nanbox_f64(*value).held(&mut fields_keep)))
             .collect();
         let desc = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
         for (name, value) in fields {

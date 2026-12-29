@@ -142,6 +142,7 @@ static COLLECTING_NAME: JsFunctionInfo =
 
 #[test]
 fn an_error_survives_a_collection_while_it_is_described() {
+    crate::pheap::scan::test_force_scan();
     let _nursery = gc::CopyingNurseryTestGuard::new(0);
     let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuation = gc::knob_overrides::ForcedEvacuationTestGuard::on();
@@ -242,8 +243,10 @@ fn a_page_object_is_released_once_the_program_drops_it() {
     gc::register_runtime_handle_root_scanner_for_tests();
 
     let scope = RuntimeHandleScope::new();
-    let promise = scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new()));
-    let kept = scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new()));
+    let mut held_objects = crate::gc::RootedSlice::new();
+    held_objects.push(scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new())));
+    held_objects.push(scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new())));
+    let (promise, kept) = (&held_objects[0], &held_objects[1]);
     for _ in 2..MIN_SWEEP {
         perry_web_ffi_page_new();
     }
@@ -560,6 +563,7 @@ fn an_array_that_inherits_to_json_crosses_as_its_result() {
 
 #[test]
 fn page_objects_keep_their_ids_and_one_shape_across_a_moving_collection() {
+    crate::pheap::scan::test_force_scan();
     let _nursery = gc::CopyingNurseryTestGuard::new(0);
     let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuation = gc::knob_overrides::ForcedEvacuationTestGuard::on();
@@ -600,7 +604,9 @@ fn every_dropped_page_object_is_released_and_no_kept_one() {
     gc::register_runtime_handle_root_scanner_for_tests();
 
     let scope = RuntimeHandleScope::new();
-    let kept = scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new()));
+    let mut held_objects = crate::gc::RootedSlice::new();
+    held_objects.push(scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new())));
+    let kept = &held_objects[0];
     for _ in 1..(2 * MIN_SWEEP) {
         perry_web_ffi_page_new();
     }

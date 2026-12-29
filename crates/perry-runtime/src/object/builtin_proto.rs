@@ -2250,7 +2250,7 @@ pub(crate) unsafe fn redirect_call_array(recv: f64, name: &[u8], args_array: i64
     } else {
         crate::array::js_array_length(arr) as usize
     };
-    let buf: Vec<f64> = (0..len)
+    let buf: crate::gc::HeldValues = (0..len)
         .map(|i| crate::array::js_array_get_f64(arr, i as u32))
         .collect();
     redirect_call(recv, name, buf.as_ptr(), buf.len())

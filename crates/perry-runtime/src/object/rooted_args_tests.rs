@@ -213,6 +213,7 @@ fn to_spliced_reads_the_delete_count_from_its_root() {
 
 #[test]
 fn data_view_set_reads_the_value_from_its_root() {
+    crate::pheap::scan::test_force_scan();
     let _gc = moving_gc();
     let scope = RuntimeHandleScope::new();
     let buffer = pointer(crate::buffer::js_array_buffer_new(8) as usize);
@@ -289,6 +290,7 @@ fn the_view_indexes_its_own_roots() {
 
 #[test]
 fn compiled_array_calls_read_every_operand_from_its_root() {
+    crate::pheap::scan::test_force_scan();
     let _gc = moving_gc();
     let scope = RuntimeHandleScope::new();
     let arr = scope.root_nanbox_f64(plain_array());
@@ -771,6 +773,7 @@ fn converting_array<'s>(scope: &'s RuntimeHandleScope, empties: bool) -> Runtime
 
 #[test]
 fn an_array_argument_is_read_from_its_root_after_a_conversion() {
+    crate::pheap::scan::test_force_scan();
     let _gc = moving_gc();
     let scope = RuntimeHandleScope::new();
     let addr = |empties| {

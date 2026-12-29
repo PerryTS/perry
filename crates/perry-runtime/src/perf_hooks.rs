@@ -284,7 +284,9 @@ pub(crate) unsafe fn perf_entry_to_json(this: f64) -> f64 {
     }
     if is_resource_entry_object(src) {
         let n = RESOURCE_ENTRY_FIELD_COUNT as usize;
-        let fields: Vec<JSValue> = (0..n).map(|i| js_object_get_field(src, i as u32)).collect();
+        let fields: crate::gc::HeldValues = (0..n)
+            .map(|i| f64::from_bits(js_object_get_field(src, i as u32).bits()))
+            .collect();
         let out = js_object_alloc_with_shape(
             RESOURCE_ENTRY_JSON_SHAPE,
             RESOURCE_ENTRY_FIELD_COUNT,
@@ -292,7 +294,7 @@ pub(crate) unsafe fn perf_entry_to_json(this: f64) -> f64 {
             RESOURCE_ENTRY_KEYS.len() as u32,
         );
         for (i, v) in fields.iter().enumerate() {
-            js_object_set_field(out, i as u32, *v);
+            js_object_set_field(out, i as u32, JSValue::from_bits(v.to_bits()));
         }
         return crate::value::js_nanbox_pointer(out as i64);
     }
@@ -762,7 +764,8 @@ pub extern "C" fn js_perf_mark(name_val: f64, options_val: f64) -> f64 {
         // The name conversion can run JS (`toString`) and collect: the
         // options are read from their root after it.
         let scope = RuntimeHandleScope::new();
-        let options = scope.root_args(&[options_val]);
+        let options_buf = [options_val];
+        let options = scope.root_args(&options_buf);
         let name = coerce_to_string(name_val);
         reject_reserved_milestone_name(&name);
         let (start_time, detail_bits) = mark_options(options);
@@ -796,7 +799,8 @@ pub extern "C" fn js_perf_mark_constructor(name_val: f64, options_val: f64) -> f
         // As in `performance.mark`: the options are read from their root
         // after the name conversion.
         let scope = RuntimeHandleScope::new();
-        let options = scope.root_args(&[options_val]);
+        let options_buf = [options_val];
+        let options = scope.root_args(&options_buf);
         let name = coerce_to_string(name_val);
         let (start_time, detail_bits) = mark_options(options);
         let entry = PerfEntry {
@@ -857,7 +861,8 @@ pub extern "C" fn js_perf_measure(name_val: f64, arg2: f64, arg3: f64) -> f64 {
         if as_object_ptr(arg2).is_some() {
             // Options form: { start?, end?, duration?, detail? }
             let scope = RuntimeHandleScope::new();
-            let opts = scope.root_args(&[arg2]);
+            let opts_buf = [arg2];
+            let opts = scope.root_args(&opts_buf);
             let start_present = option_present(opts, "start");
             let end_present = option_present(opts, "end");
             let duration_present = option_present(opts, "duration");
@@ -1241,13 +1246,13 @@ unsafe fn make_uv_metrics_info_object() -> f64 {
     crate::value::js_nanbox_pointer(obj as i64)
 }
 
-unsafe fn collect_rest_args(rest: f64) -> Vec<f64> {
+unsafe fn collect_rest_args(rest: f64) -> crate::gc::HeldValues {
     let ptr = crate::value::js_nanbox_get_pointer(rest) as *const crate::array::ArrayHeader;
     if ptr.is_null() {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     }
     let len = crate::array::js_array_length(ptr) as usize;
-    let mut args = Vec::with_capacity(len);
+    let mut args = crate::gc::HeldValues::with_capacity(len);
     for i in 0..len {
         args.push(crate::array::js_array_get_f64(ptr, i as u32));
     }
@@ -1411,10 +1416,11 @@ pub extern "C" fn js_perf_observer_observe(obs_val: f64, opts: f64) -> f64 {
             crate::validators::throw_invalid_arg_type("options", "of type object", opts);
         }
         let scope = RuntimeHandleScope::new();
-        let options = scope.root_args(&[opts]);
+        let options_buf = [opts];
+        let options = scope.root_args(&options_buf);
         // `entryTypes` is used after the `type` read, which can collect.
-        let entry_types =
-            scope.root_args(&[f64::from_bits(option_value(options, "entryTypes").bits())]);
+        let entry_types_buf = [f64::from_bits(option_value(options, "entryTypes").bits())];
+        let entry_types = scope.root_args(&entry_types_buf);
         let type_v = option_value(options, "type");
         let entry_types_v = JSValue::from_bits(entry_types.at(0).to_bits());
         let has_entry_types = !entry_types_v.is_undefined();

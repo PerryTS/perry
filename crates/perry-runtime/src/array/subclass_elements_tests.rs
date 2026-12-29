@@ -82,6 +82,7 @@ fn the_elements_edge_survives_moving_gc_and_keeps_the_inner_array_alive() {
 /// codegen fallbacks call, and across a forced-evacuation minor GC.
 #[test]
 fn hot_entries_route_to_the_elements_store() {
+    crate::pheap::scan::test_force_scan();
     use super::subclass::{
         array_subclass_fast_index_get, array_subclass_fast_index_set, array_subclass_fast_length,
         array_subclass_fast_pop, array_subclass_fast_push_one,

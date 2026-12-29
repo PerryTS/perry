@@ -1025,7 +1025,7 @@ unsafe fn function_bind_observable(
     let partial_handles = if args.len() > 1 {
         scope.root_nanbox_f64_slice(&args[1..])
     } else {
-        Vec::new()
+        crate::gc::RootedSlice::new()
     };
 
     // BoundFunctionCreate snapshots [[Prototype]] before observable metadata.

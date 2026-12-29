@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::gc::{RuntimeHandle, RuntimeHandleScope};
+use crate::gc::RuntimeHandleScope;
 pub(crate) mod job_domain;
 pub use job_domain::JobDomainToken;
 
@@ -717,7 +717,7 @@ pub fn scan_active_context_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor
 }
 
 pub struct AsyncContextSnapshotRoots<'scope> {
-    stores: Vec<RuntimeHandle<'scope>>,
+    stores: crate::gc::RootedSlice<'scope>,
 }
 
 pub fn root_snapshot<'scope>(

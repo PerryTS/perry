@@ -37,6 +37,7 @@ fn expected_wtf8(units: &[u16]) -> (Vec<u8>, u32) {
 
 #[test]
 fn perex_capture_strings_preserve_every_half_pair_and_lone_surrogate() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -178,6 +179,7 @@ fn perex_capture_output_itself_moves_during_bounded_construction() {
 
 #[test]
 fn perex_capture_cancellation_and_limits_release_partial_output_roots() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();

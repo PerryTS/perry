@@ -49,7 +49,7 @@ pub(super) fn parse(
     PARSE_CALLS.with(|n| n.set(n.get() + 1));
     // Binding proves the payload is well-formed WTF-8 (and marks it), the
     // condition for scanning and copying it as bytes.
-    api::bind_heap_subject(*template)?;
+    api::bind_heap_subject(template.dup())?;
     unsafe { template.with_string_bytes(|bytes| scan(bytes, captures, named)) }
 }
 

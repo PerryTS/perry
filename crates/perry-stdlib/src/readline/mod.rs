@@ -414,7 +414,7 @@ where
     // snapshot before the first Perry allocation so a collection cannot make
     // Ink remove/re-add stale from-space closures (#9672).
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let listeners: Vec<_> = list
+    let listeners: perry_runtime::gc::RootedSlice<'_> = list
         .into_iter()
         .map(|cb| scope.root_raw_const_ptr(cb as *const ClosureHeader))
         .collect();
@@ -425,7 +425,7 @@ where
 
     let arr = perry_runtime::array::js_array_alloc(listeners.len() as u32);
     let arr_handle = scope.root_raw_mut_ptr(arr);
-    for cb in listeners {
+    for cb in listeners.iter() {
         let v = f64::from_bits(
             JSValue::pointer(cb.get_raw_const_ptr::<ClosureHeader>() as *const u8).bits(),
         );

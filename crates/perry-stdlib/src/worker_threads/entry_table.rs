@@ -114,6 +114,8 @@ pub extern "C" fn js_worker_threads_worker_new_with_source(
         );
         super::worker_new_prepared(init, options.get_nanbox_f64(), state, Some(source), is_eval)
     });
+    drop(filename);
+    drop(options);
     drop(scope);
     match outcome {
         Ok(value) => value,

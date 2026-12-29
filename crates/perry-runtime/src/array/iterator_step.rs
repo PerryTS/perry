@@ -230,11 +230,11 @@ static KEEP_ITERATOR_STEP_REST: unsafe extern "C-unwind" fn(f64, f64, f64) -> f6
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_array_record_literal(values: *const f64, count: u32) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let values: Vec<_> = (0..count as usize)
+    let values: crate::gc::RootedSlice<'_> = (0..count as usize)
         .map(|i| scope.root_nanbox_f64(*values.add(i)))
         .collect();
     let array = scope.root_raw_mut_ptr(crate::array::js_array_alloc(count));
-    for value in values {
+    for value in values.iter() {
         let next =
             array.with_mut_ptr(|a| crate::array::js_array_push_f64(a, value.get_nanbox_f64()));
         array.set_raw_mut_ptr(next);

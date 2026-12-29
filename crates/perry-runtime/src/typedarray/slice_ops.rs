@@ -320,7 +320,7 @@ pub extern "C" fn js_typed_array_subarray(
     // `begin`'s conversion can collect: `end` is read from its root, and the
     // receiver (which does not move) stays alive.
     let scope = crate::gc::RuntimeHandleScope::new();
-    scope.root_raw_const_ptr(ta);
+    let _kept = scope.root_raw_const_ptr(ta);
     let end = scope.root_nanbox_f64(end);
     unsafe {
         let kind = crate::typedarray::element_kind(ta);

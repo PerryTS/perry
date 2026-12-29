@@ -303,6 +303,7 @@ fn emit_event(server: f64, event: &str, args: &[f64]) {
     if snapshot.is_empty() {
         return;
     }
+    let _listeners = crate::gc::PinnedValues::new(snapshot.iter().map(|entry| entry.0));
     if snapshot.iter().any(|(_, once)| *once) {
         remove_once_listeners(server, event_value);
     }
@@ -365,7 +366,7 @@ extern "C" fn repl_emit_thunk(
     let Some(event_name) = string_to_rust(event) else {
         return bool_value(false);
     };
-    let args: Vec<f64> = [arg0, arg1]
+    let args: crate::gc::HeldValues = [arg0, arg1]
         .into_iter()
         .filter(|value| value.to_bits() != TAG_UNDEFINED)
         .collect();

@@ -114,6 +114,7 @@ fn hard_read_failure_is_not_published_as_a_partial_string() {
 
 #[test]
 fn native_file_output_has_gc_owned_lifetime() {
+    crate::pheap::scan::test_force_scan();
     let _global = crate::gc::global_side_table_test_lock();
     // A test thread has no root scanners (no `gc_init`),
     // so the handle below was decorative: the string was never marked and

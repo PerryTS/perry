@@ -267,6 +267,7 @@ mod tests {
                         .rep,
                     rep
                 );
+                drop((object, key));
                 drop(handles);
                 crate::agent::retire_agent(worker_agent);
             })

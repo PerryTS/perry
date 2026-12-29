@@ -662,6 +662,7 @@ mod tests {
     }
     #[test]
     fn http_server_receiver_traces_private_child_across_collection() {
+        crate::pheap::scan::test_force_scan();
         crate::gc::initialize_runtime_fixture();
         for use_overflow in [false, true] {
             let scope = crate::gc::RuntimeHandleScope::new();

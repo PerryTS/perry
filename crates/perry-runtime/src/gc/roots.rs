@@ -1,6 +1,7 @@
 use super::*;
 use std::any::Any;
 
+mod held_values;
 mod mutable_slot;
 mod rooted_values;
 pub(super) use mutable_slot::{MutableRootSlot, MutableRootSlotKind, mark_mutable_slot};
@@ -28,11 +29,16 @@ pub(super) use stack_maps::record_native_stack_walk_source;
 pub(crate) use walk_origin::offering_entry_asm;
 pub(crate) use walk_origin::{EntryOrigin as EntryWalkOrigin, WalkOrigin};
 
+pub use held_values::HeldValues;
 pub use rooted_values::RootedValues;
-#[cfg(test)]
+#[cfg(all(test, target_arch = "wasm32"))]
 pub(crate) use runtime_handles::RawArgsSabotage;
 pub(crate) use runtime_handles::RootedArgs;
-pub use runtime_handles::{RuntimeHandle, RuntimeHandleScope};
+pub(crate) use runtime_handles::StackRoots;
+pub use runtime_handles::{
+    HeldBuffer, NewTargetSave, PinnedValue, PinnedValues, RootedSlice, RuntimeHandle,
+    RuntimeHandleScope,
+};
 pub(super) use runtime_handles::{
     new_runtime_handle_root_scan_state, scan_runtime_handle_roots_mut,
     scan_runtime_handle_roots_mut_step,
@@ -154,6 +160,17 @@ pub(super) enum RuntimeHandleSlot {
     RawPointer(usize),
     RawString(usize),
     RawBigInt(usize),
+    /// The entry of a `RootedSlice` that was dropped below the top of the
+    /// stack; popped when it reaches the top.
+    #[cfg(not(target_arch = "wasm32"))]
+    Vacant,
+    /// The buffer of a `RootedSlice` (the address of its owner).
+    #[cfg(not(target_arch = "wasm32"))]
+    HandleVec(usize),
+    /// A buffer of argument or field words outside the thread stack: its
+    /// address and its number of words.
+    #[cfg(not(target_arch = "wasm32"))]
+    HandleCells(usize, u32),
 }
 
 /// A thread's mutable root scanner list: a prefix of the runtime's own static
@@ -1074,6 +1091,46 @@ impl<'a> RuntimeRootVisitor<'a> {
             }
             RuntimeRootVisitMode::Copy { mark } => {
                 (*mark)(f64::from_bits(copy_tag | (addr as u64 & POINTER_MASK)));
+            }
+        }
+    }
+
+    /// Visit one word of a buffer of handles on the Rust heap. A handle holds
+    /// whatever its producer gave it: a boxed value or a raw address (an
+    /// object, a string, a header). The word keeps alive exactly what the same
+    /// word keeps alive on the thread stack.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn visit_held_word(&mut self, word: u64) {
+        // The tests' planted faults. `1`: read the word as a boxed value only,
+        // which leaves a raw address unrooted. `skip`: do not read it.
+        #[cfg(test)]
+        if let Some(fault) = std::env::var_os("PERRY_HELD_WORD_SABOTAGE") {
+            if fault != "skip" {
+                self.visit_nanbox_u64_slot(&mut { word });
+            }
+            return;
+        }
+        let named = match &mut self.mode {
+            RuntimeRootVisitMode::Mark { valid_ptrs } => {
+                super::noroots::mark_held_word(word, valid_ptrs)
+            }
+            RuntimeRootVisitMode::Copy { mark } => {
+                if word & crate::value::TAG_MASK != 0 {
+                    (*mark)(f64::from_bits(word));
+                    decode_nanboxed_root_word(word).is_some()
+                } else {
+                    let mut named = false;
+                    super::noroots::held_word_starts(word, &mut |start| {
+                        named = true;
+                        (*mark)(f64::from_bits(POINTER_TAG | start as u64));
+                    });
+                    named
+                }
+            }
+        };
+        if let Some(stats) = self.root_source_stats {
+            unsafe {
+                (*stats).record_scan(word != 0, named);
             }
         }
     }

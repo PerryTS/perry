@@ -78,7 +78,7 @@ fn an_unreferenced_aliased_object_is_collected() {
     register_object_model_scanners();
     let scope = RuntimeHandleScope::new();
     const CHURN: usize = 64;
-    let mut holders = Vec::with_capacity(CHURN);
+    let mut holders = crate::gc::RootedSlice::with_capacity(CHURN);
     for i in 0..CHURN {
         // Each target is rooted only inside its own scope, across the alias
         // registration (which allocates the meta record and may move it).
@@ -97,10 +97,15 @@ fn an_unreferenced_aliased_object_is_collected() {
     }
     // Control: a rooted aliased object survives with its alias, so the
     // collections below do see this scope's roots.
-    let control = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
+    let mut controls = crate::gc::RootedSlice::new();
+    let control = scope
+        .root_raw_mut_ptr(crate::object::js_object_alloc(0, 0))
+        .held(&mut controls);
     register_this_to_handle_alias(boxed(&control), handle_value(HANDLE - 1), false);
     let control_weak = crate::weakref::js_weakref_new(boxed(&control));
-    let control_weak = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(control_weak as i64));
+    let control_weak = scope
+        .root_nanbox_f64(crate::value::js_nanbox_pointer(control_weak as i64))
+        .held(&mut controls);
     collect_minor_trace(GcTriggerKind::Direct);
     js_gc_collect();
     js_gc_collect();

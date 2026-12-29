@@ -169,7 +169,7 @@ extern "C" fn process_once_raw_wrapper(
         };
     }
     let len = crate::array::js_array_length(arr) as usize;
-    let mut args = Vec::with_capacity(len);
+    let mut args = crate::gc::HeldValues::with_capacity(len);
     for i in 0..len {
         args.push(crate::array::js_array_get_f64(arr, i as u32));
     }
@@ -408,12 +408,21 @@ pub(crate) fn emit_process_event_from(event: &str, args: &[f64], by_host: bool) 
     // A listener can collect: the ones after it are called at their current
     // address, with the current arguments.
     let scope = crate::gc::RuntimeHandleScope::new();
+    let _buffer = unsafe { scope.hold_buffer(args.as_ptr(), args.len()) };
     let args = scope.root_args(args);
+    let mut callbacks_keep = crate::gc::RootedSlice::new();
     let callbacks: Vec<_> = listeners
         .iter()
         .map(|listener| {
-            let wrapper = scope.root_raw_const_ptr(listener.raw_wrapper);
-            (scope.root_raw_const_ptr(listener.callback), wrapper)
+            let wrapper = scope
+                .root_raw_const_ptr(listener.raw_wrapper)
+                .held(&mut callbacks_keep);
+            (
+                scope
+                    .root_raw_const_ptr(listener.callback)
+                    .held(&mut callbacks_keep),
+                wrapper,
+            )
         })
         .collect();
     for ((callback, wrapper), listener) in callbacks.iter().zip(&listeners) {

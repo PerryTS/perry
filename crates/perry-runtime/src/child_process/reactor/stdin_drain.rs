@@ -63,7 +63,7 @@ pub(super) fn cp_stdin_written(handle: u64, len: usize, broken: bool) {
     }
     // The callbacks came out of the registry root; re-root them across the
     // `'drain'` listeners and the calls, which allocate.
-    let handles: Vec<_> = callbacks
+    let handles: crate::gc::RootedSlice<'_> = callbacks
         .iter()
         .map(|bits| scope.root_nanbox_f64(f64::from_bits(*bits)))
         .collect();

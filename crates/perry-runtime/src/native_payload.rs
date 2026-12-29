@@ -816,9 +816,10 @@ fn alloc_with_cell(
     proto: *mut ObjectHeader,
 ) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
+    let mut own_roots_keep = crate::gc::RootedSlice::new();
     let own_roots: Vec<_> = own
         .iter()
-        .map(|&(key, value)| (key, scope.root_nanbox_f64(value)))
+        .map(|&(key, value)| (key, scope.root_nanbox_f64(value).held(&mut own_roots_keep)))
         .collect();
     if proto.is_null() {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
@@ -1681,7 +1682,8 @@ pub unsafe fn call_from_native(
     let owner = scope.root_nanbox_f64(owner);
     let callee = scope.root_nanbox_f64(callee);
     let this = scope.root_nanbox_f64(this);
-    let args_roots: Vec<_> = args.iter().map(|&v| scope.root_nanbox_f64(v)).collect();
+    let args_roots: crate::gc::RootedSlice<'_> =
+        args.iter().map(|&v| scope.root_nanbox_f64(v)).collect();
     // Pre-create the pending field before running JS. The throw landing only
     // writes an existing slot: it must not allocate with an unrooted exception.
     ensure_pending_slot(cell, owner.get_nanbox_f64(), class_id);
@@ -1764,7 +1766,8 @@ unsafe fn first_call_from_link(link: OwnerLink, callee: f64, args: &[f64]) -> Re
     let cell = link.0 as *mut NativeHandleHeader;
     let scope = crate::gc::RuntimeHandleScope::new();
     let callee_root = scope.root_nanbox_f64(callee);
-    let roots: Vec<_> = args.iter().map(|v| scope.root_nanbox_f64(*v)).collect();
+    let roots: crate::gc::RootedSlice<'_> =
+        args.iter().map(|v| scope.root_nanbox_f64(*v)).collect();
     ensure_pending_slot(cell, f64::from_bits((*cell).owner), (*cell).type_id as u32);
     let args: Vec<f64> = roots.iter().map(|v| v.get_nanbox_f64()).collect();
     call_from_link(link, callee_root.get_nanbox_f64(), &args)

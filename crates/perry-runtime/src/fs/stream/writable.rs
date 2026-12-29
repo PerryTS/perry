@@ -147,7 +147,7 @@ extern "C" fn write_stream_writev_turn(
     let records = crate::closure::js_closure_get_capture_f64(closure, 3);
     let records = JSValue::from_bits(records.to_bits()).as_pointer::<crate::array::ArrayHeader>();
     // Nothing here allocates in the JS heap, so the chunks stay where they are.
-    let chunks: Vec<f64> = (0..crate::array::js_array_length(records))
+    let chunks: crate::gc::HeldValues = (0..crate::array::js_array_length(records))
         .map(|index| {
             let record = crate::array::js_array_get_f64(records, index);
             crate::object::js_object_get_own_field_or_undef(record, b"chunk".as_ptr(), 5)

@@ -676,7 +676,7 @@ pub extern "C" fn js_native_async_process_pending() -> i32 {
             promise,
             "native async token pump",
         ));
-        let handle_roots: Vec<_> = handles
+        let handle_roots: crate::gc::RootedSlice<'_> = handles
             .iter()
             .map(|handle| scope.root_nanbox_u64(handle.value_bits))
             .collect();

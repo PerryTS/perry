@@ -635,6 +635,7 @@ mod tests {
 
     #[test]
     fn snapshot_keeps_shared_image_string_nodes_and_element_edges() {
+        crate::pheap::scan::test_force_scan();
         let _lock = crate::gc::global_side_table_test_lock();
         crate::gc::register_runtime_handle_root_scanner_for_tests();
         let scope = crate::gc::RuntimeHandleScope::new();

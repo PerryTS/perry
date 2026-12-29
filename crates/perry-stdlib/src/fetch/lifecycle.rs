@@ -331,15 +331,13 @@ extern "C" fn observe(bits: u64, mark: Mark, ctx: *mut c_void) -> bool {
 
 /// Numeric ids do not move, so no re-read is needed after a collection.
 /// Heap arguments are deliberately left to the caller's relocating scopes.
-pub(super) fn pin_handles(values: &[f64]) -> perry_runtime::gc::RuntimeHandleScope {
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    for &value in values {
+pub(super) fn pin_handles(values: &[f64]) -> perry_runtime::gc::PinnedValues {
+    perry_runtime::gc::PinnedValues::new(values.iter().filter_map(|&value| {
         let id = handle_id(value);
-        if (FETCH_HANDLE_ID_START..FETCH_HANDLE_ID_END).contains(&id) {
-            let _ = scope.root_nanbox_f64(handle_to_f64(id));
-        }
-    }
-    scope
+        (FETCH_HANDLE_ID_START..FETCH_HANDLE_ID_END)
+            .contains(&id)
+            .then(|| handle_to_f64(id))
+    }))
 }
 
 #[cfg(test)]
@@ -442,7 +440,7 @@ mod tests {
             unsafe extern "C" {
                 fn js_fetch_set_pending_signal(signal: f64);
             }
-            let promises: Vec<_> = (0..FETCHES)
+            let promises: perry_runtime::gc::RootedSlice = (0..FETCHES)
                 .map(|_| {
                     js_fetch_set_pending_signal(perry_runtime::value::js_nanbox_pointer(address()));
                     scope.root_raw_mut_ptr(js_fetch_with_options(

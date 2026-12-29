@@ -549,7 +549,7 @@ unsafe fn invoke_record(
 ) -> u64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let callback = scope.root_nanbox_f64(f64::from_bits(record.callback_bits));
-    let mut argument_roots = Vec::with_capacity(record.argc as usize);
+    let mut argument_roots = crate::gc::RootedSlice::with_capacity(record.argc as usize);
     let mut integer_index = 0usize;
     let mut float_index = 0usize;
     for &ty in &record.args[..record.argc as usize] {

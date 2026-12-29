@@ -83,7 +83,8 @@ extern "C" fn perf_timerify_wrapper(
         // The detail array allocation may move any heap-valued argument. Root
         // each one first, then republish the post-collection values into both
         // the call buffer and the array.
-        let arg_handles: Vec<_> = args.iter().map(|arg| scope.root_nanbox_f64(*arg)).collect();
+        let arg_handles: crate::gc::RootedSlice<'_> =
+            args.iter().map(|arg| scope.root_nanbox_f64(*arg)).collect();
         let detail = crate::array::js_array_alloc(arg_handles.len() as u32);
         (*detail).length = arg_handles.len() as u32;
         for (i, arg) in arg_handles.iter().enumerate() {
@@ -169,7 +170,8 @@ pub extern "C" fn js_perf_timerify(fn_value: f64, options: f64) -> f64 {
         let mut histogram = f64::from_bits(JSValue::undefined().bits());
         if as_object_ptr(options).is_some() {
             let scope = crate::gc::RuntimeHandleScope::new();
-            let options = scope.root_args(&[options]);
+            let options_buf = [options];
+            let options = scope.root_args(&options_buf);
             let candidate = f64::from_bits(option_value(options, "histogram").bits());
             if !JSValue::from_bits(candidate.to_bits()).is_undefined() {
                 if crate::perf_histogram::histogram_id_from_value(candidate).is_none() {

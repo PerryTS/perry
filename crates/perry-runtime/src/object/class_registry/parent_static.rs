@@ -1409,6 +1409,7 @@ pub(crate) unsafe fn call_registered_static_method(
     let both = rest_flags & crate::closure::FN_REST_USER_AND_ARGUMENTS != 0;
     if both || rest_flags & crate::closure::FN_REST_SYNTHETIC_ARGUMENTS != 0 {
         let scope = crate::gc::RuntimeHandleScope::new();
+        let _buffer = unsafe { scope.hold_buffer(args_ptr, args_len) };
         let args = scope.root_args_raw(args_ptr, args_len);
         let fixed = (param_count as usize).saturating_sub(1 + usize::from(both));
         let values = |from: usize| (from..args.len()).map(|i| args.at(i)).collect::<Vec<f64>>();
@@ -1426,6 +1427,7 @@ pub(crate) unsafe fn call_registered_static_method(
         // first, and the rest and fixed values are read from their roots
         // after it.
         let scope = crate::gc::RuntimeHandleScope::new();
+        let _buffer = unsafe { scope.hold_buffer(args_ptr, args_len) };
         let args = scope.root_args_raw(args_ptr, args_len);
         let fixed = (param_count as usize).saturating_sub(1);
         // A collection in the rest array allocation happens before the array
@@ -1767,7 +1769,7 @@ pub unsafe extern "C" fn js_class_static_method_call(
         let scope = crate::gc::RuntimeHandleScope::new();
         let receiver = scope.root_nanbox_f64(receiver);
         let args = if args_ptr.is_null() || args_len == 0 {
-            Vec::new()
+            crate::gc::RootedSlice::new()
         } else {
             scope.root_nanbox_f64_slice(std::slice::from_raw_parts(args_ptr, args_len))
         };

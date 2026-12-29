@@ -437,15 +437,15 @@ pub(crate) extern "C" fn timers_promises_set_interval(
 // the codegen global fast-path; an aliased one (`setTimeout as st`) lands here
 // (`timers_named_route` in the compile driver). Refs #1213.
 
-fn rest_array_values(rest: f64) -> Vec<f64> {
+fn rest_array_values(rest: f64) -> crate::gc::HeldValues {
     let value = JSValue::from_bits(rest.to_bits());
     if !value.is_pointer() {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     }
 
     let arr = value.as_pointer::<crate::array::ArrayHeader>();
     let len = crate::array::js_array_length(arr);
-    let mut values = Vec::with_capacity(len as usize);
+    let mut values = crate::gc::HeldValues::with_capacity(len as usize);
     for index in 0..len {
         values.push(crate::array::js_array_get_f64(arr, index));
     }

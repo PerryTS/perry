@@ -34,7 +34,8 @@ unsafe fn str_arg(scope: &RuntimeHandleScope, value: f64) -> *const StringHeader
     }
     let ptr = perry_runtime::value::js_value_to_str_ptr_for_ffi(value) as *const StringHeader;
     if !ptr.is_null() {
-        scope.root_string_ptr(ptr);
+        // The caller goes on with `ptr` itself.
+        let _ = scope.root_string_ptr(ptr);
     }
     ptr
 }
@@ -55,7 +56,8 @@ unsafe fn rooted_str(scope: &RuntimeHandleScope, s: Option<&str>) -> *const Stri
         None => std::ptr::null(),
         Some(s) => {
             let ptr = string_to_js(s);
-            scope.root_string_ptr(ptr);
+            // The caller goes on with `ptr` itself.
+            let _ = scope.root_string_ptr(ptr);
             ptr
         }
     }

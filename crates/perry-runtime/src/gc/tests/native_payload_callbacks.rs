@@ -158,6 +158,7 @@ fn t2_cell_ref_keeps_owner_and_callback_through_full_gc() {
         np::link_ref(link);
     }
     let owner_addr = (value.get_nanbox_f64().to_bits() & POINTER_MASK) as usize;
+    drop(value);
     drop(scope);
     // Prove marking itself reaches the owner. Reading stale-but-not-reused
     // bytes after a sweep would otherwise let a missing mark look green.
@@ -206,6 +207,7 @@ fn t2_cell_ref_keeps_owner_and_callback_through_full_gc() {
     unsafe {
         np::link_unref(link);
     }
+    drop(value);
     drop(scope);
     full();
     assert_eq!(DROPS.load(Ordering::SeqCst), 0, "one ref still remains");
@@ -635,7 +637,10 @@ fn callback_cell_slot_marks_its_array_without_another_edge() {
     let _no_stack = ConservativeScanDisabledGuard::new();
     let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let scope = RuntimeHandleScope::new();
-    let value = scope.root_nanbox_f64(owner());
+    // This walk reads the registered roots, not the stack.
+    let mut held = crate::gc::RootedSlice::new();
+    held.push(scope.root_nanbox_f64(owner()));
+    let value = &held[0];
     np::set_callback(
         value.get_nanbox_f64(),
         &FAMILY,

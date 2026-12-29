@@ -1,5 +1,8 @@
 use super::*;
 
+// It counts a scope's entries and writes an entry through its handle: where
+// the stack is scanned a scope has no entries and a handle is a copy.
+#[cfg(target_arch = "wasm32")]
 #[test]
 fn borrowed_ffi_dispatch_keeps_one_root_and_leaves_exit_to_its_owner() {
     let base = js_ffi_root_scope_enter();
@@ -26,6 +29,8 @@ fn borrowed_ffi_dispatch_keeps_one_root_and_leaves_exit_to_its_owner() {
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), base);
 }
 
+// Fields of the real scope: the wasm handle mechanism.
+#[cfg(target_arch = "wasm32")]
 #[test]
 fn heap_word_iterator_reads_refreshed_slots_after_stack_growth() {
     let scope = RuntimeHandleScope::new();
@@ -58,6 +63,8 @@ fn heap_word_iterator_reads_refreshed_slots_after_stack_growth() {
     assert_eq!(scope.root_nanbox_u64_slice_iter(&[]).len(), 0);
 }
 
+// Fields of the real scope: the wasm handle mechanism.
+#[cfg(target_arch = "wasm32")]
 #[test]
 fn copy_visitor_can_read_update_and_grow_the_handle_stack() {
     let scope = RuntimeHandleScope::new();
@@ -104,6 +111,15 @@ fn ffi_indices_and_kind_checks_survive_growth_and_restore() {
     assert_eq!(js_ffi_root_scope_enter(), base);
     assert_eq!(js_ffi_root_get_nanbox(nanbox), 0);
 
+    handle_kind_checks(base);
+}
+
+/// The native handle is the word itself and has no kind to check.
+#[cfg(not(target_arch = "wasm32"))]
+fn handle_kind_checks(_: usize) {}
+
+#[cfg(target_arch = "wasm32")]
+fn handle_kind_checks(base: usize) {
     let scope = RuntimeHandleScope::new();
     let root = scope.root_raw_mut_ptr(std::ptr::null_mut::<u8>());
     assert!(
@@ -163,8 +179,10 @@ fn handle_storage_teardown_clears_cache_before_late_scope_drop() {
             drop(self.0.get_mut().take());
             assert_eq!(runtime_handle_stack().len(), 0);
             eprintln!("{ATTEMPT}");
+            // A list names its buffer on the released stack.
             let scope = RuntimeHandleScope::new();
-            let _ = scope.root_nanbox_f64(1.0);
+            let mut list = crate::gc::RootedSlice::new();
+            list.push(scope.root_nanbox_f64(1.0));
             panic!("{RESURRECTED}");
         }
     }
@@ -176,7 +194,10 @@ fn handle_storage_teardown_clears_cache_before_late_scope_drop() {
         let scope = RuntimeHandleScope::new();
         let root = scope.root_nanbox_f64(7.0);
         assert_eq!(root.get_nanbox_f64(), 7.0);
+        let mut list = crate::gc::RootedSlice::new();
+        list.push(root.dup());
         assert!(!crate::tls_hot::hot().runtime_handle_stack.get().is_null());
+        drop((list, root));
         BEFORE_BUFFER.with(|late| *late.0.borrow_mut() = Some(scope));
     })
     .join()
@@ -210,6 +231,8 @@ fn late_scope_drop_resolves_os_tls_without_retaining_its_address() {
     assert!(DROPPED.load(Ordering::SeqCst));
 }
 
+// Real handle scopes exist only where the collector does not scan the stack.
+#[cfg(target_arch = "wasm32")]
 #[test]
 fn native_argument_cells_are_marked_and_rewritten_in_place() {
     let nursery = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
@@ -230,4 +253,180 @@ fn native_argument_cells_are_marked_and_rewritten_in_place() {
     assert_eq!(unsafe { *cell.get() }, 43.0);
     drop(scope);
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), before);
+}
+
+/// Births for the tests below, in a frame that is gone when the collections
+/// run: the only name of each kept value is a word of `keep`. The addresses
+/// come back complemented, so that no word of the test names a value.
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(never)]
+fn born_into<'scope>(
+    scope: &'scope RuntimeHandleScope,
+    keep: &mut crate::gc::RootedSlice<'scope>,
+) -> ([usize; 4], usize) {
+    let object = crate::object::js_object_alloc(0, 1);
+    keep.push(scope.root_raw_mut_ptr(object));
+    let string = crate::string::js_string_from_bytes(b"a string on the heap".as_ptr(), 20);
+    keep.push(scope.root_string_ptr(string));
+    let malloc = crate::gc::gc_malloc(64, GC_TYPE_OBJECT);
+    // SAFETY: 64 fresh bytes.
+    unsafe { malloc.write_bytes(0, 64) };
+    keep.push(scope.root_raw_mut_ptr(malloc));
+    let boxed = crate::object::js_object_alloc(0, 1);
+    keep.push(scope.root_nanbox_f64(crate::value::js_nanbox_pointer(boxed as i64)));
+    let dropped = crate::object::js_object_alloc(0, 1);
+    (
+        [
+            !(object as usize),
+            !(string as usize),
+            !(malloc as usize),
+            !(boxed as usize),
+        ],
+        !(dropped as usize),
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(never)]
+fn alive(hidden: usize) -> bool {
+    crate::gc::mark::heap_objects().contains(&!hidden)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const HELD: [&str; 4] = [
+    "raw object",
+    "raw string",
+    "raw malloc object",
+    "boxed object",
+];
+
+/// A handle made from a raw pointer holds an untagged address. Held only by a
+/// `RootedSlice`, with the stack scan reading no word, it keeps its value
+/// through a young and a full collection, as the same word in a local would.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_raw_pointer_handle_held_only_by_a_rooted_slice_survives_young_and_full_collections() {
+    let scope = RuntimeHandleScope::new();
+    let mut keep = crate::gc::RootedSlice::new();
+    let (held, dropped) = born_into(&scope, &mut keep);
+    crate::pheap::scan::test_blind_scan();
+    assert!(held.iter().all(|&at| alive(at)) && alive(dropped));
+
+    let mut lost = Vec::new();
+    crate::gc::gc_collect_minor();
+    for (name, &at) in HELD.iter().zip(&held) {
+        if !alive(at) {
+            lost.push(format!("{name}: young"));
+        }
+    }
+    crate::gc::js_gc_collect();
+    for (name, &at) in HELD.iter().zip(&held) {
+        if !alive(at) {
+            lost.push(format!("{name}: full"));
+        }
+    }
+    assert!(lost.is_empty(), "lost: {lost:?}");
+    // The premise: nothing but the slice kept them.
+    assert!(!alive(dropped), "an object no handle holds is collected");
+    drop(keep);
+    crate::gc::js_gc_collect();
+    assert!(!alive(held[0]), "the slice was the only name");
+}
+
+/// A buffer of values on the Rust heap roots them while it is held, a value
+/// stored into it later included, and no longer.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_held_heap_buffer_roots_its_words_until_the_guard_is_dropped() {
+    #[inline(never)]
+    fn object_into(cell: &std::cell::UnsafeCell<f64>) -> usize {
+        let object = crate::object::js_object_alloc(0, 1);
+        // SAFETY: nothing else reads the cell now.
+        unsafe { *cell.get() = crate::value::js_nanbox_pointer(object as i64) };
+        !(object as usize)
+    }
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let cells: Vec<_> = (0..2)
+        .map(|_| std::cell::UnsafeCell::new(undefined))
+        .collect();
+    let scope = RuntimeHandleScope::new();
+    let before = RuntimeHandleScope::active_len_for_tests();
+    let first = object_into(&cells[0]);
+    // SAFETY: `cells` outlives the guard.
+    let guard = unsafe { scope.root_cells(&cells) };
+    let later = object_into(&cells[1]);
+    crate::pheap::scan::test_blind_scan();
+    crate::gc::gc_collect_minor();
+    crate::gc::js_gc_collect();
+    assert!(alive(first) && alive(later));
+    drop(guard);
+    assert_eq!(RuntimeHandleScope::active_len_for_tests(), before);
+    crate::gc::js_gc_collect();
+    assert!(!alive(first) && !alive(later));
+
+    // A buffer on this stack is read by the scan: nothing is named for it.
+    let local = [std::cell::UnsafeCell::new(undefined)];
+    let _guard = unsafe { scope.root_cells(&local) };
+    assert_eq!(RuntimeHandleScope::active_len_for_tests(), before);
+}
+
+/// Nobody reads the handle again: its value lives until the handle is dropped.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_handle_roots_its_value_until_it_is_dropped() {
+    #[inline(never)]
+    fn born<'s>(scope: &'s RuntimeHandleScope, at: &mut usize) -> RuntimeHandle<'s> {
+        let object = crate::object::js_object_alloc(0, 1);
+        *at = !(object as usize);
+        scope.root_raw_mut_ptr(object)
+    }
+    crate::pheap::scan::test_force_scan();
+    let scope = RuntimeHandleScope::new();
+    let mut at = 0;
+    let handle = born(&scope, &mut at);
+    // The planted fault: a handle without its drop is dead after its last use.
+    let handle = match std::env::var_os("PERRY_HELD_WORD_SABOTAGE") {
+        Some(_) => {
+            std::mem::forget(handle);
+            None
+        }
+        None => Some(handle),
+    };
+    crate::gc::gc_collect_minor();
+    crate::gc::js_gc_collect();
+    assert!(alive(at));
+    drop(handle);
+}
+
+/// A list of values roots its elements while it is filled, after it was
+/// returned, and while it is consumed by value.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_held_list_roots_its_values_until_it_is_consumed() {
+    #[inline(never)]
+    fn list(at: &mut Vec<usize>) -> crate::gc::HeldValues {
+        (0..3)
+            .map(|_| {
+                // The elements so far are named only by the list.
+                crate::gc::js_gc_collect();
+                let object = crate::object::js_object_alloc(0, 1);
+                at.push(!(object as usize));
+                crate::value::js_nanbox_pointer(object as i64)
+            })
+            .collect()
+    }
+    let before = RuntimeHandleScope::active_len_for_tests();
+    crate::pheap::scan::test_blind_scan();
+    let mut at = Vec::new();
+    let values = list(&mut at);
+    crate::gc::js_gc_collect();
+    assert!(at.iter().all(|&at| alive(at)), "a returned list holds them");
+    let mut values = values.into_iter();
+    assert!(values.next().is_some());
+    crate::gc::js_gc_collect();
+    assert!(at.iter().all(|&at| alive(at)), "a partly read one too");
+    drop(values);
+    assert_eq!(RuntimeHandleScope::active_len_for_tests(), before);
+    crate::gc::js_gc_collect();
+    assert!(!at.iter().any(|&at| alive(at)));
 }

@@ -685,7 +685,7 @@ macro_rules! date_setter_thunk {
                 let rest = scope.root_nanbox_f64(rest);
                 let arguments =
                     super::global_this::global_this_rest_array_values(rest.get_nanbox_f64());
-                let arguments: Vec<_> = arguments
+                let arguments: crate::gc::RootedSlice<'_> = arguments
                     .iter()
                     .map(|&value| scope.root_nanbox_f64(value))
                     .collect();

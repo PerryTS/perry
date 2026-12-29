@@ -271,7 +271,7 @@ pub fn js_data_view_get(buf_f64: f64, offset_value: f64, kind: DataViewKind, lit
         None => {
             // `valueOf` can collect: the view (which does not move) stays alive.
             let scope = crate::gc::RuntimeHandleScope::new();
-            scope.root_nanbox_f64(buf_f64);
+            let _kept = scope.root_nanbox_f64(buf_f64);
             to_byte_offset(offset_value)
         }
     };

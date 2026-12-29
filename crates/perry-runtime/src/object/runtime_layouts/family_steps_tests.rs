@@ -231,6 +231,7 @@ fn a_prototype_mark_is_a_step_from_the_family_and_from_a_sibling() {
 /// own; a full collection must not cut the walk.
 #[test]
 fn a_full_collection_keeps_the_steps_of_a_live_object() {
+    crate::pheap::scan::test_force_scan();
     const CLASS: u32 = 60_317;
     check_mode(CLASS);
     let scope = crate::gc::RuntimeHandleScope::new();

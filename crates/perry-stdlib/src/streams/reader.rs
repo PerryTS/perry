@@ -197,7 +197,7 @@ unsafe fn return_after_reads(method: *const ClosureHeader, reason: f64) -> Optio
     let reason = scope.root_nanbox_f64(reason);
     let resume = capturing(
         perry_runtime::fn_info!(readable_stream_iterator_resume_return, 1; with_declared(1)),
-        &[method, reason],
+        &[method.dup(), reason],
     );
     let returned = js_promise_then(last.get_raw_mut_ptr(), resume, resume);
     let returned = scope.root_raw_mut_ptr(returned);

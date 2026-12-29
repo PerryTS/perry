@@ -1227,7 +1227,7 @@ mod tests {
         const CID: u32 = 0x0C12_3274;
         unsafe {
             crate::object::js_register_class_name(CID, b"DeferredFields".as_ptr(), 14);
-            let keys: Vec<_> = (0..crate::object::INLINE_SLOT_FLOOR + 2)
+            let keys: crate::gc::RootedSlice = (0..crate::object::INLINE_SLOT_FLOOR + 2)
                 .map(|i| {
                     let name = format!("deferred_pointer_{i}");
                     let raw = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);

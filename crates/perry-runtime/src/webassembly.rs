@@ -873,7 +873,7 @@ unsafe extern "C" fn call_wasm_import(
         }
         return 1;
     }
-    let args: Vec<f64> = kinds
+    let args: crate::gc::HeldValues = kinds
         .iter()
         .zip(bits.iter())
         .map(|(kind, bits)| match *kind {

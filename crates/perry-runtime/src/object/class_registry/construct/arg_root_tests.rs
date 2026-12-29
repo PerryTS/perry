@@ -59,6 +59,7 @@ fn run(site: &'static str, sabotage: bool, construct: impl Fn(&[f64])) -> (Vec<u
     let _ = seen();
     crate::gc::arm_collection_point(site);
     {
+        #[cfg(target_arch = "wasm32")]
         let _raw = sabotage.then(crate::gc::RawArgsSabotage::on);
         construct(&args);
     }

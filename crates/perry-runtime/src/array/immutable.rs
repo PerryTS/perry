@@ -263,11 +263,12 @@ pub extern "C" fn js_array_to_spliced(
         let length = (*arr).length;
         let scope = crate::gc::RuntimeHandleScope::new();
         let item_handles = if items.is_null() || items_count == 0 {
-            Vec::new()
+            crate::gc::RootedSlice::new()
         } else {
             scope.root_nanbox_f64_slice(std::slice::from_raw_parts(items, items_count as usize))
         };
-        let args = scope.root_args(&[start, delete_count]);
+        let args_buf = [start, delete_count];
+        let args = scope.root_args(&args_buf);
         let source = scope.root_raw_const_ptr(arr);
         // Steps 5-8: ToIntegerOrInfinity( start ), then of
         // `skipCount`, in that order; an object operand's `valueOf` runs here
@@ -508,7 +509,8 @@ pub extern "C" fn js_array_copy_within(
     // getter in the spec loop: the receiver lives in a root and every step
     // reads its live address back.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let args = scope.root_args(&[target, start, end]);
+    let args_buf = [target, start, end];
+    let args = scope.root_args(&args_buf);
     let arr_h = scope.root_raw_mut_ptr(arr);
     let t = copy_within_relative_index(args.at(0), len_i64);
     let s = copy_within_relative_index(args.at(1), len_i64);
@@ -725,7 +727,8 @@ pub extern "C" fn js_array_copy_within_value(
     }
 
     let scope = crate::gc::RuntimeHandleScope::new();
-    let args = scope.root_args(&[target, start, end]);
+    let args_buf = [target, start, end];
+    let args = scope.root_args(&args_buf);
     let receiver = crate::object::js_object_coerce(receiver);
     // The `length` read, the coercions and every indexed Get/Set/Delete can
     // run user code that collects: the receiver lives in a root and each step

@@ -27,9 +27,14 @@ pub unsafe extern "C" fn js_transform_stream_new(
         [start_bits, transform_bits, flush_bits, undefined].map(|bits| scope.root_nanbox_f64(bits));
     let writable = scope.root_nanbox_f64(writable_strategy);
     let readable = scope.root_nanbox_f64(readable_strategy);
-    new_transform_stream(&scope, no_transformer, start, writable, readable, || {
-        [transform, flush, no_transformer]
-    })
+    new_transform_stream(
+        &scope,
+        no_transformer.dup(),
+        start,
+        writable,
+        readable,
+        || [transform, flush, no_transformer],
+    )
 }
 
 /// Node reads start, then the *readable* strategy (argument 3) before the
@@ -173,12 +178,12 @@ pub unsafe extern "C" fn js_transform_stream_new_from_transformer_object(
     let field = |name: &[u8]| {
         scope.root_nanbox_f64(stream_object_field(transformer.get_nanbox_f64(), name))
     };
-    field(b"readableType");
-    field(b"writableType");
+    let _ = field(b"readableType");
+    let _ = field(b"writableType");
     let start = field(b"start");
     new_transform_stream(
         &scope,
-        transformer,
+        transformer.dup(),
         start,
         writable_strategy,
         readable_strategy,

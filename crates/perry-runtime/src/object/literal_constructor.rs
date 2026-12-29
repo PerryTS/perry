@@ -22,10 +22,11 @@ pub extern "C" fn js_literal_shape_initialize(
         crate::value::JSValue::from_bits(unsafe { *keys_slot })
             .as_pointer::<crate::array::ArrayHeader>(),
     );
-    let values: Vec<_> = unsafe { std::slice::from_raw_parts(values, count as usize) }
-        .iter()
-        .map(|value| scope.root_nanbox_f64(*value))
-        .collect();
+    let values: crate::gc::RootedSlice<'_> =
+        unsafe { std::slice::from_raw_parts(values, count as usize) }
+            .iter()
+            .map(|value| scope.root_nanbox_f64(*value))
+            .collect();
     for (i, value) in values.iter().enumerate() {
         // Inspect the rooted key array without letting its raw pointer escape.
         // The returned value stays owned by that array until js_put_value_set

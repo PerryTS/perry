@@ -722,25 +722,25 @@ unsafe fn uint8_join(addr: usize, separator_value: f64, len: usize) -> f64 {
     string_value(out)
 }
 
-unsafe fn rest_values(rest_value: f64) -> Vec<f64> {
+unsafe fn rest_values(rest_value: f64) -> crate::gc::HeldValues {
     let rest = crate::value::JSValue::from_bits(rest_value.to_bits());
     if !rest.is_pointer() {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     }
     let arr = rest.as_pointer::<crate::array::ArrayHeader>();
     if arr.is_null() {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     }
     let len = crate::array::js_array_length(arr) as usize;
-    let mut values = Vec::with_capacity(len);
+    let mut values = crate::gc::HeldValues::with_capacity(len);
     for i in 0..len {
         values.push(crate::array::js_array_get_f64(arr, i as u32));
     }
     values
 }
 
-unsafe fn first_arg_with_rest(first: f64, rest: f64) -> Vec<f64> {
-    let mut args = Vec::with_capacity(2);
+unsafe fn first_arg_with_rest(first: f64, rest: f64) -> crate::gc::HeldValues {
+    let mut args = crate::gc::HeldValues::with_capacity(2);
     args.push(first);
     args.extend(rest_values(rest));
     args
@@ -1407,8 +1407,9 @@ unsafe fn brand_then_dispatch(this: crate::closure::JsThis, method: &str, args: 
     // The thunk's arguments are register values: the entry roots them, and the
     // receiver with them (a temporary has no other root).
     let scope = crate::gc::RuntimeHandleScope::new();
+    let _buffer = unsafe { scope.hold_buffer(args.as_ptr(), args.len()) };
     let args = scope.root_args(args);
-    scope.root_nanbox_f64(pointer_value(match receiver {
+    let _kept = scope.root_nanbox_f64(pointer_value(match receiver {
         TypedArrayProtoReceiver::TypedArray(ta) => ta as usize,
         TypedArrayProtoReceiver::Uint8Buffer(addr) => addr,
     }));
@@ -1635,7 +1636,8 @@ unsafe fn uint8_codec_body(
     args: &[f64],
 ) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
-    scope.root_nanbox_f64(f64::from_bits(this.bits()));
+    let _receiver = scope.root_nanbox_f64(f64::from_bits(this.bits()));
+    let _buffer = unsafe { scope.hold_buffer(args.as_ptr(), args.len()) };
     let args = scope.root_args(args);
     let addr = uint8_receiver_or_throw(this, method);
     crate::typedarray_hook_slots::uint8_codec()(addr, method, args, false)

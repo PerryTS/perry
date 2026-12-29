@@ -209,17 +209,20 @@ fn reject_rereads_a_moved_reason_after_the_hook() {
 
 #[test]
 fn resolve_keeps_a_promise_only_the_caller_holds_across_the_hook() {
+    crate::pheap::scan::test_force_scan();
     born_after_enable(true);
 }
 
 #[test]
 fn reject_keeps_a_promise_only_the_caller_holds_across_the_hook() {
+    crate::pheap::scan::test_force_scan();
     born_after_enable(false);
 }
 
 /// `js_promise_rejected` holds its new promise raw while the hook runs.
 #[test]
 fn rejected_returns_a_live_promise_after_a_full_collection_in_the_hook() {
+    crate::pheap::scan::test_force_scan();
     let _gc = setup();
     let scope = RuntimeHandleScope::new();
     enable_hook(&scope);

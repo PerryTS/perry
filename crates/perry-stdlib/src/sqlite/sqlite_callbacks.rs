@@ -183,7 +183,7 @@ unsafe fn with_callback_args<R>(
     let argc = argc.max(0) as usize;
     let count = argc + usize::from(first.is_some());
     let scope = RuntimeHandleScope::new();
-    let mut roots: Vec<RuntimeHandle<'_>> = Vec::with_capacity(count);
+    let mut roots = perry_runtime::gc::RootedSlice::with_capacity(count);
     if let Some(first) = first {
         roots.push(scope.root_nanbox_f64(first));
     }

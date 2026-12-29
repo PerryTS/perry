@@ -207,6 +207,7 @@ fn moving_snapshot_holder_transfers_and_releases_its_native_domain_lease_once() 
 
 #[test]
 fn deferred_destroy_notifications_keep_native_ownership_after_the_resource_context_is_released() {
+    crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();

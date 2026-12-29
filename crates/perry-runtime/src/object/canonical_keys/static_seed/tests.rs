@@ -116,6 +116,7 @@ fn image_initializer_preserves_attributes_slots_and_unpublished_prefixes() {
 
 #[test]
 fn image_initializer_reuses_live_gc_witness_and_rebuilds_dead_prefix() {
+    crate::pheap::scan::test_force_scan();
     let _guard = crate::gc::CopyingNurseryTestGuard::new(0);
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     reset_for_test();

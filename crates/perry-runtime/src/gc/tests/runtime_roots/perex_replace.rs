@@ -344,6 +344,7 @@ fn alias_state<'s>(scope: &'s RuntimeHandleScope) -> RuntimeHandle<'s> {
 }
 #[test]
 fn perex_replace_retains_aliases_and_calls_replacer_for_ignored_overlap() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -370,6 +371,7 @@ fn perex_replace_retains_aliases_and_calls_replacer_for_ignored_overlap() {
 
 #[test]
 fn perex_replace_named_getters_run_for_ignored_overlap_and_coerce_values() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     super::perex_public::register_host_roots();
@@ -404,6 +406,7 @@ fn perex_replace_named_getters_run_for_ignored_overlap_and_coerce_values() {
 
 #[test]
 fn perex_replace_hooks_preserve_receiver_and_arbitrary_result_before_coercion() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     super::perex_public::register_host_roots();

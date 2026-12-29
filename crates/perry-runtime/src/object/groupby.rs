@@ -53,6 +53,7 @@ pub extern "C" fn js_object_group_by(items_value: f64, callback: f64) -> f64 {
         }
         let mut str_index: HashMap<String, usize> = HashMap::new();
         let mut sym_index: HashMap<u64, usize> = HashMap::new();
+        let mut order_keep = crate::gc::RootedSlice::new();
         let mut order: Vec<GroupKey<'_>> = Vec::new();
         let mut groups: Vec<RootedValues<'_>> = Vec::new();
 
@@ -65,7 +66,9 @@ pub extern "C" fn js_object_group_by(items_value: f64, callback: f64) -> f64 {
                     None => {
                         let idx = groups.len();
                         sym_index.insert(symbol_id, idx);
-                        order.push(GroupKey::Sym(scope.root_nanbox_f64(keys.get(i))));
+                        order.push(GroupKey::Sym(
+                            scope.root_nanbox_f64(keys.get(i)).held(&mut order_keep),
+                        ));
                         groups.push(RootedValues::new(&scope));
                         idx
                     }
@@ -293,7 +296,7 @@ unsafe fn group_by_collect<'scope>(
     loop {
         let index = keys.len();
         let item = if indexed {
-            steps::array_step_value(source, index as u32)
+            steps::array_step_value(&source, index as u32)
         } else {
             steps::iterator_next_value(source.get_nanbox_f64(), next.get_nanbox_f64())
         };

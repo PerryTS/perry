@@ -348,7 +348,7 @@ unsafe fn constructor_user_arg_slots(
     user_params: usize,
     args_ptr: *const f64,
     args_len: usize,
-) -> Vec<f64> {
+) -> crate::gc::HeldValues {
     let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
     let arg = |i: usize| {
         if !args_ptr.is_null() && i < args_len {
@@ -369,7 +369,7 @@ unsafe fn constructor_user_arg_slots(
     };
 
     let scope = crate::gc::RuntimeHandleScope::new();
-    let supplied: Vec<f64> = (0..args_len).map(arg).collect();
+    let supplied: crate::gc::HeldValues = (0..args_len).map(arg).collect();
     let supplied_handles = scope.root_nanbox_f64_slice(&supplied);
     let user_rest = has_rest.then(|| {
         let refreshed =
@@ -383,7 +383,7 @@ unsafe fn constructor_user_arg_slots(
         scope.root_nanbox_f64(crate::closure::build_rest_array(&refreshed, true))
     });
 
-    let mut slots = Vec::with_capacity(user_params);
+    let mut slots = crate::gc::HeldValues::with_capacity(user_params);
     for i in 0..fixed {
         slots.push(
             supplied_handles
@@ -690,7 +690,7 @@ pub unsafe extern "C-unwind" fn js_super_construct_apply(
         } else {
             crate::array::js_array_length(arr)
         } as usize;
-        let args: Vec<f64> = (0..n)
+        let args: crate::gc::HeldValues = (0..n)
             .map(|i| crate::array::js_array_get_f64(arr, i as u32))
             .collect();
         if crate::object::class_registry::is_class_object_value(parent_value) {
@@ -764,7 +764,8 @@ pub unsafe extern "C-unwind" fn js_super_construct_apply(
                 // cleanly — forward all spread args flat and let
                 // `call_vtable_method` pack the trailing synthesized-`arguments`
                 // (from index 0) or user-rest (from the rest position) slot.
-                let mut fa: Vec<f64> = Vec::with_capacity(user_params.max(n));
+                let mut fa: crate::gc::HeldValues =
+                    crate::gc::HeldValues::with_capacity(user_params.max(n));
                 if has_synth || has_rest_flag {
                     for i in 0..n {
                         fa.push(crate::array::js_array_get_f64(arr, i as u32));
@@ -788,7 +789,7 @@ pub unsafe extern "C-unwind" fn js_super_construct_apply(
                 // would swallow) — then append exactly `sig_caps` snapshot
                 // values. Call with synth/rest OFF since we packed the trailing
                 // slot manually.
-                let spread: Vec<f64> = (0..n)
+                let spread: crate::gc::HeldValues = (0..n)
                     .map(|i| crate::array::js_array_get_f64(arr, i as u32))
                     .collect();
                 let mut fa =
@@ -884,7 +885,7 @@ pub unsafe extern "C-unwind" fn js_super_construct_apply(
             } else {
                 crate::array::js_array_length(arr)
             } as usize;
-            let mut flat: Vec<f64> = Vec::with_capacity(n);
+            let mut flat: crate::gc::HeldValues = crate::gc::HeldValues::with_capacity(n);
             for i in 0..n {
                 flat.push(crate::array::js_array_get_f64(arr, i as u32));
             }
@@ -913,7 +914,7 @@ pub unsafe extern "C-unwind" fn js_super_construct_apply(
             } else {
                 crate::array::js_array_length(arr)
             } as usize;
-            let mut flat: Vec<f64> = Vec::with_capacity(n);
+            let mut flat: crate::gc::HeldValues = crate::gc::HeldValues::with_capacity(n);
             for i in 0..n {
                 flat.push(crate::array::js_array_get_f64(arr, i as u32));
             }
@@ -961,7 +962,7 @@ pub unsafe extern "C" fn js_super_method_call_dynamic(
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(this_value);
     let args = if args_ptr.is_null() || args_len == 0 {
-        Vec::new()
+        crate::gc::RootedSlice::new()
     } else {
         scope.root_nanbox_f64_slice(std::slice::from_raw_parts(args_ptr, args_len))
     };
@@ -1075,7 +1076,7 @@ pub unsafe extern "C" fn js_super_method_call_key_apply(
     } else {
         crate::array::js_array_length(arr) as usize
     };
-    let mut flat: Vec<f64> = Vec::with_capacity(n);
+    let mut flat: crate::gc::HeldValues = crate::gc::HeldValues::with_capacity(n);
     for i in 0..n {
         flat.push(crate::array::js_array_get_f64(arr, i as u32));
     }
