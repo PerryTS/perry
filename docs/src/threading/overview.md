@@ -84,7 +84,8 @@ function run(prices: number[]) {
 Both rules also hold for the functions that the thread calls. The error names the variable and the
 line. Where the compiler cannot tell which function that is, such as a callback or a method with a
 computed name, the access throws a `TypeError` in the thread. The variables that a class declared
-inside a function uses are copied with the class.
+inside a function uses are copied like the function's own. A copy does not run getters: a property
+with a getter is `undefined` in it.
 
 **Be given by its name.** Write the function in place, `spawn(() => work(1))` and not
 `spawn(work)`, so that the compiler can check it.

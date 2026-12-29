@@ -251,7 +251,11 @@ impl AgentSlots {
         }
         WALK.with(|walk| *walk.borrow_mut() = Some(Walk::Adopting(self.clone(), 0)));
         walk_slots(SLOTS.load(Ordering::Acquire));
-        WALK.with(|walk| *walk.borrow_mut() = None);
+        let walk = WALK.with(|walk| walk.borrow_mut().take());
+        debug_assert!(
+            matches!(walk, Some(Walk::Adopting(_, visited)) if visited == self.copies.len()),
+            "a worker walks the slots its launch copied"
+        );
         for (class_id, values) in &self.declared {
             for (index, value) in values.iter().enumerate() {
                 let bits = deserialize_nanbox_on_current_thread(value);
