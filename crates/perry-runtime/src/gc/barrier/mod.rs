@@ -1259,6 +1259,51 @@ fn old_arena_slot_unrecorded_general(
     }
 }
 
+/// The store of `child_addr` into the slot `slot_addr` of a page-heap parent,
+/// answered from the two headers: only an old parent owes a record, only for a
+/// young child, and once per parent (large run: once per page). False: the
+/// parent or the child lies outside this thread's page heap, or the store is
+/// one the general path counts, and nothing was done.
+///
+/// A header with TENURED is old now or after the running collection
+/// (`pheap::set_mark`). A child address that is no cell start names no edge,
+/// so either answer serves it.
+#[inline(always)]
+pub(in crate::gc) fn paged_parent_store(
+    parent_addr: usize,
+    slot_addr: usize,
+    child_addr: usize,
+) -> bool {
+    let probe = crate::arena::PagedProbe::read();
+    let parent = parent_addr.wrapping_sub(GC_HEADER_SIZE);
+    if probe.paged_base(parent).is_none() || slot_addr == 0 || !super::policy::gc_trace_known_off()
+    {
+        return false;
+    }
+    #[cfg(test)]
+    if crate::arena::sabotage::skipping(crate::arena::sabotage::BARRIER) {
+        return false;
+    }
+    crate::pheap::check_barrier_parent(parent);
+    let flags = unsafe { (*(parent as *const GcHeader)).gc_flags };
+    if flags & GC_FLAG_ARENA == 0 {
+        return false;
+    }
+    if flags & GC_FLAG_TENURED == 0 || crate::pheap::reads_slot(parent as *mut u8, slot_addr) {
+        return true;
+    }
+    let child = child_addr.wrapping_sub(GC_HEADER_SIZE);
+    if probe.paged_base(child).is_none() {
+        return false;
+    }
+    if unsafe { (*(child as *const GcHeader)).gc_flags } & GC_FLAG_TENURED == 0
+        && !crate::pheap::collection_off()
+    {
+        crate::pheap::remember(parent as *mut u8, slot_addr);
+    }
+    true
+}
+
 /// The remembered-set half of the barrier, entered with the parent address
 /// **already decoded**.
 ///
@@ -1292,9 +1337,14 @@ pub(super) fn write_barrier_decoded_parent(
     // the parent's own block descriptor (`arena::remembered_slots`). A slot
     // whose bit is already set (a repeated store into one old slot) answers
     // from the bit alone, before the child's classification.
-    if !external_slot && let Some(bits) = crate::arena::remembered_bits_for_old(parent_addr) {
-        old_arena_parent_store(bits, parent_addr, slot_addr, child_addr);
-        return;
+    if !external_slot {
+        if paged_parent_store(parent_addr, slot_addr, child_addr) {
+            return;
+        }
+        if let Some(bits) = crate::arena::remembered_bits_for_old(parent_addr) {
+            old_arena_parent_store(bits, parent_addr, slot_addr, child_addr);
+            return;
+        }
     }
     write_barrier_parent_without_bits(parent_addr, slot_addr, child_addr, external_slot);
 }
@@ -1390,6 +1440,9 @@ pub(super) fn replay_old_parent_slot_range(parent_addr: usize, slots: *mut u64, 
         }
         return;
     }
+    if replay_paged_parent(parent_addr, slots as usize, count) {
+        return;
+    }
     // The remembered set is slot precise: recorded runs are read a bitmap word
     // at a time, every other element is tested on its own.
     let bits = (parent_kind == RememberingParent::Old)
@@ -1438,6 +1491,65 @@ pub(super) fn replay_old_parent_slot_range(parent_addr: usize, slots: *mut u64, 
             bump_write_barrier_trace_counter(BarrierTraceCounter::NewInserts);
         }
     }
+}
+
+/// [`replay_old_parent_slot_range`] for an old page-heap parent. Its record is
+/// one per page of a large run and one per small cell, so after a young child,
+/// or on a page that has its record, the walk goes on at the next page, and a
+/// small parent is done. False: not such a parent, or the replay is counted.
+fn replay_paged_parent(parent_addr: usize, slots: usize, count: usize) -> bool {
+    let probe = crate::arena::PagedProbe::read();
+    let header = parent_addr - GC_HEADER_SIZE;
+    if probe.paged_base(header).is_none()
+        || unsafe { (*(header as *const GcHeader)).gc_flags } & GC_FLAG_ARENA == 0
+        || !super::policy::gc_trace_known_off()
+    {
+        return false;
+    }
+    if crate::pheap::collection_off() {
+        return true;
+    }
+    #[cfg(test)]
+    if crate::arena::sabotage::skipping(crate::arena::sabotage::REPLAY) {
+        return true;
+    }
+    let parent = header as *mut u8;
+    let end = slots + count * std::mem::size_of::<u64>();
+    let large = crate::pheap::is_large_cell(parent);
+    let mut slot = slots;
+    while slot < end {
+        let next_page = (slot & !(crate::pheap::PAGE - 1)) + crate::pheap::PAGE;
+        let stop = if large { next_page.min(end) } else { end };
+        if crate::pheap::reads_slot(parent, slot) {
+            slot = stop;
+            continue;
+        }
+        while slot < stop {
+            let child = decode_heap_addr(unsafe { *(slot as *const u64) });
+            let young = child != 0
+                && if probe
+                    .paged_base(child.wrapping_sub(GC_HEADER_SIZE))
+                    .is_some()
+                {
+                    let flags =
+                        unsafe { (*((child - GC_HEADER_SIZE) as *const GcHeader)).gc_flags };
+                    flags & GC_FLAG_TENURED == 0
+                } else {
+                    remembered_child_needs_tracking(child)
+                };
+            if young {
+                crate::pheap::remember(parent, slot);
+                break;
+            }
+            slot += std::mem::size_of::<u64>();
+        }
+        #[cfg(test)]
+        if slot < stop && crate::arena::sabotage::skipping(crate::arena::sabotage::REPLAY_PAGES) {
+            break;
+        }
+        slot = stop;
+    }
+    true
 }
 
 /// Carry an old-gen object's remembered slots across a verbatim relocation.

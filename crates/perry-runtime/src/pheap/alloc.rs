@@ -79,6 +79,60 @@ pub fn refill_quiet(id: usize) -> bool {
     true
 }
 
+/// Give state `id` the next free run of the page it already has open. False,
+/// with the state unchanged, when that page has none or a birth has to come
+/// through [`refill_slow`]. No trigger is asked: a page is finite, and the
+/// next one is taken only behind the trigger.
+pub fn next_run_of_page(id: usize) -> bool {
+    if cfg!(feature = "pheap-audit") {
+        return false;
+    }
+    let (st, h) = (state(id), heap());
+    unsafe {
+        if (*st).data.is_null()
+            || (*st).offset < (*st).limit
+            || h.trigger_owed
+            || h.stress_every_slow
+            || h.stress_every_alloc
+            || h.mode != super::Mode::Idle
+        {
+            return false;
+        }
+        let pg = Page((*st).data as usize);
+        let Some((s, e)) = pg.next_run(pg.scan()) else {
+            return false;
+        };
+        close_run(st, pg);
+        open_run(st, pg, s, e);
+    }
+    true
+}
+
+/// Hand slots `[s, e)` of `pg` to `st`.
+#[inline(always)]
+unsafe fn open_run(st: *mut ClassState, pg: Page, s: usize, e: usize) {
+    let h = heap();
+    let g = pg.geom();
+    let (hb, bytes) = (g.hdr_words as usize * 8, g.words as usize * 8);
+    unsafe {
+        (*st).offset = hb + s * bytes;
+        (*st).run_start = (*st).offset;
+        (*st).limit = hb + e * bytes;
+    }
+    pg.set_scan(e);
+    h.young_bytes += (e - s) * bytes;
+    h.born += (e - s) * bytes;
+    // With young collections on, the trigger reads `young_bytes`
+    // live against its watermark; only the control arm's reading
+    // (old + young as one number) moves here.
+    if !super::young_enabled() {
+        crate::gc::trigger_watermark::retire_trigger_watermark();
+    }
+    if h.verify {
+        verify::structural(verify::When::Refill);
+    }
+}
+
 /// A cell that is old from birth: its mark and age bits are set here; the
 /// caller writes the header with `GC_FLAG_TENURED`. Legal during a collection.
 ///
@@ -201,8 +255,7 @@ fn refill_slow(id: usize) {
     if h.verify && h.mode != super::Mode::Idle {
         unsafe { verify_births_marked(st) };
     }
-    let g = &GEOM[id % SMALL_CLASSES];
-    let (hb, bytes) = (g.hdr_words as usize * 8, g.words as usize * 8);
+    let hb = GEOM[id % SMALL_CLASSES].hdr_words as usize * 8;
     unsafe {
         loop {
             if !(*st).data.is_null() {
@@ -227,21 +280,7 @@ fn refill_slow(id: usize) {
                     };
                     #[cfg(feature = "pheap-audit")]
                     super::audit::note_refill();
-                    (*st).offset = hb + s * bytes;
-                    (*st).run_start = (*st).offset;
-                    (*st).limit = hb + e * bytes;
-                    pg.set_scan(e);
-                    h.young_bytes += (e - s) * bytes;
-                    h.born += (e - s) * bytes;
-                    // With young collections on, the trigger reads `young_bytes`
-                    // live against its watermark; only the control arm's reading
-                    // (old + young as one number) moves here.
-                    if !super::young_enabled() {
-                        crate::gc::trigger_watermark::retire_trigger_watermark();
-                    }
-                    if h.verify {
-                        verify::structural(verify::When::Refill);
-                    }
+                    open_run(st, pg, s, e);
                     if birth_in_gc && !h.sabotage_births {
                         *pg.mark(s >> 6) |= 1u64 << (s & 63);
                         if h.mode == super::Mode::Full {

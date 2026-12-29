@@ -383,6 +383,9 @@ struct SpreadWay {
     checks: u8,
     after: u64,
     map: u64,
+    /// The page heap's bump state for the result and the bytes of its cell
+    /// (`spread_table::birth`).
+    birth: u64,
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -402,6 +405,7 @@ const _: () = {
     assert!(offset_of!(SpreadWay, prefix) == abi::FACTS + abi::PREFIX as usize / 8);
     assert!(offset_of!(SpreadWay, checks) == abi::FACTS + abi::CHECK_BITS as usize / 8);
     assert!(offset_of!(SpreadWay, after) == abi::AFTER && offset_of!(SpreadWay, map) == abi::MAP);
+    assert!(offset_of!(SpreadWay, birth) == abi::BIRTH);
     assert!(cfg!(target_endian = "little"));
 };
 
@@ -443,6 +447,7 @@ impl SpreadWay {
             checks: 0,
             after: u64::MAX,
             map: 0,
+            birth: 0,
         }
     }
 }
@@ -477,11 +482,12 @@ impl Spreads {
         }
         let plain = way.checks == 0 && u64::from(way.base) != NO_SLOT;
         way.literal = keys.packed | if plain { 0 } else { NOT_PLAIN };
+        let total = crate::gc::GC_HEADER_SIZE + meta_form_alloc_bytes(way.width as usize);
         way.header = u64::from(crate::gc::GC_TYPE_OBJECT)
             | u64::from(crate::gc::GC_FLAG_ARENA) << 8
             | u64::from(crate::gc::OBJ_FLAG_PLAIN_ORDINARY) << 16
-            | ((crate::gc::GC_HEADER_SIZE + meta_form_alloc_bytes(way.width as usize)) as u64)
-                << 32;
+            | (total as u64) << 32;
+        way.birth = perry_abi::spread_table::birth(total);
         SPREADS.with(|table| {
             let table = &mut *table.borrow_mut();
             if table.0.is_null() {

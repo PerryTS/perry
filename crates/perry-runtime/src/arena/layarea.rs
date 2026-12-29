@@ -394,7 +394,7 @@ pub extern "C" fn js_layarea_refill(state: *mut LayState, size: usize) {
         // The run is opened only while the trigger's published "nothing is
         // due" holds; otherwise the state stays closed and the runtime birth
         // runs the ladder (`small_collecting`), as a full block did.
-        if crate::gc::birth_trigger_quiet() {
+        if !crate::pheap::next_run_of_page(id) && crate::gc::birth_trigger_quiet() {
             crate::pheap::refill_quiet(id);
         }
         return;

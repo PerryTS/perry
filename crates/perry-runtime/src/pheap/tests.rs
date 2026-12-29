@@ -1490,7 +1490,7 @@ fn the_everyalloc_schedule_asks_at_every_birth() {
         let mut asked = 0;
         for _ in 0..8 {
             young(64, false);
-            if super::needs_refill(class, false) && super::young_due() {
+            if super::needs_page(class, false) && super::young_due() {
                 asked += 1;
                 // As a collection leaves it.
                 heap().stress_runs = 0;

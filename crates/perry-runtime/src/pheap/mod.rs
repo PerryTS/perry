@@ -38,7 +38,8 @@ use std::cell::UnsafeCell;
 use crate::gc::{GC_FLAG_ARENA, GC_FLAG_HAS_SURVIVED, GC_FLAG_TENURED};
 
 pub use alloc::{
-    alloc_old, alloc_small, refill, refill_quiet, retire_all, state_of, try_alloc_small,
+    alloc_old, alloc_small, next_run_of_page, refill, refill_quiet, retire_all, state_of,
+    try_alloc_small,
 };
 pub use classes::{CLASS_WORDS, MAX_SMALL_BYTES, PAGE, SMALL_CLASSES, cell_bytes, class_of};
 pub use large::alloc_large;
@@ -975,15 +976,41 @@ fn large_run_of(header: *mut u8) -> Option<usize> {
     (candidate && contains(a)).then(|| a - LARGE_HDR)
 }
 
+/// Is the cell with this header a large run?
+#[inline]
+pub fn is_large_cell(header: *mut u8) -> bool {
+    large_run_of(header).is_some()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test sabotage: [`for_each_finalize_cell`] passes over one page.
+    pub(crate) static SKIP_FINALIZE_PAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Call `f` for every allocated cell. Closes the open runs first. `f` must
 /// not allocate or collect.
 pub fn for_each_cell(f: &mut dyn FnMut(Cell)) {
+    walk_cells::<false>(f);
+}
+
+/// [`for_each_cell`] for the cells whose kind has a finalize hook. Such a kind
+/// is born only on FINALIZE pages and in runs with `L_FINALIZE`; no other page
+/// is read.
+pub fn for_each_finalize_cell(f: &mut dyn FnMut(Cell)) {
+    walk_cells::<true>(f);
+}
+
+fn walk_cells<const FINALIZE: bool>(f: &mut dyn FnMut(Cell)) {
+    #[cfg(test)]
+    let mut skip = FINALIZE && SKIP_FINALIZE_PAGE.get();
     retire_all();
     let spans = heap().regions.clone();
     for s in spans {
         let r = Region(s.base);
         if s.n > 1 {
-            if unsafe { *run_state(s.base + PAGE) } & poison::L_ZOMBIE == 0 {
+            let state = unsafe { *run_state(s.base + PAGE) };
+            if state & poison::L_ZOMBIE == 0 && (!FINALIZE || state & L_FINALIZE != 0) {
                 f(large_cell(s.base + PAGE));
             }
             continue;
@@ -991,7 +1018,12 @@ pub fn for_each_cell(f: &mut dyn FnMut(Cell)) {
         let mut p = 1;
         while p < PAGES {
             match r.kind(p) {
-                K_SMALL => {
+                K_SMALL if !FINALIZE || r.test(region::FINALIZE, p) => {
+                    #[cfg(test)]
+                    if std::mem::take(&mut skip) {
+                        p += 1;
+                        continue;
+                    }
                     let pg = Page(r.page_addr(p));
                     let g = pg.geom();
                     for w in 0..g.bw as usize {
@@ -1012,7 +1044,9 @@ pub fn for_each_cell(f: &mut dyn FnMut(Cell)) {
                 }
                 K_LHEAD => {
                     let run = r.page_addr(p);
-                    f(large_cell(run));
+                    if !FINALIZE || unsafe { *run_state(run) } & L_FINALIZE != 0 {
+                        f(large_cell(run));
+                    }
                     p += run_pages(run) - 1;
                 }
                 _ => {}
@@ -1110,6 +1144,13 @@ pub fn committed_bytes() -> usize {
 #[inline]
 pub fn collecting() -> bool {
     heap().mode != Mode::Idle
+}
+
+/// Would the next birth of `class` need new memory: a refill that its open
+/// page cannot give?
+#[inline(always)]
+pub fn needs_page(class: u8, finalize: bool) -> bool {
+    needs_refill(class, finalize) && !next_run_of_page(alloc::state_id(class, finalize))
 }
 
 /// Would the next birth of `class` need a refill? The runtime's collecting

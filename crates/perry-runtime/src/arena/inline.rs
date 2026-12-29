@@ -127,6 +127,12 @@ extern "C" fn js_inline_arena_slow_alloc_from(
     sp: usize,
     fp: usize,
 ) -> *mut u8 {
+    // A birth from the open page cannot collect: it needs no origin.
+    if let Some(id) = crate::pheap::state_index(state as *const u8) {
+        if crate::pheap::next_run_of_page(id) {
+            return crate::pheap::alloc_small(id as u8, false);
+        }
+    }
     let origin = crate::gc::WalkOrigin { pc, sp, fp };
     let _origin = crate::gc::EntryWalkOrigin::enter(&origin);
     crate::gc::compiled_allocation_point();

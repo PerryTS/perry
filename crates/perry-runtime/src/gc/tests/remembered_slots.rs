@@ -18,7 +18,7 @@ fn string_bytes(addr: usize) -> Vec<u8> {
 /// (with `producer` sabotaged when given), run `minors` minors, and report the
 /// word left in the slot and whether it still names the same string bytes.
 fn old_slot_after_minors(
-    producer: Option<u8>,
+    producer: Option<u16>,
     minors: usize,
     overwrite: Option<u64>,
 ) -> (bool, bool) {
@@ -126,7 +126,7 @@ fn kept_by_minor(slot: *mut u64, word: u64, expected: &[u8]) -> bool {
 }
 
 /// (b) An old array element: the same bit rule as an object field.
-fn old_array_element_after_minor(producer: Option<u8>) -> (bool, bool) {
+fn old_array_element_after_minor(producer: Option<u16>) -> (bool, bool) {
     isolated_minor_fixture(move || unsafe {
         // A sabotage loses the edge on purpose: its loss is the subject.
         let _verify_off = producer.map(|_| crate::gc::verify::PostCollectionVerifyOff::new());
@@ -161,7 +161,7 @@ fn a_young_child_in_an_old_array_element_survives_through_its_bit() {
 /// (b) The array push's entry (`js_write_barrier_slot_array_element`): the element
 /// store records the same bit as the validated-parent entry, and an old child
 /// records none.
-fn array_entry_element_after_minor(producer: Option<u8>, old_child: bool) -> (bool, bool) {
+fn array_entry_element_after_minor(producer: Option<u16>, old_child: bool) -> (bool, bool) {
     isolated_minor_fixture(move || unsafe {
         let _verify_off = producer.map(|_| crate::gc::verify::PostCollectionVerifyOff::new());
         let (arr, elements) = alloc_old_test_array(4);
@@ -213,7 +213,7 @@ fn sabotaged_array_push_entry_loses_the_element() {
 
 /// (b) A bulk copy (memmove) of young values into an old array, settled by
 /// the range replay: every element is tested and each young one gets a bit.
-fn bulk_copy_into_old_array(producer: Option<u8>) -> (usize, bool) {
+fn bulk_copy_into_old_array(producer: Option<u16>) -> (usize, bool) {
     isolated_minor_fixture(move || unsafe {
         // A sabotage loses the edge on purpose: its loss is the subject.
         let _verify_off = producer.map(|_| crate::gc::verify::PostCollectionVerifyOff::new());
@@ -262,7 +262,7 @@ fn sabotaged_range_replay_loses_the_bulk_copied_children() {
 /// (b) The layout rebuild that ends a bulk element write, on an old sparse
 /// array (`length > capacity`): it derives no layout, and still records each
 /// young element of the dense prefix.
-fn rebuild_of_an_old_sparse_array(exact: bool, producer: Option<u8>) -> (usize, bool) {
+fn rebuild_of_an_old_sparse_array(exact: bool, producer: Option<u16>) -> (usize, bool) {
     isolated_minor_fixture(move || unsafe {
         // A sabotage loses the edge on purpose: its loss is the subject.
         let _verify_off = producer.map(|_| crate::gc::verify::PostCollectionVerifyOff::new());
@@ -310,7 +310,7 @@ fn sabotaged_range_replay_loses_the_sparse_arrays_children() {
 /// (b) Array growth copies the old store verbatim into a new old store; the
 /// recorded slots move with the bytes (`remembered_range_copy`). The source
 /// then stops naming the child, as the grown-from store does.
-fn growth_moves_recorded_slots(producer: Option<u8>) -> (bool, bool) {
+fn growth_moves_recorded_slots(producer: Option<u16>) -> (bool, bool) {
     isolated_minor_fixture(move || unsafe {
         // A sabotage loses the edge on purpose: its loss is the subject.
         let _verify_off = producer.map(|_| crate::gc::verify::PostCollectionVerifyOff::new());
@@ -358,7 +358,7 @@ fn array_growth_moves_the_recorded_slots_with_the_bytes() {
 }
 /// (b) An in-place move inside one old array (unshift, splice): the bits move
 /// with the elements.
-fn in_place_move_moves_recorded_slots(producer: Option<u8>) -> (bool, bool) {
+fn in_place_move_moves_recorded_slots(producer: Option<u16>) -> (bool, bool) {
     isolated_minor_fixture(move || unsafe {
         // A sabotage loses the edge on purpose: its loss is the subject.
         let _verify_off = producer.map(|_| crate::gc::verify::PostCollectionVerifyOff::new());
@@ -391,7 +391,7 @@ fn in_place_move_moves_recorded_slots(producer: Option<u8>) -> (bool, bool) {
 /// child through that bit. Sabotaged, the bit is missing: the debug post-drain
 /// probe (`assert_covered_by`) refuses the minor.
 fn promoted_parent_keeps_its_young_child(
-    producer: Option<u8>,
+    producer: Option<u16>,
 ) -> std::thread::Result<(bool, bool)> {
     isolated_minor_fixture(move || unsafe {
         let (parent, fields) = alloc_nursery_test_object(1);
@@ -448,7 +448,7 @@ fn a_promoted_parent_records_its_young_childs_slot() {
 /// recorded afterwards, then runs a minor. A bit left on the hole names a word
 /// nothing rewrites any more: once the child is freed, a later minor follows
 /// it into reused nursery memory (gcstress `atoms` -> `bursts`).
-fn retired_old_parent_slot(producer: Option<u8>) -> std::thread::Result<bool> {
+fn retired_old_parent_slot(producer: Option<u16>) -> std::thread::Result<bool> {
     std::thread::spawn(move || {
         let _guard = CopyingNurseryTestGuard::new(2);
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();

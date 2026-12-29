@@ -321,8 +321,8 @@
         "sources": {
           "crates/perry-runtime/src/gc/census.rs": "53d969e7ede4f54bfcac659694058af722c51b623eddf1313e24d85ac96c6140",
           "crates/perry-runtime/src/gc/cycle.rs": "1a5fa19919ce31bfb351698b008982e528bf740f372805942a950cb7613aba4c",
-          "crates/perry-runtime/src/gc/barrier/mod.rs": "6e31362e265185b93fbb5687ad3f6812e95293d1672fe35785c0b6921429d12f",
-          "crates/perry-runtime/src/arena/inline.rs": "415bafd69c9f52e7eb02c56692aaf266b3f9f0ca7a741d1c3419b9f09d5a9e2f",
+          "crates/perry-runtime/src/gc/barrier/mod.rs": "b5439624ebd38ecebb36aa698cb446bd30060547d7773e361d48de69e0c61fa1",
+          "crates/perry-runtime/src/arena/inline.rs": "1614c3b82e3838ab3d4385e0ae2b51c8d617aae0553080e057299094d6eb30c9",
           "crates/perry-runtime/src/gc/mod.rs": "3c32e80307be304fcf5f1bc12317a02ae3388c13b1a0d711c9001e4b750e37b7",
           "crates/perry-runtime/src/gc/policy.rs": "f2cb6142ea175eaf695a940c527f1a2e2dae41adc9b9e244a44d4097ccf3d452",
           "crates/perry-runtime/src/gc/progress.rs": "59fa687d08fe32cc9fa679d9f6d18dad2205aa7f8fa2b625000402dc560bc73b",
@@ -2158,7 +2158,7 @@
         },
         "sources": {
           "crates/perry-runtime/src/gc/barrier/satb.rs": "c63b6e15f864f4aa449b4e9c82edec62729833f06dfb0bf916e067a9b43ef9df",
-          "crates/perry-runtime/src/gc/barrier/mod.rs": "6e31362e265185b93fbb5687ad3f6812e95293d1672fe35785c0b6921429d12f",
+          "crates/perry-runtime/src/gc/barrier/mod.rs": "b5439624ebd38ecebb36aa698cb446bd30060547d7773e361d48de69e0c61fa1",
           "crates/perry-runtime/src/gc/policy/budgeted.rs": "bbf8216b0bd021a8611253ff83b0dcb4c0dcf9dc1890952d55179403a355b386",
           "crates/perry-runtime/src/gc/mod.rs": "3c32e80307be304fcf5f1bc12317a02ae3388c13b1a0d711c9001e4b750e37b7",
           "crates/perry-runtime/src/gc/minor_in_cycle.rs": "747edababede130e41a4af3067efeb21d95b6c2832a110dbf29c138975e714d5"
@@ -3253,6 +3253,12 @@
       "verdict": "covered_elsewhere",
       "scanner": "node_submodules::scan_node_submodule_singleton_roots_mut",
       "why": "Lookup from a channel name to its id. A symbol name is owned and rooted by DIAG_CHANNELS[id].name, and eviction removes both rows together. Nothing moves, so the symbol address stays the key while the channel exists."
+    },
+    {
+      "file": "crates/perry-runtime/src/pheap/mod.rs",
+      "name": "SKIP_FINALIZE_PAGE",
+      "verdict": "test_only",
+      "why": "#[cfg(test)] thread_local! Cell<bool> that lets a test make for_each_finalize_cell pass over one page. It stores only true/false and is absent from shipped builds."
     }
   ],
   "_FRONTIER_README": "Identity-pinned debt ratchet over new perry-ui* candidates and otherwise-unclassified core raw/Perry TLS declarations (see the census docstring, “The identity-pinned frontier”). A new uncovered holder fails until it is scanned, receives a researched holders verdict, or is deliberately pinned as debt. Moving a researched false positive to holders graduates it from this list. A fixed or classified holder makes its old frontier pin stale, so the receipt must be deleted.",
