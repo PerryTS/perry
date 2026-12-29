@@ -285,6 +285,7 @@ pub(crate) fn allocation_limit(data: *mut u8, offset: usize, bump_end: usize) ->
 /// mark bit: compiled code writes its header image without a birth colour, so
 /// the cell was a birth the mark neither traced nor counted live.
 #[inline]
+#[cfg(test)]
 pub(crate) fn note_cycle_entry(data: *mut u8, offset: usize) {
     if crate::gc::gc_birth_extra_flags() != 0 && !data.is_null() {
         unsafe { super::MarkBits::of(data as usize).note_tams(data as usize + offset) };

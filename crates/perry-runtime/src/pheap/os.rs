@@ -659,11 +659,11 @@ mod tests {
             // The range is written again without another call (after `reuse` where the system wants one).
             reuse(a + PAGE, REGION - PAGE);
             *bytes.add(REGION - 1) = 9;
-            assert_eq!(discard(a + PAGE, REGION - PAGE, true), whole);
+            assert_eq!(discard(a + PAGE, REGION - PAGE), whole);
             reuse(a + PAGE, REGION - PAGE);
             *bytes.add(REGION - 1) = 9;
             // A range that holds no whole OS page is left alone.
-            assert_eq!(discard(a + 1, os - 1, false), 0);
+            assert_eq!(discard(a + 1, os - 1), 0);
             assert_eq!(*bytes, 7);
             // Protected pages become ordinary memory again through decommit + commit, reading zero.
             assert_eq!(protect(a + os, os).unwrap(), os);

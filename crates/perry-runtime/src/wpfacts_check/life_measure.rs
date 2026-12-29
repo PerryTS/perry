@@ -363,7 +363,7 @@ fn pop_deeper(fp: usize) {
 /// callees' samples' caller boundary, are decided by one probe.
 fn pop_top(late: bool) {
     // Its loop iterations in progress end with it.
-    let (dyn_keys, _, dyn_young) = match table(|t| {
+    let (dyn_keys, dyn_young) = match table(|t| {
         let m = &t.measure;
         let n = m.acts.len();
         m.loops.iter().position(|l| l.act >= n && n > 0)
@@ -371,23 +371,23 @@ fn pop_top(late: bool) {
     .flatten()
     {
         Some(k) => take_loops(k),
-        None => (Vec::new(), 0, 0),
+        None => (Vec::new(), 0),
     };
-    let Some((pend, fp)) = table(|t| {
+    let Some(pend) = table(|t| {
         let a = t.measure.acts.last_mut()?;
-        Some((std::mem::take(&mut a.pend), a.fp))
+        Some(std::mem::take(&mut a.pend))
     })
     .flatten() else {
         // No activation: the dynamic boundaries alone.
         if !dyn_keys.is_empty() {
-            let ran = probe(&[], &dyn_keys, 0, late, dyn_young);
+            let ran = probe(&[], &dyn_keys, late, dyn_young);
             settle_loops(&dyn_keys, ran);
         }
         return;
     };
     // One collection decides the return (and the iteration) of this
     // activation's samples and the dynamic boundaries ending with it.
-    let ran = probe(&pend, &dyn_keys, fp, late, dyn_young);
+    let ran = probe(&pend, &dyn_keys, late, dyn_young);
     settle_loops(&dyn_keys, ran);
     let _ = table(|t| {
         let m = &mut t.measure;
@@ -420,11 +420,11 @@ fn pop_top(late: bool) {
 /// The loop iterations from index `k` up end (innermost first is not needed:
 /// one probe decides them all at this point).
 fn end_loops(k: usize) {
-    let (keys, fp, young) = take_loops(k);
+    let (keys, young) = take_loops(k);
     if keys.is_empty() {
         return;
     }
-    let ran = probe(&[], &keys, fp, false, young);
+    let ran = probe(&[], &keys, false, young);
     settle_loops(&keys, ran);
 }
 
@@ -433,18 +433,17 @@ fn end_loops(k: usize) {
 /// frame and how many young samples the caller's ONE collection must decide
 /// (with any iteration/return probe at the same point: a second forced minor
 /// would age the survivors the other probe decides).
-fn take_loops(k: usize) -> (Vec<(u32, u32, u8)>, usize, usize) {
-    let Some((keys, fp)) = table(|t| {
+fn take_loops(k: usize) -> (Vec<(u32, u32, u8)>, usize) {
+    let Some(keys) = table(|t| {
         let m = &mut t.measure;
         if k >= m.loops.len() {
             return None;
         }
-        let fp = m.loops[k].fp;
         let keys: Vec<_> = m.loops.drain(k..).flat_map(|l| l.pend).collect();
-        Some((keys, fp))
+        Some(keys)
     })
     .flatten() else {
-        return (Vec::new(), 0, 0);
+        return (Vec::new(), 0);
     };
     let young = table(|t| {
         let m = &mut t.measure;
@@ -468,7 +467,7 @@ fn take_loops(k: usize) -> (Vec<(u32, u32, u8)>, usize, usize) {
         young
     })
     .unwrap_or(0);
-    (keys, fp, young)
+    (keys, young)
 }
 
 fn dyn_live(m: &Measure, &(i, g, bit): &(u32, u32, u8)) -> bool {
@@ -503,8 +502,7 @@ fn settle_loops(keys: &[(u32, u32, u8)], ran: Option<bool>) {
     });
 }
 
-/// Decides the pending samples `keys` at a boundary of the activation at
-/// frame `fp`: old ones are unresolved (except at turn), young ones go
+/// Decides the pending samples `keys` at a boundary of an activation: old ones are unresolved (except at turn), young ones go
 /// through one forced copied minor. After it, a sample still live was reached.
 ///
 /// A sample the minor reached only through the remembered set or another
@@ -989,9 +987,9 @@ pub extern "C" fn perry_life_iter(loop_id: i64, fp: usize) {
         k
     })
     .flatten();
-    let (dyn_keys, _, dyn_young) = match k {
+    let (dyn_keys, dyn_young) = match k {
         Some(k) => take_loops(k),
-        None => (Vec::new(), 0, 0),
+        None => (Vec::new(), 0),
     };
     let keys = table(|t| {
         let m = &mut t.measure;

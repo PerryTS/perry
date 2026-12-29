@@ -562,8 +562,8 @@ fn budget(r: &mut Reg) {
     }
 }
 
-/// Ends the instances `stack[k..]` (inner first) at the frame `fp`.
-fn end_from(k: usize, fp: usize) {
+/// Ends the instances `stack[k..]` (inner first).
+fn end_from(k: usize) {
     crate::arena::alloc_life::sync_point();
     let Some((insts, need)) = with(|r| {
         if k >= r.stack.len() {
@@ -868,7 +868,7 @@ pub(super) fn loop_start(id: u64, fp: usize) {
     // the one before).
     if let Some(k) = find(fp, |i| i.kind == LOOP && i.id == id) {
         let _ = with(|r| r.stats.entry((LOOP, id)).or_default().restarted += 1);
-        end_from(k, fp);
+        end_from(k);
     }
     let _ = with(|r| r.open(LOOP, id, fp));
 }
@@ -876,14 +876,14 @@ pub(super) fn loop_start(id: u64, fp: usize) {
 pub(super) fn ret(fp: usize) {
     ensure_started();
     if let Some(k) = find(fp, |i| i.kind == BODY) {
-        end_from(k, fp);
+        end_from(k);
     }
 }
 
 pub(super) fn iter(id: u64, fp: usize) {
     ensure_started();
     if let Some(k) = find(fp, |i| i.kind == LOOP && i.id == id) {
-        end_from(k, fp);
+        end_from(k);
     }
 }
 
@@ -891,12 +891,12 @@ pub(super) fn iter(id: u64, fp: usize) {
 /// iterations open: everything opened after it ends here.
 pub(super) fn catch(acts: usize, loops: usize, fp: usize) {
     ensure_started();
-    end_from(1 + acts + loops, fp);
+    end_from(1 + acts + loops);
 }
 
 pub(super) fn turn() {
     ensure_started();
-    end_from(0, 0);
+    end_from(0);
     let _ = with(|r| {
         // No open instance holds an object born before this point.
         r.young.clear();

@@ -173,6 +173,7 @@ pub use pin::{
 pub(crate) mod prefetch;
 
 mod idle_reclaim;
+#[cfg(test)]
 mod minor_in_cycle;
 pub use idle_reclaim::{
     IDLE_RECLAIM_MAX_BACKOFF_SHIFT, IDLE_RECLAIM_MIN_INTERVAL_MS,

@@ -4,7 +4,9 @@
 //! describe overlaps with this page, not whole multi-page allocations. Public
 //! snapshots retain their usize ABI.
 
-use super::{GENERATION_PAGE_SIZE, OldPageMeta, generation_page_base};
+use super::generation_page_base;
+#[cfg(test)]
+use super::{GENERATION_PAGE_SIZE, OldPageMeta};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct StoredPageMeta {
@@ -43,6 +45,24 @@ impl StoredPageMeta {
             && self.live_bytes > 0
             && self.dead_bytes > 0
             && self.pinned_bytes == 0;
+    }
+
+    #[cfg(test)]
+    pub(super) fn snapshot(self, page: usize) -> OldPageMeta {
+        let page_base = generation_page_base(page);
+        OldPageMeta {
+            page_base,
+            page_end: page_base + GENERATION_PAGE_SIZE,
+            allocated_bytes: self.allocated_bytes as usize,
+            live_bytes: self.live_bytes as usize,
+            dead_bytes: self.dead_bytes as usize,
+            object_count: self.object_count as usize,
+            live_object_count: self.live_object_count as usize,
+            dead_object_count: self.dead_object_count as usize,
+            pinned_bytes: self.pinned_bytes as usize,
+            pinned_object_count: self.pinned_object_count as usize,
+            evacuation_eligible: self.evacuation_eligible,
+        }
     }
 }
 
@@ -225,6 +245,21 @@ impl PageObjects {
     }
     pub(super) fn heap_bytes(&self) -> usize {
         self.offsets.capacity() * size_of::<u16>()
+    }
+
+    #[cfg(test)]
+    pub(super) fn extend(&mut self, page: usize, headers: &[usize]) {
+        let inline = self.offsets.is_empty() && self.entering_header != 0;
+        let additional = headers.len() + usize::from(inline);
+        if additional > 1 {
+            self.offsets.reserve(additional);
+            if inline {
+                self.offsets.push(ENTERING);
+            }
+        }
+        for &header in headers {
+            self.push(page, header);
+        }
     }
 }
 

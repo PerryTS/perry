@@ -457,6 +457,7 @@ pub(crate) fn reserve_arena_block(min_size: usize) -> ArenaBlock {
     reserve_arena_block_for(min_size, HeapGeneration::Nursery)
 }
 
+#[cfg(test)]
 fn reserve_arena_block_for(min_size: usize, generation: HeapGeneration) -> ArenaBlock {
     if let Some(block) = try_alloc_block(min_size, true, generation) {
         return block;
@@ -599,6 +600,7 @@ impl ArenaBlock {
 
     /// Try to allocate within this block, respecting alignment
     #[inline]
+    #[cfg(test)]
     pub(crate) fn alloc(&mut self, size: usize, align: usize) -> Option<*mut u8> {
         // Always preserve at least 8-byte alignment between calls so
         // the codegen inline bump-allocator fast path
@@ -655,6 +657,7 @@ impl ArenaBlock {
     /// then past `bump_end`.
     #[cold]
     #[inline(never)]
+    #[cfg(test)]
     fn alloc_whole_extent(&mut self, size: usize) -> Option<*mut u8> {
         if self.offset != 0 || size > self.size {
             return None;
@@ -665,6 +668,7 @@ impl ArenaBlock {
     }
 
     #[inline]
+    #[cfg(test)]
     fn allocation_start(&self, size: usize, align: usize) -> Option<usize> {
         if self.data.is_null() {
             return None;
@@ -939,6 +943,7 @@ impl Arena {
     /// successful offset advance of an old-arena block MUST go through
     /// here — a bypassed site silently skews the OldReclaim trigger.
     #[inline]
+    #[cfg(test)]
     fn try_block_alloc(&mut self, idx: usize, size: usize, align: usize) -> Option<*mut u8> {
         let before = self.blocks[idx].offset;
         if self.space == HeapSpace::NurseryEden
@@ -962,6 +967,7 @@ impl Arena {
     }
 
     #[inline]
+    #[cfg(test)]
     fn resync_inline_to_current(&self) {
         // `INLINE_STATE` mirrors ONLY the general nursery-Eden arena — the
         // one the codegen inline bump-allocator (`js_inline_arena_state`)
@@ -1046,6 +1052,7 @@ impl Arena {
     /// Fast path only: bump within the current block. Never collects, never
     /// pushes a block — so it is safe to call under a short `&mut` borrow.
     #[inline]
+    #[cfg(test)]
     pub(crate) fn try_alloc_current(&mut self, size: usize, align: usize) -> Option<*mut u8> {
         self.try_block_alloc(self.current, size, align)
     }
@@ -1055,6 +1062,7 @@ impl Arena {
     /// which `arena_cell_alloc` reserves with no borrow live, because that
     /// reservation can collect (#7022).
     #[inline]
+    #[cfg(test)]
     pub(crate) fn try_alloc_after_gc(&mut self, size: usize, align: usize) -> Option<*mut u8> {
         // Retry the (possibly newly-reset) current block. arena.current
         // may have been changed by arena_reset_empty_blocks to point
@@ -1114,37 +1122,8 @@ impl Arena {
 /// # Safety
 /// `arena` must be the `UnsafeCell` payload of a live thread-local `Arena` for
 /// the current thread.
-/// [`arena_cell_alloc`]'s FIRST step, and only that step: serve the request
-/// from the block that is already open, or report that it cannot.
-///
-/// Everything past that step in `arena_cell_alloc` is either the
-/// allocation-point collection (`gc_check_trigger`) or a block reservation
-/// that can reach one, so a `Some` from here is the runtime's proof that
-/// **no collection ran and therefore nothing moved**. That proof is what
-/// [`super::arena_alloc_gc_no_collect`] sells to helpers holding raw heap
-/// pointers they have not rooted.
-///
-/// Deliberately a copy of the two lines rather than a refactor of
-/// `arena_cell_alloc` to call it: that function is `#[inline]`d into every
-/// arena allocation in the program, and interposing a call there moved
-/// `pipeline` by +5.5% retired instructions on a measured A/B while the
-/// concatenation change it was supposed to be serving moved nothing there.
-/// A shared allocation path is not the place to find out whether the
-/// inliner agrees with you.
-///
-/// # Safety
-/// Same as [`arena_cell_alloc`].
-#[inline(always)]
-pub(crate) unsafe fn arena_cell_try_alloc_current(
-    arena: *mut Arena,
-    size: usize,
-    align: usize,
-) -> Option<*mut u8> {
-    let _borrow = ArenaBorrowGuard::new();
-    (*arena).try_alloc_current(size, align)
-}
-
 #[inline]
+#[cfg(test)]
 pub(crate) unsafe fn arena_cell_alloc(arena: *mut Arena, size: usize, align: usize) -> *mut u8 {
     // Try current block first, under a borrow that ends with this statement.
     {
@@ -1214,21 +1193,22 @@ thread_local! {
 }
 
 /// RAII marker for a live `&mut Arena` borrow (test builds only).
+#[cfg(test)]
 pub(crate) struct ArenaBorrowGuard;
 
+#[cfg(test)]
 impl ArenaBorrowGuard {
     #[inline(always)]
     fn new() -> Self {
-        #[cfg(test)]
         ARENA_BORROW_DEPTH.with(|d| d.set(d.get() + 1));
         ArenaBorrowGuard
     }
 }
 
+#[cfg(test)]
 impl Drop for ArenaBorrowGuard {
     #[inline(always)]
     fn drop(&mut self) {
-        #[cfg(test)]
         ARENA_BORROW_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
     }
 }
@@ -1239,14 +1219,11 @@ pub(crate) fn arena_borrow_depth() -> u32 {
     ARENA_BORROW_DEPTH.with(Cell::get)
 }
 
-#[inline(always)]
+#[cfg(test)]
 fn note_gc_trigger_arena_borrow_depth() {
-    #[cfg(test)]
-    {
-        let depth = ARENA_BORROW_DEPTH.with(Cell::get);
-        GC_TRIGGER_BORROW_DEPTH.with(|d| d.set(depth));
-        GC_TRIGGER_CALLS.with(|c| c.set(c.get() + 1));
-    }
+    let depth = ARENA_BORROW_DEPTH.with(Cell::get);
+    GC_TRIGGER_BORROW_DEPTH.with(|d| d.set(depth));
+    GC_TRIGGER_CALLS.with(|c| c.set(c.get() + 1));
 }
 
 /// Arena-borrow depth observed at the most recent allocation-point GC trigger,

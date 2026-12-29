@@ -1,8 +1,7 @@
 mod region_class;
 pub(crate) use region_class::{
     classify_heap_generation, classify_heap_space_in_range, classify_heap_storage_in_range,
-    classify_region_ownership,
-    uniform_heap_generation,
+    classify_region_ownership, uniform_heap_generation,
 };
 mod maintenance;
 pub(crate) use maintenance::shrink_page_tables;
@@ -1486,19 +1485,6 @@ pub(crate) fn old_page_meta_snapshot() -> Vec<OldPageMeta> {
         crate::cold_sort::sort_by_u64_key(&mut snapshot, |page_meta| page_meta.page_base as u64);
         snapshot
     })
-}
-
-/// Address ranges of the live old-generation blocks, as
-/// `(base, end_exclusive, global_block_index, size)` sorted by base.
-///
-/// Old-gen memory is released a BLOCK at a time (`old_arena_reclaim_*`), so a
-/// pass that wants its bytes back has to reason in blocks. `OldPageMeta` is
-/// page-granular and carries no block identity, which is why #9772's selection
-/// could predict 44 MB of "releasable block bytes" from page granules and
-/// release nothing.
-#[cfg(test)]
-pub(crate) fn old_arena_block_ranges() -> Vec<(usize, usize, usize, usize)> {
-    old_arena_ranges(false)
 }
 
 #[cfg(test)]

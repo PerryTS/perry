@@ -89,27 +89,25 @@ pub(crate) use block::{
     ACTIVE_SURVIVOR, ARENA, ARENA_TOTAL_BYTES, Arena, ArenaBlock, ArenaBlockRelease, BLOCK_SIZE,
     FRESH_GENERAL_BLOCK_MIN_USED_BYTES, INLINE_STATE, LONGLIVED_ARENA, OBJECT_START_SHIFT,
     OLD_ARENA, OLD_GEN_IN_USE_BYTES, SURVIVOR_ARENA_0, SURVIVOR_ARENA_1,
-    advance_block_pool_reuse_window, arena_cell_alloc, arena_cell_try_alloc_current, bump_end_for,
-    drain_block_pool_if_requested, new_object_start_bitmap, old_gen_in_use_bytes_sub,
-    release_arena_block, request_block_pool_drain,
+    advance_block_pool_reuse_window, bump_end_for, drain_block_pool_if_requested,
+    old_gen_in_use_bytes_sub, release_arena_block, request_block_pool_drain,
+};
+#[cfg(test)]
+pub(crate) use block::{
+    arena_cell_alloc, block_pool_bytes_for_test, block_pool_explicit_drained_bytes_for_test,
+    block_pool_put, force_next_block_alloc_failure, gc_trigger_arena_borrow_depth,
+    gc_trigger_arena_calls, reset_gc_trigger_arena_probe,
 };
 /// #7469 hot-TLS plumbing — see `crate::tls_hot`. The `*_hot_addr` half is
 /// consumed by `tls_hot::fill`; the `hot_*` half is the cached accessor the
 /// allocation path uses instead of a per-access `_tlv_get_addr`.
 pub(crate) use block::{arena_hot_addr, hot_arena, hot_inline_state, inline_state_hot_addr};
 #[cfg(test)]
-#[cfg(test)]
-pub(crate) use block::{
-    block_pool_bytes_for_test, block_pool_explicit_drained_bytes_for_test, block_pool_put,
-    force_next_block_alloc_failure, gc_trigger_arena_borrow_depth, gc_trigger_arena_calls,
-    reset_gc_trigger_arena_probe,
-};
-#[cfg(test)]
 pub(crate) use page_meta::unregister_old_block_pages;
 pub(crate) use page_meta::{
     OLD_GEN_RECLAIM_POOLED_BYTES, OLD_GEN_RECLAIM_RETURNED_BYTES, OLD_GEN_RECLAIM_REUSABLE_BYTES,
-    register_block_space_with_object_starts, shrink_page_tables,
-    unregister_block_generation, unregister_old_block_range,
+    register_block_space_with_object_starts, shrink_page_tables, unregister_block_generation,
+    unregister_old_block_range,
 };
 pub(crate) use page_meta::{page_generation_cache_hot_addr, page_generations_hot_addr};
 // `PERRY_GC_CENSUS` accessors (gc/census.rs).
@@ -206,13 +204,9 @@ pub(crate) use page_meta::{
 #[cfg(test)]
 pub(crate) use page_meta::{
     GENERATION_CLASS_SHIFT, deferred_old_page_registrations_len, generation_page_base,
-    old_arena_page_index_clear_for_tests, old_page_meta_for_tests,
-    pending_promoted_page_runs, promoted_page_run_pending,
-    register_block_space,
+    old_arena_page_index_clear_for_tests, old_page_meta_for_tests, pending_promoted_page_runs,
+    promoted_page_run_pending, register_block_space,
 };
-
-#[cfg(test)]
-pub(crate) use page_meta::old_arena_block_ranges;
 
 #[cfg(test)]
 pub(crate) use region::new_test_block_backing;

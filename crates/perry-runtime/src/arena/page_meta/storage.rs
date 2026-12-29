@@ -249,6 +249,13 @@ impl<T: Default, const N: usize> PageMap<T, N> {
             size_of::<(usize, Box<PageChunk<T, N>>)>(),
         ) + self.chunks.len() * size_of::<PageChunk<T, N>>()
     }
+
+    #[cfg(test)]
+    pub(super) fn get(&self, page: &usize) -> Option<&T> {
+        let chunk = self.chunks.get(&(page / N))?;
+        let slot = page % N;
+        (chunk.present & (1u64 << slot) != 0).then_some(&chunk.pages[slot])
+    }
 }
 
 #[cfg(test)]

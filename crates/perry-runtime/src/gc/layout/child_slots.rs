@@ -566,6 +566,15 @@ impl GcMutableSlot {
             record_layout_child_slot_read(kind);
         }
     }
+
+    /// Is the slot's address outside old-gen? #10182: classified on demand (its
+    /// one reader asks at once), so the full mark no longer classifies per slot.
+    #[cfg(test)]
+    #[inline]
+    pub(in crate::gc) fn external(self) -> bool {
+        let generation = crate::arena::classify_heap_generation(self.slot as usize);
+        !matches!(generation, crate::arena::HeapGeneration::Old)
+    }
 }
 
 #[derive(Clone, Copy)]

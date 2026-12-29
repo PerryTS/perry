@@ -1202,7 +1202,7 @@ impl GcCycleState {
                 && !self.mutator_window_after_snapshot
                 && crate::pheap::collecting()
                 && !crate::pheap::scan::comparing()
-                && !crate::pheap::scan::who();
+                && !crate::pheap::scan::deferred();
         }
         #[cfg(perry_gc_instruments)]
         let stack_after_trace = self.life_split;

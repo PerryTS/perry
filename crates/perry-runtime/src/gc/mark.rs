@@ -179,6 +179,11 @@ impl ValidPointerSet {
     pub(crate) fn contains(&self, ptr: &usize) -> bool {
         classifier_valid_object_start(*ptr)
     }
+
+    #[cfg(test)]
+    pub(super) fn new() -> Self {
+        Self::for_cycle(false)
+    }
 }
 
 /// Test oracle: which addresses are objects the heap holds now.
