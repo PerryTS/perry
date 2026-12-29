@@ -1821,11 +1821,32 @@ pub(crate) unsafe fn nm_attach_stream(
 /// callable is minted (`bound_native_callable_export_value` and the
 /// statically named export declarations).
 pub(crate) unsafe fn nm_attach_process(property_name: &str, value: f64, _addr: usize) -> f64 {
-    if property_name == "hrtime" {
-        attach_process_hrtime_bigint(value)
-    } else {
-        value
+    match property_name {
+        "hrtime" => attach_process_hrtime_bigint(value),
+        "memoryUsage" => {
+            with_function_member(value, "rss", crate::process::memory_usage_rss_info())
+        }
+        _ => value,
     }
+}
+
+/// `value` with the function `info` as its member `name`: writable,
+/// enumerable and configurable, as Node assigns it.
+fn with_function_member(
+    value: f64,
+    name: &'static str,
+    info: *const crate::closure::JsFunctionInfo,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let function = scope.root_nanbox_f64(value);
+    let member = crate::closure::js_closure_alloc(info, 0);
+    crate::closure::closure_define_data_with_attrs(
+        crate::value::js_nanbox_get_pointer(function.get_nanbox_f64()) as usize,
+        name,
+        crate::value::js_nanbox_pointer(member as i64),
+        crate::object::PropertyAttrs::new(true, true, true),
+    );
+    function.get_nanbox_f64()
 }
 
 /// `process.hrtime` carries `bigint` as an own function member, as in Node
@@ -1907,13 +1928,17 @@ pub(crate) unsafe fn nm_attach_child_process(
     }
 }
 
-/// `fs.exists` calls back with the answer alone, so it carries a promise form.
+/// `fs.exists` calls back with the answer alone, so it carries a promise form;
+/// `realpath` and `realpathSync` carry `native`.
 #[inline(always)]
 pub(crate) fn attach_fs_members(property_name: &str, value: f64) -> f64 {
-    if property_name == "exists" {
-        with_promise_form(value, crate::fs::exists_promise_form)
-    } else {
-        value
+    match property_name {
+        "exists" => with_promise_form(value, crate::fs::exists_promise_form),
+        "realpath" => with_function_member(value, "native", crate::fs::realpath_native_info()),
+        "realpathSync" => {
+            with_function_member(value, "native", crate::fs::realpath_sync_native_info())
+        }
+        _ => value,
     }
 }
 

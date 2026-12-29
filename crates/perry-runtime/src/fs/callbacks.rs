@@ -764,6 +764,42 @@ pub extern "C" fn js_fs_readlink_callback(path_value: f64, arg1: f64, arg2: f64)
 crate::realm_decl! { "node:fs.realpath", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); reads(field(arg(1), encoding)); coerce(arg(2), ShallowInspect); calls(arg(1), this = prim(undefined), args = [prim(null), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(2), this = prim(undefined), args = [prim(null), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(1), this = prim(undefined), args = [runtime_error], throws = host); calls(arg(2), this = prim(undefined), args = [runtime_error], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_realpath_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
+    realpath_callback(path_value, arg1, arg2, "lstat")
+}
+
+/// The function that `fs.realpath` carries as `native`. The record sits here
+/// because the realm manifest finds it by the path of its body's own module.
+pub(crate) fn realpath_native_info() -> *const crate::closure::JsFunctionInfo {
+    crate::fn_info!(#[realm("node:fs.realpath.native")] export crate::fs::callbacks::fs_realpath_native, 3; with_declared(3))
+}
+
+/// The function that `fs.realpathSync` carries as `native`.
+pub(crate) fn realpath_sync_native_info() -> *const crate::closure::JsFunctionInfo {
+    crate::fn_info!(#[realm("node:fs.realpathSync.native")] export crate::fs::callbacks::fs_realpath_sync_native, 2; with_declared(2))
+}
+
+/// `fs.realpath.native(path[, options], callback)`: `realpath` of the system.
+extern "C" fn fs_realpath_native(
+    _closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    path_value: f64,
+    arg1: f64,
+    arg2: f64,
+) -> f64 {
+    realpath_callback(path_value, arg1, arg2, "realpath")
+}
+
+/// `fs.realpathSync.native(path[, options])`.
+extern "C" fn fs_realpath_sync_native(
+    _closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    path_value: f64,
+    options: f64,
+) -> f64 {
+    crate::fs::js_fs_realpath_promises_dispatch(path_value, options)
+}
+
+fn realpath_callback(path_value: f64, arg1: f64, arg2: f64, syscall: &'static str) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
     let options = if extract_closure_ptr(arg1).is_null() {
@@ -772,7 +808,7 @@ pub extern "C" fn js_fs_realpath_callback(path_value: f64, arg1: f64, arg2: f64)
         f64::from_bits(TAG_UNDEFINED)
     };
     let cb = callback_or_arg2(arg1, arg2);
-    let value = match crate::fs::js_fs_realpath_value_result(path_value, options, "lstat") {
+    let value = match crate::fs::js_fs_realpath_value_result(path_value, options, syscall) {
         Ok(value) => value,
         Err(err_val) => {
             unsafe { call_cb_err2(cb, err_val.value()) };
