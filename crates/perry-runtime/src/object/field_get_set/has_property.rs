@@ -1180,7 +1180,7 @@ unsafe fn object_string_key_has_property(
     // [[HasProperty]], while a public computed key such as `"#name"` is a
     // normal String property. A private field (#11791) is not a property
     // either: `ordinary_has_property` reads its entry where it finds the key.
-    let class_id = (*obj_ptr).class_id;
+    let class_id = crate::object::class_registry::member_class_id((*obj_ptr).class_id);
     if class_id != 0 {
         let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         if let Some(b) = crate::string::js_string_key_bytes(key_val, &mut sso)
@@ -1496,12 +1496,12 @@ unsafe fn ordinary_has_property(
                     if let Some(decl_proto) = declared_proto {
                         let decl_ptr = (decl_proto.to_bits() & crate::value::POINTER_MASK)
                             as *const ObjectHeader;
-                        // The decl-proto object is allocated WITH the class's own id
-                        // (`js_object_alloc(class_id, 0)`), so re-resolving it from the
-                        // proto itself yields the same pointer — hopping again would
-                        // spin. Stop at the self-edge; the decl-proto records a real
+                        // A prototype object whose band keeps the class's own id
+                        // resolves to itself here, and hopping again would spin.
+                        // Stop at the self-edge; the decl-proto records a real
                         // static `[[Prototype]]` to its parent, which the walk above
-                        // follows on the next turn.
+                        // follows on the next turn. (A compiled class's prototype
+                        // carries its holder id and resolves to nothing.)
                         if !decl_ptr.is_null() && decl_ptr != cur {
                             cur = decl_ptr;
                             continue;
@@ -1522,7 +1522,8 @@ unsafe fn ordinary_has_property(
     if super::super::prototype_chain::object_static_prototype(obj_ptr as usize).is_none()
         && let Some(name) = key_name
     {
-        let class_id = unsafe { (*obj_ptr).class_id };
+        let class_id =
+            unsafe { crate::object::class_registry::member_class_id((*obj_ptr).class_id) };
         if class_id != 0
             && crate::object::shapes::receiver_has_class_identity(obj_ptr)
             && super::super::native_module::class_instance_has_method(class_id, name)

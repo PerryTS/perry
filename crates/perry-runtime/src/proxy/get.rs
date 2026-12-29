@@ -47,13 +47,13 @@ fn proxy_get_with_receiver_impl(
     // that is already a string (the overwhelmingly common `proxy.foo` case) or
     // a symbol is left untouched, so this only pays `ToPropertyKey` for the
     // numeric / object-index forms.
-    let key = {
-        let is_string_key = crate::value::is_string_bits(key.to_bits());
-        if is_string_key || unsafe { crate::symbol::js_is_symbol(key) } != 0 {
-            key
-        } else {
-            unsafe { crate::object::js_to_property_key(key) }
-        }
+    let (key, symbol_key) = if crate::value::is_string_bits(key.to_bits()) {
+        (key, false)
+    } else if unsafe { crate::symbol::js_is_symbol(key) } != 0 {
+        (key, true)
+    } else {
+        let key = unsafe { crate::object::js_to_property_key(key) };
+        (key, unsafe { crate::symbol::js_is_symbol(key) } != 0)
     };
     let (target, handler, revoked) = entry(id)
         .map(|e| (e.target, e.handler, e.revoked))
@@ -139,6 +139,17 @@ fn proxy_get_with_receiver_impl(
         )
     {
         return value;
+    }
+    // The symbol resolver takes Receiver as an argument (#10481); published,
+    // it would still be armed when the getter's body runs.
+    if symbol_key {
+        return unsafe {
+            crate::symbol::js_object_get_symbol_property_with_receiver(
+                target_h.get_nanbox_f64(),
+                key_h.get_nanbox_f64(),
+                receiver.get_nanbox_f64(),
+            )
+        };
     }
     // Ordinary target getters and further prototype hops must keep Receiver.
     // Clear/restore the override around the operation; getters and Proxy hops

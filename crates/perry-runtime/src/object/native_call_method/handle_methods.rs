@@ -1117,7 +1117,7 @@ pub(super) unsafe fn dispatch_handle(
             // first if no read has built it yet. A runtime assignment
             // (`C.prototype.m = f`) or delete is a property write on that
             // object, so the chain sees it like any other key.
-            let class_id = (*obj).class_id;
+            let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
             // #11919 P0: a native-payload family's prototype method, for a
             // call that did not come through a method site (the site miss
             // answers those before the tower).

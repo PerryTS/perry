@@ -53,7 +53,10 @@ fn proxy_receiver_get(raw_addr: u64, key: *const crate::StringHeader) -> Option<
         return None;
     }
     let key_f64 = f64::from_bits(crate::value::js_nanbox_string(key as i64).to_bits());
-    let v = crate::proxy_hooks::proxy_get(boxed, key_f64);
+    // A read that comes from an object below has published it as the receiver;
+    // the handler's getter and the trap are entered with none armed.
+    let receiver = super::accessor_receiver_or(boxed);
+    let v = crate::proxy_hooks::proxy_get_with_receiver(boxed, key_f64, receiver);
     Some(JSValue::from_bits(v.to_bits()))
 }
 
@@ -753,7 +756,7 @@ fn get_field_by_name_past_data_probe(
                     && (*gc_hdr)._reserved & LANE_BLOCKING == 0
                 {
                     let o = raw as *const ObjectHeader;
-                    let class_id = (*o).class_id;
+                    let class_id = crate::object::class_registry::member_class_id((*o).class_id);
                     if class_id != 0
                         && class_id != super::super::native_module::NATIVE_MODULE_CLASS_ID
                     {
@@ -1314,7 +1317,7 @@ fn get_field_by_name_past_data_probe(
                 // own property, so it answers before the pinned parent too
                 // (#15178: `static get min()` on a function-local
                 // `class Second extends ns.Field` ran Field's getter).
-                let class_id = (*obj).class_id;
+                let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
                 if class_id != 0 && !want.starts_with(b"#") {
                     let receiver =
                         f64::from_bits(crate::value::js_nanbox_pointer(obj as i64).to_bits());

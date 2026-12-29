@@ -789,7 +789,7 @@ fn class_object_class_id(value: f64) -> Option<u32> {
         return None;
     }
     let obj = crate::value::JSValue::from_bits(value.to_bits()).as_pointer::<ObjectHeader>();
-    let class_id = js_object_get_class_id(obj);
+    let class_id = crate::object::object_member_class_id(obj);
     if class_id != 0 && is_class_id_registered(class_id) {
         Some(class_id)
     } else {

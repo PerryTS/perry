@@ -28,7 +28,7 @@ unsafe fn construct_class_object_entry(
     let args = unsafe { scope.root_args_raw(args_ptr, args_len) };
     let obj = crate::value::JSValue::from_bits(class_handle.get_nanbox_f64().to_bits())
         .as_pointer::<ObjectHeader>();
-    let class_cid = js_object_get_class_id(obj);
+    let class_cid = crate::object::object_member_class_id(obj);
     // The template's own record, named by the class object; an image
     // static, so it stays put across every allocation below.
     let cell = unsafe { super::super::field_get_set::class_object_template_cell(obj) };

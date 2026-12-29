@@ -144,7 +144,7 @@ pub(super) fn al_set_length(recv: f64, len: i64) {
     // throw.
     {
         let raw = raw_addr as *const crate::object::ObjectHeader;
-        let class_id = crate::object::js_object_get_class_id(raw);
+        let class_id = crate::object::object_member_class_id(raw);
         // SAFETY: a nonzero class id means `raw` is a live ordinary object;
         // nothing between here and the lookup allocates.
         let own_length = class_id != 0

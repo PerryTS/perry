@@ -27,7 +27,7 @@ pub(crate) fn install_methods_on_existing_object(
     let scope = crate::gc::RuntimeHandleScope::new();
     let obj_handle = scope.root_raw_mut_ptr(obj);
     let this_handle = scope.root_nanbox_f64(this_value);
-    let class_id = crate::object::js_object_get_class_id(obj);
+    let class_id = crate::object::object_member_class_id(obj);
 
     let mut on_method: Option<crate::gc::RuntimeHandle<'_>> = None;
     for (name, func) in methods {

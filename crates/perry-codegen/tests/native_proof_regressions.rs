@@ -16936,8 +16936,7 @@ fn nested_same_shape_object_writes_version_one_through_four_fields() {
             let mut in_fast_block = false;
             for line in ir.lines() {
                 if let Some(label) = line.strip_suffix(':')
-                    && !label.starts_with(char::is_whitespace)
-                    && !label.contains(' ')
+                    && !(label.starts_with(char::is_whitespace) || label.contains(' '))
                 {
                     in_fast_block = label.starts_with("object_array_write.loop.fast.");
                     continue;

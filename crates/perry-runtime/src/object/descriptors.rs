@@ -370,7 +370,7 @@ unsafe fn own_property_ordinary(obj_value: f64, key_value: f64) -> Option<OwnPro
                         );
                         return OwnProperty::data(proto, false, false, false);
                     }
-                    let class_id = super::js_object_get_class_id(class_obj);
+                    let class_id = crate::object::object_member_class_id(class_obj);
                     if let Some((acc, attrs)) =
                         super::class_registry::class_dynamic_static_accessor_descriptor_bytes(
                             class_id,

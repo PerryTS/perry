@@ -2313,7 +2313,8 @@ unsafe fn native_call_method_tower_keyed(
                         // instead of carrying a bound enumerable own closure (#8953).
                         // A class method or explicit per-instance prototype wins; only
                         // the ordinary class chain reaches Array.prototype here.
-                        let class_id = (*obj).class_id;
+                        let class_id =
+                            crate::object::class_registry::member_class_id((*obj).class_id);
                         if method_name != "fill"
                             || super::prototype_chain::object_static_prototype(obj as usize)
                                 .is_some()
@@ -2354,7 +2355,7 @@ unsafe fn native_call_method_tower_keyed(
         if let Some(result) = class_holder::call_class_instance_member(
             &object_handle,
             &arg_handles,
-            (*obj).class_id,
+            crate::object::class_registry::member_class_id((*obj).class_id),
             &key,
             method_name,
             args_ptr,

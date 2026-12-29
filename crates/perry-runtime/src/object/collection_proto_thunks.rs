@@ -553,7 +553,8 @@ pub(crate) fn render_incompatible_receiver(bits: u64) -> String {
                 if own.is_some_and(|value| overrides(value.bits())) {
                     return "[object Object]".to_string();
                 }
-                let cid = unsafe { (*obj).class_id };
+                // The name of the class, for its prototype object as well.
+                let cid = crate::object::object_member_class_id(obj);
                 if cid != 0
                     && let Some(name) = crate::object::class_name_for_id(cid)
                     && !name.is_empty()

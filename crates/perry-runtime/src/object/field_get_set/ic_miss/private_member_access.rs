@@ -342,7 +342,7 @@ fn static_template_brand(obj: f64, declaring_class_id: u32) -> bool {
         return false;
     }
     let object = JSValue::from_bits(obj.to_bits()).as_pointer::<ObjectHeader>();
-    !object.is_null() && js_object_get_class_id(object) == declaring_class_id
+    !object.is_null() && crate::object::object_member_class_id(object) == declaring_class_id
 }
 
 /// If the lexical class evaluation can be recovered from `brand_owner`,

@@ -579,7 +579,7 @@ unsafe fn define_append_transition_eligible(
         );
         return false;
     }
-    let class_id = (*obj).class_id;
+    let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
     // A class INSTANCE is eligible — the `[[Set]]` tail already learns and
     // replays transition edges for class receivers. A class OBJECT is not: its
     // writes must reach the `mirror_class_object_static_write` completions.

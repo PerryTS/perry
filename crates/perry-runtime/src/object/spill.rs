@@ -518,8 +518,15 @@ fn note_learned_inline_fields(obj_ptr: usize, class_id: u32, needed_fields: u32)
     if class_id == 0 || needed_fields > LEARNED_INLINE_MAX_FIELDS {
         return;
     }
-    // Declared and function-class prototype objects carry the INSTANCE class
-    // id so reflection and prototype dispatch can recover their owner. Their
+    // A compiled class's prototype object carries its holder id, which is no
+    // class's: nothing is learned from it.
+    if (crate::object::shapes::SHAPE_ID_BASE..crate::object::shapes::SHAPE_ID_END)
+        .contains(&class_id)
+    {
+        return;
+    }
+    // The prototype objects of the other class-id bands and of function
+    // classes carry the INSTANCE class id. Their
     // own storage width is unrelated to an instance's field layout: a class
     // with eight instance fields can easily have dozens of prototype methods.
     // Learning from that spill makes later instances allocate at the
@@ -607,10 +614,11 @@ mod tests {
     #[test]
     fn prototype_spills_do_not_teach_instance_inline_width() {
         let _lock = crate::gc::global_side_table_test_lock();
-        const DECLARED_CID: u32 = 0x6B45_5A11;
-        const FUNCTION_CID: u32 = 0x6B45_5A12;
+        const DECLARED_CID: u32 = 0x2B45_5A11;
+        const FUNCTION_CID: u32 = 0x2B45_5A12;
 
-        let declared_proto = js_object_alloc(DECLARED_CID, 0);
+        let declared_proto =
+            js_object_alloc(crate::object::class_registry::holder_id(DECLARED_CID), 0);
         crate::object::class_decl_prototype_object_root_store(DECLARED_CID, declared_proto);
         overflow_set(declared_proto as usize, 12, crate::value::TAG_UNDEFINED);
         assert_eq!(

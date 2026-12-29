@@ -1137,6 +1137,14 @@ pub(crate) fn class_decl_prototype_link_store(
     class_id: u32,
     proto: *mut super::ObjectHeader,
 ) -> *mut super::ObjectHeader {
+    // A compiled class's prototype object carries the holder id, never the
+    // class's own id (`class_registry::holder_id`).
+    debug_assert!(
+        proto.is_null()
+            || super::class_registry::holder_id(class_id) == class_id
+            || unsafe { (*proto).class_id } != class_id,
+        "class {class_id}'s prototype object carries the class's own id"
+    );
     let previous = class_decl_prototype_link(class_id);
     let closure = class_value_ptr(class_id);
     let bits = crate::value::POINTER_TAG | (proto as u64 & crate::value::POINTER_MASK);
@@ -1694,7 +1702,7 @@ pub(crate) fn run_static_accessor_at(home: f64, this: f64, body: impl FnOnce() -
     if branded {
         let class_id = if super::class_registry::is_class_object_value(home) {
             let object = crate::JSValue::from_bits(home.to_bits()).as_pointer();
-            super::js_object_get_class_id(object)
+            crate::object::object_member_class_id(object)
         } else {
             super::class_ref_id(home).unwrap_or(0)
         };

@@ -1007,9 +1007,9 @@ pub(crate) unsafe fn prototype_from_template<'s>(
 ) -> Option<crate::gc::RuntimeHandle<'s>> {
     let cell = class_object_template_cell(class)?;
     let (field_count, final_shape, fills, proto_id) = cell.proto_template()?;
-    if crate::object::shapes::stable_declared_linked_proto_id(class_id, parent_proto)
-        != Some(proto_id)
-    {
+    // The prototype object is no instance of the class: its link has the
+    // class-less identity.
+    if crate::object::shapes::stable_function_link_identity(parent_proto) != Some(proto_id) {
         return None;
     }
     #[cfg(test)]
@@ -1018,7 +1018,10 @@ pub(crate) unsafe fn prototype_from_template<'s>(
     // returned, and a handle cannot outlive the scope that rooted it.
     let class = out.root_raw_mut_ptr(class);
     let parent = out.root_nanbox_u64(parent_proto);
-    let proto = out.root_raw_mut_ptr(crate::object::js_object_alloc(class_id, field_count));
+    let proto = out.root_raw_mut_ptr(crate::object::js_object_alloc(
+        crate::object::class_registry::holder_id(class_id),
+        field_count,
+    ));
     // The links `class_evaluation_prototype_value` makes, written into the
     // prototype's meta record directly: its evaluation (lexical owner) and its
     // [[Prototype]], whose identity the final shape already names.
@@ -1094,9 +1097,7 @@ pub(crate) unsafe fn record_prototype_template(
     if !cell.owned() || cell.get(W_CLASS_SETTLED) == 0 || cell.get(W_PROTO_SHAPE) != 0 {
         return;
     }
-    let Some(proto_id) =
-        crate::object::shapes::stable_declared_linked_proto_id(class_id, parent_proto)
-    else {
+    let Some(proto_id) = crate::object::shapes::stable_function_link_identity(parent_proto) else {
         return;
     };
     let Some(d) = crate::object::shapes::object_shape_descriptor(proto) else {
@@ -1188,7 +1189,7 @@ pub(crate) unsafe fn evaluation_chain_lost_method(
     {
         return false;
     }
-    let class_id = (*obj).class_id;
+    let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
     // The evaluation's class object names the template: `obj`'s own brand
     // (an evaluation prototype, or an instance of one evaluation).
     let template_cell =
@@ -1223,7 +1224,7 @@ pub(crate) unsafe fn evaluation_chain_lost_method(
             let proto = proto.as_pointer::<ObjectHeader>();
             if crate::value::addr_class::try_read_gc_header(proto as usize)
                 .is_some_and(|h| crate::gc_type_is_object!(h.obj_type))
-                && (*proto).class_id == class_id
+                && (*proto).class_id == crate::object::class_registry::holder_id(class_id)
                 && intact(proto)
             {
                 return false;

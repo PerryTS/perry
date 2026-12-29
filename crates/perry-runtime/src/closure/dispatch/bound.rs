@@ -51,7 +51,7 @@ pub(crate) unsafe fn bound_method_source_func_ptr(closure: *const ClosureHeader)
         crate::object::is_class_object_value(receiver).then(|| {
             let obj = crate::value::JSValue::from_bits(receiver.to_bits())
                 .as_pointer::<crate::object::ObjectHeader>();
-            crate::object::js_object_get_class_id(obj)
+            crate::object::object_member_class_id(obj)
         })
     });
     static_class_id
@@ -76,7 +76,7 @@ unsafe fn init_bound_native_receiver(
     if receiver_object.is_pointer() && receiver.to_bits() != namespace_obj.to_bits() {
         let address = receiver_object.as_pointer::<u8>() as usize;
         if matches!(crate::value::addr_class::try_read_gc_header(address), Some(header) if crate::gc_type_is_object!(header.obj_type))
-            && crate::object::js_object_get_class_id(address as *const crate::object::ObjectHeader)
+            && crate::object::object_member_class_id(address as *const crate::object::ObjectHeader)
                 != crate::object::NATIVE_MODULE_CLASS_ID
         {
             let class = js_closure_get_capture_f64(closure, 3) as u32;

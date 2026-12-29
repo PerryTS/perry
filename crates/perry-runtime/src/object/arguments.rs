@@ -1095,10 +1095,13 @@ pub(crate) unsafe fn arguments_object_get_field(
                 let closure =
                     (acc.get & crate::value::POINTER_MASK) as *const crate::closure::ClosureHeader;
                 if !closure.is_null() {
-                    // An accessor on the arguments object runs with it as `this`.
-                    let this = crate::closure::JsThis::from_f64(crate::value::js_nanbox_pointer(
-                        obj as i64,
-                    ));
+                    // An accessor on the arguments object runs with it as
+                    // `this`, or with the object that inherits from it.
+                    let this = crate::closure::JsThis::from_f64(
+                        super::field_get_set::accessor_receiver_or(
+                            crate::value::js_nanbox_pointer(obj as i64),
+                        ),
+                    );
                     let value = crate::closure::js_closure_call0(closure, this);
                     return Some(JSValue::from_bits(value.to_bits()));
                 }

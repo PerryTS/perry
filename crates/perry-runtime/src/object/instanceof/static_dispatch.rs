@@ -1105,7 +1105,7 @@ fn native_instanceof(
         }
 
         if class_id == crate::error::CLASS_ID_ERROR {
-            let obj_class_id = (*obj_ptr).class_id;
+            let obj_class_id = crate::object::class_registry::member_class_id((*obj_ptr).class_id);
             if extends_builtin_error(obj_class_id) {
                 return true_val;
             }
