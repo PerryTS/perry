@@ -4,7 +4,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 
@@ -88,10 +87,8 @@ def main():
         io = run('stdio-' + name, [executable, 'stdio', out / 'closed-stdio.wasm'], instruments, payload)
         assert io.stdout == payload and b'PASS P3 command: exact native stdio completed' in io.stderr
         if moving:
-            diagnostics = results.stderr.decode() + io.stderr.decode()
-            assert sum(map(int, re.findall(r'\bcopied_objects=(\d+)', diagnostics))) > 0
-            assert 'evacuation_ok' in diagnostics
-            assert re.search(r'mode=ProtectPages retired_set=#\d+[^\n]*\bbytes_protected=[1-9]\d*', diagnostics)
+            for finished in (results, io):
+                assert gc_stress.collections(finished.stderr.decode())['passed'], 'the stress run did not collect'
 
 
 if __name__ == '__main__':

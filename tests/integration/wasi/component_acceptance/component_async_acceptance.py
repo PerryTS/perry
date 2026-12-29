@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -73,11 +72,7 @@ def main():
         log = (out / (name + ".log")).read_text()
         assert marker in log, "async acceptance subject did not finish"
         if moving:
-            copied = sum(int(n) for n in re.findall(
-                r"\[gc-copy-minor\][^\n]*\bcopied_objects=(\d+)", log))
-            assert copied > 0 and "evacuation_ok" in log, "no verified copying collection ran"
-            protected = re.findall(r"\[gc-fromspace-protect\] mode=ProtectPages retired_set=#\d+[^\n]*\bbytes_protected=([1-9]\d*)", log)
-            assert protected, "no protected from-space pages were observed"
+            assert gc_stress.collections(log)["passed"], "the stress run did not collect"
     identity = {str(p): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in [*executables, out / "clock.wasm", out / "generated/bindings.ts"]}
     (out / "artifact-identity.json").write_text(json.dumps(identity, indent=2) + "\n")

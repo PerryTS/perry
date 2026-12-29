@@ -9,7 +9,6 @@ fixture itself; run it through the build host's normal concurrency gate.
 import argparse
 import json
 import os
-import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -66,13 +65,10 @@ def main():
         if status == 0 and expected is not None:
             if expected not in log.read_text():
                 status = 1
-        if status == 0 and moving:
-            contents = log.read_text()
-            moved = sum(int(value) for value in re.findall(r"\[gc-copy-minor\][^\n]*\bcopied_objects=(\d+)", contents))
-            if moved == 0 or "[gc-fromspace-protect]" not in contents:
-                with log.open("a") as stream:
-                    stream.write("FAIL: moving-GC/quarantine witness was not observed\n")
-                status = 1
+        if status == 0 and moving and not gc_stress.collections(log.read_text())["passed"]:
+            with log.open("a") as stream:
+                stream.write("FAIL: the stress run did not collect\n")
+            status = 1
         results.append({"name": name, "exitCode": status,
                         "seconds": round(time.monotonic() - start, 3), "log": str(log)})
         (output / "results.json").write_text(json.dumps(results, indent=2) + "\n")

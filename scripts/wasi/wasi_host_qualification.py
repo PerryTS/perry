@@ -13,11 +13,11 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests/integration/wasi/component_acceptance"))
+import gc_stress  # noqa: E402
+
 EXIT_CASE = "lifecycle/return-on-exit-false.ts"
 MOVING_CASE = "semantics/context-lifetime.ts"
-MOVING_KNOBS = (
-    "PERRY_GC_INSTRUMENTS", "PERRY_GC_VERIFY_EVACUATION", "PERRY_GC_DIAG",
-)
 P2_PHASES = {
     "rust-guest", "componentize", "bindings", "compile-host", "run-host",
     "compile-host-moving", "run-host-moving",
@@ -56,16 +56,6 @@ def verdict(expected: int, node_exit: int, node_stdout: bytes,
     if normalize(node_stdout) != normalize(perry_stdout):
         errors.append("stdout differs from the pinned Node oracle")
     return errors
-
-
-def moving_witness(stderr: bytes) -> dict:
-    text = stderr.decode("utf-8", errors="replace")
-    copied = sum(map(int, re.findall(r"^\[gc-copy-minor\] ran[^\n]*\bcopied_objects=(\d+)", text, re.M)))
-    checks = len(re.findall(r"^\[gc-verify\].*evacuation_ok", text, re.M))
-    quarantine = bool(re.search(r"^\[gc-fromspace-protect\].*retired_set=", text, re.M))
-    return {"copiedObjects": copied, "evacuationChecks": checks,
-            "quarantineObserved": quarantine,
-            "passed": copied > 0 and checks > 0 and quarantine}
 
 
 def run(command: list[str], log: Path, env: dict, timeout: int) -> tuple[int, bytes, bytes]:
@@ -123,7 +113,7 @@ def main() -> int:
     runtime = args.runtime_dir.resolve()
     env = dict(os.environ, PERRY_RUNTIME_DIR=str(runtime), PERRY_NO_AUTO_OPTIMIZE="1",
                PERRY_CODEGEN_CPU_SLOTS="4")
-    for knob in MOVING_KNOBS:
+    for knob in gc_stress.ENV:
         env.pop(knob, None)
     fixture = ROOT / "tests/parity/node-suite/wasi"
     cases = discover(fixture)
@@ -133,7 +123,7 @@ def main() -> int:
     results = []
     rows_path = output / "p1-results.json"
     for moving, sources in [(False, cases), (True, [fixture / MOVING_CASE])]:
-        case_env = env | ({knob: "1" for knob in MOVING_KNOBS} if moving else {})
+        case_env = env | (gc_stress.ENV if moving else {})
         for source in sources:
             name = source.relative_to(fixture).as_posix()
             directory = output / ("p1-moving" if moving else "p1") / name.removesuffix(".ts")
@@ -148,9 +138,9 @@ def main() -> int:
             if compile_exit == 0:
                 perry_exit, perry_out, perry_err = run([str(executable)], directory / "perry", case_env, 60)
             errors = verdict(expected, node_exit, node_out, compile_exit, perry_exit, perry_out)
-            witness = moving_witness(perry_err) if moving else None
+            witness = gc_stress.collections(perry_err.decode("utf-8", errors="replace")) if moving else None
             if witness is not None and not witness["passed"]:
-                errors.append("moving collection, evacuation verification or quarantine witness missing")
+                errors.append("the stress run did not collect")
             results.append({"name": name, "moving": moving, "expectedExit": expected,
                             "nodeExit": node_exit, "compileExit": compile_exit,
                             "perryExit": perry_exit, "errors": errors, "movingGc": witness,
@@ -172,7 +162,8 @@ def main() -> int:
     p2_witnesses = {}
     for phase in ("run-host-moving", "resources-run-moving", "network-run-moving", "host-resources-run-moving"):
         log = output / "p2" / (phase + ".log")
-        p2_witnesses[phase] = moving_witness(log.read_bytes() if log.is_file() else b"")
+        p2_witnesses[phase] = gc_stress.collections(
+            log.read_text(encoding="utf-8", errors="replace") if log.is_file() else "")
     p2_passed = p2_passed and all(w["passed"] for w in p2_witnesses.values())
     with (output / "command-driver.log").open("wb") as log:
         command = [sys.executable, str(ROOT / "tests/integration/wasi/component_acceptance/component_command_acceptance.py"),
@@ -185,7 +176,8 @@ def main() -> int:
     command_witnesses = {}
     for phase in ("command-moving-run", "command-moving-library-run"):
         log = output / "command" / (phase + ".log")
-        command_witnesses[phase] = moving_witness(log.read_bytes() if log.is_file() else b"")
+        command_witnesses[phase] = gc_stress.collections(
+            log.read_text(encoding="utf-8", errors="replace") if log.is_file() else "")
     commands_passed = (result.returncode == 0 and complete_phases(commands, COMMAND_PHASES)
                        and all(w["passed"] for w in command_witnesses.values()))
     artifacts = [args.perry.resolve(), args.wit.resolve(), args.componentize.resolve()]

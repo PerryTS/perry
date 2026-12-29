@@ -11,7 +11,6 @@ import json
 import os
 from pathlib import Path
 import queue
-import re
 import shutil
 import socket
 import ssl
@@ -142,11 +141,11 @@ def main():
                 process.stdout.close()
                 reader.join(timeout=1)
         diagnostics = (out / (name + "-stderr.log")).read_text()
-        copied = sum(int(n) for n in re.findall(r"\[gc-copy-minor\][^\n]*\bcopied_objects=(\d+)", diagnostics))
-        if moving and (copied == 0 or "[gc-fromspace-protect]" not in diagnostics or "evacuation_ok" not in diagnostics):
+        collections = gc_stress.collections(diagnostics)
+        if moving and not collections["passed"]:
             status = 1
-            failure = "moving GC, quarantine and evacuation verification witnesses required"
-        record(name, status, started, responses=replies, copiedObjects=copied, failure=failure)
+            failure = "the stress run did not collect"
+        record(name, status, started, responses=replies, collections=collections, failure=failure)
 
     for moving in ([False, True] if args.moving_gc else [False]):
         run_env = env.copy()

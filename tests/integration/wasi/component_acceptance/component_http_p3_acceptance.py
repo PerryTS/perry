@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import queue
-import re
 import shutil
 import socket
 import ssl
@@ -269,20 +268,20 @@ def main():
                 finally:
                     process.stdout.close(); reader.join(timeout=1)
             diagnostics = (out / (name + '-stderr.log')).read_text()
-            copied = sum(map(int, re.findall(r'\[gc-copy-minor\][^\n]*\bcopied_objects=(\d+)', diagnostics)))
-            if moving and (copied == 0 or 'evacuation_ok' not in diagnostics or not re.search(r'mode=ProtectPages retired_set=#\d+[^\n]*\bbytes_protected=[1-9]\d*', diagnostics)):
-                status, failure = 1, 'moving GC and protected from-space witnesses required'
-            record(name, status, failure=failure, responses=responses, copiedObjects=copied)
+            collections = gc_stress.collections(diagnostics)
+            if moving and not collections['passed']:
+                status, failure = 1, 'the stress run did not collect'
+            record(name, status, failure=failure, responses=responses, collections=collections)
         concurrent_executable = out / ('concurrent-' + mode)
         run('compile-concurrent-' + mode, [args.perry.resolve(), 'compile', out / 'concurrent.ts', '--no-cache', '--no-auto-optimize', '-o', concurrent_executable], run_env)
         for tls in [False, True]:
             name = ('tls-' if tls else 'plain-') + 'concurrent-' + mode
             status, failure, responses = concurrent_case(concurrent_executable, out, run_env, tls, certificates, name)
             diagnostics = (out / (name + '-stderr.log')).read_text()
-            copied = sum(map(int, re.findall(r'\[gc-copy-minor\][^\n]*\bcopied_objects=(\d+)', diagnostics)))
-            if moving and (copied == 0 or 'evacuation_ok' not in diagnostics or not re.search(r'mode=ProtectPages retired_set=#\d+[^\n]*\bbytes_protected=[1-9]\d*', diagnostics)):
-                status, failure = 1, 'moving GC and protected from-space witnesses required'
-            record(name, status, failure=failure, responses=responses, copiedObjects=copied)
+            collections = gc_stress.collections(diagnostics)
+            if moving and not collections['passed']:
+                status, failure = 1, 'the stress run did not collect'
+            record(name, status, failure=failure, responses=responses, collections=collections)
 
 
 if __name__ == '__main__':
