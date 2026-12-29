@@ -37,7 +37,7 @@
 //! the intended instruction and of every unrelated one — the shadow-stack
 //! lowering's own inline slot addressing emits that exact text, so sixteen
 //! tests reported a stale proof that was never emitted the moment anyone ran
-//! the suite under `PERRY_RS4GC=0`. See [`native_buffer_element_geps`].
+//! the suite under that lowering. See [`native_buffer_element_geps`].
 
 // Every test binary that includes this module uses a different subset of it.
 #![allow(dead_code)]
@@ -565,7 +565,7 @@ entry.0:
     assert!(
         native_buffer_element_geps(body).is_empty(),
         "the shadow frame's inline slot GEPs must not read as buffer accesses \
-         — this is the exact text that turned sixteen `PERRY_RS4GC=0` tests \
+         — this is the exact text that turned sixteen shadow-stack tests \
          red for a reason unrelated to their subject (#7505)"
     );
 }

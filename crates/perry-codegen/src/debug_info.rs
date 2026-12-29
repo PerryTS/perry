@@ -1,10 +1,5 @@
 //! Source-level DWARF line tables under `--debug-symbols` (discussion #9856).
 //!
-//! `clang -g` alone is not enough: without `DICompileUnit`/`DISubprogram`/
-//! `!dbg` metadata in the IR the object has no `.debug_line`, and no debugger
-//! (lldb in Xcode, CodeLLDB in VS Code, gdb) can bind a `file.ts:line`
-//! breakpoint.
-//!
 //! Two halves, deliberately decoupled:
 //!
 //! 1. **Codegen drops markers.** [`mark_expr_location`] runs at the top of

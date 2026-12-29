@@ -113,7 +113,7 @@ keepalive-anchors = []
 # Route every Rust heap allocation through mimalloc (#62) — ~3-5× faster
 # per-alloc than macOS `malloc` on hot paths, at ~140 KB of binary. In
 # `default` (and force-added by the auto-optimize rebuild) so behavior is
-# unchanged everywhere; a size-optimized rebuild (`PERRY_SIZE_OPT=z|s`)
+# unchanged everywhere; a size-optimized rebuild
 # leaves it off and falls back to the system allocator. The #6882 VM-tag
 # retag rides the same gate (it only exists to label mimalloc's mappings).
 alloc-mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]

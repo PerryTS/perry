@@ -86,10 +86,8 @@ pub(super) fn configure(
     }
     args.target = apply_libc_to_target(args.target.take(), args.libc.as_deref())?;
 
-    // `--source-root`: bake module source paths relative to a root so the
-    // output does not depend on the build directory. Held for the whole compile:
-    // HIR lowering, wrapper generation and codegen all read the process-global
-    // remap.
+    // Held for the whole compile: HIR lowering, wrapper generation and codegen
+    // all read the process-global remap.
     let _source_remap = match args.source_root.as_deref() {
         Some(root) => {
             let canonical_root = fs::canonicalize(root)

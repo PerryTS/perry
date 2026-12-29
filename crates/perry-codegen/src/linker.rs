@@ -88,9 +88,9 @@ static CLANG_PROBE: OnceLock<Option<String>> = OnceLock::new();
 /// #509. And because the *directory* is recorded nowhere, #7144 could put every
 /// compile's `.ll` in a directory of its own and delete it again.
 ///
-/// **`--debug-symbols` is not an exception.** `-g` might be assumed to pull the `.ll`'s absolute path plus
-/// `DW_AT_comp_dir` into DWARF, which would make the file part of the
-/// shipped object and force it to persist at a stable path. Measured on a real
+/// **`--debug-symbols` is not an exception.** `-g` was assumed to pull the `.ll`'s absolute path plus
+/// `DW_AT_comp_dir` into DWARF, which would have made the file part of the
+/// shipped object and forced it to persist at a stable path. Measured on a real
 /// Perry module (Apple clang 21, `-target x86_64-unknown-linux-gnu` and
 /// `aarch64-unknown-linux-gnu`): the `-g` object is **byte-identical** to the
 /// one without it and carries **no `.debug_*` sections at all**. Perry's codegen
@@ -113,7 +113,7 @@ struct TempFilePolicy {
     /// plan alongside it. The only input that changes the files' lifetime.
     keep: bool,
     /// `--debug-symbols` — clang gets `-g`. Carried here only so the flag
-    /// is a parameter rather than a probe buried in plan construction; it
+    /// is a parameter rather than an env probe buried in plan construction; it
     /// deliberately does **not** affect cleanup (see `TEMP_NONCE_COUNTER`).
     debug_symbols: bool,
     /// `-O3` for this input, whatever the size-oriented default is.
