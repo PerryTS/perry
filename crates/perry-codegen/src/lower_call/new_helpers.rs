@@ -1090,6 +1090,10 @@ pub(crate) fn ctor_chain_uses_new_target(ctx: &FnCtx<'_>, class: &Class) -> bool
 /// where the synthesized object-literal constructor's only `ret` is the
 /// `TAG_UNDEFINED` constant.
 ///
+/// The second compare is for a derived constructor compiled as a function,
+/// which returns its `this`: the runtime's answer for `this` is `this`, and
+/// rebinding the private brand from `this` to itself changes nothing (#17663).
+///
 /// The slow arm is byte-for-byte the previous emission, so derived-constructor
 /// `TypeError`s, `return new Promise(…)`, arguments objects and arrays all keep
 /// the runtime's answer. Skipping the call cannot lose a relocation either:
@@ -1110,7 +1114,10 @@ pub(crate) fn emit_ctor_return_override(
         let blk = ctx.block();
         let bits = blk.bitcast_double_to_i64(ctor_ret);
         let is_undef = blk.icmp_eq(crate::types::I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);
-        blk.cond_br(&is_undef, &merge_label, &override_label);
+        let this_bits = blk.bitcast_double_to_i64(obj_box);
+        let is_this = blk.icmp_eq(crate::types::I64, &bits, &this_bits);
+        let keeps = blk.or(crate::types::I1, &is_undef, &is_this);
+        blk.cond_br(&keeps, &merge_label, &override_label);
     }
     ctx.current_block = override_idx;
     let is_derived_lit = if is_derived { "1" } else { "0" };
