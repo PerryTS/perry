@@ -2076,6 +2076,12 @@ fn collect_module_one(
                 }
             }
         } else {
+            if import.source == "perry/ads" && !import.type_only {
+                anyhow::bail!(
+                    "`perry/ads`, imported by {}, was removed because it never showed ads.",
+                    canonical.display()
+                );
+            }
             // Could not resolve - might be a Node.js builtin or missing module
             // Generated inputs must fail at collection time. Continuing with
             // an empty binding makes a stale/missing preparation step look

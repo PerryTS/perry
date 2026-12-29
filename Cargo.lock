@@ -5131,16 +5131,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "perry-ext-ads"
-version = "0.5.1663"
-dependencies = [
- "block2",
- "objc2",
- "objc2-foundation",
- "perry-ffi",
-]
-
-[[package]]
 name = "perry-ext-argon2"
 version = "0.5.1663"
 dependencies = [
