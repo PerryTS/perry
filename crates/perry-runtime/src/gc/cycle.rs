@@ -1146,6 +1146,14 @@ impl GcCycleState {
         self.valid_ptrs = Some(ValidPointerSet::for_cycle(malloc_swept));
         if self.minor.is_none() {
             begin_full_trace();
+            if crate::pheap::sweep::judging() {
+                // The ids the marker met: this trace does not read the old
+                // cells that hold them.
+                let valid_ptrs = self.valid_ptrs.as_ref().expect("valid pointer set built");
+                for id in crate::pheap::cmark::take_ids() {
+                    super::full_trace::observe_handle(id, valid_ptrs);
+                }
+            }
         }
         if DIAGNOSTICS {
             trace_phase_record(&mut self.trace, "build_valid_pointer_set", phase_start)

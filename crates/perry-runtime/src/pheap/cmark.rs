@@ -97,6 +97,9 @@ pub const SAB_NOPROMOSLOTS: u16 = 2048;
 /// starting collection.
 pub const SAB_NOMALLOC: u16 = 4096;
 
+/// `noids`: the marker drops the handle ids it meets.
+pub const SAB_NOIDS: u16 = 8192;
+
 /// WHAT THE CLOSING STEP MAY FEED THE MARKER (`PHEAP_CMARK_OWED`, a list of
 /// the names in [`Cm::read_env`]).
 /// By the snapshot argument the marker is owed nothing at the end; the
@@ -314,6 +317,16 @@ pub(super) struct Cm {
     malloc_later: Vec<usize>,
     /// Malloc cells the marker marked.
     pub malloc_cells: u64,
+    /// HANDLE IDS (Fetch, the shared pool). An id is no address: its record is
+    /// a table row the provider releases when a full trace met no word that
+    /// names it. Every id the marker reads in a cell or takes from the log, and
+    /// every id the starting collection meets, is noted here and offered to the
+    /// provider in the trace that ends the cycle. An id registered since the
+    /// last such trace is young there and needs no word. Raw words count too,
+    /// so a small number can keep an id for a cycle.
+    ids: Vec<u64>,
+    /// A provider was registered at t0.
+    ids_on: bool,
     /// Bytes of old cells scanned and bytes handed out by refills since t0
     /// (the slice rule: scanned >= handed at every refill).
     pub scanned: usize,
@@ -398,6 +411,8 @@ impl Cm {
         malloc_range: NO_MALLOC,
         malloc_later: Vec::new(),
         malloc_cells: 0,
+        ids: Vec::new(),
+        ids_on: false,
         scanned: 0,
         handed: 0,
         old_unmarked: Vec::new(),
@@ -464,6 +479,7 @@ impl Cm {
                     "noweakread" | "noweaklog" => SAB_NOWEAKLOG,
                     "nopromoslots" => SAB_NOPROMOSLOTS,
                     "nomalloc" => SAB_NOMALLOC,
+                    "noids" => SAB_NOIDS,
                     _ => 0,
                 };
             }
@@ -623,6 +639,10 @@ fn shade(cm: &mut Cm, t: Target) -> bool {
 /// the start of an old cell (the reference form is `header + GC_HEADER_SIZE`).
 #[inline]
 fn visit_word(cm: &mut Cm, word: u64) {
+    if cm.ids_on && crate::gc::is_provider_word(word) {
+        push_id(cm, word);
+        return;
+    }
     let a = word_addr(word);
     if a & 7 != 0 || a < PAGE {
         return;
@@ -634,6 +654,35 @@ fn visit_word(cm: &mut Cm, word: u64) {
     } else if header >= cm.malloc_range.0 && header <= cm.malloc_range.1 {
         visit_malloc(cm, header);
     }
+}
+
+/// Note a handle id. When the list is full its repeats go first, so it stays
+/// within twice the number of ids that exist.
+fn push_id(cm: &mut Cm, word: u64) {
+    if cm.ids.len() == cm.ids.capacity() {
+        cm.ids.sort_unstable();
+        cm.ids.dedup();
+    }
+    cm.ids.push(word & ADDRESS_BITS);
+}
+/// The starting collection met the handle word `bits`.
+pub fn note_id(bits: u64) {
+    let cm = &mut heap().cm;
+    if cm.ids_on {
+        push_id(cm, bits);
+    }
+}
+/// The ids of the cycle that is ending.
+pub fn take_ids() -> Vec<u64> {
+    let mut ids = std::mem::take(&mut heap().cm.ids);
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+fn note_ids(cm: &mut Cm) {
+    cm.ids = Vec::new();
+    cm.ids_on = cm.sab & SAB_NOIDS == 0 && crate::gc::has_handle_provider();
+    crate::gc::note_handle_ids(cm.ids_on);
 }
 
 /// An address between the lowest and the highest malloc cell of t0: if it is
@@ -1254,6 +1303,7 @@ pub(super) fn at_begin_young(h: &mut Heap) {
     h.cm.spans.clear();
     h.cm.spans.extend(h.regions.iter().map(|s| (s.base, s.n)));
     copy_malloc_registry(&mut h.cm);
+    note_ids(&mut h.cm);
     h.cm.malloc_cells = 0;
     h.cm.stack.clear();
     h.cm.scanned_cells.clear();
@@ -1292,6 +1342,7 @@ pub(super) fn at_finish_young(h: &mut Heap) {
     if h.cm.closing {
         return;
     }
+    crate::gc::note_handle_ids(false);
     h.cm.pushed_at_start = h.cm.stack.len() as u64;
     h.cm.late_left = h.cm.late;
     h.cm.phase = Phase::Marking;
@@ -1776,7 +1827,9 @@ pub(super) fn close(h: &mut Heap) {
     if h.cm.starting {
         h.cm.starting = false;
         STARTING.fetch_sub(1, Relaxed);
+        crate::gc::note_handle_ids(false);
     }
+    h.cm.ids = Vec::new();
     if matches!(h.cm.phase, Phase::Marking | Phase::Done) {
         crate::gc::cmark_log_open(false);
     }
