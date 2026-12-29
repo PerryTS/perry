@@ -279,6 +279,10 @@ pub const NOGPREG: u16 = 512;
 /// The collection does not visit the runtime handle stack / the shadow slots.
 pub const NOHANDLES: u16 = 1024;
 pub const NOSHADOW: u16 = 2048;
+/// Not a fault: `gc::testing::rooted_only` leaves the stack out and names the
+/// live handles instead (`test_visits_handles`).
+#[cfg(any(test, feature = "gc-test-hooks"))]
+pub const LIVE_HANDLES: u16 = 4096;
 
 /// Every `PHEAP_SABOTAGE` word. The scan, the cycle and the heap each decode their own words from it.
 pub const SABOTAGE_WORDS: [&str; 22] = [
@@ -477,11 +481,13 @@ pub(crate) fn handles_dropped() -> bool {
 }
 
 /// Unit tests: this thread's collections read no stack word because the test
-/// chose no mode. The runtime-handle scanner then visits the live handles,
-/// which are stack words on this target.
-#[cfg(all(test, not(target_arch = "wasm32")))]
+/// chose no mode, or because it runs inside `gc::testing::rooted_only`. The
+/// runtime-handle scanner then visits the live handles, which are stack words
+/// on this target.
+#[cfg(all(any(test, feature = "gc-test-hooks"), not(target_arch = "wasm32")))]
 pub fn test_visits_handles() -> bool {
-    mode() == PRECISE && SABOTAGE.get() & NOSTACK == 0
+    let precise = cfg!(test) && mode() == PRECISE && SABOTAGE.get() & NOSTACK == 0;
+    precise || SABOTAGE.get() & LIVE_HANDLES != 0
 }
 
 /// Unit tests: this thread runs in scan mode, as every compiled program does.

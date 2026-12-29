@@ -135,9 +135,9 @@ alloc-mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]
 # knobs is set at run time — an instrument that silently did nothing would
 # turn every gate that relies on it green (CLAUDE.md "gate unable to fail").
 gc-instruments = []
-# The streams tests' moving-collection points (`arena::gc_collect_minor_poisoning_from_space`)
-# poison the from-space they retire, in debug and release test builds alike and
-# whatever `PERRY_GC_PROTECT_FROMSPACE` says. Enable ONLY from [dev-dependencies].
+# The collections of `gc::testing::rooted_only`, which read no stack word: the
+# runtime lists its live handles for them, a cost no shipped build may carry.
+# For test crates. Enable ONLY from [dev-dependencies].
 gc-test-hooks = []
 # wpfacts contract build (`PERRY_CHECK_CONTRACTS=1` at compile time): check
 # every dynamic operation against the program's `.perry_facts` claims and
