@@ -158,8 +158,7 @@ program under a new number.
 ```
 
 `checkForUpdate` returns `null` when there is nothing newer or no entry for this system. Every
-address must begin with `https://`, also after a redirect, except on this computer.
-`installAndRelaunch` checks the hash and the signature again before it replaces the program.
+address must begin with `https://`, except on this computer.
 
 `initUpdater` notices when a new version crashes again and again while it starts, and puts the
 old one back. The settings are `crashLoopThreshold` (default 2), `healthCheckMs` (default one
