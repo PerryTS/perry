@@ -116,7 +116,9 @@ impl Host for TestHost {
     }
     fn trace(&mut self, cell: *mut u8, lo: usize, hi: usize, visit: &mut dyn FnMut(usize, usize)) {
         let c = cell as usize;
-        if hi != usize::MAX {
+        // The calls below and above a run (`for_each_remembered`) are not
+        // ranges of dirty pages.
+        if lo != 0 && hi != usize::MAX {
             self.ranges.push((c, lo, hi));
         }
         for i in 0..slots(total_of(c)) {
@@ -849,7 +851,7 @@ fn large_parents_are_rescanned_by_dirty_page() {
             .iter()
             .any(|&(p, lo, hi)| p == huge && lo <= page && page < hi)
     );
-    assert!(h.ranges.iter().map(|&(_, lo, hi)| hi - lo).sum::<usize>() <= 8 * PAGE);
+    assert_eq!(h.ranges, vec![(huge, page, page + PAGE)]);
     assert_eq!(
         (
             generation_of(c),
@@ -863,6 +865,173 @@ fn large_parents_are_rescanned_by_dirty_page() {
     collect_full(&mut h);
     assert_eq!(committed_bytes(), 0);
     thread_exit();
+}
+
+/// The slot of `c` that is the first one in page `page` of its run.
+fn first_slot(c: usize, page: usize) -> usize {
+    ((c - 16 + page * PAGE).max(slot(c, 0)) - slot(c, 0)).div_ceil(8)
+}
+/// The pages of the ranges asked for since the last call.
+fn pages_scanned(h: &mut TestHost, c: usize) -> Vec<usize> {
+    std::mem::take(&mut h.ranges)
+        .into_iter()
+        .filter(|&(p, ..)| p == c)
+        .flat_map(|(_, lo, hi)| (lo..hi).step_by(PAGE).map(move |a| (a - (c - 16)) / PAGE))
+        .collect()
+}
+
+#[test]
+fn a_dirty_page_stands_for_one_page_of_a_run_of_many_regions() {
+    let big = born_old(5 * REGION, false);
+    let mut h = host(&[big]);
+    // The same page number in every region, the last page of a word of bits,
+    // the first of the next, and the last page that has a slot.
+    let n = REGION / PAGE;
+    let last = (slot(big, slots(total_of(big)) - 1) - (big - 16)) / PAGE;
+    let pages = [3, 63, 64, n + 3, 2 * n + 3, 3 * n + 3, 4 * n + 3, last];
+    let children = pages.map(|page| {
+        let c = young(64, false);
+        store(big, first_slot(big, page), c);
+        c
+    });
+    for expected in [Gen::Survivor, Gen::Old] {
+        collect_young(&mut h);
+        assert_eq!(pages_scanned(&mut h, big), pages);
+        for c in children {
+            assert_eq!(generation_of(c), Some(expected));
+        }
+        check_now(&mut h);
+    }
+    collect_young(&mut h);
+    assert!(h.ranges.is_empty() && remset_len() == 0);
+    // An element replaced by a young cell: its page alone, and the old child
+    // of the slot is not held by the young collection.
+    let c = young(64, false);
+    store(big, first_slot(big, 2 * n + 3), c);
+    collect_young(&mut h);
+    assert_eq!(pages_scanned(&mut h, big), [2 * n + 3]);
+    assert_eq!(generation_of(c), Some(Gen::Survivor));
+    // A slot overwritten by a scalar leaves nothing to keep the run listed.
+    unsafe { *(slot(big, first_slot(big, 2 * n + 3)) as *mut usize) = 0 };
+    collect_young(&mut h);
+    assert_eq!((generation_of(c), remset_len()), (None, 0));
+    // A store whose slot is not known: every page.
+    let c = young(64, false);
+    unsafe { *(slot(big, first_slot(big, n + 9)) as *mut usize) = c };
+    remember_all(big as *mut u8);
+    h.ranges.clear();
+    collect_young(&mut h);
+    let run = large::run_pages(big - 16);
+    assert_eq!(pages_scanned(&mut h, big), (0..run).collect::<Vec<_>>());
+    assert_eq!(generation_of(c), Some(Gen::Survivor));
+    thread_exit();
+}
+
+#[test]
+fn a_young_run_that_becomes_old_lists_the_pages_of_its_young_children() {
+    let big = young(3 * REGION, false);
+    let mut h = host(&[big]);
+    collect_young(&mut h);
+    let n = REGION / PAGE;
+    // Stores into a young parent are not recorded.
+    let children = [1, n + 1, 2 * n + 1].map(|page| {
+        let c = young(64, false);
+        store(big, first_slot(big, page), c);
+        c
+    });
+    assert_eq!(remset_len(), 0);
+    collect_young(&mut h);
+    assert_eq!((generation_of(big), remset_len()), (Some(Gen::Old), 1));
+    h.ranges.clear();
+    check_now(&mut h);
+    collect_young(&mut h);
+    assert_eq!(pages_scanned(&mut h, big), [1, n + 1, 2 * n + 1]);
+    for c in children {
+        assert_eq!(generation_of(c), Some(Gen::Old));
+    }
+    thread_exit();
+}
+
+#[test]
+fn a_run_that_grows_with_dirty_pages_keeps_its_children() {
+    // Growth copies the slots into a larger run: young, or old from birth.
+    for old_copy in [false, true] {
+        let from = born_old(REGION + 7 * PAGE, false);
+        let mut h = host(&[from]);
+        let pages = [2, 300, 515];
+        let children = pages.map(|page| {
+            let c = young(64, false);
+            store(from, first_slot(from, page), c);
+            c
+        });
+        collect_young(&mut h);
+        let to = if old_copy {
+            born_old(2 * REGION, false)
+        } else {
+            young(2 * REGION, false)
+        };
+        for i in 0..slots(total_of(from)) {
+            if read(from, i) != 0 {
+                store(to, i, read(from, i));
+            }
+        }
+        h.roots = vec![to];
+        for _ in 0..2 {
+            check_now(&mut h);
+            collect_young(&mut h);
+        }
+        for (page, c) in pages.into_iter().zip(children) {
+            assert_eq!(read(to, first_slot(to, page)), c);
+            assert_eq!(generation_of(c), Some(Gen::Old));
+        }
+        collect_full(&mut h);
+        assert_eq!(generation_of(from), None);
+        assert_eq!(generation_of(to), Some(Gen::Old));
+        thread_exit();
+    }
+}
+
+/// The dirty bits of a run lie outside its cell, for every size around the
+/// two forms (`large::dirty_words`).
+#[test]
+fn dirty_bits_never_overlap_the_cell() {
+    for pages in [1, 2, 63, 64, 65, 127, 128, 129, 1024, 1025] {
+        for less in [0, 8, 16, 24, 32, 40] {
+            let total = pages * PAGE - less;
+            let c = born_old(total, false);
+            let run = c - 16;
+            let (words, count) = large::dirty_words(run);
+            let (lo, n) = (words as usize, large::run_pages(run));
+            assert!(count * 64 >= n && lo + count * 8 <= run + n * PAGE);
+            assert!(lo + count * 8 <= c && lo >= run + 8 || lo >= c + total);
+            unsafe { std::ptr::write_bytes(slot(c, 0) as *mut u8, 0xff, total - 16) };
+            for p in 0..n {
+                assert!(!remset::is_dirty(run, p), "{total}: page {p}");
+            }
+            remember_all(c as *mut u8);
+            for p in 0..n {
+                assert!(remset::is_dirty(run, p), "{total}: page {p}");
+            }
+            assert_eq!(read(c, slots(total) - 1), usize::MAX);
+            unsafe { std::ptr::write_bytes(slot(c, 0) as *mut u8, 0, total - 16) };
+        }
+    }
+    thread_exit();
+}
+
+/// A store that lists the run and leaves its page clean is an error of the
+/// verifier, whatever other pages are dirty.
+#[test]
+#[should_panic(expected = "is not dirty")]
+fn the_verifier_reports_a_young_child_in_a_clean_page() {
+    let big = born_old(3 * REGION, false);
+    let mut h = host(&[big]);
+    let c = young(64, false);
+    store(big, first_slot(big, 5), c);
+    set_sabotage_dirty(true);
+    store(big, first_slot(big, REGION / PAGE + 5), c);
+    set_sabotage_dirty(false);
+    verify(When::Mutator, Some(&mut h));
 }
 
 #[test]

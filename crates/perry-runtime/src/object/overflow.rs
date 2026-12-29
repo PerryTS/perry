@@ -824,6 +824,30 @@ pub(crate) unsafe fn visit_slots(t: *mut Table, mut visit: impl FnMut(*mut u64))
     }
 }
 
+/// [`visit_slots`] for the slots with an address in `[lo, hi)`: the work is
+/// the entries of that range, whatever the length of the table.
+pub(crate) unsafe fn visit_slots_within(
+    t: *mut Table,
+    (lo, hi): (usize, usize),
+    mut visit: impl FnMut(*mut u64),
+) {
+    let entries = |column: *mut u64| {
+        let entry = |at: usize| {
+            let i = at.saturating_sub(column as usize).div_ceil(8);
+            i.min((*t).length as usize) as u32
+        };
+        entry(lo)..entry(hi)
+    };
+    for i in entries(key_at(t, 0)) {
+        visit(key_at(t, i));
+    }
+    for i in entries(value_at(t, 0)) {
+        if *attrs_at(t, i) & SLOT_REF == 0 {
+            visit(value_at(t, i));
+        }
+    }
+}
+
 /// [`find`] for a property key given as a string value (`key_bits`, 0 when
 /// only the text is at hand) and its text: a property atom key is resolved
 /// to its canonical atom without hashing its bytes.

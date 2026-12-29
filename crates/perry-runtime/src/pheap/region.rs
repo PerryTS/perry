@@ -6,7 +6,7 @@
 //! 520  u16[512] head page of a large tail page
 //! 1544 u64[8]   touched: small page allocated into since the last collection
 //! 1608 u64[8]   small page holds a survivor (age set, mark clear)
-//! 1672 u64[8]   dirty: page of a remembered large run that may hold a young reference
+//! 1672 u64[8]   unused (the dirty bits of a large run are in the run: `large::dirty_words`)
 //! 1736 u64[8]   finalize: small page of kinds with a finalize hook
 //! 1800 u32 free pages, u32 small pages, u32 large pages
 //! ```
@@ -33,7 +33,6 @@ const OFF_KIND: usize = 8;
 const OFF_HEAD: usize = 520;
 pub const TOUCHED: usize = 1544;
 pub const SURVIVOR: usize = 1608;
-pub const DIRTY: usize = 1672;
 pub const FINALIZE: usize = 1736;
 const OFF_COUNTS: usize = 1800;
 /// Pages that carry a pin note (`page::F_PINNED`, `large::L_PINNED` on a

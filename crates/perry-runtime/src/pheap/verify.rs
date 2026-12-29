@@ -19,8 +19,8 @@ use super::classes::{GEOM, PAGE, SMALL_CLASSES};
 use super::large::{L_AGE, L_MARK, LARGE_HDR, run_pages, run_state};
 use super::page::{F_PINNED, F_QUEUED, Page};
 use super::region::{
-    C_FREE, C_LARGE, C_SMALL, DIRTY, FINALIZE, K_FREE, K_HEADER, K_LHEAD, K_LTAIL, K_SMALL, Loc,
-    PAGES, PINNED, REGION, Region, SURVIVOR, TOUCHED,
+    C_FREE, C_LARGE, C_SMALL, FINALIZE, K_FREE, K_HEADER, K_LHEAD, K_LTAIL, K_SMALL, Loc, PAGES,
+    PINNED, REGION, Region, SURVIVOR, TOUCHED,
 };
 use super::{
     GC_FLAG_TENURED, Gen, Heap, Host, Kind, Mode, REMEMBERED, STATES, contains, flags_of,
@@ -359,10 +359,14 @@ fn edges(when: When, host: &mut dyn Host) {
                 remembered,
                 "(d) old cell {c:#x}, slot {slot:#x}, names young {v:#x} and is not remembered"
             );
-            if let Some(run) = run {
+            // Per page: a young child in a clean page of an old run is one
+            // the next young collection does not reach.
+            if let Some((run, page)) =
+                run.and_then(|run| super::remset::dirty_page(run, slot).map(|page| (run, page)))
+            {
                 check!(
-                    Region::of(run).test(DIRTY, (slot / PAGE) % PAGES),
-                    "(d) large cell {c:#x}: page of slot {slot:#x} is not dirty"
+                    super::remset::is_dirty(run, page),
+                    "(d) large cell {c:#x}: page {page} of slot {slot:#x} is not dirty"
                 );
             }
         });

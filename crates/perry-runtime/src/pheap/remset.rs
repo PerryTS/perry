@@ -2,26 +2,38 @@
 //! reference to a cell that is not old.
 //!
 //! One list entry per parent (deduplicated by the `REMEMBERED` header flag);
-//! a remembered small cell is rescanned whole. A large run also keeps a dirty
-//! bit per page in its region header, index `(slot address / 4096) % 512`, so
-//! only pages that took a store are rescanned. For a run that spans several
-//! regions one bit stands for every page with that index.
+//! a remembered small cell is rescanned whole. A large run also keeps one
+//! dirty bit per page of the run, in the run itself (`large::dirty_words`),
+//! so a young collection rescans only the pages that took a store, whatever
+//! the size of the run. A reference slot of a large cell that lies outside
+//! its run (a shape record's word) has no page: it is rescanned whenever the
+//! parent is listed.
 
 use super::classes::PAGE;
-use super::large::run_pages;
-use super::region::{DIRTY, PAGES, Region};
+use super::large::{dirty_words, run_pages};
 use super::{
     GC_FLAG_ARENA, GC_FLAG_TENURED, REMEMBERED, flags_of, heap, is_young_cell, large_run_of,
 };
 
+/// The page of `run` that holds `slot`; `None` for a slot outside the run.
 #[inline]
-fn dirty_index(addr: usize) -> usize {
-    (addr / PAGE) % PAGES
+pub(super) fn dirty_page(run: usize, slot: usize) -> Option<usize> {
+    (slot >= run && slot < run + run_pages(run) * PAGE).then(|| (slot - run) / PAGE)
+}
+
+/// Is page `page` of `run` dirty?
+#[inline]
+pub(super) fn is_dirty(run: usize, page: usize) -> bool {
+    let (words, _) = dirty_words(run);
+    unsafe { *words.add(page / 64) >> (page % 64) & 1 != 0 }
 }
 
 fn list(parent: *mut u8, slot: usize) {
     if let Some(run) = large_run_of(parent) {
-        Region::of(run).set(DIRTY, dirty_index(slot));
+        if let Some(page) = dirty_page(run, slot).filter(|_| !heap().sabotage_dirty) {
+            let (words, _) = dirty_words(run);
+            unsafe { *words.add(page / 64) |= 1u64 << (page % 64) };
+        }
     }
     unsafe {
         let f = flags_of(parent);
@@ -48,9 +60,11 @@ pub fn remember_all(parent: *mut u8) {
         return;
     }
     if let Some(run) = large_run_of(parent) {
-        let r = Region::of(run);
-        for i in 0..run_pages(run).min(PAGES) {
-            r.set(DIRTY, dirty_index(run + i * PAGE));
+        let (words, count) = dirty_words(run);
+        let n = run_pages(run);
+        for w in 0..count {
+            let bits = (n - w * 64).min(64);
+            unsafe { *words.add(w) = u64::MAX >> (64 - bits) };
         }
     }
     list(parent, parent as usize);
@@ -71,11 +85,43 @@ pub fn remset_keep(parent: *mut u8, slot: usize) {
     list(parent, slot);
 }
 
+/// The ranges of dirty pages of `run`, ascending, as addresses; clears the
+/// bits. Work: one word per 64 pages of the run plus one step per range.
+fn take_dirty_ranges(run: usize, ranges: &mut Vec<(usize, usize)>) {
+    let (words, count) = dirty_words(run);
+    let n = run_pages(run);
+    let word = |i: usize| unsafe { *words.add(i / 64) };
+    let mut i = 0;
+    while i < n {
+        let rest = word(i) >> (i % 64);
+        if rest == 0 {
+            i = (i / 64 + 1) * 64;
+            continue;
+        }
+        i += rest.trailing_zeros() as usize;
+        let start = i;
+        loop {
+            // The set bits from `i` up: at most to the end of the word.
+            let ones = (!(word(i) >> (i % 64))).trailing_zeros() as usize;
+            i += ones;
+            if ones == 0 || i % 64 != 0 || i >= n {
+                break;
+            }
+        }
+        ranges.push((run + start * PAGE, run + i * PAGE));
+    }
+    for w in 0..count {
+        unsafe { *words.add(w) = 0 };
+    }
+}
+
 /// Take every remembered parent off the list and call `f(parent, lo, hi)`
 /// for it: scan the reference slots with an address in `[lo, hi)` and call
 /// [`remset_keep`] for those that hold a cell which stays young. A small
-/// cell or malloc object gets one call for the whole object, a large run one
-/// call per range of dirty pages.
+/// cell or malloc object gets one call for the whole object. A large run
+/// gets one call per range of dirty pages, between one call for the slots
+/// below the run and one for the slots above it (slots that are not in the
+/// run have no dirty bit).
 pub fn for_each_remembered(f: &mut dyn FnMut(*mut u8, usize, usize)) {
     let parents = std::mem::take(&mut heap().remset);
     let mut ranges: Vec<(usize, usize)> = Vec::new();
@@ -86,26 +132,13 @@ pub fn for_each_remembered(f: &mut dyn FnMut(*mut u8, usize, usize)) {
             f(parent, 0, usize::MAX);
             continue;
         };
-        let (r, n) = (Region::of(run), run_pages(run));
         ranges.clear();
-        let mut i = 0;
-        while i < n {
-            if !r.test(DIRTY, dirty_index(run + i * PAGE)) {
-                i += 1;
-                continue;
-            }
-            let s = i;
-            while i < n && r.test(DIRTY, dirty_index(run + i * PAGE)) {
-                i += 1;
-            }
-            ranges.push((run + s * PAGE, run + i * PAGE));
-        }
-        for i in 0..n.min(PAGES) {
-            r.clear(DIRTY, dirty_index(run + i * PAGE));
-        }
+        take_dirty_ranges(run, &mut ranges);
+        f(parent, 0, run);
         for &(lo, hi) in &ranges {
             f(parent, lo, hi);
         }
+        f(parent, run + run_pages(run) * PAGE, usize::MAX);
     }
 }
 
@@ -138,13 +171,17 @@ pub fn remset_len() -> usize {
 }
 
 /// Forget every remembered parent (a full collection leaves no young cell).
+/// A dirty bit is set only with its run on the list (`list`), so the listed
+/// runs are all that hold one.
 pub(super) fn clear_all() {
     for p in std::mem::take(&mut heap().remset) {
-        unsafe { *flags_of(p as *mut u8) &= !REMEMBERED };
-    }
-    for s in heap().regions.iter() {
-        for w in 0..PAGES / 64 {
-            unsafe { *Region(s.base).word(DIRTY, w) = 0 };
+        let parent = p as *mut u8;
+        unsafe { *flags_of(parent) &= !REMEMBERED };
+        if let Some(run) = large_run_of(parent) {
+            let (words, count) = dirty_words(run);
+            for w in 0..count {
+                unsafe { *words.add(w) = 0 };
+            }
         }
     }
 }

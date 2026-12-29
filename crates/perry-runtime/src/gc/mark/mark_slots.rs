@@ -17,13 +17,15 @@ pub(in crate::gc) unsafe fn trace_heap_rewrite_slots_in<const DIAGNOSTICS: bool>
     valid_ptrs: &ValidPointerSet,
     worklist: &mut Vec<*mut GcHeader>,
 ) {
-    trace_heap_rewrite_slots_impl::<DIAGNOSTICS, false, false>(
+    trace_heap_rewrite_slots_impl::<DIAGNOSTICS, false, false, false>(
         facts, header, valid_ptrs, worklist, None, KEEP_OFF,
     );
 }
 
 /// No parent is listed by the walk.
 const KEEP_OFF: (usize, usize) = (0, 0);
+/// Every reference slot of the object is read, and may list the parent.
+const WHOLE: (usize, usize) = (0, usize::MAX);
 
 /// [`trace_heap_rewrite_slots`] for a parent that is
 /// old after the young collection now running (a promoted cell, a remembered
@@ -34,6 +36,10 @@ const KEEP_OFF: (usize, usize) = (0, 0);
 /// holders, ephemeron storage and a trace with an active handle observer
 /// skip or reorder slots, so their parent is listed by the caller's walk
 /// over every slot (`pheap_cycle::keep_young_children`).
+///
+/// Only the slots in `keep` are read at all: a remembered large run is
+/// walked one range of dirty pages at a time (`pheap::for_each_remembered`),
+/// and the work of each walk is the slots of that range, not of the run.
 pub(in crate::gc) unsafe fn trace_heap_rewrite_slots_keeping<const DIAGNOSTICS: bool>(
     facts: &TraceFacts,
     header: *mut GcHeader,
@@ -41,9 +47,15 @@ pub(in crate::gc) unsafe fn trace_heap_rewrite_slots_keeping<const DIAGNOSTICS: 
     worklist: &mut Vec<*mut GcHeader>,
     keep: (usize, usize),
 ) -> bool {
-    trace_heap_rewrite_slots_impl::<DIAGNOSTICS, false, false>(
-        facts, header, valid_ptrs, worklist, None, keep,
-    )
+    if keep == WHOLE {
+        trace_heap_rewrite_slots_impl::<DIAGNOSTICS, false, false, false>(
+            facts, header, valid_ptrs, worklist, None, keep,
+        )
+    } else {
+        trace_heap_rewrite_slots_impl::<DIAGNOSTICS, false, false, true>(
+            facts, header, valid_ptrs, worklist, None, keep,
+        )
+    }
 }
 
 /// Only full-cycle drains pass a buffer. The parent's generation and its
@@ -61,7 +73,7 @@ pub(in crate::gc) unsafe fn trace_heap_rewrite_slots_remembering<const DIAGNOSTI
         let user = (header as *mut u8).add(GC_HEADER_SIZE) as usize;
         match crate::gc::barrier::barrier_remembering_parent(user) {
             Some(crate::gc::barrier::RememberingParent::Old) => {
-                trace_heap_rewrite_slots_impl::<DIAGNOSTICS, true, true>(
+                trace_heap_rewrite_slots_impl::<DIAGNOSTICS, true, true, false>(
                     facts,
                     header,
                     valid_ptrs,
@@ -85,7 +97,7 @@ pub(in crate::gc) unsafe fn trace_heap_rewrite_slots_remembering<const DIAGNOSTI
             // would have dropped entries made then: remember its young and
             // malloc children now, as an old parent's.
             None if crate::arena::is_young_large_owner(user) => {
-                trace_heap_rewrite_slots_impl::<DIAGNOSTICS, true, true>(
+                trace_heap_rewrite_slots_impl::<DIAGNOSTICS, true, true, false>(
                     facts,
                     header,
                     valid_ptrs,
@@ -135,6 +147,7 @@ unsafe fn trace_heap_rewrite_slots_impl<
     const DIAGNOSTICS: bool,
     const REMEMBER: bool,
     const OLD_PARENT: bool,
+    const BOUNDED: bool,
 >(
     facts: &TraceFacts,
     header: *mut GcHeader,
@@ -143,6 +156,10 @@ unsafe fn trace_heap_rewrite_slots_impl<
     mut sticky: Option<&mut StickyRememberedSet>,
     keep: (usize, usize),
 ) -> bool {
+    // `BOUNDED` (a range of a remembered large run): only the slots with an
+    // address in `keep` are read. Its own copy of the walk, so that the walk
+    // of a whole object tests nothing for it.
+    let scan = keep;
     #[cfg(test)]
     if (*header).obj_type == GC_TYPE_NATIVE_HANDLE
         && crate::native_payload::callback_sabotage("mark")
@@ -308,7 +325,10 @@ unsafe fn trace_heap_rewrite_slots_impl<
     }
     // An object on a family layout is walked straight from its descriptor's
     // static plan (`static_scan`); every other object takes the generic walk.
-    if super::super::static_scan::static_scan_admissible(header) && !facts.layout_scan_trace {
+    if !BOUNDED
+        && super::super::static_scan::static_scan_admissible(header)
+        && !facts.layout_scan_trace
+    {
         #[cfg(target_family = "wasm")]
         let scan = super::super::object_support::static_scan_of(header, facts.full_trace);
         #[cfg(not(target_family = "wasm"))]
@@ -344,7 +364,7 @@ unsafe fn trace_heap_rewrite_slots_impl<
             return keeps;
         }
     }
-    visit_gc_rewrite_slot_descriptors::<DIAGNOSTICS>(header, |descriptor| unsafe {
+    let on_descriptor = |descriptor| unsafe {
         match descriptor {
             GcMutableSlotDescriptor::PointerFreeRange(range) => {
                 if proxy_trace_active {
@@ -369,7 +389,12 @@ unsafe fn trace_heap_rewrite_slots_impl<
                 }
             }
         }
-    });
+    };
+    if BOUNDED {
+        visit_gc_rewrite_slot_descriptors_within::<DIAGNOSTICS>(header, scan, on_descriptor);
+    } else {
+        visit_gc_rewrite_slot_descriptors::<DIAGNOSTICS>(header, on_descriptor);
+    }
     facts.edge.note_traced_slots(slots_read);
     keeps
 }

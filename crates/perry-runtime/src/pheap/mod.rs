@@ -147,6 +147,9 @@ struct Heap {
     /// `return_empty`, and its off switch (`PHEAP_NO_MADVISE`).
     births_in_gc: u64,
     sabotage_births: bool,
+    /// `PHEAP_SABOTAGE=dirtybit`: a store into a large run lists the run and
+    /// leaves the page of the slot clean (`PHEAP_VERIFY` must report it).
+    sabotage_dirty: bool,
     /// `PHEAP_SABOTAGE=edge`: a young collection's mark stops at a survivor
     /// as if it were old (the cell is neither marked nor scanned). Read only
     /// where a survivor is promoted, never on the path of another edge.
@@ -374,6 +377,7 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     old_at_begin: 0,
     births_in_gc: 0,
     sabotage_births: false,
+    sabotage_dirty: false,
     sabotage_edge: false,
     madvise_calls: 0,
     madvise_bytes: 0,
@@ -417,6 +421,8 @@ impl Heap {
             self.verify |= std::env::var_os("PHEAP_VERIFY").is_some();
             self.sabotage_births |=
                 std::env::var("PHEAP_SABOTAGE").is_ok_and(|v| v.split(',').any(|n| n == "births"));
+            self.sabotage_dirty |= std::env::var("PHEAP_SABOTAGE")
+                .is_ok_and(|v| v.split(',').any(|n| n == "dirtybit"));
             self.sabotage_edge |=
                 std::env::var("PHEAP_SABOTAGE").is_ok_and(|v| v.split(',').any(|n| n == "edge"));
             self.madvise_off |= std::env::var_os("PHEAP_NO_MADVISE").is_some();
@@ -902,6 +908,12 @@ pub fn set_gaps_first(on: bool) {
 /// Tests: switch the birth rule off (`PHEAP_SABOTAGE=births`).
 pub fn set_sabotage_births(on: bool) {
     heap().sabotage_births = on;
+}
+
+/// Tests: stores leave the dirty bit of a large run's page unset
+/// (`PHEAP_SABOTAGE=dirtybit`).
+pub fn set_sabotage_dirty(on: bool) {
+    heap().sabotage_dirty = on;
 }
 
 /// Tests: `PHEAP_POISON`.

@@ -334,6 +334,69 @@ pub(super) unsafe fn visit_gc_rewrite_slot_descriptors<const DIAGNOSTICS: bool>(
     visit_gc_rewrite_slot_descriptors_with::<DIAGNOSTICS, false>(header, visit);
 }
 
+/// [`visit_gc_rewrite_slot_descriptors`] for the reference slots with an
+/// address in `[lo, hi)`: a range of dirty pages of a large run. The work is
+/// the slots of the range plus the descriptors of the object, so the two kinds
+/// that hand out one descriptor per entry of a table without bound are walked
+/// by entry number here. A masked object payload and a scope hand out one per
+/// slot too, but their width is fixed by the program text.
+pub(super) unsafe fn visit_gc_rewrite_slot_descriptors_within<const DIAGNOSTICS: bool>(
+    header: *mut GcHeader,
+    (lo, hi): (usize, usize),
+    mut visit: impl FnMut(GcMutableSlotDescriptor),
+) {
+    let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE);
+    if (*header).gc_flags & GC_FLAG_FORWARDED == 0 {
+        match gc_type_rewrite_descriptor_kind((*header).obj_type) {
+            GcRewriteDescriptorKind::Overflow => {
+                return crate::object::overflow::visit_slots_within(
+                    user_ptr.cast(),
+                    (lo, hi),
+                    |slot| visit(fixed_slot(slot)),
+                );
+            }
+            GcRewriteDescriptorKind::WeakStorage => {
+                let storage = user_ptr as *mut crate::weakref::storage::WeakStorage;
+                let words =
+                    HeapSlotRange::new((*storage).entries().cast(), (*storage).len as usize * 2);
+                let range = words.within((lo, hi));
+                for i in 0..range.slot_count() {
+                    let slot = range.slot(i);
+                    // The key is the first word of the 16-byte entry.
+                    let key = if (slot as usize - words.slots as usize) % 16 == 0 {
+                        slot
+                    } else {
+                        slot.sub(1)
+                    };
+                    if *key != crate::value::TAG_UNDEFINED {
+                        visit(fixed_slot(slot));
+                    }
+                }
+                return;
+            }
+            _ => {}
+        }
+    }
+    visit_gc_rewrite_slot_descriptors::<DIAGNOSTICS>(header, |descriptor| match descriptor {
+        GcMutableSlotDescriptor::Slot(slot) => {
+            if (lo..hi).contains(&(slot.slot as usize)) {
+                visit(descriptor);
+            }
+        }
+        GcMutableSlotDescriptor::Range { range, layout_kind } => {
+            visit(GcMutableSlotDescriptor::Range {
+                range: range.within((lo, hi)),
+                layout_kind,
+            });
+        }
+        GcMutableSlotDescriptor::PointerFreeRange(range) => {
+            visit(GcMutableSlotDescriptor::PointerFreeRange(
+                range.within((lo, hi)),
+            ));
+        }
+    });
+}
+
 /// The whole decoder, for the slot in `object_support`.
 #[cfg(target_family = "wasm")]
 pub(super) unsafe fn visit_every_kind(

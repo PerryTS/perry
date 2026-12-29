@@ -25,12 +25,31 @@ pub fn run_state(run: usize) -> *mut u8 {
     (run + 4) as *mut u8
 }
 
+/// The dirty bits of `run` (`remset`): one per page of the run, bit `i` for
+/// page `i`, as `(first word, words)`. A run of at most 64 pages keeps them
+/// in the second word of its run header; a longer run keeps them in its last
+/// bytes, behind the cell ([`alloc_large`] sizes the run for them).
+#[inline]
+pub fn dirty_words(run: usize) -> (*mut u64, usize) {
+    let n = run_pages(run);
+    let count = n.div_ceil(64);
+    if count == 1 {
+        ((run + 8) as *mut u64, 1)
+    } else {
+        ((run + n * PAGE - count * 8) as *mut u64, count)
+    }
+}
+
 /// A cell of `total` bytes (header included) in a page run of its own,
 /// uninitialised. `old`: old from birth (the caller writes the header with
 /// `GC_FLAG_TENURED`). Never collects.
 pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
     let h = heap();
-    let n = (LARGE_HDR + total).div_ceil(PAGE);
+    let mut n = (LARGE_HDR + total).div_ceil(PAGE);
+    // A run above 64 pages ends with its dirty bits (`dirty_words`).
+    while n > 64 && LARGE_HDR + total + n.div_ceil(64) * 8 > n * PAGE {
+        n += 1;
+    }
     let run = h.take_run(n);
     let mut s = L_BORN;
     // THE BIRTH RULE: a run born while a collection runs is kept by its pass.
@@ -56,6 +75,10 @@ pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
         *((run + 8) as *mut u64) = 0;
         *(run as *mut u32) = n as u32;
         *run_state(run) = s;
+        let (words, count) = dirty_words(run);
+        for w in 0..count {
+            *words.add(w) = 0;
+        }
         // A finalize cell without a header yet reads as not allocated.
         *((run + LARGE_HDR) as *mut u64) = 0;
     }

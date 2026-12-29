@@ -151,12 +151,20 @@ pub(super) unsafe fn keep_young_children(header: *mut GcHeader, lo: usize, hi: u
         }
         return;
     }
-    super::layout_slot_visit::visit_gc_rewrite_slots::<false>(header, |slot| {
-        let at = slot.slot as usize;
-        if at >= lo && at < hi && young_after(slot.read()) {
-            crate::pheap::remset_keep(parent, at);
+    let mut keep = |slot: super::GcMutableSlot| {
+        if young_after(slot.read()) {
+            crate::pheap::remset_keep(parent, slot.slot as usize);
         }
-    });
+    };
+    if (lo, hi) == (0, usize::MAX) {
+        return super::layout_slot_visit::visit_gc_rewrite_slots::<false>(header, keep);
+    }
+    // A range of a large run: the work is the slots of the range.
+    super::layout_slot_visit::visit_gc_rewrite_slot_descriptors_within::<false>(
+        header,
+        (lo, hi),
+        |descriptor| descriptor.visit_slots_inline(&mut keep),
+    );
 }
 
 /// Promotion repair. `header` was just scanned by a young collection's
@@ -253,10 +261,10 @@ pub(super) fn young_roots(valid_ptrs: &super::mark::ValidPointerSet) {
             return;
         }
         let header = parent as *mut GcHeader;
-        // The whole parent is scanned (a large run too: marking is by the
-        // mark loop, which has no range form); the dirty range bounds only
-        // which slots keep the parent listed. The scan lists it itself; where
-        // it does not answer for the slots, the second walk does.
+        // The mark loop reads the slots in `[lo, hi)` only (a large run: one
+        // range of dirty pages per call) and lists the parent itself; where
+        // it does not answer for the slots, the second walk does, over the
+        // same range.
         if !super::mark::trace_remembered_parent(&facts, header, valid_ptrs, &mut reached, lo, hi) {
             keep_young_children(header, lo, hi);
         }

@@ -34,6 +34,18 @@ impl HeapSlotRange {
         self.slot_count
     }
 
+    /// The slots of the range with an address in `[lo, hi)`.
+    #[inline]
+    pub(in crate::gc) fn within(self, (lo, hi): (usize, usize)) -> Self {
+        let base = self.slots as usize;
+        let first = lo.saturating_sub(base).div_ceil(8).min(self.slot_count);
+        let end = hi.saturating_sub(base).div_ceil(8).min(self.slot_count);
+        Self {
+            slots: self.slots.wrapping_add(first),
+            slot_count: end.saturating_sub(first),
+        }
+    }
+
     #[inline]
     pub(in crate::gc) unsafe fn slot(self, index: usize) -> *mut u64 {
         debug_assert!(index < self.slot_count);

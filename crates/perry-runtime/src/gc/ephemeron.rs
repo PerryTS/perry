@@ -136,9 +136,12 @@ pub(super) fn clear_seeds() {
 pub(super) unsafe fn discover(header: *mut GcHeader) {
     if (*header).obj_type == GC_TYPE_WEAK_STORAGE {
         EPHEMERON_SEEDS.with(|seeds| {
-            seeds
-                .borrow_mut()
-                .push((header as *mut u8).add(GC_HEADER_SIZE).cast())
+            let table = (header as *mut u8).add(GC_HEADER_SIZE).cast();
+            let mut seeds = seeds.borrow_mut();
+            // A remembered large table is met once per range of dirty pages.
+            if seeds.last() != Some(&table) {
+                seeds.push(table);
+            }
         });
     }
 }
