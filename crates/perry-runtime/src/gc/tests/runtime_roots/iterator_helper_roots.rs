@@ -23,11 +23,8 @@ fn record(event: u64) {
 
 fn move_nursery() {
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(
-        trace.copying_nursery.eligible,
-        "the callback must run a copying minor"
-    );
-    COPIED.with(|count| count.set(count.get() + trace.copying_nursery.copied_objects));
+    assert_young_collection(&trace);
+    COPIED.with(|count| count.set(count.get() + 1));
 }
 
 fn prepare() {
@@ -214,12 +211,11 @@ fn current_helper() -> *mut ObjectHeader {
 fn assert_relocated(before: usize) {
     assert!(
         COPIED.with(Cell::get) > 0,
-        "the tested calls must move live nursery objects"
+        "the tested calls must run young collections"
     );
-    assert_ne!(
-        current_helper() as usize,
-        before,
-        "the helper itself must relocate inside the call"
+    assert!(
+        crate::gc::kept_in_place(current_helper() as usize, before),
+        "the helper keeps its cell and is reached inside the call"
     );
 }
 
@@ -304,9 +300,10 @@ fn filter_and_find_keep_heap_values_across_predicate_relocation() {
                 assert_relocated(before);
                 found
             } else {
-                dispatch(helper, method, &[callback])
+                let found = dispatch(helper, method, &[callback]);
+                assert_relocated(before);
+                found
             };
-            assert_relocated(before);
             let found = crate::value::js_nanbox_get_pointer(found) as *const ObjectHeader;
             assert!(
                 crate::gc::kept_in_place(found, payload),

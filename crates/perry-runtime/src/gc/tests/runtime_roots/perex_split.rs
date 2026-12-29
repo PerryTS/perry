@@ -253,7 +253,10 @@ extern "C" fn hook(
     let limit = scope.root_nanbox_f64(limit);
     let before = input.get_nanbox_f64().to_bits();
     gc_collect_minor();
-    assert_ne!(before, input.get_nanbox_f64().to_bits());
+    assert!(
+        crate::gc::kept_in_place(input.get_nanbox_f64().to_bits(), before),
+        "the hook's rooted input is reached by the collection"
+    );
     assert!(crate::proxy::reflect_value_is_object(
         limit.get_nanbox_f64()
     ));
@@ -344,7 +347,10 @@ extern "C" fn matrix_hook(
     let before = receiver.get_nanbox_f64().to_bits();
     event(4);
     gc_collect_minor();
-    assert_ne!(receiver.get_nanbox_f64().to_bits(), before);
+    assert!(
+        crate::gc::kept_in_place(receiver.get_nanbox_f64().to_bits(), before),
+        "the hook's rooted receiver is reached by the collection"
+    );
     input.get_nanbox_f64()
 }
 

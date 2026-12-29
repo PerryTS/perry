@@ -215,11 +215,14 @@ fn perex_public_exec_uses_installed_program_and_exact_duplicate_or_astral_names(
             .unwrap();
         let result = scope.root_raw_mut_ptr(found.array);
         assert!(crate::gc::collections_run() > cycles);
-        assert_ne!(
-            receiver.with_const_ptr::<RegExpHeader, _>(|r| unsafe {
-                (*crate::regex::regexp_data_ptr(r)).perex_program as usize
-            }),
-            before
+        assert!(
+            crate::gc::kept_in_place(
+                receiver.with_const_ptr::<RegExpHeader, _>(|r| unsafe {
+                    (*crate::regex::regexp_data_ptr(r)).perex_program as usize
+                }),
+                before
+            ),
+            "the installed program is the same cell and was reached"
         );
         let groups = scope.root_nanbox_f64(named(&result, "groups"));
         assert_eq!(bytes(field(&groups, key)), subject.as_bytes());

@@ -106,13 +106,8 @@ fn stationary_attributes_are_reclaimable_with_their_unreachable_keys() {
     let _root = scope.root_raw_mut_ptr(keys);
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
     let present = || {
-        let mut found = [false, false];
-        crate::arena::old_arena_walk_objects(|header| {
-            let user = header as usize + GC_HEADER_SIZE;
-            found[0] |= user == keys as usize;
-            found[1] |= user == attrs as usize;
-        });
-        found
+        [keys as usize, attrs as usize]
+            .map(|user| crate::pheap::is_cell_start(user - GC_HEADER_SIZE))
     };
     assert_eq!(
         present(),

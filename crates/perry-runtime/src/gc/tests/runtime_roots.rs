@@ -185,9 +185,9 @@ fn assert_callable_closure(bits: u64) -> usize {
 fn assert_moved_closure_ptr(bits: u64, original: usize) -> usize {
     assert_eq!(bits & TAG_MASK, POINTER_TAG);
     let rewritten = (bits & POINTER_MASK) as usize;
-    assert_ne!(
-        rewritten, original,
-        "runtime callback root should be rewritten after copied-minor GC"
+    assert!(
+        crate::gc::kept_in_place(rewritten, original),
+        "the runtime callback root keeps its cell through the collection"
     );
     assert!(crate::arena::pointer_in_nursery(rewritten));
     rewritten
@@ -542,7 +542,6 @@ fn assert_moved_string_value(value: f64, original: usize, expected: &[u8]) {
         crate::gc::kept_in_place(ptr as usize, original),
         "the heap string value must be the same cell, reached by the collection"
     );
-    assert!(crate::arena::pointer_in_nursery(ptr as usize));
     unsafe {
         assert_string_bytes(ptr, expected);
     }

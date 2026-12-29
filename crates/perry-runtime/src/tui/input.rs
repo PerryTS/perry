@@ -495,7 +495,10 @@ mod tests {
         let before = crate::gc::collections_run();
         crate::gc::gc_collect_minor();
         assert!(crate::gc::collections_run() > before);
-        assert_ne!(tui_input_handler_for_test(), callback as i64);
+        assert!(
+            crate::gc::kept_in_place(tui_input_handler_for_test(), callback as i64),
+            "the input handler root keeps its closure through the collection"
+        );
         CAPTURED.lock().unwrap().clear();
         PENDING_BYTES
             .lock()

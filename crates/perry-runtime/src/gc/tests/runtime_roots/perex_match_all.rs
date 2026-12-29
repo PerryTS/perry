@@ -116,16 +116,8 @@ fn slot(iter: &RuntimeHandle<'_>, n: u32) -> f64 {
         .bits(),
     )
 }
-fn arena_population(mut matches: impl FnMut(*const GcHeader, usize) -> bool) -> usize {
-    let mut cursor = crate::arena::ArenaObjectCursor::new(crate::arena::ArenaWalkOrder::Address);
-    let mut remaining = usize::MAX;
-    let mut count = 0;
-    while let Some((header, _)) = cursor.next_budgeted(&mut remaining) {
-        if matches(header.cast(), header as usize + GC_HEADER_SIZE) {
-            count += 1;
-        }
-    }
-    count
+fn arena_population(matches: impl FnMut(*const GcHeader, usize) -> bool) -> usize {
+    crate::gc::tests::support::count_cells(matches)
 }
 fn program_population() -> usize {
     arena_population(|header, _| unsafe { (*header).obj_type == GC_TYPE_REGEX_PROGRAM })

@@ -1537,7 +1537,8 @@ pub(crate) use tests::support::{
 };
 #[cfg(test)]
 pub(crate) use tests::support::{
-    cell_generation, collection_reached, collections_run, kept_in_place,
+    assert_remembered_parent_keeps, cell_generation, collection_reached, collections_run,
+    kept_in_place, parent_remembered,
 };
 
 #[cfg(test)]

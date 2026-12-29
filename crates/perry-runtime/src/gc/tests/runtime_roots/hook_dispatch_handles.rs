@@ -467,16 +467,17 @@ fn test_structured_clone_map_runtime_handles_survive_nested_copied_minor_gc() {
         ptr_bits(outer_map as usize),
     )));
     let before = gc_collection_count();
-    let moved = crate::gc::moved_objects_total();
+    let twin = young_leaf();
     let _ = gc_collect_minor();
     let _ = gc_collect_minor();
     assert!(
         gc_collection_count() >= before + 2,
         "nested Map clone must survive two copying minors"
     );
-    assert!(
-        crate::gc::moved_objects_total() > moved,
-        "the cloned graph must actually relocate"
+    assert_eq!(
+        cell_generation(twin),
+        None,
+        "the same collections free an unrooted twin"
     );
     let cloned = cloned.get_nanbox_f64();
     // The second minor can promote a live string. Validate its relocated

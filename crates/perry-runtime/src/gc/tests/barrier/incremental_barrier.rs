@@ -13,13 +13,6 @@ fn mark_user_ptr(ptr: usize) {
     }
 }
 
-fn clear_mark_user_ptr(ptr: usize) {
-    unsafe {
-        let header = header_from_user_ptr(ptr as *const u8);
-        crate::gc::mark_state::clear_marked(header);
-    }
-}
-
 /// SATB form of the closure-capture barrier test: no insertion half shades the
 /// stored child; overwriting a capture while a full cycle marks logs the word
 /// the capture drops, so a child held only there at the snapshot survives.
@@ -52,7 +45,6 @@ fn test_incremental_barrier_marks_closure_capture_store() {
             "SATB has no insertion half: the stored child is not logged"
         );
     }
-    clear_mark_user_ptr(closure as usize);
     clear_marks();
     remembered_set_clear();
 }
@@ -75,7 +67,6 @@ fn test_mark_invariant_verifier_rejects_incremental_barrier_bypass() {
         result.is_err(),
         "raw pointer-capable stores into marked parents must fail the mark verifier"
     );
-    clear_mark_user_ptr(obj as usize);
     clear_marks();
     remembered_set_clear();
 }

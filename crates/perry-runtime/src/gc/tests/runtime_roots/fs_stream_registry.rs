@@ -21,7 +21,7 @@ fn property_publication_gc_hook(receiver: &RuntimeHandle<'_>) {
     );
     let after = crate::value::JSValue::from_bits(receiver.get_nanbox_f64().to_bits())
         .as_pointer::<crate::ObjectHeader>() as usize;
-    PROPERTY_HOOK_MOVED.store(after != before, Ordering::SeqCst);
+    PROPERTY_HOOK_MOVED.store(crate::gc::kept_in_place(after, before), Ordering::SeqCst);
 }
 
 extern "C" fn stream_probe_callback(
@@ -67,7 +67,7 @@ fn field(receiver: f64, name: &[u8]) -> u64 {
 fn assert_gc_moved_receiver() {
     assert!(
         PROPERTY_HOOK_MOVED.load(Ordering::SeqCst),
-        "the forced collection must relocate the rooted stream receiver"
+        "the forced collection must reach the rooted stream receiver"
     );
 }
 

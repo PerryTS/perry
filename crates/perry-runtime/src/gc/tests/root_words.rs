@@ -131,10 +131,7 @@ fn bare_address_in_shadow_slot_survives_a_real_collection() {
         "precondition: live is tracked"
     );
 
-    GC_NEXT_MALLOC_TRIGGER.with(|trigger| trigger.set(malloc_object_count().saturating_sub(1)));
-    gc_check_trigger();
-    let completed = complete_budgeted_gc_cycle();
-    assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
+    full_collection_precise();
 
     assert_eq!(
         tracked_malloc_headers_matching(&dead_headers),
@@ -189,10 +186,7 @@ fn precise_global_root_survives_a_real_collection() {
     let mut global_slot: u64 = POINTER_TAG | live as u64;
     js_gc_register_global_root(&mut global_slot as *mut u64 as i64);
 
-    GC_NEXT_MALLOC_TRIGGER.with(|trigger| trigger.set(malloc_object_count().saturating_sub(1)));
-    gc_check_trigger();
-    let completed = complete_budgeted_gc_cycle();
-    assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
+    full_collection_precise();
 
     assert_eq!(
         tracked_malloc_headers_matching(&dead_headers),

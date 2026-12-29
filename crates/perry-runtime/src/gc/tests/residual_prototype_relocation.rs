@@ -207,7 +207,7 @@ fn prototype_edge() {
     let proto = marked_prototype();
     crate::object::prototype_chain::object_set_static_prototype(owner, ptr_bits(proto));
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     assert!(
         crate::gc::kept_in_place(moved, owner),

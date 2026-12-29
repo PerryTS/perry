@@ -578,9 +578,11 @@ fn weakmap_mark_verifier_checks_only_enabled_values() {
         let value = header_from_user_ptr((rooted(2).to_bits() & POINTER_MASK) as *const u8);
         crate::gc::mark_state::set_marked(header);
         (*key).gc_flags &= !(GC_FLAG_PINNED);
-        crate::gc::mark_state::clear_marked(key as *mut GcHeader);
         (*value).gc_flags &= !(GC_FLAG_PINNED);
-        crate::gc::mark_state::clear_marked(value as *mut GcHeader);
+        assert!(
+            !crate::gc::mark_state::is_marked(key) && !crate::gc::mark_state::is_marked(value),
+            "premise: key and value are young cells no collection has marked"
+        );
         let mut stats = MarkInvariantVerifyStats::default();
         verify_marked_object_child_marks(&mut stats, header);
         assert_eq!(
@@ -599,9 +601,6 @@ fn weakmap_mark_verifier_checks_only_enabled_values() {
         verify_marked_object_child_marks(&mut stats, header);
         assert_eq!(stats.checked_edges, 1);
         assert_eq!(stats.missing_edges, 0);
-        crate::gc::mark_state::clear_marked(header);
-        crate::gc::mark_state::clear_marked(key);
-        crate::gc::mark_state::clear_marked(value);
     }
 }
 

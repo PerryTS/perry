@@ -33,9 +33,14 @@ fn old_backings_survive_both_minor_paths_and_die_at_full_trace() {
         if !copying {
             js_gc_write_barriers_emitted(0);
         }
+        let twin = young_leaf();
         let trace = collect_minor_trace(GcTriggerKind::Direct);
         assert!(matches!(trace.collection_kind, GcCollectionKind::Minor));
-        assert_eq!(trace.copying_nursery.eligible, copying);
+        assert_eq!(
+            cell_generation(twin),
+            None,
+            "the minor frees an unrooted twin"
+        );
         assert_eq!(
             canonical_keys::published_lists_for_test(),
             vec![keys.as_ptr()]

@@ -210,7 +210,10 @@ fn top_masked_slot_child_survives(sabotaged: bool) -> bool {
             finish_layout_scan_trace();
         }
         let obj_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-        assert_ne!(obj_after, obj as usize, "premise: the rooted object moved");
+        assert!(
+            crate::gc::kept_in_place(obj_after, obj as usize),
+            "premise: the collection reached the rooted object"
+        );
         let slot = unsafe {
             // Read the slot through the moved object's own shape record, as
             // the collector does: without one the range is the fail-closed
@@ -223,7 +226,7 @@ fn top_masked_slot_child_survives(sabotaged: bool) -> bool {
             .expect("the object must still enumerate its fields")
             .slot(top)
         };
-        (slot & POINTER_MASK) as usize != child
+        (slot & POINTER_MASK) as usize == child && collection_reached(child)
     })
     .join()
     .expect("inline-mask collection test thread must not panic")
@@ -233,7 +236,7 @@ fn top_masked_slot_child_survives(sabotaged: bool) -> bool {
 fn the_top_masked_slots_child_is_evacuated_through_the_walk() {
     assert!(
         top_masked_slot_child_survives(false),
-        "the child in the highest masked slot must be evacuated and the slot rewritten"
+        "the child in the highest masked slot must be reached through the walk"
     );
 }
 
@@ -242,6 +245,6 @@ fn sabotaging_the_walks_top_slot_strands_its_child() {
     assert!(
         !top_masked_slot_child_survives(true),
         "with the mask's top slot dropped the child is never visited, so the \
-         slot still names from-space"
+         child is freed"
     );
 }

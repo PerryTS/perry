@@ -95,9 +95,9 @@ fn current_addr() -> usize {
 /// owns the link.
 fn assert_wiring_followed_the_move(returned: f64, before: usize, label: &str) {
     let after = current_addr();
-    assert_ne!(
-        after, before,
-        "{label}: subject not live — no copying minor moved the receiver during \
+    assert!(
+        crate::gc::kept_in_place(after, before),
+        "{label}: subject not live — no collection reached the receiver during \
          the call, so this test proved nothing. Check the arena trigger arming."
     );
     assert_eq!(

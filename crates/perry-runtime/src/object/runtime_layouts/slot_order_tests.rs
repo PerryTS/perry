@@ -671,8 +671,11 @@ fn a_probe_store_of_a_pointer_into_an_old_object_keeps_its_write_barrier() {
             crate::value::STRING_TAG | a as u64,
             crate::string::property_atom_hash(a),
         );
-        let slot = (obj as usize) + std::mem::size_of::<ObjectHeader>();
-        assert!(!crate::gc::old_slot_page_is_remembered_for_test(slot));
+        assert!(!crate::gc::parent_remembered(obj as usize));
+        assert_eq!(
+            crate::gc::cell_generation(child as usize),
+            Some(crate::pheap::Gen::New)
+        );
         assert_eq!(
             crate::object::layout_probe::perry_probe_set(
                 crate::object::shapes::ordinary_dir_addr(),
@@ -685,9 +688,10 @@ fn a_probe_store_of_a_pointer_into_an_old_object_keeps_its_write_barrier() {
             "an own plain data slot is one probe store"
         );
         assert_eq!(js_object_get_field(obj, 0).bits(), child_value.to_bits());
-        assert!(
-            crate::gc::old_slot_page_is_remembered_for_test(slot),
-            "a pointer store into an old object must remember its page"
+        crate::gc::assert_remembered_parent_keeps(
+            obj as usize,
+            child as usize,
+            "a pointer store into an old object",
         );
     }
 }

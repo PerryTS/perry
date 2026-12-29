@@ -65,19 +65,22 @@ fn matcher_edge_moves_with(spilled: bool) {
         "test premise: young data cell"
     );
 
-    let cycles = crate::gc::copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     let _ = gc_collect_minor();
     assert!(
-        crate::gc::copying_minor_cycles() > cycles,
-        "test premise: a copying minor ran"
+        crate::gc::collections_run() > cycles,
+        "test premise: a collection ran"
     );
 
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(moved, obj, "the instance must be evacuated");
+    assert!(
+        crate::gc::kept_in_place(moved, obj),
+        "the rooted instance is reached"
+    );
     let moved_data = matcher_slot_bits(moved, spilled) & POINTER_MASK;
-    assert_ne!(
-        moved_data, data as u64,
-        "the RegExpData cell must be evacuated"
+    assert!(
+        crate::gc::kept_in_place(moved_data, data as u64),
+        "the RegExpData cell is reached through the matcher edge"
     );
     assert_eq!(
         crate::regex::regexp_data_of(crate::value::js_nanbox_pointer(moved as i64))

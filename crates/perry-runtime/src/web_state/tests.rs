@@ -199,7 +199,11 @@ fn button_dispatch_updates_bound_text_and_dispose_revokes_listeners() {
     assert_eq!(perry_web_callback_retain(42.0), 0);
     assert_eq!(perry_web_callback_invoke(state as i32), 0);
     gc::gc_collect_minor();
-    assert_eq!(roots(button), 0);
+    assert_eq!(roots(button), 1);
+    assert!(
+        crate::gc::kept_in_place(button, button),
+        "the retained button listener is reached by the collection"
+    );
     assert_eq!(perry_web_callback_invoke(id), 1);
     assert_eq!(EVENTS.take(), ["23: Count: 1.5 points"]);
 
@@ -245,7 +249,11 @@ fn typed_events_survive_collection() {
     );
     assert_eq!(roots(handler), 1);
     gc::gc_collect_minor();
-    assert_eq!(roots(handler), 0);
+    assert_eq!(roots(handler), 1);
+    assert!(
+        crate::gc::kept_in_place(handler, handler),
+        "the control handler is reached by the collection"
+    );
     assert_eq!(perry_web_callback_invoke(toggle), 0);
     assert_eq!(perry_web_control_invoke(toggle, 0.5), 0);
     assert_eq!(

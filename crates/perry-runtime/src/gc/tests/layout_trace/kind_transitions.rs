@@ -71,7 +71,10 @@ fn numbers_to_tagged_during_incremental_mark() {
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert!(gc_collection_count() > before);
     let bits = crate::array::js_array_get_f64(array, 1).to_bits();
-    assert_ne!((bits & POINTER_MASK) as usize, child);
+    assert!(
+        crate::gc::kept_in_place((bits & POINTER_MASK) as usize, child),
+        "the array slot names the cell of the child, reached by a collection"
+    );
     unsafe {
         assert_string_bytes(
             (bits & POINTER_MASK) as *const crate::StringHeader,
@@ -122,7 +125,10 @@ fn numbers_to_tagged_through_forwarded_array() {
     assert!(gc_collection_count() > before);
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::array::ArrayHeader;
     let bits = crate::array::js_array_get_f64(moved, 1).to_bits();
-    assert_ne!((bits & POINTER_MASK) as usize, child);
+    assert!(
+        crate::gc::kept_in_place((bits & POINTER_MASK) as usize, child),
+        "the slot of the forwarded array names the cell of the child, reached by a collection"
+    );
     unsafe {
         assert_string_bytes(
             (bits & POINTER_MASK) as *const crate::StringHeader,

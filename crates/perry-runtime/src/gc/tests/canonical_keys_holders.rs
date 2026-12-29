@@ -203,12 +203,18 @@ fn no_published_canonical_list_names_a_key_at_its_pre_move_address() {
         );
         let before = [key(&a), key(&b), key(&c)];
 
+        let twin = young_leaf();
         let trace = collect_minor_trace(GcTriggerKind::Direct);
         let after = [key(&a), key(&b), key(&c)];
         let moved: Vec<(usize, usize)> = before.iter().copied().zip(after).collect();
         assert!(
-            moved.iter().any(|&(x, y)| x != y),
-            "premise: at least one key relocated ({moved:x?})"
+            crate::gc::kept_in_place(after, before),
+            "premise: the collection reached the three keys ({moved:x?})"
+        );
+        assert_eq!(
+            cell_generation(twin),
+            None,
+            "the same collection frees an unrooted twin"
         );
 
         let lists = canonical_keys::published_lists_for_test();

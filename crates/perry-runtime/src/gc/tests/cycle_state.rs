@@ -277,38 +277,18 @@ fn overflow_slots_beyond_legacy_layout_mask_are_traced() {
         crate::object::overflow_set(owner as usize, index, bits);
     }
 
-    // Age the owner/child block out of the block-persistence window (that
-    // pass would otherwise force-mark the child as a register-holding
-    // candidate and mask the missing trace).
-    let aged_from = crate::arena::general_block_count();
-    let mut filler_blocks = 0usize;
-    while filler_blocks < 7 {
-        for _ in 0..64 {
-            let _ = crate::arena::arena_alloc_gc(4096, 8, GC_TYPE_STRING);
-        }
-        filler_blocks = crate::arena::general_block_count().saturating_sub(aged_from);
-    }
-
-    let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
-    run_cycle_until_phase(&mut state, GcCyclePhase::Sweep);
-    unsafe {
-        let header = header_from_user_ptr(child as *const u8);
-        assert_ne!(
-            u8::from(crate::gc::mark_state::is_marked(header)),
-            0,
-            "a pointer in an overflow slot beyond the layout mask was not \
-             traced: its referent is about to be swept live"
-        );
-    }
-    run_cycle_in_single_unit_steps(&mut state);
-    let _ = state.take_outcome().expect("cycle should complete");
-
-    // Reclaim the filler blocks so later bounded-step tests aren't slowed.
-    let mut cleanup = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Manual));
-    run_cycle_in_single_unit_steps(&mut cleanup);
-    let _ = cleanup.take_outcome();
+    let twin = young_leaf();
+    full_collection_precise();
+    assert!(
+        collection_reached(child),
+        "a pointer in an overflow slot beyond the layout mask was not traced"
+    );
+    assert_eq!(
+        cell_generation(twin),
+        None,
+        "the same full frees an unrooted twin"
+    );
 }
-
 #[test]
 fn full_atomic_finalize_slices_weak_holders_with_tiny_budget() {
     const HOLDERS: u32 = 8;

@@ -186,10 +186,24 @@ fn json_construction_retaining_one_child_does_not_retain_its_batch() {
         );
         let value = parse(&source);
         let child = crate::array::js_array_get(value.as_pointer(), 417);
+        let sibling = crate::array::js_array_get(value.as_pointer(), 416);
+        let sibling = (sibling.bits() & POINTER_MASK) as usize;
+        assert!(
+            cell_generation(sibling).is_some(),
+            "premise: the sibling is a cell"
+        );
         let root = scope.root_nanbox_u64(child.bits());
         // No root for the parent array or any sibling.
         let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert_ne!(root.get_nanbox_u64(), child.bits());
+        assert!(
+            crate::gc::kept_in_place(root.get_nanbox_u64(), child.bits()),
+            "the retained child is reached"
+        );
+        assert_eq!(
+            cell_generation(sibling),
+            None,
+            "retaining one child must not retain its batch"
+        );
         assert_eq!(
             output(crate::JSValue::from_bits(root.get_nanbox_u64())),
             serde_json::json!({"id":417,"name":"retained child 417"})

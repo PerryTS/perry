@@ -502,60 +502,52 @@ extern "C" fn record_fixed_and_rest(a0: f64, rest: f64) -> f64 {
 /// call's arguments. Both are read from their roots after the allocation.
 #[test]
 fn static_method_rest_array_reads_each_argument_after_its_allocation() {
-    for sabotage in [false, true] {
-        let _guard = CopyingNurseryTestGuard::new(0);
-        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
-        register_runtime_handle_root_scanner_for_tests();
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    register_runtime_handle_root_scanner_for_tests();
 
-        let scope = RuntimeHandleScope::new();
-        let fixed = scope.root_nanbox_f64(test_string_value(b"static-fixed-argument"));
-        let rest = scope.root_nanbox_f64(test_string_value(b"static-rest-argument"));
-        let originals = [
-            fixed.get_nanbox_f64().to_bits(),
-            rest.get_nanbox_f64().to_bits(),
-        ];
-        let args = [fixed.get_nanbox_f64(), rest.get_nanbox_f64(), 3.0];
-        let _ = seen();
+    let scope = RuntimeHandleScope::new();
+    let fixed = scope.root_nanbox_f64(test_string_value(b"static-fixed-argument"));
+    let rest = scope.root_nanbox_f64(test_string_value(b"static-rest-argument"));
+    let originals = [
+        fixed.get_nanbox_f64().to_bits(),
+        rest.get_nanbox_f64().to_bits(),
+    ];
+    let args = [fixed.get_nanbox_f64(), rest.get_nanbox_f64(), 3.0];
+    let _ = seen();
 
-        crate::gc::arm_collection_point("static_method.rest.alloc");
-        let before = crate::gc::collections_run();
-        {
-            #[cfg(target_arch = "wasm32")]
-            let _raw = sabotage.then(crate::gc::RawArgsSabotage::on);
-            unsafe {
-                crate::object::call_registered_static_method(
-                    record_fixed_and_rest as *const () as usize,
-                    args.as_ptr(),
-                    args.len(),
-                    2,
-                    true,
-                    0,
-                );
-            }
-        }
-        assert!(
-            crate::gc::collections_run() > before,
-            "premise: the armed collection point ran a copying minor"
-        );
-        let now = [
-            fixed.get_nanbox_f64().to_bits(),
-            rest.get_nanbox_f64().to_bits(),
-        ];
-        assert!(
-            crate::gc::kept_in_place(now[0], originals[0]),
-            "page heap: the value must name the same cell after the call, and a collection must have reached it"
-        );
-        assert!(
-            crate::gc::kept_in_place(now[1], originals[1]),
-            "page heap: the value must name the same cell after the call, and a collection must have reached it"
-        );
-        let got = seen();
-        assert_eq!(got.len(), 3, "the static body ran");
-        if sabotage {
-            assert_ne!(got[..2], now[..], "the raw buffer must be stale here");
-        } else {
-            assert_eq!(got, vec![now[0], now[1], 3.0f64.to_bits()]);
+    crate::gc::arm_collection_point("static_method.rest.alloc");
+    let before = crate::gc::collections_run();
+    {
+        unsafe {
+            crate::object::call_registered_static_method(
+                record_fixed_and_rest as *const () as usize,
+                args.as_ptr(),
+                args.len(),
+                2,
+                true,
+                0,
+            );
         }
     }
+    assert!(
+        crate::gc::collections_run() > before,
+        "premise: the armed collection point ran a collection"
+    );
+    let now = [
+        fixed.get_nanbox_f64().to_bits(),
+        rest.get_nanbox_f64().to_bits(),
+    ];
+    assert!(
+        crate::gc::kept_in_place(now[0], originals[0]),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(now[1], originals[1]),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    let got = seen();
+    assert_eq!(got.len(), 3, "the static body ran");
+    assert_eq!(got, vec![now[0], now[1], 3.0f64.to_bits()]);
 }

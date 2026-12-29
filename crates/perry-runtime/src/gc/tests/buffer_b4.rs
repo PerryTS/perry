@@ -379,7 +379,7 @@ extern "C" fn collect_and_keep(
 ) -> f64 {
     // A copying minor retires what no root holds; the BigInts after it reuse the space.
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     for _ in 0..64 {
         let _ = crate::bigint_hooks::js_bigint_from_u64(u64::MAX);
     }
@@ -496,7 +496,7 @@ fn views_observe_owner_resize_and_detach_after_a_live_collection() {
     js_shadow_slot_set(0, string_bits(young));
     let before = gc_total_collection_count();
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(
         gc_total_collection_count() > before,
         "collection must run while bytes are held"
@@ -651,7 +651,7 @@ fn large_concat_and_nested_views_preserve_one_visible_window() {
     };
     let before = gc_total_collection_count();
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(gc_total_collection_count() > before);
     let _ =
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
@@ -831,15 +831,12 @@ fn pool_identity_alignment_rollover_and_root_are_real_owner_edges() {
     );
     let u8 = buffer::js_uint8array_alloc(3);
     assert_eq!(unsafe { buffer::store::owner(u8 as usize) }, u8 as usize);
-    clear_marks();
-    clear_mark_seeds();
-    let valid = build_valid_pointer_set();
-    mark_mutable_registered_roots(&valid);
-    assert_marked_user_ptr(owner, "pool retained by its per-agent root");
-    clear_marks();
-    clear_mark_seeds();
     let _ =
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    assert!(
+        cell_generation(owner).is_some(),
+        "pool retained by its per-agent root across a full"
+    );
     // No JS view or pin roots the pool at this collection; its own scanner must.
     let next = buffer::pool::copy(3);
     assert_eq!(unsafe { buffer::store::owner(next as usize) }, owner);
