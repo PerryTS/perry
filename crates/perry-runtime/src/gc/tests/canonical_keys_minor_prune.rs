@@ -57,7 +57,7 @@ fn stationary_backing_rewrites_young_keys_through_remembered_slots() {
     scanners();
     canonical_keys::reset_for_test();
     let scope = RuntimeHandleScope::new();
-    // An explicitly installed young child keeps the four-evacuation control.
+    // An explicitly installed young child is aged by the collections below.
     // Production publication requests first-copy tenure for these leaves.
     let keys_array = crate::array::js_array_alloc_canonical_keys(1, true, false);
     let key = crate::string::js_string_from_bytes(
@@ -71,7 +71,8 @@ fn stationary_backing_rewrites_young_keys_through_remembered_slots() {
     let keys = CanonicalKeys::unlinked_for_test(keys_array, 1);
     let root = scope.root_raw_mut_ptr(keys.as_ptr());
     let mut before = crate::array::js_array_get(keys.as_ptr(), 0).as_string_ptr();
-    for _ in 0..4 {
+    // A cell is old after two young collections.
+    for _ in 0..2 {
         assert!(crate::arena::pointer_in_nursery(before as usize));
         let trace = collect_minor_trace(GcTriggerKind::Direct);
         root.with_const_ptr(|p: *const crate::ArrayHeader| unsafe {

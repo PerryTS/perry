@@ -86,12 +86,10 @@ fn old_array_unshift_translates_a_young_edge_across_a_page_boundary() {
 
     assert_eq!(array::js_array_unshift_f64(arr, -1.0), arr);
     let destination = unsafe { slots.add(source_index + 1) };
-    assert!(
-        crate::gc::kept_in_place(
-            crate::arena::generation_page_for_addr(unsafe { destination.sub(1) } as usize),
-            crate::arena::generation_page_for_addr(destination as usize)
-        ),
-        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    assert_ne!(
+        crate::arena::generation_page_for_addr(unsafe { destination.sub(1) } as usize),
+        crate::arena::generation_page_for_addr(destination as usize),
+        "premise: the shift moves the young edge onto another page"
     );
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
@@ -194,12 +192,10 @@ fn old_array_splice_translates_a_young_edge_left_across_a_page_boundary() {
     assert_eq!(out, arr);
     assert_eq!(array::js_array_length(deleted), 1);
     let destination = unsafe { slots.add(source_index - 1) };
-    assert!(
-        crate::gc::kept_in_place(
-            crate::arena::generation_page_for_addr(destination as usize),
-            crate::arena::generation_page_for_addr(unsafe { destination.add(1) } as usize)
-        ),
-        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    assert_ne!(
+        crate::arena::generation_page_for_addr(destination as usize),
+        crate::arena::generation_page_for_addr(unsafe { destination.add(1) } as usize),
+        "premise: the shift moves the young edge onto another page"
     );
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
