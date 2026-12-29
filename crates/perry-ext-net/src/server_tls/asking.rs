@@ -180,11 +180,23 @@ impl ServerTls {
     }
 
     /// The context a program gave to the callback of `SNICallback`. Err has
-    /// Node's text for a value that is none.
+    /// Node's text for a value that is none. What a getter of it throws goes to
+    /// the caller of the program's code.
     ///
     /// # Safety
     /// `answer` is a live JS value.
-    pub unsafe fn read_answer(&self, answer: f64) -> Result<Option<Selected>, OptionError> {
+    pub unsafe fn read_answer(
+        self: Arc<Self>,
+        answer: f64,
+    ) -> Result<Option<Selected>, OptionError> {
+        // SAFETY: the caller's contract.
+        let read = perry_ffi::catch_throw(|| unsafe { self.read_live_answer(answer) });
+        // A throw skips the frames below it.
+        drop(self);
+        read.unwrap_or_else(|thrown| perry_ffi::throw_program_value(thrown))
+    }
+
+    unsafe fn read_live_answer(&self, answer: f64) -> Result<Option<Selected>, OptionError> {
         // SAFETY: the caller's contract; the context stays rooted.
         unsafe {
             let object = perry_ffi::JsValue::from_bits(answer.to_bits()).is_pointer();
@@ -227,8 +239,28 @@ impl ServerTls {
     }
 }
 
+fn refusal(thrown: f64) -> f64 {
+    // SAFETY: a value that was just thrown is live.
+    if unsafe { is_truthy(thrown) } {
+        thrown
+    } else {
+        f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits())
+    }
+}
+
+/// Node's error for a program that answers twice.
+pub fn answered_twice() -> f64 {
+    let error = perry_ffi::error_value_with_code(
+        "Callback called multiple times",
+        "ERR_MULTIPLE_CALLBACK",
+        perry_ffi::ErrorKind::Error,
+    );
+    f64::from_bits(error.bits())
+}
+
 /// Calls the `SNICallback` of a server, as Node with the socket as `this`.
-/// `answer` is the function that it calls back. Err is what it threw.
+/// `answer` is the function that it calls back. Err is what it threw, undefined
+/// for a falsy value, which is no error in Node.
 ///
 /// # Safety
 /// `callback` is a live closure, `socket` and `answer` are live JS values.
@@ -247,5 +279,5 @@ pub unsafe fn ask_name(callback: f64, socket: f64, name: &str, answer: f64) -> R
             answer.get(),
         )
     };
-    perry_ffi::catch_throw(call).map(drop)
+    perry_ffi::catch_throw(call).map(drop).map_err(refusal)
 }

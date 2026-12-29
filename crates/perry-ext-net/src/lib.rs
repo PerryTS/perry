@@ -16,7 +16,7 @@ mod server_tls;
 mod tls;
 pub use server_tls::{
     Accepted, Asked, Asking, Choice, Client, OptionError, Selected, ServerOptions, ServerTls,
-    ask_name, own_options, throw_option_error,
+    answered_twice, ask_name, own_options, throw_option_error,
 };
 pub use tls::{
     AcceptAnyChain, Algorithms, ClientContext, Identity, NodeVerifier, PeerIssuers,

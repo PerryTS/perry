@@ -662,6 +662,29 @@ fn a_chosen_context_is_built_once() {
     }
 }
 
+unsafe extern "C" fn throwing(_: *const perry_ffi::RawClosureHeader, _: perry_ffi::JsThis) -> f64 {
+    perry_ffi::throw_program_value(7.0)
+}
+
+#[test]
+fn an_answer_that_throws_holds_no_server() {
+    let _serial = crate::test_serial();
+    let tls = asking_server();
+    let scope = perry_ffi::TransientRootScope::enter();
+    let answer = perry_runtime::object::js_object_alloc(0, 0);
+    let answer = scope.root_nanbox(perry_runtime::value::js_nanbox_pointer(answer as i64));
+    let getter = perry_ffi::js_function_info!(throwing, 0; with_flags(perry_ffi::FN_BUILTIN));
+    let getter = perry_ffi::alloc_closure(getter, 0);
+    let getter = scope.root_nanbox(perry_runtime::value::js_nanbox_pointer(getter as i64));
+    let name = scope.root_nanbox(crate::payload_events::string("context"));
+    perry_runtime::object::js_object_define_getter(answer.get(), name.get(), getter.get());
+    let server = tls.clone();
+    // SAFETY: the answer is rooted.
+    let thrown = perry_ffi::catch_throw(|| unsafe { server.read_answer(answer.get()).is_ok() });
+    assert_eq!(thrown, Err(7.0));
+    assert_eq!(Arc::strong_count(&tls), 1);
+}
+
 #[test]
 fn a_client_that_does_not_wait_for_its_answer_is_bounded() {
     let _serial = crate::test_serial();

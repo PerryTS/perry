@@ -146,6 +146,8 @@ pub(crate) trait TlsSessionOps {
     fn write(&mut self, plaintext: &[u8]);
     fn close_notify(&mut self);
     fn close_sent(&self) -> bool;
+    /// Whether a write is not encrypted yet.
+    fn writes_wait(&self) -> bool;
     fn pump(&mut self) -> crate::turnloop_tls::Progress;
     fn take_output(&mut self) -> Vec<u8>;
     fn take_plaintext(&mut self) -> Vec<u8>;

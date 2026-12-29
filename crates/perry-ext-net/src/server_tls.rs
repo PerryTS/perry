@@ -27,7 +27,7 @@ use tickets::Tickets;
 mod asking;
 mod choice;
 mod tickets;
-pub use asking::{Asked, Asking, Selected, ask_name};
+pub use asking::{Asked, Asking, Selected, answered_twice, ask_name};
 pub use choice::Choice;
 
 /// An option that cannot be used: Node's `err.code`, empty for none, and a text.

@@ -127,3 +127,12 @@ fn a_retired_agent_drops_its_records() {
         assert!(!crate::common::handle::handle_exists(id));
     }
 }
+
+#[test]
+fn a_callback_is_a_value_that_the_collector_follows() {
+    on_worker(|_| {
+        let closure = perry_runtime::value::js_nanbox_get_pointer(callbacks::answer_function(1));
+        let callback = JSValue::from_bits(callbacks::callback_value(closure).to_bits());
+        assert!(callback.is_pointer() && !callback.is_handle());
+    });
+}
