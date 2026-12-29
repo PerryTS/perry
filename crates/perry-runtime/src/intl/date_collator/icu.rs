@@ -159,13 +159,51 @@ fn join(parts: Vec<(&'static str, String)>) -> String {
 /// Typed parts for a `Date` value whose component format has an hour field,
 /// or a numeric Y/M/D date with an era, on the locale's CLDR data
 /// (`icu_dtf::format_numeric_time_parts`). `None` keeps the hand-assembled
-/// formatter: Temporal values, styles, weekday, spelled or partial dates,
+/// formatter: Temporal values, styles, weekday, spelled dates,
 /// dayPeriod, fractional seconds and non-Gregorian calendars.
 #[cfg(feature = "intl-datetime")]
 pub(super) fn icu_numeric_time_parts(
     obj: *const super::ObjectHeader,
     ms: f64,
     temporal_kind: Option<crate::temporal::TemporalKind>,
+) -> Option<Vec<(&'static str, String)>> {
+    time_parts_for(obj, ms, temporal_kind, None)
+}
+
+/// [`icu_numeric_time_parts`] of an endpoint of a range that no interval
+/// pattern covers, `one_day` when both have the same date.
+#[cfg(feature = "intl-datetime")]
+pub(super) fn icu_range_endpoint_parts(
+    obj: *const super::ObjectHeader,
+    ms: f64,
+    temporal_kind: Option<crate::temporal::TemporalKind>,
+    one_day: bool,
+) -> Option<Vec<(&'static str, String)>> {
+    use super::super::icu_dtf::RangeUse;
+    let range = if one_day {
+        RangeUse::OneDay
+    } else {
+        RangeUse::Endpoint
+    };
+    time_parts_for(obj, ms, temporal_kind, Some(range))
+}
+
+#[cfg(not(feature = "intl-datetime"))]
+pub(super) fn icu_range_endpoint_parts(
+    _obj: *const super::ObjectHeader,
+    _ms: f64,
+    _temporal_kind: Option<crate::temporal::TemporalKind>,
+    _one_day: bool,
+) -> Option<Vec<(&'static str, String)>> {
+    None
+}
+
+#[cfg(feature = "intl-datetime")]
+fn time_parts_for(
+    obj: *const super::ObjectHeader,
+    ms: f64,
+    temporal_kind: Option<crate::temporal::TemporalKind>,
+    range: Option<super::super::icu_dtf::RangeUse>,
 ) -> Option<Vec<(&'static str, String)>> {
     use super::*;
     let s = |key: &str| get_string_field(obj, key);
@@ -225,13 +263,20 @@ pub(super) fn icu_numeric_time_parts(
         ],
         hour12,
         s(KEY_HOUR_CYCLE).as_deref(),
+        super::super::icu_dtf::TimeUse {
+            zone: s(KEY_TIME_ZONE_NAME)
+                .as_deref()
+                .map(super::super::icu_dtf::zone_symbol),
+            range,
+        },
     )
 }
 
 /// [`icu_numeric_time_parts`] from option values: `secs` is wall-clock in the
 /// format's zone and `hour_cycle` the `hourCycle` option or `-u-hc` keyword.
-/// `None` unless the date run is absent or a numeric Y/M/D (`numeric` or
-/// `2-digit` month and day), with an era only beside an all-`numeric` date.
+/// `None` unless the date run is absent or of digits, with an era only beside
+/// an all-`numeric` Y/M/D. A partial date without an hour is `None` too: it
+/// is a component date (`icu_component_parts`).
 #[cfg(feature = "intl-datetime")]
 pub(super) fn numeric_time_parts_at(
     locale: &str,
@@ -241,6 +286,7 @@ pub(super) fn numeric_time_parts_at(
     [hour_opt, minute_opt, second_opt]: [Option<&str>; 3],
     hour12: Option<bool>,
     hour_cycle: Option<&str>,
+    time_use: super::super::icu_dtf::TimeUse,
 ) -> Option<Vec<(&'static str, String)>> {
     use super::super::icu_dtf::{self, NumericTimeReq};
     let numeric_date = match (year_opt, month_opt, day_opt) {
@@ -248,12 +294,13 @@ pub(super) fn numeric_time_parts_at(
         _ => None,
     };
     let any_date = year_opt.is_some() || month_opt.is_some() || day_opt.is_some();
-    if (any_date && numeric_date.is_none()) || (era.is_some() && numeric_date != Some("numeric")) {
+    let partial_date = any_date && numeric_date.is_none();
+    if (partial_date && hour_opt.is_none()) || (era.is_some() && numeric_date != Some("numeric")) {
         return None;
     }
     let hour_cycle = icu_dtf::resolve_hour_cycle(locale, hour12, hour_cycle);
     let (year, month, day, hour, minute, second) = crate::date::timestamp_to_components(secs);
-    icu_dtf::format_numeric_time_parts(&NumericTimeReq {
+    let request = NumericTimeReq {
         locale,
         year,
         month: month as u8,
@@ -267,7 +314,12 @@ pub(super) fn numeric_time_parts_at(
         minute_style: minute_opt,
         second_style: second_opt,
         hour_cycle,
-    })
+        time_use,
+    };
+    if partial_date {
+        return icu_dtf::format_partial_date_time_parts(&request, [year_opt, month_opt, day_opt]);
+    }
+    icu_dtf::format_numeric_time_parts(&request)
 }
 
 #[cfg(not(feature = "intl-datetime"))]

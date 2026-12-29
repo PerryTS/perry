@@ -290,14 +290,33 @@ for loc in intervals:
         "calendars"]["gregorian"]["dateFormats"]
     for length in ["full", "long", "medium", "short"]:
         intervals[loc][f"dateFormat/{length}"] = check(gregorian[length])
+# `glue/atTime`: what joins a numeric date with one time (da `{1}, {0}`, its `glue/short` has no comma).
+for loc in intervals:
+    gregorian = load("cldr-dates-full", "main", loc, "ca-gregorian.json")["main"][loc]["dates"][
+        "calendars"]["gregorian"]
+    intervals[loc]["glue/atTime"] = check(gregorian["dateTimeFormats-atTime"]["standard"]["short"])
 # `available/<skeleton>`: the Gregorian availableFormats of a weekday with a time, which ICU's
 # pattern generator matches for `{weekday, hour, minute}` (de `E, HH:mm`, ja `H:mm (E)`) where
 # ICU4X joins a weekday and a time with the date-time glue.
+# NUMERIC_DATES are the candidates of a date of digits (`{year, month}` is `y-MM` in en-CA and
+# `y/M` in zh-Hant), and TIMES of a time, alone or with its zone.
+# `timeFormat/<length>` are candidates too, read before all others.
+NUMERIC_DATES = ["y", "yM", "yMM", "yMd", "yMMdd", "M", "Md", "Mdd", "MMd", "MMdd", "d"]
+TIMES = ["h", "hm", "hms", "H", "Hm", "Hms", "Hmm", "HHmm", "HHmmss",
+         "hv", "hmv", "hmsv", "Hv", "Hmv", "Hmsv"]
 for loc in intervals:
     available = calendar_dtf("cldr-dates-full", loc, "gregorian")["availableFormats"]
-    for skeleton in ["Ehm", "EHm", "Ehms", "EHms", "Bh", "Bhm", "Bhms"]:
+    for skeleton in ["Ehm", "EHm", "Ehms", "EHms", "Bh", "Bhm", "Bhms", *NUMERIC_DATES, *TIMES]:
         if skeleton in available:
             intervals[loc][f"available/{skeleton}"] = check(available[skeleton])
+    styles = load("cldr-dates-full", "main", loc, "ca-gregorian.json")["main"][loc]["dates"][
+        "calendars"]["gregorian"]["timeFormats"]
+    for length in ["medium", "short"]:
+        intervals[loc][f"timeFormat/{length}"] = check(styles[length])
+    # The long style without the zone it ends in, where words stand beside the zone (bg `H:mm:ss 'ч'.`).
+    zoned = styles["long"][:-1].rstrip() if styles["long"].endswith(" z") else styles["medium"]
+    if zoned != styles["medium"] or "timeFormat/zoned" in intervals.get(loc.split("-")[0], {}):
+        intervals[loc]["timeFormat/zoned"] = check(zoned)
 # `dayPeriod/<width>/<period>`: the format-context flexible day periods and noon that a `dayPeriod`
 # option writes (CLDR `B`, ICU4X has no data for them). am/pm come from ICU4X, and ICU writes no
 # midnight. `root` `dayPeriodRules/<tag>` lists a rule set's periods as `period U+001F from-before`
