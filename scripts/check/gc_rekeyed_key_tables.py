@@ -39,11 +39,18 @@ WHAT IT DOES
    it, so deleting a prune from the registry fails here rather than silently
    reopening #8040.
 
-3. **Require a written verdict** for every site, in
+3. **Require a written verdict** for every site and every listed table, in
    `scripts/check/baselines/gc_rekeyed_key_tables.json`. A new site with no entry fails; an
    entry that matches no site fails (a stale exemption is how these gates rot —
    same rule as `scripts/gc/gc_root_dominance_allowlist.json` and
    `scripts/check/baselines/gc_runtime_root_holders.json`).
+
+4. **Check the tables that have no such call.** Native targets move nothing, so
+   most address-keyed tables have no rewrite to enumerate. The hazard is the
+   same: a dead key's address is reused and the entry then names a stranger.
+   Those tables are listed under `tables`, keyed `<file>::<STATIC>`, with the
+   same verdicts. The static must exist in that file. A new per-thread holder
+   that is on neither list fails `gc_runtime_root_holders.py`.
 
 VERDICTS
 --------
@@ -203,12 +210,23 @@ def defined_fns(root: Path) -> set[str]:
     return names
 
 
-def load_manifest(root: Path) -> list[dict]:
+def load_manifest(root: Path, section: str = "sites") -> list[dict]:
     path = root / MANIFEST_NAME
     if not path.is_file():
         return []
     data = json.loads(path.read_text())
-    return data.get("sites", data) if isinstance(data, dict) else data
+    if isinstance(data, dict):
+        return data.get(section, [])
+    return data if section == "sites" else []
+
+
+def static_exists(root: Path, table: str) -> bool:
+    """`<file>::<STATIC>` names a static that file declares."""
+    rel, _, name = table.partition("::")
+    path = root / rel
+    return bool(name) and path.is_file() and re.search(
+        rf"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?static\s+{re.escape(name)}\s*:",
+        path.read_text(), re.M) is not None
 
 
 def check(root: Path, *, min_sites: int = MIN_SITES,
@@ -219,9 +237,17 @@ def check(root: Path, *, min_sites: int = MIN_SITES,
     keys = {f"{rel}::{fn}" for rel, fn, _ in sites}
     prunes = registry_prunes(root)
 
-    if len(keys) < min_sites:
+    tables: dict[str, dict] = {}
+    for entry in load_manifest(root, "tables"):
+        key = entry.get("table", "")
+        if key in tables:
+            out.append(f"duplicate table entry for {key}")
+        tables[key] = entry
+
+    if not keys or len(keys) + len(tables) < min_sites:
         return 2, [
-            f"only {len(keys)} rekey sites matched (floor {min_sites}). The scan "
+            f"only {len(keys)} rekey sites matched and {len(tables)} tables are "
+            f"listed (floor {min_sites} together, at least one site). The scan "
             "regex or the crate list is broken; an empty scan reads as a clean "
             "run, so this is a hard failure rather than a pass.",
         ]
@@ -240,9 +266,15 @@ def check(root: Path, *, min_sites: int = MIN_SITES,
             out.append(f"duplicate manifest entry for {site}")
         by_site[site] = entry
 
+    for table in sorted(tables):
+        if not static_exists(root, table):
+            out.append(
+                f"STALE table entry {table}: that file declares no such static."
+            )
+
     open_gaps = 0
-    for site in sorted(keys):
-        entry = by_site.get(site)
+    for site in sorted(keys) + sorted(tables):
+        entry = tables[site] if site in tables else by_site.get(site)
         if entry is None:
             out.append(
                 f"UNCLASSIFIED rekey site {site}: a metadata key is rewritten "
@@ -291,7 +323,8 @@ def check(root: Path, *, min_sites: int = MIN_SITES,
     if out:
         return 1, out
     return 0, [
-        f"{len(keys)} rekey sites, {len(prunes)} registered prunes, "
+        f"{len(keys)} rekey sites, {len(tables)} tables without one, "
+        f"{len(prunes)} registered prunes, "
         f"{open_gaps}/{max_open_gaps} declared gaps — all classified."
     ]
 
@@ -317,6 +350,9 @@ fn scan_two_mut(visitor: &mut RuntimeRootVisitor<'_>) {
 fn prune_one(_d: &dyn Fn(usize) -> bool) {}
 fn prune_two(_d: &dyn Fn(usize) -> bool) {}
 fn its_own_pass(_d: &dyn Fn(usize) -> bool) {}
+thread_local! {
+    static T3: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
 """
 
 GOOD_MANIFEST = {
@@ -333,10 +369,17 @@ GOOD_MANIFEST = {
             "death": "self_pruned:its_own_pass",
             "why": "pruned by its own registry pass at collection time",
         },
-    ]
+    ],
+    "tables": [
+        {
+            "table": "crates/perry-runtime/src/one.rs::T3",
+            "death": "dead_owner:prune_one",
+            "why": "pruned by the registered T1 prune in the fan-out",
+        },
+    ],
 }
 
-SELF_TEST_KWARGS = {"min_sites": 2, "min_registry": 2, "max_open_gaps": 0}
+SELF_TEST_KWARGS = {"min_sites": 3, "min_registry": 2, "max_open_gaps": 0}
 
 
 def _plant(root: Path, registry: str, source: str, manifest: dict) -> None:
@@ -421,11 +464,24 @@ def self_test() -> int:
         GOOD_SOURCE + "\n//! see `visitor.visit_metadata_usize_slot(&mut key)`\n",
         GOOD_MANIFEST))
 
+    # 9. The listed tables: a missing static, a missing prune, a short list.
+    gone = copy.deepcopy(GOOD_MANIFEST)
+    gone["tables"][0]["table"] = "crates/perry-runtime/src/one.rs::T4"
+    expect("table entry names no static", 1, _run(GOOD_REGISTRY, GOOD_SOURCE, gone))
+    unpruned = copy.deepcopy(GOOD_MANIFEST)
+    unpruned["tables"][0]["death"] = "dead_owner:prune_gone"
+    expect("table names an unregistered prune", 1,
+           _run(GOOD_REGISTRY, GOOD_SOURCE, unpruned))
+    short = copy.deepcopy(GOOD_MANIFEST)
+    short["tables"] = []
+    expect("a dropped table goes under the floor", 2,
+           _run(GOOD_REGISTRY, GOOD_SOURCE, short))
+
     for line in failures:
         print(f"self-test FAIL: {line}")
     if failures:
         return 1
-    print("self-test: 12 planted shapes, all adjudicated as expected")
+    print("self-test: 15 planted shapes, all adjudicated as expected")
     return 0
 
 
@@ -444,6 +500,8 @@ def main() -> int:
             entry = manifest.get(f"{rel}::{fn}", {})
             print(f"{rel}:{lineno}\t{fn}\t{entry.get('table', '?')}\t"
                   f"{entry.get('death', 'UNCLASSIFIED')}")
+        for entry in load_manifest(REPO_ROOT, "tables"):
+            print(f"{entry.get('table')}\t-\t-\t{entry.get('death')}")
         return 0
 
     code, messages = check(REPO_ROOT)
