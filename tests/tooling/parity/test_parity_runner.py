@@ -260,7 +260,12 @@ class Headers(unittest.TestCase):
         self.assertEqual(h["skip"], "needs a server")
         self.assertFalse(h["rlimit"])
         self.assertTrue(parity.parse_headers("// parity-rlimit-as-mb: 64\n")["rlimit"])
+        self.assertIsNone(parity.parse_headers("x\n")["skip"])
+        self.assertEqual(parity.parse_headers("// perry-test: run-timeout=60\n")["timeout"], 60)
+        self.assertEqual(h["timeout"], parity.RUN_TIMEOUT)
 
+
+class Expected(unittest.TestCase):
     def test_the_stress_header_names_the_shared_switches(self):
         env = parity.parse_headers("// parity-gc: stress\n// parity-env: A=1\n")["env"]
         self.assertEqual(env, {"PHEAP_STRESS": "everyalloc", "PHEAP_POISON": "1", "A": "1"})
@@ -274,12 +279,7 @@ class Headers(unittest.TestCase):
     def test_the_poison_report_is_not_program_output(self):
         text = "a\n[poison] on: first quarantined page 0x1\n[poison] freed_cells=1 youngs=2\n[poison] FATAL: x\n"
         self.assertEqual(parity.normalize_unified_output(text), "a\n[poison] FATAL: x\n")
-        self.assertIsNone(parity.parse_headers("x\n")["skip"])
-        self.assertEqual(parity.parse_headers("// perry-test: run-timeout=60\n")["timeout"], 60)
-        self.assertEqual(h["timeout"], parity.RUN_TIMEOUT)
 
-
-class Expected(unittest.TestCase):
     def test_looked_up_by_the_whole_case_id(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
