@@ -252,6 +252,10 @@ pub(super) unsafe fn construct_function_impl(
         super::super::object_ops::throw_object_type_error(b"is not a constructor");
     }
     if let Some((module, method)) = bound_native_callable_module_and_method(func_value) {
+        // `[[Construct]]` of a native function value is the twin of its call:
+        // the constructors below are reached through provider pointers, which
+        // the effects table cannot follow, and may create a native handle.
+        crate::gc::value_call_point();
         // Native constructors and ordinary exports share the bound-method
         // trampoline. Consult the export metadata before falling through to
         // generic closure construction; some lower-case JavaScript wrappers
