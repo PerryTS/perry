@@ -606,6 +606,7 @@ enums! {
         1 Json,
         2 Foreign,
         3 Bytes,
+        4 Numbers,
     }
     crate::NativeResult {
         0 Number,
@@ -615,6 +616,7 @@ enums! {
         4 Promise(a, b),
         5 Bytes,
         6 Foreign,
+        7 BigInt,
     }
     crate::NativePayload {
         0 Foreign,
