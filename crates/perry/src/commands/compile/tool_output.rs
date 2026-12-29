@@ -44,7 +44,11 @@ pub(crate) fn run_internal_tool_with_errors(
         let _ = io::stderr().write_all(&output.stderr);
         let _ = io::stderr().flush();
     }
-    let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+    let mut errors = String::from_utf8_lossy(&output.stderr).into_owned();
+    if !output.status.success() {
+        // MSVC's link.exe reports its errors on stdout.
+        errors.push_str(&String::from_utf8_lossy(&output.stdout));
+    }
     Ok((output.status, errors))
 }
 

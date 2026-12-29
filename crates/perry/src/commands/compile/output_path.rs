@@ -142,7 +142,10 @@ mod tests {
     fn a_requested_name_without_extension_gets_one_on_windows_only() {
         use super::requested_output_path;
         let exe = |name: &str, target| requested_output_path(name.into(), false, false, target);
-        assert_eq!(exe("out/app", Some("windows")), PathBuf::from("out/app.exe"));
+        assert_eq!(
+            exe("out/app", Some("windows")),
+            PathBuf::from("out/app.exe")
+        );
         assert_eq!(exe("app.appx", Some("windows")), PathBuf::from("app.appx"));
         assert_eq!(exe("app", Some("linux")), PathBuf::from("app"));
         assert_eq!(

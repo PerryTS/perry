@@ -301,6 +301,12 @@ pub(super) fn build(
                 // Preserve the lexical URL spelling, including .js -> .ts
                 // resolution and Bun virtual roots. Canonicalizing here would
                 // lose the href produced by new URL(path, import.meta.url).
+                if import.source.starts_with("/$bunfs/") {
+                    // Has no drive, so on Windows it is no file URL below.
+                    worker_entries.insert((import.source.clone(), target_prefix.clone()));
+                    let url = format!("file://{}", import.source);
+                    local_map.insert(url, target_prefix.clone());
+                }
                 let file_url = if Path::new(&import.source).is_absolute() {
                     url::Url::from_file_path(&import.source).ok()
                 } else {

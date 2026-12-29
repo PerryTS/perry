@@ -392,12 +392,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     // so this aggregate is currently unread.
     let _is_library_output = is_dylib || is_staticlib;
     let exe_path = match args.output.clone() {
-        Some(p) => output_path::requested_output_path(
-            p,
-            is_dylib,
-            is_staticlib,
-            target.as_deref(),
-        ),
+        Some(p) => output_path::requested_output_path(p, is_dylib, is_staticlib, target.as_deref()),
         // The default output path when no `-o` is given. Lives in
         // `compile/output_path.rs` so the build cache fingerprints the same
         // file this link is about to write (#5740).

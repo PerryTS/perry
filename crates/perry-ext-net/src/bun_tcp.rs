@@ -426,6 +426,9 @@ pub unsafe extern "C" fn js_bun_tcp_nm_install() {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_tcp_listen(options: f64) -> i64 {
     unsafe {
+        // Events reach a socket through the `emit` of `net`'s prototypes, and
+        // a program that imports only "bun" has no other call of this hook.
+        crate::native_dispatch::js_ext_net_nm_install();
         let scope = TransientRootScope::enter();
         let options = scope.root_nanbox(options);
         let (path, host, port) = endpoint(options.get(), true);
@@ -466,6 +469,8 @@ pub unsafe extern "C" fn js_bun_tcp_listen(options: f64) -> i64 {
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_tcp_connect(options: f64) -> *mut Promise {
+    // See `js_bun_tcp_listen`.
+    unsafe { crate::native_dispatch::js_ext_net_nm_install() };
     let scope = TransientRootScope::enter();
     let options = scope.root_nanbox(options);
     let (path, host, port) = endpoint(options.get(), false);
