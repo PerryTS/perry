@@ -408,7 +408,7 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
                         "Add --check-deps to also check the packages in node_modules."
                     }
                 );
-                println!("Perry does not check types: use `npx tsc --noEmit` for that.");
+                println!("`perry check` does not check types: use `npx tsc --noEmit` for that.");
             }
 
             // Handle fix output
