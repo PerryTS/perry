@@ -26,6 +26,7 @@ mod inline_frames;
 mod inline_pays;
 mod loop_alignment;
 mod loop_interrupt;
+mod loop_reduce;
 mod loop_speed;
 mod nanbox_operands;
 mod optimize_emit;
