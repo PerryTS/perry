@@ -96,9 +96,23 @@ pub(crate) fn set_stdio_default_encoding(stream: f64, encoding: f64) {
     }
 }
 
-/// Write `chunk` to `fd` (2 is stderr, anything else stdout) and schedule the
-/// optional completion callback, as every stream `write` does.
+/// [`write_chunk_in_encoding`] for `process.stdout` and `process.stderr`, with
+/// the default encoding the program gave them.
 pub(crate) fn write_chunk_to_fd(fd: i32, chunk: f64, arg2: f64, arg3: f64) -> f64 {
+    let default = STDIO_DEFAULT_ENCODING.with(|tags| tags[usize::from(fd == 2)].get());
+    write_chunk_in_encoding(fd, default, chunk, arg2, arg3)
+}
+
+/// Write `chunk` to `fd` (2 is stderr, anything else stdout) and schedule the
+/// optional completion callback, as every stream `write` does. `default` is
+/// the Buffer tag a string is read in when the call names no encoding.
+pub(crate) fn write_chunk_in_encoding(
+    fd: i32,
+    default: i32,
+    chunk: f64,
+    arg2: f64,
+    arg3: f64,
+) -> f64 {
     crate::validators::refuse_key_chunk(chunk);
     crate::validators::validate_write_encoding(chunk, arg2);
     if end::is_ending(fd) {
@@ -112,7 +126,6 @@ pub(crate) fn write_chunk_to_fd(fd: i32, chunk: f64, arg2: f64, arg3: f64) -> f6
         crate::node_stream::queue_write_error_callback(callback.get_nanbox_f64(), error);
         return f64::from_bits(crate::value::TAG_FALSE);
     }
-    let default = STDIO_DEFAULT_ENCODING.with(|tags| tags[usize::from(fd == 2)].get());
     let encoding = string_encoding_tag(arg2, default);
     if fd == 2 {
         with_write_bytes(chunk, encoding, write_stderr);
@@ -146,13 +159,16 @@ extern "C" fn process_stream_write_stub(
         scope.root_nanbox_f64(arg2),
         scope.root_nanbox_f64(arg3),
     );
+    // A stream derived from a singleton has its default, a constructed
+    // `tty.WriteStream` has not.
+    let constructed = crate::tty::is_tty_stream_instance(this.as_f64(), "WriteStream");
     let fd = write_receiver_fd(this.as_f64());
-    write_chunk_to_fd(
-        fd,
-        chunk.get_nanbox_f64(),
-        arg2.get_nanbox_f64(),
-        arg3.get_nanbox_f64(),
-    )
+    let [chunk, arg2, arg3] = [chunk, arg2, arg3].map(|value| value.get_nanbox_f64());
+    if constructed {
+        write_chunk_in_encoding(fd, 0, chunk, arg2, arg3)
+    } else {
+        write_chunk_to_fd(fd, chunk, arg2, arg3)
+    }
 }
 
 /// The shared `write` closure value, stored on the stdio and tty prototypes.
