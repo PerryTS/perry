@@ -1510,12 +1510,22 @@ impl LoweringContext {
             .map(|(_, module, exported)| (module.as_str(), exported.as_str()))
     }
 
+    /// Every overload of `name` adds its types to the first one's, which are
+    /// those a call is lowered by.
     pub(crate) fn register_extern_func_types(
         &mut self,
         name: String,
         param_types: Vec<Type>,
         return_type: Type,
     ) {
+        if let Some((_, first, _)) = self.extern_func_types.iter_mut().find(|f| f.0 == name) {
+            for (at, first) in first.iter_mut().enumerate() {
+                let other = param_types.get(at).cloned().unwrap_or(Type::Void);
+                if *first != other {
+                    *first = Type::Union(vec![first.clone(), other]);
+                }
+            }
+        }
         self.extern_func_types
             .push((name, param_types, return_type));
     }

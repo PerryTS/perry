@@ -25,6 +25,6 @@ pub(super) fn run(
             roots.push(entry_path.canonicalize().unwrap_or(entry_path));
         }
     }
-    let activation = super::super::dynamic_reach::prune(ctx, &roots)?;
+    let activation = super::super::dynamic_reach::prune(ctx, &roots, args.target.as_deref())?;
     Ok((activation, roots))
 }

@@ -734,7 +734,7 @@ impl<'a> Gen<'a> {
                         // The runtime also accepts directory package-main and
                         // index paths. Keep those on the summary until their
                         // resolver is modeled here as well.
-                        std::path::Path::new(path).is_dir()
+                        crate::gen_cjs::on_disk(path).1
                     }
                     _ => true,
                 };

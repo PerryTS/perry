@@ -80,11 +80,13 @@ pub use shadow_writes::{ShadowLists, ShadowWrites};
 mod int_webs;
 pub mod signatures;
 mod solve;
+mod stored;
 mod summary;
 #[cfg(test)]
 mod tests;
 mod toint_uses;
 pub mod topstop;
+pub use gen_cjs::forget_disk;
 pub use int_webs::IntCosts;
 mod trunc_locals;
 pub mod unknown_seeds;

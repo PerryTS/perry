@@ -196,8 +196,3 @@ function namedColor(name: string): PerryColor | null {
 export function formatColor(c: PerryColor): string {
   return "{ r: " + c.r.toFixed(3) + ", g: " + c.g.toFixed(3) + ", b: " + c.b.toFixed(3) + ", a: " + c.a.toFixed(3) + " }";
 }
-
-// Format a PerryColor as a compact TS object literal with inline comment
-export function colorLiteral(c: PerryColor, origHex: string): string {
-  return "{ r: " + c.r.toFixed(3) + ", g: " + c.g.toFixed(3) + ", b: " + c.b.toFixed(3) + ", a: " + c.a.toFixed(3) + " }  // " + origHex;
-}
