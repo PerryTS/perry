@@ -1,0 +1,1 @@
+The `this` at the top level of a CommonJS file is `module.exports`; it was the global object, or `undefined` in a strict file. `this.name = …` at the top level, `(function () { … }).call(this)` and `(function (root, factory) { … })(this, …)` now reach the exports.
