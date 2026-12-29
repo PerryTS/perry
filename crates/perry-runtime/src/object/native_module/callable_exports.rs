@@ -1931,7 +1931,7 @@ pub(crate) unsafe fn nm_attach_child_process(
 /// `fs.exists` calls back with the answer alone, so it carries a promise form;
 /// `realpath` and `realpathSync` carry `native`.
 #[inline(always)]
-pub(crate) unsafe fn nm_attach_fs(property_name: &str, value: f64, _closure_addr: usize) -> f64 {
+pub(crate) fn attach_fs_members(property_name: &str, value: f64) -> f64 {
     match property_name {
         "exists" => with_promise_form(value, crate::fs::exists_promise_form),
         "realpath" => with_function_member(value, "native", crate::fs::realpath_native_info()),
