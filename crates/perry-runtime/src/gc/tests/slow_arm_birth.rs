@@ -34,7 +34,9 @@ unsafe fn slow_arm_birth(total: usize) -> *mut GcHeader {
 fn a_slow_arm_birth_during_a_cycle_is_live_for_it() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    // The cycle opens.
+    // The cycle opens. No program holds one open between two steps
+    // (`gc_budgeted_start_blocked`); a birth inside a collection comes from a
+    // hook of its own.
     let state = GcCycleState::new_full(trace_snapshot());
     assert_ne!(gc_birth_extra_flags(), 0, "premise: the cycle marks");
 
@@ -45,6 +47,12 @@ fn a_slow_arm_birth_during_a_cycle_is_live_for_it() {
          with no mark bit"
     );
 
-    // Nothing was traced; drop the cycle (disarms the barrier, clears TAMS).
-    drop(state);
+    // A page-heap collection cannot be dropped half way: its page pass has to
+    // run, and it judges the birth by that mark. Nothing roots the cell.
+    let _ = state.run_to_completion();
+    assert_eq!(
+        cell_generation(header as usize + GC_HEADER_SIZE),
+        Some(crate::pheap::Gen::Old),
+        "the page pass of the cycle must keep the birth"
+    );
 }
