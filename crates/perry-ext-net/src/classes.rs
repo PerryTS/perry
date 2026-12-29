@@ -608,10 +608,10 @@ pub unsafe extern "C" fn js_net_block_list_from_json(handle: i64, value: f64) ->
         let mut index = 0;
         while index < length() {
             let value = scope.root_nanbox(element(index));
-            if let Some(text) = JsValue::from_bits(value.get().to_bits()).to_owned_string() {
-                if let Some(rule) = parse_rule_string(&text) {
-                    block_list_insert(receiver.get(), rule);
-                }
+            if let Some(text) = JsValue::from_bits(value.get().to_bits()).to_owned_string()
+                && let Some(rule) = parse_rule_string(&text)
+            {
+                block_list_insert(receiver.get(), rule);
             }
             index += 1;
         }
@@ -822,7 +822,7 @@ pub extern "C" fn js_net_socket_address_to_json(handle: i64) -> f64 {
         .bits(),
     ));
 
-    let object = scope.root_addr(perry_ffi::runtime_layouts::RECORD_F20_0::alloc_record() as i64);
+    let object = scope.root_addr(perry_ffi::runtime_layouts::RECORD_F20_0.alloc_record() as i64);
     for (i, value) in [
         address.get(),
         state.port as f64,

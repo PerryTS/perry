@@ -1,10 +1,12 @@
 //! File-level variables that a perry/thread worker reaches through calls.
 //!
-//! Codegen checks the closure passed to `spawn` / `parallelMap` /
-//! `parallelFilter` itself (`lower_call/closure_analysis.rs`). This follows the
-//! calls out of it that the compiler resolves exactly, over the whole program,
-//! and refuses a function that writes a file-level variable or touches one
-//! that holds a heap object. A call it does not resolve is no error: compiled
+//! This starts at the closure passed to `spawn` / `parallelMap` /
+//! `parallelFilter`, follows the calls out of it that the compiler resolves
+//! exactly, over the whole program, and refuses a function that writes a
+//! file-level variable or touches one that holds a heap object. The closure
+//! itself may only read a variable that is known to hold none, a rule codegen
+//! repeats (`lower_call/closure_analysis.rs`), with those for `await` and
+//! captured variables. A call it does not resolve is no error: compiled
 //! code refuses the access at run time (`perry-codegen` `thread_guard`).
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -27,11 +29,15 @@ const HELP: &str = "File-level variables belong to the main thread and are not s
 struct Binding {
     name: String,
     heap: bool,
+    /// Source offset of the declaration.
+    declared: u32,
 }
 
 struct Facts<'a> {
     module: &'a Module,
     bindings: HashMap<LocalId, Binding>,
+    /// Variables the closure given to the primitive may not read: codegen's rule.
+    refused: HashSet<LocalId>,
     /// Locals of type number.
     numbers: HashSet<LocalId>,
 }
@@ -45,6 +51,8 @@ struct Reached<'a> {
     body: &'a [Stmt],
     /// The exact class of `this`, and whether `this` is the class itself.
     this: Option<(ClassRef<'a>, bool)>,
+    /// Source offset of the function, for an access that carries none.
+    offset: u32,
     /// `spawn` and the calls that lead here.
     trace: Vec<String>,
 }
@@ -85,8 +93,16 @@ pub(super) fn check(ctx: &CompilationContext, wasm: bool) -> Result<()> {
                 "parallelMap" | "parallelFilter" => args.get(1),
                 _ => None,
             };
-            if let Some(Expr::Closure { body, .. }) = callback {
-                roots.push((path.as_path(), method.as_str(), body.as_slice()));
+            if let Some(Expr::Closure {
+                body, byte_offset, ..
+            }) = callback
+            {
+                roots.push((
+                    path.as_path(),
+                    method.as_str(),
+                    body.as_slice(),
+                    *byte_offset,
+                ));
             }
         });
     }
@@ -151,12 +167,13 @@ pub(super) fn check(ctx: &CompilationContext, wasm: bool) -> Result<()> {
         seen: HashSet::new(),
         queue: VecDeque::new(),
     };
-    for (path, method, body) in roots {
+    for (path, method, body, offset) in roots {
         let root = Reached {
             path,
             params: Vec::new(),
             body,
             this: None,
+            offset,
             trace: vec![method.to_string()],
         };
         reach.visit(&root)?;
@@ -170,7 +187,7 @@ pub(super) fn check(ctx: &CompilationContext, wasm: bool) -> Result<()> {
 impl<'a> Facts<'a> {
     fn of(module: &'a Module) -> Self {
         let mut bindings: HashMap<LocalId, Binding> = HashMap::new();
-        file_level_lets(&module.init, &mut |id, name, init| {
+        file_level_lets(&module.init, &mut |id, name, init, declared| {
             let heap = init.is_some_and(is_heap_value);
             bindings
                 .entry(id)
@@ -178,6 +195,7 @@ impl<'a> Facts<'a> {
                 .or_insert(Binding {
                     name: name.to_string(),
                     heap,
+                    declared,
                 });
         });
         perry_hir::tdz_check::for_each_module_expr(module, &mut |expr| {
@@ -233,6 +251,7 @@ impl<'a> Facts<'a> {
         Self {
             module,
             bindings,
+            refused: perry_codegen::thread_refused_variables(module),
             numbers,
         }
     }
@@ -250,10 +269,16 @@ impl<'a> Facts<'a> {
 
 /// The bindings codegen gives a process-wide slot: top-level statements and the
 /// `try` scaffolding of a destructuring declaration.
-fn file_level_lets(stmts: &[Stmt], f: &mut dyn FnMut(LocalId, &str, Option<&Expr>)) {
+fn file_level_lets(stmts: &[Stmt], f: &mut dyn FnMut(LocalId, &str, Option<&Expr>, u32)) {
     for stmt in stmts {
         match stmt {
-            Stmt::Let { id, name, init, .. } => f(*id, name, init.as_ref()),
+            Stmt::Let {
+                id,
+                name,
+                init,
+                byte_offset,
+                ..
+            } => f(*id, name, init.as_ref(), *byte_offset),
             Stmt::Try {
                 body,
                 catch,
@@ -276,13 +301,19 @@ fn file_level_lets(stmts: &[Stmt], f: &mut dyn FnMut(LocalId, &str, Option<&Expr
 fn is_heap_value(expr: &Expr) -> bool {
     match expr {
         Expr::New { class_name, .. } => class_name != "SharedArrayBuffer",
+        Expr::ObjectFreeze(value) | Expr::ObjectSeal(value) => is_heap_value(value),
         Expr::Object(_)
         | Expr::ObjectSpread { .. }
         | Expr::Array(..)
         | Expr::ArraySpread(_)
         | Expr::Closure { .. }
         | Expr::MapNew
+        | Expr::MapNewFromArray(_)
         | Expr::SetNew
+        | Expr::SetNewFromArray(_)
+        | Expr::ObjectFromEntries(_)
+        | Expr::ArrayFrom(..)
+        | Expr::RegExp { .. }
         | Expr::DateNew(_)
         | Expr::ErrorNew(..)
         | Expr::Uint8ArrayNew(_)
@@ -296,9 +327,9 @@ impl<'a> Reach<'a> {
         let root = at.trace.len() == 1;
         // `const c = new C()` in this body, never assigned again.
         let mut exact: HashMap<LocalId, Option<&'a str>> = HashMap::new();
-        let mut found: Vec<&'a Expr> = Vec::new();
+        let mut found: Vec<Found<'a>> = Vec::new();
         for param in &at.params {
-            exprs_run_by(param, root, &mut found);
+            exprs_run_by(param, at.offset, root, &mut found);
         }
         for stmt in at.body {
             stmt_exprs(
@@ -312,31 +343,26 @@ impl<'a> Reach<'a> {
                         exact.entry(*id).and_modify(|c| *c = None).or_insert(class);
                     }
                 },
-                &mut |e| exprs_run_by(e, root, &mut found),
+                &mut |e| exprs_run_by(e, at.offset, root, &mut found),
             );
         }
-        for expr in &found {
+        for (expr, _) in &found {
             if let Expr::LocalSet(id, _) | Expr::Update { id, .. } = expr {
                 exact.insert(*id, None);
             }
         }
-        for expr in found {
-            self.refuse(at, expr)?;
+        for (expr, offset) in found {
+            self.refuse(at, expr, offset)?;
             self.follow(at, expr, &exact);
         }
         Ok(())
     }
 
     /// Is `expr` an access a worker may not make?
-    fn refuse(&self, at: &Reached<'a>, expr: &Expr) -> Result<()> {
-        // The closure's own accesses to variables of its module are codegen's to
-        // refuse (it names them by role); imports and static fields are not.
-        let none = HashMap::new();
-        let bindings = if at.trace.len() == 1 {
-            &none
-        } else {
-            &self.facts[at.path].bindings
-        };
+    fn refuse(&self, at: &Reached<'a>, expr: &Expr, offset: u32) -> Result<()> {
+        let facts = &self.facts[at.path];
+        let bindings = &facts.bindings;
+        let root = at.trace.len() == 1;
         let writes = match expr {
             Expr::LocalSet(id, _) | Expr::Update { id, .. } => bindings.get(id),
             _ => None,
@@ -344,6 +370,8 @@ impl<'a> Reach<'a> {
         if let Some(binding) = writes {
             return self.error(
                 at,
+                offset,
+                Some((at.path, binding)),
                 "writes",
                 &format!("file-level variable `{}`", binding.name),
             );
@@ -357,35 +385,42 @@ impl<'a> Reach<'a> {
             | Expr::ArrayCopyWithin { array_id: id, .. }
             | Expr::ArrayPop(id)
             | Expr::ArrayShift(id)
-            | Expr::SetAdd { set_id: id, .. } => bindings.get(id).filter(|b| b.heap),
+            | Expr::SetAdd { set_id: id, .. } => bindings
+                .get(id)
+                .filter(|b| b.heap || root && facts.refused.contains(id)),
             _ => None,
         };
         if let Some(binding) = touched {
+            let holds = if binding.heap { "holds" } else { "can hold" };
             return self.error(
                 at,
+                offset,
+                Some((at.path, binding)),
                 "uses",
                 &format!(
-                    "file-level variable `{}`, which holds a heap object of the main thread",
+                    "file-level variable `{}`, which {holds} a heap object of the main thread",
                     binding.name
                 ),
             );
         }
-        if let Expr::ExternFuncRef { name, .. } = expr {
-            if let Some((path, local)) = self.exports.import(at.path, name) {
-                let held = self
-                    .facts
-                    .get(path)
-                    .and_then(|facts| facts.bindings.values().find(|b| b.name == local && b.heap));
-                if held.is_some() {
-                    return self.error(
-                        at,
-                        "uses",
-                        &format!(
-                            "imported file-level variable `{name}`, which holds a heap object of \
+        if let Expr::ExternFuncRef { name, .. } = expr
+            && let Some((path, local)) = self.exports.import(at.path, name)
+        {
+            let held = self.facts.get_key_value(path).and_then(|(path, facts)| {
+                let mut held = facts.bindings.values();
+                Some((*path, held.find(|b| b.name == local && b.heap)?))
+            });
+            if held.is_some() {
+                return self.error(
+                    at,
+                    offset,
+                    held,
+                    "uses",
+                    &format!(
+                        "imported file-level variable `{name}`, which holds a heap object of \
                              the main thread"
-                        ),
-                    );
-                }
+                    ),
+                );
             }
         }
         let (class, field, write) = match expr {
@@ -422,6 +457,8 @@ impl<'a> Reach<'a> {
         if write {
             self.error(
                 at,
+                offset,
+                None,
                 "writes",
                 &format!("static field `{}.{field}`", class.name),
             )
@@ -431,6 +468,8 @@ impl<'a> Reach<'a> {
         {
             self.error(
                 at,
+                offset,
+                None,
                 "uses",
                 &format!(
                     "static field `{}.{field}`, which holds a heap object of the main thread",
@@ -442,16 +481,49 @@ impl<'a> Reach<'a> {
         }
     }
 
-    fn error(&self, at: &Reached<'a>, verb: &str, what: &str) -> Result<()> {
+    fn error(
+        &self,
+        at: &Reached<'a>,
+        offset: u32,
+        declared: Option<(&Path, &Binding)>,
+        verb: &str,
+        what: &str,
+    ) -> Result<()> {
         let caller = at.trace.last().expect("a trace starts at the primitive");
+        let mut place = String::new();
+        if let Some(line) = self.line(at.path, offset) {
+            place = format!(" The access is at {line}");
+            let declared = declared
+                .and_then(|(path, b)| Some((&b.name, self.line(path, b.declared)?)))
+                .map(|(name, line)| format!("; `{name}` is declared at {line}"));
+            place += &declared.unwrap_or_default();
+            place.push('.');
+        }
         if at.trace.len() == 1 {
-            bail!("perry/thread: the closure passed to `{caller}` {verb} {what}. {HELP}");
+            bail!(
+                "perry/thread: the closure passed to `{caller}` {verb} {what}.{place} A function \
+                 can copy an object to its workers: hold it in a variable of the function that \
+                 calls `{caller}`. {HELP}"
+            );
         }
         bail!(
             "perry/thread: function `{caller}` {verb} {what}, and a worker thread calls it \
-             ({}). {HELP}",
+             ({}).{place} {HELP}",
             at.trace.join(" -> "),
         )
+    }
+
+    /// `file:line` of a source offset. The text of a wrapped CommonJS module is
+    /// not that of its file.
+    fn line(&self, path: &Path, offset: u32) -> Option<String> {
+        if offset == 0 || perry_codegen::module_is_cjs_wrapped(self.facts[path].module) {
+            return None;
+        }
+        let source = std::fs::read(path).ok()?;
+        // An offset counts from 1.
+        let before = source.get(..offset as usize - 1)?;
+        let line = 1 + before.iter().filter(|byte| **byte == b'\n').count();
+        Some(format!("{}:{line}", path.file_name()?.to_string_lossy()))
     }
 
     fn follow(
@@ -527,6 +599,7 @@ impl<'a> Reach<'a> {
                                     params: vec![init],
                                     body: &[],
                                     this,
+                                    offset: init.byte_offset().unwrap_or(0),
                                     trace: extended(&at.trace, name.clone()),
                                 });
                             }
@@ -581,6 +654,7 @@ impl<'a> Reach<'a> {
             params: f.params.iter().filter_map(|p| p.default.as_ref()).collect(),
             body: &f.body,
             this,
+            offset: f.byte_offset,
             trace: extended(&at.trace, name),
         });
     }
@@ -640,11 +714,27 @@ fn extended(trace: &[String], name: String) -> Vec<String> {
     trace
 }
 
+/// An expression and the source offset nearest to it.
+type Found<'a> = (&'a Expr, u32);
+
+/// The offset of `expr`, or of the first expression in it that has one.
+fn source_offset(expr: &Expr) -> Option<u32> {
+    if let Some(offset) = expr.byte_offset().filter(|offset| *offset != 0) {
+        return Some(offset);
+    }
+    let mut found = None;
+    perry_hir::walker::walk_expr_children(expr, &mut |child| {
+        found = found.or_else(|| source_offset(child));
+    });
+    found
+}
+
 /// `expr` and every expression that runs when it is evaluated. The body of a
 /// closure counts when the closure is called in place or is the callback of a
 /// built-in array operation, or everywhere with `every_closure` (the worker
 /// closure itself: what it creates runs on the worker).
-fn exprs_run_by<'a>(expr: &'a Expr, every_closure: bool, out: &mut Vec<&'a Expr>) {
+fn exprs_run_by<'a>(expr: &'a Expr, offset: u32, every_closure: bool, out: &mut Vec<Found<'a>>) {
+    let offset = source_offset(expr).unwrap_or(offset);
     let closure_runs = |child: &Expr| match expr {
         Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } => {
             std::ptr::eq(callee.as_ref(), child)
@@ -663,16 +753,16 @@ fn exprs_run_by<'a>(expr: &'a Expr, every_closure: bool, out: &mut Vec<&'a Expr>
         | Expr::ArrayReduceRight { .. } => true,
         _ => false,
     };
-    let enter = |closure: &'a Expr, out: &mut Vec<&'a Expr>| {
+    let enter = |closure: &'a Expr, out: &mut Vec<Found<'a>>| {
         if let Expr::Closure { body, .. } = closure {
             for stmt in body {
                 stmt_exprs(stmt, &mut |_| {}, &mut |e| {
-                    exprs_run_by(e, every_closure, out)
+                    exprs_run_by(e, offset, every_closure, out)
                 });
             }
         }
     };
-    out.push(expr);
+    out.push((expr, offset));
     if matches!(expr, Expr::Closure { .. }) {
         if every_closure {
             enter(expr, out);
@@ -683,7 +773,7 @@ fn exprs_run_by<'a>(expr: &'a Expr, every_closure: bool, out: &mut Vec<&'a Expr>
         if !every_closure && matches!(child, Expr::Closure { .. }) && closure_runs(child) {
             enter(child, out);
         } else {
-            exprs_run_by(child, every_closure, out);
+            exprs_run_by(child, offset, every_closure, out);
         }
     });
 }

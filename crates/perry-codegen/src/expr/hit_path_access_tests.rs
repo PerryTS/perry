@@ -364,6 +364,39 @@ fn plain_double_array_literal_skips_notes_and_marking() {
     assert!(normalize.contains("@js_array_mark_numeric_f64_layout("));
 }
 
+/// A literal past the inline limit: elements that are doubles by construction
+/// need no marking call, the raw-f64 bit is set beside the stores. One element
+/// that is a number only by its declaration keeps the call.
+#[cfg(not(feature = "native-frontend-host"))]
+#[test]
+fn proven_long_number_literal_sets_the_layout_bit_without_marking() {
+    let literal = |first: Expr| {
+        let mut elements = vec![first];
+        elements.extend((1..18).map(|i| Expr::Number(f64::from(i) + 0.5)));
+        probe_ir(&module(
+            "long_numeric_literal",
+            vec![param(1, Type::Number)],
+            vec![Stmt::Return(Some(Expr::Array(elements, None)), 0)],
+        ))
+    };
+    let call = "call i32 @js_array_mark_numeric_f64_layout(";
+    let flag = format!(", {}", perry_abi::GC_ARRAY_RAW_F64_LAYOUT);
+    let sets_flag = |ir: &str| {
+        ir.lines()
+            .any(|line| line.contains("= or i16 ") && line.trim_end().ends_with(&flag))
+    };
+
+    let proven = literal(Expr::NumberCoerce(Box::new(Expr::LocalGet(1))));
+    assert!(proven.contains("@js_array_alloc_literal("), "{proven}");
+    assert!(!proven.contains(call), "{proven}");
+    assert!(sets_flag(&proven), "{proven}");
+
+    let declared = literal(Expr::LocalGet(1));
+    assert!(declared.contains("@js_array_alloc_literal("), "{declared}");
+    assert!(declared.contains(call), "{declared}");
+    assert!(!sets_flag(&declared), "{declared}");
+}
+
 fn point_class() -> Class {
     Class {
         id: 101,

@@ -3,7 +3,7 @@
 import { realpathSync } from 'node:fs'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
-import { checkActionPins } from '../update-actions.mts'
+import { checkActionPins } from '../deps/update_actions.mts'
 
 export function main(): Promise<number> {
   return checkActionPins()

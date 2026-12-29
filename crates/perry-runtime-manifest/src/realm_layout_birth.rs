@@ -175,8 +175,8 @@ pub(super) fn prototype(expression: &str, entry: &[Token<'_>]) -> Result<Value, 
     let Value::Object(map) = &mut d else {
         unreachable!()
     };
-    if kind == "kind=LAYOUT_KIND_CALLABLE" {
-        if let Some(bits) = map["properties"]
+    if kind == "kind=LAYOUT_KIND_CALLABLE"
+        && let Some(bits) = map["properties"]
             .array()
             .unwrap()
             .iter()
@@ -184,13 +184,12 @@ pub(super) fn prototype(expression: &str, entry: &[Token<'_>]) -> Result<Value, 
             .and_then(|p| p.get("value"))
             .and_then(|v| v.get("value"))
             .and_then(Value::string)
-        {
-            let bits = u64::from_str_radix(bits, 16).map_err(|e| e.to_string())?;
-            map.insert(
-                "length".into(),
-                Value::Number(f64::from_bits(bits).to_string()),
-            );
-        }
+    {
+        let bits = u64::from_str_radix(bits, 16).map_err(|e| e.to_string())?;
+        map.insert(
+            "length".into(),
+            Value::Number(f64::from_bits(bits).to_string()),
+        );
     }
     Ok(d)
 }

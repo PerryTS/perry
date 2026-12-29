@@ -82,13 +82,12 @@ fn collect_expr_uses(expr: &Expr, uses: &mut HashMap<u32, LocalUses>) {
         } => {
             if let (Expr::LocalGet(target_id), Expr::LocalGet(receiver_id)) =
                 (target.as_ref(), receiver.as_ref())
+                && target_id == receiver_id
             {
-                if target_id == receiver_id {
-                    let use_ = uses.entry(*target_id).or_default();
-                    // The central HIR walker visits both operands.
-                    use_.receiver += 2;
-                    use_.accesses += 1;
-                }
+                let use_ = uses.entry(*target_id).or_default();
+                // The central HIR walker visits both operands.
+                use_.receiver += 2;
+                use_.accesses += 1;
             }
         }
         Expr::Closure { .. } => return,

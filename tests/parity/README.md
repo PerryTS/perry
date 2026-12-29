@@ -34,7 +34,7 @@ testing symlink layout, or running multiple compiler/GC configurations.
 ## Snapshots
 
 A pull request runs the subjects it owns: `parity-scoped` runs the cases it
-changes and the subjects its source maps to (`scripts/test_owners.py`) in auto
+changes and the subjects its source maps to (`scripts/ci/test_owners.py`) in auto
 mode, judged by `snapshots/linux-auto/<subject>.json`, and `gap-suite` runs
 `language/` and `typescript/` in fast mode, judged by `snapshots/linux-fast/`,
 when the change can reach every compiled program. Every sweep runs all folders
@@ -81,8 +81,13 @@ correctness input, so regenerate the snapshot on the pinned Node, on Linux
 ## Case headers
 
 `scripts/parity.py` reads `// parity-<key>: <value>` comment lines from a case:
-`argv`, `node-argv`, `env` (space-separated `KEY=VALUE`), `skip` and
-`rlimit-as-mb`.
+`argv`, `node-argv`, `compile-argv` (options of `perry compile`), `env`
+(space-separated `KEY=VALUE`), `skip` and `rlimit-as-mb`. `$TMPDIR` in `node-argv` is the
+temporary folder of the case.
+
+A case writes only below `os.tmpdir()`, in a folder of its own from `mkdtempSync` that it
+deletes in the end. The runner gives each program an empty temporary folder and deletes it,
+also after a failure, a time limit or an interrupted run.
 
 The full sweep executes a source file only when it is a self-contained,
 terminating program whose output can be compared with Node (or with a committed
@@ -91,6 +96,10 @@ drive a background server, or an external service must declare a non-empty
 `// parity-skip: <reason>` header. The runner records it as `skipped`; compile
 smoke and the fixture's lifecycle-specific harness remain responsible for its
 coverage. Keep the reason concrete and name that harness when one exists.
+
+`// parity-rlimit-as-mb: 2048` limits the address space of the compiled program,
+not of Node or the compiler. It is not a limit on resident memory. If the
+machine cannot set it, the case exits with 125 instead of running without it.
 
 ### Triage fields (#797)
 

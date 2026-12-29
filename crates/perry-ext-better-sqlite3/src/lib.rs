@@ -16,6 +16,7 @@ mod bind;
 mod database;
 mod dispatch_ext;
 mod error;
+mod functions;
 mod iterate;
 mod rows;
 mod settings;
@@ -36,10 +37,10 @@ use perry_ffi::{
     TransientRootScope, TransientRootedNanbox, alloc_bigint_from_str, alloc_string, bigint_value,
     build_object_shape, js_object_set_field, read_string, register_handle,
 };
-use rusqlite::{CachedStatement, Connection, Statement};
+use rusqlite::{CachedStatement, Connection, Statement, ffi};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 unsafe extern "C" {
     fn js_object_define_property(object: f64, key: f64, descriptor: f64) -> f64;
@@ -104,18 +105,101 @@ fn require_database_open(db_handle: Handle) {
     }
 }
 
+/// An open connection.
+struct Shared {
+    connection: Connection,
+    /// The connection for a call that a SQL function can make: `connection` can
+    /// be borrowed there, and panics.
+    raw: *mut ffi::sqlite3,
+    /// The JS values of its SQL functions.
+    roots: Arc<functions::Roots>,
+}
+
+// SAFETY: every call on a database runs on the thread that owns it.
+unsafe impl Send for Shared {}
+unsafe impl Sync for Shared {}
+
+impl Shared {
+    fn new(connection: Connection) -> Self {
+        // SAFETY: the pointer is not used after the connection.
+        let raw = unsafe { connection.handle() };
+        Self {
+            connection,
+            raw,
+            roots: Arc::default(),
+        }
+    }
+
+    /// Whether a statement is in the middle of a step.
+    fn is_running(&self) -> bool {
+        !self.running_statement().is_null()
+    }
+
+    fn running_statement(&self) -> *mut ffi::sqlite3_stmt {
+        let mut statement = std::ptr::null_mut();
+        // SAFETY: the connection is open.
+        unsafe {
+            loop {
+                statement = ffi::sqlite3_next_stmt(self.raw, statement);
+                if statement.is_null() || ffi::sqlite3_stmt_busy(statement) != 0 {
+                    return statement;
+                }
+            }
+        }
+    }
+
+    /// End what a thread left running when it ended inside a SQL function: roll
+    /// back and release the locks. The Rust frames of the call are gone without
+    /// their destructors, and nothing says which statements they owned (a
+    /// virtual table owns some too), so the connection itself is leaked.
+    fn abandon(self: Arc<Self>) {
+        // SAFETY: the connection is open, and the thread runs no other call on it.
+        unsafe {
+            loop {
+                let statement = self.running_statement();
+                if statement.is_null() {
+                    break;
+                }
+                // An interrupted statement fails, and undoes its own writes.
+                ffi::sqlite3_interrupt(self.raw);
+                if ffi::sqlite3_step(statement) == ffi::SQLITE_ROW {
+                    break;
+                }
+            }
+            if self.in_transaction() {
+                let (sql, null) = (c"ROLLBACK".as_ptr(), std::ptr::null_mut());
+                ffi::sqlite3_exec(self.raw, sql, None, null, null.cast());
+            }
+        }
+        std::mem::forget(self);
+    }
+
+    fn in_transaction(&self) -> bool {
+        // SAFETY: the connection is open.
+        unsafe { ffi::sqlite3_get_autocommit(self.raw) == 0 }
+    }
+}
+
+impl Deref for Shared {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        &self.connection
+    }
+}
+
 pub struct SqliteDbHandle {
     /// None once the database is closed.
-    conn: Mutex<Option<Connection>>,
+    conn: Mutex<Option<Arc<Shared>>>,
     name: String,
     memory: bool,
     readonly: bool,
     /// The function that gets each SQL string before it runs, or undefined.
     /// A GC root, visited by the scanner `open` registers.
     verbose: AtomicU64,
-    /// The JS thread that opened the database: only its collector visits `verbose`.
+    /// The JS thread that opened the database: only its collector visits its values.
     agent: u64,
-    /// A call runs the logger: every other call on the database is refused.
+    /// A call runs the logger or a SQL function: every other call on the database is refused.
     busy: AtomicBool,
     /// Iterations in progress: a call that can write is refused.
     iterators: AtomicU32,
@@ -160,22 +244,37 @@ impl SqliteDbHandle {
         self.iterators.fetch_sub(1, Ordering::Relaxed);
     }
 
-    fn lock(&self) -> MutexGuard<'_, Option<Connection>> {
+    fn lock(&self) -> MutexGuard<'_, Option<Arc<Shared>>> {
         self.conn
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
-/// Run `f` on the locked connection of `db_handle`. `f` must not run JS: a
-/// failure is returned, and the caller throws it once the lock is released.
+/// The connection of `db_handle`. No lock is held while the caller uses it.
+fn shared(db_handle: Handle) -> Result<Arc<Shared>, Failure> {
+    perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| db.lock().clone())
+        .flatten()
+        .ok_or(Failure::Type(DATABASE_NOT_OPEN))
+}
+
+/// Run `f` on the connection of `db_handle`. Only a SQL function runs JS in
+/// `f`, and what it throws is the failure of the call.
 fn with_connection<R>(
     db_handle: Handle,
     f: impl FnOnce(&Connection) -> Result<R, Failure>,
 ) -> Result<R, Failure> {
-    perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| db.lock().as_ref().map(f))
-        .flatten()
-        .unwrap_or(Err(Failure::Type(DATABASE_NOT_OPEN)))
+    let shared = shared(db_handle)?;
+    let result = f(&shared);
+    settle(&shared, result)
+}
+
+/// The result of a call that ran SQL, or what a SQL function threw in it.
+fn settle<R>(shared: &Shared, result: Result<R, Failure>) -> Result<R, Failure> {
+    match shared.roots.take_thrown() {
+        Some(thrown) => Err(Failure::Js(thrown)),
+        None => result,
+    }
 }
 
 fn safe_integers(db_handle: Handle) -> bool {
@@ -434,7 +533,7 @@ unsafe fn run_result(changes: f64, last_id: i64, safe_ints: bool) -> *mut Object
         } else {
             last_id as f64
         });
-        let result = perry_ffi::runtime_layouts::RECORD_F0_0::alloc_record();
+        let result = perry_ffi::runtime_layouts::RECORD_F0_0.alloc_record();
         js_object_set_field(result, 0, JsValue::from_number(changes));
         js_object_set_field(result, 1, JsValue::from_bits(last_id.get().to_bits()));
         result
@@ -615,8 +714,7 @@ mod static_record_layout_tests {
     fn static_layout_binding_records_keep_all_declared_properties() {
         perry_ffi::initialize_runtime_fixture();
         let roots = perry_ffi::TransientRootScope::enter();
-        let record =
-            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F0_0::alloc_record() as i64);
+        let record = roots.root_addr(perry_ffi::runtime_layouts::RECORD_F0_0.alloc_record() as i64);
         for slot in 0..2 {
             assert_eq!(
                 unsafe {

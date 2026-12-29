@@ -35,7 +35,7 @@ use crate::{JSValue, ObjectHeader, StringHeader, js_string_from_bytes};
 /// both types happen to store their payload in the same slot; any change to
 /// either layout would have turned that into garbage or a fault.
 ///
-/// `scripts/class_id_collisions.py` now scans for this shape across every
+/// `scripts/check/class_id_collisions.py` now scans for this shape across every
 /// family, so a third pair cannot be introduced silently. A hand-maintained
 /// list could not — it only covers the constants somebody remembered to add.
 ///

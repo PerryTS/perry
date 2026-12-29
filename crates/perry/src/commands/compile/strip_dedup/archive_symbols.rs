@@ -140,7 +140,7 @@ pub(super) fn collect_archive_symbols_by_member(
     llvm_nm: &Path,
     archive: &Path,
 ) -> Option<MemberSymbols> {
-    if let Some(symbols) = member_symbols(archive, true, |s| defines(s)) {
+    if let Some(symbols) = member_symbols(archive, true, defines) {
         return Some(symbols);
     }
     let out = nm_command(llvm_nm)
@@ -345,10 +345,10 @@ fn parse_nm_symbol_line(line: &str) -> &str {
     let mut parts = line.split_whitespace();
     let first = parts.next().unwrap_or(line);
     let second = parts.next();
-    if let Some(value) = second {
-        if is_nm_symbol_type(value) {
-            return parts.next().unwrap_or(line);
-        }
+    if let Some(value) = second
+        && is_nm_symbol_type(value)
+    {
+        return parts.next().unwrap_or(line);
     }
     if is_nm_symbol_type(first) {
         return second.unwrap_or(line);

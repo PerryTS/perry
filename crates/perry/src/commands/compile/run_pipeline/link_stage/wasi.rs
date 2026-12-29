@@ -45,22 +45,22 @@ pub(super) fn link(
         let runtime_lib = find_runtime_library(Some(flavour.target()))?;
         let installer = super::super::super::link::wasi::feature_installer(
             flavour,
-            &ctx,
-            &compiled_features,
+            ctx,
+            compiled_features,
             &obj_paths,
             web_loop,
-            &object_output_dir,
+            object_output_dir,
             verbose,
         )?;
         obj_cleanup_paths.push(installer.clone());
         obj_paths.push(installer);
         for input in super::super::super::link::wasi::addon_link_inputs(
             flavour,
-            &ctx,
-            &object_output_dir,
+            ctx,
+            object_output_dir,
             verbose,
         )? {
-            if input.starts_with(&object_output_dir) {
+            if input.starts_with(object_output_dir) {
                 obj_cleanup_paths.push(input.clone());
             }
             obj_paths.push(input);

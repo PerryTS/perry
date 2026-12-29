@@ -1,0 +1,1 @@
+A store after an object literal with `__proto__: base` asks the prototype chain again: a setter runs, a getter without a setter or a read-only property refuses, a Proxy decides. It was folded into the literal and became an own property.

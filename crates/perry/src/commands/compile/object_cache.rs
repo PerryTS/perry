@@ -93,7 +93,7 @@ pub(super) fn perry_build_id() -> u64 {
 /// The running compiler as its linker named it: read from the loaded image, so
 /// no file is opened. `None` when the image carries no such name.
 pub(super) fn linker_build_id() -> Option<String> {
-    build_id::linker_build_id().map(perry_hex::encode)
+    build_id::linker_build_id().map(perry_codec::hex::encode)
 }
 
 /// Directory holding Perry's on-disk caches for a project. Precedence:
@@ -989,6 +989,9 @@ fn compute_object_cache_key_with_env(
                 buf.push_str(if c.constructor_has_rest { "1" } else { "0" });
                 buf.push('|');
             }
+            if !c.constructor_reads_new_target {
+                buf.push_str(":ctor_new_target=0|");
+            }
             buf.push_str("method_rest=");
             buf.push_str(
                 &c.method_has_rest
@@ -1505,7 +1508,6 @@ impl ObjectCache {
     /// The seed lines are decoded here: an entry whose sidecar does not
     /// decode is unreadable, and an unreadable entry is a miss like a missing
     /// one (the module recompiles and the entry is rewritten), never an error.
-    #[allow(clippy::type_complexity)]
     pub fn lookup_path_with_ffi(
         &self,
         key: u64,

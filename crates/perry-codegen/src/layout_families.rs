@@ -71,6 +71,24 @@ pub enum FamilyKey {
     /// the layout. A store compiled for the layout reads the byte
     /// ([`FamilyKey::plain`]).
     Defined(String, u8),
+    /// A field keyed by a symbol every module names the same way, by the
+    /// spelling of its atom ([`symbol_atom_spelling`]). No property name
+    /// equals it, and only its definition fills its hole
+    /// (`js_class_field_add`).
+    Symbol(String),
+}
+
+/// The atom spelling of the well-known or registered symbol `key` evaluates
+/// to: `@@wk:<number>` or `@@for:<key>`. `None` when `key` may be a string or
+/// names another symbol.
+pub(crate) fn symbol_atom_spelling(key: &Expr) -> Option<String> {
+    match key {
+        Expr::WellKnownSymbol(name) => {
+            perry_abi::well_known_symbol_number(name).map(|number| format!("@@wk:{number}"))
+        }
+        Expr::SymbolFor(_) => key.known_symbol().map(|text| format!("@@for:{text}")),
+        _ => None,
+    }
 }
 
 impl FamilyKey {
@@ -78,7 +96,7 @@ impl FamilyKey {
     pub fn name(&self) -> Option<&str> {
         match self {
             FamilyKey::Name(n) | FamilyKey::Defined(n, _) => Some(n),
-            FamilyKey::Private(_) => None,
+            FamilyKey::Private(_) | FamilyKey::Symbol(_) => None,
         }
     }
 
@@ -86,7 +104,10 @@ impl FamilyKey {
     /// qualified storage name.
     pub fn spelling(&self) -> &str {
         match self {
-            FamilyKey::Name(n) | FamilyKey::Private(n) | FamilyKey::Defined(n, _) => n,
+            FamilyKey::Name(n)
+            | FamilyKey::Private(n)
+            | FamilyKey::Defined(n, _)
+            | FamilyKey::Symbol(n) => n,
         }
     }
 
@@ -225,11 +246,11 @@ fn variant_slots(
             } else {
                 k.name().and_then(|n| colored.get(n)).map(|(_, c)| *c)
             };
-            if let Some(s) = want.filter(|s| (*s as usize) >= own && (*s as usize) < n) {
-                if !taken[s as usize] {
-                    slots[pos] = Some(s);
-                    taken[s as usize] = true;
-                }
+            if let Some(s) = want.filter(|s| (*s as usize) >= own && (*s as usize) < n)
+                && !taken[s as usize]
+            {
+                slots[pos] = Some(s);
+                taken[s as usize] = true;
             }
         }
     }
@@ -369,16 +390,6 @@ impl ProgramLayouts {
 /// `PERRY_LAYOUT_REPORT=2`: say why each class is not a family.
 fn explain() -> bool {
     std::env::var("PERRY_LAYOUT_REPORT").as_deref() == Ok("2")
-}
-
-/// Is the family analysis switched off (`PERRY_LAYOUT_FAMILIES=0`)?
-fn families_disabled() -> bool {
-    std::env::var("PERRY_LAYOUT_FAMILIES").as_deref() == Ok("0")
-}
-
-/// Is the colouring switched off (`PERRY_LAYOUT_READS=0`)?
-fn colouring_disabled() -> bool {
-    std::env::var("PERRY_LAYOUT_READS").as_deref() == Ok("0")
 }
 
 /// Mask bits a layout record carries (two words); the top bit is reserved.
@@ -884,7 +895,7 @@ fn own_keys(
     // order and ahead of every constructor-body store: a key of the family
     // like a prologue store. A private field is the runtime's claim of its
     // private element (`js_private_field_add`), at the same point. Anything
-    // else the phase can do (a computed key, a decorator, a reservation that
+    // else the phase can do (a key that may be a string, a decorator, a reservation that
     // carries an initializer) is not modelled.
     let mut defined: Vec<(FamilyKey, bool)> = Vec::new();
     // `defined_open`: no code has run since the birth (every value so far is
@@ -896,6 +907,7 @@ fn own_keys(
     let mut unobserved = true;
     // The constructor-store reservations, in the class's order.
     let mut reserved: Vec<String> = Vec::new();
+    let mut symbols: Vec<(FamilyKey, bool)> = Vec::new();
     let receiver_free_init =
         |f: &perry_hir::ClassField| f.init.as_ref().is_none_or(|e| !mentions_receiver(e));
     for f in &class.fields {
@@ -935,6 +947,21 @@ fn own_keys(
             defined_open = false;
             unobserved = false;
             continue;
+        }
+        // A symbol key follows the class's string keys: OrdinaryOwnPropertyKeys
+        // lists it after them wherever it is declared, so its place is not
+        // observable, and the named fields keep the slots they have without it.
+        // Its definition runs no code of the program.
+        if f.origin.is_definition() && f.decorators.is_empty() && !fresh {
+            if let Some(symbol) = f.key_expr.as_ref().and_then(symbol_atom_spelling) {
+                defined_open &= f.init.as_ref().is_none_or(|e| inert(e, &BTreeSet::new()));
+                unobserved &= receiver_free_init(f);
+                let key = FamilyKey::Symbol(symbol);
+                if !symbols.iter().any(|(x, _)| *x == key) {
+                    symbols.push((key, unobserved));
+                }
+                continue;
+            }
         }
         let plain = f.key_expr.is_none()
             && !f.is_private
@@ -998,6 +1025,7 @@ fn own_keys(
             }
         }
     }
+    defined.extend(symbols);
     let unobserved_all = class.fields.iter().all(receiver_free_init);
     let Some(ctor) = class.constructor.as_ref() else {
         // A base class without a constructor stores only its fields; a
@@ -1336,10 +1364,10 @@ fn class_bindings(hir: &HirModule) -> HashMap<u32, String> {
                 }
             },
             &mut |e| {
-                if let Expr::LocalSet(id, value) = e {
-                    if let Some(n) = class_of(value) {
-                        sets.push((*id, n));
-                    }
+                if let Expr::LocalSet(id, value) = e
+                    && let Some(n) = class_of(value)
+                {
+                    sets.push((*id, n));
                 }
             },
         );
@@ -1464,10 +1492,10 @@ fn param_keys(class: &Class) -> Vec<(u32, String)> {
             },
             _ => continue,
         };
-        if let (Expr::This, Expr::LocalGet(id)) = (object, value) {
-            if let Some(&i) = index.get(id) {
-                out.push((i, key.to_string()));
-            }
+        if let (Expr::This, Expr::LocalGet(id)) = (object, value)
+            && let Some(&i) = index.get(id)
+        {
+            out.push((i, key.to_string()));
         }
     }
     out
@@ -1797,7 +1825,11 @@ fn class_keys(c: &Class, by_id: &HashMap<u32, &Class>) -> Vec<String> {
         for f in &k.fields {
             // An entry without a name to colour still takes its position.
             let named = !f.is_private && f.key_expr.is_none();
-            keys.push(named.then(|| f.name.clone()).unwrap_or_default());
+            keys.push(if named {
+                f.name.clone()
+            } else {
+                Default::default()
+            });
         }
         if let Some(ctor) = k.constructor.as_ref() {
             for s in this_store_keys(&ctor.body) {
@@ -1897,7 +1929,7 @@ pub fn compute_image_with_facts<'a>(
     let fresh: BTreeSet<u32> = fresh.copied().collect();
     let mut refused = BTreeMap::new();
     let mut fams: Vec<RawFamily> = Vec::new();
-    if families && !families_disabled() {
+    if families {
         fams = families_of_program(&program, reexports, census, &fresh, &mut refused);
     }
     // Literal admission must not change the nominal-family use census.
@@ -1998,13 +2030,13 @@ pub fn compute_image_with_facts<'a>(
     let closed = perry_hir::program_is_cjs_closed(modules.iter().copied());
     if std::env::var("PERRY_LAYOUT_REPORT").as_deref() == Ok("2") {
         for module in &modules {
-            if let Some(s) = &module.class_family_syntax {
-                if s.module_capability_uses != 0 {
-                    eprintln!(
-                        "perry: run-once refused by module capabilities: {}: {}",
-                        module.name, s.module_capability_uses
-                    );
-                }
+            if let Some(s) = &module.class_family_syntax
+                && s.module_capability_uses != 0
+            {
+                eprintln!(
+                    "perry: run-once refused by module capabilities: {}: {}",
+                    module.name, s.module_capability_uses
+                );
             }
         }
     }
@@ -2034,8 +2066,7 @@ pub fn compute_image_with_facts<'a>(
                     evaluated_parent,
                     definition_steps,
                 } = e
-                {
-                    if evaluation_owner.is_some()
+                    && (evaluation_owner.is_some()
                         || !named_statics.is_empty()
                         || !computed_keys.is_empty()
                         || !computed_statics.is_empty()
@@ -2043,23 +2074,20 @@ pub fn compute_image_with_facts<'a>(
                         || !captured_args.is_empty()
                         || shared_first_evaluation.is_some()
                         || evaluated_parent.is_none()
-                        || !definition_steps.is_empty()
-                    {
-                        if candidates.remove(template.as_str()).is_some()
-                            && std::env::var("PERRY_LAYOUT_REPORT").as_deref() == Ok("2")
-                        {
-                            eprintln!(
-                                "perry: run-once retained fresh: {template}: owner={} statics={} computed={} captures={} shared={} parent={} steps={}",
-                                evaluation_owner.is_some(),
-                                named_statics.len(),
-                                computed_keys.len() + computed_statics.len(),
-                                captured_args.len(),
-                                shared_first_evaluation.is_some(),
-                                evaluated_parent.is_some(),
-                                definition_steps.len()
-                            );
-                        }
-                    }
+                        || !definition_steps.is_empty())
+                    && candidates.remove(template.as_str()).is_some()
+                    && std::env::var("PERRY_LAYOUT_REPORT").as_deref() == Ok("2")
+                {
+                    eprintln!(
+                        "perry: run-once retained fresh: {template}: owner={} statics={} computed={} captures={} shared={} parent={} steps={}",
+                        evaluation_owner.is_some(),
+                        named_statics.len(),
+                        computed_keys.len() + computed_statics.len(),
+                        captured_args.len(),
+                        shared_first_evaluation.is_some(),
+                        evaluated_parent.is_some(),
+                        definition_steps.len()
+                    );
                 }
             });
             for c in &module.classes {
@@ -2128,6 +2156,24 @@ impl ProgramLayouts {
         let found = self.find_descending(class_id);
         crate::read_log::note(|| Query::Descending(class_id), || hash_of(&found));
         found
+    }
+
+    /// Every class with families below it, and those classes. For the driver,
+    /// which asks for all classes at once.
+    pub fn classes_below(&self) -> std::collections::HashMap<u32, Vec<u32>> {
+        let families = self.families.unnoted();
+        let mut below: std::collections::HashMap<u32, Vec<u32>> = Default::default();
+        for family in families.values() {
+            let mut above = family.parent_class_id;
+            for _ in 0..64 {
+                if above == 0 {
+                    break;
+                }
+                below.entry(above).or_default().push(family.class_id);
+                above = families.get(&above).map_or(0, |f| f.parent_class_id);
+            }
+        }
+        below
     }
 
     fn find_descending(&self, class_id: u32) -> Vec<&FamilyLayout> {

@@ -7,7 +7,7 @@
 // the running binary on disk, and detached-relaunches — none of which can run
 // to a clean exit under the doc-tests harness's 10-second sandboxed timeout.
 // We still compile-link the file on every PR, which catches API drift on the
-// `perry/updater` ambient and the `@perry/updater` wrapper alike.
+// `perry/updater` module.
 //
 // Updater is desktop-only (macOS / Windows / Linux). Mobile updates flow
 // through the App Store / Play Store and are structurally outside this surface.
@@ -30,9 +30,23 @@ import {
 } from "perry/updater"
 // ANCHOR_END: imports-low-level
 
-// ANCHOR: imports-high-level
-// import { checkForUpdate, initUpdater, markHealthy } from "@perry/updater"
-// ANCHOR_END: imports-high-level
+// ANCHOR: update
+import { checkForUpdate, initUpdater } from "perry/updater"
+
+async function updateMyself(): Promise<void> {
+    await initUpdater() // early in the program: goes back if the new version crashes
+
+    const update = await checkForUpdate({
+        manifestUrl: "https://updates.example.com/myapp.json",
+        publicKey: "BASE64_ED25519_PUBKEY",
+        currentVersion: "1.4.0",
+    })
+    if (update !== null) {
+        await update.download((done, total) => console.log(`${done} of ${total}`))
+        await update.installAndRelaunch() // ends this process
+    }
+}
+// ANCHOR_END: update
 
 // ANCHOR: compare-versions
 // Returns -1 (current < candidate, update available), 0 (equal),
@@ -83,8 +97,7 @@ if (installUpdate(staged, target) !== 1) {
 // ANCHOR_END: install-and-relaunch
 
 // ANCHOR: rollback
-// `performRollback` restores `<target>.prev` over `target` and moves the
-// current (likely-broken) target to `<target>.broken` as a safety net.
+// `performRollback` puts `<target>.prev` back in the place of `target`.
 if (performRollback(getExePath()) !== 1) {
     console.error("no backup to roll back to")
 }
@@ -101,7 +114,7 @@ console.log("sentinel path :", getSentinelPath())
 // ANCHOR_END: paths
 
 // ANCHOR: sentinel-manual
-// Low-level sentinel API. Most apps use `initUpdater()` from @perry/updater
+// Low-level sentinel API. Most apps use `initUpdater()`
 // instead of touching this directly, but it's here when you need it (custom
 // rollback policies, multi-process apps, integration with another supervisor).
 const sentinelPath = getSentinelPath()
@@ -115,44 +128,6 @@ if (raw) {
     }
 }
 // ANCHOR_END: sentinel-manual
-
-// ANCHOR: high-level-check
-// Pseudocode using @perry/updater's wrapper. Drop into a "Check for updates"
-// menu item or a periodic timer. The manifest URL must serve over HTTPS.
-//
-// const update = await checkForUpdate({
-//     manifestUrl: "https://updates.example.com/myapp.json",
-//     publicKey: "BASE64_ED25519_PUBKEY",
-//     currentVersion: "1.4.0",
-// })
-//
-// if (update !== null) {
-//     console.log(`v${update.version} is available`)
-//     console.log(update.notes)
-//
-//     await update.download((downloaded, total) => {
-//         const pct = Math.round((downloaded / total) * 100)
-//         console.log(`downloading: ${pct}%`)
-//     })
-//
-//     await update.installAndRelaunch()  // never returns — process.exit inside
-// }
-// ANCHOR_END: high-level-check
-
-// ANCHOR: high-level-init
-// Boot-time: detect a crash-looping new install and roll back. Call this
-// near the top of `main()`, right after process initialization.
-//
-// await initUpdater({
-//     autoRollback:       true,    // default
-//     healthCheckMs:      60_000,  // clear sentinel after this many ms alive
-//     crashLoopThreshold: 2,       // restarts before rollback fires
-// })
-//
-// // Optional: tell the updater explicitly that this version is healthy
-// // (e.g. after a successful login or migration finished).
-// // markHealthy()
-// ANCHOR_END: high-level-init
 
 // ANCHOR: manifest-shape
 // The manifest is a single JSON file you serve over HTTPS. Each platform
@@ -184,3 +159,4 @@ void expectedHex
 void sigB64
 void pubB64
 void raw
+void updateMyself

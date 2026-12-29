@@ -123,16 +123,19 @@ pub(crate) unsafe fn forward_pipe_end(dest_bits: u64) {
     }
 }
 
-/// Fire a client request's `event` listeners with no arguments.
-///
-/// # Safety
-///
-/// Listener entries are raw closure headers registered via `.on()`; they
-/// stay live for the program's lifetime (GC scanner pins them).
+/// The functions an event calls, a one-shot listener by its wrapper, which
+/// knows that it fired when a program kept it.
 fn take_client_event_listener_entries(listeners: &mut Vec<ClientEventListener>) -> Vec<i64> {
-    let callbacks = listeners.iter().map(|listener| listener.callback).collect();
+    let callbacks = listeners.iter().map(listener_function).collect();
     listeners.retain(|listener| !listener.once);
     callbacks
+}
+
+fn listener_function(listener: &ClientEventListener) -> i64 {
+    match listener.raw_wrapper {
+        0 => listener.callback,
+        wrapper => wrapper,
+    }
 }
 
 fn take_request_event_listeners(request: &mut ClientRequestHandle, event: &str) -> Vec<i64> {
@@ -140,36 +143,6 @@ fn take_request_event_listeners(request: &mut ClientRequestHandle, event: &str) 
         return Vec::new();
     };
     take_client_event_listener_entries(listeners)
-}
-
-#[cfg(test)]
-mod listener_order_tests {
-    use super::*;
-
-    #[test]
-    fn mixed_persistent_and_once_listeners_keep_registration_order() {
-        let mut listeners = vec![
-            ClientEventListener::persistent(11),
-            ClientEventListener {
-                callback: 22,
-                raw_wrapper: 222,
-                once: true,
-            },
-            ClientEventListener::persistent(33),
-        ];
-
-        assert_eq!(
-            take_client_event_listener_entries(&mut listeners),
-            vec![11, 22, 33]
-        );
-        assert_eq!(
-            listeners
-                .iter()
-                .map(|listener| listener.callback)
-                .collect::<Vec<_>>(),
-            vec![11, 33]
-        );
-    }
 }
 
 /// Call the listeners of one event the client emits, in order. A throw is an
@@ -217,15 +190,27 @@ unsafe fn thrown_by_listeners(
     None
 }
 
+/// [`call_listeners`] for the listeners of a request, which is their `this`.
+unsafe fn call_request_listeners(request: Handle, listeners: &[i64], args: &[f64]) -> bool {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let listeners = scope.root_addrs(listeners);
+    let args: Vec<_> = args.iter().map(|arg| scope.root_nanbox(*arg)).collect();
+    let args: Vec<_> = args.iter().collect();
+    let this = f64::from_bits(client_payloads::handle_word(request));
+    unsafe { call_listeners(&listeners, perry_ffi::JsThis::from_f64(this), &args) }
+}
+
+/// Fire a client request's `event` listeners with no arguments.
+///
+/// # Safety
+///
+/// Listener entries are raw closure headers registered via `.on()`; they
+/// stay live for the program's lifetime (GC scanner pins them).
 pub(crate) unsafe fn fire_request_event_listeners(request_handle: Handle, event: &str) {
-    unsafe {
-        let listeners = get_handle_mut::<ClientRequestHandle>(request_handle)
-            .map(|request| take_request_event_listeners(request, event))
-            .unwrap_or_default();
-        let scope = perry_ffi::TransientRootScope::enter();
-        let listeners = scope.root_addrs(&listeners);
-        call_listeners(&listeners, perry_ffi::JsThis::UNDEFINED, &[]);
-    }
+    let listeners = get_handle_mut::<ClientRequestHandle>(request_handle)
+        .map(|request| take_request_event_listeners(request, event))
+        .unwrap_or_default();
+    unsafe { call_request_listeners(request_handle, &listeners, &[]) };
 }
 
 /// `req.emit(event, ...args)`: whether a listener took it. An `'error'` nobody
@@ -235,19 +220,8 @@ pub(crate) unsafe fn emit_request_event(request: Handle, event: &str, args: &[f6
     // listener that emits again or throws leaves the later ones in place.
     let listeners = get_handle::<ClientRequestHandle>(request)
         .map(|request| {
-            let factory = match request.response_raw_wrapper {
-                0 => request.response_callback,
-                wrapper => wrapper,
-            };
-            let factory = (event == "response" && factory != 0).then_some(factory);
-            let own = request.listeners.get(event).into_iter().flatten();
-            factory
-                .into_iter()
-                .chain(own.map(|listener| match listener.raw_wrapper {
-                    0 => listener.callback,
-                    wrapper => wrapper,
-                }))
-                .collect::<Vec<_>>()
+            let listeners = request.listeners.get(event).into_iter().flatten();
+            listeners.map(listener_function).collect::<Vec<_>>()
         })
         .unwrap_or_default();
     if listeners.is_empty() {
@@ -293,12 +267,8 @@ pub(crate) unsafe fn fire_request_socket_event(request_handle: Handle) {
         if socket == 0 {
             return;
         }
-        let scope = perry_ffi::TransientRootScope::enter();
-        let socket = scope.root_nanbox(f64::from_bits(
-            perry_ffi::JsValue::from_object_ptr(socket as usize as *mut u8).bits(),
-        ));
-        let listeners = scope.root_addrs(&listeners);
-        call_listeners(&listeners, perry_ffi::JsThis::UNDEFINED, &[&socket]);
+        let socket = f64::from_bits(JsValue::from_object_ptr(socket as usize as *mut u8).bits());
+        call_request_listeners(request_handle, &listeners, &[socket]);
     }
 }
 
@@ -412,40 +382,27 @@ pub(crate) unsafe fn handle_response_destroyed_event(request_handle: Handle) {
     }
 }
 
-/// Fire a client request's `'error'` listeners with `arg`.
+/// Fire a client request's `'error'` listeners with `arg`. With no listener the
+/// error is an uncaught exception, as in node's `emit('error')`.
 ///
 /// # Safety
 ///
 /// Same listener-liveness contract as [`fire_request_event_listeners`].
 pub(crate) unsafe fn fire_request_error_listeners(request_handle: Handle, arg: f64) {
     unsafe {
-        let listeners = get_handle_mut::<ClientRequestHandle>(request_handle)
-            .map(|request| take_request_event_listeners(request, "error"))
+        let (listeners, has_signal) = get_handle_mut::<ClientRequestHandle>(request_handle)
+            .map(|request| {
+                let listeners = take_request_event_listeners(request, "error");
+                (listeners, request.has_signal)
+            })
             .unwrap_or_default();
-        let scope = perry_ffi::TransientRootScope::enter();
-        let listeners = scope.root_addrs(&listeners);
-        let arg = scope.root_nanbox(arg);
-        call_listeners(&listeners, perry_ffi::JsThis::UNDEFINED, &[&arg]);
-    }
-}
-
-/// [`fire_request_error_listeners`], and an uncaught exception without any.
-///
-/// # Safety
-///
-/// Same listener-liveness contract as [`fire_request_event_listeners`].
-pub(crate) unsafe fn raise_request_error(request_handle: Handle, error: f64) {
-    let heard = with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |request| {
-        request
-            .listeners
-            .get("error")
-            .is_some_and(|listeners| !listeners.is_empty())
-    })
-    .unwrap_or(false);
-    if heard {
-        unsafe { fire_request_error_listeners(request_handle, error) };
-    } else {
-        perry_ext_net::native_transport::uncaught(error);
+        if listeners.is_empty() {
+            if !has_signal {
+                perry_ext_net::native_transport::uncaught(arg);
+            }
+            return;
+        }
+        call_request_listeners(request_handle, &listeners, &[arg]);
     }
 }
 
@@ -589,12 +546,10 @@ pub(crate) unsafe fn handle_upgrade_event(
             f64::from_bits(perry_ffi::JsValue::from_object_ptr(buf as usize as *mut u8).bits())
         };
 
-        let head_arg = scope.root_nanbox(head_arg);
-        call_listeners(
-            &listeners,
-            perry_ffi::JsThis::UNDEFINED,
-            &[&res_arg, &socket_arg, &head_arg],
-        );
+        let listeners: Vec<i64> = listeners.iter().map(|listener| listener.get()).collect();
+        let args = [res_arg.get(), socket_arg.get(), head_arg];
+        call_request_listeners(request_handle, &listeners, &args);
+        crate::socket_handover::release(socket_arg.get());
 
         fire_request_close_once(request_handle);
     }
@@ -643,25 +598,19 @@ pub(crate) unsafe fn handle_response_head_event(
             read: Default::default(),
         });
         crate::client_incoming_emitter::install_response_on_end(incoming);
-        let (response_callback, mut response_listeners) =
+        let response_listeners =
             with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |request| {
                 request.incoming_handle = incoming;
-                let callback = std::mem::take(&mut request.response_callback);
-                request.response_raw_wrapper = 0;
-                (callback, take_request_event_listeners(request, "response"))
+                take_request_event_listeners(request, "response")
             })
             .unwrap_or_default();
 
         let arg = f64::from_bits(
             perry_ffi::JsValue::from_object_ptr(incoming as usize as *mut u8).bits(),
         );
-        let scope = perry_ffi::TransientRootScope::enter();
-        let unheard = response_callback == 0 && response_listeners.is_empty();
+        let unheard = response_listeners.is_empty();
         with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| im.read.unheard = unheard);
-        let arg = scope.root_nanbox(arg);
-        response_listeners.insert(0, response_callback);
-        let response_listeners = scope.root_addrs(&response_listeners);
-        call_listeners(&response_listeners, perry_ffi::JsThis::UNDEFINED, &[&arg]);
+        call_request_listeners(request_handle, &response_listeners, &[arg]);
     }
 }
 
@@ -941,7 +890,8 @@ pub(crate) unsafe fn handle_informational_event(
         );
         let raw = response_headers::build_raw_headers_array(headers);
         set_own(info.get(), "rawHeaders", raw);
-        call_listeners(&listeners, perry_ffi::JsThis::UNDEFINED, &[&info]);
+        let this = f64::from_bits(client_payloads::handle_word(request_handle));
+        call_listeners(&listeners, perry_ffi::JsThis::from_f64(this), &[&info]);
     }
 }
 
@@ -950,4 +900,34 @@ pub(crate) unsafe fn handle_informational_event(
 pub(crate) fn request_gone(request_handle: Handle) -> bool {
     get_handle::<ClientRequestHandle>(request_handle)
         .is_none_or(|req| req.close_emitted || req.surface.destroyed)
+}
+
+#[cfg(test)]
+mod listener_order_tests {
+    use super::*;
+
+    #[test]
+    fn mixed_persistent_and_once_listeners_keep_registration_order() {
+        let mut listeners = vec![
+            ClientEventListener::persistent(11),
+            ClientEventListener {
+                callback: 22,
+                raw_wrapper: 222,
+                once: true,
+            },
+            ClientEventListener::persistent(33),
+        ];
+
+        assert_eq!(
+            take_client_event_listener_entries(&mut listeners),
+            vec![11, 222, 33]
+        );
+        assert_eq!(
+            listeners
+                .iter()
+                .map(|listener| listener.callback)
+                .collect::<Vec<_>>(),
+            vec![11, 33]
+        );
+    }
 }

@@ -754,6 +754,7 @@ impl Model {
             | Cons::NotObjectProto { .. }
             | Cons::NotInstance { .. }
             | Cons::MemberOf { .. }
+            | Cons::Meet { .. }
             | Cons::ObjTagProbe { .. }
             | Cons::TopIfAny { .. }
             | Cons::TopIfTop { .. }
@@ -1341,7 +1342,7 @@ impl Model {
             // method of the Proxy: its escape, the rule named in the reason
             // (`proxy_escape`: each trap with unknown operands, the target's
             // own escape), and the rule's result is unknown.
-            Cons::AddsKeys { .. }
+            Cons::AddsKeys
             | Cons::BoundCall { .. }
             | Cons::DescriptorKey { .. }
             | Cons::ClassBindingGet { .. }

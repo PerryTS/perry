@@ -125,7 +125,7 @@ fn missing_relative_namespace_import_reports_attempted_file_path() {
     let err = collect_entry(dir.path(), &entry)
         .expect_err("a namespace import of a missing relative module must fail");
     let message = err.to_string();
-    let attempted = dir.path().join("sub/absent.js");
+    let attempted = dir.path().join("sub").join("absent.js");
 
     assert!(
         message.contains("relative namespace import"),
@@ -934,6 +934,41 @@ fn missing_relative_reexport_fails_at_collection() {
     assert!(error.contains("missing.generated.js"), "{error}");
     assert!(error.contains("generated module"), "{error}");
     collect(&typed).expect("a .d.ts-only re-export is type-only");
+}
+
+#[test]
+fn an_import_of_the_removed_ads_says_that_they_were_removed() {
+    for source in [
+        "import { js_ads_banner_create } from \"perry/ads\";\njs_ads_banner_create(\"a\", \"banner\");\n",
+        "import * as ads from \"perry/ads\";\nconsole.log(ads);\n",
+        "export * from \"perry/ads\";\n",
+        "export * as ads from \"perry/ads\";\n",
+        "export { js_ads_banner_create } from \"perry/ads\";\n",
+        "import { AdBanner } from \"perry/ui\";\nAdBanner(\"a\", \"banner\");\n",
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let entry = dir.path().join("entry.ts");
+        std::fs::write(&entry, source).expect("write entry");
+        let mut ctx = CompilationContext::new(dir.path().to_path_buf());
+        ctx.entry_canonical = Some(entry.canonicalize().unwrap());
+        let error = collect_modules(
+            &entry,
+            &mut ctx,
+            &mut HashSet::new(),
+            OutputFormat::Json,
+            None,
+            &perry_hir::ClassIds::sequential(1),
+            false,
+            &VerboseProgress::new(OutputFormat::Json, 0),
+            None,
+        )
+        .unwrap_err();
+        let error = format!("{error:#}");
+        assert!(
+            error.contains("was removed because it never showed ads"),
+            "{error}"
+        );
+    }
 }
 
 #[test]

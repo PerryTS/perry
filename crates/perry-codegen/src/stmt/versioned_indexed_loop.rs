@@ -564,11 +564,9 @@ pub(super) fn lower(
             .clone();
         let filter_box = ctx.block().load(DOUBLE, &filter_slot);
         let filter_bits = ctx.block().bitcast_double_to_i64(&filter_box);
-        let filter_is_undefined = ctx.block().icmp_eq(
-            I64,
-            &filter_bits,
-            &crate::nanbox::TAG_UNDEFINED_I64.to_string(),
-        );
+        let filter_is_undefined =
+            ctx.block()
+                .icmp_eq(I64, &filter_bits, crate::nanbox::TAG_UNDEFINED_I64);
         let filter_ok_idx = ctx.new_block("versioned_index.filter.falsy");
         let filter_ok_label = ctx.block_label(filter_ok_idx);
         ctx.block()

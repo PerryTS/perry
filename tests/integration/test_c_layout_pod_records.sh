@@ -38,12 +38,12 @@ copy_native_reps_evidence() {
 
 if [ -z "${PERRY:-}" ]; then
   BUILD_LOG="$TMPDIR/cargo-build.log"
-  if ! cargo build -q -p perry >"$BUILD_LOG" 2>&1; then
+  if ! cargo build -q --profile perry-dev -p perry >"$BUILD_LOG" 2>&1; then
     echo "FAIL: cargo build -p perry failed"
     tail -40 "$BUILD_LOG"
     exit 1
   fi
-  PERRY="$REPO_ROOT/target/debug/perry"
+  PERRY="$REPO_ROOT/target/perry-dev/perry"
 fi
 
 case "$PERRY" in

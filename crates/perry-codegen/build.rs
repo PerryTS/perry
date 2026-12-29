@@ -4,13 +4,12 @@ fn main() {
     if let Ok(output) = std::process::Command::new("git")
         .args(["rev-parse", "HEAD"])
         .output()
+        && output.status.success()
     {
-        if output.status.success() {
-            println!(
-                "cargo:rustc-env=PERRY_BUILD_GIT_SHA={}",
-                String::from_utf8_lossy(&output.stdout).trim()
-            );
-        }
+        println!(
+            "cargo:rustc-env=PERRY_BUILD_GIT_SHA={}",
+            String::from_utf8_lossy(&output.stdout).trim()
+        );
     }
     let branch = std::process::Command::new("git")
         .args(["symbolic-ref", "-q", "HEAD"])

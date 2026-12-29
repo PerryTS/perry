@@ -146,10 +146,10 @@ fn validate_registration_options(options: f64) {
     if !is_non_null_object(options) {
         throw_invalid_arg_type("options", "object", options);
     }
-    if let Some(timeout) = object_property(options, b"timeout") {
-        if !is_undefined_value(timeout) {
-            crate::validators::validate_number(timeout, "options.timeout", Some(0.0), None);
-        }
+    if let Some(timeout) = object_property(options, b"timeout")
+        && !is_undefined_value(timeout)
+    {
+        crate::validators::validate_number(timeout, "options.timeout", Some(0.0), None);
     }
     if let Some(concurrency) = object_property(options, b"concurrency") {
         let js = JSValue::from_bits(concurrency.to_bits());
@@ -475,10 +475,10 @@ fn ancestor_hooks(ancestors: &[usize], kind: HookKind) -> Vec<f64> {
 }
 
 fn finalize_pending(result: &mut TestResult) {
-    if let Some(value) = result.pending.take() {
-        if await_callback_result(value).is_err() {
-            result.failed = true;
-        }
+    if let Some(value) = result.pending.take()
+        && await_callback_result(value).is_err()
+    {
+        result.failed = true;
     }
     for child in &mut result.children {
         finalize_pending(child);

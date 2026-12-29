@@ -423,7 +423,6 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("perry/ui", "sheetDismiss", false, None),
     method("perry/ui", "frameSplitCreate", false, None),
     method("perry/ui", "frameSplitAddChild", false, None),
-    method("perry/ui", "AdBanner", false, None),
     method("perry/ui", "scrollviewSetChild", false, None),
     method("perry/ui", "scrollViewSetChild", false, None),
     method("perry/ui", "scrollViewGetOffset", false, None),
@@ -728,7 +727,7 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("perry/i18n", "ShortDate", false, None),
     method("perry/i18n", "LongDate", false, None),
     method("perry/i18n", "Raw", false, None),
-    // --- perry/updater — auto-derivable from PERRY_UPDATER_TABLE. ---
+    // --- perry/updater — PERRY_UPDATER_TABLE. ---
     method("perry/updater", "getEmbeddedConfig", false, None),
     method("perry/updater", "embeddedCheckUrl", false, None),
     method("perry/updater", "embeddedCheckHeaders", false, None),
@@ -748,6 +747,10 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("perry/updater", "installUpdate", false, None),
     method("perry/updater", "performRollback", false, None),
     method("perry/updater", "relaunch", false, None),
+    // Written in TypeScript: collect_modules/updater.ts of the compiler.
+    method("perry/updater", "checkForUpdate", false, None),
+    method("perry/updater", "initUpdater", false, None),
+    method("perry/updater", "markHealthy", false, None),
     // --- perry/media — auto-derivable from PERRY_MEDIA_TABLE. ---
     method("perry/media", "createPlayer", false, None),
     method("perry/media", "play", false, None),
@@ -1219,23 +1222,6 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("@perryts/pdf", "pdfAddLine", false, None),
     method("@perryts/pdf", "pdfNewPage", false, None),
     method("@perryts/pdf", "pdfSave", false, None),
-    // --- perry/ads (issue #867) ---
-    // Six FFI entry points exported by crates/perry-ext-ads.
-    // Promise-returning load / show pairs for interstitial and
-    // rewarded ads; sync handle-returning create + destroy pair
-    // for the banner widget. Listed here so the manifest's
-    // unimplemented-API check (#463) accepts them when a user
-    // writes `import { js_ads_interstitial_show } from "perry/ads"`.
-    // The MVP returns structured `{ error: "no-sdk-linked" }`
-    // placeholders; real Google Mobile Ads SDK integration is
-    // tracked under the same issue.
-    method("perry/ads", "js_ads_interstitial_load", false, None),
-    method("perry/ads", "js_ads_interstitial_show", false, None),
-    method("perry/ads", "js_ads_rewarded_load", false, None),
-    method("perry/ads", "js_ads_rewarded_show", false, None),
-    method("perry/ads", "js_ads_banner_create", false, None),
-    method("perry/ads", "js_ads_banner_destroy", false, None),
-    method("perry/ads", "js_ads_request_consent", false, None),
     // --- "bun" module / Bun globals shim pack (issue #6560) ---
     // Tier 0 of Bun-app support (driver: opencode). `Bun.stringWidth`,
     // `Bun.file` / `Bun.write`, `Bun.stdin/stdout/stderr`, `Bun.hash`

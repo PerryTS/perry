@@ -241,11 +241,11 @@ impl Model {
             }
             Cons::ThisFrom { recv } => {
                 for &t in toks {
-                    if let TokKind::Func(f, _) = self.toks[t as usize] {
-                        if !self.funcs[f as usize].lexical_this {
-                            let this = self.this_any(t);
-                            self.edge(recv, this);
-                        }
+                    if let TokKind::Func(f, _) = self.toks[t as usize]
+                        && !self.funcs[f as usize].lexical_this
+                    {
+                        let this = self.this_any(t);
+                        self.edge(recv, this);
                     }
                 }
             }

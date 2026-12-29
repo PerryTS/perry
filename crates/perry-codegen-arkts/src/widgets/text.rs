@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 /// `Text("hi")` → `Text('hi').fontSize(20)`.

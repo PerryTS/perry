@@ -15,7 +15,7 @@ from unittest.mock import patch
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
-SPEC = importlib.util.spec_from_file_location("select_assets", ROOT / "scripts/publish/select-target-assets.py")
+SPEC = importlib.util.spec_from_file_location("select_assets", ROOT / "scripts/release/publish/select-target-assets.py")
 assets = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(assets)
 VERSION = "0.5.1665"
@@ -54,6 +54,30 @@ class ReleaseAssetTests(unittest.TestCase):
         self.assertEqual(rows[0][0], str(published.resolve()))
         self.assertIn(f"{NAME}@{VERSION}", npm.call_args.args[0])
 
+    @unittest.skipIf(os.name == "nt", "runs the shell steps of a Linux or macOS runner")
+    def test_signing_step_expects_the_packed_version(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/release-packages.yml").read_text())
+        step = next(step for step in workflow["jobs"]["publish-assets"]["steps"]
+                    if "sign-target-assets.sh" in step.get("run", ""))
+        work = self.root / "checkout"
+        script = work / "scripts/release/publish/sign-target-assets.sh"
+        script.parent.mkdir(parents=True)
+        script.write_text('printf %s "$RELEASE_VERSION" > signed-version\n')
+        (work / "npm-targets").mkdir()
+        git = work / "bin/git"
+        git.parent.mkdir()
+        git.write_text("#!/bin/sh\necho built\n")
+        git.chmod(0o755)
+        for mode, release in (("nightly", f"{VERSION}-20261229-r542a1-g26c7f7af"), ("cut-release", VERSION),
+                              ("republish", VERSION)):
+            with self.subTest(mode=mode):
+                result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=work, capture_output=True, text=True,
+                    env=dict(os.environ, PATH=str(git.parent) + os.pathsep + os.environ["PATH"], MODE=mode,
+                             RELEASE_VERSION=release, VERIFY_NPM="false", PACKAGE_SHA="built", PACKAGE_REF="built"))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((work / "signed-version").read_text(), VERSION)
+
+    @unittest.skipIf(os.name == "nt", "runs the shell steps of a Linux or macOS runner")
     def test_recovery_downloads_duplicate_named_artifacts_by_id(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/release-packages.yml").read_text())
         job = workflow["jobs"]["recover-npm-artifacts"]
@@ -121,6 +145,7 @@ else:
         with self.assertRaisesRegex(ValueError, "version does not match"):
             assets.select(self.packages, self.catalog, VERSION, False)
 
+    @unittest.skipIf(os.name == "nt", "runs the shell steps of a Linux or macOS runner")
     def test_signing_extracts_the_archive_writers_member(self):
         self.catalog.write_text(json.dumps({"targets": ["wasm32-wasip2"], "ext": [], "ui": ["x86_64-unknown-linux-gnu"]}))
         self.pack("attempt-1")
@@ -141,7 +166,7 @@ else:
                 archive = self.root / f"host-{layout}.tar.gz"
                 subprocess.run(["tar", "czf", str(archive), *members], check=True)
                 out = self.root / f"out-{layout}"
-                result = subprocess.run(["bash", "scripts/publish/sign-target-assets.sh", str(archive),
+                result = subprocess.run(["bash", "scripts/release/publish/sign-target-assets.sh", str(archive),
                                          str(self.packages), str(out)], cwd=ROOT, env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 manifest = out / f"perry-target-wasm32-wasip2-{VERSION}.tgz.update.json"

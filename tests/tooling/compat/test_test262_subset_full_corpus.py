@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT_PATH = Path(__file__).resolve().parents[3] / "scripts" / "test262_subset.py"
+SCRIPT_PATH = Path(__file__).resolve().parents[3] / "scripts/test" / "test262_subset.py"
 SPEC = importlib.util.spec_from_file_location("test262_subset", SCRIPT_PATH)
 SUBSET = importlib.util.module_from_spec(SPEC)
 # dataclasses resolves string annotations through sys.modules[cls.__module__]
@@ -65,6 +65,20 @@ class FullCorpusTests(unittest.TestCase):
         self.assertIn("globalThis.$DONE = $DONE;", program)
         self.assertIn("globalThis.assert = assert;", program)
         self.assertLess(program.index("globalThis.$DONE"), program.index("test();"))
+
+    def test_module_skips_a_harness_declaration_out_of_scope(self):
+        (self.harness / "nested.js").write_text("(function() {\nfunction hidden() {}\n})();")
+        meta = SUBSET.Meta(flags={"module"}, includes=["nested.js"])
+        program = SUBSET.assemble("test();", meta, self.harness, "")
+        self.assertIn('if (typeof hidden !== "undefined") globalThis.hidden = hidden;', program)
+
+    def test_a_module_reached_back_from_its_fixtures_keeps_its_name(self):
+        fixture = self.root / "dep_FIXTURE.js"
+        fixture.write_text('import "./main.js";')
+        self.assertEqual(SUBSET.staged_name("a/main.js", "", True, [fixture]), "main.js")
+        self.assertEqual(SUBSET.staged_name("a/self.js", 'import "./self.js";', True, []), "self.js")
+        self.assertEqual(SUBSET.staged_name("a/other.js", "", True, [fixture]), "case.mjs")
+        self.assertEqual(SUBSET.staged_name("a/main.js", "", False, [fixture]), "case.js")
 
     def test_script_case_gets_no_global_publication_or_shim(self):
         program = SUBSET.assemble("test();", SUBSET.Meta(), self.harness, "")

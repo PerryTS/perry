@@ -498,7 +498,7 @@ impl<'scope> RuntimeHandle<'scope> {
     /// call and holding that copy yourself — Rust has no effect system to mark
     /// "this call may allocate", so no signature can reject that. What it does
     /// is make the correct shape shorter than the incorrect one and give the
-    /// ratchet in `scripts/raw_handle_debt.py` something to count down.
+    /// ratchet in `scripts/check/raw_handle_debt.py` something to count down.
     #[inline]
     pub fn across_mut<T, R>(&self, f: impl FnOnce() -> R) -> (R, *mut T) {
         let result = f();

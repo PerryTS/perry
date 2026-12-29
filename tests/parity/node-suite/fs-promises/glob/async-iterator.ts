@@ -1,9 +1,11 @@
 (process as any).emitWarning = () => {};
 import * as fs from "node:fs";
 import { glob } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_promises_glob_async_iterator";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_promises_glob_async_iterator-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 fs.mkdirSync(ROOT + "/a", { recursive: true });
 fs.mkdirSync(ROOT + "/dist", { recursive: true });
 fs.writeFileSync(ROOT + "/top.txt", "top");

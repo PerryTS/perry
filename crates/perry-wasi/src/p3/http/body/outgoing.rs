@@ -99,27 +99,27 @@ impl Stream for Frames {
         if self.ended {
             return Poll::Ready(None);
         }
-        if let Some(error) = &mut self.error {
-            if let Poll::Ready(error) = Pin::new(error).poll(cx) {
-                self.error = None;
-                if let Some(error) = error {
-                    self.ended = true;
-                    return Poll::Ready(Some(Err(error)));
-                }
+        if let Some(error) = &mut self.error
+            && let Poll::Ready(error) = Pin::new(error).poll(cx)
+        {
+            self.error = None;
+            if let Some(error) = error {
+                self.ended = true;
+                return Poll::Ready(Some(Err(error)));
             }
         }
         // An error cancels transmission even when the contents stream is
         // indefinitely pending. Successful trailers wait for body EOF.
-        if let Some(trailers) = &mut self.trailers {
-            if let Poll::Ready(trailers) = Pin::new(trailers).poll(cx) {
-                self.trailers = None;
-                match trailers.unwrap_or(Err(Error::HttpProtocolError)) {
-                    Ok(fields) => self.ready_trailers = Some(fields),
-                    Err(error) => {
-                        self.ended = true;
-                        self.contents = None;
-                        return Poll::Ready(Some(Err(error)));
-                    }
+        if let Some(trailers) = &mut self.trailers
+            && let Poll::Ready(trailers) = Pin::new(trailers).poll(cx)
+        {
+            self.trailers = None;
+            match trailers.unwrap_or(Err(Error::HttpProtocolError)) {
+                Ok(fields) => self.ready_trailers = Some(fields),
+                Err(error) => {
+                    self.ended = true;
+                    self.contents = None;
+                    return Poll::Ready(Some(Err(error)));
                 }
             }
         }

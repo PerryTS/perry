@@ -1,5 +1,4 @@
 pub mod accessibility;
-pub mod adbanner;
 pub mod attributed_text;
 pub mod bloomview;
 pub mod bottom_nav;
@@ -77,7 +76,8 @@ fn coerce_handle_i64(handle: i64) -> i64 {
         return (bits as u32) as i32 as i64;
     }
     let as_f = f64::from_bits(bits);
-    if as_f.is_finite() && as_f >= 1.0 && as_f < 1_000_000.0 && (as_f - as_f.trunc()).abs() < 1e-9 {
+    if as_f.is_finite() && (1.0..1_000_000.0).contains(&as_f) && (as_f - as_f.trunc()).abs() < 1e-9
+    {
         return as_f as i64;
     }
     handle
@@ -150,8 +150,8 @@ pub fn clear_children(handle: i64) {
             );
             unsafe {
                 if env.exception_check() {
-                    let _ = env.exception_describe();
-                    let _ = env.exception_clear();
+                    env.exception_describe();
+                    env.exception_clear();
                 }
                 let _ = jni_bridge::pop_local_frame(env, &JObject::null());
             }
@@ -193,8 +193,8 @@ pub fn add_child(parent_handle: i64, child_handle: i64) {
             unsafe {
                 __android_log_print(
                     3,
-                    b"PerryWidgets\0".as_ptr(),
-                    b"add_child: parent=%lld child=%lld\0".as_ptr(),
+                    c"PerryWidgets".as_ptr().cast(),
+                    c"add_child: parent=%lld child=%lld".as_ptr().cast(),
                     parent_handle,
                     child_handle,
                 );
@@ -216,11 +216,11 @@ pub fn add_child(parent_handle: i64, child_handle: i64) {
                 if env.exception_check() {
                     __android_log_print(
                         6,
-                        b"PerryWidgets\0".as_ptr(),
-                        b"add_child: JNI EXCEPTION!\0".as_ptr(),
+                        c"PerryWidgets".as_ptr().cast(),
+                        c"add_child: JNI EXCEPTION!".as_ptr().cast(),
                     );
-                    let _ = env.exception_describe();
-                    let _ = env.exception_clear();
+                    env.exception_describe();
+                    env.exception_clear();
                 }
                 let _ = jni_bridge::pop_local_frame(env, &JObject::null());
             }
@@ -400,26 +400,22 @@ pub fn set_corner_radius(handle: i64, radius: f64) {
                 jni::jni_str!("getBackground"),
                 jni::jni_sig!("()Landroid/graphics/drawable/Drawable;"),
                 &[],
-            ) {
-                if let Ok(bg_obj) = bg.l() {
-                    if !bg_obj.is_null() {
-                        if env
-                            .is_instance_of(
-                                &bg_obj,
-                                jni::jni_str!("android/graphics/drawable/GradientDrawable"),
-                            )
-                            .unwrap_or(false)
-                        {
-                            let _ = env.call_method(
-                                &bg_obj,
-                                jni::jni_str!("setCornerRadius"),
-                                jni::jni_sig!("(F)V"),
-                                &[JValue::Float(radius_px)],
-                            );
-                            reused = true;
-                        }
-                    }
-                }
+            ) && let Ok(bg_obj) = bg.l()
+                && !bg_obj.is_null()
+                && env
+                    .is_instance_of(
+                        &bg_obj,
+                        jni::jni_str!("android/graphics/drawable/GradientDrawable"),
+                    )
+                    .unwrap_or(false)
+            {
+                let _ = env.call_method(
+                    &bg_obj,
+                    jni::jni_str!("setCornerRadius"),
+                    jni::jni_sig!("(F)V"),
+                    &[JValue::Float(radius_px)],
+                );
+                reused = true;
             }
             if !reused {
                 let gd = env
@@ -471,8 +467,10 @@ pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     unsafe {
         __android_log_print(
             3,
-            b"PerryStyle\0".as_ptr(),
-            b"set_bg decoded_handle=%lld r=%.3f g=%.3f b=%.3f a=%.3f\0".as_ptr(),
+            c"PerryStyle".as_ptr().cast(),
+            c"set_bg decoded_handle=%lld r=%.3f g=%.3f b=%.3f a=%.3f"
+                .as_ptr()
+                .cast(),
             handle,
             r,
             g,
@@ -494,7 +492,7 @@ pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
                 &[JValue::Object(&JObject::null())],
             );
             if env.exception_check() {
-                let _ = env.exception_clear();
+                env.exception_clear();
             }
 
             // Prefer GradientDrawable so corner radius can share the same bg.
@@ -504,26 +502,22 @@ pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
                 jni::jni_str!("getBackground"),
                 jni::jni_sig!("()Landroid/graphics/drawable/Drawable;"),
                 &[],
-            ) {
-                if let Ok(bg_obj) = bg.l() {
-                    if !bg_obj.is_null() {
-                        if env
-                            .is_instance_of(
-                                &bg_obj,
-                                jni::jni_str!("android/graphics/drawable/GradientDrawable"),
-                            )
-                            .unwrap_or(false)
-                        {
-                            let _ = env.call_method(
-                                &bg_obj,
-                                jni::jni_str!("setColor"),
-                                jni::jni_sig!("(I)V"),
-                                &[JValue::Int(color)],
-                            );
-                            reused = true;
-                        }
-                    }
-                }
+            ) && let Ok(bg_obj) = bg.l()
+                && !bg_obj.is_null()
+                && env
+                    .is_instance_of(
+                        &bg_obj,
+                        jni::jni_str!("android/graphics/drawable/GradientDrawable"),
+                    )
+                    .unwrap_or(false)
+            {
+                let _ = env.call_method(
+                    &bg_obj,
+                    jni::jni_str!("setColor"),
+                    jni::jni_sig!("(I)V"),
+                    &[JValue::Int(color)],
+                );
+                reused = true;
             }
             if !reused {
                 let gd = env
@@ -569,25 +563,24 @@ pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
                 jni::jni_str!("valueOf"),
                 jni::jni_sig!("(I)Landroid/content/res/ColorStateList;"),
                 &[JValue::Int(color)],
-            ) {
-                if let Ok(csl_obj) = csl.l() {
-                    let _ = env.call_method(
-                        view_ref.as_obj(),
-                        jni::jni_str!("setBackgroundTintList"),
-                        jni::jni_sig!("(Landroid/content/res/ColorStateList;)V"),
-                        &[JValue::Object(&csl_obj)],
-                    );
-                }
+            ) && let Ok(csl_obj) = csl.l()
+            {
+                let _ = env.call_method(
+                    view_ref.as_obj(),
+                    jni::jni_str!("setBackgroundTintList"),
+                    jni::jni_sig!("(Landroid/content/res/ColorStateList;)V"),
+                    &[JValue::Object(&csl_obj)],
+                );
             }
             if env.exception_check() {
-                let _ = env.exception_clear();
+                env.exception_clear();
             }
 
             unsafe {
                 __android_log_print(
                     3,
-                    b"PerryStyle\0".as_ptr(),
-                    b"set_bg applied handle=%lld color=0x%08x\0".as_ptr(),
+                    c"PerryStyle".as_ptr().cast(),
+                    c"set_bg applied handle=%lld color=0x%08x".as_ptr().cast(),
                     handle,
                     color as u32,
                 );
@@ -600,8 +593,8 @@ pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
         unsafe {
             __android_log_print(
                 6,
-                b"PerryStyle\0".as_ptr(),
-                b"set_bg MISSING handle=%lld\0".as_ptr(),
+                c"PerryStyle".as_ptr().cast(),
+                c"set_bg MISSING handle=%lld".as_ptr().cast(),
                 handle,
             );
         }
@@ -958,24 +951,23 @@ pub fn reorder_child(parent_handle: i64, from_index: i64, to_index: i64) {
                 jni::jni_sig!("(I)Landroid/view/View;"),
                 &[JValue::Int(from_index as i32)],
             );
-            if let Ok(child_val) = child_result {
-                if let Ok(child_obj) = child_val.l() {
-                    if !child_obj.is_null() {
-                        // Remove and re-add at target index
-                        let _ = env.call_method(
-                            parent_ref.as_obj(),
-                            jni::jni_str!("removeViewAt"),
-                            jni::jni_sig!("(I)V"),
-                            &[JValue::Int(from_index as i32)],
-                        );
-                        let _ = env.call_method(
-                            parent_ref.as_obj(),
-                            jni::jni_str!("addView"),
-                            jni::jni_sig!("(Landroid/view/View;I)V"),
-                            &[JValue::Object(&child_obj), JValue::Int(to_index as i32)],
-                        );
-                    }
-                }
+            if let Ok(child_val) = child_result
+                && let Ok(child_obj) = child_val.l()
+                && !child_obj.is_null()
+            {
+                // Remove and re-add at target index
+                let _ = env.call_method(
+                    parent_ref.as_obj(),
+                    jni::jni_str!("removeViewAt"),
+                    jni::jni_sig!("(I)V"),
+                    &[JValue::Int(from_index as i32)],
+                );
+                let _ = env.call_method(
+                    parent_ref.as_obj(),
+                    jni::jni_str!("addView"),
+                    jni::jni_sig!("(Landroid/view/View;I)V"),
+                    &[JValue::Object(&child_obj), JValue::Int(to_index as i32)],
+                );
             }
             unsafe {
                 let _ = jni_bridge::pop_local_frame(env, &JObject::null());
@@ -1052,7 +1044,7 @@ pub fn set_border_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
                 )
                 .is_err()
             {
-                let _ = env.exception_clear();
+                env.exception_clear();
             }
             unsafe {
                 let _ = jni_bridge::pop_local_frame(env, &JObject::null());
@@ -1083,7 +1075,7 @@ pub fn set_border_width(handle: i64, width: f64) {
                 )
                 .is_err()
             {
-                let _ = env.exception_clear();
+                env.exception_clear();
             }
             unsafe {
                 let _ = jni_bridge::pop_local_frame(env, &JObject::null());

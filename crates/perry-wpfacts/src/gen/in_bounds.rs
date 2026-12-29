@@ -225,10 +225,9 @@ impl Scan {
                 if let Some(Expr::PropertyGet {
                     object, property, ..
                 }) = init
+                    && let (Expr::LocalGet(a), "length") = (object.as_ref(), property.as_str())
                 {
-                    if let (Expr::LocalGet(a), "length") = (object.as_ref(), property.as_str()) {
-                        self.length_init.insert(*id, *a);
-                    }
+                    self.length_init.insert(*id, *a);
                 }
                 if let Some(e) = init {
                     self.expr(e);
@@ -584,9 +583,9 @@ impl<'a> Gen<'a> {
 
     /// Rule CU: whether `object.charCodeAt(key)`, about to be walked, reads
     /// a code unit of a String receiver: `object` is a stable local `a` of
-    /// the walked body, `key` is at most a rising counter `i` (its value
-    /// now: `i`, `i++` before its write, or a local derived below `i`),
-    /// and a live narrowing of `i`, not written since its test, implies
+    /// the walked body, `key` is a rising counter `i` (`i`, or `i++` before
+    /// its write; a key only at most `i`, as `in_bounds_key` finds it, may
+    /// be negative: `a.charCodeAt(i - 1)` is NaN at 0), and a live narrowing of `i`, not written since its test, implies
     /// `i < a.length` or `i < b` for `b` the stable `let b = a.length`. A
     /// String's length never changes, so `b` is the length of the String
     /// `a` holds at the call; `i` is a non-negative integer below it, an
@@ -611,7 +610,8 @@ impl<'a> Gen<'a> {
                 prefix: false,
                 ..
             } => Some((*id, web)),
-            _ => self.in_bounds_key(mi, key, web),
+            Expr::LocalGet(id) => Some((*id, web)),
+            _ => None,
         };
         let Some((i, web)) = i else {
             return false;
@@ -697,10 +697,10 @@ pub(crate) fn collect(g: &Gen<'_>, bindings: &mut [crate::ModuleBindings]) {
         return;
     }
     let mut push = |mi: u32, offset: u32| {
-        if offset != 0 {
-            if let Some(mb) = bindings.get_mut(mi as usize) {
-                mb.inbounds_stores.push(offset);
-            }
+        if offset != 0
+            && let Some(mb) = bindings.get_mut(mi as usize)
+        {
+            mb.inbounds_stores.push(offset);
         }
     };
     if g.m.inbounds_sabotage {

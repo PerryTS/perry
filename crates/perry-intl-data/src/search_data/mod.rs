@@ -20,7 +20,6 @@ macro_rules! __make_provider {
     ($ name : ty) => {
         #[clippy::msrv = "1.88"]
         impl $name {
-            #[allow(dead_code)]
             pub(crate) const MUST_USE_MAKE_PROVIDER_MACRO: () = ();
         }
         icu_provider::marker::impl_data_provider_never_marker!($name);
@@ -35,7 +34,6 @@ pub use __make_provider as make_provider;
 /// * `icu_provider`
 /// * `icu_provider/baked`
 /// * `zerovec`
-#[allow(unused_macros)]
 macro_rules! impl_data_provider {
     ($ provider : ty) => {
         make_provider!($provider);

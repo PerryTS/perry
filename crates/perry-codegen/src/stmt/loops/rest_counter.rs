@@ -28,15 +28,13 @@ pub(super) fn collect(ctx: &FnCtx<'_>, body: &[Stmt], counter_id: u32) -> Vec<(u
             } => Some((object.as_ref(), index.as_ref())),
             _ => None,
         };
-        if let (true, Some((Expr::LocalGet(id), index))) = (site, access) {
-            if crate::expr::rest_elems::counter_of(index) == Some(counter_id)
-                && !super::stmts_mutate_local(body, *id)
-                && !out.iter().any(|&(l, _)| l == *id)
-            {
-                if let Some(floor) = crate::expr::rest_elems::local_floor(ctx, *id) {
-                    out.push((*id, floor));
-                }
-            }
+        if let (true, Some((Expr::LocalGet(id), index))) = (site, access)
+            && crate::expr::rest_elems::counter_of(index) == Some(counter_id)
+            && !super::stmts_mutate_local(body, *id)
+            && !out.iter().any(|&(l, _)| l == *id)
+            && let Some(floor) = crate::expr::rest_elems::local_floor(ctx, *id)
+        {
+            out.push((*id, floor));
         }
         perry_hir::walker::walk_expr_children(e, &mut |c| visit(ctx, body, c, counter_id, out));
     }

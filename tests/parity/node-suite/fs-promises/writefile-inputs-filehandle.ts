@@ -1,8 +1,10 @@
 import * as fsp from "node:fs/promises";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_promises_filehandle_writefile_inputs";
-try { await fsp.rm(ROOT, { recursive: true, force: true }); } catch (_e) {}
-await fsp.mkdir(ROOT, { recursive: true });
+const ROOT = mkdtempSync(join(tmpdir(), "perry_node_suite_fs_promises_filehandle_writefile_inputs-"));
+process.on("exit", () => rmSync(ROOT, { recursive: true, force: true }));
 
 const iterable = await fsp.open(ROOT + "/iterable.txt", "w+");
 await iterable.writeFile(["41", "42"], { encoding: "hex" });

@@ -94,7 +94,7 @@ fn cut(start: f64, length: f64, own: f64, to: f64, to_length: f64) -> Option<(f6
     let scale = to_length / length;
     let from = start.max(0.0);
     let kept = (start + length).min(own) - from;
-    (kept > 0.0 && scale > 0.0).then(|| (from, kept, to + (from - start) * scale, kept * scale))
+    (kept > 0.0 && scale > 0.0).then_some((from, kept, to + (from - start) * scale, kept * scale))
 }
 
 /// A promise of `{ width, height }` with the handle `drawImage` takes, or of the error.

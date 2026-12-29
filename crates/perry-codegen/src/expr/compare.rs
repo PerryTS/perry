@@ -385,8 +385,7 @@ pub(crate) fn lower_string_literal_strict_eq_with_others(
     // different bytes: unequal on one flags load, before the length and byte
     // compares.
     let atom_lit = !crate::stmt::this_field_fast_off()
-        && n >= 1
-        && n <= STRING_INTERN_MAX_BYTE_LEN
+        && (1..=STRING_INTERN_MAX_BYTE_LEN).contains(&n)
         && std::str::from_utf8(&bytes).is_ok();
     if atom_lit {
         let atom_idx = ctx.new_block("streqlit.atom");
@@ -1619,55 +1618,51 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
             if matches!(
                 op,
                 CompareOp::Eq | CompareOp::Ne | CompareOp::LooseEq | CompareOp::LooseNe
-            ) {
-                if let Some((operand, expected_tag)) =
-                    typeof_literal_pair(ctx, left.as_ref(), right.as_ref())
-                {
-                    // The literal has no evaluation side effects. Lower the
-                    // operand exactly once, then compare the shared
-                    // classifier's integer result instead of materializing a
-                    // heap string and entering string equality.
-                    let negate = matches!(op, CompareOp::Ne | CompareOp::LooseNe);
-                    let value =
-                        match super::literals_vars::lower_typeof_global_operand(ctx, operand)? {
-                            Some(value) => value,
-                            None => lower_expr(ctx, operand)?,
-                        };
-                    // R-TYPEOF-SET: a local of plain objects is a tag test.
-                    let bit =
-                        match typeof_set::try_lower(ctx, operand, &value, expected_tag, negate) {
-                            Some(bit) => bit,
-                            None => lower_typeof_literal_inline(ctx, &value, expected_tag, negate),
-                        };
-                    let tagged = ctx.block().select(
-                        I1,
-                        &bit,
-                        I64,
-                        crate::nanbox::TAG_TRUE_I64,
-                        crate::nanbox::TAG_FALSE_I64,
-                    );
-                    return Ok(ctx.block().bitcast_i64_to_double(&tagged));
-                }
+            ) && let Some((operand, expected_tag)) =
+                typeof_literal_pair(ctx, left.as_ref(), right.as_ref())
+            {
+                // The literal has no evaluation side effects. Lower the
+                // operand exactly once, then compare the shared
+                // classifier's integer result instead of materializing a
+                // heap string and entering string equality.
+                let negate = matches!(op, CompareOp::Ne | CompareOp::LooseNe);
+                let value = match super::literals_vars::lower_typeof_global_operand(ctx, operand)? {
+                    Some(value) => value,
+                    None => lower_expr(ctx, operand)?,
+                };
+                // R-TYPEOF-SET: a local of plain objects is a tag test.
+                let bit = match typeof_set::try_lower(ctx, operand, &value, expected_tag, negate) {
+                    Some(bit) => bit,
+                    None => lower_typeof_literal_inline(ctx, &value, expected_tag, negate),
+                };
+                let tagged = ctx.block().select(
+                    I1,
+                    &bit,
+                    I64,
+                    crate::nanbox::TAG_TRUE_I64,
+                    crate::nanbox::TAG_FALSE_I64,
+                );
+                return Ok(ctx.block().bitcast_i64_to_double(&tagged));
             }
-            if matches!(op, CompareOp::Eq | CompareOp::Ne) {
-                if let Some(equal) = crate::try_lower!(
+            if matches!(op, CompareOp::Eq | CompareOp::Ne)
+                && let Some(equal) = crate::try_lower!(
                     ctx,
                     crate::lower_string_method::try_lower_part_strict_eq(ctx, left, right)
-                )? {
-                    let bit = if matches!(op, CompareOp::Ne) {
-                        ctx.block().xor(I1, &equal, "true")
-                    } else {
-                        equal
-                    };
-                    let tagged = ctx.block().select(
-                        I1,
-                        &bit,
-                        I64,
-                        crate::nanbox::TAG_TRUE_I64,
-                        crate::nanbox::TAG_FALSE_I64,
-                    );
-                    return Ok(ctx.block().bitcast_i64_to_double(&tagged));
-                }
+                )?
+            {
+                let bit = if matches!(op, CompareOp::Ne) {
+                    ctx.block().xor(I1, &equal, "true")
+                } else {
+                    equal
+                };
+                let tagged = ctx.block().select(
+                    I1,
+                    &bit,
+                    I64,
+                    crate::nanbox::TAG_TRUE_I64,
+                    crate::nanbox::TAG_FALSE_I64,
+                );
+                return Ok(ctx.block().bitcast_i64_to_double(&tagged));
             }
             // #7979: every arm below used to lower `left`, then lower `right`,
             // then consume the original left SSA value. A call-result string
@@ -2278,10 +2273,10 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
                 // above by the typed fast paths.
                 // Between Numbers and `undefined` the facts' compare is exact
                 // for `==` too (`lower_facts_number_compare`).
-                if matches!(op, CompareOp::LooseEq | CompareOp::LooseNe) {
-                    if let Some(v) = lower_facts_number_compare(ctx, *op, left, right, &l, &r)? {
-                        return Ok(v);
-                    }
+                if matches!(op, CompareOp::LooseEq | CompareOp::LooseNe)
+                    && let Some(v) = lower_facts_number_compare(ctx, *op, left, right, &l, &r)?
+                {
+                    return Ok(v);
                 }
                 if matches!(op, CompareOp::LooseEq | CompareOp::LooseNe) {
                     let result_bits = lower_loose_eq_inline_any(ctx, &l, &r);

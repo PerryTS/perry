@@ -6,6 +6,9 @@ column names it. Use that one: it stands in the project or in the command, and t
 variable stays in the terminal. A flag wins over its variable, and the variable wins
 over `perry.toml` and `package.json`.
 
+A variable marked "deprecated" still works in this version, with a warning. The next
+version ignores it. `perry run` and `perry dev` do not have these options.
+
 In the column of values, `1` alone means that the variable is off and `1` turns it on.
 `0` alone means that it is on and `0` turns it off. The default stands in parentheses.
 
@@ -18,17 +21,17 @@ release.
 | Variable | Values | What it does | The same as |
 |---|---|---|---|
 | `PERRY_ALLOW_EVAL` | `1` | Compiles a program that contains `eval`, `new Function` or an `import()` whose module is known only at run time, although `perry.eval = "error"` or `perry.strict` in package.json, or `--strict-dynamic-import`, would stop it; for one build. | `perry.eval` in package.json |
-| `PERRY_ALLOW_UNIMPLEMENTED` | `1` | Compiles calls of Node APIs that Perry lacks as errors at run time, although `--strict-unimplemented` would stop the build. | `perry.unimplemented` in package.json |
+| `PERRY_ALLOW_UNIMPLEMENTED` | `1` | Compiles calls of Node APIs that Perry lacks as errors at run time, although `--strict-unimplemented` would stop the build. | `perry.strict` in package.json |
 | `PERRY_ALLOW_DYNAMIC_STDLIB` | `1` allows, `0` refuses | Decides whether the program may call a standard-library function by a name computed at run time. | `perry.allowDynamicStdlibDispatch` in package.json |
 | `PERRY_ALLOW_PERRY_FEATURES` | `1` allows, `0` refuses | Puts every package on, or takes every package off, the lists of packages that may ship native code or be compiled. | `perry.allow` in package.json |
-| `PERRY_ALLOW_COMPUTED_PROTO_WRITES` | `1` | Lets a write under a key known only at run time change an object's prototype through `__proto__`. | `--allow-computed-proto-writes` |
-| `PERRY_ALLOW_COMPUTED_BUILTIN_WRITES` | `1` | Lets a write under a key known only at run time replace a built-in function that the program calls. | `--allow-computed-builtin-writes` |
+| `PERRY_ALLOW_COMPUTED_PROTO_WRITES` | `1` | Lets a write under a key known only at run time change an object's prototype through `__proto__`. | deprecated, use `--allow-computed-proto-writes` |
+| `PERRY_ALLOW_COMPUTED_BUILTIN_WRITES` | `1` | Lets a write under a key known only at run time replace a built-in function that the program calls. | deprecated, use `--allow-computed-builtin-writes` |
 | `PERRY_EVAL_CSP` | `0` (on) | `0` makes the empty probe `new Function("")` succeed as in Node; by default it reports that code generation is not available. |  |
 | `PERRY_GLOBAL_SCRIPT_THIS` | `1` | Compiles CommonJS modules so that their top-level `this` is `globalThis` and not `module.exports`. |  |
 | `PERRY_BS3_OWNER` | `1` | Uses Perry's own implementation of the `better-sqlite3` package. |  |
-| `PERRY_LOCKDOWN` | `1` on, `0` off | Stops the build when the program contains a way to run arbitrary code. | `--lockdown`, `perry.lockdown` in package.json |
-| `PERRY_EMIT_ATTEST` | `1` on, `0` off | Writes a file with the hashes of the binary and its inputs next to it. | `--emit-attest`, `perry.emitAttest` in package.json |
-| `PERRY_EMIT_SANDBOX` | `1` on, `0` off | Writes a sandbox profile for the binary next to it. | `--emit-sandbox`, `perry.emitSandbox` in package.json |
+| `PERRY_LOCKDOWN` | `1` on, `0` off | Stops the build when a check finds a call that starts programs, or native libraries. | `--lockdown`, `perry.lockdown` in package.json |
+| `PERRY_EMIT_ATTEST` | `1` on, `0` off | Writes a file with the hashes of the binary and its inputs next to it. | deprecated, use `--emit-attest`, `perry.emitAttest` in package.json |
+| `PERRY_EMIT_SANDBOX` | `1` on, `0` off | Writes a sandbox profile for the binary next to it. | deprecated, use `--emit-sandbox`, `perry.emitSandbox` in package.json |
 | `PERRY_SANDBOX_BUILDRS` | `1` | Runs the `build.rs` scripts of native libraries in a sandbox. |  |
 | `PERRY_REQUIRE_FAITHFUL_BINDINGS` | `1` | Stops the build when a native binding does not cover the API of the package it replaces. |  |
 | `PERRY_LOCK_FROZEN` | `1` | Stops the build when `perry.lock` would have to change. |  |
@@ -41,27 +44,28 @@ release.
 | `PERRY_DEBUG_BUILD` | `1` on, `0` off | Compiles as fast as possible and leaves the program slow. | `--debug`, `[build] debug` in perry.toml |
 | `PERRY_LL_OPT_LEVEL` | `0`, `1`, `2`, `3`, `s`, `z` (`s`) | Sets how hard LLVM optimizes the program's code; `0` is what `--debug` uses. | `--debug` for `0` |
 | `PERRY_TARGET_CPU` | CPU name (the target's fixed baseline) | Sets the oldest processor the program must run on. | `--march`, `[build] march` in perry.toml |
-| `PERRY_FAST_MATH` | `1` | Lets LLVM reorder floating-point sums, which can change the last digits of a result. | `--fast-math`, `perry.fastMath` in package.json |
-| `PERRY_FP_CONTRACT` | `off`, `on`, `fast` (`off`) | Lets a multiplication and an addition become one instruction, which can change the last digit. | `--fp-contract` |
-| `PERRY_FUNCTION_SOURCE` | `full`, `header` (`full`) | Sets how much source text the binary keeps for `Function.prototype.toString`. | `--function-source` |
+| `PERRY_FAST_MATH` | `1` | Lets LLVM reorder floating-point sums, which can change the last digits of a result. | deprecated, use `--fast-math`, `perry.fastMath` in package.json |
+| `PERRY_FP_CONTRACT` | `off`, `on`, `fast` (`off`) | Lets a multiplication and an addition become one instruction, which can change the last digit. | deprecated, use `--fp-contract` |
+| `PERRY_FUNCTION_SOURCE` | `full`, `header` (`full`) | Sets how much source text the binary keeps for `Function.prototype.toString`. | deprecated, use `--function-source` |
 | `PERRY_TREE_SHAKE` | `1` | Leaves out modules of `node_modules` that the program cannot reach. | `perry.experiments.treeShake` in package.json |
-| `PERRY_DEBUG_SYMBOLS` | `1` | Keeps debug information in the binary for a debugger or a profiler. | `--debug-symbols` |
+| `PERRY_DEBUG_SYMBOLS` | `1` | Keeps debug information in the binary for a debugger or a profiler. | deprecated, use `--debug-symbols` |
 | `PERRY_KEEP_SYMBOLS` | `1` | Keeps the function names in the binary, without line information. |  |
-| `PERRY_SOURCE_ROOT` | directory | Stores the source paths in the binary relative to this directory. | `--source-root` |
-| `PERRY_SOURCE_ROOT_TARGET` | absolute path (`/`) | Sets the path that stands in the binary for the source root. | `--source-root-target` |
-| `PERRY_OPT_REPORT` | `1` or `text`, `json` (off) | Reports the values whose type Perry could not prove, and why. | `--opt-report` |
-| `PERRY_SKIP_CODEGEN` | `1` | Skips the `perry.codegen` steps of package.json. | `--no-codegen` |
+| `PERRY_SOURCE_ROOT` | directory | Stores the source paths in the binary relative to this directory. | deprecated, use `--source-root` |
+| `PERRY_SOURCE_ROOT_TARGET` | absolute path (`/`) | Sets the path that stands in the binary for the source root. | deprecated, use `--source-root-target` |
+| `PERRY_OPT_REPORT` | `1` or `text`, `json` (off) | Reports the values whose type Perry could not prove, and why. | deprecated, use `--opt-report` |
+| `PERRY_SKIP_CODEGEN` | `1` | Skips the `perry.codegen` steps of package.json. | deprecated, use `--no-codegen` |
 
 ## Compile: whole-program analysis, memory and progress
 
 | Variable | Values | What it does | The same as |
 |---|---|---|---|
-| `PERRY_PROGRAM_FACTS` | `0` | `0` skips the whole-program analysis; the program is slower and means the same. | `--facts off` |
+| `PERRY_PROGRAM_FACTS` | `0` | `0` skips the whole-program analysis; the program is slower and means the same. | deprecated, use `--facts off` |
 | `PERRY_FACTS_MODE` | `production`, `dev`, `off` (`production`) | Selects how the whole-program analysis is used. | `--facts` |
 | `PERRY_FACTS_MAX_WORK` | work units, `0` for no limit (no limit) | Stops the whole-program analysis after this much work. | `--facts-budget` |
 | `PERRY_FACTS_MAX_MEMORY` | gigabytes, `0` for no limit (half of the free memory) | Stops the whole-program analysis when the compiler holds this much memory. | `--facts-memory` |
-| `PERRY_FACTS_STOP_AT_UNKNOWN` | number | Stops at the n-th value that the analysis cannot know and explains it. | `--facts dev --facts-stop-at` |
-| `PERRY_FACTS_UNKNOWN_SEEDS` | `1` | Lists every value that the analysis cannot know. | `--facts dev --facts-list-unknown` |
+| `PERRY_FACTS_BUDGET_SECS` | seconds, `0` for no limit (1800) | Stops the whole-program analysis after this time. | — |
+| `PERRY_FACTS_STOP_AT_UNKNOWN` | number | Stops at the n-th value that the analysis cannot know and explains it. | deprecated, use `--facts dev --facts-stop-at` |
+| `PERRY_FACTS_UNKNOWN_SEEDS` | `1` | Lists every value that the analysis cannot know. | deprecated, use `--facts dev --facts-list-unknown` |
 | `PERRY_CODEGEN_MEMORY_MB` | megabytes (a share of the free memory) | Sets the memory that the compiler tries to stay within. |  |
 | `PERRY_CODEGEN_CPU_SLOTS` | number (the physical cores) | Sets how many processor cores code generation uses. |  |
 | `PERRY_CODEGEN_PROGRESS` | `1` | Prints one line per phase of code generation, also outside a terminal. | `perry -v` |
@@ -71,10 +75,10 @@ release.
 
 | Variable | Values | What it does | The same as |
 |---|---|---|---|
-| `PERRY_CACHE_DIR` | directory (`<project>/.perry-cache`) | Sets where Perry keeps its caches for a project. | `--cache-dir`, `[perry] cacheDir` in perry.toml |
+| `PERRY_CACHE_DIR` | directory (`<project>/node_modules/.cache/perry`) | Sets where Perry keeps its caches for a project. | `--cache-dir`, `[perry] cacheDir` in perry.toml |
 | `PERRY_NO_CACHE` | `1` | Compiles every module again and reads no cache. | `--no-cache` |
 | `PERRY_LIB_CACHE_DIR` | directory (the user's cache folder) | Sets where Perry unpacks its compressed runtime libraries. |  |
-| `PERRY_UNIT_CACHE_MAX_MB` | megabytes | Limits the size of the store of compiled LLVM units. |  |
+| `PERRY_UNIT_CACHE_MAX_MB` | megabytes | Limits the size of the store of compiled LLVM units and analysis results. |  |
 
 ## Compile: tools and files Perry looks for
 
@@ -177,7 +181,7 @@ release.
 |---|---|---|---|
 | `PERRY_CONTAINER_BACKEND` | names, separated by commas | The container programs to try, in this order, such as `podman,docker`. | `setBackends()` |
 | `PERRY_CONTAINER_OP_TIMEOUT_SECS` | seconds (300) | How long one container command may take. |  |
-| `PERRY_CONTAINER_VERIFY_IMAGES` | `enforce`, `warn`, `off` (`off`) | Sets whether the signature of an image is checked before it runs. |  |
+| `PERRY_CONTAINER_VERIFY_IMAGES` | `1`, `0` (`0`) | `1` refuses every image whose signature `cosign` does not confirm. |  |
 | `PERRY_ALLOW_UNTRUSTED_SHARED_KERNEL` | `1` | Lets a workload marked as untrusted run in a container that shares the kernel of the host. |  |
 | `PERRY_NO_INSTALL_PROMPT` | `1` | Does not offer to install a container program when none is found. |  |
 | `PERRY_NO_DEFAULT_SIGINT_CLEANUP` | `1` | Leaves the containers running when the user stops the program with Ctrl+C. |  |

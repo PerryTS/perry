@@ -597,6 +597,14 @@ fn r_top_holds_every_runtime_date_birth_is_declared() {
             By::Entries(&["node:perry/thread"]),
         ),
         (
+            "perry-runtime/src/thread/agent_slots.rs",
+            By::Entries(&["node:perry/thread"]),
+        ),
+        (
+            "perry-runtime/src/thread/class_statics.rs",
+            By::Entries(&["node:perry/thread"]),
+        ),
+        (
             "perry-runtime/src/thread/pending_results.rs",
             By::Entries(&["node:perry/thread"]),
         ),

@@ -24,12 +24,17 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 FIXTURES = ROOT / "tests/fixtures/parity_runner"
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts/test"))
+sys.path.insert(0, str(ROOT / "scripts/wasi"))
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+sys.path.insert(0, str(ROOT / "tests/tooling"))
 
 import parity  # noqa: E402  (needs the sys.path entry above)
 import parity_normalize  # noqa: E402
 import wasi_run  # noqa: E402
 import ci_plan  # noqa: E402
 import test_owners  # noqa: E402
+from fake_program import write_program, write_script  # noqa: E402
 
 LIB_SUFFIX = ".lib" if os.name == "nt" else ".a"
 LIB_PREFIX = "" if os.name == "nt" else "lib"
@@ -60,9 +65,9 @@ class Repo(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="parity-runner-test-"))
         self.root = make_repo(self.tmp)
         env = {
-            "PERRY_BIN": str(FIXTURES / "fake_perry.py"),
+            "PERRY_BIN": str(write_script(self.root / "bin/perry", FIXTURES / "fake_perry.py")),
             "PERRY_RUNTIME_DIR": str(self.root / "rt"),
-            "NODE_BIN": str(FIXTURES / "fake_node.py"),
+            "NODE_BIN": str(write_script(self.root / "bin/node", FIXTURES / "fake_node.py")),
             "PERRY_HOST_PLATFORM": "linux",
         }
         patcher = mock.patch.dict(os.environ, env)
@@ -400,7 +405,7 @@ class CappedOutput(Repo):
 
     def test_js_runtime_retry_reports_the_second_failure(self):
         source = write(self.root / "a.ts")
-        ctx = {"root": self.root, "mode": "fast", "perry": "perry"}
+        ctx = {"root": self.root, "mode": "fast", "perry": "perry", "scratch": str(self.root)}
 
         def fail(cmd, timeout, root, env, log):
             write(log, "second failure" if "--enable-js-runtime" in cmd else "perry-jsruntime")
@@ -428,8 +433,7 @@ class WebMode(Repo):
     def test_web_runtime_runs_the_generated_host_and_gates_without_a_baseline(self):
         # Adapt the replay fixtures at the executable boundary: unlike legacy
         # web, the compiler supplies the host and Node runs it directly.
-        compiler = write(self.root / "compiler", f"""#!{sys.executable}
-import subprocess, sys
+        compiler = write_program(self.root / "compiler", f"""import subprocess, sys
 from pathlib import Path
 source, target, mode, output, directory = sys.argv[-5:]
 if (target, mode, output) != ("--target", "web", "-o"):
@@ -442,15 +446,11 @@ subprocess.run([sys.executable, {str(FIXTURES / 'fake_perry.py')!r},
                 source, "-o", host], check=True)
 host.chmod(0o644)
 """)
-        node = write(self.root / "node", f"""#!{sys.executable}
-import os, sys
+        node = write_program(self.root / "node", f"""import subprocess, sys
 from pathlib import Path
-if Path(sys.argv[1]).name == "perry-host.js":
-    os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
-os.execv(sys.executable, [sys.executable, {str(FIXTURES / 'fake_node.py')!r}, *sys.argv[1:]])
+stand_in = [] if Path(sys.argv[1]).name == "perry-host.js" else [{str(FIXTURES / 'fake_node.py')!r}]
+sys.exit(subprocess.run([sys.executable, *stand_in, *sys.argv[1:]]).returncode)
 """)
-        compiler.chmod(0o755)
-        node.chmod(0o755)
         cases = self.root / "tests/fixtures/programs"
         oracle = "// node-out: hi\n// node-exit: 7\n"
         write(cases / "test_pass.ts", oracle + "// perry-out: hi\n// perry-exit: 7\n")
@@ -587,7 +587,7 @@ class WasiGapSamples(unittest.TestCase):
         for suite, flavour in (("smoke", "p2"), ("acceptance", "p2"), ("acceptance", "p1")):
             with self.subTest(suite=suite, flavour=flavour):
                 result = subprocess.run([
-                    sys.executable, str(ROOT / "scripts/wasi_run.py"), str(compiler),
+                    sys.executable, str(ROOT / "scripts/wasi/wasi_run.py"), str(compiler),
                     "--suite", suite, "--flavour", flavour,
                 ], capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, 2)
@@ -598,7 +598,7 @@ class WasiGapSamples(unittest.TestCase):
 class GcWitnesses(Repo):
     def source_cli(self, *args):
         return subprocess.run(
-            [sys.executable, str(ROOT / "scripts/gc_corpus_sources.py"),
+            [sys.executable, str(ROOT / "scripts/gc/gc_corpus_sources.py"),
              "--root", str(self.root), *args], capture_output=True, text=True, timeout=10)
 
     def test_the_folder_registers_a_witness(self):
@@ -622,11 +622,12 @@ class GcWitnesses(Repo):
 
 class ArchivePreflight(Repo):
     def test_a_missing_archive_is_named(self):
-        (self.root / "rt/libperry_stdlib.a").unlink()
+        archive = f"{LIB_PREFIX}perry_stdlib{LIB_SUFFIX}"
+        (self.root / "rt" / archive).unlink()
         path = write(self.root / "tests/parity/test_gap_x.ts", 'import * as http from "node:http";\n')
         with self.assertRaises(parity.HarnessError) as error:
             parity.check_toolchain(self.root, "fast", [("test_gap_x", path)])
-        self.assertIn("libperry_stdlib.a", str(error.exception))
+        self.assertIn(archive, str(error.exception))
         self.assertIn("-p perry-stdlib-static", str(error.exception))
 
     def test_every_subject_needs_only_the_runtime_and_stdlib_archives(self):
@@ -904,6 +905,70 @@ class SerialLane(Repo):
                 self.assertRaises(KeyboardInterrupt):
             self.run_cli("--unpinned-oracle")
         self.assertEqual(list(scratch.iterdir()), [])
+
+
+class TemporaryFiles(Repo):
+    # Text only, or a call that throws before it writes.
+    FIXED_TMP = {
+        "fs-promises/arg-validation.ts", "fs/callbacks/arg-validation.ts",
+        "fs/callbacks/callback-error-propagation.ts", "fs/fs-read-stream-error-order.ts",
+        "fs/stats/statfs-sync-invalid.ts", "fs/sync/arg-validation-details.ts",
+        "zlib/node-argvalidation.ts",
+    }
+
+    def test_no_case_writes_to_a_fixed_path_in_tmp(self):
+        fixed = re.compile(
+            r"""^[^\n]*?(?:\b(?:const|let|var)\s+\w+(?:\s*:\s*\w+)?\s*=\s*"""
+            r"""|\b(?:appendFile|copyFile|cp|createWriteStream|link|mkdir|mkdtemp|open|rename|symlink|"""
+            r"""writeFile)(?:Sync)?\(\s*)["'`]/tmp/""", re.M)
+        parity_cases = ROOT / "tests/parity"
+        found = {path.relative_to(parity_cases).as_posix().removeprefix("node-suite/")
+                 for path in parity_cases.rglob("*")
+                 if path.suffix in (".ts", ".mts", ".cts", ".js", ".mjs", ".cjs") and path.is_file()
+                 and not {"node_modules", "output"} & set(path.relative_to(parity_cases).parts)
+                 and fixed.search(path.read_text(encoding="utf-8", errors="replace"))}
+        self.assertEqual(found, self.FIXED_TMP, "write below os.tmpdir(), in a folder of mkdtempSync")
+
+    def test_node_and_perry_get_one_empty_folder_of_the_run(self):
+        for name in ("test_a", "test_b"):
+            write(self.root / "tests/fixtures/programs" / f"{name}.ts", "")
+        scratch, real, seen = self.tmp / "scratch", parity.run, []
+        scratch.mkdir()
+
+        def leaving(cmd, timeout, cwd, env, out_path, job=False):
+            if job:
+                folder = Path(env["TMPDIR"])
+                self.assertEqual({env["TEMP"], env["TMP"]}, {str(folder)})
+                self.assertEqual(list(folder.iterdir()), [])
+                self.assertIn(scratch, folder.parents)
+                write(folder / "left/behind")
+                seen.append(folder)
+            return real(cmd, timeout, cwd, env, out_path, job)
+
+        with mock.patch.object(parity, "run", leaving), \
+                mock.patch.object(parity.tempfile, "tempdir", str(scratch)):
+            code, _ = self.run_cli("--unpinned-oracle")
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(seen.count(folder) for folder in set(seen)), [2, 2])
+        self.assertEqual(list(scratch.iterdir()), [])
+
+    def test_a_child_that_outlives_its_program_is_ended(self):
+        beat = self.tmp / "beat"
+        child = f"import time\nwhile True: open({str(beat)!r}, 'a').write('.'); time.sleep(0.05)"
+        program = (f"import os, subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', {child!r}])\n"
+                   f"while not os.path.exists({str(beat)!r}): time.sleep(0.05)")
+        code = parity.run([sys.executable, "-c", program], 30, self.tmp, dict(os.environ),
+                          self.tmp / "out", job=True)
+        self.assertEqual(code, 0)
+        time.sleep(0.3)
+        size = beat.stat().st_size
+        time.sleep(0.5)
+        self.assertEqual(beat.stat().st_size, size)
+
+    def test_a_folder_that_stays_is_named(self):
+        with mock.patch.object(parity.shutil, "rmtree"), mock.patch("sys.stderr", io.StringIO()) as err:
+            parity.remove_tree(str(self.tmp), patience=0)
+        self.assertIn(str(self.tmp), err.getvalue())
 
 
 @unittest.skipIf(parity.WINDOWS, "POSIX signals")

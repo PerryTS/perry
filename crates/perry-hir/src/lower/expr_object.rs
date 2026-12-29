@@ -214,10 +214,10 @@ fn lower_method_prop(
     // function name we mint below (`__obj_method_<key>_<id>`) starts
     // with `_`, so the artifacts.rs registration loop would skip it
     // without this override.
-    if let MethodKeyKind::Static(s) = &method_key {
-        if !s.is_empty() {
-            ctx.closure_display_names.insert(func_id, s.clone());
-        }
+    if let MethodKeyKind::Static(s) = &method_key
+        && !s.is_empty()
+    {
+        ctx.closure_display_names.insert(func_id, s.clone());
     }
     // Use a unique synthetic name to avoid collisions
     let func_name = format!("__obj_method_{}_{}", key, func_id);
@@ -677,7 +677,7 @@ fn lower_accessor_prop(
     // closure must NOT capture it.
     let closure = Expr::Closure {
         type_params: Vec::new(),
-        byte_offset: byte_offset,
+        byte_offset,
         func_id,
         params,
         return_type: Type::Any,

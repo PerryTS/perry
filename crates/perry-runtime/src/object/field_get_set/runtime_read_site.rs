@@ -353,7 +353,7 @@ pub(crate) unsafe fn store_integer_key(obj_bits: u64, key: f64, value: f64) -> b
     if (0..i64::from(u32::MAX)).contains(&n) {
         // A1_UNPROVEN: record-first: runtime store site, as the read's index arm.
         let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
-        let class_id = (*obj).class_id;
+        let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
         if (!meta.is_null() && (*meta).elements != 0)
             || (class_id != 0 && crate::array::is_array_subclass_class_id(class_id))
         {

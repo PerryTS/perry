@@ -40,6 +40,9 @@ fn workspace_root() -> PathBuf {
 
 fn runtime_dir() -> PathBuf {
     static BUILD_RUNTIME: Once = Once::new();
+    let binary = perry_bin();
+    let dir = binary.parent().expect("Perry binary directory");
+    let profile = dir.file_name().and_then(|name| name.to_str()).unwrap();
     BUILD_RUNTIME.call_once(|| {
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let mut command = Command::new(cargo);
@@ -49,6 +52,10 @@ fn runtime_dir() -> PathBuf {
             "perry-runtime-static",
             "-p",
             "perry-stdlib-static",
+        ]);
+        command.args([
+            "--profile",
+            if profile == "debug" { "dev" } else { profile },
         ]);
         remove_gc_env_overrides(&mut command);
         let build = command.output().expect("build static runtime archives");
@@ -66,16 +73,13 @@ fn runtime_dir() -> PathBuf {
                     env!("CARGO_MANIFEST_DIR"),
                     "/../../scripts/gc_call_effects/sidecars.sh"
                 ))
-                .args(["--cargo-profile", "debug"])
+                .args(["--cargo-profile", profile])
                 .status()
                 .is_ok_and(|status| status.success()),
             "scripts/gc_call_effects/sidecars.sh failed"
         );
     });
-    perry_bin()
-        .parent()
-        .expect("Perry binary directory")
-        .to_path_buf()
+    dir.to_path_buf()
 }
 
 fn write_fixture(path: &Path, strict: bool) {

@@ -1,5 +1,5 @@
-// demonstrates: counter from getting-started/first-app.md with styled widgets
-// docs: docs/src/getting-started/first-app.md
+// demonstrates: counter from getting-started/hello-world.md with styled widgets
+// docs: docs/src/getting-started/hello-world.md
 // platforms: macos, linux, windows
 // targets: ios-simulator, tvos-simulator, watchos-simulator, web
 // run: false

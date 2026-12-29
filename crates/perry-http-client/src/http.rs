@@ -463,7 +463,6 @@ fn exchange_connect(
 }
 
 /// Write the head and body, then read the response to `End`.
-#[allow(clippy::too_many_arguments)]
 fn exchange(
     conn: &mut Connection,
     head: &Head,
@@ -876,7 +875,7 @@ mod tests {
         let mut sink = RecordingSink::default();
         let response = execute_streaming(
             &local_options(),
-            Request::get(&format!("{base}/start")),
+            Request::get(format!("{base}/start")),
             &mut sink,
         )
         .unwrap();
@@ -950,7 +949,7 @@ mod tests {
     #[test]
     fn a_redirect_chain_is_followed_ten_times_and_no_more() {
         let (base, paths) = serve(|_| redirect_to("/loop"));
-        assert!(execute(&local_options(), Request::get(&format!("{base}/loop"))).is_err());
+        assert!(execute(&local_options(), Request::get(format!("{base}/loop"))).is_err());
         assert_eq!(paths.lock().unwrap().len(), 11);
     }
 
@@ -963,7 +962,7 @@ mod tests {
         let mut sink = RecordingSink::default();
         let response = execute_streaming(
             &local_options(),
-            Request::get(&format!("{base}/missing")),
+            Request::get(format!("{base}/missing")),
             &mut sink,
         )
         .unwrap();

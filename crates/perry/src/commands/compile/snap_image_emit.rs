@@ -184,9 +184,7 @@ const PRISTINE: &[&str] = &[
     "perry_runtime::os::PROCESS_ENTRY_PATH",
     "perry_runtime::process_startup::ignore_sigpipe_at_startup",
     "perry_runtime::tls_hot::maybe_install_stats_hook",
-    "perry_runtime::gc::cycle_malloc_trim::allocator_purge_enabled",
     "perry_runtime::gc::policy::gc_scavenge_nursery_cap_bytes",
-    "perry_runtime::gc::roots::stack_maps::lazy_stack_maps_enabled",
     "perry_runtime::gc::roots::stack_maps::STACK_MAPS",
     "perry_runtime::gc::roots::stack_maps::STACK_MAPS_INITIALIZED",
     "perry_runtime::gc::roots::stack_maps::STACK_MAPS_REBUILD_OWED",
@@ -885,12 +883,12 @@ pub(super) fn prepare(b0: &Path, work: &Path, target: Option<&str>) -> Result<Pr
     let img = format_read::decode(&bytes)?;
     if std::env::var_os("PERRY_SNAP_IMAGE_LIST_PAST_STOPS").is_some() {
         // Test only: name the words past a stop; the stop itself stays.
-        if let Ok((syms, _, _)) = probe(b0) {
-            if let Some(ds) = find_sym(&syms, "__data_start") {
-                let c = classify_with(&img.words, &syms, ds, !img.registry.is_empty());
-                if !c.unresolved.is_empty() {
-                    let _ = std::fs::write(unresolved_path(b0), c.unresolved.join("\n"));
-                }
+        if let Ok((syms, _, _)) = probe(b0)
+            && let Some(ds) = find_sym(&syms, "__data_start")
+        {
+            let c = classify_with(&img.words, &syms, ds, !img.registry.is_empty());
+            if !c.unresolved.is_empty() {
+                let _ = std::fs::write(unresolved_path(b0), c.unresolved.join("\n"));
             }
         }
     }

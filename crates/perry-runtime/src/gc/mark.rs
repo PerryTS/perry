@@ -426,7 +426,6 @@ pub(super) fn try_mark_raw_root_addr(addr: usize, valid_ptrs: &ValidPointerSet) 
 /// stack/register scanning is skipped so copied-minor eligibility only depends
 /// on exact mutable roots. `PERRY_CONSERVATIVE_STACK_SCAN=full` forces the
 /// legacy path for debugging and makes copied-minor ineligible.
-
 #[inline(always)]
 pub(super) unsafe fn mark_field_into_worklist(
     val_bits: u64,
@@ -1025,7 +1024,6 @@ pub(super) unsafe fn trace_closure(
 /// Sweep: free unmarked malloc objects; add unmarked arena objects to free list.
 /// Returns total bytes freed.
 #[cfg(test)]
-
 pub(super) fn clear_marks() {
     // Clear arena objects
     crate::arena::arena_walk_objects(|header_ptr| {

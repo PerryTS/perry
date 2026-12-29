@@ -1,4 +1,3 @@
-pub mod ad_banner;
 pub mod assets;
 pub mod binding;
 pub mod bottom_nav;
@@ -54,7 +53,7 @@ use perry_ffi::{
 };
 
 pub use keys::{KEY_TABLE, KeyCode};
-pub use perry_ui_model::{control_size::ControlSize, scroll_end};
+pub use perry_dispatch::ui_model::{control_size::ControlSize, scroll_end};
 pub use state::StateId;
 pub use widget::{WidgetHandle, WidgetKind};
 

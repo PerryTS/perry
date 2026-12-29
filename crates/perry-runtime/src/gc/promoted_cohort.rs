@@ -164,6 +164,14 @@ pub(super) fn cohort_fulls() -> u64 {
     COHORT_FULLS.with(Cell::get)
 }
 
+/// Seed the cohort state (tests only).
+#[cfg(test)]
+pub(super) fn seed_for_tests(promoted_since_full: usize, old_live: usize, shift: u32) {
+    PROMOTED_SINCE_FULL.with(|c| c.set(promoted_since_full));
+    OLD_LIVE_AT_LAST_FULL.with(|c| c.set(old_live));
+    BACKOFF_SHIFT.with(|c| c.set(shift));
+}
+
 /// Sabotage switch for the cohort tests: every cohort full counts as
 /// productive, so the bound never backs off. Test builds only.
 #[cfg(test)]
@@ -211,12 +219,4 @@ pub(super) mod sabotage {
             NEVER_BACK_OFF.with(|s| s.set(self.0));
         }
     }
-}
-
-/// Seed the cohort state (tests only).
-#[cfg(test)]
-pub(super) fn seed_for_tests(promoted_since_full: usize, old_live: usize, shift: u32) {
-    PROMOTED_SINCE_FULL.with(|c| c.set(promoted_since_full));
-    OLD_LIVE_AT_LAST_FULL.with(|c| c.set(old_live));
-    BACKOFF_SHIFT.with(|c| c.set(shift));
 }

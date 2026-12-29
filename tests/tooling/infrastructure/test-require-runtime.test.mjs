@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
-const helper = new URL('../../../scripts/test-require-runtime.mjs', import.meta.url).href;
+const helper = new URL('../../../scripts/test/require_runtime.mjs', import.meta.url).href;
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const names = ['runtime', 'stdlib', 'ext_http', 'ext_net',
   'ext_bun', 'ext_ws', 'ext_zlib'];
@@ -72,7 +72,7 @@ function ciSetup(suites, cargoExit = 0, sidecarsExit = 0) {
   const script = `set -eu
 cargo() { printf 'cargo:%s\\n' "$*"; return ${cargoExit}; }
 scripts/gc_call_effects/sidecars.sh() { printf 'sidecars:%s\\n' "$*"; return ${sidecarsExit}; }
-scripts/build_instr_runtime.sh() { printf 'instrumented:%s\\n' "$*"; }
+scripts/build/instr_runtime.sh() { printf 'instrumented:%s\\n' "$*"; }
 ${setup}
 printf 'prepared:%s\\nruntime:%s\\n' "\${PERRY_TEST_RUNTIME_PREBUILT-unset}" "\${PERRY_RUNTIME_DIR-unset}"
 `;
@@ -107,7 +107,7 @@ test('scoped CI prepares coherent providers for each standalone native consumer'
     const result = ciSetup(`perry-codegen typed_feedback 300\nperry ${suite} 1500`);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /prepared:1\n/, suite);
-    assert(result.stdout.includes(`runtime:${root}target/release\n`), result.stdout);
+    assert(result.stdout.includes(`runtime:${root.replaceAll('\\', '/')}target/release\n`), result.stdout);
     const calls = result.stdout.split('\n').filter(line => line.startsWith('cargo:'));
     assertCoherentBuild(calls);
     assert.match(result.stdout, /^sidecars:target\/release$/m);
@@ -151,7 +151,7 @@ function shardSetup(targets, cargoExit = 0, sidecarsExit = 0) {
   const script = `set -euo pipefail
 cargo() { printf 'cargo:%s\\n' "$*"; return ${cargoExit}; }
 scripts/gc_call_effects/sidecars.sh() { printf 'sidecars:%s\\n' "$*"; return ${sidecarsExit}; }
-scripts/build_instr_runtime.sh() { printf 'instrumented:%s\\n' "$*"; }
+scripts/build/instr_runtime.sh() { printf 'instrumented:%s\\n' "$*"; }
 test_targets=(${targets.join(' ')})
 ${setup[0]}
 printf 'prepared:%s\\nruntime:%s\\n' "\${PERRY_TEST_RUNTIME_PREBUILT-unset}" "\${PERRY_RUNTIME_DIR-unset}"
@@ -165,7 +165,7 @@ test('full-tier shards prepare every bounded require consumer before executing f
     const result = shardSetup(['issue_10274_request_proxy_headers', suite]);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /prepared:1\n/, suite);
-    assert(result.stdout.includes(`runtime:${root}target/release\n`), result.stdout);
+    assert(result.stdout.includes(`runtime:${root.replaceAll('\\', '/')}target/release\n`), result.stdout);
     const calls = result.stdout.split('\n').filter(line => line.startsWith('cargo:'));
     assertCoherentBuild(calls);
     assert.match(result.stdout, /^sidecars:target\/release$/m);

@@ -24,7 +24,7 @@ static PROPERTY_BAG: Hook<fn(usize) -> *mut crate::object::ObjectHeader> = Hook:
 pub fn property_bag(owner: usize) -> *mut crate::object::ObjectHeader {
     PROPERTY_BAG
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |f| f(owner))
+        .map_or(std::ptr::null_mut(), |f| f(owner))
 }
 
 static PROPERTY_BAG_ENSURE: Hook<unsafe fn(usize) -> *mut crate::object::ObjectHeader> =
@@ -33,7 +33,7 @@ static PROPERTY_BAG_ENSURE: Hook<unsafe fn(usize) -> *mut crate::object::ObjectH
 pub unsafe fn property_bag_ensure(owner: usize) -> *mut crate::object::ObjectHeader {
     PROPERTY_BAG_ENSURE
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |f| unsafe { f(owner) })
+        .map_or(std::ptr::null_mut(), |f| unsafe { f(owner) })
 }
 
 static PROXY_WRAPS_CALLABLE: Hook<fn(f64) -> bool> = Hook::empty();
@@ -42,9 +42,7 @@ pub fn proxy_wraps_callable(value: f64) -> bool {
     if proxy_address(value).is_none() {
         return crate::object::value_is_callable(value);
     }
-    PROXY_WRAPS_CALLABLE
-        .get()
-        .map_or_else(|| false, |f| f(value))
+    PROXY_WRAPS_CALLABLE.get().is_some_and(|f| f(value))
 }
 
 static PROXY_TARGET_CLASS_ID: Hook<fn(f64) -> Option<u32>> = Hook::empty();
@@ -67,20 +65,18 @@ pub fn proxy_target_class_id(value: f64) -> Option<u32> {
             } else {
                 0
             };
-            let class_id = crate::object::js_object_get_class_id(raw as *const crate::ObjectHeader);
+            let class_id = crate::object::object_member_class_id(raw as *const crate::ObjectHeader);
             return (class_id != 0).then_some(class_id);
         }
         return None;
     }
-    PROXY_TARGET_CLASS_ID
-        .get()
-        .map_or_else(|| None, |f| f(value))
+    PROXY_TARGET_CLASS_ID.get().and_then(|f| f(value))
 }
 
 static IS_ARRAY_PROXY_STEP: Hook<fn(f64) -> Option<f64>> = Hook::empty();
 #[inline]
 pub fn is_array_proxy_step(value: f64) -> Option<f64> {
-    IS_ARRAY_PROXY_STEP.get().map_or_else(|| None, |f| f(value))
+    IS_ARRAY_PROXY_STEP.get().and_then(|f| f(value))
 }
 
 static CALL_PROXY_VALUE_WITH_THIS: Hook<fn(f64, f64, &[f64]) -> f64> = Hook::empty();
@@ -158,9 +154,7 @@ pub fn proxy_set_with_receiver(proxy_boxed: f64, key: f64, value: f64, receiver:
 static JS_PROXY_CHECKED_TARGET: Hook<fn(f64) -> Option<f64>> = Hook::empty();
 #[inline]
 pub fn proxy_checked_target(proxy_boxed: f64) -> Option<f64> {
-    JS_PROXY_CHECKED_TARGET
-        .get()
-        .map_or_else(|| None, |f| f(proxy_boxed))
+    JS_PROXY_CHECKED_TARGET.get().and_then(|f| f(proxy_boxed))
 }
 
 static JS_PROXY_CHECKED_TARGET_FOR_IS_ARRAY: Hook<fn(f64) -> Option<f64>> = Hook::empty();
@@ -168,7 +162,7 @@ static JS_PROXY_CHECKED_TARGET_FOR_IS_ARRAY: Hook<fn(f64) -> Option<f64>> = Hook
 pub fn proxy_checked_target_for_is_array(proxy_boxed: f64) -> Option<f64> {
     JS_PROXY_CHECKED_TARGET_FOR_IS_ARRAY
         .get()
-        .map_or_else(|| None, |f| f(proxy_boxed))
+        .and_then(|f| f(proxy_boxed))
 }
 
 static JS_PROXY_OWN_KEYS: Hook<extern "C" fn(f64) -> f64> = Hook::empty();
@@ -224,7 +218,7 @@ pub(crate) unsafe fn proxy_define_own_property_decoded(
 ) -> bool {
     PROXY_DEFINE_OWN_PROPERTY_DECODED
         .get()
-        .map_or_else(|| false, |f| unsafe { f(scope, receiver, key, descriptor) })
+        .is_some_and(|f| unsafe { f(scope, receiver, key, descriptor) })
 }
 
 static JS_PROXY_GET_PROTOTYPE_OF: Hook<fn(f64) -> f64> = Hook::empty();
@@ -241,6 +235,34 @@ pub fn proxy_get_prototype_of_impl(obj: f64) -> f64 {
     PROXY_GET_PROTOTYPE_OF_IMPL
         .get()
         .map_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED), |f| f(obj))
+}
+
+/// What a Proxy itself says of its prototype.
+pub(crate) enum ProxyPrototype {
+    /// It has no `getPrototypeOf` trap: the prototype is its target's.
+    OfTarget(f64),
+    /// The trap's validated answer, an Object or `null`.
+    Trapped(f64),
+}
+
+static PROXY_PROTOTYPE_STEP: Hook<fn(f64) -> ProxyPrototype> = Hook::empty();
+/// One Proxy's part of [[GetPrototypeOf]] (10.5.1). Throws when it is revoked.
+/// Called only with a Proxy.
+#[inline]
+pub(crate) fn proxy_prototype_step(obj: f64) -> ProxyPrototype {
+    PROXY_PROTOTYPE_STEP.get().map_or_else(
+        || ProxyPrototype::Trapped(f64::from_bits(crate::value::TAG_NULL)),
+        |f| f(obj),
+    )
+}
+
+static PROXY_UNTRAPPED_PROTOTYPE_TARGET: Hook<fn(f64) -> Option<f64>> = Hook::empty();
+/// The target of a Proxy that is not revoked and whose handler certainly has no
+/// `getPrototypeOf`. Runs no JavaScript and does not allocate. `None` decides
+/// nothing.
+#[inline]
+pub(crate) fn proxy_untrapped_prototype_target(value: f64) -> Option<f64> {
+    PROXY_UNTRAPPED_PROTOTYPE_TARGET.get()?(value)
 }
 
 static PROXY_GET_OWN_PROPERTY_DESCRIPTOR: Hook<
@@ -292,9 +314,7 @@ pub fn proxy_set_prototype_of(proxy_boxed: f64, proto: f64) -> f64 {
 static PROXY_IS_CONSTRUCTOR: Hook<fn(f64) -> bool> = Hook::empty();
 #[inline]
 pub fn proxy_is_constructor(value: f64) -> bool {
-    PROXY_IS_CONSTRUCTOR
-        .get()
-        .map_or_else(|| false, |f| f(value))
+    PROXY_IS_CONSTRUCTOR.get().is_some_and(|f| f(value))
 }
 
 static JS_PROXY_NEW: Hook<extern "C" fn(f64, f64) -> f64> = Hook::empty();
@@ -318,15 +338,13 @@ pub extern "C" fn proxy_revocable(target: f64, handler: f64) -> f64 {
 static JS_PROXY_REVOKE: Hook<extern "C" fn(f64)> = Hook::empty();
 #[inline]
 pub extern "C" fn proxy_revoke(proxy_boxed: f64) {
-    JS_PROXY_REVOKE.get().map_or_else(|| (), |f| f(proxy_boxed))
+    JS_PROXY_REVOKE.get().map_or((), |f| f(proxy_boxed))
 }
 
 static JS_PROXY_IS_REVOKED: Hook<extern "C" fn(f64) -> i32> = Hook::empty();
 #[inline]
 pub extern "C" fn proxy_is_revoked(proxy_boxed: f64) -> i32 {
-    JS_PROXY_IS_REVOKED
-        .get()
-        .map_or_else(|| 0, |f| f(proxy_boxed))
+    JS_PROXY_IS_REVOKED.get().map_or(0, |f| f(proxy_boxed))
 }
 
 static JS_PROXY_TARGET: Hook<extern "C" fn(f64) -> f64> = Hook::empty();
@@ -401,6 +419,9 @@ pub(crate) fn install() {
         .set(crate::proxy::reflect_misc::proxy_define_own_property_decoded);
     JS_PROXY_GET_PROTOTYPE_OF.set(crate::proxy::reflect_misc::js_proxy_get_prototype_of);
     PROXY_GET_PROTOTYPE_OF_IMPL.set(crate::proxy::reflect_misc::proxy_get_prototype_of_impl);
+    PROXY_PROTOTYPE_STEP.set(crate::proxy::reflect_misc::proxy_prototype_step);
+    PROXY_UNTRAPPED_PROTOTYPE_TARGET
+        .set(crate::proxy::reflect_misc::proxy_untrapped_prototype_target);
     PROXY_GET_OWN_PROPERTY_DESCRIPTOR.set(crate::proxy::reflect::proxy_get_own_property_descriptor);
     PROXY_IS_EXTENSIBLE.set(crate::proxy::reflect_misc::proxy_is_extensible);
     PROXY_PREVENT_EXTENSIONS.set(crate::proxy::reflect_misc::proxy_prevent_extensions);

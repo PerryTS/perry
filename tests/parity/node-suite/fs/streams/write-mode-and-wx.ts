@@ -4,10 +4,10 @@
 import * as fs from "node:fs";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_write_mode_wx";
-fs.rmSync(ROOT, { recursive: true, force: true });
-fs.mkdirSync(ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_write_mode_wx-"));
 process.umask(0o022);
 
 const a = ROOT + "/a.bin";

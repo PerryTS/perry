@@ -1,6 +1,6 @@
 use super::*;
 use crate::closure::{ClosureHeader, js_closure_alloc};
-use perry_base64::Engine as _;
+use perry_codec::base64::Engine as _;
 use std::cell::{Cell, RefCell};
 
 const SOURCE_MAP_CLASS_ID: u32 = 0xFFFF_04D0;
@@ -588,8 +588,8 @@ fn source_map_origin_object(
         );
     }
     let null = f64::from_bits(crate::value::TAG_NULL);
-    module_set_field_rooted(&obj, "lineNumber", line.map_or(null, |n| n));
-    module_set_field_rooted(&obj, "columnNumber", col.map_or(null, |n| n));
+    module_set_field_rooted(&obj, "lineNumber", line.unwrap_or(null));
+    module_set_field_rooted(&obj, "columnNumber", col.unwrap_or(null));
     obj.with_mut_ptr(|obj: *mut crate::object::ObjectHeader| module_object_value(obj))
 }
 
@@ -766,10 +766,10 @@ pub extern "C" fn js_module_find_source_map(filename: f64) -> f64 {
         .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=')))
         .next()
         .unwrap_or("");
-    let engine = perry_base64::engine::general_purpose::GeneralPurpose::new(
-        &perry_base64::alphabet::STANDARD,
-        perry_base64::engine::general_purpose::GeneralPurposeConfig::new()
-            .with_decode_padding_mode(perry_base64::engine::DecodePaddingMode::Indifferent),
+    let engine = perry_codec::base64::engine::general_purpose::GeneralPurpose::new(
+        &perry_codec::base64::alphabet::STANDARD,
+        perry_codec::base64::engine::general_purpose::GeneralPurposeConfig::new()
+            .with_decode_padding_mode(perry_codec::base64::engine::DecodePaddingMode::Indifferent),
     );
     let Ok(decoded) = engine.decode(encoded) else {
         return module_undefined();

@@ -86,10 +86,10 @@ impl<'a> Member<'a> {
             if split && symbol.kind() != SymbolKind::Section {
                 starts.entry(si).or_default().push(offset);
             }
-            if symbol.is_global() {
-                if let Ok(name) = symbol.name() {
-                    globals.push((name, si, offset));
-                }
+            if symbol.is_global()
+                && let Ok(name) = symbol.name()
+            {
+                globals.push((name, si, offset));
             }
         }
         for starts in starts.values_mut() {
@@ -499,13 +499,13 @@ impl<'a> Runtime<'a> {
             None => {}
         }
         let macho = is_macho(&m.member.file);
-        if let Ok(section) = m.member.file.section_by_index(si) {
-            if is_storage(&section) {
-                return Err(format!(
-                    "refers to storage of the runtime (section `{}`)",
-                    section.name().unwrap_or("?")
-                ));
-            }
+        if let Ok(section) = m.member.file.section_by_index(si)
+            && is_storage(&section)
+        {
+            return Err(format!(
+                "refers to storage of the runtime (section `{}`)",
+                section.name().unwrap_or("?")
+            ));
         }
         for r in m.member.refs(si, unit) {
             match r {

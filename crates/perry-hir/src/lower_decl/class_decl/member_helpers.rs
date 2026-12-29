@@ -67,8 +67,13 @@ pub(super) fn generic_computed_member_key<'a>(
     // Single source of truth — see `is_special_lowered_well_known`. #9226
     // hand-copied a subset here and silently dropped four symbols.
     if crate::lower_decl::helpers::is_special_lowered_well_known(method)
-        || crate::lower_decl::helpers::literal_computed_key(&computed.expr)
-            .is_some_and(|key| !literal_key_redefines(earlier, method, &key))
+        || crate::lower_decl::helpers::literal_computed_key(&computed.expr).is_some_and(|key| {
+            // `static ["prototype"]() {}` is no early error but a TypeError at
+            // class evaluation, which the runtime registration of an evaluated
+            // key throws.
+            !(method.is_static && key == "prototype")
+                && !literal_key_redefines(earlier, method, &key)
+        })
     {
         return None;
     }

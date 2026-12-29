@@ -596,7 +596,7 @@ pub(crate) fn run_teardown_action(
             // to stop being asked — which then hides the release that fixes it.
             let choice = dialoguer::Select::new()
                 .with_prompt(format!("Update perry to {latest}?"))
-                .items(&[
+                .items([
                     "Yes, update now",
                     "Not now",
                     "Skip this version and stop asking about it",

@@ -994,7 +994,7 @@ fn computed_member_name(class_id: u32, member: &ClassMemberDecl) -> MemberName {
 /// A realm that inherits its spawner's evaluation (a `perry/thread` worker)
 /// has its holder named when the holder is minted, so an unminted holder
 /// of such a class is minted here rather than read as "never evaluated".
-pub(super) fn computed_key_value(class_id: u32, definition_order: u32) -> Option<f64> {
+pub(crate) fn computed_key_value(class_id: u32, definition_order: u32) -> Option<f64> {
     let holder = match crate::object::class_value::class_value_if_minted(class_id) {
         Some(holder) => holder,
         None if super::inherited_evaluation::inherits_class(class_id) => {
@@ -1652,7 +1652,7 @@ pub(crate) fn test_declare_pointer_named(class_id: u32, names: &[&'static [u8]],
         .enumerate()
         .map(|(i, name)| ClassMemberDecl {
             name: name.as_ptr(),
-            code: 1 as *const u8,
+            code: std::ptr::dangling::<u8>(),
             entry: std::ptr::null(),
             name_len: name.len() as u32,
             definition_order: 100 + i as u32,

@@ -1,4 +1,4 @@
-// demonstrates: host-side perry/plugin API used in docs/src/plugins/{overview,hooks-and-events,creating-plugins}.md
+// demonstrates: host-side perry/plugin API used in docs/src/plugins/overview.md
 // docs: docs/src/plugins/overview.md
 // platforms: macos, linux, windows
 // run: false

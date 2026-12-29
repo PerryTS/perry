@@ -166,7 +166,7 @@ fn compile_plan_records_effective_target_and_native_tuning() {
         false,
         false,
     );
-    assert!(plan.clang_args.contains(&"-fno-math-errno".to_string()));
+    assert!(plan.clang_args.iter().any(|i| i == "-fno-math-errno"));
     // Both backends read the plan: the in-process one applies its `-mllvm`
     // options process-wide (`inprocess::global_init`). Perry links LLVM 23,
     // whose LoopUnroll joins parallel subtraction accumulators correctly
@@ -183,9 +183,9 @@ fn compile_plan_records_effective_target_and_native_tuning() {
     }
     // Native compilation defaults to size-optimized -Os (see
     // `size_optimization_requested`); `PERRY_LL_SIZE_OPT=0` restores -O3.
-    assert!(plan.clang_args.contains(&"-Os".to_string()));
-    assert!(plan.clang_args.contains(&"-target".to_string()));
-    assert!(plan.analysis_clang_args.contains(&"-target".to_string()));
+    assert!(plan.clang_args.iter().any(|i| i == "-Os"));
+    assert!(plan.clang_args.iter().any(|i| i == "-target"));
+    assert!(plan.analysis_clang_args.iter().any(|i| i == "-target"));
     // The default is the effective triple's fixed baseline, never the build
     // machine's CPU.
     let expected = baseline_cpu_for_target(&plan.effective_target).map(|cpu| {
@@ -223,9 +223,9 @@ fn compile_plan_defaults_to_os() {
         false,
         false,
     );
-    assert!(plan.clang_args.contains(&"-Os".to_string()));
-    assert!(!plan.clang_args.contains(&"-O3".to_string()));
-    assert!(!plan.clang_args.contains(&"-O0".to_string()));
+    assert!(plan.clang_args.iter().any(|i| i == "-Os"));
+    assert!(!plan.clang_args.iter().any(|i| i == "-O3"));
+    assert!(!plan.clang_args.iter().any(|i| i == "-O0"));
 }
 
 #[test]
@@ -296,10 +296,11 @@ fn compile_plan_explicit_target_gets_the_same_baseline_as_a_host_build() {
     );
     assert_eq!(plan.effective_target, "x86_64-unknown-linux-gnu");
     assert_eq!(plan.native_tuning_arg.as_deref(), Some("-march=x86-64-v3"));
-    assert!(plan.clang_args.contains(&"-march=x86-64-v3".to_string()));
+    assert!(plan.clang_args.iter().any(|i| i == "-march=x86-64-v3"));
     assert!(
         plan.analysis_clang_args
-            .contains(&"-march=x86-64-v3".to_string())
+            .iter()
+            .any(|i| i == "-march=x86-64-v3")
     );
     assert!(
         !plan

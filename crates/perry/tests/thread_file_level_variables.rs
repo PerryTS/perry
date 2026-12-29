@@ -86,7 +86,11 @@ fn named_function_writes() {
 function outer() { let n = 0; for (let i = 0; i < 3; i++) { if (i > 5) continue; n += put(); } return n; }
 run(() => spawn(() => outer()), () => box);",
         None,
-        &["function `put` writes file-level variable `box`", "spawn -> outer -> put"],
+        &[
+            "function `put` writes file-level variable `box`",
+            "spawn -> outer -> put",
+            "The access is at main.ts:10; `box` is declared at main.ts:10",
+        ],
     );
 }
 
@@ -121,6 +125,35 @@ console.log(parallelMap([1, 2, 3], (x: number) => add() + x).length);",
         &[
             "function `add` uses file-level variable `list`",
             "parallelMap -> add",
+        ],
+    );
+}
+
+#[test]
+fn the_closure_itself() {
+    refused(
+        "const cfg = { n: 7 };
+run(() => spawn(() =>
+  cfg.n), () => cfg);",
+        None,
+        &[
+            "the closure passed to `spawn` uses file-level variable `cfg`, which holds a heap object",
+            "The access is at main.ts:12; `cfg` is declared at main.ts:10",
+        ],
+    );
+    refused(
+        "const cfg: any = any(1, 1); let n = 0;
+run(() => spawn(() => cfg), () => cfg);",
+        None,
+        &["uses file-level variable `cfg`, which can hold a heap object"],
+    );
+    refused(
+        "let n = 0;
+console.log(parallelMap([1], (x: number) => { n += x; return x; }).length);",
+        None,
+        &[
+            "the closure passed to `parallelMap` writes file-level variable `n`",
+            "main.ts:11",
         ],
     );
 }
@@ -344,5 +377,230 @@ function all() { const own: any = { list: [1] }; own.list.push(2); return [N, S,
 run(async () => (await spawn(() => all())) + ' ' + (await spawn(() => any(all, 1)())), () => new Int32Array(sab)[0]);",
         None,
         &["resolved 4|a string that is longer|12345678901234567890|true|2|8|8|1 4|a string that is longer|12345678901234567890|true|2|8|8|1", "main 10"],
+    );
+}
+
+// ── A program that also starts Workers ───────────────────────────────────────
+
+/// There every agent has its own file-level variables, and a thread runs no
+/// module code: it starts with copies.
+#[test]
+fn threads_beside_workers() {
+    runs(
+        "import { Worker } from 'node:worker_threads';
+if (Date.now() < 0) new Worker('x');
+const text = 'text ' + [1, 2].length; const seven = 7; let changed = 1; let flag = true;
+changed = 5; const big = 12345678901234567890n; const memory = new SharedArrayBuffer(8);
+const cfg = { n: 7 };
+class Rates { static rate = 3; static table: any = { n: 1 }; }
+function plain() { return [seven, changed, flag, text, String(big), Rates.rate, memory.byteLength].join(); }
+function object() { return cfg.n; }
+function table() { return Rates.table.n; }
+function put() { changed = 9; return 1; }
+function go() {
+  run(() => spawn(() => any(plain, 1)()), () => changed);
+  run(() => spawn(() => any(object, 1)()), () => cfg);
+  run(() => spawn(() => any(table, 1)()), () => cfg);
+  run(() => spawn(() => any(put, 1)()), () => changed);
+}
+go();",
+        None,
+        &[
+            "resolved 7,5,true,text 2,12345678901234567890,3,8",
+            "rejected true perry/thread: a worker cannot read the object or string held by \
+             file-level variable 'cfg'",
+            "held by static field 'Rates.table'",
+            "a worker cannot write file-level variable 'changed'",
+            "main 5",
+        ],
+    );
+}
+
+// ── Classes declared in a function ───────────────────────────────────────────
+
+#[test]
+fn a_class_takes_the_variables_it_captured() {
+    runs(
+        "function go() {
+  const cfg = { n: 7, list: [1, 2, 3] }; let count = 1;
+  class C { v: number; constructor() { this.v = cfg.list.length; }
+    get() { return cfg.n + this.v; } add() { cfg.list.push(4); count++; return cfg.list.length + count; } }
+  run(() => spawn(() => { const c = new C(); return c.get() + ' ' + c.add(); }),
+    () => [cfg.list.length, count]);
+  console.log(parallelMap([1, 2, 3, 4], (x: number) => new C().get() + x).join());
+}
+{ const o = { a: 5 }; class B { get() { return o.a; } } run(() => spawn(() => new B().get()), () => o); }
+go();",
+        None,
+        &["resolved 10 6", "main [3,1]", "11,12,13,14", "resolved 5"],
+    );
+}
+
+#[test]
+fn a_class_evaluated_twice_refuses_them() {
+    runs(
+        "function make(n: number) { const cfg = { n }; return class { get() { return cfg.n; } }; }
+function go() {
+  const A = make(1), B = make(2);
+  run(() => spawn(() => new A().get() + new B().get()), () => new A().get() + new B().get());
+}
+go();",
+        None,
+        &[
+            "rejected true perry/thread: a worker cannot read a variable that a class captured",
+            "The class was evaluated more than once",
+            "main 3",
+        ],
+    );
+}
+
+#[test]
+fn a_class_of_a_function_keeps_its_static_members() {
+    runs(
+        "async function main(n = 4) {
+  class B { static b = n; static hi() { return 'hi' + n; } }
+  class S extends B { static #p = n + 1; static o = { a: [1] }; static name = 'own';
+    static get g() { return S.#p; } static #q() { return this.#p; } static q() { return this.#q(); }
+    static s() { return super.hi(); } v = n; m() { return this.v + 1; } }
+  await 0;
+  run(() => spawn(() => { const i = new S();
+    return [S.g, S.q(), S.o.a, S.b, S.hi(), S.s(), S.name, i.m(), i instanceof B, i.constructor === S].join(); }), () => S.g);
+  const made = [1, 2].map((v) => { class K { static v = v; static k() { return this.v; } } return K; });
+  run(() => spawn(() => made.map((K) => K.v + K.k()).join()), () => made.length);
+  run(() => spawn(() => S), () => 0);
+}
+main();",
+        None,
+        &[
+            "resolved 5,5,1,4,hi4,hi4,own,5,true,true",
+            "resolved 2,4",
+            "rejected true Cannot transfer a class that a function declares",
+        ],
+    );
+}
+
+#[test]
+fn a_static_field_is_read_by_name() {
+    runs(
+        "class T { static z = 1; static s = 'text'; static o: any = { n: 1 }; static m() { return 2; } }
+class U extends T {}
+class V { static first = 1; static second = 2; static alpha = 3; }
+function go() {
+  const C: any = T, D: any = V;
+  run(() => spawn(() => [C.z, C.s, C.m(), (U as any).z, Object.keys(D)].join()), () => T.z);
+  run(() => spawn(() => { C.z = 5; return C.z; }), () => T.z);
+  run(() => spawn(() => C), () => 0);
+  run(() => spawn(() => C.o.n), () => T.o.n);
+  console.log('ends');
+}
+go();",
+        None,
+        &[
+            "resolved 1,text,2,1,first,second,alpha",
+            "resolved 5",
+            "held by static field 'T.o'",
+            "ends",
+        ],
+    );
+}
+
+#[test]
+fn a_class_with_a_computed_member_of_a_function_is_refused() {
+    runs(
+        "function make(k: string) { return class { static z = 1; [k]() { return 1; } }; }
+function go() { const A = make('a'), B = make('b');
+  try { spawn(() => [A.z, B.z]); console.log('ran'); } catch (e: any) { console.log(e.message); } }
+go();",
+        None,
+        &["Cannot transfer a class with a computed member name"],
+    );
+}
+
+/// Never the member that the program replaced or deleted.
+#[test]
+fn a_class_of_a_function_that_was_changed_is_refused() {
+    runs(
+        "async function main(n = 4) {
+  await 0;
+  const make = () => { class K { static b = n; static a = 1; static m() { return 'old'; }
+    static get g() { return 'old'; } p() { return 'old'; } get q() { return 'old'; } } return K as any; };
+  const all = (K: any) => [K.m(), K.g, new K().p(), new K().q, Object.keys(K)].join();
+  const first = make(); all(first);
+  run(() => spawn(() => all(first) + ' first'), () => 0);
+  const kept = make(); all(kept); kept.c = 2;
+  run(() => spawn(() => all(kept)), () => 0);
+  const changes: ((K: any) => void)[] = [
+    (K) => { K.m = () => 'new'; }, (K) => { delete K.m; },
+    (K) => { Object.defineProperty(K, 'g', { get: () => 'new' }); },
+    (K) => { Object.defineProperty(K, 'hidden', { value: 1 }); },
+    (K) => { K.prototype.p = () => 'new'; }, (K) => { K.prototype.more = 1; }, (K) => { delete K.prototype.p; },
+    (K) => { Object.defineProperty(K.prototype, 'q', { get: () => 'new' }); },
+    (K) => { K.prototype[Symbol.for('s')] = 1; }, (K) => { K[Symbol.iterator] = () => 'new'; },
+    (K) => { K.prototype.p = make().prototype.q; },
+  ];
+  const key = 'k' + n, unique = Symbol('u');
+  class Computed { [key]() { return 2; } plain() { return 3; } get [key + 'g']() { return 4; } [unique]() { return 5; } }
+  run(() => spawn(() => { const c = new Computed() as any; return [c.plain(), c[key](), c[key + 'g']].join(); }), () => 0);
+  class Changed { [key]() { return 2; } } (Changed.prototype as any)[key] = () => 9;
+  class Added { [unique]() { return 2; } } (Added.prototype as any).more = () => 9;
+  class Static { static [key]() { return 2; } }
+  const it = Symbol.iterator, tag = Symbol.toStringTag;
+  class Known { [Symbol.iterator]() { return ['it'][Symbol.iterator](); } get [Symbol.toStringTag]() { return 'tag'; } }
+  run(() => spawn(() => [...new Known() as any, (new Known() as any)[Symbol.toStringTag]].join()), () => 0);
+  class Method { [Symbol.iterator]() { return ['it'][it](); } } (Method.prototype as any)[it] = () => [99][it]();
+  class Gone { [Symbol.iterator]() { return ['it'][it](); } } delete (Gone.prototype as any)[it];
+  class Getter { get [Symbol.toStringTag]() { return 'tag'; } } Object.defineProperty(Getter.prototype, tag, { get: () => 'new' });
+  let refused = 0;
+  for (const change of [...changes, Changed, Added, Static, Method, Gone, Getter]) {
+    const K = changes.includes(change as any) ? make() : change;
+    if (K !== change) (change as any)(K);
+    try { spawn(() => all(K)); console.log('ran ' + change); }
+    catch (e: any) { if (e.message.includes('whose members were changed')) refused++; else console.log(e.message); }
+  }
+  console.log('refused ' + refused);
+}
+main();",
+        None,
+        &[
+            "refused 17",
+            "resolved 3,2,4",
+            "resolved it,tag",
+            "resolved old,old,old,old,b,a first",
+            "resolved old,old,old,old,b,a,c",
+        ],
+    );
+}
+
+// ── The callback itself ──────────────────────────────────────────────────────
+
+#[test]
+fn callbacks_are_called_as_functions() {
+    runs(
+        "function add(this: any, a: number, b: number) { return a + b; }
+function main(xs: number[]) {
+for (const bad of [5, undefined, {}] as any[]) {
+  try { parallelMap(xs, any(bad, 1)); console.log('ran'); }
+  catch (e: any) { console.log('map ' + (e instanceof TypeError)); }
+  try { spawn(any(bad, 1)); console.log('ran'); }
+  catch (e: any) { console.log('spawn ' + (e instanceof TypeError)); }
+}
+}
+const xs = Array.from({ length: 40 }, (_, i) => i);
+const sum = (ys: number[]) => ys.reduce((a, b) => a + b, 0);
+console.log('bound ' + sum(parallelMap(xs, any(add, 1).bind(null, 1))));
+console.log('filter ' + parallelFilter(xs, ((x: number, y: number) => x > y).bind(null, 5) as any).join());
+console.log('rest ' + parallelMap([1, 2], (...a: any[]) => a.length + ':' + a[0]).join());
+console.log('missing ' + parallelMap([1, 2], ((x: number, y: any) => String(y)) as any).join());
+console.log('builtin ' + parallelMap(['1', '2'] as any, any(Number, 1)).join());
+main(xs);",
+        None,
+        &[
+            "bound 820",
+            "filter 0,1,2,3,4",
+            "rest 1:1,1:2",
+            "missing undefined,undefined",
+            "builtin 1,2",
+            "map true\nspawn true\nmap true\nspawn true\nmap true\nspawn true",
+        ],
     );
 }

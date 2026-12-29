@@ -146,14 +146,13 @@ pub fn intrinsic_proto_own(m: &mut Model, key: Key, dst: NodeId) {
     // A method no builtin prototype overrides is `Object.prototype`'s on
     // every one of them; replaced (DECISIONS 234's writes), it is the
     // opaque member.
-    if let Key::Named(a) = key {
-        if let Some(own) = crate::model::ProtoOwn::of_name(&m.atoms[a as usize]) {
-            let f = m.tok(TokKind::Builtin(BuiltinNs::ObjectProtoOwn(own)));
-            m.add_tok(dst, f);
-            if !intrinsic_miss(m, a, NativeMiss::Load(dst)) {
-                opaque_member(m, dst);
-            }
-            return;
+    if let Key::Named(a) = key
+        && let Some(own) = crate::model::ProtoOwn::of_name(&m.atoms[a as usize])
+    {
+        let f = m.tok(TokKind::Builtin(BuiltinNs::ObjectProtoOwn(own)));
+        m.add_tok(dst, f);
+        if !intrinsic_miss(m, a, NativeMiss::Load(dst)) {
+            opaque_member(m, dst);
         }
     }
     // Rule OPROTO: `ObjectProto` is %Object.prototype% only, whose

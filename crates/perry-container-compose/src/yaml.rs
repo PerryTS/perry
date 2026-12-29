@@ -199,11 +199,11 @@ pub fn load_env(project_dir: &Path, extra_env_files: &[PathBuf]) -> HashMap<Stri
 
     // 1. Default .env in project directory (lowest priority among files)
     let default_env = project_dir.join(".env");
-    if default_env.exists() {
-        if let Ok(content) = std::fs::read_to_string(&default_env) {
-            for (k, v) in parse_dotenv(&content) {
-                file_env.entry(k).or_insert(v);
-            }
+    if default_env.exists()
+        && let Ok(content) = std::fs::read_to_string(&default_env)
+    {
+        for (k, v) in parse_dotenv(&content) {
+            file_env.entry(k).or_insert(v);
         }
     }
 

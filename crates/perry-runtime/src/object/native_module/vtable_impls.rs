@@ -57,10 +57,9 @@ pub(super) unsafe fn vt_get_own_field(
         if matches!(
             module_name.as_str(),
             "process" | "process.namespace" | "process.default"
-        ) {
-            if let Some(value) = crate::process::process_ipc_property(property_name) {
-                return Some(JSValue::from_bits(value.to_bits()));
-            }
+        ) && let Some(value) = crate::process::process_ipc_property(property_name)
+        {
+            return Some(JSValue::from_bits(value.to_bits()));
         }
         if let Some(value) = super::field_get_set::native_module_own_field_by_key(obj, key) {
             return Some(value);
@@ -76,15 +75,15 @@ pub(super) unsafe fn vt_get_own_field(
         if let Some(val) = get_native_module_constant(&module_name, property_name, nb_ptr) {
             return Some(JSValue::from_bits(val.to_bits()));
         }
-        if module_name == "crypto.webcrypto" {
-            if let Some(value) = super::global_this::webcrypto_method_value(property_name) {
-                return Some(JSValue::from_bits(value.to_bits()));
-            }
+        if module_name == "crypto.webcrypto"
+            && let Some(value) = super::global_this::webcrypto_method_value(property_name)
+        {
+            return Some(JSValue::from_bits(value.to_bits()));
         }
-        if module_name == "crypto.subtle" {
-            if let Some(value) = super::global_this::subtle_crypto_method_value(property_name) {
-                return Some(JSValue::from_bits(value.to_bits()));
-            }
+        if module_name == "crypto.subtle"
+            && let Some(value) = super::global_this::subtle_crypto_method_value(property_name)
+        {
+            return Some(JSValue::from_bits(value.to_bits()));
         }
         // Issue #894: callable exports (`("events", "EventEmitter")` …) get a
         // bound-method closure for require-then-member-access parity.

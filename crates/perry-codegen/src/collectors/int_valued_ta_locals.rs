@@ -218,10 +218,10 @@ fn constructed_kinds(
                 let class = w.and_then(|e| crate::codegen::module_global_runtime_type(e, false))?;
                 type_kind(&class)
             });
-        if let Some(Some(kind)) = constructions.next() {
-            if constructions.all(|k| k == Some(kind)) {
-                kinds.insert(*id, kind);
-            }
+        if let Some(Some(kind)) = constructions.next()
+            && constructions.all(|k| k == Some(kind))
+        {
+            kinds.insert(*id, kind);
         }
     }
     kinds
@@ -1174,8 +1174,8 @@ fn collect_facts<'a>(
 /// The motivating shape is bcryptjs `_encipher`, this module's own subject:
 /// `n = S[l >>> 24]` re-seeds every round, followed by at most two `+=` before
 /// a bitwise write, so `|n| < 2^33`.
-fn collect_loop_reseeded_locals<'a>(
-    stmts: &'a [Stmt],
+fn collect_loop_reseeded_locals(
+    stmts: &[Stmt],
     types: &HashMap<u32, HirType>,
     proofs: &Proofs<'_>,
     inside_loop: bool,
@@ -1183,12 +1183,11 @@ fn collect_loop_reseeded_locals<'a>(
 ) {
     for stmt in stmts {
         // Only a TOP-LEVEL `x = <rhs>` in a loop body counts as a re-seed.
-        if inside_loop {
-            if let Stmt::Expr(Expr::LocalSet(id, rhs)) = stmt {
-                if write_is_i32_producing_safe(rhs, types, proofs, &HashSet::new()) {
-                    out.insert(*id);
-                }
-            }
+        if inside_loop
+            && let Stmt::Expr(Expr::LocalSet(id, rhs)) = stmt
+            && write_is_i32_producing_safe(rhs, types, proofs, &HashSet::new())
+        {
+            out.insert(*id);
         }
         match stmt {
             Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => {
@@ -1463,19 +1462,17 @@ fn observe_stmts(
                 // not establish this fact: break/continue/throw could bypass
                 // them.  The precomputed set guarantees every write after
                 // the seed is exact, so the fact cannot subsequently be lost.
-                if root_body {
-                    if let Expr::LocalSet(id, value) = e {
-                        if additive.exact_after_root_normalization.contains(id)
-                            && write_establishes_exact_i32(
-                                value,
-                                types,
-                                additive.ta_lens,
-                                additive.numeric_locals,
-                            )
-                        {
-                            exact_i32.insert(*id);
-                        }
-                    }
+                if root_body
+                    && let Expr::LocalSet(id, value) = e
+                    && additive.exact_after_root_normalization.contains(id)
+                    && write_establishes_exact_i32(
+                        value,
+                        types,
+                        additive.ta_lens,
+                        additive.numeric_locals,
+                    )
+                {
+                    exact_i32.insert(*id);
                 }
             }
             Stmt::Throw(e) => observe(e, false, cands, types, additive, exact_i32, disq),

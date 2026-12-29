@@ -141,6 +141,10 @@ pub(crate) unsafe fn nm_ctor_readline(
     args_ptr: *const f64,
     args_len: usize,
 ) -> Option<f64> {
+    if module == "readline" && method == "Interface" {
+        let construct = crate::readline_helpers::CONSTRUCT_INTERFACE.get()?;
+        return Some(construct(args_ptr, args_len));
+    }
     if module == "readline/promises" && method == "Readline" {
         let output = nm_ctor_arg(args_ptr, args_len, 0);
         let options = nm_ctor_arg(args_ptr, args_len, 1);

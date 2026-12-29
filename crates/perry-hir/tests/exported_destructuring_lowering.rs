@@ -59,7 +59,7 @@ fn exported_object_binding_pattern_with_rename_and_shorthand_lowers() {
             "destructured binding {name} should be exported: {exports:?}"
         );
         assert!(
-            module.exported_objects.contains(&name.to_string()),
+            module.exported_objects.iter().any(|i| i == name),
             "destructured binding {name} should get an export global: {:?}",
             module.exported_objects
         );

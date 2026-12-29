@@ -190,6 +190,61 @@ pub(super) fn akp_private_seed_and_public_from_der(
     }
 }
 
+/// The expanded private key of `seed`, as `ML-KEM.KeyGen` / `ML-DSA.KeyGen`
+/// encode it. Deprecated as a key of its own; here it only checks one.
+#[allow(deprecated)]
+fn akp_expanded_from_seed(algo: KeyAlgo, seed: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    use ml_kem::ExpandedKeyEncoding as _;
+    macro_rules! kem {
+        ($Key:ty) => {
+            <$Key>::from_seed(ml_kem::Seed::try_from(seed).ok()?)
+                .to_expanded_bytes()
+                .as_slice()
+                .to_vec()
+        };
+    }
+    let expanded = match algo {
+        KeyAlgo::MlKem512 => kem!(ml_kem::DecapsulationKey512),
+        KeyAlgo::MlKem768 => kem!(ml_kem::DecapsulationKey768),
+        KeyAlgo::MlKem1024 => kem!(ml_kem::DecapsulationKey1024),
+        _ => {
+            let seed = ml_dsa::Seed::try_from(seed).ok()?;
+            with_ml_dsa_params!(algo, P => {
+                let private = ml_dsa::SigningKey::<P>::from_seed(&seed);
+                Some(private.expanded_key().to_expanded().as_slice().to_vec())
+            })?
+        }
+    };
+    Some(Zeroizing::new(expanded))
+}
+
+/// The seed-only PKCS#8 of a private key that has the seed, or the seed and
+/// the expanded key (RFC 9935, RFC 9881). `None` when the two do not match.
+pub(super) fn akp_seed_only_der(algo: KeyAlgo, der: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    use pkcs8::der::{Decode as _, Reader as _, SliceReader, asn1::OctetStringRef};
+    if akp_private_seed_and_public_from_der(algo, der).is_some() {
+        return Some(Zeroizing::new(der.to_vec()));
+    }
+    let info = pkcs8::PrivateKeyInfoRef::from_der(der).ok()?;
+    let mut both = SliceReader::new(info.private_key.as_bytes()).ok()?;
+    let (seed, expanded) = both
+        .sequence(|both| {
+            Ok::<_, pkcs8::der::Error>((
+                <&OctetStringRef>::decode(both)?,
+                <&OctetStringRef>::decode(both)?,
+            ))
+        })
+        .ok()?;
+    both.finish().ok()?;
+    let seed_only = Zeroizing::new(akp_der_pair_from_seed(algo, seed.as_bytes())?.0);
+    let same_algorithm = pkcs8::PrivateKeyInfoRef::from_der(&seed_only)
+        .ok()?
+        .algorithm
+        == info.algorithm;
+    let matches = akp_expanded_from_seed(algo, seed.as_bytes())?.as_slice() == expanded.as_bytes();
+    (same_algorithm && matches).then_some(seed_only)
+}
+
 pub(super) fn akp_public_der_from_bytes(algo: KeyAlgo, public_bytes: &[u8]) -> Option<Vec<u8>> {
     if is_ml_dsa_key_algo(algo) {
         ml_dsa_public_der_from_bytes(algo, public_bytes)
@@ -218,7 +273,7 @@ const PQ_ALGORITHMS: [KeyAlgo; 6] = [
 ];
 
 fn pem_encode(label: &str, der: &[u8]) -> String {
-    let body = perry_base64::engine::general_purpose::STANDARD.encode(der);
+    let body = perry_codec::base64::engine::general_purpose::STANDARD.encode(der);
     let mut pem = format!("-----BEGIN {label}-----\n");
     for line in body.as_bytes().chunks(64) {
         pem.push_str(std::str::from_utf8(line).unwrap_or(""));
@@ -241,7 +296,7 @@ fn pem_decode(label: &str, pem: &str) -> Option<Vec<u8>> {
             .chars()
             .filter(|c| !c.is_ascii_whitespace()),
     );
-    perry_base64::engine::general_purpose::STANDARD
+    perry_codec::base64::engine::general_purpose::STANDARD
         .decode(body.as_bytes())
         .ok()
 }
@@ -290,7 +345,7 @@ pub(super) fn akp_der_is_some_key(der: &[u8], public: bool) -> bool {
         if public {
             akp_public_bytes_from_der(algo, der).is_some()
         } else {
-            akp_private_seed_and_public_from_der(algo, der).is_some()
+            akp_seed_only_der(algo, der).is_some()
         }
     })
 }
@@ -312,13 +367,19 @@ pub(super) fn akp_key_algo_for_key_object(name: &str, asym_type: u8) -> Option<K
     akp_key_algo_from_name(name).filter(|algo| PqAlgorithm(*algo).asym_type() == asym_type)
 }
 
-/// The private key in `pem`, if it is an ML-KEM / ML-DSA `PRIVATE KEY`.
+/// The private key in `pem`, if it is an ML-KEM / ML-DSA `PRIVATE KEY`, as
+/// seed-only PKCS#8.
 pub(crate) fn pq_private_key_from_pem(pem: &str) -> Option<(PqAlgorithm, Zeroizing<Vec<u8>>)> {
     let der = Zeroizing::new(pem_decode("PRIVATE KEY", pem)?);
     PQ_ALGORITHMS
         .into_iter()
-        .find(|algo| akp_private_seed_and_public_from_der(*algo, &der).is_some())
-        .map(|algo| (PqAlgorithm(algo), der))
+        .find_map(|algo| Some((PqAlgorithm(algo), akp_seed_only_der(algo, &der)?)))
+}
+
+/// The one text of the ML-KEM / ML-DSA private key in `pem`.
+pub(crate) fn pq_private_pem(pem: &str) -> Option<Zeroizing<String>> {
+    let (_, der) = pq_private_key_from_pem(pem)?;
+    Some(Zeroizing::new(pem_encode("PRIVATE KEY", &der)))
 }
 
 /// The public key in `pem`: an ML-KEM / ML-DSA `PUBLIC KEY`, or the public
@@ -422,6 +483,45 @@ mod tests {
                 Some(false)
             );
             assert!(ml_dsa_sign(algo, &private_der, b"message", &[0u8; 256]).is_none());
+        }
+    }
+
+    #[test]
+    fn a_key_with_its_seed_and_expanded_key_is_read_when_they_match() {
+        for algo in PQ_ALGORITHMS {
+            let seed = vec![7u8; akp_seed_len(algo)];
+            let (seed_only, _) = akp_der_pair_from_seed(algo, &seed).unwrap();
+            let expanded = akp_expanded_from_seed(algo, &seed).unwrap();
+            let octets = |tag: u8, value: &[u8]| {
+                let mut out = match value.len() {
+                    len @ ..0x80 => vec![tag, len as u8],
+                    len => vec![tag, 0x82, (len >> 8) as u8, len as u8],
+                };
+                out.extend_from_slice(value);
+                out
+            };
+            // The version and the algorithm of the seed-only form.
+            let head = &seed_only[2..2 + 3 + 13];
+            let with = |seed: &[u8], expanded: &[u8]| {
+                let both = [octets(4, seed), octets(4, expanded)].concat();
+                octets(0x30, &[head, &octets(4, &octets(0x30, &both))].concat())
+            };
+            let der = with(&seed, &expanded);
+            assert_eq!(*akp_seed_only_der(algo, &der).unwrap(), seed_only);
+            let pem = pem_encode("PRIVATE KEY", &der);
+            assert_eq!(*pq_private_key_from_pem(&pem).unwrap().1, seed_only);
+            for other in PQ_ALGORITHMS {
+                assert_eq!(akp_seed_only_der(other, &der).is_some(), other == algo);
+            }
+            for at in [0, expanded.len() / 2, expanded.len() - 1] {
+                let mut wrong = expanded.to_vec();
+                wrong[at] ^= 1;
+                assert!(akp_seed_only_der(algo, &with(&seed, &wrong)).is_none());
+            }
+            let mut wrong = seed.clone();
+            wrong[0] ^= 1;
+            assert!(akp_seed_only_der(algo, &with(&wrong, &expanded)).is_none());
+            assert!(akp_seed_only_der(algo, &with(&seed, &expanded[1..])).is_none());
         }
     }
 

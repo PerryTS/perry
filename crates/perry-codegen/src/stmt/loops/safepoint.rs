@@ -39,33 +39,6 @@ fn moving_safepoint_polls_enabled_from_env(value: Option<&str>) -> bool {
     !matches!(value, Some("0") | Some("off") | Some("false"))
 }
 
-#[cfg(test)]
-mod moving_safepoint_poll_default {
-    use super::moving_safepoint_polls_enabled_from_env as emit;
-
-    /// Pins codegen's half of the pair. The runtime half is
-    /// `gc::tests::triggers::polls_default_is_on`, and
-    /// `polls_default_matches_codegen_mirror` pins that the two tables agree.
-    ///
-    /// Emitting no poll is not "one fewer instruction": it removes the only
-    /// precise safepoint a compute-only loop ever reaches, so a nursery
-    /// collection the runtime deferred has nowhere to drain.
-    #[test]
-    fn unset_emits_the_poll() {
-        assert!(emit(None), "unset must emit the loop safepoint poll");
-        for kill in ["0", "off", "false"] {
-            assert!(!emit(Some(kill)), "{kill} must remain the kill switch");
-        }
-        for on in ["1", "on", "true"] {
-            assert!(emit(Some(on)), "{on} must stay an explicit opt-in");
-        }
-        assert!(
-            emit(Some("yes")),
-            "only the documented kill-switch spellings may suppress the poll"
-        );
-    }
-}
-
 /// Emit a `js_gc_loop_safepoint()` after an allocating loop segment has
 /// completed and only where the block is not terminated. Body calls must run
 /// after `clear_loop_body_shadow_slots`; control calls run after their result
@@ -263,7 +236,7 @@ pub(crate) fn emit_stride_test(ctx: &mut FnCtx<'_>, cond: &str, body: &str, exit
 /// way; nothing is bought by leaving it to alias analysis.
 ///
 /// The CALL survives in the IR, which is what `gc_call_effects` classifies,
-/// what `scripts/gc_root_dominance_check.py` keys its MOVING classification on,
+/// what `scripts/gc/gc_root_dominance_check.py` keys its MOVING classification on,
 /// and what `tests/loop_safepoint_purity.rs` counts. It has moved into its own
 /// block, and that is a real CFG change, not a cosmetic one — the checker's
 /// windows are path-based, so a collection point on one arm of a diamond is
@@ -450,4 +423,31 @@ fn in_call_free_clone(ctx: &FnCtx<'_>) -> bool {
                 crate::expr::VersionedIndexedGuardMode::CallbackDeopt { .. }
             )
         })
+}
+
+#[cfg(test)]
+mod moving_safepoint_poll_default {
+    use super::moving_safepoint_polls_enabled_from_env as emit;
+
+    /// Pins codegen's half of the pair. The runtime half is
+    /// `gc::tests::triggers::polls_default_is_on`, and
+    /// `polls_default_matches_codegen_mirror` pins that the two tables agree.
+    ///
+    /// Emitting no poll is not "one fewer instruction": it removes the only
+    /// precise safepoint a compute-only loop ever reaches, so a nursery
+    /// collection the runtime deferred has nowhere to drain.
+    #[test]
+    fn unset_emits_the_poll() {
+        assert!(emit(None), "unset must emit the loop safepoint poll");
+        for kill in ["0", "off", "false"] {
+            assert!(!emit(Some(kill)), "{kill} must remain the kill switch");
+        }
+        for on in ["1", "on", "true"] {
+            assert!(emit(Some(on)), "{on} must stay an explicit opt-in");
+        }
+        assert!(
+            emit(Some("yes")),
+            "only the documented kill-switch spellings may suppress the poll"
+        );
+    }
 }

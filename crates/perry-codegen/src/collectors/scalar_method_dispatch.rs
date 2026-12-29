@@ -507,29 +507,23 @@ fn read_only_prototype_reads(hir: &Module) -> HashSet<usize> {
                 Expr::TypeOf(value) => {
                     if let Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. } =
                         value.as_ref()
+                        && matches!(object.as_ref(), Expr::LocalGet(local) if local == id)
                     {
-                        if matches!(object.as_ref(), Expr::LocalGet(local) if local == id) {
-                            allowed_local_gets.insert(object.as_ref() as *const Expr as usize);
-                            saw_typeof_index = true;
-                        }
+                        allowed_local_gets.insert(object.as_ref() as *const Expr as usize);
+                        saw_typeof_index = true;
                     }
                 }
                 Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } => {
                     if let Expr::PropertyGet {
                         object, property, ..
                     } = callee.as_ref()
+                        && property == "bind"
+                        && let Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. } =
+                            object.as_ref()
+                        && matches!(object.as_ref(), Expr::LocalGet(local) if local == id)
                     {
-                        if property == "bind" {
-                            if let Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. } =
-                                object.as_ref()
-                            {
-                                if matches!(object.as_ref(), Expr::LocalGet(local) if local == id) {
-                                    allowed_local_gets
-                                        .insert(object.as_ref() as *const Expr as usize);
-                                    saw_bound_index = true;
-                                }
-                            }
-                        }
+                        allowed_local_gets.insert(object.as_ref() as *const Expr as usize);
+                        saw_bound_index = true;
                     }
                 }
                 _ => {}
@@ -688,7 +682,7 @@ pub fn collect_module_dispatch_facts_with(
                         .iter()
                         .chain(&c.static_fields)
                         .any(|f| !f.decorators.is_empty())
-                    || c.constructor.as_ref().is_some_and(&decorated_function)
+                    || c.constructor.as_ref().is_some_and(decorated_function)
                     || c.methods
                         .iter()
                         .chain(&c.static_methods)
@@ -895,10 +889,10 @@ fn collect_candidate_property_writes(
 ) -> HashMap<u32, HashSet<String>> {
     let mut writes: HashMap<u32, HashSet<String>> = HashMap::new();
     let mut record = |object: &Expr, property: &str| {
-        if let Expr::LocalGet(id) = object {
-            if candidates.contains_key(id) {
-                writes.entry(*id).or_default().insert(property.to_string());
-            }
+        if let Expr::LocalGet(id) = object
+            && candidates.contains_key(id)
+        {
+            writes.entry(*id).or_default().insert(property.to_string());
         }
     };
     for_each_expr_in_stmts(stmts, &mut |expr| match expr {
@@ -913,12 +907,7 @@ fn collect_candidate_property_writes(
                 record(target, property);
             }
         }
-        Expr::IndexSet {
-            object,
-            index,
-            value: _,
-            ..
-        } => {
+        Expr::IndexSet { object, index, .. } => {
             if let Expr::String(property) = index.as_ref() {
                 record(object, property);
             }

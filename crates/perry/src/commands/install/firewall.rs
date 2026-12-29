@@ -297,15 +297,20 @@ mod tests {
         env::join_paths(dirs.iter().map(Path::new)).unwrap()
     }
 
+    /// `dir`, absolute on this system.
+    fn root(dir: &str) -> String {
+        format!("{}{dir}", if cfg!(windows) { "C:" } else { "" })
+    }
+
     #[test]
     fn path_candidates_are_absolute_and_ordered() {
-        let path = joined(&["/usr/local/bin", "/usr/bin"]);
+        let path = joined(&[&root("/usr/local/bin"), &root("/usr/bin")]);
         let got = path_candidates("sfw", Some(path.as_os_str()), None);
         assert_eq!(
             got,
             vec![
-                PathBuf::from("/usr/local/bin/sfw"),
-                PathBuf::from("/usr/bin/sfw"),
+                PathBuf::from(root("/usr/local/bin/sfw")),
+                PathBuf::from(root("/usr/bin/sfw")),
             ]
         );
     }
@@ -315,9 +320,9 @@ mod tests {
         // An empty entry and a relative entry both resolve against CWD, which
         // is the project being installed — the one directory whose contents
         // must not choose the firewall binary.
-        let path = OsString::from(":.:relative/bin:/usr/bin");
+        let path = joined(&["", ".", "relative/bin", &root("/usr/bin")]);
         let got = path_candidates("sfw", Some(path.as_os_str()), None);
-        assert_eq!(got, vec![PathBuf::from("/usr/bin/sfw")]);
+        assert_eq!(got, vec![PathBuf::from(root("/usr/bin/sfw"))]);
     }
 
     #[test]
@@ -331,22 +336,22 @@ mod tests {
         assert!(explicit_sfw_path(OsString::from("./sfw")).is_none());
         assert!(explicit_sfw_path(OsString::from("tools/sfw")).is_none());
         assert_eq!(
-            explicit_sfw_path(OsString::from("/tools/bin/sfw")),
-            Some(PathBuf::from("/tools/bin/sfw"))
+            explicit_sfw_path(OsString::from(root("/tools/bin/sfw"))),
+            Some(PathBuf::from(root("/tools/bin/sfw")))
         );
     }
 
     #[test]
     fn path_candidates_expand_windows_pathext() {
-        let path = joined(&["/tools/bin"]);
+        let path = joined(&[&root("/tools/bin")]);
         let pathext = OsString::from(".COM;.EXE");
         let got = path_candidates("sfw", Some(path.as_os_str()), Some(pathext.as_os_str()));
         assert_eq!(
             got,
             vec![
-                PathBuf::from("/tools/bin/sfw"),
-                PathBuf::from("/tools/bin/sfw.COM"),
-                PathBuf::from("/tools/bin/sfw.EXE"),
+                PathBuf::from(root("/tools/bin/sfw")),
+                PathBuf::from(root("/tools/bin/sfw.COM")),
+                PathBuf::from(root("/tools/bin/sfw.EXE")),
             ]
         );
     }

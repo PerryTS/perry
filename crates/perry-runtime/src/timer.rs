@@ -978,7 +978,7 @@ fn schedule_real_callback_timer(
     sync_loop_timer();
 
     let handle = handle.map_or(0, |handle| {
-        crate::value::js_nanbox_get_pointer(handle.get_nanbox_f64()) as i64
+        crate::value::js_nanbox_get_pointer(handle.get_nanbox_f64())
     });
     (id, handle)
 }

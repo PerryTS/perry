@@ -230,7 +230,8 @@ pub unsafe fn random_bytes_call(size: f64, callback_bits: f64, args_len: usize) 
 
 /// A crypto member perry-stdlib implements (it depends on this crate), called
 /// through the dispatcher stdlib registers at startup
-/// (`js_set_native_crypto_dispatch`); undefined when stdlib isn't linked.
+/// (`js_set_native_crypto_dispatch`). An export throws when stdlib isn't
+/// linked; `setFips(false)` asks for what such a program has.
 pub(crate) unsafe fn stdlib_crypto_call(
     method: &str,
     args_ptr: *const f64,
@@ -238,7 +239,10 @@ pub(crate) unsafe fn stdlib_crypto_call(
 ) -> f64 {
     let ptr = crate::value::JS_NATIVE_CRYPTO_DISPATCH.load(std::sync::atomic::Ordering::SeqCst);
     if ptr.is_null() {
-        return f64::from_bits(JSValue::undefined().bits());
+        if method == "setFips" && (args_len == 0 || crate::value::js_is_truthy(*args_ptr) == 0) {
+            return f64::from_bits(JSValue::undefined().bits());
+        }
+        return super::native_module_dispatch::missing_provider("crypto", method);
     }
     let dispatch: unsafe extern "C" fn(*const u8, usize, *const f64, usize) -> f64 =
         std::mem::transmute(ptr);

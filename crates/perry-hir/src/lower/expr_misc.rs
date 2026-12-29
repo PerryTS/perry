@@ -593,7 +593,7 @@ pub(crate) fn import_meta_object_init(
 
 pub(crate) fn import_meta_resolve_value(ctx: &LoweringContext, byte_offset: u32) -> Expr {
     Expr::NativeMethodCall {
-        byte_offset: byte_offset,
+        byte_offset,
         module: "__perry_runtime".into(),
         class_name: None,
         object: None,
@@ -607,25 +607,8 @@ pub(crate) fn import_meta_resolve_value(ctx: &LoweringContext, byte_offset: u32)
 /// `filename` is the absolute file path, `dirname` is its parent directory.
 /// Used by both bare-object synthesis and the member-access fast path.
 pub(crate) fn import_meta_paths(ctx: &LoweringContext) -> (String, String, String) {
-    let mut path = ctx.baked_source_path().replace('\\', "/");
-    // `dunce::canonicalize` keeps Windows' verbatim `\\?\` prefix for long
-    // bundle paths.  It is a Win32 path decoration, not part of the file URL:
-    // `file:////?/C:/x` makes Node-compatible fileURLToPath reject the path as
-    // non-absolute.  Strip it before exposing import.meta.{url,filename}.
-    if let Some(rest) = path.strip_prefix("//?/UNC/") {
-        path = format!("//{rest}");
-    } else if let Some(rest) = path.strip_prefix("//?/") {
-        path = rest.to_string();
-    }
-    let url = if path.starts_with("//") {
-        // UNC: `//server/share/x` -> `file://server/share/x`.
-        format!("file:{path}")
-    } else if path.as_bytes().get(1) == Some(&b':') {
-        // Windows drive: `C:/x` -> `file:///C:/x`.
-        format!("file:///{path}")
-    } else {
-        format!("file://{path}")
-    };
+    let path = perry_abi::source_path::plain_path(&ctx.baked_source_path());
+    let url = perry_abi::source_path::file_url(&path);
     let dirname = match path.rfind('/') {
         Some(i) if i > 0 => path[..i].to_string(),
         Some(_) => "/".to_string(),
@@ -658,6 +641,20 @@ mod import_meta_path_tests {
         assert_eq!(url, "file:///C:/project/bundle.mjs");
         assert_eq!(dirname, "C:/project");
         assert_eq!(filename, "C:/project/bundle.mjs");
+    }
+
+    #[test]
+    fn the_commonjs_names_are_the_import_meta_paths() {
+        let mut ctx = LoweringContext::new(r"\\?\C:\project\bundle.cjs");
+        let mut value = |name: &str| {
+            let ident = swc_ecma_ast::Ident::new_no_ctxt(name.into(), Default::default());
+            match super::lower_expr(&mut ctx, &ident.into()).unwrap() {
+                super::Expr::String(value) => value,
+                other => panic!("{name}: {other:?}"),
+            }
+        };
+        assert_eq!(value("__dirname"), "C:/project");
+        assert_eq!(value("__filename"), "C:/project/bundle.cjs");
     }
 
     #[test]

@@ -167,7 +167,7 @@ fn remembered_inline_ranges_still_mark_children_and_cover_later_pages() {
                     (*array).length = capacity;
                     let header = header_from_user_ptr(array.cast());
                     crate::gc::mark_state::set_marked(header);
-                    let slots = crate::array::array_elements_ptr(array) as *mut u64;
+                    let slots = crate::array::array_elements_ptr(array);
                     let first_page = crate::arena::generation_page_for_addr(slots as usize);
                     let last_page = crate::arena::generation_page_for_addr(
                         slots.add(capacity as usize - 1) as usize,
@@ -239,7 +239,7 @@ fn conditioning_remembering_on_new_marking_loses_already_marked_coverage() {
     isolated(|| unsafe {
         let child = young_leaf();
         let (parent, _) = old_parent(string_bits(child));
-        crate::gc::mark_state::set_marked(header_from_user_ptr(child as *const u8) as *mut GcHeader);
+        crate::gc::mark_state::set_marked(header_from_user_ptr(child as *const u8));
         let valid = valid_set(false);
         assert!(valid.contains(&child));
         let _sabotage = full_mark_decode_sabotage::Guard::new(true, false);
@@ -343,7 +343,7 @@ fn a_folded_already_marked_edge_keeps_its_payload_across_two_copying_minors() {
         let child = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32) as usize;
         assert!(crate::arena::pointer_in_nursery(child));
         let (parent, slot) = old_parent(string_bits(child));
-        crate::gc::mark_state::set_marked(header_from_user_ptr(child as *const u8) as *mut GcHeader);
+        crate::gc::mark_state::set_marked(header_from_user_ptr(child as *const u8));
         let sticky = fold(parent, &valid_set(false));
         assert_coverage(&sticky, false);
         clear_marks();

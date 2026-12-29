@@ -28,7 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 root = Path(sys.argv[1])
-sys.path.insert(0, str(root / "scripts"))
+sys.path.insert(0, str(root / "scripts/ci"))
 from ci_compile_smoke_shard import sources
 output_file = Path(sys.argv[2])
 markdown_mode = sys.argv[3] == "1"
@@ -44,7 +44,7 @@ for crate, rel in (
 ):
     for path in sorted((root / rel).rglob("*.rs")):
         text = path.read_text(errors="ignore")
-        source = str(path.relative_to(root))
+        source = path.relative_to(root).as_posix()
         for match in ffi_re.finditer(text):
             ffi_functions.append((crate, match.group(1), source))
 

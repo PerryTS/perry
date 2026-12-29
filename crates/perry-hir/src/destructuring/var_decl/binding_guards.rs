@@ -55,21 +55,16 @@ pub(crate) fn apply_binding_guards(
     // of a node-core module), which must keep resolving as the module.
     if ctx.lookup_native_module(name).is_some() {
         let binds_native_module = decl.init.as_deref().is_some_and(|init| {
-            if let ast::Expr::Call(call) = init {
-                if let ast::Callee::Expr(callee) = &call.callee {
-                    if let ast::Expr::Ident(id) = callee.as_ref() {
-                        if &*id.sym == "require" {
-                            if let Some(ast::Expr::Lit(ast::Lit::Str(s))) =
-                                call.args.first().map(|a| a.expr.as_ref())
-                            {
-                                if let Some(spec) = s.value.as_str() {
-                                    let bare = spec.strip_prefix("node:").unwrap_or(spec);
-                                    return perry_api_manifest::is_node_core_module(bare);
-                                }
-                            }
-                        }
-                    }
-                }
+            if let ast::Expr::Call(call) = init
+                && let ast::Callee::Expr(callee) = &call.callee
+                && let ast::Expr::Ident(id) = callee.as_ref()
+                && &*id.sym == "require"
+                && let Some(ast::Expr::Lit(ast::Lit::Str(s))) =
+                    call.args.first().map(|a| a.expr.as_ref())
+                && let Some(spec) = s.value.as_str()
+            {
+                let bare = spec.strip_prefix("node:").unwrap_or(spec);
+                return perry_api_manifest::is_node_core_module(bare);
             }
             false
         });

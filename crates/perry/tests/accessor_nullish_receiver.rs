@@ -29,6 +29,7 @@ fn runtime_dir() -> PathBuf {
             .current_dir(workspace_root())
             .args([
                 "build",
+                "--profile=dev",
                 "-p",
                 "perry-runtime-static",
                 "-p",

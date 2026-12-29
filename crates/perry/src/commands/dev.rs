@@ -96,6 +96,7 @@ pub fn run(args: DevArgs, quiet: bool, use_color: bool, verbose: u8) -> Result<(
     }
 
     let output_path = resolve_output(&args.output, &input)?;
+    super::compile::use_dev_budget();
 
     let entry_dir = input
         .parent()
@@ -193,7 +194,7 @@ pub fn run(args: DevArgs, quiet: bool, use_color: bool, verbose: u8) -> Result<(
             Ok(ev) => ev,
             Err(_) => break, // sender dropped; exit cleanly
         };
-        if !is_relevant(&first) {
+        if !is_relevant(&first, &watch_roots) {
             continue;
         }
 
@@ -283,8 +284,9 @@ fn find_project_root(start: &Path) -> PathBuf {
 
 /// Decide whether a raw watcher event should trigger a rebuild. We accept
 /// modify/create/remove events on files whose extension is in `TRIGGER_EXTS`
-/// and whose path does not traverse any ignored directory.
-fn is_relevant(res: &notify::Result<Event>) -> bool {
+/// and whose path below a watched directory traverses no ignored one: the
+/// project itself may lie in a directory named `build`.
+fn is_relevant(res: &notify::Result<Event>, watch_roots: &[PathBuf]) -> bool {
     let event = match res {
         Ok(e) => e,
         Err(_) => return false,
@@ -293,17 +295,25 @@ fn is_relevant(res: &notify::Result<Event>) -> bool {
         EventKind::Modify(_) | EventKind::Create(_) | EventKind::Remove(_) => {}
         _ => return false,
     }
-    event.paths.iter().any(|p| is_trigger_path(p))
+    event.paths.iter().any(|path| {
+        let mut below = watch_roots
+            .iter()
+            .filter_map(|root| path.strip_prefix(root).ok())
+            .peekable();
+        if below.peek().is_none() {
+            return is_trigger_path(path);
+        }
+        below.any(is_trigger_path)
+    })
 }
 
 fn is_trigger_path(path: &Path) -> bool {
     for comp in path.components() {
-        if let Component::Normal(name) = comp {
-            if let Some(s) = name.to_str() {
-                if IGNORED_DIRS.contains(&s) {
-                    return false;
-                }
-            }
+        if let Component::Normal(name) = comp
+            && let Some(s) = name.to_str()
+            && IGNORED_DIRS.contains(&s)
+        {
+            return false;
         }
     }
     match path.extension().and_then(|e| e.to_str()) {
@@ -581,6 +591,10 @@ mod tests {
         Ok(Event::new(kind).add_path(PathBuf::from(path)))
     }
 
+    fn is_relevant(res: &notify::Result<Event>) -> bool {
+        super::is_relevant(res, &[])
+    }
+
     #[test]
     fn trigger_path_accepts_ts_family() {
         assert!(is_trigger_path(Path::new("src/main.ts")));
@@ -641,6 +655,20 @@ mod tests {
             "src/main.ts"
         )));
         assert!(!is_relevant(&Err(notify::Error::generic("boom"))));
+    }
+
+    #[test]
+    fn only_the_path_below_a_watched_directory_is_ignored() {
+        let roots = ["/x/build/app", "/x/dist"].map(PathBuf::from);
+        let relevant = |path: &str| {
+            let modify = EventKind::Modify(ModifyKind::Data(DataChange::Content));
+            super::is_relevant(&ev(modify, path), &roots)
+        };
+        assert!(relevant("/x/build/app/src/main.ts"));
+        assert!(relevant("/x/dist/shared.ts"));
+        assert!(!relevant("/x/build/app/build/main.ts"));
+        assert!(!relevant("/x/build/app/node_modules/pkg/index.ts"));
+        assert!(!relevant("/x/dist/target/shared.ts"));
     }
 
     #[test]

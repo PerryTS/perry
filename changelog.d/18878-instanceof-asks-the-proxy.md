@@ -1,0 +1,1 @@
+`proxy instanceof C` asks the Proxy for its prototype: a `getPrototypeOf` trap answers at any depth, for built-in and user classes, and a revoked Proxy throws a `TypeError`. The trap was skipped and a revoked Proxy gave `false`.

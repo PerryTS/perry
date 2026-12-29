@@ -384,47 +384,46 @@ pub(super) fn try_local_array_methods(
                 // desugar to a synthetic closure: x => Boolean(x) / Number(x) / String(x).
                 // This is needed because .filter(Boolean) etc. expect a closure pointer at
                 // runtime but built-in constructors aren't first-class closure objects.
-                if is_not_string {
-                    if let Some(array_id) = ctx.lookup_local(&arr_name) {
-                        // thisArg routing: the dense `Expr::Array<Method>` fast
-                        // paths drop a 2nd positional `thisArg`. On an Array the
-                        // spec-complete `Expr::ArrayLikeMethod` (the
-                        // `Array.prototype` algorithm) binds it. Any other
-                        // binding (a typed array builds its own kind, a
-                        // Map/Set keeps its own `forEach`, an unknown type)
-                        // keeps its method call, which binds `thisArg` there.
-                        let recv_is_array = matches!(
-                            ctx.lookup_local_type(&arr_name),
-                            Some(Type::Array(_) | Type::Tuple(_))
-                        ) || matches!(
-                            ctx.lookup_local_type(&arr_name),
-                            Some(Type::Generic { base, .. })
-                                if base == "Array" || base == "ReadonlyArray"
-                        );
-                        if recv_is_array
-                            && matches!(
-                                method_name,
-                                "map"
-                                    | "filter"
-                                    | "forEach"
-                                    | "find"
-                                    | "findIndex"
-                                    | "findLast"
-                                    | "findLastIndex"
-                                    | "some"
-                                    | "every"
-                            )
-                            && call.args.len() >= 2
-                            && call.args.iter().all(|a| a.spread.is_none())
-                        {
-                            return Ok(Ok(Expr::ArrayLikeMethod {
-                                method: method_name.to_string(),
-                                receiver: Box::new(Expr::LocalGet(array_id)),
-                                args,
-                                source: crate::ir::ArrayLikeSource::Receiver,
-                            }));
-                        }
-                        match method_name {
+                if is_not_string && let Some(array_id) = ctx.lookup_local(&arr_name) {
+                    // thisArg routing: the dense `Expr::Array<Method>` fast
+                    // paths drop a 2nd positional `thisArg`. On an Array the
+                    // spec-complete `Expr::ArrayLikeMethod` (the
+                    // `Array.prototype` algorithm) binds it. Any other
+                    // binding (a typed array builds its own kind, a
+                    // Map/Set keeps its own `forEach`, an unknown type)
+                    // keeps its method call, which binds `thisArg` there.
+                    let recv_is_array = matches!(
+                        ctx.lookup_local_type(&arr_name),
+                        Some(Type::Array(_) | Type::Tuple(_))
+                    ) || matches!(
+                        ctx.lookup_local_type(&arr_name),
+                        Some(Type::Generic { base, .. })
+                            if base == "Array" || base == "ReadonlyArray"
+                    );
+                    if recv_is_array
+                        && matches!(
+                            method_name,
+                            "map"
+                                | "filter"
+                                | "forEach"
+                                | "find"
+                                | "findIndex"
+                                | "findLast"
+                                | "findLastIndex"
+                                | "some"
+                                | "every"
+                        )
+                        && call.args.len() >= 2
+                        && call.args.iter().all(|a| a.spread.is_none())
+                    {
+                        return Ok(Ok(Expr::ArrayLikeMethod {
+                            method: method_name.to_string(),
+                            receiver: Box::new(Expr::LocalGet(array_id)),
+                            args,
+                            source: crate::ir::ArrayLikeSource::Receiver,
+                        }));
+                    }
+                    match method_name {
                             "push" => {
                                 if args.is_empty() {
                                     // `arr.push()` with no items still performs
@@ -1091,61 +1090,60 @@ pub(super) fn try_local_array_methods(
                             _ => {} // Fall through to generic handling
                         }
 
-                        // URLSearchParams methods
-                        if ctx.local_is_builtin_instance(&arr_name, "URLSearchParams") {
-                            match build_url_search_params_method_call(
-                                Expr::LocalGet(array_id),
-                                method_name,
-                                args,
-                            ) {
-                                Ok(expr) => return Ok(Ok(expr)),
-                                Err(returned_args) => args = returned_args,
-                            }
+                    // URLSearchParams methods
+                    if ctx.local_is_builtin_instance(&arr_name, "URLSearchParams") {
+                        match build_url_search_params_method_call(
+                            Expr::LocalGet(array_id),
+                            method_name,
+                            args,
+                        ) {
+                            Ok(expr) => return Ok(Ok(expr)),
+                            Err(returned_args) => args = returned_args,
                         }
+                    }
 
-                        // TextEncoder methods
-                        let is_text_encoder = !cfg!(feature = "native-frontend-host")
-                            && ctx.local_is_builtin_instance(&arr_name, "TextEncoder");
-                        if is_text_encoder && matches!(method_name, "encode" | "encodeInto") {
-                            return Ok(Ok(super::textencoder::encoder_call(
-                                Expr::LocalGet(array_id),
-                                method_name,
-                                args,
-                                call,
-                            )));
-                        }
+                    // TextEncoder methods
+                    let is_text_encoder = !cfg!(feature = "native-frontend-host")
+                        && ctx.local_is_builtin_instance(&arr_name, "TextEncoder");
+                    if is_text_encoder && matches!(method_name, "encode" | "encodeInto") {
+                        return Ok(Ok(super::textencoder::encoder_call(
+                            Expr::LocalGet(array_id),
+                            method_name,
+                            args,
+                            call,
+                        )));
+                    }
 
-                        // TextDecoder methods
-                        let is_text_decoder = !cfg!(feature = "native-frontend-host")
-                            && ctx.local_is_builtin_instance(&arr_name, "TextDecoder");
-                        if is_text_decoder && method_name == "decode" && args.len() <= 1 {
-                            let decoder = lower_expr(ctx, &member.obj)?;
-                            let input = if !args.is_empty() {
-                                args.into_iter().next().unwrap()
-                            } else {
-                                Expr::Undefined
-                            };
-                            return Ok(Ok(Expr::TextDecoderDecode {
-                                decoder: Box::new(decoder),
-                                input: Box::new(input),
-                            }));
-                        }
+                    // TextDecoder methods
+                    let is_text_decoder = !cfg!(feature = "native-frontend-host")
+                        && ctx.local_is_builtin_instance(&arr_name, "TextDecoder");
+                    if is_text_decoder && method_name == "decode" && args.len() <= 1 {
+                        let decoder = lower_expr(ctx, &member.obj)?;
+                        let input = if !args.is_empty() {
+                            args.into_iter().next().unwrap()
+                        } else {
+                            Expr::Undefined
+                        };
+                        return Ok(Ok(Expr::TextDecoderDecode {
+                            decoder: Box::new(decoder),
+                            input: Box::new(input),
+                        }));
                     }
                 } // close is_array_type check
             }
 
             // Check for array methods on property access (e.g., this.items.push(value))
             // This handles cases where the array is a property of an object, not a local variable
-            if let ast::Expr::Member(obj_member) = member.obj.as_ref() {
-                if let ast::MemberProp::Ident(obj_prop_ident) = &obj_member.prop {
-                    let _property_name = obj_prop_ident.sym.to_string();
-                    // Lower the object expression (e.g., 'this' or a local variable)
-                    let _object_expr = lower_expr(ctx, &obj_member.obj)?;
+            if let ast::Expr::Member(obj_member) = member.obj.as_ref()
+                && let ast::MemberProp::Ident(obj_prop_ident) = &obj_member.prop
+            {
+                let _property_name = obj_prop_ident.sym.to_string();
+                // Lower the object expression (e.g., 'this' or a local variable)
+                let _object_expr = lower_expr(ctx, &obj_member.obj)?;
 
-                    if method_name == "push" && !args.is_empty() {
-                        // property-based push: object.{property}.push()
-                        // Falls through to generic Call handling.
-                    }
+                if method_name == "push" && !args.is_empty() {
+                    // property-based push: object.{property}.push()
+                    // Falls through to generic Call handling.
                 }
             }
         }

@@ -619,10 +619,10 @@ impl Model {
     ///   another view exposed it; a `resize` needs the buffer too. A buffer
     ///   that is not a program ArrayBuffer (a WebAssembly memory's, a
     ///   foreign or unknown one) may change at any time.
-    /// The one predicate of the length rule (`ta_fixed_len`) and of the
-    /// owner seal (`bindings::sealed_owner`): a length that is fixed is the
-    /// length of an attached owner. Every condition only turns false during
-    /// a solve.
+    ///   The one predicate of the length rule (`ta_fixed_len`) and of the
+    ///   owner seal (`bindings::sealed_owner`): a length that is fixed is the
+    ///   length of an attached owner. Every condition only turns false during
+    ///   a solve.
     pub(crate) fn ta_attached(&self, t: Tok) -> bool {
         if t == TOP {
             return false;
@@ -670,7 +670,7 @@ impl Model {
     ///   (`record_entry_holds`: its own and inherited `@@iterator` and
     ///   `%ArrayIteratorPrototype%.next` are the builtins), so the
     ///   construction listed exactly its elements.
-    /// Every condition only turns false during a solve (`settle_ta_len`).
+    ///   Every condition only turns false during a solve (`settle_ta_len`).
     pub(crate) fn ta_fixed_len(&self, t: Tok) -> Option<i64> {
         if t == TOP || !self.typed_array_elements(t) || !self.ta_attached(t) {
             return None;

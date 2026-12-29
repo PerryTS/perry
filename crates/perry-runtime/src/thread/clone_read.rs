@@ -103,6 +103,8 @@ fn remembers(sv: &SerializedValue) -> bool {
             | SerializedValue::Array(_)
             | SerializedValue::Object { .. }
             | SerializedValue::Closure { .. }
+            | SerializedValue::Class { .. }
+            | SerializedValue::ClassEvaluation { .. }
             | SerializedValue::Date(_)
             | SerializedValue::Uint8Array(_)
             | SerializedValue::ArrayBuffer(_)
@@ -280,6 +282,25 @@ impl<'s, 'm> Reader<'s, 'm> {
                 capture_count,
                 captures,
             } => return self.closure(slot.unwrap(), *info, *capture_count, captures),
+            SerializedValue::Class {
+                class_id,
+                state,
+                parent,
+            } => return self.class(slot.unwrap(), *class_id, *state, parent.as_deref()),
+            SerializedValue::ClassEvaluation {
+                class_id,
+                parent,
+                captures,
+                fields,
+            } => {
+                return self.class_evaluation(
+                    slot.unwrap(),
+                    *class_id,
+                    parent.as_deref(),
+                    captures.as_deref(),
+                    fields,
+                );
+            }
             SerializedValue::BoxedCapture(inner) => {
                 // The allocator roots its input; the closure's slot owns the box.
                 let value = self.value(inner);
@@ -560,6 +581,87 @@ impl<'s, 'm> Reader<'s, 'm> {
                 i as u32,
                 f64::from_bits(bits),
             );
+        }
+        self.get(slot)
+    }
+
+    #[optimize(size)]
+    unsafe fn class(
+        &mut self,
+        slot: usize,
+        class_id: u32,
+        state: u64,
+        parent: Option<&'m SerializedValue>,
+    ) -> u64 {
+        // Born old and pinned: the address holds across the parent's read.
+        let class = crate::object::class_value::class_value_in_state(class_id, state);
+        self.fill(slot, JSValue::pointer(class.cast()).bits(), Made::Value);
+        if let Some(parent) = parent {
+            let parent = self.value(parent);
+            crate::object::class_value::constructor_parent_store(class, parent);
+        }
+        self.get(slot)
+    }
+
+    /// Evaluate a class as `ClassExprFresh` does, in its order: the object, the
+    /// captured variables, the static fields.
+    #[cold]
+    #[optimize(size)]
+    unsafe fn class_evaluation(
+        &mut self,
+        slot: usize,
+        class_id: u32,
+        parent: Option<&'m SerializedValue>,
+        captures: Option<&'m [SerializedValue]>,
+        fields: &'m [(Vec<u8>, bool, SerializedValue)],
+    ) -> u64 {
+        use crate::object::field_get_set as class;
+        let parent = parent.map_or(TAG_UNDEFINED, |parent| self.value(parent));
+        let takes = |name: &[u8]| u32::from(fields.iter().any(|(known, ..)| known == name));
+        let obj = class::js_class_evaluation_object_with_parent(
+            class_id,
+            fields.len() as u32,
+            takes(b"length") | takes(b"name") << 1,
+            std::ptr::null(),
+            f64::from_bits(parent),
+        );
+        self.fill(slot, JSValue::pointer(obj as *const u8).bits(), Made::Value);
+        if let Some(captures) = captures {
+            let array = crate::array::js_array_alloc(captures.len() as u32);
+            let array = self.scope.root_raw_mut_ptr(array);
+            for capture in captures {
+                let value = f64::from_bits(self.value(capture));
+                let grown = array.with_mut_ptr(|array: *mut crate::array::ArrayHeader| {
+                    crate::array::js_array_push_f64(array, value)
+                });
+                array.set_raw_mut_ptr(grown);
+            }
+            let caps = || {
+                array.with_mut_ptr(|array: *mut crate::array::ArrayHeader| {
+                    crate::value::js_nanbox_pointer(array as i64)
+                })
+            };
+            let object = self.ptr::<u8>(slot) as i64;
+            class::js_class_object_set_ctor_caps(object, caps(), std::ptr::null());
+            crate::object::class_env::adopt_evaluation(
+                class_id,
+                f64::from_bits(self.get(slot)),
+                caps(),
+            );
+        }
+        for (name, private, value) in fields {
+            let value = self.scope.root_nanbox_u64(self.value(value));
+            let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+            let object = self.ptr::<crate::object::ObjectHeader>(slot);
+            if *private {
+                crate::object::js_class_object_define_static_private(
+                    object,
+                    key,
+                    value.get_nanbox_f64(),
+                );
+            } else {
+                crate::object::js_object_set_field_by_name(object, key, value.get_nanbox_f64());
+            }
         }
         self.get(slot)
     }

@@ -1,0 +1,1 @@
+**perf(codegen):** the constructor of a base class recognises instances of up to eight subclasses that other modules declare, and stores their fields without asking the runtime first. With every class in its own module, `new` of a derived class needs about 30 % fewer instructions, and of an eighth-level class about 60 % fewer (#17663).

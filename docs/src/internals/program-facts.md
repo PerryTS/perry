@@ -1,27 +1,83 @@
 # Program facts
 
-`perry-wpfacts` analyzes lowered HIR value flow, not declared TypeScript types. The solve is over the whole program: a function body contributes once the program can run it. `PERRY_FACTS_UNITS=1` selects the retiring per-unit solve (one unit per module, contracts exchanged to a fixed point), kept for its tests until it is deleted; `PERRY_PROGRAM_FACTS=0` disables the pass. Work or memory limits discard unproved results and preserve generic behavior.
+What `perry-wpfacts` learns about a whole program, and how the code generator uses it. Read this
+before you add a fact, or a lowering that depends on one.
 
-Facts describe field writers, definite birth keys, value kinds, escaping objects, stable field prefixes, fixed layouts, receiver sets and function targets. A known field offset does not alone prove property presence: declared or reserved fields may still contain a hole. Typed-array facts also require evidence about exposure, detachment and resizing.
+The analysis follows values through the lowered program (HIR). It never uses a declared TypeScript
+type. It runs once over all modules, and the body of a function counts only when the program can run
+it. When a limit stops the analysis, its results prove nothing: the program is compiled without
+facts, correct and slower, and one warning says so.
 
-Codegen consumes these facts today. A proven receiver and field can use a fixed-offset load or store; multiple layouts may require class selection. Uncertain receivers retain guards and a complete generic fallback. Interpreted code is modeled as unknown behavior, with prototype-write guards where required. Pointer stores still need GC barriers, and managed values still need roots.
+```sh
+PERRY_FACTS_DUMP=facts.txt PERRY_FACTS_REPORT=1 perry compile main.ts
+```
 
-The representation of each value (I32, F64 or Boxed) is a fact too. [Whole-program representation](representation.md) describes how wpfacts assigns it and how codegen obeys it.
+This writes [what the analysis knows](program-facts-dump.md) and prints its statistics.
+`--facts off` compiles without facts, which tells you whether a fault comes from them.
 
-Private getters are selected by their lexical declaring class, independently of the receiver's public layout or prototype. Constructor return overrides can install instance private elements on an existing object, including a function. The getter call keeps that actual receiver as `this`; its body remains reachable whenever the guarded read is reachable. Codegen enters private dispatch before public property lookup.
+## What a fact says
 
-`ProgramFacts::native_dispatch` reports route coverage, not dispatcher unreachability. Each named call or specialized member operation carries its own obligation. Numeric literals carry none. Native array pushes publish one `push` record and discharge it only with the Array-member or fill certificate consumed by their lowering. A named call needs a separate certificate tying its solved target to an unguarded emitted route: ordinary same-class `this.method(...)` calls are supported; a lookup verdict alone is insufficient. Unknown receivers, overrides, prototype mutations, borrowed/computed calls and guarded fallbacks remain open. Method-call publication and named dispatch discharge share a site certificate: its holder entry drives the driver's `method_calls` map, and its narrower `DirectThisMethod` proof discharges the obligation. Every twin at a module/offset/key must agree; a refused twin clears publication for the whole site. The compiler asserts certificate/publication agreement in debug builds. Facts, driver symbol resolution and codegen share the HIR method-entry eligibility predicate. These obligation records have no linker consumer.
+- who writes a field, and which keys an object surely has when it is created;
+- which kinds of value a place can hold, and in which [representation](representation.md) it is
+  stored;
+- which objects escape to code that the analysis cannot see;
+- which fields have a fixed position;
+- which objects can be the receiver of an operation, and which functions a call can reach.
 
-Local initializer evidence and whole-program facts are distinct analyses. An annotation alone cannot justify unboxed arithmetic, a field load or removal of a GC root. Native scalar and packed-array paths need their own representation, mutation and escape proofs; there is no blanket promise that all TypeScript values remain boxed or become unboxed.
+A known position does not prove that a property is there: a reserved field can hold a hole. A fact
+about a typed array also needs proof that it cannot be detached or resized.
 
-Use `PERRY_FACTS_DUMP=<path>` for analysis and elision records, `PERRY_FACTS_CONSUMED=<path>` for source sites consuming facts, and `PERRY_FACTS_REPORT=1` for solver statistics. `PERRY_FACTS_ELIDE=0` keeps analysis but disables its check elision. Contract builds (`PERRY_CHECK_CONTRACTS=1`, runtime `contract-checks`) validate claims against actual objects. [Fallback diagnostics](fallback-diagnostics.md) explain retained generic operations.
+## How codegen uses facts
 
-The implementation starts in `crates/perry/src/commands/compile/program_facts.rs` and `crates/perry-wpfacts/src/`. Codegen receives `ProgramFactsView` in `crates/perry-codegen/src/codegen/program_facts_view.rs`; field consumers live in `crates/perry-codegen/src/expr/wpfacts_access.rs`. Fact digests participate in object-cache identity.
+- A proven receiver and field gives one load or store at a fixed offset. Several possible layouts
+  need a choice by class first.
+- An unproven receiver keeps its guard and a complete generic path. There is no deoptimization.
+- Code that runs through `eval` or `new Function` is modelled as code that can produce any value.
+- A stored pointer still needs its write barrier, and a managed value still needs a
+  [root](gc-rooting-invariant.md).
+- A private getter is chosen by the class that declares it, not by the receiver's public layout. A
+  constructor that returns another object can install private members on that object.
 
-Named builtin dispatch certificates use the same native-member offset publication as the driver. Namespace pairs and codegen share `namespace_pairs::intrinsic_selected`; console lowering and certification share `method_call::console_method`. The compiler asserts that every builtin certificate selects the emitted intrinsic. The certificate additionally audits the actual operation and its arguments across every generated copy; a refused copy keeps the obligation open.
+What a function learns from its own initializers is separate; see [Local binding type
+evidence](local-binding-type-evidence.md).
 
-The supported builtin routes are `Math.abs`, `Math.round`, `Math.min`, and `Math.max` with Number operands, `Number.isInteger` and `Number.isSafeInteger` with one primitive operand, and `console.log` with no operands or one String operand. Console calls remain open when namespace-pair publication refuses a mixed `Console`/`Other` callee set, even if the named member verdict is native. Nonempty console calls additionally require the `thread` family to be `never`: diagnostics-channel subscribers run before formatting and can replace the argument array. A String-only formatter proof cannot survive such a callback. Other formatting protocols, JSON serialization, checked String entries, collection guards, and native value-call routes need their own certificates. Check mode, sabotage, interpreted code and incomplete solves retain these obligations.
+## Dispatch obligations
 
-For ordinary named calls, an exact Map lookup and native Map receiver can select direct `clear`, `get`, or `set` on a field receiver. Exact primitive String receivers can select the original method body for unary case conversion and trimming, character access with a numeric index, or single-argument `indexOf` with a string needle. Every generated copy must satisfy the operand requirements. Writes to native prototypes, exposure of the realm to unknown code, and unresolved changes to prototype shape veto these direct member certificates. Single-argument Array fill and includes, and zero-argument pop, can use the native helper when the receiver and prototype chain also have quiet indexed accesses. A fused numeric array fill uses the published allocation length and the same constructor shape as the allocation lowering. A transformed `Math.abs` operand can use the numeric result proof for its complete call span.
+`ProgramFacts::native_dispatch` lists named calls and member operations whose generic dispatch must
+still be possible. A call leaves the list only with a **certificate**, which ties the target that
+the analysis found to code that was emitted without a guard. Knowing the target is not enough.
 
-A nonnullable immutable module-initializer binding allocated by an imported constructor can call the defining module's public method entry when the solve resolves exactly one program function. The certificate carries the defining entry's ABI. Ordinary lookup, nullable receivers and calls with competing target bodies retain their existing lowering.
+- Every generated copy of a call must agree. If one copy is refused, the whole site stays open.
+- The analysis, the driver and codegen use the same functions to decide which calls qualify, and the
+  compiler asserts that they agree.
+- Calls through an unknown receiver, an override, a changed prototype or a computed name stay open.
+- `console.log` with an argument also needs proof that no thread starts and nothing listens on a
+  diagnostics channel, because a listener runs before the text is formatted and can replace the
+  arguments.
+
+`crates/perry-wpfacts/src/derive/dispatch.rs` and `dispatch/builtin.rs` are the list of forms that
+qualify. Nothing in the linker uses these records.
+
+## Checking facts at run time {#checking}
+
+| Set while compiling | What the program then does |
+|---|---|
+| `PERRY_VERIFY_FACTS=1` | Checks the claims that codegen used, and traps on entry to a function that the analysis called unreachable |
+| `PERRY_CHECK_CONTRACTS=1` | Carries all claims, and the runtime checks each dynamic operation. Needs archives built with the `contract-checks` feature |
+
+At the first false claim, `PERRY_VERIFY_FACTS` writes one line of JSON with `PERRY_FALSE_PROOF` to
+stderr and ends the program with code 86. The line names the module, the byte offset, the claim and
+what was found. Beside the program, `<output>.facts.jsonl` lists each claim and whether a check for
+it was emitted. A claim without a check is not verified, and a run checks only the paths it takes.
+`PERRY_CONTRACTS_REPORT=1`, set when you run the program, prints the number of checks that passed.
+
+`PERRY_FACTS_ELIDE=0` keeps the analysis and leaves the checks in the code.
+`PERRY_FACTS_CONSUMED=<path>` lists which places used a fact. [Generic fallback
+diagnostics](fallback-diagnostics.md) says why a place did not.
+
+## Where it is
+
+The driver is `crates/perry/src/commands/compile/program_facts.rs`; its header lists the limits and
+the other variables. The analysis is `crates/perry-wpfacts/src/`. Codegen reads `ProgramFactsView`
+(`crates/perry-codegen/src/codegen/program_facts_view.rs`). The facts are part of the key of the
+object cache.

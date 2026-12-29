@@ -221,9 +221,11 @@ extern "C" fn ns_set_default_encoding(
     let stream = scope.root_nanbox_f64(this_value(closure, this));
     let encoding = crate::validators::default_encoding(encoding.get_nanbox_f64());
     let key = hidden_writable_default_encoding_key();
-    // process.stdout inherits the method and has no writable state.
     if get_hidden_value(stream.get_nanbox_f64(), key).is_some() {
         set_hidden_value(stream.get_nanbox_f64(), key, encoding);
+    } else {
+        // process.stdout inherits the method and has no writable state.
+        crate::os::set_stdio_default_encoding(stream.get_nanbox_f64(), encoding);
     }
     stream.get_nanbox_f64()
 }
@@ -1476,10 +1478,10 @@ fn invoke_writable_write(stream: f64, chunk: f64, enc: f64, len: f64, callback: 
     // with neither through the builtin, which asks `_writev`.
     let write = scope
         .root_nanbox_f64(crate::runtime_state_key!(b"_write").read_value(stream.get_nanbox_f64()));
-    if user_hook_value(write.get_nanbox_f64()).is_none() {
-        if let Some(hidden) = writable_hidden_write(stream.get_nanbox_f64()) {
-            write.set_nanbox_f64(hidden);
-        }
+    if user_hook_value(write.get_nanbox_f64()).is_none()
+        && let Some(hidden) = writable_hidden_write(stream.get_nanbox_f64())
+    {
+        write.set_nanbox_f64(hidden);
     }
     if !is_callable_value(write.get_nanbox_f64()) {
         throw_missing_stream_method("The _write() method is not implemented");

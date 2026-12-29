@@ -227,6 +227,16 @@ fn path_is_inside_node_modules(path: &std::path::Path) -> bool {
     })
 }
 
+/// Whether the project lets this `.node` file run.
+pub(super) fn is_approved_addon(ctx: &ModuleWalk<'_>, canonical: &std::path::Path) -> bool {
+    ctx.config.native_addon_paths.contains_key(canonical)
+        || nearest_package_root(canonical).is_some_and(|root| {
+            path_is_inside_node_modules(&root)
+                && package_name_from_package_json(&root)
+                    .is_some_and(|name| approved_owner_package(ctx, &root, &name).is_some())
+        })
+}
+
 /// Record an approved `.node` graph member or emit the existing actionable
 /// unsupported-addon diagnostic. The returned logical id is the only path
 /// that generated code may pass to the authenticated runtime loader.
@@ -430,10 +440,10 @@ fn find_node_addon_file(dir: &std::path::Path, max_depth: usize) -> Option<PathB
         if path.ask_is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("node") {
             return Some(path);
         }
-        if path.ask_is_dir() {
-            if let Some(found) = find_node_addon_file(&path, max_depth - 1) {
-                return Some(found);
-            }
+        if path.ask_is_dir()
+            && let Some(found) = find_node_addon_file(&path, max_depth - 1)
+        {
+            return Some(found);
         }
     }
     None
@@ -465,26 +475,26 @@ fn wildcard_node_addon_marker(package_root: &std::path::Path) -> Option<(&'stati
         return Some(("prebuilds/", prebuilds.display().to_string()));
     }
     let package_json_path = package_root.join("package.json");
-    if let Ok(package_json) = reads::read_to_string(&package_json_path) {
-        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&package_json) {
-            if parsed
-                .get("gypfile")
-                .and_then(|value| value.as_bool())
-                .unwrap_or(false)
-            {
-                return Some((
-                    "package.json gypfile",
-                    package_json_path.display().to_string(),
-                ));
-            }
-            if package_json_dependency_uses_native_addon_loader(&parsed, "node-gyp-build")
-                || package_json_dependency_uses_native_addon_loader(&parsed, "bindings")
-            {
-                return Some((
-                    "native addon loader dependency",
-                    package_json_path.display().to_string(),
-                ));
-            }
+    if let Ok(package_json) = reads::read_to_string(&package_json_path)
+        && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&package_json)
+    {
+        if parsed
+            .get("gypfile")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false)
+        {
+            return Some((
+                "package.json gypfile",
+                package_json_path.display().to_string(),
+            ));
+        }
+        if package_json_dependency_uses_native_addon_loader(&parsed, "node-gyp-build")
+            || package_json_dependency_uses_native_addon_loader(&parsed, "bindings")
+        {
+            return Some((
+                "native addon loader dependency",
+                package_json_path.display().to_string(),
+            ));
         }
     }
     if let Some(node_file) = find_node_addon_file(package_root, 1) {

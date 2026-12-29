@@ -103,8 +103,7 @@ fn lower_declared_keys_birth(ctx: &mut FnCtx<'_>, class_name: &str, null_proto: 
         .class_ids
         .get(class_name)
         .copied()
-        .filter(|cid| ctx.program_layouts.families.contains_key(cid))
-        .filter(|_| crate::layout_desc::layouts_enabled(true, ctx.target_triple));
+        .filter(|cid| ctx.program_layouts.families.contains_key(cid));
     let raw = match family {
         Some(cid) => {
             let desc = crate::layout_desc::note_family_desc_use(cid);
@@ -181,33 +180,30 @@ fn lower_new_birth(
             .classes
             .get(class_name)
             .and_then(|class| crate::codegen::static_constfn::anon_props(class, args));
-        if let Some(props) = candidate {
-            if let Some(rep) = ctx
+        if let Some(props) = candidate
+            && let Some(rep) = ctx
                 .class_keys_globals
                 .get(class_name)
                 .and_then(|keys| ctx.class_birth_reps.get(keys))
                 .copied()
+        {
+            let class = ctx.classes[class_name];
+            let live = class.fields.len() as u32
+                + super::new_alloc::birth_slack_in(
+                    class,
+                    &|name| ctx.classes.get(name).copied(),
+                    ctx.anon_key_adds,
+                );
+            let cid = ctx.class_ids[class_name];
+            // A class born on its family layout (case 2c) is born there:
+            // the completed literal's word is an ordinary record word,
+            // which the delete shape steps and key adds treat as no
+            // family, so the family's slot facts would not hold for it.
+            if (!super::new_alloc::class_born_on_family(ctx, class, cid) || off_family_sabotage())
+                && let Some(born) =
+                    crate::codegen::static_constfn::birth_literal(ctx, &props, rep, live, cid)
             {
-                let class = ctx.classes[class_name];
-                let live = class.fields.len() as u32
-                    + super::new_alloc::birth_slack_in(
-                        class,
-                        &|name| ctx.classes.get(name).copied(),
-                        ctx.anon_key_adds,
-                    );
-                let cid = ctx.class_ids[class_name];
-                // A class born on its family layout (case 2c) is born there:
-                // the completed literal's word is an ordinary record word,
-                // which the delete shape steps and key adds treat as no
-                // family, so the family's slot facts would not hold for it.
-                if !super::new_alloc::class_born_on_family(ctx, class, cid) || off_family_sabotage()
-                {
-                    if let Some(born) =
-                        crate::codegen::static_constfn::birth_literal(ctx, &props, rep, live, cid)
-                    {
-                        return born;
-                    }
-                }
+                return born;
             }
         }
     }
@@ -273,12 +269,12 @@ fn lower_new_impl_inner<'a>(
     // function correctly via `js_new_function_construct`.
     let user_owns_construction = ctx.import_function_prefixes.contains_key(class_name)
         && !ctx.import_function_v8_specifiers.contains_key(class_name);
-    if !ctx.classes.contains_key(class_name) && !user_owns_construction {
-        if let Some(val) =
+    if !ctx.classes.contains_key(class_name)
+        && !user_owns_construction
+        && let Some(val) =
             super::new_builtin_arms::lower_non_class_new(ctx, class_name, args, group)?
-        {
-            return Ok(val);
-        }
+    {
+        return Ok(val);
     }
 
     // Local class alias rerouting: `let C = SomeClass; new C()` lowers
@@ -1245,31 +1241,34 @@ fn lower_new_impl_inner<'a>(
     // as a hidden backing on `this` (#6710 follow-up).
     let usp_parent_runtime =
         !has_own_ctor && !has_imported_ctor && builtin_parent == Some("URLSearchParams");
-    let inherited_ctor_class: Option<String> = if !has_own_ctor && has_extends {
-        // Walk the inheritance chain to find the closest ancestor with
-        // an explicit ctor — same logic as the body-inlining loop below.
-        let mut walker = class.extends_name.as_deref();
-        let mut found: Option<String> = None;
-        while let Some(pname) = walker {
-            if let Some(parent_class) = ctx.classes.get(pname).copied() {
-                if parent_class.constructor.is_some() {
-                    found = Some(pname.to_string());
+    // Its function runs the whole chain above it, so no body runs in place.
+    let imported_ctor_owner = super::new_helpers::imported_ctor_below_local_parent(ctx, class);
+    let inherited_ctor_class: Option<String> =
+        if !has_own_ctor && has_extends && imported_ctor_owner.is_none() {
+            // Walk the inheritance chain to find the closest ancestor with
+            // an explicit ctor — same logic as the body-inlining loop below.
+            let mut walker = class.extends_name.as_deref();
+            let mut found: Option<String> = None;
+            while let Some(pname) = walker {
+                if let Some(parent_class) = ctx.classes.get(pname).copied() {
+                    if parent_class.constructor.is_some() {
+                        found = Some(pname.to_string());
+                        break;
+                    }
+                    if parent_class.extends_expr.is_some()
+                        && !crate::expr::super_constructor::static_parent_edge(ctx, parent_class)
+                    {
+                        break;
+                    }
+                    walker = parent_class.extends_name.as_deref();
+                } else {
                     break;
                 }
-                if parent_class.extends_expr.is_some()
-                    && !crate::expr::super_constructor::static_parent_edge(ctx, parent_class)
-                {
-                    break;
-                }
-                walker = parent_class.extends_name.as_deref();
-            } else {
-                break;
             }
-        }
-        found
-    } else {
-        None
-    };
+            found
+        } else {
+            None
+        };
     // Issue #740: synthesized `__perry_cap_<id>` ctor params (added by
     // `lower_class_decl` when a class declared inside a function captures
     // outer-scope locals) must be visible to field initializers, since
@@ -1378,9 +1377,6 @@ fn lower_new_impl_inner<'a>(
             ctx.try_depth = caller_try_depth;
             lower_result?;
         }
-        if is_derived_class {
-            crate::expr::this_super_call::pop_shared_super_called_slot(ctx);
-        }
 
         // Restore the enclosing function's local scope.
         if let Some(saved) = saved_scope_for_ctor.take() {
@@ -1391,7 +1387,10 @@ fn lower_new_impl_inner<'a>(
         // inherited constructor and inline it. TypeScript semantics:
         // `class Child extends Parent {}` auto-forwards constructor
         // arguments to the parent constructor.
-        let mut parent_name = class.extends_name.as_deref();
+        let mut parent_name = class
+            .extends_name
+            .as_deref()
+            .filter(|_| imported_ctor_owner.is_none());
         let mut found_inherited_ctor = false;
         while let Some(pname) = parent_name {
             if let Some(parent_class) = ctx.classes.get(pname).copied() {
@@ -1473,9 +1472,6 @@ fn lower_new_impl_inner<'a>(
                     let lower_result = crate::stmt::lower_stmts(ctx, &parent_ctor.body);
                     ctx.try_depth = caller_try_depth;
                     lower_result?;
-                    if parent_is_derived {
-                        crate::expr::this_super_call::pop_shared_super_called_slot(ctx);
-                    }
                     let parent_return = ctx
                         .inline_ctor_return
                         .pop()
@@ -1484,6 +1480,9 @@ fn lower_new_impl_inner<'a>(
                         ctx.block().br(&parent_after_label);
                     }
                     ctx.current_block = parent_after_idx;
+                    if parent_is_derived {
+                        crate::expr::this_super_call::pop_shared_super_called_slot(ctx);
+                    }
                     let parent_raw = ctx.block().load(DOUBLE, &parent_return.result_slot);
                     super::new_helpers::check_derived_completion(
                         ctx,
@@ -1528,28 +1527,26 @@ fn lower_new_impl_inner<'a>(
                 break;
             }
         }
-        if !found_inherited_ctor {
-            if let Some(kind) = node_stream_parent_kind(ctx, class) {
-                let undef_lit =
-                    crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-                let opts_box = lowered_args
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| undef_lit.clone());
-                let runtime_fn = match kind {
-                    "readable" => "js_node_stream_readable_subclass_init",
-                    "duplex" => "js_node_stream_duplex_subclass_init",
-                    "transform" => "js_node_stream_transform_subclass_init",
-                    "passthrough" => "js_node_stream_passthrough_subclass_init",
-                    _ => unreachable!("node stream parent kind {}", kind),
-                };
-                ctx.block().call(
-                    DOUBLE,
-                    runtime_fn,
-                    &[(DOUBLE, &obj_box), (DOUBLE, &opts_box)],
-                );
-                found_inherited_ctor = true;
-            }
+        if !found_inherited_ctor && let Some(kind) = node_stream_parent_kind(ctx, class) {
+            let undef_lit =
+                crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+            let opts_box = lowered_args
+                .first()
+                .cloned()
+                .unwrap_or_else(|| undef_lit.clone());
+            let runtime_fn = match kind {
+                "readable" => "js_node_stream_readable_subclass_init",
+                "duplex" => "js_node_stream_duplex_subclass_init",
+                "transform" => "js_node_stream_transform_subclass_init",
+                "passthrough" => "js_node_stream_passthrough_subclass_init",
+                _ => unreachable!("node stream parent kind {}", kind),
+            };
+            ctx.block().call(
+                DOUBLE,
+                runtime_fn,
+                &[(DOUBLE, &obj_box), (DOUBLE, &opts_box)],
+            );
+            found_inherited_ctor = true;
         }
         // #5137 / #6325 / #6326: implicit-ctor subclass of a native base whose
         // surface perry stamps onto the INSTANCE — `EventEmitter`, `Map`/`Set`,
@@ -1569,23 +1566,20 @@ fn lower_new_impl_inner<'a>(
         // Gated `!has_imported_ctor` so an imported class whose real ctor lives
         // in another module (commander's `Command`) still reaches the
         // imported-ctor fallback below and runs its real `super()`.
-        if !found_inherited_ctor && !has_imported_ctor {
-            if let Some(base) = crate::lower_call::native_instance_base_in_chain(ctx, class) {
-                crate::lower_call::emit_native_instance_base_init(
-                    ctx,
-                    base,
-                    &obj_box,
-                    &lowered_args,
-                );
-                found_inherited_ctor = true;
-            }
+        if !found_inherited_ctor
+            && !has_imported_ctor
+            && let Some(base) = crate::lower_call::native_instance_base_in_chain(ctx, class)
+        {
+            crate::lower_call::emit_native_instance_base_init(ctx, base, &obj_box, &lowered_args);
+            found_inherited_ctor = true;
         }
         // The remaining native builtins require real exotic instances rather
         // than state stamped onto Perry's initially allocated plain object.
         // Invoke their [[Construct]] with this class as newTarget and replace
         // the derived `this` binding with the returned branded value.
-        if !found_inherited_ctor && !has_imported_ctor {
-            if let Some(parent) = builtin_parent.filter(|name| {
+        if !found_inherited_ctor
+            && !has_imported_ctor
+            && let Some(parent) = builtin_parent.filter(|name| {
                 matches!(
                     *name,
                     "ArrayBuffer"
@@ -1613,33 +1607,33 @@ fn lower_new_impl_inner<'a>(
                         | "BigInt64Array"
                         | "BigUint64Array"
                 )
-            }) {
-                lowered_args = refresh_rooted_args(ctx, group)?;
-                let (args_ptr, args_len) = lower_js_args_array(ctx, &lowered_args);
-                let class_id = ctx
-                    .class_ids
-                    .get(class_name)
-                    .copied()
-                    .unwrap_or(0)
-                    .to_string();
-                let name_idx = ctx.strings.intern(parent);
-                let entry = ctx.strings.entry(name_idx);
-                let name_bytes = format!("@{}", entry.bytes_global);
-                let name_len = entry.byte_len.to_string();
-                let constructed = ctx.block().call(
-                    DOUBLE,
-                    "js_builtin_subclass_construct",
-                    &[
-                        (I32, &class_id),
-                        (PTR, &name_bytes),
-                        (I64, &name_len),
-                        (PTR, &args_ptr),
-                        (I64, &args_len),
-                    ],
-                );
-                ctx.block().store(DOUBLE, &constructed, &this_slot);
-                found_inherited_ctor = true;
-            }
+            })
+        {
+            lowered_args = refresh_rooted_args(ctx, group)?;
+            let (args_ptr, args_len) = lower_js_args_array(ctx, &lowered_args);
+            let class_id = ctx
+                .class_ids
+                .get(class_name)
+                .copied()
+                .unwrap_or(0)
+                .to_string();
+            let name_idx = ctx.strings.intern(parent);
+            let entry = ctx.strings.entry(name_idx);
+            let name_bytes = format!("@{}", entry.bytes_global);
+            let name_len = entry.byte_len.to_string();
+            let constructed = ctx.block().call(
+                DOUBLE,
+                "js_builtin_subclass_construct",
+                &[
+                    (I32, &class_id),
+                    (PTR, &name_bytes),
+                    (I64, &name_len),
+                    (PTR, &args_ptr),
+                    (I64, &args_len),
+                ],
+            );
+            ctx.block().store(DOUBLE, &constructed, &this_slot);
+            found_inherited_ctor = true;
         }
         // Issue #573: if the parent walk reached an Error-like built-in
         // without finding any user-class constructor, synthesize the JS
@@ -1832,15 +1826,15 @@ fn lower_new_impl_inner<'a>(
                 // 'type')`, or silently set `type = undefined` → the auth error
                 // was mis-categorized and the login redirect fell back to
                 // `?error=Configuration`.
-                let nt_ref = match ctx.class_ids.get(class_name).copied() {
-                    Some(cid) => crate::expr::emit_class_value_cached(ctx, cid),
-                    None => double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
-                };
-                let nt_save = crate::rooting::new_target_save(ctx, &nt_ref);
+                let nt_save = crate::rooting::new_target_save_for_imported(ctx, class_name, &ctor);
                 // Initializers, argument packing and class-value lookup may
                 // collect. The rooted this-slot also owns any replacement this.
-                call_imported_parent_ctor(ctx, &ctor, lowered_args.len(), group, &this_slot)?;
-                crate::rooting::new_target_restore(ctx, &nt_save);
+                let bound =
+                    call_imported_parent_ctor(ctx, &ctor, lowered_args.len(), group, &this_slot)?;
+                ctx.block().store(DOUBLE, &bound, &this_slot);
+                if let Some(save) = &nt_save {
+                    crate::rooting::new_target_restore(ctx, save);
+                }
             } else if let Some(ctor) = ctx.imported_class_ctors.get(class_name).cloned() {
                 // Pad missing optional args with TAG_UNDEFINED so the constructor
                 // doesn't read garbage from stale registers, and pack the rest
@@ -1864,11 +1858,7 @@ fn lower_new_impl_inner<'a>(
                 // new.target cross-module: bind the runtime cell to the leaf
                 // class ref around the imported ctor call (see the ANCESTOR arm
                 // above for why). This is the direct `new ImportedClass()` case.
-                let nt_ref = match ctx.class_ids.get(class_name).copied() {
-                    Some(cid) => crate::expr::emit_class_value_cached(ctx, cid),
-                    None => double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
-                };
-                let nt_save = crate::rooting::new_target_save(ctx, &nt_ref);
+                let nt_save = crate::rooting::new_target_save_for_imported(ctx, class_name, &ctor);
                 // Read after every collecting preparation step, immediately
                 // before dispatch; obj_box still holds the allocation address.
                 let ctor_this = ctx.block().load(DOUBLE, &this_slot);
@@ -1879,7 +1869,9 @@ fn lower_new_impl_inner<'a>(
                 let mut ctor_args = vec![(DOUBLE, ctor_this.as_str())];
                 ctor_args.extend(marshalled.iter().map(|arg| (DOUBLE, arg.as_str())));
                 let ctor_ret = ctx.block().call(DOUBLE, &ctor.symbol, &ctor_args);
-                crate::rooting::new_target_restore(ctx, &nt_save);
+                if let Some(save) = &nt_save {
+                    crate::rooting::new_target_restore(ctx, save);
+                }
                 ctx.block().store(DOUBLE, &ctor_ret, &ctor_result_slot);
                 found_inherited_ctor = true;
             }
@@ -1938,76 +1930,76 @@ fn lower_new_impl_inner<'a>(
                 .and_then(|owner| ctx.classes.get(owner).copied())
                 .and_then(|owner| owner.extends_name.as_deref())
                 != Some("SharedArrayBuffer");
-        if !found_inherited_ctor && dynamic_parent_owner.is_some() && !parent_is_uncallable_builtin
-        {
-            if let Some(cid) = dynamic_parent_owner
+        if !found_inherited_ctor
+            && dynamic_parent_owner.is_some()
+            && !parent_is_uncallable_builtin
+            && let Some(cid) = dynamic_parent_owner
                 .as_deref()
                 .and_then(|owner| ctx.class_ids.get(owner))
                 .copied()
                 .filter(|c| *c != 0)
-            {
-                let parent_val = ctx.block().call(
-                    DOUBLE,
-                    "js_get_dynamic_parent_value",
-                    &[(I32, &cid.to_string())],
-                );
-                // Same here: the dynamic-parent `super(...)` buffer is filled long
-                // after the allocation, behind further lowering.
-                lowered_args = refresh_rooted_args(ctx, group)?;
-                let (args_ptr, args_len) = if lowered_args.is_empty() {
-                    ("null".to_string(), "0".to_string())
-                } else {
-                    let buf_reg = ctx.func.alloca_entry_array(DOUBLE, lowered_args.len());
-                    for (i, a_val) in lowered_args.iter().enumerate() {
-                        let slot = ctx
-                            .block()
-                            .gep(DOUBLE, &buf_reg, &[(I64, &format!("{}", i))]);
-                        ctx.block().store(DOUBLE, a_val, &slot);
-                    }
-                    let ptr_reg = ctx.block().next_reg();
-                    ctx.block().emit_raw(format!(
-                        "{} = getelementptr [{} x double], ptr {}, i64 0, i64 0",
-                        ptr_reg,
-                        lowered_args.len(),
-                        buf_reg
-                    ));
-                    (ptr_reg, lowered_args.len().to_string())
-                };
-                // Bug #5587: in the no-own-ctor path, `this_stack` was never
-                // pushed for this `new` call, so `last()` would return the
-                // outer function's `this` (or undef at module scope). Use
-                // `obj_box` — the freshly-allocated object — directly.
-                let this_box = obj_box.clone();
-                let nt_save = crate::rooting::new_target_save_for_super(ctx);
-                let construct_site = crate::expr::new_dynamic::construct_site(ctx);
-                let parent_result = ctx.block().call(
-                    DOUBLE,
-                    "js_class_value_super_construct_site",
-                    &[
-                        (DOUBLE, &parent_val),
-                        (DOUBLE, &this_box),
-                        (PTR, &args_ptr),
-                        (I64, &args_len),
-                        (crate::types::PTR, &construct_site),
-                    ],
-                );
-                if let Some(save) = nt_save.as_ref() {
-                    crate::rooting::new_target_restore(ctx, save);
+        {
+            let parent_val = ctx.block().call(
+                DOUBLE,
+                "js_get_dynamic_parent_value",
+                &[(I32, &cid.to_string())],
+            );
+            // Same here: the dynamic-parent `super(...)` buffer is filled long
+            // after the allocation, behind further lowering.
+            lowered_args = refresh_rooted_args(ctx, group)?;
+            let (args_ptr, args_len) = if lowered_args.is_empty() {
+                ("null".to_string(), "0".to_string())
+            } else {
+                let buf_reg = ctx.func.alloca_entry_array(DOUBLE, lowered_args.len());
+                for (i, a_val) in lowered_args.iter().enumerate() {
+                    let slot = ctx
+                        .block()
+                        .gep(DOUBLE, &buf_reg, &[(I64, &format!("{}", i))]);
+                    ctx.block().store(DOUBLE, a_val, &slot);
                 }
-                // A function-valued base constructor can return a replacement
-                // object (notably a Proxy).  The implicit derived constructor
-                // binds that object as `this`; primitives retain the allocation.
-                // Keep the rooted slot authoritative so field initialization and
-                // the final `new` result both use the replacement.
-                let current_this = ctx.block().load(DOUBLE, &this_slot);
-                let effective_this = super::new_helpers::emit_ctor_return_override(
-                    ctx,
-                    &current_this,
-                    &parent_result,
-                    false,
-                );
-                ctx.block().store(DOUBLE, &effective_this, &this_slot);
+                let ptr_reg = ctx.block().next_reg();
+                ctx.block().emit_raw(format!(
+                    "{} = getelementptr [{} x double], ptr {}, i64 0, i64 0",
+                    ptr_reg,
+                    lowered_args.len(),
+                    buf_reg
+                ));
+                (ptr_reg, lowered_args.len().to_string())
+            };
+            // Bug #5587: in the no-own-ctor path, `this_stack` was never
+            // pushed for this `new` call, so `last()` would return the
+            // outer function's `this` (or undef at module scope). Use
+            // `obj_box` — the freshly-allocated object — directly.
+            let this_box = obj_box.clone();
+            let nt_save = crate::rooting::new_target_save_for_super(ctx);
+            let construct_site = crate::expr::new_dynamic::construct_site(ctx);
+            let parent_result = ctx.block().call(
+                DOUBLE,
+                "js_class_value_super_construct_site",
+                &[
+                    (DOUBLE, &parent_val),
+                    (DOUBLE, &this_box),
+                    (PTR, &args_ptr),
+                    (I64, &args_len),
+                    (crate::types::PTR, &construct_site),
+                ],
+            );
+            if let Some(save) = nt_save.as_ref() {
+                crate::rooting::new_target_restore(ctx, save);
             }
+            // A function-valued base constructor can return a replacement
+            // object (notably a Proxy).  The implicit derived constructor
+            // binds that object as `this`; primitives retain the allocation.
+            // Keep the rooted slot authoritative so field initialization and
+            // the final `new` result both use the replacement.
+            let current_this = ctx.block().load(DOUBLE, &this_slot);
+            let effective_this = super::new_helpers::emit_ctor_return_override(
+                ctx,
+                &current_this,
+                &parent_result,
+                false,
+            );
+            ctx.block().store(DOUBLE, &effective_this, &this_slot);
         }
     }
 
@@ -2054,7 +2046,7 @@ fn lower_new_impl_inner<'a>(
             || (class.extends_expr.is_some() && !has_extends)
         {
             apply_field_initializers_recursive(ctx, class_name, FieldInitMode::SelfOnly)?;
-        } else if let Some(stop_at) = inherited_ctor_class {
+        } else if let Some(stop_at) = inherited_ctor_class.or(imported_ctor_owner) {
             apply_field_initializers_recursive(
                 ctx,
                 class_name,
@@ -2075,6 +2067,10 @@ fn lower_new_impl_inner<'a>(
             ctx.block().br(&ret.after_label);
         }
         ctx.current_block = after_idx;
+    }
+    // Every `return` of the body meets here, inside its binding scope.
+    if own_binding.is_some() {
+        crate::expr::this_super_call::pop_shared_super_called_slot(ctx);
     }
 
     // #7154: same re-read as the standalone-symbol path above. The inlined

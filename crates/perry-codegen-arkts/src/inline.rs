@@ -1,5 +1,5 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
+use perry_hir::analysis::remap_local_ids_in_stmts;
 
 /// Phase 2 v6 — discover top-level `let x = state(initial)` declarations
 /// and assign each a synthetic id `__state_<N>`. The initial value is
@@ -16,7 +16,6 @@ use crate::*;
 /// BEFORE the cloned body so collect_const_bindings picks them up the
 /// same way as real top-level lets.
 pub(crate) fn inlined_analysis_init(module: &Module) -> Vec<Stmt> {
-    use perry_hir::analysis::remap_local_ids_in_stmts;
     use perry_hir::types::FuncId;
     use std::collections::HashSet;
 
@@ -74,8 +73,7 @@ pub(crate) fn inlined_analysis_init(module: &Module) -> Vec<Stmt> {
                     continue;
                 }
                 visited.insert(id);
-                let inlined =
-                    inline_one_call(func, args, &mut next_local, &remap_local_ids_in_stmts);
+                let inlined = inline_one_call(func, args, &mut next_local);
                 visited.remove(&id);
                 new_init.extend(inlined);
                 budget -= 1;
@@ -213,7 +211,6 @@ pub(crate) fn inline_calls_in_expr(
     budget: &mut usize,
     hoists: &mut Vec<Stmt>,
 ) {
-    use perry_hir::analysis::remap_local_ids_in_stmts;
     // First descend into sub-expressions (post-order: children inlined
     // first so a call's args might themselves be inlined calls).
     match expr {
@@ -346,7 +343,7 @@ pub(crate) fn inline_calls_in_expr(
         was_unrolled: false,
         construct_only: false,
     };
-    let mut inlined = inline_one_call(&synth_func, &args, next_local, &remap_local_ids_in_stmts);
+    let mut inlined = inline_one_call(&synth_func, &args, next_local);
     let return_remapped = match inlined.last() {
         Some(Stmt::Return(Some(Expr::LocalGet(id)), _)) => *id,
         _ => return,
@@ -361,7 +358,6 @@ pub(crate) fn inline_one_call(
     func: &perry_hir::ir::Function,
     call_args: &[Expr],
     next_local: &mut u32,
-    remap_fn: &dyn Fn(&mut Vec<Stmt>, &HashMap<u32, u32>),
 ) -> Vec<Stmt> {
     let mut local_ids: Vec<u32> = Vec::new();
     for param in &func.params {
@@ -408,7 +404,7 @@ pub(crate) fn inline_one_call(
     // the addMoreBtn lives at the function-body sibling level rather
     // than inside an else block.
     let mut body = rewrite_early_returns(func.body.clone());
-    remap_fn(&mut body, &remap);
+    remap_local_ids_in_stmts(&mut body, &remap);
     // perry-hir's `remap_local_ids_in_stmts` only walks Stmt::Let's init,
     // not the Let's `id` field itself (its #212 design constraint:
     // outer-scope captured ids shouldn't get rewritten when remapping
@@ -541,7 +537,7 @@ pub(crate) fn rewrite_early_returns(stmts: Vec<Stmt>) -> Vec<Stmt> {
 /// LocalGet / LocalSet / Update references — not the declarations.
 /// The inliner needs both: the cloned body's let creates a new binding
 /// and the references to it must agree.
-pub(crate) fn remap_let_ids_in_stmts(stmts: &mut Vec<Stmt>, remap: &HashMap<u32, u32>) {
+pub(crate) fn remap_let_ids_in_stmts(stmts: &mut [Stmt], remap: &HashMap<u32, u32>) {
     for s in stmts.iter_mut() {
         remap_let_ids_in_stmt(s, remap);
     }
@@ -581,10 +577,10 @@ pub(crate) fn remap_let_ids_in_stmt(stmt: &mut Stmt, remap: &HashMap<u32, u32>) 
         } => {
             remap_let_ids_in_stmts(body, remap);
             if let Some(c) = catch {
-                if let Some((id, _)) = &mut c.param {
-                    if let Some(&new_id) = remap.get(id) {
-                        *id = new_id;
-                    }
+                if let Some((id, _)) = &mut c.param
+                    && let Some(&new_id) = remap.get(id)
+                {
+                    *id = new_id;
                 }
                 remap_let_ids_in_stmts(&mut c.body, remap);
             }
@@ -614,10 +610,10 @@ pub(crate) fn collect_local_ids_in_stmts(stmts: &[Stmt], out: &mut Vec<u32>) {
                 collect_local_ids_in_stmts(body, out);
             }
             Stmt::For { init, body, .. } => {
-                if let Some(init_stmt) = init {
-                    if let Stmt::Let { id, .. } = init_stmt.as_ref() {
-                        out.push(*id);
-                    }
+                if let Some(init_stmt) = init
+                    && let Stmt::Let { id, .. } = init_stmt.as_ref()
+                {
+                    out.push(*id);
                 }
                 collect_local_ids_in_stmts(body, out);
             }

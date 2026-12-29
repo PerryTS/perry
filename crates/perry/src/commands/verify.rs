@@ -133,8 +133,8 @@ pub fn run_verify_check(
     let binary_data = fs::read(binary_path)
         .with_context(|| format!("Failed to read {}", binary_path.display()))?;
 
-    use perry_base64::Engine;
-    let b64 = perry_base64::engine::general_purpose::STANDARD.encode(&binary_data);
+    use perry_codec::base64::Engine;
+    let b64 = perry_codec::base64::engine::general_purpose::STANDARD.encode(&binary_data);
 
     // Build config and manifest
     let config_json = serde_json::json!({
@@ -214,22 +214,22 @@ pub fn run_verify_check(
             }
             "running" => {
                 // Print step updates
-                if let OutputFormat::Text = format {
-                    if let Some(ref steps) = status.steps {
-                        for step in steps {
-                            if step.status == "passed" || step.status == "failed" {
-                                let icon = if step.status == "passed" {
-                                    style("✓").green()
-                                } else {
-                                    style("✗").red()
-                                };
-                                eprintln!(
-                                    "    {} {} ({}ms)",
-                                    icon,
-                                    step.name,
-                                    step.duration_ms.unwrap_or(0)
-                                );
-                            }
+                if let OutputFormat::Text = format
+                    && let Some(ref steps) = status.steps
+                {
+                    for step in steps {
+                        if step.status == "passed" || step.status == "failed" {
+                            let icon = if step.status == "passed" {
+                                style("✓").green()
+                            } else {
+                                style("✗").red()
+                            };
+                            eprintln!(
+                                "    {} {} ({}ms)",
+                                icon,
+                                step.name,
+                                step.duration_ms.unwrap_or(0)
+                            );
                         }
                     }
                 }
@@ -262,19 +262,19 @@ fn display_verify_results(status: &VerifyStatusResponse) {
                 step.name,
                 step.duration_ms.unwrap_or(0)
             );
-            if let Some(ref err) = step.error {
-                if !err.is_empty() {
-                    eprint!(" — {}", style(err).red());
-                }
+            if let Some(ref err) = step.error
+                && !err.is_empty()
+            {
+                eprint!(" — {}", style(err).red());
             }
             eprintln!();
         }
     }
 
-    if let Some(ref err) = status.error {
-        if !err.is_empty() {
-            eprintln!("    {}", style(err).red());
-        }
+    if let Some(ref err) = status.error
+        && !err.is_empty()
+    {
+        eprintln!("    {}", style(err).red());
     }
 
     if let Some(ms) = status.duration_ms {

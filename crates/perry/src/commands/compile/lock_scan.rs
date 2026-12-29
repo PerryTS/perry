@@ -46,37 +46,33 @@ pub fn collect_native_archives_for_lock(
     }
 
     for_each_native_library_package(&node_modules, &mut |pkg_dir, pkg_name| {
-        if let Some(manifest) = parse_native_library_manifest(pkg_dir, pkg_name, target)? {
-            if let Some(tc) = manifest.target_config.as_ref() {
-                if !tc.available {
-                    return Ok(());
+        if let Some(manifest) = parse_native_library_manifest(pkg_dir, pkg_name, target)?
+            && let Some(tc) = manifest.target_config.as_ref()
+        {
+            if !tc.available {
+                return Ok(());
+            }
+            if let Some(prebuilt) = tc.prebuilt.as_ref()
+                && prebuilt.exists()
+            {
+                archives.push(ArchiveEntry {
+                    package: manifest.module.clone(),
+                    target_key: derive_target_key(target),
+                    path: prebuilt.clone(),
+                });
+            }
+            for backend in &tc.backends {
+                if !backend.available {
+                    continue;
                 }
-                if let Some(prebuilt) = tc.prebuilt.as_ref() {
-                    if prebuilt.exists() {
-                        archives.push(ArchiveEntry {
-                            package: manifest.module.clone(),
-                            target_key: derive_target_key(target),
-                            path: prebuilt.clone(),
-                        });
-                    }
-                }
-                for backend in &tc.backends {
-                    if !backend.available {
-                        continue;
-                    }
-                    if let Some(prebuilt) = backend.prebuilt.as_ref() {
-                        if prebuilt.exists() {
-                            archives.push(ArchiveEntry {
-                                package: format!(
-                                    "{}:{}",
-                                    manifest.module,
-                                    backend.backend.as_str()
-                                ),
-                                target_key: derive_target_key(target),
-                                path: prebuilt.clone(),
-                            });
-                        }
-                    }
+                if let Some(prebuilt) = backend.prebuilt.as_ref()
+                    && prebuilt.exists()
+                {
+                    archives.push(ArchiveEntry {
+                        package: format!("{}:{}", manifest.module, backend.backend.as_str()),
+                        target_key: derive_target_key(target),
+                        path: prebuilt.clone(),
+                    });
                 }
             }
         }
@@ -195,27 +191,27 @@ pub(crate) fn run_lock_verify_for_compile(
             if !tc.available {
                 continue;
             }
-            if let Some(prebuilt) = tc.prebuilt.as_ref() {
-                if prebuilt.exists() {
-                    archives.push(ArchiveEntry {
-                        package: manifest.module.clone(),
-                        target_key: derive_target_key(target),
-                        path: prebuilt.clone(),
-                    });
-                }
+            if let Some(prebuilt) = tc.prebuilt.as_ref()
+                && prebuilt.exists()
+            {
+                archives.push(ArchiveEntry {
+                    package: manifest.module.clone(),
+                    target_key: derive_target_key(target),
+                    path: prebuilt.clone(),
+                });
             }
             for backend in &tc.backends {
                 if !backend.available {
                     continue;
                 }
-                if let Some(prebuilt) = backend.prebuilt.as_ref() {
-                    if prebuilt.exists() {
-                        archives.push(ArchiveEntry {
-                            package: format!("{}:{}", manifest.module, backend.backend.as_str()),
-                            target_key: derive_target_key(target),
-                            path: prebuilt.clone(),
-                        });
-                    }
+                if let Some(prebuilt) = backend.prebuilt.as_ref()
+                    && prebuilt.exists()
+                {
+                    archives.push(ArchiveEntry {
+                        package: format!("{}:{}", manifest.module, backend.backend.as_str()),
+                        target_key: derive_target_key(target),
+                        path: prebuilt.clone(),
+                    });
                 }
             }
         }

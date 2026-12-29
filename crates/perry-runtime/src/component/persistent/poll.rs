@@ -103,17 +103,16 @@ fn complete(
             interface,
             function,
         } = &kind
+            && reply["returned"] == true
         {
-            if reply["returned"] == true {
-                let world = unsafe { &(*context::get(component.get_nanbox_f64())).world };
-                let signature = context::signature(world, "exports", interface, function);
-                result.set_nanbox_f64(value::decode(
-                    &reply["value"],
-                    &signature["result"],
-                    world,
-                    component.get_nanbox_f64(),
-                ));
-            }
+            let world = unsafe { &(*context::get(component.get_nanbox_f64())).world };
+            let signature = context::signature(world, "exports", interface, function);
+            result.set_nanbox_f64(value::decode(
+                &reply["value"],
+                &signature["result"],
+                world,
+                component.get_nanbox_f64(),
+            ));
         }
         if let ReplyKind::Create { schema } = &kind {
             result.set_nanbox_f64(super::super::producer::decode(
@@ -245,16 +244,16 @@ fn complete(
             escaped = Some(error.get_nanbox_f64());
         } else {
             remember(component.get_nanbox_f64(), origin, error.get_nanbox_f64());
-            if public {
-                if let Err(error) = frame.run_cleanup(|| {
+            if public
+                && let Err(error) = frame.run_cleanup(|| {
                     crate::promise::js_promise_reject(
                         pointer(promise.get_nanbox_f64()),
                         records::get(row.get_nanbox_f64(), records::ERROR),
                     );
                     undefined()
-                }) {
-                    escaped = Some(error.value());
-                }
+                })
+            {
+                escaped = Some(error.value());
             }
         }
     }
@@ -289,11 +288,11 @@ fn complete(
             reply["value"]["closed"] == true,
         );
     }
-    if matches!(kind, ReplyKind::Read { .. } | ReplyKind::Write { .. }) {
-        if crate::promise::js_value_is_promise(promise.get_nanbox_f64()) != 0 {
-            cleanup::unregister(component.get_nanbox_f64(), promise.get_nanbox_f64());
-            crate::promise::operation_owner::clear(pointer(promise.get_nanbox_f64()));
-        }
+    if matches!(kind, ReplyKind::Read { .. } | ReplyKind::Write { .. })
+        && crate::promise::js_value_is_promise(promise.get_nanbox_f64()) != 0
+    {
+        cleanup::unregister(component.get_nanbox_f64(), promise.get_nanbox_f64());
+        crate::promise::operation_owner::clear(pointer(promise.get_nanbox_f64()));
     }
     // Rejections consume their original callback error. Background work can
     // record a new error only while the invocation remains retained.
@@ -378,11 +377,11 @@ pub(super) fn reject_pending(component: f64, message: &str) {
             continue;
         }
         // complete uses normal hooks, then a cleanup fallback when they throw.
-        if let Err(error) = complete(component.get_nanbox_f64(), *id, &reply, &batch) {
-            if !failed {
-                first.set_nanbox_f64(error);
-                failed = true;
-            }
+        if let Err(error) = complete(component.get_nanbox_f64(), *id, &reply, &batch)
+            && !failed
+        {
+            first.set_nanbox_f64(error);
+            failed = true;
         }
     }
     drop((ids, reply, batch));
@@ -567,11 +566,11 @@ pub(super) fn cycle(component: f64) -> bool {
             // A JavaScript exception recorded before delivery (an import that
             // threw or rejected) caused the failure; a trap gets its error here.
             let raised = first_error(component.get_nanbox_f64(), id).is_some();
-            if let Err(error) = complete(component.get_nanbox_f64(), id, &event, &primary) {
-                if !failed {
-                    first.set_nanbox_f64(error);
-                    failed = true;
-                }
+            if let Err(error) = complete(component.get_nanbox_f64(), id, &event, &primary)
+                && !failed
+            {
+                first.set_nanbox_f64(error);
+                failed = true;
             }
             delivered_failure |= observed
                 && (native_failure || first_error(component.get_nanbox_f64(), id).is_some());
@@ -599,11 +598,9 @@ pub(super) fn cycle(component: f64) -> bool {
                 if let Err(error) = rejected {
                     first.set_nanbox_f64(error.value());
                     failed = true;
-                } else if !delivered_failure {
-                    if let Err(error) = disposed {
-                        first.set_nanbox_f64(error);
-                        failed = true;
-                    }
+                } else if !delivered_failure && let Err(error) = disposed {
+                    first.set_nanbox_f64(error);
+                    failed = true;
                 }
             }
         }
@@ -659,11 +656,11 @@ pub(super) fn cycle(component: f64) -> bool {
         }
         undefined()
     });
-    if let Err(error) = outcome {
-        if !failed {
-            first.set_nanbox_f64(error.value());
-            failed = true;
-        }
+    if let Err(error) = outcome
+        && !failed
+    {
+        first.set_nanbox_f64(error.value());
+        failed = true;
     }
     unsafe {
         (*state(component.get_nanbox_f64())).polling = false;

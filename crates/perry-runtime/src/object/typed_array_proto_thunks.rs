@@ -678,7 +678,7 @@ unsafe fn uint8_includes(addr: usize, args: crate::gc::RootedArgs<'_>) -> f64 {
     let Some(needle) = args.first().and_then(uint8_search_needle) else {
         // `includes` reads with [[Get]], so an index the buffer lost reads
         // `undefined` and matches an `undefined` needle.
-        let undefined_needle = args.first().is_none_or(|v| is_undefined_arg(v));
+        let undefined_needle = args.first().is_none_or(is_undefined_arg);
         return bool_value(undefined_needle && start.max(end) < len);
     };
     bool_value((start..end).any(|i| uint8_get(addr, i) == needle))
@@ -703,6 +703,10 @@ unsafe fn uint8_join(addr: usize, separator_value: f64, len: usize) -> f64 {
     let separator = if is_undefined_arg(separator_value) {
         b",".to_vec()
     } else {
+        // `ToString(separator)`: a Symbol is a TypeError, not "Symbol(…)".
+        if crate::symbol::js_is_symbol(separator_value) != 0 {
+            crate::collection_iter::throw_type_error("Cannot convert a Symbol value to a string");
+        }
         let separator = crate::value::js_jsvalue_to_string(separator_value);
         crate::string::string_as_bytes(separator as *const crate::string::StringHeader).to_vec()
     };
@@ -854,7 +858,7 @@ impl<'s> RootedUint8Buffer<'s> {
 /// the fix the same seed runs to completion with the instrument's own liveness
 /// verdict showing the subject was live: `safepoints=5306
 /// scheduled_collections=5306 copying_minors=5306 moved_objects=25760`.
-
+///
 /// #8180: each type also carries the closure's dispatch strategy, resolved
 /// ONCE for the whole loop (`closure/dispatch/direct.rs`) instead of
 /// re-derived per element by `js_closure_callN`.
@@ -1503,15 +1507,15 @@ pub(super) extern "C" fn ta_last_index_of_thunk(
     unsafe {
         let args = first_arg_with_rest(search_element, rest);
         #[cfg(feature = "native-host-objects")]
-        if crate::gc::host_active() {
-            if let Some(value) = super::global_this::host_binary_intrinsics::dispatch_typed_method(
+        if crate::gc::host_active()
+            && let Some(value) = super::global_this::host_binary_intrinsics::dispatch_typed_method(
                 _c,
                 this,
                 "lastIndexOf",
                 &args,
-            ) {
-                return value;
-            }
+            )
+        {
+            return value;
         }
         brand_then_dispatch(this, "lastIndexOf", &args)
     }
@@ -1526,12 +1530,12 @@ pub(super) extern "C" fn ta_reduce_thunk(
     unsafe {
         let args = first_arg_with_rest(callback, rest);
         #[cfg(feature = "native-host-objects")]
-        if crate::gc::host_active() {
-            if let Some(value) = super::global_this::host_binary_intrinsics::dispatch_typed_method(
+        if crate::gc::host_active()
+            && let Some(value) = super::global_this::host_binary_intrinsics::dispatch_typed_method(
                 _c, this, "reduce", &args,
-            ) {
-                return value;
-            }
+            )
+        {
+            return value;
         }
         brand_then_dispatch(this, "reduce", &args)
     }
@@ -1546,15 +1550,15 @@ pub(super) extern "C" fn ta_reduce_right_thunk(
     unsafe {
         let args = first_arg_with_rest(callback, rest);
         #[cfg(feature = "native-host-objects")]
-        if crate::gc::host_active() {
-            if let Some(value) = super::global_this::host_binary_intrinsics::dispatch_typed_method(
+        if crate::gc::host_active()
+            && let Some(value) = super::global_this::host_binary_intrinsics::dispatch_typed_method(
                 _c,
                 this,
                 "reduceRight",
                 &args,
-            ) {
-                return value;
-            }
+            )
+        {
+            return value;
         }
         brand_then_dispatch(this, "reduceRight", &args)
     }

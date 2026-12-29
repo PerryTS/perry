@@ -49,7 +49,6 @@ impl<'a> Gen<'a> {
     /// generation solves online, so a `Store` already applies to what `recv`
     /// holds, and a site marked afterwards would also count as a
     /// post-construction writer of those instances.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn store_phased(
         &mut self,
         fx: &Fx,
@@ -101,7 +100,7 @@ impl<'a> Gen<'a> {
     }
 
     /// Element stores have no construction phase.
-    pub(super) fn store_elem(
+    pub(crate) fn store_elem(
         &mut self,
         fx: &Fx,
         recv: NodeId,

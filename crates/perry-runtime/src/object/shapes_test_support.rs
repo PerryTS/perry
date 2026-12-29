@@ -111,10 +111,10 @@ fn test_index_len_at(inner: &ShapeTableInner, keys_id: usize) -> Option<u32> {
     }
     let mut found = None;
     crate::object::canonical_keys::for_each_list_shapes(|_, addr, list| {
-        if addr == keys_id {
-            if let Some(index) = &list.index {
-                found = Some(index.indexed_len);
-            }
+        if addr == keys_id
+            && let Some(index) = &list.index
+        {
+            found = Some(index.indexed_len);
         }
     });
     found

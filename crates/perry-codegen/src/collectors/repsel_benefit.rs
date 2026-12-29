@@ -41,9 +41,9 @@ const TOWER_ROUTE_MIN_FIELD_SITES: u32 = 2;
 /// refusing a route rather than taking one:
 ///
 /// * a site inside a loop is counted once, though it is paid per iteration;
-/// A direct `this.other()` call counts when `other` also has a proven-receiver
-/// clone: the caller clone routes that nested boundary directly, deleting the
-/// public body's method guard in addition to its own field sites.
+///   A direct `this.other()` call counts when `other` also has a proven-receiver
+///   clone: the caller clone routes that nested boundary directly, deleting the
+///   public body's method guard in addition to its own field sites.
 fn proven_receiver_clone_benefit_sites(
     method: &Function,
     chain_fields: &HashSet<String>,

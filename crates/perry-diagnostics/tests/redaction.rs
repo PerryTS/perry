@@ -14,7 +14,7 @@
 //!    a. redact successfully,
 //!    b. produce the expected placeholders,
 //!    c. NOT contain any of the forbidden substrings (the raw identifiers,
-//!       string contents, etc.).
+//!    string contents, etc.).
 //!
 //! 2. `reject_corpus` — table of inputs that should already be rejected
 //!    (defence in depth: even if someone wires a future variant that
@@ -22,8 +22,8 @@
 
 use perry_diagnostics::DiagnosticCode;
 use perry_diagnostics::compat_report::{
-    CompatibilityReport, MAX_SNIPPET_LEN, RedactionError, ReportCategory, ReportStage,
-    redact_snippet,
+    CompatibilityReport, MAX_SNIPPET_LEN, PendingReport, RedactionError, ReportCategory,
+    ReportClient, ReportStage, redact_snippet,
 };
 
 struct RedactCase {
@@ -221,7 +221,7 @@ fn redact_long_input_truncates_with_ellipsis() {
     // 300 distinct keyword tokens (each token is the preserved keyword
     // `let` — preserved idents survive verbatim, so the redacted output
     // stays long enough to exceed MAX_SNIPPET_LEN and trigger truncation).
-    let long: String = std::iter::repeat("let ").take(80).collect();
+    let long: String = std::iter::repeat_n("let ", 80).collect();
     let r = redact_snippet(&long).unwrap();
     assert!(
         r.chars().count() <= MAX_SNIPPET_LEN,
@@ -244,19 +244,31 @@ fn redact_empty_input_is_rejected() {
     ));
 }
 
+fn pending(raw_snippet: &str, ts_feature: Option<&str>) -> PendingReport {
+    PendingReport {
+        code: DiagnosticCode::UnsupportedExpression,
+        category: ReportCategory::GapCategorical,
+        stage: ReportStage::HirLower,
+        raw_snippet: raw_snippet.into(),
+        ts_feature: ts_feature.map(Into::into),
+        node_api: None,
+    }
+}
+
+fn client(client_id: &str, perry_version: &str, os: &str) -> ReportClient {
+    ReportClient {
+        client_id: client_id.into(),
+        perry_version: perry_version.into(),
+        os: os.into(),
+        node_target: "20".into(),
+    }
+}
+
 #[test]
 fn build_report_rejects_when_redaction_would_fail_on_empty() {
     let r = CompatibilityReport::build(
-        DiagnosticCode::UnsupportedExpression,
-        ReportCategory::GapCategorical,
-        ReportStage::HirLower,
-        "",
-        "client".into(),
-        "0.0.0".into(),
-        "darwin-arm64".into(),
-        "20".into(),
-        None,
-        None,
+        pending("", None),
+        &client("client", "0.0.0", "darwin-arm64"),
     );
     assert!(matches!(r, Err(RedactionError::EmptyAfterRedaction)));
 }
@@ -264,16 +276,8 @@ fn build_report_rejects_when_redaction_would_fail_on_empty() {
 #[test]
 fn build_report_succeeds_with_clean_snippet() {
     let r = CompatibilityReport::build(
-        DiagnosticCode::UnsupportedExpression,
-        ReportCategory::GapCategorical,
-        ReportStage::HirLower,
-        "const x = await foo();",
-        "client-uuid".into(),
-        "0.5.1000".into(),
-        "darwin-arm64".into(),
-        "20".into(),
-        Some("await-in-non-async".into()),
-        None,
+        pending("const x = await foo();", Some("await-in-non-async")),
+        &client("client-uuid", "0.5.1000", "darwin-arm64"),
     )
     .expect("clean snippet must redact");
     assert_eq!(r.code, "UnsupportedExpression");
@@ -294,29 +298,13 @@ fn deterministic_hash_for_same_redacted_input() {
     // Two different raw inputs that redact to the same shape must produce
     // the same snippet_hash, so server-side dedup works.
     let a = CompatibilityReport::build(
-        DiagnosticCode::UnsupportedExpression,
-        ReportCategory::GapCategorical,
-        ReportStage::HirLower,
-        "const userA = doStuff();",
-        "c".into(),
-        "0".into(),
-        "linux".into(),
-        "20".into(),
-        None,
-        None,
+        pending("const userA = doStuff();", None),
+        &client("c", "0", "linux"),
     )
     .unwrap();
     let b = CompatibilityReport::build(
-        DiagnosticCode::UnsupportedExpression,
-        ReportCategory::GapCategorical,
-        ReportStage::HirLower,
-        "const userB = doStuff();",
-        "c".into(),
-        "0".into(),
-        "linux".into(),
-        "20".into(),
-        None,
-        None,
+        pending("const userB = doStuff();", None),
+        &client("c", "0", "linux"),
     )
     .unwrap();
     // Identifiers anonymize to <id1>/<id2> in the same positions, so the

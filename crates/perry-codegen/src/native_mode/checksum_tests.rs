@@ -52,9 +52,9 @@ fn instructions(object: &[u8], triple: &str) -> usize {
             |w: &&[u8]| w[0] == 0xf2 && w[1] & 0xf8 == 0x48 && w[2..] == [0x0f, 0x38, 0xf1];
         return object.windows(5).filter(is_crc).count();
     }
-    let words = object.chunks_exact(4);
-    let is_crc32cx = |word: &&[u8]| {
-        let word = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+    let words = object.as_chunks::<4>().0.iter();
+    let is_crc32cx = |word: &&[u8; 4]| {
+        let word = u32::from_le_bytes(**word);
         word & 0xffe0_fc00 == 0x9ac0_5c00
     };
     words.filter(is_crc32cx).count()
@@ -100,6 +100,8 @@ fn the_processor_says_whether_it_has_the_instruction() {
         ("arm64_32-apple-watchos10.0", "", false),
         ("armv7-unknown-linux-gnueabihf", "", false),
     ] {
+        // LLVM-C.dll cannot be asked, so a Windows host knows only the x86-64 levels.
+        let has = has && (!cfg!(windows) || cpu.starts_with("x86-64-v"));
         assert_eq!(
             cpu_has_crc32c(triple, cpu).expect(cpu),
             has,

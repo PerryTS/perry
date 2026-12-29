@@ -63,6 +63,7 @@ fn ensure_runtime_archives() {
             .current_dir(workspace_root())
             .env("CARGO_TARGET_DIR", wasm_host_target_dir())
             .arg("build")
+            .arg("--profile=dev")
             .arg("-p")
             .arg("perry-runtime-static")
             .arg("-p")

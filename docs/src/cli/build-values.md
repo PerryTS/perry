@@ -61,8 +61,7 @@ perry compile src/index.js --source-root "$PWD" -o app
 A module at `<DIR>/a/b.js` now sees `/a/b.js`. `--source-root-target /srv/app`
 makes it `/srv/app/a/b.js`, and `--source-root-target @entry` uses the directory
 in which the program is when it runs. A module outside `<DIR>` keeps its real path,
-with a warning. `PERRY_SOURCE_ROOT` and `PERRY_SOURCE_ROOT_TARGET` do the same as
-the flags.
+with a warning.
 
 Which files the compiler reads, its own messages and `--debug-symbols` do not
 change.

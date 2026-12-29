@@ -76,10 +76,12 @@ pub(crate) fn raise(cm: &mut CrossModuleCtx, f: &Function) {
         {
             continue;
         }
-        if let Some(&(lo, hi)) = ranges.get(&p.id) {
-            if -SAFE <= lo && lo <= hi && hi <= SAFE {
-                plan.reps[i] = SpecParamRep::IntOrUndefined { lo, hi };
-            }
+        if let Some(&(lo, hi)) = ranges.get(&p.id)
+            && -SAFE <= lo
+            && lo <= hi
+            && hi <= SAFE
+        {
+            plan.reps[i] = SpecParamRep::IntOrUndefined { lo, hi };
         }
     }
 }

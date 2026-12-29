@@ -121,7 +121,7 @@ pub(crate) unsafe fn set_elements_head(obj: *mut ObjectHeader, elements: *mut Ar
     // A1_UNPROVEN: record-first: layout word of the Array-subclass instance (kind-A/B question for S0f).
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
     debug_assert!(!meta.is_null());
-    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).elements) as *const u64);
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).elements));
     // GC_STORE_AUDIT(BARRIERED): meta-record child edge, stored exactly as
     // `reserve_object_spill` stores `spill`.
     (*meta).elements = elements as u64;
@@ -256,7 +256,7 @@ impl ElementsView {
         Self {
             owner,
             store: elements,
-            ptr: crate::array::array_elements_ptr(elements) as *mut u64,
+            ptr: crate::array::array_elements_ptr(elements),
             count: (*elements).length,
             plain: false,
         }
@@ -315,10 +315,10 @@ pub(crate) unsafe fn own_elements(addr: usize) -> Option<ElementsView> {
         return None;
     }
     let obj = raw as *mut ObjectHeader;
-    if header._reserved & crate::gc::OBJ_FLAG_ARGUMENTS != 0 {
-        if let Some(view) = arguments_view(obj, header.size) {
-            return Some(view);
-        }
+    if header._reserved & crate::gc::OBJ_FLAG_ARGUMENTS != 0
+        && let Some(view) = arguments_view(obj, header.size)
+    {
+        return Some(view);
     }
     let plain = super::plain_elements::store_of(obj);
     if !plain.is_null() {
@@ -428,7 +428,7 @@ pub(crate) fn key_of_value(key: f64) -> Option<ElementsKey> {
     let js = crate::JSValue::from_bits(key.to_bits());
     if js.is_number() {
         let n = js.as_number();
-        if n.is_finite() && n >= 0.0 && n < 4_294_967_295.0 && n.fract() == 0.0 {
+        if n.is_finite() && (0.0..4_294_967_295.0).contains(&n) && n.fract() == 0.0 {
             return Some(ElementsKey::Index(n as u32));
         }
         return None;
@@ -444,7 +444,7 @@ pub(crate) fn key_of_value(key: f64) -> Option<ElementsKey> {
 
 #[inline]
 unsafe fn slot_bits(elements: *const ArrayHeader, index: u32) -> u64 {
-    *crate::array::array_elements_ptr(elements as *const ArrayHeader)
+    *crate::array::array_elements_ptr(elements)
         .cast::<u64>()
         .add(index as usize)
 }
@@ -773,7 +773,7 @@ pub(super) fn elements_index_get(elements: *const ArrayHeader, index: u32) -> Op
         if index >= (*elements).length {
             return None;
         }
-        let slot = crate::array::array_elements_ptr(elements as *const ArrayHeader)
+        let slot = crate::array::array_elements_ptr(elements)
             .cast::<u64>()
             .add(index as usize);
         let bits = *slot;

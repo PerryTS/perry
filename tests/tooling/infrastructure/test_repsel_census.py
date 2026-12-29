@@ -21,7 +21,7 @@ if sys.version_info < (3, 11):
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SCRIPT_PATH = REPO_ROOT / "scripts" / "compiler_output_regression.py"
+SCRIPT_PATH = REPO_ROOT / "scripts/test" / "compiler_output_regression.py"
 
 SPEC = importlib.util.spec_from_file_location("compiler_output_regression", SCRIPT_PATH)
 assert SPEC is not None
@@ -303,13 +303,13 @@ class AnalysisReach(unittest.TestCase):
 
     def test_the_allowlist_lives_in_code_not_the_regenerable_baseline(self):
         """`--update` must not be able to widen it — same rule as LIVENESS_FLOORS."""
-        baseline = json.loads((REPO_ROOT / "benchmarks/repsel_census/baseline.json").read_text())
+        baseline = json.loads((REPO_ROOT / "benchmarks/gates/repsel_census/baseline.json").read_text())
         for workload in baseline["workloads"]:
             self.assertNotIn("zero_candidates_ok", workload)
 
     def test_the_shipped_baseline_has_no_unexplained_zero_candidate_workload(self):
         """The state this gate exists to prevent must not be in the baseline."""
-        baseline = json.loads((REPO_ROOT / "benchmarks/repsel_census/baseline.json").read_text())
+        baseline = json.loads((REPO_ROOT / "benchmarks/gates/repsel_census/baseline.json").read_text())
         observed = {
             w["name"]: {"counts": {}, "candidates": w["candidates"]}
             for w in baseline["workloads"]
@@ -496,11 +496,11 @@ class Consumption(unittest.TestCase):
         consumption would rewrite itself into a permanently-green gate.
         """
         source = (
-            CENSUS.REPO_ROOT / "scripts/compiler_output_harness/repsel_census.py"
+            CENSUS.REPO_ROOT / "scripts/test/compiler_output_harness/repsel_census.py"
         ).read_text(encoding="utf-8")
         self.assertIn("CONSUMPTION_INSTRUMENTED: dict[str, str] = {", source)
         baseline = json.loads(
-            (CENSUS.REPO_ROOT / "benchmarks/repsel_census/baseline.json").read_text()
+            (CENSUS.REPO_ROOT / "benchmarks/gates/repsel_census/baseline.json").read_text()
         )
         self.assertNotIn("consumption_instrumented", baseline)
 
@@ -590,11 +590,11 @@ class Consumption(unittest.TestCase):
 
     def test_the_site_registry_lives_in_code_not_the_baseline(self):
         source = (
-            CENSUS.REPO_ROOT / "scripts/compiler_output_harness/repsel_census.py"
+            CENSUS.REPO_ROOT / "scripts/test/compiler_output_harness/repsel_census.py"
         ).read_text(encoding="utf-8")
         self.assertIn("CONSUMPTION_SITES: dict[str, str] = {", source)
         baseline = json.loads(
-            (CENSUS.REPO_ROOT / "benchmarks/repsel_census/baseline.json").read_text()
+            (CENSUS.REPO_ROOT / "benchmarks/gates/repsel_census/baseline.json").read_text()
         )
         self.assertNotIn("consumption_sites_registry", baseline)
 
@@ -607,7 +607,7 @@ class Consumption(unittest.TestCase):
         needing a compiler.
         """
         baseline = json.loads(
-            (CENSUS.REPO_ROOT / "benchmarks/repsel_census/baseline.json").read_text()
+            (CENSUS.REPO_ROOT / "benchmarks/gates/repsel_census/baseline.json").read_text()
         )
         seen: set[str] = set()
         for w in baseline["workloads"]:
@@ -628,7 +628,7 @@ class Consumption(unittest.TestCase):
         died.
         """
         baseline = json.loads(
-            (CENSUS.REPO_ROOT / "benchmarks/repsel_census/baseline.json").read_text()
+            (CENSUS.REPO_ROOT / "benchmarks/gates/repsel_census/baseline.json").read_text()
         )
         floors = {w["name"]: w["floors"] for w in baseline["workloads"]}
         selected = sum(f.get("ptr-shape", 0) for f in floors.values())

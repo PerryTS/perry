@@ -152,7 +152,7 @@ fn intrinsic_view(module: &perry_hir::Module) -> Option<perry_hir::Module> {
         return None;
     }
     let mut view = module.clone();
-    let _ = perry_hir::namespace_pairs::take_intrinsic_arms(&mut view);
+    perry_hir::namespace_pairs::take_intrinsic_arms(&mut view);
     Some(view)
 }
 

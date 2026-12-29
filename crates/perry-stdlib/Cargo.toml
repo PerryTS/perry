@@ -26,7 +26,7 @@ default = ["full"]
 #
 # No tokio anywhere: the `async-runtime` feature (tokio's current-thread
 # runtime, `common::tokio_bridge`) was deleted by the final tokio lane, and
-# `full` lost it with it. `scripts/tokio_inventory.py` gates that tokio never
+# `full` lost it with it. `scripts/check/tokio_inventory.py` gates that tokio never
 # comes back into this crate or `Cargo.lock`.
 # `full` also carries the `external-*` adapters for the routed wrappers
 # (perry-ext-net / -http / -ws / -zlib). Each is installed only for a program
@@ -188,9 +188,9 @@ sqlite-owner-bench = ["database-sqlite"]
 # bindings so the well-known flip (#466 Phase 4 step 2) can route them
 # to perry-ext-bcrypt / perry-ext-argon2 without taking the rest of
 # the crypto surface offline.
-crypto = ["dep:getrandom", "dep:sha2", "dep:openssl-sys", "dep:sha1", "dep:shake", "dep:sha3_010", "dep:sha3-utils", "dep:md-5", "dep:ripemd", "dep:perry-hex", "dep:hmac", "dep:aes", "dep:cbc", "dep:ecb", "dep:ctr", "dep:scrypt", "dep:pbkdf2", "dep:x25519-dalek", "dep:x448", "dep:ed25519-dalek", "dep:ed448-goldilocks", "dep:aes-gcm", "dep:chacha20poly1305", "dep:chacha20", "dep:poly1305", "dep:ghash", "dep:aes-kw", "dep:hkdf", "dep:p256", "dep:p384", "dep:p521", "dep:k256", "dep:rsa", "dep:pkcs1", "dep:pkcs8", "dep:num-bigint", "dep:x509-cert", "dep:ml-kem", "dep:ml-dsa", "dep:zeroize", "async-bridge", "bundled-bcrypt", "bundled-argon2"]
+crypto = ["dep:getrandom", "dep:sha2", "dep:openssl-sys", "dep:sha1", "dep:shake", "dep:sha3_010", "dep:sha3-utils", "dep:md-5", "dep:ripemd", "dep:hmac", "dep:aes", "dep:cbc", "dep:ecb", "dep:ctr", "dep:scrypt", "dep:pbkdf2", "dep:x25519-dalek", "dep:x448", "dep:ed25519-dalek", "dep:ed448-goldilocks", "dep:aes-gcm", "dep:chacha20poly1305", "dep:chacha20", "dep:poly1305", "dep:ghash", "dep:aes-kw", "dep:hkdf", "dep:p256", "dep:p384", "dep:p521", "dep:k256", "dep:rsa", "dep:pkcs1", "dep:pkcs8", "dep:num-bigint", "dep:x509-cert", "dep:ml-kem", "dep:ml-dsa", "dep:zeroize", "dep:argon2", "async-bridge", "bundled-bcrypt", "bundled-argon2"]
 bundled-bcrypt = ["dep:perry-ext-bcrypt", "async-bridge"]
-bundled-argon2 = ["dep:argon2", "async-bridge"]
+bundled-argon2 = ["dep:perry-ext-argon2", "async-bridge"]
 
 # Compression features select the sole ext-zlib provider in default and
 # optimized builds. Codec feature detection retains the existing public
@@ -229,6 +229,7 @@ async-bridge = []
 container = ["dep:perry-container-compose", "async-bridge"]
 
 [dependencies]
+perry-ext-argon2 = { workspace = true, optional = true }
 perry-ext-bcrypt = { workspace = true, optional = true }
 # The server TLS configuration `tls` shares with `https` and `http2`.
 perry-ext-net = { workspace = true, optional = true }
@@ -299,7 +300,6 @@ sha3_010 = { package = "sha3", version = "0.10", optional = true, default-featur
 sha3-utils = { version = "0.5", optional = true }
 md-5 = { version = "0.11", optional = true }
 ripemd = { version = "0.2", optional = true }
-perry-hex = { workspace = true, optional = true }
 hmac = { version = "0.13", optional = true }
 # Clears native copies of key material on drop (#15740); already in the graph via RustCrypto.
 zeroize = { version = "1.9", optional = true }
@@ -326,7 +326,7 @@ ctr = { version = "0.10", optional = true }
 scrypt = { version = "0.12", optional = true }
 pbkdf2 = { version = "0.13", features = ["hmac"], optional = true }
 argon2 = { version = "0.6", optional = true }
-perry-base64.workspace = true
+perry-codec.workspace = true
 x25519-dalek = { version = "3.0", features = ["static_secrets"], optional = true }
 x448 = { version = "0.14.0-pre.9", features = ["static_secrets"], optional = true }
 ed25519-dalek = { version = "3.0", optional = true }

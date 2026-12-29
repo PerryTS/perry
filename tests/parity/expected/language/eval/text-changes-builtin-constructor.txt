@@ -1,0 +1,21 @@
+TypeError: Cannot replace built-in member Map.prototype.constructor: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+true
+TypeError: Cannot replace built-in member Array.prototype.constructor: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+true
+TypeError: Cannot redefine built-in member Date.prototype.constructor: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+TypeError: Cannot redefine built-in member URL.prototype.constructor: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+TypeError: Cannot redefine built-in member Uint8Array.prototype.constructor: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+false
+TypeError: Cannot redefine built-in member RangeError.prototype.constructor: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+TypeError: Cannot redefine built-in member RegExp.prototype.constructor: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+TypeError: Cannot delete built-in member Promise.prototype.constructor: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+TypeError: Cannot replace built-in member String.prototype.constructor: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+TypeError: Cannot add member Math.constructor: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+TypeError: Cannot change the prototype of built-in Uint8Array.prototype: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+TypeError: Cannot change the prototype of built-in RangeError.prototype: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+undefined undefined true
+8
+true
+true
+2
+true

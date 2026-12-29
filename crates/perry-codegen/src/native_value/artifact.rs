@@ -575,10 +575,10 @@ fn collect_pod_layouts(records: &[NativeRepRecord]) -> Vec<PodLayoutManifest> {
     let mut seen = std::collections::HashSet::new();
     let mut layouts = Vec::new();
     for record in records {
-        if let Some(layout) = record.pod_layout.as_ref() {
-            if seen.insert(layout.layout_id.clone()) {
-                layouts.push(layout.clone());
-            }
+        if let Some(layout) = record.pod_layout.as_ref()
+            && seen.insert(layout.layout_id.clone())
+        {
+            layouts.push(layout.clone());
         }
     }
     layouts

@@ -336,7 +336,7 @@ pub(crate) fn call_live(
         if let Some(save) = save.as_ref() {
             crate::rooting::new_target_restore(ctx, save);
         }
-        bind(ctx, &result);
+        bind(ctx, &result)?;
         crate::lower_call::apply_field_initializers_recursive(
             ctx,
             &class.name,
@@ -416,13 +416,15 @@ pub(crate) fn forwarded_list(
     })
 }
 
-pub(crate) fn bind(ctx: &mut FnCtx<'_>, result: &str) {
-    super::this_super_call::bind_derived_this_after_super(ctx);
-    if let Some(slot) = ctx.this_stack.last().cloned() {
-        let this = ctx.block().load(DOUBLE, &slot);
-        let value = crate::lower_call::emit_ctor_return_override(ctx, &this, result, false);
-        ctx.block().store(DOUBLE, &value, &slot);
-    }
+/// Bind `this` to what the parent constructor returned: `result` when it is an
+/// object, the instance otherwise.
+pub(crate) fn bind(ctx: &mut FnCtx<'_>, result: &str) -> Result<()> {
+    let Some(slot) = ctx.this_stack.last().cloned() else {
+        return super::this_super_call::bind_derived_this_after_super(ctx);
+    };
+    let this = ctx.block().load(DOUBLE, &slot);
+    let bound = crate::lower_call::emit_ctor_return_override(ctx, &this, result, false);
+    super::this_super_call::bind_derived_this_to(ctx, &bound)
 }
 
 /// Route a mutable default-ctor chain through its own registered constructor;

@@ -37,17 +37,16 @@ fn capture_class_method_source(
     if method.is_static {
         let leading_ws = src.len() - src.trim_start().len();
         let candidate = &src[leading_ws..];
-        if let Some(after_static) = candidate.strip_prefix("static") {
-            if after_static
+        if let Some(after_static) = candidate.strip_prefix("static")
+            && after_static
                 .as_bytes()
                 .first()
                 .is_some_and(u8::is_ascii_whitespace)
-            {
-                let start = src.len() - after_static.trim_start().len();
-                src = src
-                    .slice(start..src.len())
-                    .expect("validated method source range");
-            }
+        {
+            let start = src.len() - after_static.trim_start().len();
+            src = src
+                .slice(start..src.len())
+                .expect("validated method source range");
         }
     }
     ctx.closure_source_text.insert(
@@ -297,7 +296,7 @@ fn lower_constructor_in_scope(
     // in-module HIR `fill_default_arguments` pass already fills the args at
     // same-module call sites, so this check is a no-op there.
     prepend_param_prologue(&params, destructured, &mut body);
-    super::super_arrow_this::bind_super_argument_arrows(ctx, &mut body);
+    super::super_arrow_this::bind_constructor_arrows(ctx, &mut params, &mut body);
     super::class_home::finish(ctx, &mut body, home, false);
     let class_expr_entries = ctx
         .body_class_expr_captures
@@ -370,10 +369,10 @@ pub fn collect_method_captures(
                 }
                 Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => collect_let_ids(body, out),
                 Stmt::For { init, body, .. } => {
-                    if let Some(init_stmt) = init {
-                        if let Stmt::Let { id, .. } = init_stmt.as_ref() {
-                            out.insert(*id);
-                        }
+                    if let Some(init_stmt) = init
+                        && let Stmt::Let { id, .. } = init_stmt.as_ref()
+                    {
+                        out.insert(*id);
                     }
                     collect_let_ids(body, out);
                 }
@@ -427,10 +426,10 @@ pub fn lower_class_method(
     ctx: &mut LoweringContext,
     method: &ast::ClassMethod,
 ) -> Result<Function> {
-    if let ast::PropName::Computed(computed) = &method.key {
-        if let Some(key) = crate::lower_decl::helpers::literal_computed_key(&computed.expr) {
-            return lower_class_method_with_name(ctx, method, format!("{}", key));
-        }
+    if let ast::PropName::Computed(computed) = &method.key
+        && let Some(key) = crate::lower_decl::helpers::literal_computed_key(&computed.expr)
+    {
+        return lower_class_method_with_name(ctx, method, key.to_string());
     }
     let name = match &method.key {
         ast::PropName::Ident(ident) => ident.sym.to_string(),
@@ -607,10 +606,11 @@ fn lower_class_method_in_scope(
     // `infer_call_return_type`. The post-loop registration in
     // `lower_class_decl` only sees lowered methods, which is too late for
     // intra-class call-site inference inside the body we're about to lower.
-    if has_explicit_return_annotation && !matches!(return_type, Type::Any) {
-        if let Some(class_name) = ctx.current_class.clone() {
-            ctx.register_class_method_return_type(class_name, name.clone(), return_type.clone());
-        }
+    if has_explicit_return_annotation
+        && !matches!(return_type, Type::Any)
+        && let Some(class_name) = ctx.current_class.clone()
+    {
+        ctx.register_class_method_return_type(class_name, name.clone(), return_type.clone());
     }
 
     // Issue #572: generate destructuring extractions BEFORE lowering the
@@ -660,16 +660,14 @@ fn lower_class_method_in_scope(
     if !has_explicit_return_annotation
         && matches!(return_type, Type::Any)
         && !method.function.is_generator
+        && let Some(ref block) = method.function.body
+        && let Some(inferred) = infer_body_return_type(&block.stmts, ctx)
     {
-        if let Some(ref block) = method.function.body {
-            if let Some(inferred) = infer_body_return_type(&block.stmts, ctx) {
-                return_type = if method.function.is_async {
-                    Type::Promise(Box::new(inferred))
-                } else {
-                    inferred
-                };
-            }
-        }
+        return_type = if method.function.is_async {
+            Type::Promise(Box::new(inferred))
+        } else {
+            inferred
+        };
     }
 
     ctx.exit_strict_mode();
@@ -724,10 +722,10 @@ pub fn lower_getter_method(
     ctx: &mut LoweringContext,
     method: &ast::ClassMethod,
 ) -> Result<Function> {
-    if let ast::PropName::Computed(computed) = &method.key {
-        if let Some(key) = crate::lower_decl::helpers::literal_computed_key(&computed.expr) {
-            return lower_getter_method_with_name(ctx, method, format!("get_{}", key));
-        }
+    if let ast::PropName::Computed(computed) = &method.key
+        && let Some(key) = crate::lower_decl::helpers::literal_computed_key(&computed.expr)
+    {
+        return lower_getter_method_with_name(ctx, method, format!("get_{}", key));
     }
     let name = match &method.key {
         ast::PropName::Ident(ident) => format!("get_{}", ident.sym),
@@ -823,12 +821,12 @@ fn lower_getter_method_in_scope(
     // plain body-walk + unify path. Feeds `class.getters[i].1.return_type`
     // which `receiver_class_name`-style codegen consults to pick Return
     // types through `obj.prop` chains.
-    if !has_explicit_return_annotation && matches!(return_type, Type::Any) {
-        if let Some(ref block) = method.function.body {
-            if let Some(inferred) = infer_body_return_type(&block.stmts, ctx) {
-                return_type = inferred;
-            }
-        }
+    if !has_explicit_return_annotation
+        && matches!(return_type, Type::Any)
+        && let Some(ref block) = method.function.body
+        && let Some(inferred) = infer_body_return_type(&block.stmts, ctx)
+    {
+        return_type = inferred;
     }
 
     ctx.exit_strict_mode();
@@ -866,10 +864,10 @@ pub fn lower_setter_method(
     ctx: &mut LoweringContext,
     method: &ast::ClassMethod,
 ) -> Result<Function> {
-    if let ast::PropName::Computed(computed) = &method.key {
-        if let Some(key) = crate::lower_decl::helpers::literal_computed_key(&computed.expr) {
-            return lower_setter_method_with_name(ctx, method, format!("set_{}", key));
-        }
+    if let ast::PropName::Computed(computed) = &method.key
+        && let Some(key) = crate::lower_decl::helpers::literal_computed_key(&computed.expr)
+    {
+        return lower_setter_method_with_name(ctx, method, format!("set_{}", key));
     }
     let name = match &method.key {
         ast::PropName::Ident(ident) => format!("set_{}", ident.sym),

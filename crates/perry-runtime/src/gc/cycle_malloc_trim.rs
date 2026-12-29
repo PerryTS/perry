@@ -142,21 +142,12 @@ pub(crate) fn restart_purge_owed() -> bool {
 /// emergency, critical pressure, idle reclaim) decommits every free page; a
 /// growth-started full leaves recently freed pages to mimalloc's
 /// `purge_delay`, because the next allocation window faults them back in.
-///
-/// Kill switch: `PERRY_GC_MALLOC_PURGE=0` (also `off`/`false`).
 #[inline(never)]
 pub(super) fn run_allocator_purge(major: bool, force: bool) -> MallocTrimOutcome {
     if !major {
         return MallocTrimOutcome {
             status: AllocatorMaintenanceStatus::Skipped,
             reason: AllocatorMaintenanceReason::MinorCollection,
-            elapsed_us: 0,
-        };
-    }
-    if !allocator_purge_enabled() {
-        return MallocTrimOutcome {
-            status: AllocatorMaintenanceStatus::Skipped,
-            reason: AllocatorMaintenanceReason::Disabled,
             elapsed_us: 0,
         };
     }
@@ -177,7 +168,7 @@ pub(super) fn run_allocator_purge(major: bool, force: bool) -> MallocTrimOutcome
         unsafe {
             libmimalloc_sys::mi_collect(force);
         }
-        return MallocTrimOutcome {
+        MallocTrimOutcome {
             status: AllocatorMaintenanceStatus::Executed,
             reason: if force {
                 AllocatorMaintenanceReason::ExplicitOrEmergency
@@ -185,7 +176,7 @@ pub(super) fn run_allocator_purge(major: bool, force: bool) -> MallocTrimOutcome
                 AllocatorMaintenanceReason::OrdinaryBudgeted
             },
             elapsed_us: start.elapsed().as_micros() as u64,
-        };
+        }
     }
     #[cfg(not(all(target_pointer_width = "64", feature = "alloc-mimalloc")))]
     {
@@ -206,15 +197,6 @@ pub(super) fn block_persist_always_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *crate::once_init::get_or_init(&ENABLED, || {
         crate::gc::env_flag_enabled("PERRY_GC_BLOCK_PERSIST_ALWAYS")
-    })
-}
-
-/// `PERRY_GC_MALLOC_PURGE` — ON by default; `=0`/`off`/`false` disables the
-/// mimalloc purge above.
-fn allocator_purge_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *crate::once_init::get_or_init(&ENABLED, || {
-        crate::gc::env_default_on_enabled("PERRY_GC_MALLOC_PURGE")
     })
 }
 
@@ -268,11 +250,11 @@ pub(super) fn run_malloc_trim(_progress_kind: GcProgressKind) -> MallocTrimOutco
             // NULL zone = all zones; goal 0 = release as much as possible.
             malloc_zone_pressure_relief(core::ptr::null_mut(), 0);
         }
-        return MallocTrimOutcome {
+        MallocTrimOutcome {
             status: AllocatorMaintenanceStatus::Executed,
             reason: AllocatorMaintenanceReason::ExplicitOrEmergency,
             elapsed_us: trim_start.elapsed().as_micros() as u64,
-        };
+        }
     }
 
     #[cfg(not(any(target_env = "gnu", target_os = "macos")))]
@@ -333,7 +315,6 @@ pub(crate) const fn mimalloc_purge_available() -> bool {
 /// Drain those purges when the GC heap grows by a fresh region, at most once
 /// per mimalloc's default purge delay on each thread, so memory freed since
 /// the last drain leaves the footprint before the heap takes new pages.
-/// `PERRY_GC_MALLOC_PURGE=0` disables this along with the cycle purge.
 #[cfg(any(target_vendor = "apple", windows, target_os = "linux"))]
 pub(crate) fn purge_allocator_on_region_growth() {
     // A const `#[thread_local]` with no destructor, not a std `thread_local!`
@@ -349,9 +330,6 @@ pub(crate) fn purge_allocator_on_region_growth() {
     static LAST_REGION_GROWTH_PURGE: Cell<Option<Instant>> = Cell::new(None);
     #[cfg(test)]
     TEST_REGION_GROWTH_PURGE_CHECKS.with(|c| c.set(c.get().saturating_add(1)));
-    if !allocator_purge_enabled() {
-        return;
-    }
     if !region_growth_purge_due(&LAST_REGION_GROWTH_PURGE, Instant::now()) {
         return;
     }

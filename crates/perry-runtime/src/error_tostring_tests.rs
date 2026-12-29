@@ -1,7 +1,7 @@
 //! `error.rs` to-string / throw-bridge regressions.
 //!
 //! Split out of `error.rs` to keep that file under the 2,000-line CI
-//! cap (`scripts/check_file_size.sh`). Included from there with
+//! cap (`scripts/check/check_file_size.sh`). Included from there with
 //! `#[cfg(test)] #[path = "error_tostring_tests.rs"] mod tostring_tests;`,
 //! so `use super::*` still resolves against `error.rs`.
 
@@ -102,7 +102,7 @@ fn get_errors_on_regular_object_reads_real_property_not_fixed_slot() {
     assert!(js_error_get_errors(empty as *mut ErrorHeader).is_null());
 
     // A small-handle-band "pointer" must never be dereferenced.
-    assert!(js_error_get_errors(1usize as *mut ErrorHeader).is_null());
+    assert!(js_error_get_errors(std::ptr::without_provenance_mut::<ErrorHeader>(1)).is_null());
 }
 
 #[test]

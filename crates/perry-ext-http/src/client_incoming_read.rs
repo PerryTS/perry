@@ -453,7 +453,7 @@ pub(crate) unsafe fn handle_drain(incoming: Handle) {
         let scope = perry_ffi::TransientRootScope::enter();
         let error = (error != 0).then(|| scope.root_nanbox(f64::from_bits(error)));
         if let Some(error) = error.as_ref().filter(|_| request_error) {
-            crate::client_events::raise_request_error(request, error.get());
+            crate::client_events::fire_request_error_listeners(request, error.get());
         }
         let callback = with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
             im.read.closed = true;

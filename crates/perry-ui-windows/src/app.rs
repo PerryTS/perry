@@ -32,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 // found in user32.dll" before any Rust code runs. For #303 we need the binary
 // to start on Win7, so the Win10 DPI APIs are resolved lazily via
 // LoadLibraryW + GetProcAddress in `crate::dpi_compat`. See
-// `docs/src/platforms/windows-7.md`.
+// `docs/src/platforms/windows.md`.
 
 /// Timer ID fired when `PERRY_UI_TEST_MODE=1` — writes a screenshot (if configured)
 /// and exits cleanly so doc-example programs can be verified in CI without a human.
@@ -262,9 +262,9 @@ unsafe fn dispatch_ui_message(msg: &MSG) {
     // Issue #1864: continuous onKeyDown/onKeyUp dispatch. Runs after the
     // shortcut check so a menu hotkey still wins.
     if msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN {
-        crate::keyboard::dispatch_message(msg.wParam.0 as u16, msg.lParam.0 as isize, true);
+        crate::keyboard::dispatch_message(msg.wParam.0 as u16, msg.lParam.0, true);
     } else if msg.message == WM_KEYUP || msg.message == WM_SYSKEYUP {
-        crate::keyboard::dispatch_message(msg.wParam.0 as u16, msg.lParam.0 as isize, false);
+        crate::keyboard::dispatch_message(msg.wParam.0 as u16, msg.lParam.0, false);
     }
     if crate::widgets::command_palette::take_key(msg) {
         return;
@@ -314,12 +314,12 @@ struct TimerEntry {
 
 thread_local! {
     pub(crate) static APPS: RefCell<Slots<AppEntry>> = const { RefCell::new(Slots::new()) };
-    static SHORTCUTS: RefCell<Vec<ShortcutEntry>> = RefCell::new(Vec::new());
-    static TIMERS: RefCell<Vec<TimerEntry>> = RefCell::new(Vec::new());
+    static SHORTCUTS: RefCell<Vec<ShortcutEntry>> = const { RefCell::new(Vec::new()) };
+    static TIMERS: RefCell<Vec<TimerEntry>> = const { RefCell::new(Vec::new()) };
     static ON_ACTIVATE: RefCell<Option<Callback>> = const { RefCell::new(None) };
     static ON_TERMINATE: RefCell<Option<Callback>> = const { RefCell::new(None) };
     static GLOBAL_HOTKEYS: RefCell<HashMap<i32, Callback>> = RefCell::new(HashMap::new());
-    static NEXT_HOTKEY_ID: std::cell::Cell<i32> = std::cell::Cell::new(1);
+    static NEXT_HOTKEY_ID: std::cell::Cell<i32> = const { std::cell::Cell::new(1) };
 }
 
 /// Should `msg`'s target get dialog-style keyboard navigation
@@ -541,11 +541,11 @@ pub fn app_run(app_handle: i64) {
         }
     }
 
-    if let Some(delay) = test_mode::exit_delay() {
-        if let Some(hwnd) = app_hwnd(app_handle) {
-            let delay = delay.as_millis() as u32;
-            unsafe { SetTimer(Some(hwnd), TEST_EXIT_TIMER_ID, delay, None) };
-        }
+    if let Some(delay) = test_mode::exit_delay()
+        && let Some(hwnd) = app_hwnd(app_handle)
+    {
+        let delay = delay.as_millis() as u32;
+        unsafe { SetTimer(Some(hwnd), TEST_EXIT_TIMER_ID, delay, None) };
     }
 
     perry_ui::geisterhand::install(Some(perry_ui::geisterhand::Reader {
@@ -875,10 +875,10 @@ pub fn get_root_widget(app_handle: i64) -> Option<i64> {
 /// Custom message ID for deferred layout requests.
 const WM_PERRY_LAYOUT: u32 = WM_USER + 100;
 
-/// Set while a WM_PERRY_LAYOUT message is in flight, so a burst of
-/// mutations (tree rebuild, several setText calls in one timer tick)
-/// coalesces into a single layout pass instead of N.
 thread_local! {
+    /// Set while a WM_PERRY_LAYOUT message is in flight, so a burst of
+    /// mutations (tree rebuild, several setText calls in one timer tick)
+    /// coalesces into a single layout pass instead of N.
     static LAYOUT_PENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -931,14 +931,13 @@ unsafe extern "system" fn wnd_proc(
             let width = (lparam.0 & 0xFFFF) as i32;
             let height = ((lparam.0 >> 16) & 0xFFFF) as i32;
             // Resize root widget to fill window
-            if let Some(root) = get_root_widget(1) {
-                if let Some(child_hwnd) = crate::widgets::get_hwnd(root) {
+            if let Some(root) = get_root_widget(1)
+                && let Some(child_hwnd) = crate::widgets::get_hwnd(root) {
                     let _ = MoveWindow(child_hwnd, 0, 0, width, height, true);
                     crate::layout::layout_widget(root, width, height);
                     // Set a one-shot timer to force repaint
                     let _ = SetTimer(Some(hwnd), 9999, 500, None);
                 }
-            }
             LRESULT(0)
         }
         // WM_DPICHANGED (0x02E0) — fired when the window moves to a monitor with
@@ -964,12 +963,11 @@ unsafe extern "system" fn wnd_proc(
             // child widgets pick up the new DPI-scaled metrics.
             let mut client = RECT::default();
             let _ = GetClientRect(hwnd, &mut client);
-            if let Some(root) = get_root_widget(1) {
-                if let Some(child_hwnd) = crate::widgets::get_hwnd(root) {
+            if let Some(root) = get_root_widget(1)
+                && let Some(child_hwnd) = crate::widgets::get_hwnd(root) {
                     let _ = MoveWindow(child_hwnd, 0, 0, client.right, client.bottom, true);
                     crate::layout::layout_widget(root, client.right, client.bottom);
                 }
-            }
             LRESULT(0)
         }
         WM_SETTINGCHANGE | WM_THEMECHANGED => {
@@ -1061,8 +1059,8 @@ unsafe extern "system" fn wnd_proc(
                 if let Ok(parent_hwnd) = GetParent(walk) {
                     if parent_hwnd.0.is_null() { break; }
                     let parent_handle = crate::widgets::find_handle_by_hwnd(parent_hwnd);
-                    if parent_handle > 0 {
-                        if let (Some(color), Some(brush)) = (
+                    if parent_handle > 0
+                        && let (Some(color), Some(brush)) = (
                             crate::widgets::get_bg_color(parent_handle),
                             crate::widgets::get_bg_brush(parent_handle),
                         ) {
@@ -1070,7 +1068,6 @@ unsafe extern "system" fn wnd_proc(
                             SetBkMode(hdc, TRANSPARENT);
                             return LRESULT(brush.0 as isize);
                         }
-                    }
                     walk = parent_hwnd;
                 } else {
                     break;
@@ -1117,15 +1114,14 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_ERASEBKGND => {
             // Paint the root widget's background if set
-            if let Some(root) = get_root_widget(1) {
-                if let Some(brush) = crate::widgets::get_bg_brush(root) {
+            if let Some(root) = get_root_widget(1)
+                && let Some(brush) = crate::widgets::get_bg_brush(root) {
                     let hdc = HDC(wparam.0 as *mut _);
                     let mut rect = RECT::default();
                     let _ = GetClientRect(hwnd, &mut rect);
                     FillRect(hdc, &rect, brush);
                     return LRESULT(1);
                 }
-            }
             crate::theme::erase_background(hwnd, HDC(wparam.0 as *mut _))
         }
         WM_DESTROY => {

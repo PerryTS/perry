@@ -71,10 +71,10 @@ impl BodyFacts {
         if decls.iter().any(|d| d.num < home.num || d.num >= end) {
             return None;
         }
-        if let Some(&(lo, hi)) = self.refs.get(&id) {
-            if lo < home.num || hi >= end {
-                return None;
-            }
+        if let Some(&(lo, hi)) = self.refs.get(&id)
+            && (lo < home.num || hi >= end)
+        {
+            return None;
         }
         Some(home)
     }

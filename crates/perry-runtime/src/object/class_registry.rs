@@ -136,8 +136,9 @@ pub(crate) use state::{
     class_static_prototype_root_clear, class_static_prototype_root_store,
     class_static_set_defined_attrs, class_static_set_defined_attrs_bytes,
     creation_realm_object_prototype_bits, decl_prototype_identity_id, global_object_prototype_bits,
-    is_bound_native_constructor_closure_value, is_non_constructable_builtin_function_value,
-    parent_closure_in_chain, proto_member_has_no_string_key_bytes, template_has_class_objects,
+    holder_class, holder_id, is_bound_native_constructor_closure_value,
+    is_non_constructable_builtin_function_value, member_class_id, parent_closure_in_chain,
+    proto_member_has_no_string_key_bytes, template_has_class_objects,
     throw_non_constructable_builtin_function,
 };
 
@@ -174,6 +175,7 @@ pub use class_meta::{
 // ── prototype_methods.rs ────────────────────────────────────────────────────
 #[cfg(test)]
 pub(crate) use prototype_methods::class_prototype_set;
+pub(crate) use prototype_methods::js_class_object_define_static_private;
 pub use prototype_methods::{
     js_class_register_static_field, js_get_function_prototype_method,
     js_register_function_prototype_method, js_register_prototype_method,
@@ -268,11 +270,11 @@ pub use parent_static::{
 pub(crate) fn class_registry_census() -> Vec<crate::gc::census::SideTableRow> {
     use crate::gc::census::{map_bytes, set_bytes};
     let mut rows: Vec<crate::gc::census::SideTableRow> = Vec::new();
-    if let Ok(g) = class_meta::CLASS_NAMES.read() {
-        if let Some(m) = g.as_ref() {
-            let inner: usize = m.values().map(|s| s.capacity()).sum();
-            rows.push(("class.names", m.len(), map_bytes(m) + inner));
-        }
+    if let Ok(g) = class_meta::CLASS_NAMES.read()
+        && let Some(m) = g.as_ref()
+    {
+        let inner: usize = m.values().map(|s| s.capacity()).sum();
+        rows.push(("class.names", m.len(), map_bytes(m) + inner));
     }
     if let Ok(index) = declarations::CLASS_DECLARATIONS.read() {
         let (mut classes, mut members) = (0usize, 0usize);
@@ -288,33 +290,33 @@ pub(crate) fn class_registry_census() -> Vec<crate::gc::census::SideTableRow> {
             classes * std::mem::size_of::<usize>(),
         ));
     }
-    if let Ok(g) = state::CLASS_STATIC_METHODS.read() {
-        if let Some(m) = g.as_ref() {
-            let mut entries = 0usize;
-            let mut inner = 0usize;
-            for t in m.values() {
-                entries += t.len();
-                inner += map_bytes(t) + t.keys().map(|k| k.capacity()).sum::<usize>();
-            }
-            rows.push(("class.static_methods", entries, map_bytes(m) + inner));
+    if let Ok(g) = state::CLASS_STATIC_METHODS.read()
+        && let Some(m) = g.as_ref()
+    {
+        let mut entries = 0usize;
+        let mut inner = 0usize;
+        for t in m.values() {
+            entries += t.len();
+            inner += map_bytes(t) + t.keys().map(|k| k.capacity()).sum::<usize>();
         }
+        rows.push(("class.static_methods", entries, map_bytes(m) + inner));
     }
-    if let Ok(g) = state::CLASS_METHOD_BIND_LENGTHS.read() {
-        if let Some(m) = g.as_ref() {
-            let inner: usize = m.keys().map(|(_, k)| k.capacity()).sum();
-            rows.push(("class.method_bind_lengths", m.len(), map_bytes(m) + inner));
-        }
+    if let Ok(g) = state::CLASS_METHOD_BIND_LENGTHS.read()
+        && let Some(m) = g.as_ref()
+    {
+        let inner: usize = m.keys().map(|(_, k)| k.capacity()).sum();
+        rows.push(("class.method_bind_lengths", m.len(), map_bytes(m) + inner));
     }
-    if let Ok(g) = state::REGISTERED_CLASS_IDS.read() {
-        if let Some(m) = g.as_ref() {
-            rows.push(("class.registered_ids", m.len(), set_bytes(m)));
-        }
+    if let Ok(g) = state::REGISTERED_CLASS_IDS.read()
+        && let Some(m) = g.as_ref()
+    {
+        rows.push(("class.registered_ids", m.len(), set_bytes(m)));
     }
     state::CLASS_PROTOTYPE_OBJECTS.with(|lock| {
-        if let Ok(g) = lock.read() {
-            if let Some(m) = g.as_ref() {
-                rows.push(("class.prototype_objects", m.len(), map_bytes(m)));
-            }
+        if let Ok(g) = lock.read()
+            && let Some(m) = g.as_ref()
+        {
+            rows.push(("class.prototype_objects", m.len(), map_bytes(m)));
         }
     });
 

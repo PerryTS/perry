@@ -84,14 +84,21 @@ fn has_writes_to(fd: i32) -> bool {
         || OPERATIONS.with(|operations| operations.borrow().values().any(|op| op.writes_to(fd)))
 }
 
-/// `close()` waits for the `writer()` of `fd`, of which there is one at a time.
+/// `close()` waits for the `writer()` of `fd`, of which there is one at a time,
+/// and for its syncs. Each ends with a [`release_writer`].
 pub(crate) fn hold_for_writer(fd: i32) {
     WRITERS.with(|writers| writers.borrow_mut().push(fd));
 }
 
-/// The writer of `fd` ended: a `close()` that waited runs now.
+/// A writer or a sync of `fd` ended: a `close()` that waited for the last one
+/// runs now.
 pub(crate) fn release_writer(fd: i32) {
-    WRITERS.with(|writers| writers.borrow_mut().retain(|held| *held != fd));
+    WRITERS.with(|writers| {
+        let mut writers = writers.borrow_mut();
+        if let Some(at) = writers.iter().position(|held| *held == fd) {
+            writers.swap_remove(at);
+        }
+    });
     close_waiting_handle(fd);
 }
 
@@ -247,13 +254,13 @@ fn await_result(id: usize, value: f64, returning: bool) {
             Phase::WaitingNext
         };
         OPERATIONS.with(|operations| {
-            if let Some(operation) = operations.borrow_mut().get_mut(&id) {
-                if operation.phase == expected {
-                    operation.roots[PENDING] =
-                        promise.with_mut_ptr(|promise: *mut crate::promise::Promise| {
-                            crate::value::js_nanbox_pointer(promise as i64)
-                        });
-                }
+            if let Some(operation) = operations.borrow_mut().get_mut(&id)
+                && operation.phase == expected
+            {
+                operation.roots[PENDING] =
+                    promise.with_mut_ptr(|promise: *mut crate::promise::Promise| {
+                        crate::value::js_nanbox_pointer(promise as i64)
+                    });
             }
         });
         let (fulfilled, rejected) = if returning {
@@ -340,10 +347,10 @@ fn fail(id: usize, error: f64) {
 /// itself; it does for a sync one.
 fn fail_from_iterator(id: usize, error: f64) {
     OPERATIONS.with(|operations| {
-        if let Some(operation) = operations.borrow_mut().get_mut(&id) {
-            if operation.async_iterator {
-                operation.roots[ITERATOR] = undefined_value();
-            }
+        if let Some(operation) = operations.borrow_mut().get_mut(&id)
+            && operation.async_iterator
+        {
+            operation.roots[ITERATOR] = undefined_value();
         }
     });
     fail(id, error);
@@ -626,17 +633,17 @@ pub(crate) fn try_start_deferred_write_file(
         }
     };
     // Keep the owned File outside the throw trap so a user iterator throw cannot skip its drop.
-    let (iterator, async_iterator) = match crate::exception::catch_js_throw(|| {
-        if let Some(id) = fs_read_stream_id(data.get_nanbox_f64()) {
-            if let Some(error) = stored_node_error_value(id) {
+    let (iterator, async_iterator) = {
+        let result = crate::exception::catch_js_throw(|| {
+            if let Some(id) = fs_read_stream_id(data.get_nanbox_f64())
+                && let Some(error) = stored_node_error_value(id)
+            {
                 return Err(error);
             }
-        }
-        write_file_iterator_for_value(data.get_nanbox_f64())
-            .ok_or_else(|| write_file_data_type_error(data.get_nanbox_f64()))
-    }) {
-        Ok(result) => result?,
-        Err(error) => return Err(error),
+            write_file_iterator_for_value(data.get_nanbox_f64())
+                .ok_or_else(|| write_file_data_type_error(data.get_nanbox_f64()))
+        })?;
+        result?
     };
     let iterator = scope.root_nanbox_f64(iterator);
     register_scanner();

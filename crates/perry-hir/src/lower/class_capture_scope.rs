@@ -149,10 +149,9 @@ impl Pruner {
                         );
                     } else if let (Expr::LocalGet(head), Expr::LocalGet(owner)) =
                         (&*capture, class_value.as_ref())
+                        && self.enclosing.contains(head)
                     {
-                        if self.enclosing.contains(head) {
-                            self.owners.entry(*head).or_default().insert(*owner);
-                        }
+                        self.owners.entry(*head).or_default().insert(*owner);
                     }
                 }
                 false

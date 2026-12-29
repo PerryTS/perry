@@ -218,7 +218,7 @@ fn bump_stmt(recv_id: u32, strict: bool) -> Stmt {
     })
 }
 
-/// The module-init shape of `benchmarks/suite/09_method_calls.ts` after
+/// The module-init shape of `benchmarks/classes/method-calls.ts` after
 /// inlining: `const c = new Counter(); for (let i = 0; i < <bound>; i++) c.value
 /// = c.value + 1;`.
 fn method_calls_module(bound: Expr, extra_init: Vec<Stmt>, strict: bool) -> Module {
@@ -304,7 +304,7 @@ fn assert_versioned_loop_lowered(ir: &str, what: &str) {
             "{what}: legacy tier remains `{label}`"
         );
     }
-    let fast = fast_tier_text(&ir);
+    let fast = fast_tier_text(ir);
     assert!(
         fast.contains("load double")
             && fast.contains("fadd double")
@@ -459,4 +459,27 @@ fn numeric_class_region_accepts_multiple_commits() {
         2,
         "both increment expressions must consume the same guarded numeric lane"
     );
+}
+
+/// No finished instance of a class with a computed-key field, its own or a
+/// subclass's, carries the declared birth shape: the loop learns its word.
+#[test]
+fn a_loop_over_a_class_with_a_computed_key_learns_its_shape() {
+    let ir = |source: &str| {
+        let ast = perry_parser::parse_typescript(source, "computed.ts").unwrap();
+        emit(&perry_hir::lower_module(&ast, "computed", "computed.ts").unwrap())
+    };
+    let run =
+        "function run(o: C, n: number) { for (let i = 0; i < n; i++) o.b += o.a; return o.b; }";
+    let tail = "console.log(run(new C(), 9));";
+    let plain = ir(&format!("class C {{ a = 1; b = 2; }} {run} {tail}"));
+    assert!(plain.contains("rloop.guard.static."));
+    for class in [
+        "class C { a = 1; [\"k\" + 1] = 0; b = 2; }",
+        "class C { a = 1; b = 2; } class D extends C { [\"k\" + 1] = 0; }",
+    ] {
+        let computed = ir(&format!("{class} {run} {tail}"));
+        assert!(!computed.contains("rloop.guard.static."), "{class}");
+        assert!(computed.contains("@js_region_loop_prime("), "{class}");
+    }
 }

@@ -95,17 +95,15 @@ fn without_carrier_directives(text: &str) -> Result<(String, Option<String>)> {
         if trimmed == ".globl\t@feat.00" || trimmed == ".globl @feat.00" {
             continue;
         }
-        if file.is_none() {
-            if let Some(name) = trimmed
+        if file.is_none()
+            && let Some(name) = trimmed
                 .strip_prefix(".file\t\"")
                 .or_else(|| trimmed.strip_prefix(".file \""))
                 .and_then(|rest| rest.strip_suffix('"'))
-            {
-                if !name.contains('"') {
-                    file = Some(name.to_string());
-                    continue;
-                }
-            }
+            && !name.contains('"')
+        {
+            file = Some(name.to_string());
+            continue;
         }
         if let Some(value) = trimmed.strip_prefix("@feat.00 = ") {
             if value.trim() != "0" {

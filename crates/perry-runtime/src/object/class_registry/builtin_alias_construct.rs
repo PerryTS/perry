@@ -43,28 +43,28 @@ pub(crate) fn construct(name: BuiltinConstructorIdentity, args: &[f64]) -> f64 {
     match name {
         BuiltinConstructorIdentity::EventTarget => {
             let target = crate::event_target_hook_slots::js_event_target_new();
-            return crate::value::js_nanbox_pointer(target as i64);
+            crate::value::js_nanbox_pointer(target as i64)
         }
         BuiltinConstructorIdentity::AbortController => {
             let controller = crate::event_target_hook_slots::js_abort_controller_new();
-            return crate::value::js_nanbox_pointer(controller as i64);
+            crate::value::js_nanbox_pointer(controller as i64)
         }
         BuiltinConstructorIdentity::TextEncoder => {
             // Stateless: a non-null sentinel, NaN-boxed with POINTER_TAG so
             // `typeof enc === "object"` holds (mirrors `Expr::TextEncoderNew`).
-            return crate::value::js_nanbox_pointer(crate::text::js_text_encoder_new());
+            crate::value::js_nanbox_pointer(crate::text::js_text_encoder_new())
         }
         // Every init shape `new URLSearchParams(init)` accepts: a record, a
         // pairs iterable and another URLSearchParams as well as a string.
         BuiltinConstructorIdentity::URLSearchParams => {
-            return construct_search_params(args, f64::from_bits(crate::value::TAG_UNDEFINED));
+            construct_search_params(args, f64::from_bits(crate::value::TAG_UNDEFINED))
         }
         BuiltinConstructorIdentity::DisposableStack => {
             let stack = crate::disposable::js_disposable_stack_new();
-            return crate::value::js_nanbox_pointer(stack as i64);
+            crate::value::js_nanbox_pointer(stack as i64)
         }
         BuiltinConstructorIdentity::WeakRef | BuiltinConstructorIdentity::FinalizationRegistry => {
-            return crate::collection_hook_slots::construct_weak(name, args);
+            crate::collection_hook_slots::construct_weak(name, args)
         }
         _ => f64::from_bits(crate::value::TAG_UNDEFINED),
     }
@@ -79,7 +79,7 @@ pub(crate) fn construct_weak(name: BuiltinConstructorIdentity, args: &[f64]) -> 
                 .copied()
                 .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
             let wr = crate::weakref::js_weakref_new(target);
-            return crate::value::js_nanbox_pointer(wr as i64);
+            crate::value::js_nanbox_pointer(wr as i64)
         }
         // The same factory as `new FinalizationRegistry(cb)` by name
         // (ECMA-262 26.2.1.1: a non-callable cleanup throws a TypeError).
@@ -89,7 +89,7 @@ pub(crate) fn construct_weak(name: BuiltinConstructorIdentity, args: &[f64]) -> 
                 .copied()
                 .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
             let registry = crate::weakref::js_finreg_new(callback);
-            return crate::value::js_nanbox_pointer(registry as i64);
+            crate::value::js_nanbox_pointer(registry as i64)
         }
         _ => f64::from_bits(crate::value::TAG_UNDEFINED),
     }

@@ -27,7 +27,7 @@ impl Model {
         // (`Gen::num_literal`), or of a REQLIT run's parameter passed on
         // unchanged (rule KEY-ARG), and nothing else.
         if s.called.is_none() && s.switch.as_ref().is_none_or(|w| w.1.is_empty()) {
-            let lit = match n.prim == crate::model::prim::NUM && n.pts.len() == 0 {
+            let lit = match n.prim == crate::model::prim::NUM && n.pts.is_empty() {
                 true => self.num_literal_index(a).or_else(|| {
                     self.key_nodes
                         .get(&a)
@@ -46,7 +46,7 @@ impl Model {
         // Rule M1: exactly one string constant, nothing else.
         if s.called.is_none() {
             if n.prim != crate::model::prim::STR
-                || n.pts.len() != 0
+                || !n.pts.is_empty()
                 || n.strs < crate::model::STRS_SET0
             {
                 return RunVal::Any;
@@ -104,7 +104,7 @@ impl Model {
         };
         let n = &self.nodes[a as usize];
         let str = crate::model::prim::STR;
-        if n.pts.len() != 0 || (n.prim & str != 0 && n.strs < crate::model::STRS_SET0) {
+        if !n.pts.is_empty() || (n.prim & str != 0 && n.strs < crate::model::STRS_SET0) {
             return Vec::new();
         }
         let (np, ns) = (n.prim, n.strs);
@@ -146,7 +146,7 @@ impl Model {
         c.spread.is_empty()
             && c.args.get(j as usize).is_some_and(|&a| {
                 let n = &self.nodes[a as usize];
-                n.prim == 0 && n.pts.len() == 0
+                n.prim == 0 && n.pts.is_empty()
             })
     }
 

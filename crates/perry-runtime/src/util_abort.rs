@@ -28,8 +28,8 @@ fn type_error_value(message: &str, code: &'static str) -> f64 {
 fn type_error(message: &str, code: &'static str) -> crate::error::CoreError {
     let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
     crate::node_submodules::register_error_code_pub(msg, code);
-    let err = crate::error::CoreError::type_error(msg);
-    err
+
+    crate::error::CoreError::type_error(msg)
 }
 
 fn invalid_signal_core_error(signal: f64) -> crate::error::CoreError {

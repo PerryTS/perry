@@ -16,11 +16,11 @@ runs = 10
 warmup = 2
 
 [bench.compile]
-cmd = ["./target/release/perry", "benchmarks/app-patterns/kernels/json_parse_1mb.ts", "-o", "/tmp/perry-tak-json-parse"]
+cmd = ["./target/release/perry", "benchmarks/apps/json_parse_1mb.ts", "-o", "/tmp/perry-tak-json-parse"]
 runs = 5
 warmup = 1
 
 [bench.compile-hir]
-cmd = ["./target/release/perry", "check", "benchmarks/app-patterns/kernels/object_deep_clone.ts"]
+cmd = ["./target/release/perry", "check", "benchmarks/apps/object_deep_clone.ts"]
 runs = 5
 warmup = 1

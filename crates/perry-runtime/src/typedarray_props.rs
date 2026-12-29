@@ -234,7 +234,10 @@ fn typed_array_value(ta: *const TypedArrayHeader) -> f64 {
     crate::value::js_nanbox_pointer(ta as i64)
 }
 
+/// The getter runs with the typed array as `this`, or with the object that
+/// inherits from it.
 fn invoke_typed_array_accessor_getter(get_bits: u64, receiver: f64) -> f64 {
+    let receiver = crate::object::field_get_set::accessor_receiver_or(receiver);
     #[cfg(feature = "native-host-objects")]
     if crate::gc::host_active() {
         if matches!(get_bits, 0 | crate::value::TAG_UNDEFINED) {
@@ -1487,25 +1490,25 @@ pub(crate) unsafe fn typed_array_get_own_property_descriptor(
             };
             let attrs = crate::object::get_property_attrs(owner, name)
                 .unwrap_or(crate::object::PropertyAttrs::new(prop.is_data, true, true));
-            if !prop.is_data {
-                if let Some(acc) = crate::object::get_accessor_descriptor(owner, name) {
-                    let get = if acc.get == 0 {
-                        f64::from_bits(crate::value::TAG_UNDEFINED)
-                    } else {
-                        f64::from_bits(acc.get)
-                    };
-                    let set = if acc.set == 0 {
-                        f64::from_bits(crate::value::TAG_UNDEFINED)
-                    } else {
-                        f64::from_bits(acc.set)
-                    };
-                    return crate::object::build_accessor_descriptor(
-                        get,
-                        set,
-                        attrs.enumerable(),
-                        attrs.configurable(),
-                    );
-                }
+            if !prop.is_data
+                && let Some(acc) = crate::object::get_accessor_descriptor(owner, name)
+            {
+                let get = if acc.get == 0 {
+                    f64::from_bits(crate::value::TAG_UNDEFINED)
+                } else {
+                    f64::from_bits(acc.get)
+                };
+                let set = if acc.set == 0 {
+                    f64::from_bits(crate::value::TAG_UNDEFINED)
+                } else {
+                    f64::from_bits(acc.set)
+                };
+                return crate::object::build_accessor_descriptor(
+                    get,
+                    set,
+                    attrs.enumerable(),
+                    attrs.configurable(),
+                );
             }
             crate::object::build_data_descriptor(
                 prop.value,
@@ -1535,10 +1538,10 @@ pub(crate) unsafe fn typed_array_delete_own_property(
             if !typed_array_has_ordinary_own_prop(owner, name) {
                 return 1;
             }
-            if let Some(attrs) = crate::object::get_property_attrs(owner, name) {
-                if !attrs.configurable() {
-                    return 0;
-                }
+            if let Some(attrs) = crate::object::get_property_attrs(owner, name)
+                && !attrs.configurable()
+            {
+                return 0;
             }
             remove_typed_array_own_prop(owner, name);
             crate::object::clear_accessor_descriptor(owner, name);

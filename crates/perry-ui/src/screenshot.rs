@@ -1,6 +1,6 @@
 //! What a program gets from a picture of its window.
 
-use perry_base64::{Engine as _, engine::general_purpose::STANDARD};
+use perry_codec::base64::{Engine as _, engine::general_purpose::STANDARD};
 
 /// A backend's `perry_ui_screenshot_capture`: a PNG from `malloc` and its length, or null.
 pub type Capture = extern "C" fn(*mut usize) -> *mut u8;

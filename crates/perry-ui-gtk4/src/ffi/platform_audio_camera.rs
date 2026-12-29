@@ -13,7 +13,7 @@ use crate::audio;
 // =============================================================================
 
 /// TAG_UNDEFINED — returned by void-returning wrappers.
-const TAG_UNDEFINED: f64 = unsafe { std::mem::transmute(0x7FFC_0000_0000_0001_u64) };
+const TAG_UNDEFINED: f64 = f64::from_bits(0x7FFC_0000_0000_0001_u64);
 
 /// perry_get_platform() → "linux"
 #[unsafe(no_mangle)]
@@ -76,13 +76,10 @@ pub extern "C" fn perry_system_get_device_model() -> i64 {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_register_callback(callback: f64) {
-    use std::io::{self, Write};
-    writeln!(
-        io::stderr(),
+    eprintln!(
         "[LIB] perry_system_audio_register_callback called! callback={}",
         callback
-    )
-    .unwrap();
+    );
     audio::register_audio_callback(callback);
 }
 #[unsafe(no_mangle)]

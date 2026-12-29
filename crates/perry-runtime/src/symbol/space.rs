@@ -32,7 +32,7 @@ pub(super) const SPACE_BYTES: usize = 16 << 20;
 /// How many persistent symbols one process can create.
 pub(super) const CELLS: usize = SPACE_BYTES / CELL;
 
-const _: () = assert!(CELL % std::mem::align_of::<super::PersistentSymbol>() == 0);
+const _: () = assert!(CELL.is_multiple_of(std::mem::align_of::<super::PersistentSymbol>()));
 const _: () = assert!(4096 % std::mem::align_of::<super::PersistentSymbol>() == 0);
 
 /// The range start; 0 until the first persistent symbol maps it.

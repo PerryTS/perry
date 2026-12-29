@@ -226,10 +226,8 @@ fn old_only_rebuild_matches_whole_heap(require_marked: bool) {
         *slots.add(1) = crate::value::TAG_UNDEFINED;
         layout_note_slot(malloc_parent as usize, 0, string_bits(child));
         if require_marked {
-            crate::gc::mark_state::set_marked(
-                header_from_user_ptr(parent as *const u8) as *mut GcHeader
-            );
-            crate::gc::mark_state::set_marked(header_from_user_ptr(malloc_parent) as *mut GcHeader);
+            crate::gc::mark_state::set_marked(header_from_user_ptr(parent as *const u8));
+            crate::gc::mark_state::set_marked(header_from_user_ptr(malloc_parent));
         }
     }
     assert!(malloc_user_ptr_tracked(malloc_parent));
@@ -436,10 +434,8 @@ fn folded_full_mark_matches_the_reference_for_arena_and_malloc_parents() {
             *slots = string_bits(child);
             *slots.add(1) = crate::value::TAG_UNDEFINED;
             layout_note_slot(malloc_parent as usize, 0, string_bits(child));
-            crate::gc::mark_state::set_marked(
-                header_from_user_ptr(parent as *const u8) as *mut GcHeader
-            );
-            crate::gc::mark_state::set_marked(header_from_user_ptr(malloc_parent) as *mut GcHeader);
+            crate::gc::mark_state::set_marked(header_from_user_ptr(parent as *const u8));
+            crate::gc::mark_state::set_marked(header_from_user_ptr(malloc_parent));
         }
         let valid = build_valid_pointer_set();
         let mut worklist = vec![

@@ -5,9 +5,45 @@ use super::*;
 /// The key of the socket's edge to the request its [`BodyFeed`] pushes to.
 pub(super) const INCOMING_KEY: &str = "httpIncoming";
 
+/// The undecoded bytes a connection holds while a request is being answered
+/// before the socket stops reading: what a client sends behind that request
+/// waits in the kernel and with the client.
+pub(super) const INPUT_HIGH_WATER: usize = 64 * 1024;
+
+impl Conn {
+    /// Whether `input` is at its high-water mark while a request is being
+    /// answered: nothing decodes it until that exchange ends.
+    pub(super) fn input_full(&self) -> bool {
+        let body_open = self.feed.as_ref().is_some_and(|feed| !feed.ended);
+        self.paused && !body_open && !self.websocket && self.input.len() >= INPUT_HIGH_WATER
+    }
+
+    /// The next request needs no more room than the first.
+    pub(super) fn shrink_input(&mut self) {
+        if self.input.is_empty() && self.input.capacity() > INPUT_HIGH_WATER {
+            self.input = Vec::new();
+        }
+    }
+}
+
+/// What a decode pass left for the pump and for the socket's read.
+pub(super) fn settle_turn(
+    id: &RootedSocket,
+    server: ServerOwner,
+    feed: Option<(bool, bool)>,
+    input_due: bool,
+) {
+    if let Some((work, stop)) = feed {
+        note_body(id, server, work, stop);
+    }
+    if input_due {
+        settle_input(id);
+    }
+}
+
 /// After a decode pass with a feed: hand decoded body bytes to the pump
 /// (`work`), and stop the socket's read while the feed is full (`stop`).
-pub(super) fn note_body(id: &RootedSocket, server: ServerOwner, work: bool, stop: bool) {
+fn note_body(id: &RootedSocket, server: ServerOwner, work: bool, stop: bool) {
     if stop {
         set_reading(id, false);
     }
@@ -35,13 +71,48 @@ pub(super) fn set_reading(id: &RootedSocket, reading: bool) {
     if !due {
         return;
     }
-    if unsafe { id.with_native_io(|io| io.set_reading(reading)) } == Some(true) {
+    // While `input` holds the read stopped, only the feed's own wish changes.
+    let held = with_conn(id, |c| c.input_stopped).unwrap_or(false);
+    if held || unsafe { id.with_native_io(|io| io.set_reading(reading)) } == Some(true) {
         with_conn(id, |c| {
             if let Some(feed) = c.feed.as_mut() {
                 feed.set_read_stopped(!reading);
             }
         });
     } else if reading {
+        destroy_connection(id);
+    }
+}
+
+/// Stop the socket's read while `input` is full, or restart it once it is not
+/// (node pauses a socket whose pipelined requests get ahead of its responses).
+/// A read the feed stopped stays stopped until the feed restarts it.
+pub(super) fn settle_input(id: &RootedSocket) {
+    let due = with_conn(id, |c| {
+        let stop = c.input_full();
+        let feed_stopped = c.feed.as_ref().is_some_and(|feed| feed.read_stopped);
+        (stop != c.input_stopped && !c.closing && !c.destroyed).then_some((stop, feed_stopped))
+    })
+    .flatten();
+    if let Some((stop, feed_stopped)) = due {
+        hold_input(id, stop, feed_stopped);
+    }
+}
+
+/// Restart a read `input` stopped, whatever `input` still holds: the
+/// connection leaves HTTP, and its new owner takes the bytes.
+pub(super) fn release_input(id: &RootedSocket) {
+    if with_conn(id, |c| c.input_stopped) == Some(true) {
+        hold_input(id, false, false);
+    }
+}
+
+/// A refused stop leaves the read running, and the next bytes ask again. A
+/// refused restart destroys the connection, as in [`set_reading`].
+fn hold_input(id: &RootedSocket, stop: bool, feed_stopped: bool) {
+    if feed_stopped || unsafe { id.with_native_io(|io| io.set_reading(!stop)) } == Some(true) {
+        with_conn(id, |c| c.input_stopped = stop);
+    } else if !stop && with_conn(id, |c| !c.closing) == Some(true) {
         destroy_connection(id);
     }
 }

@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 SPEC = importlib.util.spec_from_file_location(
-    "cc_parity_gate", Path(__file__).resolve().parents[3] / "scripts/cc_parity_gate.py"
+    "cc_parity_gate", Path(__file__).resolve().parents[3] / "scripts/test/cc_parity_gate.py"
 )
 gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gate)

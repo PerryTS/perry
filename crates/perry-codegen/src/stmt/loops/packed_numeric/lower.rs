@@ -37,6 +37,11 @@ pub(in crate::stmt::loops) fn lower_packed_f64_versioned_for_with_protocol(
         return Ok(false);
     };
 
+    // Before the guard: a copy that gives up in the middle of the loop, and a
+    // refused guard, both reach the slow preheader, which reads this slot.
+    let narrowed = crate::expr::int64_local::narrow(ctx, matched.counter_id)
+        .map(|wide| (wide, ctx.i32_counter_slots[&matched.counter_id].clone()));
+
     let arr_expr = perry_hir::Expr::LocalGet(matched.array_id);
     let arr_box = lower_expr(ctx, &arr_expr)?;
     let guard_id = match matched.array_kind {
@@ -235,33 +240,33 @@ pub(in crate::stmt::loops) fn lower_packed_f64_versioned_for_with_protocol(
         let destination = ctx.locals[&matched.counter_id].clone();
         crate::expr::int_or_miss::store_number(ctx, matched.counter_id, &value, &destination);
     }
-    if !ctx.block().is_terminated() {
-        if let Some((_, original_condition, _, _)) = protocol {
-            if let perry_hir::Expr::Compare { right, .. } = original_condition {
-                if let perry_hir::Expr::NativeMethodCall { args, .. } = right.as_ref() {
-                    if let perry_hir::Expr::LocalSet(state, _) = &args[4] {
-                        lower_expr(
-                            ctx,
-                            &perry_hir::Expr::Conditional {
-                                byte_offset: 0, /*HPOS*/
-                                condition: Box::new(perry_hir::Expr::Compare {
-                                    byte_offset: 0, /*HPOS*/
-                                    op: perry_hir::CompareOp::Eq,
-                                    left: Box::new(perry_hir::Expr::LocalGet(*state)),
-                                    right: Box::new(perry_hir::Expr::Number(0.0)),
-                                }),
-                                then_expr: Box::new(args[4].clone()),
-                                else_expr: Box::new(perry_hir::Expr::Number(0.0)),
-                            },
-                        )?;
-                    }
-                }
-            }
-        }
+    if !ctx.block().is_terminated()
+        && let Some((_, original_condition, _, _)) = protocol
+        && let perry_hir::Expr::Compare { right, .. } = original_condition
+        && let perry_hir::Expr::NativeMethodCall { args, .. } = right.as_ref()
+        && let perry_hir::Expr::LocalSet(state, _) = &args[4]
+    {
+        lower_expr(
+            ctx,
+            &perry_hir::Expr::Conditional {
+                byte_offset: 0, /*HPOS*/
+                condition: Box::new(perry_hir::Expr::Compare {
+                    byte_offset: 0, /*HPOS*/
+                    op: perry_hir::CompareOp::Eq,
+                    left: Box::new(perry_hir::Expr::LocalGet(*state)),
+                    right: Box::new(perry_hir::Expr::Number(0.0)),
+                }),
+                then_expr: Box::new(args[4].clone()),
+                else_expr: Box::new(perry_hir::Expr::Number(0.0)),
+            },
+        )?;
     }
     ctx.receiver_descriptors
         .dematerialize_scope(packed_scope_id);
     acc_scope.finish(ctx);
+    if let Some((wide, slot)) = &narrowed {
+        crate::expr::int64_local::widen(ctx, matched.counter_id, wide, slot);
+    }
     if !ctx.block().is_terminated() {
         ctx.block().br(&merge_label);
     }
@@ -271,6 +276,9 @@ pub(in crate::stmt::loops) fn lower_packed_f64_versioned_for_with_protocol(
         ctx.i32_counter_slots.remove(&matched.counter_id);
     }
     ctx.current_block = slow_pre_idx;
+    if let Some((wide, slot)) = &narrowed {
+        crate::expr::int64_local::widen(ctx, matched.counter_id, wide, slot);
+    }
     let slow_condition = protocol.map_or(condition, |(_, condition, _, _)| Some(condition));
     let slow_body = protocol.map_or(body, |(_, _, _, body)| body);
     lower_for_after_init(

@@ -59,11 +59,11 @@ impl Gen<'_> {
                 continue;
             }
             for spec in &imp.specifiers {
-                if let ImportSpecifier::Named { imported, local } = spec {
-                    if local == name {
-                        let t = *self.path_index.get(imp.resolved_path.as_ref()?)?;
-                        return self.native_import(imp, t, imported).cloned();
-                    }
+                if let ImportSpecifier::Named { imported, local } = spec
+                    && local == name
+                {
+                    let t = *self.path_index.get(imp.resolved_path.as_ref()?)?;
+                    return self.native_import(imp, t, imported).cloned();
                 }
             }
         }
@@ -165,6 +165,11 @@ impl Gen<'_> {
                         },
                     );
                 }
+                NativeParam::Numbers => {
+                    let index = self.prim_node(prim::NUM);
+                    let written = self.prim_node(prim::NUM | prim::BIGINT);
+                    self.store_elem(fx, arg, Key::any(), index, written, "native write");
+                }
                 NativeParam::Foreign => exposed.push(arg),
             }
         }
@@ -242,6 +247,7 @@ impl Gen<'_> {
             NativeResult::Number => self.prim_node(prim::NUM),
             NativeResult::String => self.prim_node(prim::STR),
             NativeResult::Boolean => self.prim_node(prim::BOOL),
+            NativeResult::BigInt => self.prim_node(prim::BIGINT),
             NativeResult::Undefined => self.prim_node(prim::UNDEF),
         }
     }

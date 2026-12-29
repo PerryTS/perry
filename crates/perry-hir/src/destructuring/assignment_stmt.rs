@@ -52,17 +52,16 @@ pub(crate) fn lower_destructuring_assignment_stmt(
 ) -> Result<Vec<Stmt>> {
     // #10086: `[x, y] = [y, x]` and `[a, b] = <proven array>` do not need the
     // iterator protocol unless `Array.prototype[Symbol.iterator]` is patched.
-    if let ast::AssignTargetPat::Array(arr_pat) = pat {
-        if let Some((mut result, plan)) =
+    if let ast::AssignTargetPat::Array(arr_pat) = pat
+        && let Some((mut result, plan)) =
             array_fast::plan_for_source(ctx, &arr_pat.elems, rhs, arr_pat.span.lo.0)?
-        {
-            result.extend(lower_array_assignment_from_expr(
-                ctx,
-                arr_pat,
-                ArraySource::Guarded(plan),
-            )?);
-            return Ok(result);
-        }
+    {
+        result.extend(lower_array_assignment_from_expr(
+            ctx,
+            arr_pat,
+            ArraySource::Guarded(plan),
+        )?);
+        return Ok(result);
     }
     let source = match rhs {
         ast::Expr::Ident(ident) if ident.sym == crate::lower::expr_assign::DESTRUCT_SOURCE => {
@@ -72,10 +71,11 @@ pub(crate) fn lower_destructuring_assignment_stmt(
     };
     let source = source.unwrap_or_else(|| AssignmentSource::of(rhs));
     let mut rhs_expr = lower_expr(ctx, rhs)?;
-    if let ast::AssignTargetPat::Object(obj_pat) = pat {
-        if source.may_be_nullish && source.name.assignment_needs_check(obj_pat) {
-            rhs_expr = require_object_coercible(rhs_expr, obj_pat, &source.name);
-        }
+    if let ast::AssignTargetPat::Object(obj_pat) = pat
+        && source.may_be_nullish
+        && source.name.assignment_needs_check(obj_pat)
+    {
+        rhs_expr = require_object_coercible(rhs_expr, obj_pat, &source.name);
     }
     let (tmp_id, tmp_name) = fresh_destruct_local(ctx, "destruct", Type::Any);
 
@@ -862,10 +862,8 @@ mod iterator_close_tests {
                             return true;
                         }
                     }
-                    Stmt::Try { body, .. } => {
-                        if check(body) {
-                            return true;
-                        }
+                    Stmt::Try { body, .. } if check(body) => {
+                        return true;
                     }
                     _ => {}
                 }

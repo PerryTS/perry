@@ -80,7 +80,7 @@ mod imp {
 
     impl PerryDataObject {
         fn matches(&self, fmt: &FORMATETC) -> Option<&StoredFormat> {
-            if fmt.dwAspect != DVASPECT_CONTENT.0 as u32 {
+            if fmt.dwAspect != DVASPECT_CONTENT.0 {
                 return None;
             }
             if fmt.tymed & TYMED_HGLOBAL.0 as u32 == 0 {
@@ -92,7 +92,6 @@ mod imp {
         }
     }
 
-    #[allow(non_snake_case)]
     impl IDataObject_Impl for PerryDataObject_Impl {
         fn GetData(&self, pformatetcin: *const FORMATETC) -> windows::core::Result<STGMEDIUM> {
             let fmt = unsafe { &*pformatetcin };
@@ -182,7 +181,6 @@ mod imp {
     #[implement(IDropSource)]
     struct PerryDropSource;
 
-    #[allow(non_snake_case)]
     impl IDropSource_Impl for PerryDropSource_Impl {
         fn QueryContinueDrag(
             &self,
@@ -213,7 +211,6 @@ mod imp {
         widget: i64,
     }
 
-    #[allow(non_snake_case)]
     impl IDropTarget_Impl for PerryDropTarget_Impl {
         fn DragEnter(
             &self,
@@ -279,7 +276,7 @@ mod imp {
         FORMATETC {
             cfFormat: cf,
             ptd: std::ptr::null_mut(),
-            dwAspect: DVASPECT_CONTENT.0 as u32,
+            dwAspect: DVASPECT_CONTENT.0,
             lindex: -1,
             tymed: TYMED_HGLOBAL.0 as u32,
         }
@@ -315,7 +312,7 @@ mod imp {
     }
 
     unsafe fn read_text(data: &IDataObject) -> Option<String> {
-        read_wide_string(data, CF_UNICODETEXT.0 as u16)
+        read_wide_string(data, CF_UNICODETEXT.0)
     }
 
     unsafe fn read_url(data: &IDataObject) -> Option<String> {
@@ -325,7 +322,7 @@ mod imp {
     /// Read dropped file paths from a CF_HDROP medium via `DragQueryFileW`.
     unsafe fn read_files(data: &IDataObject) -> Vec<String> {
         let mut out = Vec::new();
-        let fmt = make_formatetc(CF_HDROP.0 as u16);
+        let fmt = make_formatetc(CF_HDROP.0);
         let Ok(medium) = data.GetData(&fmt) else {
             return out;
         };
@@ -392,11 +389,11 @@ mod imp {
         ensure_ole_initialized();
 
         let text = dragged.text.map(|text| StoredFormat {
-            cf: CF_UNICODETEXT.0 as u16,
+            cf: CF_UNICODETEXT.0,
             bytes: wide_bytes(&text),
         });
         let file = dragged.file.map(|path| StoredFormat {
-            cf: CF_HDROP.0 as u16,
+            cf: CF_HDROP.0,
             bytes: build_hdrop(&[path]),
         });
         let url = dragged.url.map(|url| StoredFormat {
@@ -415,7 +412,7 @@ mod imp {
 
     /// UTF-16 NUL-terminated bytes for a string (little-endian, native).
     fn wide_bytes(s: &str) -> Vec<u8> {
-        let wide: Vec<u16> = to_wide(&s);
+        let wide: Vec<u16> = to_wide(s);
         let mut bytes = Vec::with_capacity(wide.len() * 2);
         for w in wide {
             bytes.extend_from_slice(&w.to_ne_bytes());
@@ -474,18 +471,19 @@ mod imp {
 perry_ui::export_drag_drop!(crate::drag_drop);
 
 pub fn on_drop(widget: i64, callback: f64) {
-    if let Some(hwnd) = crate::widgets::get_hwnd(widget) {
-        if drag_drop::accept(widget, callback) && !imp::register_drop_target(hwnd, widget) {
-            // Another call can try again.
-            drag_drop::refuse(widget);
-        }
+    if let Some(hwnd) = crate::widgets::get_hwnd(widget)
+        && drag_drop::accept(widget, callback)
+        && !imp::register_drop_target(hwnd, widget)
+    {
+        // Another call can try again.
+        drag_drop::refuse(widget);
     }
 }
 
 pub fn offer(widget: i64, offer: Offer, provider: f64) {
-    if let Some(hwnd) = crate::widgets::get_hwnd(widget) {
-        if drag_drop::offer(widget, offer, provider) {
-            imp::install_drag_subclass(hwnd);
-        }
+    if let Some(hwnd) = crate::widgets::get_hwnd(widget)
+        && drag_drop::offer(widget, offer, provider)
+    {
+        imp::install_drag_subclass(hwnd);
     }
 }

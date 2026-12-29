@@ -13,9 +13,9 @@ use windows_reactor::{
 use crate::winui::backend::{self, RenderBackend};
 
 pub use perry_ui_windows::widgets::{
-    WidgetKind, ad_banner, attributed_text, bloomview, bottom_nav, calendar, canvas, chart,
-    combobox, command_palette, date_picker, image, image_gallery, map_view, pdf_view, picker,
-    qrcode, rich_text, rich_tooltip, splitview, table, textarea, toast, tree_view, webview,
+    WidgetKind, attributed_text, bloomview, bottom_nav, calendar, canvas, chart, combobox,
+    command_palette, date_picker, image, image_gallery, map_view, pdf_view, picker, qrcode,
+    rich_text, rich_tooltip, splitview, table, textarea, toast, tree_view, webview,
 };
 
 unsafe extern "C" {
@@ -749,7 +749,6 @@ pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     });
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn set_background_gradient(
     handle: i64,
     r1: f64,
@@ -814,7 +813,6 @@ pub fn set_border_width(handle: i64, value: f64) {
     });
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn set_shadow(
     handle: i64,
     r: f64,

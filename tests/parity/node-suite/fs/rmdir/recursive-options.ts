@@ -1,11 +1,14 @@
 import * as fs from "node:fs";
 import { rmdir as rmdirPromise } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // @ts-ignore
 process.emitWarning = function () {};
 
-const ROOT = "/tmp/perry_node_suite_fs_rmdir_recursive_options";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
+const PARENT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_rmdir_recursive_options-"));
+process.on("exit", () => fs.rmSync(PARENT, { recursive: true, force: true }));
+const ROOT = join(PARENT, "root");
 
 try {
   fs.rmdirSync(ROOT, { recursive: true });

@@ -76,15 +76,15 @@ fn the_other_side_and_other_tests_narrow_nothing() {
 
 #[test]
 fn a_write_after_the_test_ends_it() {
-    let b = format!(
-        "function f(s: string): any {{ const d = s.lastIndexOf('.'); let x = s.substring(d + 1); \
-         if (ok.indexOf(x) !== -1) {{ x = s; return x; }} return undefined; }}"
-    );
+    let b =
+        "function f(s: string): any { const d = s.lastIndexOf('.'); let x = s.substring(d + 1); \
+         if (ok.indexOf(x) !== -1) { x = s; return x; } return undefined; }"
+            .to_string();
     assert!(!proven(&b));
-    let b = format!(
-        "function f(s: string): any {{ const d = s.lastIndexOf('.'); let x = s.substring(d + 1); \
-         return ok.indexOf(x, (x = s, 0)) !== -1 ? x : undefined; }}"
-    );
+    let b =
+        "function f(s: string): any { const d = s.lastIndexOf('.'); let x = s.substring(d + 1); \
+         return ok.indexOf(x, (x = s, 0)) !== -1 ? x : undefined; }"
+            .to_string();
     assert!(!proven(&b));
 }
 

@@ -56,7 +56,7 @@ fn a_released_region_returns_its_commit_and_reuse_commits_it_again() {
             std::ptr::write_bytes(data, 0xa5, len);
             assert!(contains(data as usize, len));
 
-            assert_eq!(release(data, len), len);
+            assert_eq!(release(data, len), backing_len(len));
             assert_eq!(
                 committed_bytes(data, len),
                 0,
@@ -68,7 +68,7 @@ fn a_released_region_returns_its_commit_and_reuse_commits_it_again() {
                 "a decommitted extent holds no object a caller may read"
             );
             // Releasing again is harmless and keeps the range released.
-            assert_eq!(release(data, len), len);
+            assert_eq!(release(data, len), backing_len(len));
 
             reuse(data, len);
             assert_eq!(committed_bytes(data, len), len);
@@ -96,18 +96,19 @@ fn a_released_region_can_be_unmapped_without_reuse() {
         let len = super::super::BLOCK_SIZE;
         let data = map(Kind::NurseryBlock, len);
         assert!(!data.is_null());
-        assert_eq!(release(data, len), len);
+        assert_eq!(release(data, len), backing_len(len));
         unmap(data, len);
         assert_eq!(state_at(data), MEM_FREE);
     }
 }
 
 #[test]
-fn extents_round_up_to_whole_os_pages() {
+fn extents_round_up_to_whole_alignment_units() {
+    use windows::ALIGN;
     assert_eq!(windows::extent(0), None);
-    assert_eq!(windows::extent(1), Some(4096));
-    assert_eq!(windows::extent(4096), Some(4096));
-    assert_eq!(windows::extent(4097), Some(8192));
+    assert_eq!(windows::extent(1), Some(ALIGN));
+    assert_eq!(windows::extent(ALIGN), Some(ALIGN));
+    assert_eq!(windows::extent(ALIGN + 1), Some(2 * ALIGN));
     assert_eq!(windows::extent(usize::MAX), None);
 }
 
@@ -120,9 +121,9 @@ fn a_one_page_block_releases_and_reuses_its_whole_extent() {
     unsafe {
         let data = map(Kind::NurseryBlock, len);
         assert!(!data.is_null());
-        assert_eq!(backing_len(len), len);
+        assert_eq!(backing_len(len), windows::ALIGN);
         assert!(contains(data as usize, len));
-        assert_eq!(release(data, len), len);
+        assert_eq!(release(data, len), backing_len(len));
         reuse(data, len);
         unmap(data, len);
     }

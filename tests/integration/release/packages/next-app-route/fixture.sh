@@ -229,7 +229,7 @@ run_cold_start() {
     }
   done
   if [[ "$mode" == "forced" ]]; then
-    python3 "$REPO_ROOT/scripts/gc_evacuation_liveness_assert.py" \
+    python3 "$REPO_ROOT/scripts/gc/gc_evacuation_liveness_assert.py" \
       "$log" --probe "$NAME-$mode-$index" \
       || fail "$mode cold start $index did not prove moving-GC liveness"
   fi

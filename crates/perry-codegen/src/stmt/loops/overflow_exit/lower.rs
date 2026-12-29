@@ -125,50 +125,47 @@ pub(in crate::stmt::loops) fn lower_overflow_exit_for(
     // conjunction may evaluate other operands first.
     if let (Some(exact), Some(cond @ perry_hir::Expr::Compare { .. }), Some(upd)) =
         (&exact_init, condition, update)
-    {
-        if let Some((op, bound)) =
+        && let Some((op, bound)) =
             crate::collectors::exact_i32_range::upper_guard_conjuncts(cond, counter_id)
                 .into_iter()
                 .next()
                 .filter(|(_, bound)| {
                     counter_guard_operand_is_invariant_i32(ctx, bound, counter_id, body, cond, upd)
                 })
-        {
-            let bound_i32 = match &bound {
-                perry_hir::Expr::Integer(n) => n.to_string(),
-                perry_hir::Expr::LocalGet(id) => {
-                    let slot = ctx.i32_counter_slots[id].clone();
-                    ctx.block().load(I32, &slot)
-                }
-                _ => unreachable!("checked invariant_i32"),
-            };
-            let blk = ctx.block();
-            let bound_i64 = blk.sext(I32, &bound_i32, I64);
-            let past = if matches!(op, perry_hir::CompareOp::Lt) {
-                blk.icmp_sge(I64, exact, &bound_i64)
-            } else {
-                blk.icmp_sgt(I64, exact, &bound_i64)
-            };
-            let skip_idx = ctx.new_block("for.counter.skip");
-            let go_idx = ctx.new_block("for.counter.go");
-            let skip_label = ctx.block_label(skip_idx);
-            let go_label = ctx.block_label(go_idx);
-            ctx.block().cond_br(&past, &skip_label, &go_label);
-            ctx.current_block = go_idx;
-            let result =
-                lower_overflow_exit_for_after_skip(ctx, init, condition, update, body, &state);
-            result?;
-            // The skip arm and the loop's exit meet after the loop.
-            let after_idx = ctx.new_block("for.counter.after");
-            let after_label = ctx.block_label(after_idx);
-            if !ctx.block().is_terminated() {
-                ctx.block().br(&after_label);
+    {
+        let bound_i32 = match &bound {
+            perry_hir::Expr::Integer(n) => n.to_string(),
+            perry_hir::Expr::LocalGet(id) => {
+                let slot = ctx.i32_counter_slots[id].clone();
+                ctx.block().load(I32, &slot)
             }
-            ctx.current_block = skip_idx;
+            _ => unreachable!("checked invariant_i32"),
+        };
+        let blk = ctx.block();
+        let bound_i64 = blk.sext(I32, &bound_i32, I64);
+        let past = if matches!(op, perry_hir::CompareOp::Lt) {
+            blk.icmp_sge(I64, exact, &bound_i64)
+        } else {
+            blk.icmp_sgt(I64, exact, &bound_i64)
+        };
+        let skip_idx = ctx.new_block("for.counter.skip");
+        let go_idx = ctx.new_block("for.counter.go");
+        let skip_label = ctx.block_label(skip_idx);
+        let go_label = ctx.block_label(go_idx);
+        ctx.block().cond_br(&past, &skip_label, &go_label);
+        ctx.current_block = go_idx;
+        let result = lower_overflow_exit_for_after_skip(ctx, init, condition, update, body, &state);
+        result?;
+        // The skip arm and the loop's exit meet after the loop.
+        let after_idx = ctx.new_block("for.counter.after");
+        let after_label = ctx.block_label(after_idx);
+        if !ctx.block().is_terminated() {
             ctx.block().br(&after_label);
-            ctx.current_block = after_idx;
-            return Ok(());
         }
+        ctx.current_block = skip_idx;
+        ctx.block().br(&after_label);
+        ctx.current_block = after_idx;
+        return Ok(());
     }
     lower_overflow_exit_for_after_skip(ctx, init, condition, update, body, &state)
 }

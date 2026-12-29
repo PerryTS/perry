@@ -131,8 +131,7 @@ pub(crate) fn function_ctor_runs_code(
     skip: usize,
     construct: bool,
 ) -> bool {
-    let c = &m.calls[call as usize];
-    if m.interp_linked || !c.spread.is_empty() || c.args.len().saturating_sub(skip) == 6 {
+    if function_ctor_may_run(m, call, skip) {
         return true;
     }
     m.diagnostic_builtin(call, |_| {
@@ -234,6 +233,136 @@ pub(crate) fn dynamic_function_ctor(m: &Model, t: Tok) -> bool {
             .is_some_and(|e| e.kind == RealmKind::Constructor && e.proto == Some("Function")),
         _ => false,
     }
+}
+
+/// Is `identity` a native of the `node:vm` module (`runInNewContext`,
+/// `Script`, ...)? Its call or `new` compiles source text.
+pub(crate) fn vm_native(identity: &str) -> bool {
+    let root = identity.split('.').next().unwrap_or(identity);
+    root.strip_prefix("node:").unwrap_or(root) == "vm"
+}
+
+/// Rule R-SITE-TOKEN: is `t` a native whose call runs source text? The
+/// constructors of [`dynamic_function_ctor`], the realm's `eval` (an
+/// indirect eval, `ns_method_inner`'s `(Other, "eval")`), and `node:vm`:
+/// its module object (a method call on it) and its natives ([`vm_native`]).
+/// These are the values whose call arms state that interpreted code runs
+/// (`set_dyn_eval`); each arm tests the same parts as this predicate.
+pub(crate) fn runs_source_text(m: &Model, t: Tok) -> bool {
+    if dynamic_function_ctor(m, t) {
+        return true;
+    }
+    match &m.toks[t as usize] {
+        TokKind::Builtin(BuiltinNs::Module(n)) => vm_native(n),
+        TokKind::BuiltinFn(Native::Member { identity, .. }) => {
+            vm_native(identity)
+                || matches!(
+                    m.native_coordinates(t).and_then(|c| c.namespace),
+                    Some((BuiltinNs::Other, "eval"))
+                )
+        }
+        _ => false,
+    }
+}
+
+/// Rule R-SITE-TOKEN: what rule `c` states of a native of source text `t`
+/// ([`runs_source_text`]) that stands beside ⊤: the site, when `c` calls or
+/// constructs it, as the call arms of `t` alone decide it. No other rule
+/// states anything. Why nothing else is lost, per rule (⊤ is in the same
+/// node, so `c` runs on ⊤ too):
+/// - `Call`, `CallThis`, `CallArgs` (the relay of a call with a receiver),
+///   `Reflect.apply`'s made `Call`: the call of ⊤ gives the arguments and the
+///   receiver to unknown code and returns and throws ⊤.
+/// - `New`, `ReflectNew` (the target's node), `SuperCtorParent` (`super()` of
+///   an unknown parent): the construct of ⊤ does the same.
+/// - `MCall`, `IdxMCall`: a method of ⊤ is a call of ⊤; `call`, `apply` and
+///   `bind` run the native itself, `constructor` is `%Function%`, and a
+///   method of the `node:vm` module object is one of its natives.
+/// - `Chain`: ⊤ as a holder on the prototype chain answers with ⊤; the
+///   `node:vm` module object as one gives its natives (the receiver of a
+///   `call` found on a function there is another value).
+pub(crate) fn source_text_site(m: &Model, t: Tok, c: &Cons) -> Option<&'static str> {
+    match *c {
+        Cons::Call { call } | Cons::CallThis { call, .. } | Cons::CallArgs { call } => {
+            native_site(m, t, call, false)
+        }
+        Cons::New { call } | Cons::ReflectNew { call, .. } | Cons::SuperCtorParent { call, .. } => {
+            native_site(m, t, call, true)
+        }
+        Cons::MCall { key, call } => method_site(m, t, named(m, key), call),
+        Cons::IdxMCall { idx, call, .. } => {
+            let key = m.key_nodes.get(&idx).map(|&a| m.atoms[a as usize].as_str());
+            method_site(m, t, key, call)
+        }
+        Cons::Chain {
+            key,
+            act: crate::model::ChainAct::Call(call),
+            ..
+        } if matches!(m.toks[t as usize], TokKind::Builtin(BuiltinNs::Module(_))) => {
+            method_site(m, t, named(m, key), call)
+        }
+        _ => None,
+    }
+}
+
+/// The name of `key`, `None` for a computed one (it may spell any).
+fn named(m: &Model, key: Key) -> Option<&str> {
+    match key {
+        Key::Named(a) => Some(m.atoms[a as usize].as_str()),
+        Key::Any(_) => None,
+    }
+}
+
+/// [`source_text_site`] of a call (`construct`: `new`) of `t` itself.
+fn native_site(m: &Model, t: Tok, call: CallId, construct: bool) -> Option<&'static str> {
+    if dynamic_function_ctor(m, t) {
+        // A protocol calls no constructor (`Model::call_tok`).
+        let protocol = !construct && m.protocol_calls.contains(&call);
+        return (!protocol && function_ctor_may_run(m, call, 0)).then_some(match construct {
+            true => "E14 new Function(...)",
+            false => "E14 Function(...) call",
+        });
+    }
+    match &m.toks[t as usize] {
+        TokKind::BuiltinFn(Native::Member { identity, .. }) if vm_native(identity) => {
+            Some("E14 node:vm")
+        }
+        // The module object is no function.
+        TokKind::Builtin(_) => None,
+        // `eval` has no [[Construct]].
+        _ => (!construct && m.interp_linked).then_some("E14 indirect eval call"),
+    }
+}
+
+/// [`source_text_site`] of a call of `t`'s method `name`.
+fn method_site(m: &Model, t: Tok, name: Option<&str>, call: CallId) -> Option<&'static str> {
+    if let TokKind::Builtin(BuiltinNs::Module(_)) = m.toks[t as usize] {
+        return name
+            .is_none_or(|k| vm_member(m, k))
+            .then_some("E14 node:vm");
+    }
+    match name {
+        // The result of `bind` runs the native when it is called; that call
+        // sees ⊤ only.
+        None | Some("call" | "apply" | "bind") => {}
+        // `%Function%`, called on this call's arguments.
+        Some("constructor") if !m.protocol_calls.contains(&call) => {
+            return function_ctor_may_run(m, call, 0).then_some("E14 Function(...) call");
+        }
+        Some(_) => return None,
+    }
+    if dynamic_function_ctor(m, t) {
+        // The argument count of `apply`, `bind` and a computed key is open.
+        let runs = name != Some("call") || function_ctor_may_run(m, call, 1);
+        return runs.then_some("E14 Function(...) value call");
+    }
+    native_site(m, t, call, false)
+}
+
+/// The condition of [`function_ctor_runs_code`], without its effects.
+fn function_ctor_may_run(m: &Model, call: CallId, skip: usize) -> bool {
+    let c = &m.calls[call as usize];
+    m.interp_linked || !c.spread.is_empty() || c.args.len().saturating_sub(skip) == 6
 }
 
 /// A call (`construct`: `new`) of a [`dynamic_function_ctor`]: the source

@@ -75,9 +75,9 @@ git clone --no-checkout --depth 1 --branch v22.x \
 cargo build --release -p perry -p perry-runtime -p perry-stdlib
 
 # 3. Run the radar.
-scripts/node_core_subset.py --root vendor/nodejs              # all supported APIs
-scripts/node_core_subset.py --root vendor/nodejs --api path url
-scripts/node_core_subset.py --root vendor/nodejs --max-per-api 25
+scripts/test/node_core_subset.py --root vendor/nodejs              # all supported APIs
+scripts/test/node_core_subset.py --root vendor/nodejs --api path url
+scripts/test/node_core_subset.py --root vendor/nodejs --max-per-api 25
 ```
 
 ## Feature-gated APIs: `--auto-optimize` (#1778)
@@ -103,7 +103,7 @@ Pass `--auto-optimize` to leave `PERRY_NO_AUTO_OPTIMIZE` unset so each program
 links the ext crates it actually imports:
 
 ```bash
-scripts/node_core_subset.py --root vendor/nodejs --api http net https zlib crypto async_hooks --auto-optimize
+scripts/test/node_core_subset.py --root vendor/nodejs --api http net https zlib crypto async_hooks --auto-optimize
 ```
 
 The first compile of each distinct import-set triggers a cargo rebuild
@@ -121,7 +121,7 @@ The workflow:
 
 1. Sparse-checks-out `nodejs/node` at `pinned-version.txt`.
 2. Builds Perry's release binary.
-3. Runs `scripts/node_core_subset.py` with a bounded per-API sample cap
+3. Runs `scripts/test/node_core_subset.py` with a bounded per-API sample cap
    (`max_per_api`, default 25; use 0 for no cap).
 4. Writes a Markdown table to the Actions step summary.
 5. Uploads `tests/compat/node-core/report.json` as an artifact.

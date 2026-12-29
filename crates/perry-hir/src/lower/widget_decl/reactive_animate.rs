@@ -25,19 +25,18 @@ fn collect_state_value_reads(ctx: &LoweringContext, expr: &ast::Expr, out: &mut 
     match expr {
         ast::Expr::Member(member) => {
             // `<ident>.value` where ident is a registered State.
-            if let ast::MemberProp::Ident(prop) = &member.prop {
-                if prop.sym.as_ref() == "value" {
-                    if let ast::Expr::Ident(obj) = member.obj.as_ref() {
-                        let name = obj.sym.to_string();
-                        if matches!(
-                            ctx.lookup_native_instance(&name),
-                            Some(("perry/ui", "State"))
-                        ) && !out.contains(&name)
-                        {
-                            out.push(name);
-                            return;
-                        }
-                    }
+            if let ast::MemberProp::Ident(prop) = &member.prop
+                && prop.sym.as_ref() == "value"
+                && let ast::Expr::Ident(obj) = member.obj.as_ref()
+            {
+                let name = obj.sym.to_string();
+                if matches!(
+                    ctx.lookup_native_instance(&name),
+                    Some(("perry/ui", "State"))
+                ) && !out.contains(&name)
+                {
+                    out.push(name);
+                    return;
                 }
             }
             collect_state_value_reads(ctx, member.obj.as_ref(), out);

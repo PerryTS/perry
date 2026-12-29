@@ -666,7 +666,7 @@ fn completes_after_super(body: &[perry_hir::Stmt]) -> bool {
 pub(crate) fn check_derived_completion(
     ctx: &mut FnCtx<'_>,
     class: &perry_hir::Class,
-    binding: Option<String>,
+    binding: Option<crate::expr::this_super_call::SuperBinding>,
     raw: &str,
 ) {
     let (Some(binding), Some(ctor)) = (binding, &class.constructor) else {
@@ -682,7 +682,7 @@ pub(crate) fn check_derived_completion(
     let blk = ctx.block();
     let bits = blk.bitcast_double_to_i64(raw);
     let no_value = blk.icmp_eq(crate::types::I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);
-    let bound = blk.load(crate::types::I1, &binding);
+    let bound = blk.load(crate::types::I1, &binding.called);
     let unbound = blk.xor(crate::types::I1, &bound, "true");
     let throws = blk.and(crate::types::I1, &no_value, &unbound);
     blk.cond_br(&throws, &throw_label, &done_label);
@@ -826,6 +826,40 @@ pub(crate) fn ctor_body_has_value_return(body: &[perry_hir::Stmt]) -> bool {
     )
 }
 
+/// The imported class whose constructor function `new class` must call although
+/// a class of this module above it has a constructor body: `class A extends P`
+/// in a module that this module, the one of `P`, imports. The class nearest to
+/// `class` counts; a local constructor below it runs first and calls it.
+pub(crate) fn imported_ctor_below_local_parent(ctx: &FnCtx<'_>, class: &Class) -> Option<String> {
+    let parent = |class: &Class| {
+        let name = class.extends_name.as_deref()?;
+        ctx.classes.get(name).copied()
+    };
+    let mut owner = class;
+    for _ in 0..64 {
+        if owner.constructor.is_some() {
+            return None;
+        }
+        if owner.is_imported_stub()
+            && ctx
+                .imported_class_ctors
+                .get(&owner.name)
+                .is_some_and(|ctor| ctor.stops_constructor_walk())
+        {
+            break;
+        }
+        owner = parent(owner)?;
+    }
+    let mut above = owner;
+    for _ in 0..64 {
+        above = parent(above)?;
+        if !above.is_imported_stub() {
+            return Some(owner.name.clone());
+        }
+    }
+    None
+}
+
 /// #8648: can `new <leaf>(…)` complete with a `this` other than the instance
 /// the allocator just handed out?
 ///
@@ -961,10 +995,10 @@ pub(super) fn collect_decl_local_ids(
                 collect_decl_local_ids(body, out)
             }
             Stmt::For { init, body, .. } => {
-                if let Some(init_stmt) = init {
-                    if let Stmt::Let { id, .. } = init_stmt.as_ref() {
-                        out.insert(*id);
-                    }
+                if let Some(init_stmt) = init
+                    && let Stmt::Let { id, .. } = init_stmt.as_ref()
+                {
+                    out.insert(*id);
                 }
                 collect_decl_local_ids(body, out);
             }
@@ -1001,10 +1035,10 @@ pub(crate) fn effective_constructor_param_count(ctx: &FnCtx<'_>, class: &Class) 
     }
     let mut parent = class.extends_name.as_deref();
     while let Some(pname) = parent {
-        if let Some(ctor) = ctx.imported_class_ctors.get(pname) {
-            if ctor.stops_constructor_walk() {
-                return ctor.param_count;
-            }
+        if let Some(ctor) = ctx.imported_class_ctors.get(pname)
+            && ctor.stops_constructor_walk()
+        {
+            return ctor.param_count;
         }
         match ctx.classes.get(pname).copied() {
             Some(pc) => {
@@ -1090,6 +1124,10 @@ pub(crate) fn ctor_chain_uses_new_target(ctx: &FnCtx<'_>, class: &Class) -> bool
 /// where the synthesized object-literal constructor's only `ret` is the
 /// `TAG_UNDEFINED` constant.
 ///
+/// The second compare is for a derived constructor compiled as a function,
+/// which returns its `this`: the runtime's answer for `this` is `this`, and
+/// rebinding the private brand from `this` to itself changes nothing (#17663).
+///
 /// The slow arm is byte-for-byte the previous emission, so derived-constructor
 /// `TypeError`s, `return new Promise(…)`, arguments objects and arrays all keep
 /// the runtime's answer. Skipping the call cannot lose a relocation either:
@@ -1110,7 +1148,10 @@ pub(crate) fn emit_ctor_return_override(
         let blk = ctx.block();
         let bits = blk.bitcast_double_to_i64(ctor_ret);
         let is_undef = blk.icmp_eq(crate::types::I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);
-        blk.cond_br(&is_undef, &merge_label, &override_label);
+        let this_bits = blk.bitcast_double_to_i64(obj_box);
+        let is_this = blk.icmp_eq(crate::types::I64, &bits, &this_bits);
+        let keeps = blk.or(crate::types::I1, &is_undef, &is_this);
+        blk.cond_br(&keeps, &merge_label, &override_label);
     }
     ctx.current_block = override_idx;
     let is_derived_lit = if is_derived { "1" } else { "0" };

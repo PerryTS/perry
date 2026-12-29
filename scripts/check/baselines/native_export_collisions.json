@@ -1,0 +1,235 @@
+{
+  "scope": "Production runtime, stdlib, ffi and perry-ext-* source exports across all features/targets. Existing feature-gated alternate providers and fallback stubs; #10678. New symbols/providers and stale records fail; baseline cannot rise against PR base.",
+  "duplicates": {
+    "js_blob_new": [
+      "crates/perry-runtime/src/stdlib_stubs.rs",
+      "crates/perry-stdlib/src/fetch_blob.rs"
+    ],
+    "js_cron_timer_has_pending": [
+      "crates/perry-runtime/src/stdlib_stubs.rs",
+      "crates/perry-stdlib/src/lib.rs"
+    ],
+    "js_cron_timer_tick": [
+      "crates/perry-runtime/src/stdlib_stubs.rs",
+      "crates/perry-stdlib/src/lib.rs"
+    ],
+    "js_fetch_with_options": [
+      "crates/perry-runtime/src/stdlib_stubs.rs",
+      "crates/perry-stdlib/src/fetch/mod.rs"
+    ],
+    "js_headers_from_value": [
+      "crates/perry-runtime/src/stdlib_stubs.rs",
+      "crates/perry-stdlib/src/fetch/headers.rs"
+    ],
+    "js_headers_init_from_value": [
+      "crates/perry-runtime/src/stdlib_stubs.rs",
+      "crates/perry-stdlib/src/fetch/headers.rs"
+    ],
+    "js_headers_new": [
+      "crates/perry-runtime/src/stdlib_stubs.rs",
+      "crates/perry-stdlib/src/fetch/headers.rs"
+    ],
+    "js_readline_set_raw_mode": [
+      "crates/perry-runtime/src/stdlib_stubs.rs",
+      "crates/perry-stdlib/src/readline/mod.rs"
+    ],
+    "js_readline_stdin_destroy": [
+      "crates/perry-runtime/src/stdlib_stubs.rs",
+      "crates/perry-stdlib/src/readline/mod.rs"
+    ],
+    "js_readline_stdin_on": [
+      "crates/perry-runtime/src/stdlib_stubs.rs",
+      "crates/perry-stdlib/src/readline/mod.rs"
+    ],
+    "js_readline_stdin_pause": [
+      "crates/perry-runtime/src/stdlib_stubs.rs",
+      "crates/perry-stdlib/src/readline/mod.rs"
+    ],
+    "js_readline_stdin_ref": [
+      "crates/perry-runtime/src/stdlib_stubs.rs",
+      "crates/perry-stdlib/src/readline/mod.rs"
+    ],
+    "js_readline_stdin_remove_listener": [
+      "crates/perry-runtime/src/stdlib_stubs.rs",
+      "crates/perry-stdlib/src/readline/mod.rs"
+    ],
+    "js_readline_stdin_resume": [
+      "crates/perry-runtime/src/stdlib_stubs.rs",
+      "crates/perry-stdlib/src/readline/mod.rs"
+    ],
+    "js_readline_stdin_unref": [
+      "crates/perry-runtime/src/stdlib_stubs.rs",
+      "crates/perry-stdlib/src/readline/mod.rs"
+    ],
+    "js_request_new": [
+      "crates/perry-runtime/src/stdlib_stubs.rs",
+      "crates/perry-stdlib/src/fetch/request_ctor.rs"
+    ],
+    "js_response_new": [
+      "crates/perry-runtime/src/stdlib_stubs.rs",
+      "crates/perry-stdlib/src/fetch/response_ctor.rs"
+    ],
+    "js_response_static_error": [
+      "crates/perry-runtime/src/stdlib_stubs.rs",
+      "crates/perry-stdlib/src/fetch/body_metadata.rs"
+    ],
+    "js_response_static_json": [
+      "crates/perry-runtime/src/stdlib_stubs.rs",
+      "crates/perry-stdlib/src/fetch/body_clone.rs"
+    ],
+    "js_response_static_redirect": [
+      "crates/perry-runtime/src/stdlib_stubs.rs",
+      "crates/perry-stdlib/src/fetch/body_clone.rs"
+    ],
+    "js_sqlite_begin_transaction": [
+      "crates/perry-ext-better-sqlite3/src/lib.rs",
+      "crates/perry-stdlib/src/sqlite/better.rs"
+    ],
+    "js_sqlite_close": [
+      "crates/perry-ext-better-sqlite3/src/database.rs",
+      "crates/perry-stdlib/src/sqlite/better.rs"
+    ],
+    "js_sqlite_commit": [
+      "crates/perry-ext-better-sqlite3/src/lib.rs",
+      "crates/perry-stdlib/src/sqlite/better.rs"
+    ],
+    "js_sqlite_exec": [
+      "crates/perry-ext-better-sqlite3/src/lib.rs",
+      "crates/perry-stdlib/src/sqlite/better.rs"
+    ],
+    "js_sqlite_in_transaction": [
+      "crates/perry-ext-better-sqlite3/src/lib.rs",
+      "crates/perry-stdlib/src/sqlite/better.rs"
+    ],
+    "js_sqlite_is_db_handle": [
+      "crates/perry-ext-better-sqlite3/src/lib.rs",
+      "crates/perry-stdlib/src/lib.rs",
+      "crates/perry-stdlib/src/sqlite/better.rs"
+    ],
+    "js_sqlite_is_stmt_handle": [
+      "crates/perry-ext-better-sqlite3/src/lib.rs",
+      "crates/perry-stdlib/src/lib.rs",
+      "crates/perry-stdlib/src/sqlite/better.rs"
+    ],
+    "js_sqlite_prepare": [
+      "crates/perry-ext-better-sqlite3/src/lib.rs",
+      "crates/perry-stdlib/src/sqlite/better.rs"
+    ],
+    "js_sqlite_rollback": [
+      "crates/perry-ext-better-sqlite3/src/lib.rs",
+      "crates/perry-stdlib/src/sqlite/better.rs"
+    ],
+    "js_sqlite_stmt_all": [
+      "crates/perry-ext-better-sqlite3/src/lib.rs",
+      "crates/perry-stdlib/src/sqlite/better.rs"
+    ],
+    "js_sqlite_stmt_columns": [
+      "crates/perry-ext-better-sqlite3/src/lib.rs",
+      "crates/perry-stdlib/src/sqlite/better.rs"
+    ],
+    "js_sqlite_stmt_get": [
+      "crates/perry-ext-better-sqlite3/src/lib.rs",
+      "crates/perry-stdlib/src/sqlite/better.rs"
+    ],
+    "js_sqlite_stmt_raw": [
+      "crates/perry-ext-better-sqlite3/src/lib.rs",
+      "crates/perry-stdlib/src/sqlite/better.rs"
+    ],
+    "js_sqlite_stmt_run": [
+      "crates/perry-ext-better-sqlite3/src/lib.rs",
+      "crates/perry-stdlib/src/sqlite/better.rs"
+    ],
+    "js_stdlib_init_dispatch": [
+      "crates/perry-runtime/src/stdlib_stubs.rs",
+      "crates/perry-stdlib/src/common/dispatch/init.rs"
+    ],
+    "js_stdlib_process_pending": [
+      "crates/perry-runtime/src/stdlib_stubs.rs",
+      "crates/perry-stdlib/src/common/async_bridge.rs"
+    ],
+    "js_ws_close": [
+      "crates/perry-ext-ws/src/lib.rs",
+      "crates/perry-runtime/src/stdlib_stubs.rs"
+    ],
+    "js_ws_close_with": [
+      "crates/perry-ext-ws/src/lib.rs",
+      "crates/perry-runtime/src/stdlib_stubs.rs"
+    ],
+    "js_ws_close_with_client_i64": [
+      "crates/perry-ext-ws/src/lib.rs",
+      "crates/perry-runtime/src/stdlib_stubs.rs"
+    ],
+    "js_ws_connect": [
+      "crates/perry-ext-ws/src/lib.rs",
+      "crates/perry-runtime/src/stdlib_stubs.rs"
+    ],
+    "js_ws_connect_start": [
+      "crates/perry-ext-ws/src/lib.rs",
+      "crates/perry-runtime/src/stdlib_stubs.rs"
+    ],
+    "js_ws_is_open": [
+      "crates/perry-ext-ws/src/lib.rs",
+      "crates/perry-runtime/src/stdlib_stubs.rs"
+    ],
+    "js_ws_message_count": [
+      "crates/perry-ext-ws/src/lib.rs",
+      "crates/perry-runtime/src/stdlib_stubs.rs"
+    ],
+    "js_ws_on": [
+      "crates/perry-ext-ws/src/lib.rs",
+      "crates/perry-runtime/src/stdlib_stubs.rs"
+    ],
+    "js_ws_ping": [
+      "crates/perry-ext-ws/src/lib.rs",
+      "crates/perry-runtime/src/stdlib_stubs.rs"
+    ],
+    "js_ws_pong": [
+      "crates/perry-ext-ws/src/lib.rs",
+      "crates/perry-runtime/src/stdlib_stubs.rs"
+    ],
+    "js_ws_process_pending": [
+      "crates/perry-ext-ws/src/lib.rs",
+      "crates/perry-runtime/src/stdlib_stubs.rs"
+    ],
+    "js_ws_receive": [
+      "crates/perry-ext-ws/src/lib.rs",
+      "crates/perry-runtime/src/stdlib_stubs.rs"
+    ],
+    "js_ws_send": [
+      "crates/perry-ext-ws/src/lib.rs",
+      "crates/perry-runtime/src/stdlib_stubs.rs"
+    ],
+    "js_ws_send_value": [
+      "crates/perry-ext-ws/src/lib.rs",
+      "crates/perry-runtime/src/stdlib_stubs.rs"
+    ],
+    "js_ws_send_value_client_i64": [
+      "crates/perry-ext-ws/src/lib.rs",
+      "crates/perry-runtime/src/stdlib_stubs.rs"
+    ],
+    "js_ws_server_clients": [
+      "crates/perry-ext-ws/src/server.rs",
+      "crates/perry-runtime/src/stdlib_stubs.rs"
+    ],
+    "js_ws_server_close": [
+      "crates/perry-ext-ws/src/lib.rs",
+      "crates/perry-runtime/src/stdlib_stubs.rs"
+    ],
+    "js_ws_server_close_with": [
+      "crates/perry-ext-ws/src/lib.rs",
+      "crates/perry-runtime/src/stdlib_stubs.rs"
+    ],
+    "js_ws_server_new": [
+      "crates/perry-ext-ws/src/server.rs",
+      "crates/perry-runtime/src/stdlib_stubs.rs"
+    ],
+    "js_ws_terminate": [
+      "crates/perry-ext-ws/src/lib.rs",
+      "crates/perry-runtime/src/stdlib_stubs.rs"
+    ],
+    "js_ws_wait_for_message": [
+      "crates/perry-ext-ws/src/lib.rs",
+      "crates/perry-runtime/src/stdlib_stubs.rs"
+    ]
+  }
+}

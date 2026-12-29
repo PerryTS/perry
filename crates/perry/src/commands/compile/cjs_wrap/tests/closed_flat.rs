@@ -341,3 +341,49 @@ fn a_moved_class_finds_the_ones_that_stay_in_every_form() {
         assert!(!cache.contains("unresolved"), "{wrapped}\n{cache}");
     }
 }
+
+/// Node calls the module function on `module.exports`: a file that reads that
+/// `this` gets a binding of it, in both forms. No other file does.
+#[test]
+fn a_top_level_this_is_the_module_exports() {
+    let path = PathBuf::from("/tmp/c3/this.cjs");
+    let binds = |wrapped: &str| wrapped.contains("const __perry_cjs_this = __cjs_module.exports;");
+    for source in [
+        "this.a = 1;\nexports.b = 2;\n",
+        "'use strict';\nconst set = () => { this.a = 1; };\nset();\nexports.b = 2;\n",
+        "(function (root, factory) { factory(root); })(this, function (e) { e.a = 1; });\nexports.b = 2;\n",
+        "(function () { this.a = 1; }).call(this);\nexports.b = 2;\n",
+        "const top = this;\nclass C { m() { return top; } }\nmodule.exports = C;\n",
+        "this.a = 1;\nif (this.a) return;\nexports.b = 2;\n",
+        "this.k = 'm';\nclass C { [this.k]() { return 1; } }\nexports.C = C;\n",
+        "exports.o = { get [this]() { return 1; } };\n",
+        "var __rest = (this && this.__other) || 1;\nexports.b = 2;\n",
+        "var __rest = (this && this.__rest) || this;\nexports.b = 2;\n",
+        "var __proto__ = (this && this.__proto__) || 1;\nexports.b = 2;\n",
+        "var toString = (this && this.toString) || 1;\nexports.b = 2;\n",
+        "exports.__rest = 1;\nvar __rest = (this && this.__rest) || 2;\n",
+    ] {
+        for closed in [false, true] {
+            let wrapped = wrap(source, &path, closed);
+            assert!(binds(&wrapped), "{source}\n{wrapped}");
+            // Nothing that reads the binding stands before it.
+            let at = wrapped.find("const __perry_cjs_this").unwrap();
+            assert!(!wrapped[..at].contains("class C"), "{source}\n{wrapped}");
+            lowers(&wrapped, &path);
+        }
+    }
+    for source in [
+        "exports.f = function () { return this; };\n",
+        "class C { x = this; m() { return () => this; } }\nexports.C = C;\n",
+        "exports.o = { get a() { return this; }, m() { return this; } };\n",
+        "// this\nexports.s = 'this';\n",
+        // TypeScript's helpers ask `module.exports` for a helper it cannot
+        // have yet.
+        "'use strict';\nvar __rest = (this && this.__rest) || function (s, e) { return this; };\nexports.r = __rest;\n",
+        "var rest = (this && this.rest) || function (s, e) { return this; };\nexports.r = rest;\n",
+    ] {
+        for closed in [false, true] {
+            assert!(!binds(&wrap(source, &path, closed)), "{source}");
+        }
+    }
+}

@@ -15,7 +15,7 @@ pub(crate) fn arena_object_of_word(bits: u64) -> Option<usize> {
     let raw = bits as usize;
     (bits >> 48 == 0
         && raw >= crate::gc::GC_HEADER_SIZE
-        && raw % std::mem::align_of::<crate::gc::GcHeader>() == 0
+        && raw.is_multiple_of(std::mem::align_of::<crate::gc::GcHeader>())
         && crate::value::addr_class::is_plausible_heap_addr(raw)
         && !matches!(
             crate::arena::classify_heap_generation(raw),

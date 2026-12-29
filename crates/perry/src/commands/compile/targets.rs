@@ -118,10 +118,10 @@ pub(super) fn generate_embedded_js_object(
             {
                 continue;
             }
-            if let Some(ref resolved) = import.resolved_path {
-                if ctx.js_modules.contains_key(resolved) {
-                    aliases.insert(spec.clone(), resolved.clone());
-                }
+            if let Some(ref resolved) = import.resolved_path
+                && ctx.js_modules.contains_key(resolved)
+            {
+                aliases.insert(spec.clone(), resolved.clone());
             }
         }
     }
@@ -278,7 +278,7 @@ pub(super) fn compile_for_ios_widget(
     let mut uses_app_intents = false;
 
     for widget in &widgets {
-        let bundle = perry_codegen_swiftui::compile_widget(widget, app_bundle_id)?;
+        let bundle = perry_codegen_widget::swiftui::compile_widget(widget, app_bundle_id)?;
 
         if !widget.config_params.is_empty() {
             uses_app_intents = true;
@@ -441,7 +441,7 @@ fn write_shared_widget_runtime(
         }
     }
 
-    let runtime_source = perry_codegen_swiftui::emit_shared_runtime(app_group);
+    let runtime_source = perry_codegen_widget::swiftui::emit_shared_runtime(app_group);
     let runtime_path = output_dir.join("PerryWidgetRuntime.swift");
     fs::write(&runtime_path, &runtime_source)?;
     all_swift_files.push(("PerryWidgetRuntime.swift".to_string(), runtime_source));
@@ -591,7 +591,7 @@ pub(super) fn compile_for_watchos_widget(
     let mut uses_app_intents = false;
 
     for widget in &widgets {
-        let bundle = perry_codegen_swiftui::compile_widget(widget, app_bundle_id)?;
+        let bundle = perry_codegen_widget::swiftui::compile_widget(widget, app_bundle_id)?;
 
         if !widget.config_params.is_empty() {
             uses_app_intents = true;
@@ -756,22 +756,22 @@ pub(super) fn compile_for_watchos_widget(
 /// Find the PerryWatchApp.swift runtime file.
 pub(super) fn find_watchos_swift_runtime() -> Option<PathBuf> {
     // 1. Check next to the perry binary
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let candidate = dir.join("swift").join("PerryWatchApp.swift");
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let candidate = dir.join("swift").join("PerryWatchApp.swift");
+        if candidate.exists() {
+            return Some(candidate);
+        }
+        // Also check ../lib/perry/swift/
+        if let Some(prefix) = dir.parent() {
+            let candidate = prefix
+                .join("lib")
+                .join("perry")
+                .join("swift")
+                .join("PerryWatchApp.swift");
             if candidate.exists() {
                 return Some(candidate);
-            }
-            // Also check ../lib/perry/swift/
-            if let Some(prefix) = dir.parent() {
-                let candidate = prefix
-                    .join("lib")
-                    .join("perry")
-                    .join("swift")
-                    .join("PerryWatchApp.swift");
-                if candidate.exists() {
-                    return Some(candidate);
-                }
             }
         }
     }
@@ -796,21 +796,21 @@ pub(super) fn find_watchos_swift_runtime() -> Option<PathBuf> {
 }
 
 pub(super) fn find_visionos_swift_runtime() -> Option<PathBuf> {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let candidate = dir.join("swift").join("PerryVisionApp.swift");
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let candidate = dir.join("swift").join("PerryVisionApp.swift");
+        if candidate.exists() {
+            return Some(candidate);
+        }
+        if let Some(prefix) = dir.parent() {
+            let candidate = prefix
+                .join("lib")
+                .join("perry")
+                .join("swift")
+                .join("PerryVisionApp.swift");
             if candidate.exists() {
                 return Some(candidate);
-            }
-            if let Some(prefix) = dir.parent() {
-                let candidate = prefix
-                    .join("lib")
-                    .join("perry")
-                    .join("swift")
-                    .join("PerryVisionApp.swift");
-                if candidate.exists() {
-                    return Some(candidate);
-                }
             }
         }
     }
@@ -1045,7 +1045,7 @@ pub(super) fn compile_for_android_widget(
     let mut all_kotlin_files: Vec<(String, String)> = Vec::new();
 
     for widget in &widgets {
-        let bundle = perry_codegen_glance::compile_widget_glance(widget, app_package)?;
+        let bundle = perry_codegen_widget::glance::compile_widget_glance(widget, app_package)?;
 
         for (filename, source) in &bundle.kotlin_files {
             let kt_path = output_dir.join(filename);
@@ -1317,7 +1317,8 @@ pub(super) fn compile_for_wearos_tile(
     let mut all_kotlin_files: Vec<(String, String)> = Vec::new();
 
     for widget in &widgets {
-        let bundle = perry_codegen_wear_tiles::compile_widget_wear_tile(widget, app_package)?;
+        let bundle =
+            perry_codegen_widget::wear_tiles::compile_widget_wear_tile(widget, app_package)?;
 
         for (filename, source) in &bundle.kotlin_files {
             let kt_path = output_dir.join(filename);

@@ -111,7 +111,7 @@ pub fn start() -> i64 {
                 let rec = match created {
                     Ok(r) => r,
                     Err(_) => {
-                        let _ = env.exception_clear();
+                        env.exception_clear();
                         continue;
                     }
                 };
@@ -122,9 +122,9 @@ pub fn start() -> i64 {
                     record_opt = Some(rec);
                     break;
                 }
-                let _ = env.exception_clear();
+                env.exception_clear();
                 let _ = env.call_method(&rec, jni::jni_str!("release"), jni::jni_sig!("()V"), &[]);
-                let _ = env.exception_clear();
+                env.exception_clear();
             }
             let record = match record_opt {
                 Some(r) => r,
@@ -215,7 +215,7 @@ pub fn get_device_model() -> i64 {
                     }
                     let jstr: jni::objects::JString =
                         unsafe { jni::objects::JString::from_raw(env, obj.into_raw()) };
-                    jstr.try_to_string(env).ok().map(|s| String::from(s))
+                    jstr.try_to_string(env).ok()
                 })
             })
             .unwrap_or_else(|| "Unknown".to_string());

@@ -274,6 +274,16 @@ pub extern "C" fn js_object_get_class_id(obj: *const ObjectHeader) -> u32 {
     }
 }
 
+/// The class whose members a registry lookup for `obj` starts at: the class of
+/// an instance, and the class itself for a class's prototype object (its word
+/// is the holder id). For lookups by class only. A test for an INSTANCE of a
+/// class reads the word
+/// ([`js_object_get_class_id`]).
+#[inline]
+pub(crate) fn object_member_class_id(obj: *const ObjectHeader) -> u32 {
+    crate::object::class_registry::member_class_id(js_object_get_class_id(obj))
+}
+
 /// Free an object (for manual memory management / testing)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_free(_obj: *mut ObjectHeader) {

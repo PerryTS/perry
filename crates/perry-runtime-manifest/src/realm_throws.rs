@@ -180,6 +180,36 @@ pub(super) fn declarations(
     Ok(out)
 }
 
+pub(super) fn read(runtime_src: &Path) -> Result<Value, String> {
+    let runtime_src = runtime_src.canonicalize().map_err(|e| e.to_string())?;
+    let crates = runtime_src
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("runtime source has no crates parent")?;
+    let mut files = Vec::new();
+    for package in ["perry-runtime", "perry-stdlib"] {
+        let src = crates.join(package).join("src");
+        if src.is_dir() {
+            source_files(&src, &mut files).map_err(|e| e.to_string())?;
+        }
+    }
+    let sources: Vec<_> = files
+        .into_iter()
+        .map(|p| std::fs::read_to_string(&p).map(|s| (p, s)))
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    let symbols = symbols::Sources::new(&sources, crates)?;
+    let mut result = Vec::new();
+    for (file, source) in &sources {
+        result.extend(declarations(
+            source,
+            &file.strip_prefix(crates).unwrap().to_string_lossy(),
+            |body| symbols.resolve(body, file),
+        )?);
+    }
+    Ok(Value::Array(result))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,34 +254,4 @@ mod tests {
             .is_err()
         );
     }
-}
-
-pub(super) fn read(runtime_src: &Path) -> Result<Value, String> {
-    let runtime_src = runtime_src.canonicalize().map_err(|e| e.to_string())?;
-    let crates = runtime_src
-        .parent()
-        .and_then(Path::parent)
-        .ok_or("runtime source has no crates parent")?;
-    let mut files = Vec::new();
-    for package in ["perry-runtime", "perry-stdlib"] {
-        let src = crates.join(package).join("src");
-        if src.is_dir() {
-            source_files(&src, &mut files).map_err(|e| e.to_string())?;
-        }
-    }
-    let sources: Vec<_> = files
-        .into_iter()
-        .map(|p| std::fs::read_to_string(&p).map(|s| (p, s)))
-        .collect::<Result<_, _>>()
-        .map_err(|e| e.to_string())?;
-    let symbols = symbols::Sources::new(&sources, crates)?;
-    let mut result = Vec::new();
-    for (file, source) in &sources {
-        result.extend(declarations(
-            source,
-            &file.strip_prefix(crates).unwrap().to_string_lossy(),
-            |body| symbols.resolve(body, file),
-        )?);
-    }
-    Ok(Value::Array(result))
 }

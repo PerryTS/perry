@@ -41,7 +41,6 @@ pub(crate) fn class_has_symbol_member_in_chain(
 
 /// Install a method on the prototype that owns this class evaluation. The
 /// callable retains its evaluation home; [[Get]] and [[Call]] read the shape.
-#[allow(clippy::too_many_arguments)]
 pub(crate) unsafe fn install_symbol_method(
     proto: *mut ObjectHeader,
     class_id: u32,

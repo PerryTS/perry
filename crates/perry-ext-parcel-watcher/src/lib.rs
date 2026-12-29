@@ -555,7 +555,7 @@ fn event_array(events: &[ParcelEvent]) -> f64 {
         let kind = scope.root_nanbox(f64::from_bits(
             JsValue::from_string_ptr(kind.as_raw()).bits(),
         ));
-        let object = perry_ffi::runtime_layouts::RECORD_F29_0::alloc_record();
+        let object = perry_ffi::runtime_layouts::RECORD_F29_0.alloc_record();
         unsafe {
             js_object_set_field(object, 0, JsValue::from_bits(path.get().to_bits()));
             js_object_set_field(object, 1, JsValue::from_bits(kind.get().to_bits()));
@@ -1387,7 +1387,7 @@ mod static_record_layout_tests {
         perry_ffi::initialize_runtime_fixture();
         let roots = perry_ffi::TransientRootScope::enter();
         let record =
-            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F29_0::alloc_record() as i64);
+            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F29_0.alloc_record() as i64);
         for slot in 0..2 {
             assert_eq!(
                 unsafe {

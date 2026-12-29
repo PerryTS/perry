@@ -1,8 +1,9 @@
 //! R-INTERP-NS (owner 2026-12-13): interpreted code replaces, deletes,
 //! redefines and relinks no built-in member of a namespace holder, of the
 //! realm global or of a node module namespace, and adds none to a built-in
-//! prototype, namespace or constructor (owner 2026-12-28); it may add members
-//! to the realm global and to its own objects. Compiled code keeps writing
+//! prototype, namespace or constructor, whose `constructor` and prototype it
+//! does not change either (owner 2026-12-28); it may add members to the realm
+//! global and to its own objects. Compiled code keeps writing
 //! them, also when a built-in runs it for interpreted code.
 
 use super::*;
@@ -193,7 +194,6 @@ fn interpreted_add_to_any_other_object_is_allowed() {
         "function F() {} F.prototype.addIns = 1; F.addIns = 2",
         "var it = [1][Symbol.iterator](); it.addIns = 1",
         "Reflect.set(Map.prototype, 'addIns', 1, {})",
-        "Map.prototype.constructor = Map.prototype.constructor",
         // Replacing a member of a prototype whose own lock admits it.
         "var p = URL.prototype, f = p.toString; p.toString = f; \
          if (p.toString !== f) throw new Error('lost')",
@@ -202,9 +202,118 @@ fn interpreted_add_to_any_other_object_is_allowed() {
     }
 }
 
+/// `constructor` of a built-in is what the compiled code takes it for: no way
+/// of writing it from text, direct or not, changes it.
+#[test]
+fn interpreted_change_of_a_builtin_constructor_member_throws() {
+    let kept = |object: &str| {
+        let v = interp_value(&format!(
+            "return {object}.prototype.constructor === {object}"
+        ));
+        assert_eq!(v.to_bits(), crate::value::TAG_TRUE, "{object}");
+    };
+    for object in [
+        "Map",
+        "Array",
+        "Object",
+        "Function",
+        "TypeError",
+        "Uint8Array",
+        "URL",
+    ] {
+        for (stmt, verb) in [
+            ("@.constructor = 1", "replace"),
+            ("@['con' + 'structor'] = 1", "replace"),
+            ("new Proxy(@, {}).constructor = 1", "redefine"),
+            ("Object.assign(@, { constructor: 1 })", "replace"),
+            (
+                "Object.defineProperty(@, 'constructor', { value: 1 })",
+                "redefine",
+            ),
+            (
+                "Object.defineProperties(@, { constructor: { get: function () {} } })",
+                "redefine",
+            ),
+            (
+                "Object.defineProperty.call(Object, @, 'constructor', { value: 1 })",
+                "redefine",
+            ),
+            (
+                "@.__defineGetter__('constructor', function () {})",
+                "redefine",
+            ),
+            (
+                "@.__defineSetter__('constructor', function () {})",
+                "redefine",
+            ),
+            ("delete @.constructor", "delete"),
+        ] {
+            assert_eq!(
+                interp_message(&stmt.replace('@', &format!("{object}.prototype"))),
+                format!("Cannot {verb} built-in member {object}.prototype.constructor{WHY}"),
+                "{stmt}"
+            );
+        }
+        let v = interp_value(&format!(
+            "return Reflect.defineProperty({object}.prototype, 'constructor', {{ value: 1 }})"
+        ));
+        assert_eq!(v.to_bits(), crate::value::TAG_FALSE, "{object}");
+        kept(object);
+    }
+    for (stmt, member) in [
+        ("Math.constructor = 1", "Math.constructor"),
+        ("Map.constructor = 1", "Map.constructor"),
+        ("console.constructor = 1", "console.constructor"),
+    ] {
+        assert_eq!(
+            interp_message(stmt),
+            format!("Cannot add member {member}{WHY}")
+        );
+    }
+}
+
+#[test]
+fn interpreted_relink_of_a_builtin_prototype_throws() {
+    for object in [
+        "Uint8Array.prototype",
+        "TypeError.prototype",
+        "URL.prototype",
+    ] {
+        for stmt in [
+            format!("Object.setPrototypeOf({object}, {{}})"),
+            format!("{object}.__proto__ = {{}}"),
+            format!("Object.setPrototypeOf.call(Object, {object}, null)"),
+        ] {
+            assert_eq!(
+                interp_message(&stmt),
+                format!("Cannot change the prototype of built-in {object}{WHY}"),
+                "{stmt}"
+            );
+        }
+    }
+}
+
+/// Text reads and calls `constructor`, makes types that inherit from built-ins
+/// and sets the `constructor` of their prototypes and of instances.
+#[test]
+fn interpreted_use_of_constructor_is_allowed() {
+    for stmt in [
+        "if (new Map.prototype.constructor([[1, 2]]).size !== 1) throw new Error('call')",
+        "if ([].constructor.of(7)[0] !== 7) throw new Error('static')",
+        "function A() {} A.prototype = Object.create(Array.prototype); \
+         A.prototype.constructor = A; if (new A().constructor !== A) throw new Error('lost')",
+        "function B() {} B.prototype = Object.create(Error.prototype, { constructor: { value: B } }); \
+         Object.setPrototypeOf(B, Error); if (new B().constructor !== B) throw new Error('lost')",
+        "var m = new Map(); m.constructor = 1; delete m.constructor; Object.setPrototypeOf(m, {})",
+        "globalThis.constructor = Object; delete globalThis.constructor",
+    ] {
+        assert_eq!(interp_message(stmt), "ok", "{stmt}");
+    }
+}
+
 /// The lock on replacing covers direct writes of a namespace holder; through
 /// `call`, `bind`, `Reflect.apply`, a Proxy or an explicit receiver only adds
-/// are refused.
+/// and changes of `constructor` are refused.
 #[test]
 fn interpreted_indirect_replace_is_allowed() {
     for write in [

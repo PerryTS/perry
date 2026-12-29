@@ -216,8 +216,7 @@ pub unsafe extern "C" fn js_events_once(
             3,
         );
         let listener = scope.root_raw_mut_ptr(listener);
-        let target =
-            object_ptr_from_value(target_value.get_nanbox_f64()).unwrap_or(std::ptr::null_mut());
+        let target = object_ptr_from_value(target_value.get_nanbox_f64()).unwrap_or_default();
         perry_runtime::closure::closure_set_capture_ref(
             listener.get_raw_mut_ptr(),
             0,

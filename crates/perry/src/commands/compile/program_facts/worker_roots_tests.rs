@@ -74,10 +74,12 @@ fn worker_roots_include_file_eval_and_deduplicated_url_spellings() {
 
 #[test]
 fn worker_activation_retains_owned_import_but_prunes_unrelated_dead_import() {
+    let cache = tempfile::tempdir().unwrap();
     let mut ctx = worker_graph();
+    ctx.cache_dir = cache.path().to_path_buf();
     let mut roots = vec![PathBuf::from("/fixture/main.ts")];
     roots.extend(module_roots(&ctx).into_iter().map(PathBuf::from));
-    super::super::dynamic_reach::prune(&mut ctx, &roots).unwrap();
+    super::super::dynamic_reach::prune(&mut ctx, &roots, None).unwrap();
     for path in ["main.ts", "file.js", "eval.js", "helper.js"] {
         assert!(
             ctx.native_modules

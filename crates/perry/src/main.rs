@@ -6,6 +6,7 @@ mod apple_jwt;
 mod cli;
 mod commands;
 mod compat_reports;
+mod deprecated_env;
 mod embedded_wasm_ld;
 mod install_channel;
 #[cfg(test)]
@@ -16,13 +17,14 @@ mod telemetry;
 #[cfg(test)]
 mod test_env_lock;
 mod update_checker;
+mod update_manifest;
 mod update_policy;
 
 use crate::cli::{compile_line, dotenv, help, logger, terminal_progress, utc};
 
 // mimalloc for the compiler process (compiled programs get theirs from perry-runtime).
 // Not in test builds: the dev-dependency perry-runtime already sets a global allocator there.
-#[cfg(all(unix, target_pointer_width = "64", not(test)))]
+#[cfg(all(any(unix, windows), target_pointer_width = "64", not(test)))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
@@ -282,7 +284,17 @@ pub(crate) fn compiler_stack_bytes() -> usize {
         .expect("stack size in bytes fits usize (clamped above)")
 }
 
-fn main() -> Result<()> {
+fn main() -> std::process::ExitCode {
+    match start() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Error: {}", cli::paths::plain_paths(&format!("{error:?}")));
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn start() -> Result<()> {
     embedded_wasm_ld::run_if_requested();
     // Install a panic hook that prints a Perry-formatted `Error:` line before
     // the default backtrace dump. Without this, a panic deep in the compile
@@ -365,6 +377,7 @@ fn extract_panic_message(payload: &Box<dyn std::any::Any + Send + 'static>) -> S
 fn install_panic_hook() {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        compile_line::give_back();
         eprintln!();
         eprintln!("Error: perry crashed unexpectedly.");
         eprintln!("       Please report this at https://github.com/PerryTS/perry/issues");
@@ -455,6 +468,8 @@ fn main_inner() -> Result<()> {
         help::prepare(Cli::command(), &["-h".to_string()]).print_help()?;
         return Ok(());
     }
+
+    deprecated_env::warn(&matches, cli.quiet);
 
     // Check telemetry consent (prompts once on first interactive run)
     let telemetry_active = if !cli.quiet {
@@ -567,18 +582,17 @@ fn main_inner() -> Result<()> {
     };
 
     // Send telemetry for non-compile commands (compile is handled above for target/status)
-    if telemetry_active {
-        if let Some(name) = command_name {
-            if name != "compile" {
-                telemetry::send_event(
-                    name,
-                    &[
-                        ("platform", std::env::consts::OS),
-                        ("version", env!("CARGO_PKG_VERSION")),
-                    ],
-                );
-            }
-        }
+    if telemetry_active
+        && let Some(name) = command_name
+        && name != "compile"
+    {
+        telemetry::send_event(
+            name,
+            &[
+                ("platform", std::env::consts::OS),
+                ("version", env!("CARGO_PKG_VERSION")),
+            ],
+        );
     }
 
     // Print update notice if available (to stderr, non-blocking)

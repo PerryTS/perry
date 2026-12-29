@@ -103,6 +103,11 @@ fn past_the_budget_the_build_finishes_without_facts() {
         bytes("off_opt") == bytes("off"),
         "--facts off is PERRY_PROGRAM_FACTS=0"
     );
+    for (out, told) in [(&off, 1), (&off_opt, 0)] {
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(err.matches("is deprecated").count(), told, "{err}");
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("is deprecated"));
+    }
 
     // `unlimited` is no budget: the facts are back.
     let unl = compile(dir.path(), "unl", &[], &["--facts-budget", "unlimited"]);
@@ -222,16 +227,16 @@ fn past_the_budget_a_replaced_builtin_is_called() {
     for (name, source, want) in REPLACED {
         std::fs::write(dir.path().join("main.ts"), source).unwrap();
         // The switch of the run-time guard changes what the scan records.
-        let switch = Some(("PERRY_ALLOW_COMPUTED_BUILTIN_WRITES", "1"));
+        let switch = Some("--allow-computed-builtin-writes");
         let guard_off = ["each_way_to_store", "global_run_time_key"].contains(name);
         for allow in [None, switch].into_iter().take(1 + usize::from(guard_off)) {
-            for (exe, var) in [
-                ("full", None),
-                ("cut", Some(("PERRY_FACTS_MAX_WORK", "1"))),
-                ("off", Some(("PERRY_PROGRAM_FACTS", "0"))),
+            for (exe, facts) in [
+                ("full", &[][..]),
+                ("cut", &["--facts-budget", "1"][..]),
+                ("off", &["--facts", "off"][..]),
             ] {
-                let env: Vec<_> = var.into_iter().chain(allow).collect();
-                let out = compile(dir.path(), exe, &env, &[]);
+                let args: Vec<_> = facts.iter().copied().chain(allow).collect();
+                let out = compile(dir.path(), exe, &[], &args);
                 let err = String::from_utf8_lossy(&out.stderr);
                 assert!(out.status.success(), "{name} {exe}: {err}");
                 assert_eq!(
@@ -265,11 +270,11 @@ try { patch(Array, "isArray"); console.log("stored"); } catch (e: any) { console
 console.log(Array.isArray([]) as any);"#,
     ] {
         std::fs::write(dir.path().join("main.ts"), source).unwrap();
-        for (exe, var) in [
-            ("cut", ("PERRY_FACTS_MAX_WORK", "1")),
-            ("off", ("PERRY_PROGRAM_FACTS", "0")),
+        for (exe, args) in [
+            ("cut", ["--facts-budget", "1"]),
+            ("off", ["--facts", "off"]),
         ] {
-            let out = compile(dir.path(), exe, &[var], &[]);
+            let out = compile(dir.path(), exe, &[], &args);
             assert!(
                 out.status.success(),
                 "{}",

@@ -3,8 +3,10 @@
 //! sabotage experiment; no compiler-internal estimate substitutes for bytes.
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 
+#[path = "support/python.rs"]
+mod python;
+
 use std::path::Path;
-use std::process::Command;
 
 #[test]
 fn statepoint_machine_code_and_gc_maps_scale_linearly() {
@@ -17,8 +19,8 @@ fn statepoint_machine_code_and_gc_maps_scale_linearly() {
         .prefix("sp-linear-size-test-")
         .tempdir()
         .unwrap();
-    let output = Command::new("python3")
-        .arg(workspace.join("scripts/check_statepoint_linear_size.py"))
+    let output = python::command()
+        .arg(workspace.join("scripts/check/check_statepoint_linear_size.py"))
         .arg("--perry")
         .arg(env!("CARGO_BIN_EXE_perry"))
         .arg("--work-dir")

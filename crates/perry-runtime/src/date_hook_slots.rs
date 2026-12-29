@@ -208,45 +208,45 @@ static JS_DATE_TO_ISO_STRING: Hook<extern "C" fn(f64) -> *mut crate::StringHeade
 pub fn js_date_to_iso_string(timestamp: f64) -> *mut crate::StringHeader {
     JS_DATE_TO_ISO_STRING
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |run| run(timestamp))
+        .map_or(std::ptr::null_mut(), |run| run(timestamp))
 }
 static JS_DATE_TO_ISO_STRING_OR_THROW: Hook<extern "C" fn(f64) -> *mut crate::StringHeader> =
     Hook::empty();
 pub fn js_date_to_iso_string_or_throw(timestamp: f64) -> *mut crate::StringHeader {
     JS_DATE_TO_ISO_STRING_OR_THROW
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |run| run(timestamp))
+        .map_or(std::ptr::null_mut(), |run| run(timestamp))
 }
 static JS_DATE_TO_LOCALE_STRING: Hook<extern "C" fn(f64) -> *mut crate::StringHeader> =
     Hook::empty();
 pub fn js_date_to_locale_string(timestamp: f64) -> *mut crate::StringHeader {
     JS_DATE_TO_LOCALE_STRING
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |run| run(timestamp))
+        .map_or(std::ptr::null_mut(), |run| run(timestamp))
 }
 static JS_DATE_TO_STRING: Hook<extern "C" fn(f64) -> *mut crate::StringHeader> = Hook::empty();
 pub fn js_date_to_string(timestamp: f64) -> *mut crate::StringHeader {
     JS_DATE_TO_STRING
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |run| run(timestamp))
+        .map_or(std::ptr::null_mut(), |run| run(timestamp))
 }
 static JS_DATE_TO_DATE_STRING: Hook<extern "C" fn(f64) -> *mut crate::StringHeader> = Hook::empty();
 pub fn js_date_to_date_string(timestamp: f64) -> *mut crate::StringHeader {
     JS_DATE_TO_DATE_STRING
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |run| run(timestamp))
+        .map_or(std::ptr::null_mut(), |run| run(timestamp))
 }
 static JS_DATE_TO_TIME_STRING: Hook<extern "C" fn(f64) -> *mut crate::StringHeader> = Hook::empty();
 pub fn js_date_to_time_string(timestamp: f64) -> *mut crate::StringHeader {
     JS_DATE_TO_TIME_STRING
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |run| run(timestamp))
+        .map_or(std::ptr::null_mut(), |run| run(timestamp))
 }
 static JS_DATE_TO_UTC_STRING: Hook<extern "C" fn(f64) -> *mut crate::StringHeader> = Hook::empty();
 pub fn js_date_to_utc_string(timestamp: f64) -> *mut crate::StringHeader {
     JS_DATE_TO_UTC_STRING
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |run| run(timestamp))
+        .map_or(std::ptr::null_mut(), |run| run(timestamp))
 }
 static JS_DATE_UTC: Hook<extern "C" fn(*const f64, i32) -> f64> = Hook::empty();
 pub fn js_date_utc(args_ptr: *const f64, argc: i32) -> f64 {

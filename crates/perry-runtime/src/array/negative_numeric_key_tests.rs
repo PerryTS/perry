@@ -132,7 +132,7 @@ fn negative_key_proof_resolves_growth_and_completed_copying_evacuation() {
     let root = scope.root_raw_mut_ptr(head);
     let alias = scope.root_raw_const_ptr(initial);
     let cycles = crate::gc::copying_minor_cycles();
-    let (_, moved) = root.across_mut::<ArrayHeader, _>(|| crate::gc::gc_collect_minor());
+    let (_, moved) = root.across_mut::<ArrayHeader, _>(crate::gc::gc_collect_minor);
     assert!(crate::gc::copying_minor_cycles() > cycles);
     assert_ne!(moved, head, "the rooted live receiver must actually move");
     let relocated_alias = alias.get_raw_const_ptr::<ArrayHeader>();

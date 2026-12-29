@@ -181,26 +181,20 @@ fn collect_used_object_fields_in_expr(
     if let Expr::PropertyGet {
         object, property, ..
     } = expr
+        && let Expr::LocalGet(id) = object.as_ref()
+        && let Some(fields) = non_escaping_object_literals.get(id)
+        && fields.iter().any(|field| field == property)
     {
-        if let Expr::LocalGet(id) = object.as_ref() {
-            if let Some(fields) = non_escaping_object_literals.get(id) {
-                if fields.iter().any(|field| field == property) {
-                    used.entry(*id).or_default().insert(property.clone());
-                }
-            }
-        }
+        used.entry(*id).or_default().insert(property.clone());
     }
     if let Expr::PropertyUpdate {
         object, property, ..
     } = expr
+        && let Expr::LocalGet(id) = object.as_ref()
+        && let Some(fields) = non_escaping_object_literals.get(id)
+        && fields.iter().any(|field| field == property)
     {
-        if let Expr::LocalGet(id) = object.as_ref() {
-            if let Some(fields) = non_escaping_object_literals.get(id) {
-                if fields.iter().any(|field| field == property) {
-                    used.entry(*id).or_default().insert(property.clone());
-                }
-            }
-        }
+        used.entry(*id).or_default().insert(property.clone());
     }
     if let Expr::Closure { body, .. } = expr {
         collect_used_object_fields_in_stmts(body, non_escaping_object_literals, used);
@@ -419,8 +413,8 @@ pub fn check_object_literal_escapes_in_expr(
     match e {
         // Safe: `o.known_field` read.
         Expr::PropertyGet { object, property, .. } => {
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if let Some(keys) = candidates.get(id) {
+            if let Expr::LocalGet(id) = object.as_ref()
+                && let Some(keys) = candidates.get(id) {
                     if keys.iter().any(|k| k == property) {
                         return;
                     }
@@ -429,14 +423,13 @@ pub fn check_object_literal_escapes_in_expr(
                     escaped.insert(*id);
                     return;
                 }
-            }
             check_object_literal_escapes_in_expr(object, candidates, escaped);
         }
 
         // Safe: `o.known_field = v` (value must not reference id).
         Expr::PropertySet { object, property, value, .. } => {
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if let Some(keys) = candidates.get(id) {
+            if let Expr::LocalGet(id) = object.as_ref()
+                && let Some(keys) = candidates.get(id) {
                     let key_known = keys.iter().any(|k| k == property);
                     if !key_known {
                         escaped.insert(*id);
@@ -446,7 +439,6 @@ pub fn check_object_literal_escapes_in_expr(
                     check_object_literal_escapes_in_expr(value, candidates, escaped);
                     return;
                 }
-            }
             check_object_literal_escapes_in_expr(object, candidates, escaped);
             check_object_literal_escapes_in_expr(value, candidates, escaped);
         }
@@ -459,9 +451,8 @@ pub fn check_object_literal_escapes_in_expr(
         } => {
             if let (Expr::LocalGet(id), Expr::LocalGet(receiver_id), Expr::String(property)) =
                 (target.as_ref(), receiver.as_ref(), key.as_ref())
-            {
-                if id == receiver_id {
-                    if let Some(keys) = candidates.get(id) {
+                && id == receiver_id
+                    && let Some(keys) = candidates.get(id) {
                         let key_known = keys.iter().any(|k| k == property);
                         if !key_known {
                             escaped.insert(*id);
@@ -471,8 +462,6 @@ pub fn check_object_literal_escapes_in_expr(
                         check_object_literal_escapes_in_expr(value, candidates, escaped);
                         return;
                     }
-                }
-            }
             check_object_literal_escapes_in_expr(target, candidates, escaped);
             check_object_literal_escapes_in_expr(key, candidates, escaped);
             check_object_literal_escapes_in_expr(value, candidates, escaped);
@@ -481,14 +470,13 @@ pub fn check_object_literal_escapes_in_expr(
 
         // Safe: `o.known_field++`.
         Expr::PropertyUpdate { object, property, .. } => {
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if let Some(keys) = candidates.get(id) {
+            if let Expr::LocalGet(id) = object.as_ref()
+                && let Some(keys) = candidates.get(id) {
                     if !keys.iter().any(|k| k == property) {
                         escaped.insert(*id);
                     }
                     return;
                 }
-            }
             check_object_literal_escapes_in_expr(object, candidates, escaped);
         }
 
@@ -537,11 +525,10 @@ pub fn check_object_literal_escapes_in_expr(
         Expr::Delete(operand) => {
             match operand.as_ref() {
                 Expr::PropertyGet { object, .. } | Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. } => {
-                    if let Expr::LocalGet(id) = object.as_ref() {
-                        if candidates.contains_key(id) {
+                    if let Expr::LocalGet(id) = object.as_ref()
+                        && candidates.contains_key(id) {
                             escaped.insert(*id);
                         }
-                    }
                 }
                 _ => {}
             }
@@ -581,13 +568,11 @@ pub fn check_object_literal_escapes_in_expr(
             // result. Mark the candidate as escaped so the standard heap
             // path lowers `cur` correctly. Bare property READS (`cur.x` in
             // an arithmetic context) keep the scalar-replacement fast path.
-            if let Expr::PropertyGet { object, .. } = callee.as_ref() {
-                if let Expr::LocalGet(id) = object.as_ref() {
-                    if candidates.contains_key(id) {
+            if let Expr::PropertyGet { object, .. } = callee.as_ref()
+                && let Expr::LocalGet(id) = object.as_ref()
+                    && candidates.contains_key(id) {
                         escaped.insert(*id);
                     }
-                }
-            }
             check_object_literal_escapes_in_expr(callee, candidates, escaped);
             for a in args {
                 check_object_literal_escapes_in_expr(a, candidates, escaped);
@@ -597,13 +582,11 @@ pub fn check_object_literal_escapes_in_expr(
             // Same #518 reasoning as `Call` above — method-call receiver
             // escapes via dispatch even though the callee form looks like a
             // safe property read.
-            if let Expr::PropertyGet { object, .. } = callee.as_ref() {
-                if let Expr::LocalGet(id) = object.as_ref() {
-                    if candidates.contains_key(id) {
+            if let Expr::PropertyGet { object, .. } = callee.as_ref()
+                && let Expr::LocalGet(id) = object.as_ref()
+                    && candidates.contains_key(id) {
                         escaped.insert(*id);
                     }
-                }
-            }
             check_object_literal_escapes_in_expr(callee, candidates, escaped);
             for a in args {
                 match a {

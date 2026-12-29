@@ -4902,17 +4902,14 @@ dependencies = [
  "p256",
  "perry-abi",
  "perry-api-manifest",
- "perry-base64",
+ "perry-codec",
  "perry-codegen",
  "perry-codegen-arkts",
- "perry-codegen-glance",
- "perry-codegen-swiftui",
  "perry-codegen-wasm",
- "perry-codegen-wear-tiles",
+ "perry-codegen-widget",
  "perry-diagnostics",
  "perry-dispatch",
  "perry-gc-effects",
- "perry-hex",
  "perry-hir",
  "perry-http-client",
  "perry-parser",
@@ -4921,7 +4918,6 @@ dependencies = [
  "perry-runtime",
  "perry-runtime-manifest",
  "perry-transform",
- "perry-update-manifest",
  "perry-wpfacts",
  "rand 0.10.5",
  "rayon",
@@ -4968,7 +4964,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "perry-base64"
+name = "perry-codec"
 version = "0.5.1663"
 dependencies = [
  "base64 0.23.1",
@@ -5012,33 +5008,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "perry-codegen-glance"
-version = "0.5.1663"
-dependencies = [
- "anyhow",
- "perry-hir",
-]
-
-[[package]]
-name = "perry-codegen-js"
-version = "0.5.1663"
-
-[[package]]
-name = "perry-codegen-swiftui"
-version = "0.5.1663"
-dependencies = [
- "anyhow",
- "perry-hir",
- "serde_json",
-]
-
-[[package]]
 name = "perry-codegen-wasm"
 version = "0.5.1663"
 dependencies = [
  "anyhow",
- "perry-base64",
- "perry-codegen-js",
+ "perry-codec",
  "perry-dispatch",
  "perry-hir",
  "perry-parser",
@@ -5047,11 +5021,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "perry-codegen-wear-tiles"
+name = "perry-codegen-widget"
 version = "0.5.1663"
 dependencies = [
  "anyhow",
  "perry-hir",
+ "serde_json",
 ]
 
 [[package]]
@@ -5108,7 +5083,7 @@ dependencies = [
  "dialoguer",
  "indexmap",
  "md-5",
- "perry-hex",
+ "perry-codec",
  "proptest",
  "rand 0.10.5",
  "serde",
@@ -5120,10 +5095,6 @@ dependencies = [
  "turnloop",
  "which",
 ]
-
-[[package]]
-name = "perry-container-e2e"
-version = "0.5.1663"
 
 [[package]]
 name = "perry-diagnostics"
@@ -5160,20 +5131,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "perry-ext-ads"
-version = "0.5.1663"
-dependencies = [
- "block2",
- "objc2",
- "objc2-foundation",
- "perry-ffi",
-]
-
-[[package]]
 name = "perry-ext-argon2"
 version = "0.5.1663"
 dependencies = [
  "argon2",
+ "getrandom 0.4.4",
+ "perry-codec",
  "perry-ffi",
 ]
 
@@ -5220,7 +5183,7 @@ dependencies = [
  "bytes",
  "http",
  "httpdate",
- "perry-base64",
+ "perry-codec",
  "perry-ext-net",
  "perry-ext-ws",
  "perry-ffi",
@@ -5240,7 +5203,7 @@ version = "0.5.1663"
 dependencies = [
  "libc",
  "p12",
- "perry-base64",
+ "perry-codec",
  "perry-ffi",
  "perry-runtime",
  "perry-tls-session",
@@ -5349,10 +5312,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "perry-hex"
-version = "0.5.1663"
-
-[[package]]
 name = "perry-hir"
 version = "0.5.1663"
 dependencies = [
@@ -5364,7 +5323,6 @@ dependencies = [
  "perry-math",
  "perry-parser",
  "perry-runtime-manifest",
- "perry-ui-model",
  "ryu-js",
  "serde",
  "serde_json",
@@ -5380,7 +5338,7 @@ dependencies = [
 name = "perry-http-client"
 version = "0.5.1663"
 dependencies = [
- "perry-base64",
+ "perry-codec",
  "perry-tls-session",
  "sha1 0.11.0",
  "turnloop",
@@ -5447,10 +5405,7 @@ dependencies = [
 name = "perry-realm-table"
 version = "0.5.1663"
 dependencies = [
- "perry-hir",
  "perry-runtime-manifest",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -5491,17 +5446,15 @@ dependencies = [
  "perex",
  "perry-abi",
  "perry-api-manifest",
- "perry-base64",
+ "perry-codec",
  "perry-component-io",
  "perry-diagnostics",
  "perry-dispatch",
- "perry-hex",
  "perry-intl-data",
  "perry-math",
  "perry-parser",
  "perry-runtime",
  "perry-runtime-manifest",
- "perry-ui-model",
  "perry-wasm-host-native",
  "perry-x509",
  "potential_utf",
@@ -5541,6 +5494,8 @@ version = "0.5.1663"
 dependencies = [
  "perry-abi",
  "perry-dispatch",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -5591,13 +5546,13 @@ dependencies = [
  "p384",
  "p521",
  "pbkdf2",
- "perry-base64",
+ "perry-codec",
  "perry-container-compose",
+ "perry-ext-argon2",
  "perry-ext-bcrypt",
  "perry-ext-net",
  "perry-ext-zlib",
  "perry-ffi",
- "perry-hex",
  "perry-runtime",
  "perry-tls-session",
  "perry-updater",
@@ -5670,9 +5625,9 @@ version = "0.5.1663"
 dependencies = [
  "dirs",
  "libc",
- "perry-base64",
+ "perry-codec",
+ "perry-dispatch",
  "perry-ffi",
- "perry-ui-model",
  "tempfile",
  "url",
 ]
@@ -5772,10 +5727,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "perry-ui-model"
-version = "0.5.1663"
-
-[[package]]
 name = "perry-ui-test"
 version = "0.1.0"
 dependencies = [
@@ -5860,27 +5811,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "perry-update-manifest"
-version = "0.5.1663"
-dependencies = [
- "anyhow",
- "ed25519-dalek",
- "perry-base64",
- "perry-hex",
- "semver",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "tempfile",
-]
-
-[[package]]
 name = "perry-updater"
 version = "0.5.1663"
 dependencies = [
  "ed25519-dalek",
- "perry-base64",
- "perry-hex",
+ "perry-codec",
  "perry-runtime",
  "semver",
  "sha2 0.11.3",
@@ -8000,9 +7935,9 @@ dependencies = [
 
 [[package]]
 name = "tiny_http"
-version = "0.12.0"
+version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "389915df6413a2e74fb181895f933386023c71110878cd0825588928e64cdc82"
+checksum = "22826deb6e42ee87fd85d2a0a786edcfe5038beadc483f9ad4b5c51dba37e215"
 dependencies = [
  "ascii",
  "chunked_transfer",

@@ -361,7 +361,7 @@ pub(crate) unsafe fn gc_type_for_ptr(raw: usize) -> Option<u8> {
     // be a fetch/zlib/proxy/common-registry handle id, not a heap object.
     // The old floor (0x1008) sits below every handle band and used the
     // local name `raw`, which also made it invisible to
-    // `scripts/addr_class_inventory.py`'s `handle-floor` regex (it only
+    // `scripts/check/addr_class_inventory.py`'s `handle-floor` regex (it only
     // matches `ptr`/`addr`/`bits`-shaped identifiers) -- this site was debt
     // the ratchet could not even see.
     // A magnitude check alone does not prove that arbitrary receiver bits are

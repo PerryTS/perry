@@ -1,5 +1,5 @@
 // demonstrates: perry/i18n format wrappers (Currency, Percent, FormatNumber, ShortDate, LongDate, FormatTime, Raw)
-// docs: docs/src/i18n/formatting.md
+// docs: docs/src/i18n/overview.md
 // platforms: macos, linux, windows
 
 import { Currency, Percent, FormatNumber, ShortDate, LongDate, FormatTime, Raw } from "perry/i18n"

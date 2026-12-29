@@ -101,7 +101,7 @@ define_class!(
                     let mut i: i64 = 0;
                     while i < count {
                         let c: *mut AnyObject = msg_send![columns, objectAtIndex: i as usize];
-                        if c == table_column as *const _ as *mut AnyObject {
+                        if std::ptr::eq(c, table_column) {
                             found = i;
                             break;
                         }

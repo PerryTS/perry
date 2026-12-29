@@ -519,6 +519,7 @@ fn class_value_mint(class_id: u32) -> *mut ClosureHeader {
         install_declared_static_accessor_bytes(class_id, &key);
         install_declared_static_method_bytes(class_id, &key);
     }
+    super::class_registry::inherited_evaluation::replay_inherited_statics(class_id);
     ptr
 }
 
@@ -616,10 +617,10 @@ pub(crate) fn note_intrinsic_registration_bytes(class_id: u32, key: &[u8]) {
     if super::class_registry::class_registered_static_accessor_ptrs_bytes(class_id, key).is_some() {
         install_declared_static_accessor_bytes(class_id, key);
     }
-    if let Ok(key) = std::str::from_utf8(key) {
-        if INTRINSIC_OWN_DATA_KEYS.contains(&key) {
-            note_intrinsic_key_registration(class_id, key);
-        }
+    if let Ok(key) = std::str::from_utf8(key)
+        && INTRINSIC_OWN_DATA_KEYS.contains(&key)
+    {
+        note_intrinsic_key_registration(class_id, key);
     }
     install_declared_static_method_bytes(class_id, key);
 }
@@ -873,10 +874,12 @@ pub unsafe extern "C" fn js_class_static_call_guard(
     match super::class_registry::lookup_static_method_owner(cid, name) {
         Some((found, (func_ptr, ..))) if func_ptr == body as usize => {
             let one_link = found == cid || static_parent_class_id(cid) == Some(found);
-            if let Some(m) = memo {
-                if owner != 0 && found == owner && one_link {
-                    arm_static_call_memo(m, cid, owner);
-                }
+            if let Some(m) = memo
+                && owner != 0
+                && found == owner
+                && one_link
+            {
+                arm_static_call_memo(m, cid, owner);
             }
             1
         }
@@ -1135,6 +1138,14 @@ pub(crate) fn class_decl_prototype_link_store(
     class_id: u32,
     proto: *mut super::ObjectHeader,
 ) -> *mut super::ObjectHeader {
+    // A compiled class's prototype object carries the holder id, never the
+    // class's own id (`class_registry::holder_id`).
+    debug_assert!(
+        proto.is_null()
+            || super::class_registry::holder_id(class_id) == class_id
+            || unsafe { (*proto).class_id } != class_id,
+        "class {class_id}'s prototype object carries the class's own id"
+    );
     let previous = class_decl_prototype_link(class_id);
     let closure = class_value_ptr(class_id);
     let bits = crate::value::POINTER_TAG | (proto as u64 & crate::value::POINTER_MASK);
@@ -1655,6 +1666,20 @@ pub(crate) fn class_static_define_accessor_bytes(
     };
 }
 
+/// The state of an evaluation that `closure`, the function object of a class,
+/// holds ([`CLASS_EVALUATION_STATE_SLOT`]).
+pub(crate) unsafe fn evaluation_state(closure: *mut ClosureHeader) -> u64 {
+    *crate::closure::closure_capture_slots_mut(closure).add(CLASS_EVALUATION_STATE_SLOT)
+}
+
+/// This agent's function object of `class_id`, in evaluation `state`.
+pub(crate) unsafe fn class_value_in_state(class_id: u32, state: u64) -> *mut ClosureHeader {
+    let closure = class_value_ptr(class_id);
+    // GC_STORE_AUDIT(POINTER_FREE): the state is an INTERNAL_WORD_TAG integer.
+    *crate::closure::closure_capture_slots_mut(closure).add(CLASS_EVALUATION_STATE_SLOT) = state;
+    closure
+}
+
 /// Change the attributes of class `class_id`'s own accessor `name`.
 pub(crate) fn class_static_set_accessor_attrs(
     class_id: u32,
@@ -1692,7 +1717,7 @@ pub(crate) fn run_static_accessor_at(home: f64, this: f64, body: impl FnOnce() -
     if branded {
         let class_id = if super::class_registry::is_class_object_value(home) {
             let object = crate::JSValue::from_bits(home.to_bits()).as_pointer();
-            super::js_object_get_class_id(object)
+            crate::object::object_member_class_id(object)
         } else {
             super::class_ref_id(home).unwrap_or(0)
         };

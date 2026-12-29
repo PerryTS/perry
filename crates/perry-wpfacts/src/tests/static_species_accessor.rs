@@ -85,11 +85,11 @@ fn wk_symbol_class_accessors_are_named() {
     // The getter's `Promise` reaches the read; the solve also keeps the
     // inherited `Promise[@@species]` (it returns its receiver, `P`) beside it.
     assert!(
-        s.f[3].iter().all(|t| s.f[0].contains(t)) && !s.f[0].contains(&"TOP".to_string()),
+        s.f[3].iter().all(|t| s.f[0].contains(t)) && !s.f[0].iter().any(|i| i == "TOP"),
         "species {:?} vs Promise {:?}",
         s.f[0],
         s.f[3]
     );
-    assert!(!s.f[1].contains(&"TOP".to_string()), "P.other {:?}", s.f[1]);
-    assert!(!s.f[2].contains(&"TOP".to_string()), "q.other {:?}", s.f[2]);
+    assert!(!s.f[1].iter().any(|i| i == "TOP"), "P.other {:?}", s.f[1]);
+    assert!(!s.f[2].iter().any(|i| i == "TOP"), "q.other {:?}", s.f[2]);
 }

@@ -119,7 +119,7 @@ pub(crate) fn owned_provider_scope_rooted(
     // runs, so keep it in the same handle scope until publication is restored.
     let value = match outcome {
         Ok(value) => Ok(scope.root_nanbox_f64(value)),
-        Err(error) => Err(error.root(&scope)),
+        Err(error) => Err(error.root(scope)),
     };
     let _ = super::swap_resource_value(ids.async_id, previous.get_nanbox_f64());
     if value.is_err() {
@@ -357,10 +357,10 @@ unsafe fn provider_run_catching(
     let leave_result = leave.err().map(|error| error.root(&scope));
     if let DestroyPolicy::Always(turns) = destroy_policy {
         defer_destroy_after_check_turns(async_id, turns);
-    } else if let DestroyPolicy::OnError(turns) = destroy_policy {
-        if result.is_err() || leave_result.is_some() {
-            defer_destroy_after_check_turns(async_id, turns);
-        }
+    } else if let DestroyPolicy::OnError(turns) = destroy_policy
+        && (result.is_err() || leave_result.is_some())
+    {
+        defer_destroy_after_check_turns(async_id, turns);
     }
     if result.is_err() {
         crate::exception::rethrow_caught(result.as_ref().err().unwrap().caught());

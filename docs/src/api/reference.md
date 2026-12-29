@@ -2,7 +2,7 @@
 
 This page is auto-generated from Perry's compile-time API manifest (`perry-api-manifest::API_MANIFEST`). It is the source of truth for what `perry compile` accepts; references to symbols not listed here produce `R005 UnimplementedApi` (issue #463). Stubs (#464) are flagged ⚠ — they link cleanly but no-op at runtime on the chosen target.
 
-Total: 2974 entries across 108 modules.
+Total: 2976 entries across 107 modules.
 
 ## Modules
 
@@ -61,7 +61,6 @@ Total: 2974 entries across 108 modules.
 - [`path/win32`](#pathwin32)
 - [`perf_hooks`](#perf_hooks)
 - [`perry`](#perry)
-- [`perry/ads`](#perryads)
 - [`perry/audio`](#perryaudio)
 - [`perry/background`](#perrybackground)
 - [`perry/component`](#perrycomponent)
@@ -224,7 +223,14 @@ Total: 2974 entries across 108 modules.
 ### Methods
 
 - `hash` — module
+- `needsRehash` — module
 - `verify` — module
+
+### Properties
+
+- `argon2d`
+- `argon2i`
+- `argon2id`
 
 ## `assert`
 
@@ -342,6 +348,7 @@ Total: 2974 entries across 108 modules.
 
 ### Methods
 
+- `aggregate` — instance
 - `all` — instance
 - `bind` — instance
 - `close` — instance
@@ -350,6 +357,7 @@ Total: 2974 entries across 108 modules.
 - `defaultSafeIntegers` — instance
 - `exec` — instance
 - `expand` — instance
+- `function` — instance
 - `get` — instance
 - `iterate` — instance
 - `loadExtension` — instance
@@ -2131,18 +2139,6 @@ Total: 2974 entries across 108 modules.
 
 - `isStandaloneExecutable`
 
-## `perry/ads`
-
-### Methods
-
-- `js_ads_banner_create` — module
-- `js_ads_banner_destroy` — module
-- `js_ads_interstitial_load` — module
-- `js_ads_interstitial_show` — module
-- `js_ads_request_consent` — module
-- `js_ads_rewarded_load` — module
-- `js_ads_rewarded_show` — module
-
 ## `perry/audio`
 
 ### Methods
@@ -2496,7 +2492,6 @@ Total: 2974 entries across 108 modules.
 
 ### Methods
 
-- `AdBanner` — module
 - `App` — module
 - `AttributedText` — module
 - `BloomView` — module
@@ -2835,6 +2830,7 @@ Total: 2974 entries across 108 modules.
 
 ### Methods
 
+- `checkForUpdate` — module
 - `clearSentinel` — module
 - `compareVersions` — module
 - `computeFileSha256` — module
@@ -2845,7 +2841,9 @@ Total: 2974 entries across 108 modules.
 - `getEmbeddedConfig` — module
 - `getExePath` — module
 - `getSentinelPath` — module
+- `initUpdater` — module
 - `installUpdate` — module
+- `markHealthy` — module
 - `performRollback` — module
 - `readSentinel` — module
 - `recordEmbeddedResponse` — module
@@ -3020,6 +3018,10 @@ Total: 2974 entries across 108 modules.
 - `default`
 
 ## `readline`
+
+### Classes
+
+- `Interface`
 
 ### Methods
 
