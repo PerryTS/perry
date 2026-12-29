@@ -270,7 +270,8 @@ fn publication_lock(dir: &Path) -> Result<fs::File> {
     #[cfg(not(unix))]
     let file = {
         let id = Sha256::digest(dir.canonicalize()?.as_os_str().as_encoded_bytes());
-        let path = std::env::temp_dir().join(format!("perry-web-{}.lock", perry_hex::encode(id)));
+        let path =
+            std::env::temp_dir().join(format!("perry-web-{}.lock", perry_codec::hex::encode(id)));
         open_lock_file(&path)?
     };
     file.try_lock()

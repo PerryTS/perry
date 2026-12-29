@@ -5,7 +5,7 @@
 //! Knobs (all keyed into the object cache through the view):
 //! - `PERRY_PROGRAM_FACTS=0` turns the pass off (every fact off);
 //! - `PERRY_FACTS_DUMP=<path>` writes the facts dump (and `<path>.rel`, the
-//!   constraint relations for `scripts/wpfacts_recompute.py`, when
+//!   constraint relations for `tests/integration/facts/wpfacts_recompute.py`, when
 //!   `PERRY_FACTS_RELATIONS=1`);
 //! - `PERRY_FACTS_SABOTAGE=<spec>` plants one wrong fact (negative control);
 //! - `PERRY_CHECK_CONTRACTS=1` makes this a contract build: each module
@@ -55,20 +55,18 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Use the same link symbols, alias derivation and last signature as codegen.
-/// A descriptor outside the modeled ABI leaves its entire call foreign.
-pub(crate) fn native_externs(
-    libraries: &[super::types::NativeLibraryManifest],
-) -> perry_wpfacts::NativeExterns {
+/// What a call of one native function does, or `None` for a descriptor
+/// outside the modeled ABI.
+fn native_signature(
+    symbol: &str,
+    params: &[perry_api_manifest::NativeAbiType],
+    returns: &perry_api_manifest::NativeAbiType,
+    handed: bool,
+) -> Option<perry_wpfacts::NativeSignature> {
     use perry_api_manifest::NativeAbiType as T;
     use perry_wpfacts::{
         NativeParam as P, NativePayload as Y, NativeRejection as J, NativeResult as R,
-        NativeSignature,
     };
-    let mut out = BTreeMap::new();
-    if std::env::var("PERRY_FACTS_NATIVE_EXTERN").is_ok_and(|v| v == "0") {
-        return out;
-    }
     let numeric = |t: &T| {
         matches!(
             t,
@@ -86,57 +84,88 @@ pub(crate) fn native_externs(
                 | T::ISize
         )
     };
+    let result = match returns {
+        T::Void => R::Undefined,
+        T::String | T::I64String | T::Ptr => R::String,
+        T::Bool => R::Boolean,
+        T::BigU64 | T::BigI64 => R::BigInt,
+        T::JsValue | T::NativeObject(_) => R::Foreign,
+        T::Bytes => R::Bytes,
+        T::Promise(p) => R::Promise(
+            match p.result.as_ref() {
+                T::Void => Y::Undefined,
+                T::Json => Y::Json,
+                T::String | T::I64String => Y::String,
+                T::Bool => Y::Boolean,
+                t if numeric(t) => Y::Number,
+                _ => Y::Foreign,
+            },
+            match p.rejects {
+                perry_api_manifest::NativePromiseRejects::Any => J::Foreign,
+                perry_api_manifest::NativePromiseRejects::Error => J::Error,
+            },
+        ),
+        t if numeric(t) => R::Number,
+        _ => return None,
+    };
+    let params = params
+        .iter()
+        .map(|t| match t {
+            T::Json => Some(P::Json),
+            // A native object can keep an object it gets and hand it back.
+            T::JsValue | T::Ptr | T::Promise(_) | T::NativeObject(_) => Some(P::Foreign),
+            T::NumberArray { .. } => Some(P::Numbers),
+            T::Bytes => Some(P::Bytes),
+            T::String | T::I64String | T::Bool | T::OptionalF64 | T::BigU64 | T::BigI64 => {
+                Some(P::Checked)
+            }
+            t if numeric(t) => Some(P::Checked),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(perry_wpfacts::NativeSignature {
+        symbol: symbol.to_string(),
+        params,
+        result,
+        handed,
+    })
+}
+
+/// The native functions of the program: those of its native libraries and
+/// those of its native files. A native file calls no regular code and reads
+/// no global, so its functions reach only what they are handed.
+pub(crate) fn native_functions(
+    ctx: &super::CompilationContext,
+) -> anyhow::Result<perry_wpfacts::NativeExterns> {
+    let mut out = native_externs(&ctx.native_libraries);
+    if std::env::var("PERRY_FACTS_NATIVE_EXTERN").is_ok_and(|v| v == "0") {
+        return Ok(out);
+    }
+    for (symbol, params, returns) in super::native_files::signatures(ctx)? {
+        if let Some(signature) = native_signature(&symbol, &params, &returns, true) {
+            out.insert((String::new(), symbol), signature);
+        }
+    }
+    Ok(out)
+}
+
+/// Use the same link symbols, alias derivation and last signature as codegen.
+/// A descriptor outside the modeled ABI leaves its entire call foreign.
+fn native_externs(
+    libraries: &[super::types::NativeLibraryManifest],
+) -> perry_wpfacts::NativeExterns {
+    let mut out = BTreeMap::new();
+    if std::env::var("PERRY_FACTS_NATIVE_EXTERN").is_ok_and(|v| v == "0") {
+        return out;
+    }
     for (handed, f) in libraries
         .iter()
         .flat_map(|l| l.functions.iter().map(move |f| (l.handed_only, f)))
     {
         let key = (String::new(), f.name.clone());
         out.remove(&key);
-        let result = match &f.returns {
-            T::Void => R::Undefined,
-            T::String | T::I64String | T::Ptr => R::String,
-            T::Bool => R::Boolean,
-            T::JsValue => R::Foreign,
-            T::Bytes => R::Bytes,
-            T::Promise(p) => R::Promise(
-                match p.result.as_ref() {
-                    T::Void => Y::Undefined,
-                    T::Json => Y::Json,
-                    T::String | T::I64String => Y::String,
-                    T::Bool => Y::Boolean,
-                    t if numeric(t) => Y::Number,
-                    _ => Y::Foreign,
-                },
-                match p.rejects {
-                    perry_api_manifest::NativePromiseRejects::Any => J::Foreign,
-                    perry_api_manifest::NativePromiseRejects::Error => J::Error,
-                },
-            ),
-            t if numeric(t) => R::Number,
-            _ => continue,
-        };
-        let params = f
-            .params
-            .iter()
-            .map(|t| match t {
-                T::Json => Some(P::Json),
-                T::JsValue | T::Ptr | T::Promise(_) => Some(P::Foreign),
-                T::Bytes => Some(P::Bytes),
-                T::String | T::I64String | T::Bool | T::OptionalF64 => Some(P::Checked),
-                t if numeric(t) => Some(P::Checked),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>();
-        if let Some(params) = params {
-            out.insert(
-                key,
-                NativeSignature {
-                    symbol: f.name.clone(),
-                    params,
-                    result,
-                    handed,
-                },
-            );
+        if let Some(signature) = native_signature(&f.name, &f.params, &f.returns, handed) {
+            out.insert(key, signature);
         }
     }
     for lib in libraries {

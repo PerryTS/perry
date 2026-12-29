@@ -310,7 +310,7 @@ async function forAwaitOrder(): Promise<void> {
   line("forAwait", log.join("|"));
 }
 
-// --- scale: the shape `benchmarks/app-patterns/kernels/map_1m.ts` runs ---
+// --- scale: the shape `benchmarks/apps/map_1m.ts` runs ---
 {
   const N = 20000;
   const m = new Map<string, number>();

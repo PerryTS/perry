@@ -33,7 +33,7 @@ then
 fi
 
 set +e
-PYTHON="$PYTHON_BIN" "$ROOT/scripts/native_abi_evidence_packet.sh" \
+PYTHON="$PYTHON_BIN" "$ROOT/scripts/test/native_abi_evidence_packet.sh" \
   --runs 5 \
   --out "$OUT" \
   --gate

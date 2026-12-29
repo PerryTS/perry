@@ -12,7 +12,7 @@
 // string were bare Rust locals across the same window. A `Vec` on the Rust heap
 // is neither a shadow slot nor a temp root nor reachable from any registered
 // scanner, so an evacuating minor can neither keep those strings alive nor
-// rewrite their addresses — and `scripts/gc_root_dominance_check.py` reads
+// rewrite their addresses — and `scripts/gc/gc_root_dominance_check.py` reads
 // emitted LLVM IR, so it cannot see a Rust-side container at all.
 //
 // LIVE BY CONSTRUCTION. Every getter runs `churn`, which (a) has a loop

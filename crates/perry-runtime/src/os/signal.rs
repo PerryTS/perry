@@ -1034,7 +1034,7 @@ pub(crate) fn take_pending_process_signals() -> Vec<&'static str> {
 
 /// The signals a `wasm32-wasip1` guest can receive. The host writes one byte per
 /// signal to the stream named by `PERRY_SIGNAL_FD`; the byte is Perry's own code
-/// for the signal, the same on every host (`docs/WASI_P1_OUTPUT.md`).
+/// for the signal, the same on every host (`docs/src/platforms/wasi-preview1-host.md`).
 #[cfg(all(target_os = "wasi", target_env = "p1"))]
 const WASI_SIGNALS: [(u8, &str); 5] = [
     (1, "SIGHUP"),

@@ -234,7 +234,7 @@ pub(crate) use iter::{dispatch_buffer_iterator_method_builtin, dispatch_buffer_i
 #[cfg(test)]
 mod tests {
     use super::*;
-    use perry_base64::Engine as _;
+    use perry_codec::base64::Engine as _;
 
     #[test]
     fn null_array_factories_keep_their_final_brand() {
@@ -530,14 +530,14 @@ mod tests {
     #[test]
     fn test_base64_encode_decode() {
         let original = b"Hello, World!";
-        let encoded = perry_base64::engine::general_purpose::STANDARD.encode(original);
+        let encoded = perry_codec::base64::engine::general_purpose::STANDARD.encode(original);
         let decoded = decode_base64(encoded.as_bytes());
         assert_eq!(decoded, original);
     }
 
     #[test]
     fn base64_strings_match_the_shared_codec_for_every_tail_length() {
-        use perry_base64::engine::general_purpose::{
+        use perry_codec::base64::engine::general_purpose::{
             STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD,
         };
         for len in 0..=10u8 {

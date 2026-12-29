@@ -1,10 +1,10 @@
-# Known-inert arms of scripts/gc_repsel_matrix.sh (#7255).
+# Known-inert arms of scripts/gc/gc_repsel_matrix.sh (#7255).
 #
 # Format:  <arm id> | <#issue> | <reason, and what makes this entry deletable>
 #
 # An arm listed here is allowed to satisfy its `requires=` on ZERO cells without
 # failing the run. Anything NOT listed here that goes inert corpus-wide fails it
-# (scripts/gc_matrix_liveness_check.py). So does an arm listed here that starts
+# (scripts/gc/gc_matrix_liveness_check.py). So does an arm listed here that starts
 # biting again: the entry is then stale, and the checker says so. Both directions
 # matter — this file exists because the one-directional version of it (a prose
 # paragraph in the matrix header quoting `default: 0/22 -> 12/22`) stayed

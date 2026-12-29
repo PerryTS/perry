@@ -5,14 +5,14 @@
 > explicit list. A file added to one of those without its registry line is not a
 > failing test, it is *no test at all*.
 
-`scripts/check_test_registration.py` enforces this. It runs in the `lint` job on
+`scripts/check/check_test_registration.py` enforces this. It runs in the `lint` job on
 every pull request, takes about a fifth of a second, and needs no compiler, no
 Node and no build.
 
 ```bash
-python3 scripts/check_test_registration.py             # the gate
-python3 scripts/check_test_registration.py --list      # what is in scope, and what is not
-python3 scripts/check_test_registration.py --self-test # prove the gate can still fail
+python3 scripts/check/check_test_registration.py             # the gate
+python3 scripts/check/check_test_registration.py --list      # what is in scope, and what is not
+python3 scripts/check/check_test_registration.py --self-test # prove the gate can still fail
 ```
 
 ## Why this exists
@@ -34,8 +34,8 @@ Run `--list` for the authoritative version with every exclusion and its reason.
 
 | Registry | Candidate files | Runner |
 |----------|-----------------|--------|
-| `tests/features/feature_matrix.toml` | `tests/features/probes/**/*.ts` | `scripts/gen_feature_matrix.py` (`feature-matrix`) |
-| `benchmarks/compiler_output/workloads.toml` | `benchmarks/compiler_output/fixtures/**/*.ts` | `scripts/compiler_output_regression.py` (`compiler-output-regression`) |
+| `tests/features/feature_matrix.toml` | `tests/features/probes/**/*.ts` | `scripts/generate/gen_feature_matrix.py` (`feature-matrix`) |
+| `benchmarks/gates/compiler_output/workloads.toml` | `benchmarks/gates/compiler_output/fixtures/**/*.ts` | `scripts/test/compiler_output_regression.py` (`compiler-output-regression`) |
 | a `mod` declaration in the parent module | `crates/*/**/tests/**/*.rs` below a suite root | `cargo test` |
 
 The last one is the Rust analogue and it is worth spelling out: cargo
@@ -82,7 +82,7 @@ TEST REGISTRATION: a test file exists that nothing runs.
 
   - DARK TEST tests/features/probes/closures/new-probe.ts
       exists on disk but is not registered in tests/features/feature_matrix.toml, so
-      scripts/gen_feature_matrix.py (feature-matrix.yml) never runs it.
+      scripts/generate/gen_feature_matrix.py (feature-matrix.yml) never runs it.
       Register it there, or add it to this script's `feature-matrix-probes`
       exclusions with a reason.
 ```
@@ -94,7 +94,7 @@ Two ways out, and only two:
 2. **Exclude it, with a reason.** If the file is genuinely a helper (a fixture
    imported by a registered test, a vendored dependency, a workload driven by a
    *different* registry), add it to that mechanism's `exclusions` dict in
-   `scripts/check_test_registration.py` and say why in prose. Reviewers read
+   `scripts/check/check_test_registration.py` and say why in prose. Reviewers read
    that text; "excluded" on its own is not an answer.
 
 There is deliberately no third way. No threshold to bump, no `--allow-dark`, no
@@ -119,5 +119,5 @@ acceptance on a supported host; an uncapped run is not a substitute.
 
 Standalone scripts under `tests/integration/` and `tests/tooling/` have no registry
 to diff against: each needs a caller in a workflow or a harness.
-`scripts/run_compiler_scripts.sh` runs all of `tests/integration/compiler/`, so a
+`scripts/test/run_compiler_scripts.sh` runs all of `tests/integration/compiler/`, so a
 script placed there needs no further wiring.

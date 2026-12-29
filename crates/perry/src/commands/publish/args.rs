@@ -95,10 +95,6 @@ pub struct PublishArgs {
     #[arg(long)]
     pub skip_audit: bool,
 
-    /// Has no effect
-    #[arg(long, hide = true)]
-    pub skip_verify: bool,
-
     /// Lowest security grade to publish: A, B, C or D
     #[arg(
         long,

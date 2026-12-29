@@ -727,31 +727,38 @@ impl Model {
             if builtins::global_object(self, t)
                 && (builtins::global_user_key(self, &self.atoms[a as usize])
                     || builtins::program_global_fn(self, &self.atoms[a as usize]))
-                && !builtins::native_written_but_program_accessor(self, t, a)
             {
+                // The field takes the value whichever was solved first, this
+                // store or an unmodeled write of the key: code that holds
+                // the global object reads the key by name off this field
+                // (`global_field_read_by_unknown`). Past such a write the
+                // store also keeps the path below.
+                let written = builtins::native_written_but_program_accessor(self, t, a);
                 let g = self.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                 let f = builtins::global_field(self, g, a);
                 self.edge(src, f);
-                // NS-OWN-ACC: a [[Set]] of the key finds the accessor the
-                // program defined under it on the global object
-                // (`Object.defineProperty(globalThis, "parseInt", { set })`)
-                // and calls its setter with the receiver as `this`
-                // (ECMA-262 10.1.9.2 OrdinarySetWithOwnDescriptor step 7),
-                // now or once it is installed (`accessor_walk` files the
-                // visit). A definition is no [[Set]] (`own_define_site`).
-                if !self.own_define_site(site) && !self.ns_own_acc_sabotage {
-                    let origin = self.store_recv.unwrap_or(t);
-                    let region = self.store_region.unwrap_or(self.thrown);
-                    self.accessor_walk(origin, t, key, ChainAct::Store(src, region));
+                if !written {
+                    // NS-OWN-ACC: a [[Set]] of the key finds the accessor the
+                    // program defined under it on the global object
+                    // (`Object.defineProperty(globalThis, "parseInt", { set })`)
+                    // and calls its setter with the receiver as `this`
+                    // (ECMA-262 10.1.9.2 OrdinarySetWithOwnDescriptor step 7),
+                    // now or once it is installed (`accessor_walk` files the
+                    // visit). A definition is no [[Set]] (`own_define_site`).
+                    if !self.own_define_site(site) && !self.ns_own_acc_sabotage {
+                        let origin = self.store_recv.unwrap_or(t);
+                        let region = self.store_region.unwrap_or(self.thrown);
+                        self.accessor_walk(origin, t, key, ChainAct::Store(src, region));
+                    }
+                    // A key the global-store escape rule keeps (owner 11-24;
+                    // a run-time-read name is not one: its runtime call hangs
+                    // on this field, `Gen::runtime_global_handlers`) hands the
+                    // stored value on (`tok_store`), beside the field.
+                    if builtins::global_store_escapes(self, t, key) {
+                        self.with_b(|m| builtins::tok_store(m, t, key, src));
+                    }
+                    return;
                 }
-                // A key the global-store escape rule keeps (owner 11-24;
-                // a run-time-read name is not one: its runtime call hangs
-                // on this field, `Gen::runtime_global_handlers`) hands the
-                // stored value on (`tok_store`), beside the field.
-                if builtins::global_store_escapes(self, t, key) {
-                    self.with_b(|m| builtins::tok_store(m, t, key, src));
-                }
-                return;
             }
         }
         // `undefined`, `NaN` and `Infinity` are non-writable,

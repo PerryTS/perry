@@ -3,7 +3,7 @@
 import { realpathSync } from 'node:fs'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
-import { checkExternalToolPins } from '../soak/external-tools.mts'
+import { checkExternalToolPins } from '../deps/soak/external-tools.mts'
 
 export function main(): number {
   return checkExternalToolPins()

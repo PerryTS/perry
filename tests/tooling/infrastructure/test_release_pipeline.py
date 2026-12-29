@@ -46,7 +46,7 @@ class ReleasePipeline(unittest.TestCase):
                 (root / tool).symlink_to('/bin/bash')
             python = root / 'python'
             python.write_text("""#!/bin/bash
-if [[ $1 == scripts/wasi_release_check.py ]]; then
+if [[ $1 == scripts/wasi/wasi_release_check.py ]]; then
     command -v wasm-ld && exit 42
     [[ ! -d "$WASI_SDK_PATH" ]] || exit 43
     command -v node || exit 44
@@ -103,13 +103,13 @@ where.exe() { :; }
                 llvm_ar = root / 'llvm-ar'
                 llvm_ar.write_text('#!/bin/bash\ncat "$2"\n')
                 llvm_ar.chmod(0o755)
-                result = shell('scripts/check_ui_runtime_build.sh "$1"', tmp, env={
+                result = shell('scripts/release/check_ui_runtime_build.sh "$1"', tmp, env={
                     'PATH': tmp + os.pathsep + os.environ['PATH']})
                 self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
 
     def test_shipped_stdlib_is_built_with_the_runtime(self):
         # Cargo picks the features of perry-runtime per invocation
-        # (scripts/check_stdlib_runtime_build.sh). The host's first step builds
+        # (scripts/release/check_stdlib_runtime_build.sh). The host's first step builds
         # the two apart; the one-graph step after it writes the shipped archives.
         lines = [line.strip() for job in ('build', 'build-cross') for s in JOBS[job]['steps']
                  if s.get('name') != 'Build runtime libraries'
@@ -118,7 +118,7 @@ where.exe() { :; }
         self.assertEqual([line for line in lines if '-p perry-runtime-static' not in line], [])
 
     def test_cross_archives_are_checked_against_the_runtime(self):
-        check = './scripts/check_stdlib_runtime_build.sh '
+        check = './scripts/release/check_stdlib_runtime_build.sh '
         for job, name, calls in [
                 ('build', 'Build iOS cross-compile libraries', ['"target/$triple/prod"']),
                 ('build', 'Write GC effects sidecars', ['"$android"', '"$android" libperry_ui_android.a']),
@@ -144,7 +144,7 @@ where.exe() { :; }
                 llvm_nm.parent.mkdir()
                 llvm_nm.write_text('#!/bin/bash\ncat "$3"\nexit 1\n')
                 llvm_nm.chmod(0o755)
-                result = shell('scripts/check_stdlib_runtime_build.sh "$1"', tmp, env={
+                result = shell('scripts/release/check_stdlib_runtime_build.sh "$1"', tmp, env={
                     'LLVM_SYS_231_PREFIX': tmp})
                 self.assertEqual(result.returncode == 0, error is None, result.stdout + result.stderr)
                 self.assertIn(error or 'ok: ', result.stdout)
@@ -154,7 +154,7 @@ where.exe() { :; }
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             target = 'x86_64-unknown-linux-musl'
-            script = (ROOT / 'scripts/build_linux_musl.sh').read_text().replace('/opt/perry-musl', tmp)
+            script = (ROOT / 'scripts/build/linux_musl.sh').read_text().replace('/opt/perry-musl', tmp)
             tools = {
                 'uname': 'echo x86_64',
                 'getconf': 'echo glibc 2.31',
@@ -285,7 +285,7 @@ where.exe() { :; }
                      'changelog.d/../crates/unsafe.rs', 'changelog.d//x',
                      'changelog.d/x\ny', 'scripts/linux-x/y.Dockerfile']:
             cases.append((path, {**good, 'files': [dict(filename=path, status='modified')]}, False))
-        for path in ['scripts/linux-glibc-2.31.Dockerfile', '.github/workflows/release-packages.yml']:
+        for path in ['scripts/build/linux-glibc-2.31.Dockerfile', '.github/workflows/release-packages.yml']:
             cases.append((path, {**good, 'files': [dict(filename=path, status='modified')]}, True))
         for count in [0, 299, 300, 301]:
             cases.append((str(count), {**good, 'files': good['files'] * count}, 0 < count < 300))
@@ -304,7 +304,7 @@ where.exe() { :; }
 
     def test_tag_lookup_fails_closed(self):
         source = step('create-release', 'Create tag')
-        fragment = source[source.index('existing=""'):source.index('./scripts/cut_release_notes.sh')]
+        fragment = source[source.index('existing=""'):source.index('./scripts/release/cut_release_notes.sh')]
         stub = 'gh() { printf "%s\\n" "$RESPONSE"; return "$RC"; }\n'
         cases = [(0, 'HTTP/2.0 200 OK\n\n' + SHA, 0, '1'),
                  (0, 'HTTP/2.0 200 OK\n\n' + BASE, 1, None),
@@ -399,7 +399,7 @@ sleep() { echo 'unexpected wait' >&2; exit 99; }
                 {'name': '@perryts/perry', 'version': '1', 'path': 'wrapper.tgz', 'sha1': SHA}]}))
             stub = r'''
 node() {
-  if [ "$1" = scripts/publish/platform-visibility.mjs ]; then return 1; fi
+  if [ "$1" = scripts/release/publish/platform-visibility.mjs ]; then return 1; fi
   command node "$@"
 }
 npm() { printf '%s\n' "$*" >> "$CALLS"; }

@@ -504,7 +504,7 @@ fn download_release_asset(
     // The tarball URL comes from the manifest (from the mirror, its file
     // name), which install_verified checks against the signature before
     // anything is unpacked.
-    let parsed: perry_update_manifest::TargetPackageManifest =
+    let parsed: crate::update_manifest::TargetPackageManifest =
         serde_json::from_slice(&manifest).context("package manifest is malformed")?;
     if parsed.artifact.name != asset {
         bail!("{manifest_url} names {}, not {asset}", parsed.artifact.name);
@@ -655,9 +655,9 @@ pub(crate) fn install_verified(
     trusted_keys: &[(&str, &str)],
     version_dir: &Path,
 ) -> Result<PathBuf> {
-    let manifest: perry_update_manifest::TargetPackageManifest =
+    let manifest: crate::update_manifest::TargetPackageManifest =
         serde_json::from_slice(manifest).context("package manifest is malformed")?;
-    perry_update_manifest::verify_target_manifest(&manifest, triple, me.version, trusted_keys)
+    crate::update_manifest::verify_target_manifest(&manifest, triple, me.version, trusted_keys)
         .context("refusing unauthenticated package manifest")?;
     // The signed asset name binds the kind: an ext tarball never installs
     // as a target package or the reverse.
@@ -668,7 +668,7 @@ pub(crate) fn install_verified(
             manifest.artifact.name
         );
     }
-    perry_update_manifest::verify_cli_artifact(tarball, &manifest.artifact)
+    crate::update_manifest::verify_cli_artifact(tarball, &manifest.artifact)
         .context("refusing package tarball")?;
 
     fs::create_dir_all(version_dir)?;
@@ -878,8 +878,7 @@ fn run_remove(
     Ok(())
 }
 
-// The fixtures sign with ed25519-dalek, a direct dependency only with updater-cli.
 // Beside this file, not in `target/`: the repo's .gitignore claims `target/`.
-#[cfg(all(test, feature = "updater-cli"))]
+#[cfg(test)]
 #[path = "target_tests.rs"]
 mod target_tests;

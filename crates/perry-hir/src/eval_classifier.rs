@@ -1,49 +1,21 @@
-//! #1678 (Phase 0 of #1677) — classify `new Function` / `Function(...)` /
-//! `eval(...)` call sites and emit a precise refusal diagnostic.
+//! Classify the `new Function` / `Function(...)` / `eval(...)` calls that no
+//! constant fold compiled. The linked interpreter runs them (`dyn-eval`), so
+//! each one is recorded for the notice at the end of the build and for the
+//! choice of the runtime. A call lands in one of three buckets:
 //!
-//! Perry is an ahead-of-time compiler: it never executes a code string at
-//! runtime. This module is the single decision point that names why a call site
-//! cannot compile. It buckets each call site into:
+//! 1. [`EvalBucket::ConstFoldable`]: the text is constant, or there is none,
+//!    but its fold declined.
+//! 2. [`EvalBucket::KnownLibraryCodegen`]: the call is in a package known to
+//!    write code (`fast-json-stringify`, `ajv`, `find-my-way`).
+//! 3. [`EvalBucket::RuntimeUnknown`]: any other text known only at run time.
 //!
-//! 1. [`EvalBucket::ConstFoldable`] — the body argument is a compile-time
-//!    constant string (string literal / substitution-free template, or no
-//!    body at all). Phase 1 (#1679) will compile these to native functions.
-//! 2. [`EvalBucket::KnownLibraryCodegen`] — the call originates from a
-//!    recognized code-generating library (`fast-json-stringify`, `ajv`,
-//!    `find-my-way`). Phases 2–4 (#1680/#1681/#1682) move these to build
-//!    time.
-//! 3. [`EvalBucket::RuntimeUnknown`] — none of the above; a genuinely
-//!    runtime-dynamic code string. This is the only bucket Phase 0 refuses.
+//! `perry.eval = "error"` (or the eval part of `perry.strict = true`) refuses
+//! all of them at compile time. [`crate::eval_refusal`] finds the places, under
+//! any spelling; `PERRY_ALLOW_EVAL=1` turns the refusal off for one build. The
+//! mode is a thread-local that the compile driver sets before each lowering.
 //!
-//! Phase 0 is pure analysis + reporting: it does **not** compile, fold, or
-//! evaluate anything. Buckets 1 and 2 keep their existing (placeholder)
-//! lowering so the future phases that own them can swap it out without a
-//! behaviour change here; only bucket 3 turns into a hard compile error.
-//!
-//! `PERRY_EVAL_DIAG=1` logs every classified site (package + `file:line` +
-//! bucket) to stderr, so a single compile reveals which dependencies hit
-//! each bucket.
-//!
-//! ## #5206 — deferred-runtime-error default vs. strict refusal
-//!
-//! The runtime-unknown bucket does not block the build by default. Two compile modes
-//! select what happens to a bucket-3 site:
-//!
-//! - **defer** (the default, non-strict): the site is compiled to a value
-//!   that throws a descriptive [`Error`] *only when it is actually
-//!   invoked* (an `eval(...)` call throws when evaluated; a `new
-//!   Function(...)` returns a function that throws when called). Each such
-//!   site is recorded in a thread-local sink so the compile driver can
-//!   print a single visible end-of-build notice listing the degraded
-//!   sites (count + kind + `file:line`).
-//! - **error** (strict, opt-in): the hard compile-time
-//!   refusal — every bucket-3 site fails the build with [`EvalClassification::refusal_message`].
-//!
-//! The mode is a thread-local set at compile entry from the CLI flag
-//! (`--strict-eval`) and project config (`perry.eval` / `perry.strict`).
-//! `PERRY_ALLOW_EVAL=1` is kept for back-compat: it forces non-strict
-//! (defer) mode and so overrides a strict config/flag for a one-off build,
-//! mirroring `#503`'s `PERRY_ALLOW_DYNAMIC_STDLIB`.
+//! `PERRY_EVAL_DIAG=1` prints every classified call with its package,
+//! `file:line` and bucket.
 
 use std::cell::RefCell;
 
@@ -81,11 +53,11 @@ impl EvalSurface {
 /// The classification bucket — see the module docs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EvalBucket {
-    /// Body is a compile-time-constant string (or absent). → #1679.
+    /// Body is a compile-time-constant string (or absent).
     ConstFoldable,
-    /// Originates from a recognized codegen library. → #1680/#1681/#1682.
+    /// Originates from a recognized codegen library.
     KnownLibraryCodegen,
-    /// Genuinely runtime-dynamic. Refused by Phase 0.
+    /// Any other text that is known only at run time.
     RuntimeUnknown,
 }
 
@@ -102,14 +74,13 @@ impl EvalBucket {
 
 /// npm packages whose `new Function`/`Function(...)`/`eval(...)` calls are
 /// recognized as build-time-knowable code generation (the Fastify JIT
-/// trio, see #1677). A call from one of these lands in
+/// trio). A call from one of these lands in
 /// [`EvalBucket::KnownLibraryCodegen`] even when its body is a runtime
 /// value, because the *input* to the codegen (a schema, a route table) is
-/// build-time-knowable — later phases evaluate them at build time.
+/// build-time-knowable.
 pub const KNOWN_CODEGEN_PACKAGES: &[&str] = &["fast-json-stringify", "ajv", "find-my-way"];
 
-/// A classified `eval`/`Function` call site plus its provenance. Pure data
-/// — the lowering site decides whether to refuse based on [`Self::bucket`].
+/// A classified `eval`/`Function` call site plus its provenance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EvalClassification {
     /// Which surface (`eval` / `Function` / `new Function`).
@@ -128,8 +99,8 @@ pub struct EvalClassification {
 }
 
 impl EvalClassification {
-    /// Phase 0 refuses exactly the runtime-unknown bucket.
-    pub fn is_refused(&self) -> bool {
+    /// Whether the text is known only at run time, in no known package.
+    pub fn is_runtime_unknown(&self) -> bool {
         self.bucket == EvalBucket::RuntimeUnknown
     }
 
@@ -149,48 +120,6 @@ impl EvalClassification {
             Some(pkg) => format!("in package `{}`", pkg),
             None => "user source".to_string(),
         }
-    }
-
-    /// The bucket-3 refusal message: names the surface, `file:line`, the
-    /// originating package, and the available remedies. Includes the
-    /// location inline so it surfaces regardless of which command renders
-    /// the error (the span is also attached by `lower_bail!` for `perry
-    /// check`'s snippet emitter).
-    pub fn refusal_message(&self) -> String {
-        format!(
-            "`{surface}` is refused at compile time: {loc} ({prov}). Perry is an \
-             ahead-of-time compiler — it cannot evaluate a code string built from \
-             runtime data. (#1677)\n\
-             \n\
-             Options:\n\
-             - Replace the generated function with an ordinary function or closure.\n\
-             - If the body is a build-time constant string, a future release will \
-               compile it natively (#1679).\n\
-             - If this comes from a code-generating library, only \
-               `fast-json-stringify`, `ajv`, and `find-my-way` are recognized so far \
-               (#1680/#1681/#1682) — file an issue against #1677 naming the package.\n\
-             - This refusal is strict-eval mode. The default (`perry.eval = \"defer\"`) \
-               instead compiles the site to a runtime error that throws only if reached, \
-               and prints a compile-time notice. Drop `--strict-eval` / `perry.eval = \
-               \"error\"` (or set `PERRY_ALLOW_EVAL=1`) to use it.",
-            surface = self.surface.label(),
-            loc = self.location(),
-            prov = self.provenance(),
-        )
-    }
-
-    /// The descriptive message a *deferred* bucket-3 site throws at runtime
-    /// when it is actually reached (#5206). Names the surface and the
-    /// `file:line` so a crash points straight back at the offending source.
-    pub fn deferred_runtime_error_message(&self) -> String {
-        let what = match self.surface {
-            EvalSurface::Eval => "eval()",
-            EvalSurface::FunctionCall | EvalSurface::NewFunction => "new Function()",
-        };
-        format!(
-            "{what} cannot run in an ahead-of-time compiled binary ({loc})",
-            loc = self.location(),
-        )
     }
 
     /// One `--diag` log line: surface, `file:line`, provenance, bucket, and
@@ -403,10 +332,9 @@ pub struct DeferredEvalSite {
     pub remedy: Option<String>,
 }
 
-/// Set strict-eval mode for the current compile thread. `true` restores the
-/// historical hard compile-time refusal of runtime-unknown sites; `false`
-/// (the default) defers them to throw-on-reach runtime errors. Called once
-/// at compile entry. `PERRY_ALLOW_EVAL` always wins (forces `false`).
+/// Set strict-eval mode for the current compile thread: `true` refuses the
+/// calls that would run a text at run time, `false` (the default) leaves them
+/// to the interpreter. `PERRY_ALLOW_EVAL` always wins (forces `false`).
 pub fn set_eval_strict_mode(strict: bool) {
     EVAL_STRICT_MODE.with(|s| *s.borrow_mut() = strict && !eval_override_enabled());
 }
@@ -785,8 +713,9 @@ pub fn report(classification: &EvalClassification) {
     }
 }
 
-/// Classify source for AOT lowering versus interpretation. Legacy strict-eval
-/// settings do not refuse runtime source: its reach disables program proofs.
+/// Classify a source that no fold compiled: the interpreter evaluates it.
+/// `perry.eval = "error"` refuses a constant one here; a text known only at run
+/// time is refused by [`crate::eval_refusal::scan`], which sees every spelling.
 pub fn check_site(
     surface: EvalSurface,
     body_arg: Option<&ast::Expr>,
@@ -795,14 +724,17 @@ pub fn check_site(
 ) -> anyhow::Result<EvalDecision> {
     let classification = classify(surface, body_arg, source_file_path, span.lo.0);
     report(&classification);
-    if !classification.is_refused() {
+    if body_arg.is_some()
+        && classification.bucket == EvalBucket::ConstFoldable
+        && eval_strict_mode()
+    {
+        let what = format!("`{}`", surface.label());
+        crate::eval_refusal::refuse(&what, source_file_path, span);
+    }
+    if !classification.is_runtime_unknown() {
         return Ok(EvalDecision::Proceed);
     }
 
-    // Runtime source is supported by the interpreter. Source reach, rather
-    // than a strict/refusal flag, determines which closed-world proofs survive.
-
-    // Retain the source-site record for diagnostics and interpreter selection.
     record_deferred_site(&classification);
     Ok(EvalDecision::Interpret)
 }
@@ -902,7 +834,7 @@ mod tests {
         let body = str_lit("return a + b");
         let c = classify(EvalSurface::NewFunction, Some(&body), "/app/main.ts", 0);
         assert_eq!(c.bucket, EvalBucket::ConstFoldable);
-        assert!(!c.is_refused());
+        assert!(!c.is_runtime_unknown());
         assert_eq!(c.package, None);
         assert_eq!(c.body_preview.as_deref(), Some("return a + b"));
     }
@@ -920,10 +852,10 @@ mod tests {
         let body = non_const();
         let c = classify(EvalSurface::Eval, Some(&body), "/app/main.ts", 0);
         assert_eq!(c.bucket, EvalBucket::RuntimeUnknown);
-        assert!(c.is_refused());
+        assert!(c.is_runtime_unknown());
         assert_eq!(c.package, None);
-        assert!(c.refusal_message().contains("user source"));
-        assert!(c.refusal_message().contains("eval(...)"));
+        assert!(c.diag_line().contains("user source"));
+        assert!(c.diag_line().contains("eval(...)"));
     }
 
     #[test]
@@ -932,7 +864,7 @@ mod tests {
         let path = "/proj/node_modules/fast-json-stringify/index.js";
         let c = classify(EvalSurface::NewFunction, Some(&body), path, 0);
         assert_eq!(c.bucket, EvalBucket::KnownLibraryCodegen);
-        assert!(!c.is_refused());
+        assert!(!c.is_runtime_unknown());
         assert_eq!(c.package.as_deref(), Some("fast-json-stringify"));
     }
 
@@ -942,9 +874,9 @@ mod tests {
         let path = "/proj/node_modules/sketchy-pkg/dist/x.js";
         let c = classify(EvalSurface::FunctionCall, Some(&body), path, 0);
         assert_eq!(c.bucket, EvalBucket::RuntimeUnknown);
-        assert!(c.is_refused());
+        assert!(c.is_runtime_unknown());
         assert_eq!(c.package.as_deref(), Some("sketchy-pkg"));
-        let msg = c.refusal_message();
+        let msg = c.diag_line();
         assert!(msg.contains("in package `sketchy-pkg`"));
     }
 
@@ -1021,7 +953,7 @@ mod tests {
         );
         assert_eq!(c.line, 3);
         assert_eq!(c.location(), "/app/main.ts:3");
-        assert!(c.refusal_message().contains("/app/main.ts:3"));
+        assert!(c.diag_line().contains("/app/main.ts:3"));
         clear_current_module_source();
     }
 
@@ -1035,22 +967,8 @@ mod tests {
         assert_eq!(p.chars().count(), 49); // 48 chars + ellipsis
     }
 
-    #[test]
-    fn deferred_runtime_error_message_names_surface_and_location() {
-        let body = non_const();
-        let c = classify(EvalSurface::NewFunction, Some(&body), "/app/x.ts", 0);
-        let msg = c.deferred_runtime_error_message();
-        assert!(msg.contains("new Function()"));
-        assert!(msg.contains("ahead-of-time compiled binary"));
-        assert!(msg.contains("/app/x.ts"));
-
-        let body = non_const();
-        let c = classify(EvalSurface::Eval, Some(&body), "/app/x.ts", 0);
-        assert!(c.deferred_runtime_error_message().contains("eval()"));
-    }
-
-    /// Default (non-strict) mode: a runtime-unknown site defers to a
-    /// throw-on-reach value AND is recorded for the end-of-compile notice.
+    /// A runtime-unknown site is left to the interpreter and recorded for the
+    /// notice at the end of the build.
     #[test]
     fn default_mode_defers_runtime_unknown_and_records_site() {
         let _sink_guard = lock_eval_sink();
@@ -1076,38 +994,23 @@ mod tests {
         assert!(has_deferred_dynamic_code_sites());
     }
 
-    /// Legacy strict-eval settings must not refuse executable source.
+    /// Strict mode refuses the constant source that no fold compiled; a source
+    /// known only at run time is `eval_refusal::scan`'s to refuse.
     #[test]
-    fn legacy_strict_mode_interprets_runtime_unknown() {
+    fn strict_mode_refuses_a_constant_source_left_to_the_interpreter() {
         let _sink_guard = lock_eval_sink();
-        // PERRY_ALLOW_EVAL would force non-strict; only assert when unset.
-        if eval_override_enabled() {
-            return;
+        let span = Span::new(BytePos(0), BytePos(0));
+        let check = |body: &ast::Expr| {
+            check_site(EvalSurface::NewFunction, Some(body), "/app/strict.ts", span).unwrap();
+            crate::eval_refusal::take().len()
+        };
+        set_eval_strict_mode(true);
+        if eval_strict_mode() {
+            assert_eq!(check(&str_lit("return 1")), 1);
+            assert_eq!(check(&non_const()), 0);
         }
-        set_eval_strict_mode(true);
-        let span = Span::new(BytePos(0), BytePos(0));
-        let body = non_const();
-        let path = "/app/strict_refuses_fixture.ts";
-        let res = check_site(EvalSurface::Eval, Some(&body), path, span);
-        assert_eq!(res.unwrap(), EvalDecision::Interpret);
-        assert!(
-            take_deferred_eval_sites()
-                .iter()
-                .any(|s| s.location.contains(path))
-        );
-        set_eval_strict_mode(false); // restore for sibling tests on this thread
-    }
-
-    /// Const-foldable sites always proceed regardless of mode.
-    #[test]
-    fn const_foldable_always_proceeds() {
-        set_eval_strict_mode(true);
-        let span = Span::new(BytePos(0), BytePos(0));
-        let body = str_lit("return 1");
-        let decision = check_site(EvalSurface::NewFunction, Some(&body), "/app/main.ts", span)
-            .expect("const-foldable never errors");
-        assert_eq!(decision, EvalDecision::Proceed);
         set_eval_strict_mode(false);
+        assert_eq!(check(&str_lit("return 1")), 0);
     }
 
     /// `PERRY_ALLOW_EVAL` forces non-strict even when strict is requested.

@@ -728,9 +728,8 @@ mod tests {
         assert!(result.violations.is_empty(), "{:?}", result.violations);
     }
 
-    /// The false-alarm guard. `benchmarks/json_polyglot` is a real
-    /// standalone workspace with a `[profile.release]` that has no `panic`
-    /// key — and it must stay silent, because it cannot reach the runtime.
+    /// The false-alarm guard. A standalone workspace with a `[profile.release]`
+    /// that has no `panic` key must stay silent when it cannot reach the runtime.
     /// A rule that flags every workspace would be muted within a week.
     #[test]
     fn a_workspace_that_cannot_reach_the_runtime_is_not_flagged() {

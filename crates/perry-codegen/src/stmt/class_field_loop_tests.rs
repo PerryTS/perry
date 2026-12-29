@@ -218,7 +218,7 @@ fn bump_stmt(recv_id: u32, strict: bool) -> Stmt {
     })
 }
 
-/// The module-init shape of `benchmarks/suite/09_method_calls.ts` after
+/// The module-init shape of `benchmarks/classes/method-calls.ts` after
 /// inlining: `const c = new Counter(); for (let i = 0; i < <bound>; i++) c.value
 /// = c.value + 1;`.
 fn method_calls_module(bound: Expr, extra_init: Vec<Stmt>, strict: bool) -> Module {

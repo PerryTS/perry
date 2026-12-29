@@ -21,7 +21,7 @@ stdout and stderr and the exit status against the usual Node oracle or
 explicit expectations. `--mode web-legacy` uses the previous HTML host.
 
 The runner grants each program the repository and `/tmp` through
-`PERRY_WEB_PREOPEN` (see [the filesystem rules](../platforms/wasm.md#filesystem-on---target-web)),
+`PERRY_WEB_PREOPEN` (see [the filesystem rules](../platforms/web.md#files)),
 so fixtures and temporary files are real. The host's confinement rules have their
 own tests, which also run as a `perry` unit test:
 
@@ -43,7 +43,7 @@ These cases pass on the legacy `--target web-legacy` backend and not on `--targe
 | --- | --- |
 | `node-suite/fetch/turnloop-fetch-pool-wait` | A page cannot accept connections, so `listen` fails. The same holds for any case that starts a server. |
 | `node-suite/dgram/api/receiver-validation` | A page has no UDP sockets: `bind` fails with `EADDRNOTAVAIL`, the code `listen` reports there, so a case that binds ends with that error. The missing receiver check is also missing in native builds. |
-| `language/math/math-exp-node-exact` | arm64 hosts only; see the `Math.exp` note in [the platform page](../platforms/wasm.md). |
+| `language/math/math-exp-node-exact` | arm64 hosts only: V8 fuses a multiply-add there, which WebAssembly's baseline cannot, so the last bit differs for some inputs. |
 | `language/function/function-ctor-inherits-proto` | Built-ins are read-only in a compiled program; a native build fails the same way. |
 | `language/class/computed-accessors`, `language/class/element-region-capacity-bound`, `node-suite/domain/domain-constructor-requires-new`, `node-suite/globals/builtin-namespace-descriptors` | A native build prints the same wrong output, so the defect is not web-runtime's. |
 | `perry/native/precompile-basic` | `precompile` builds a native helper at compile time, and the runner's `PERRY_RUNTIME_DIR` holds only the Wasm archive. With a native archive available the output matches. |
@@ -121,15 +121,15 @@ node --test tests/web-runtime/unicode.test.mjs   # installers and behavior, both
 
 ## Performance harness
 
-`scripts/web_runtime_perf.cjs` compiles the same UI programs with `--target web-legacy`
+`scripts/bench/web_runtime_perf.cjs` compiles the same UI programs with `--target web-legacy`
 and `--target web`, serves them from `127.0.0.1` and measures both in
 Chromium and WebKit. It needs the environment above, `python3` and
 `playwright-core` with both browsers. It reports numbers and has no thresholds;
 it is not part of CI.
 
 ```sh
-node scripts/web_runtime_perf.cjs > "$reports/perf.json"            # 3 runs
-node scripts/web_runtime_perf.cjs --runs 10 > "$reports/perf.json"  # less noise
+node scripts/bench/web_runtime_perf.cjs > "$reports/perf.json"            # 3 runs
+node scripts/bench/web_runtime_perf.cjs --runs 10 > "$reports/perf.json"  # less noise
 ```
 
 The programs are `docs/examples/ui/counter.ts`, generated lists of 10, 100 and
@@ -147,5 +147,5 @@ p95 across runs; times are milliseconds.
 | `compileStartAtMs`, `compiledAtMs`, `instantiatedAtMs`, `appRunAtMs` | timestamps since navigation, `--target web` only |
 
 `bytes` sums raw, gzip and br over every emitted file, as
-`scripts/web_runtime_size.py` defines them. A browser without JSPI fails the run.
+`scripts/bench/web_runtime_size.py` defines them. A browser without JSPI fails the run.
 

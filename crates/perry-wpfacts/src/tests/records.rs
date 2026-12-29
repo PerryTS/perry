@@ -584,7 +584,7 @@ fn a_reader_through_the_owner_of_a_record_array_rejects() {
 fn the_array_join_sabotage_types_a_mixed_binding() {
     let src = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../scripts/verify_facts_s0/vr-arrjoin-negative.ts"
+        "/../../tests/integration/facts/fixtures/claims/vr-arrjoin-negative.ts"
     ))
     .expect("the S0 fixture");
     let exported = |sabotage: Option<&str>| {

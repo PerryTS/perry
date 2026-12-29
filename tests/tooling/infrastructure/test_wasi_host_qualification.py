@@ -5,7 +5,8 @@ import unittest
 
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests/integration/wasi/component_acceptance'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts/wasi'))
 
 from component_guest_acceptance import prepare_rust_host_manifest
 from wasi_host_qualification import (

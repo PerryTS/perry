@@ -86,7 +86,6 @@ static NEXT_MODULE_ID: AtomicU64 = AtomicU64::new(1);
 
 fn diagnostics_enabled() -> bool {
     std::env::var_os("PERRY_WASM_TRACE").is_some()
-        || std::env::var_os("PERRY_WASM_DIAGNOSTICS").is_some()
 }
 
 fn trace_module(module: &ModuleInner, event: &str) {

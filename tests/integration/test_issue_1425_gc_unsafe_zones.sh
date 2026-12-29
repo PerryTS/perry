@@ -11,7 +11,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 PERRY="${PERRY:-$REPO_ROOT/target/release/perry}"
 
 if [[ ! -x "$PERRY" ]]; then
-    PERRY="$REPO_ROOT/target/debug/perry"
+    PERRY="$REPO_ROOT/target/perry-dev/perry"
 fi
 if [[ ! -x "$PERRY" ]]; then
     echo "SKIP: perry binary not found (build with cargo build --release -p perry)"

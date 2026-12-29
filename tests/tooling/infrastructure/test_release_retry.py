@@ -1,4 +1,4 @@
-"""Which nightly release runs scripts/release_retry.py repeats, on saved API data."""
+"""Which nightly release runs scripts/release/release_retry.py repeats, on saved API data."""
 import contextlib
 import copy
 import io
@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / 'scripts'))
+sys.path.insert(0, str(ROOT / 'scripts/release'))
 
 import release_retry as retry
 

@@ -460,7 +460,6 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
     // num_fields can be smaller than keys_len — the min() silently DROPPED
     // every overflow property from replacer serialization (react-server-dom's
     // flight props objects routinely exceed 8 keys).
-    let actual_fields = keys_len;
     let use_pretty = !indent.is_empty();
     let inner_depth = depth + 1;
     // Only own ENUMERABLE keys are serialized. SerializeJSONObject takes the keys
@@ -476,7 +475,14 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
     buf.push('{');
     let mut first = true;
     // OrdinaryOwnPropertyKeys order: array indices ascending, then strings.
-    let key_order = crate::object::ecma_own_key_order(keys_view);
+    let key_order = crate::object::key_view::present_keys(
+        ptr as *const crate::ObjectHeader,
+        keys_view,
+        crate::object::ecma_own_key_order(keys_view),
+    );
+    let actual_fields = key_order
+        .as_ref()
+        .map_or(keys_len, |order| order.len() as u32);
     for j in 0..actual_fields {
         let f = key_order.as_ref().map_or(j, |order| order[j as usize]);
         // The member's scope opens first: a slot past the key list gets its
@@ -1156,7 +1162,6 @@ pub(crate) unsafe fn stringify_object_pretty(
     let keys_root = walk_scope.root_raw_const_ptr(keys_view.arr() as *const crate::ArrayHeader);
     // Iterate keys_len, not min(...): ≥9-field objects keep overflow values in
     // OVERFLOW_FIELDS (see the function-replacer walk above / plain #307 fix).
-    let actual_fields = keys_len;
     // Only own ENUMERABLE keys are serialized. SerializeJSONObject takes the keys
     // once, so hiding one later does not count.
     let filter_non_enum =
@@ -1173,7 +1178,14 @@ pub(crate) unsafe fn stringify_object_pretty(
     let inner_indent_count = depth + 1;
     let mut first = true;
     // OrdinaryOwnPropertyKeys order: array indices ascending, then strings.
-    let key_order = crate::object::ecma_own_key_order(keys_view);
+    let key_order = crate::object::key_view::present_keys(
+        ptr as *const crate::ObjectHeader,
+        keys_view,
+        crate::object::ecma_own_key_order(keys_view),
+    );
+    let actual_fields = key_order
+        .as_ref()
+        .map_or(keys_len, |order| order.len() as u32);
     for j in 0..actual_fields {
         let f = key_order.as_ref().map_or(j, |order| order[j as usize]);
         let obj = obj_root.get_raw_const_ptr::<crate::ObjectHeader>();

@@ -148,7 +148,9 @@ pub fn scan(module: &ast::Module, entries: &[RealmEntry]) -> RealmReach {
     out
 }
 
-fn scan_resolved(module: &ast::Module, entries: &[RealmEntry], out: &mut RealmReach) {
+/// Run `f` on `module` with every identifier resolved to its binding; the mark
+/// is the one of names that no binding of the module declares.
+pub(crate) fn with_resolved<R>(module: &ast::Module, f: impl FnOnce(&ast::Module, Mark) -> R) -> R {
     // Transforms may supply an AST resolved under a different Globals arena.
     // This analysis owns its binding identities and must not reuse those ids.
     struct Clear;
@@ -214,6 +216,12 @@ fn scan_resolved(module: &ast::Module, entries: &[RealmEntry], out: &mut RealmRe
             Mark::new(),
             true,
         ));
+        f(&resolved, unresolved)
+    })
+}
+
+fn scan_resolved(module: &ast::Module, entries: &[RealmEntry], out: &mut RealmReach) {
+    with_resolved(module, |resolved, unresolved| {
         let mut constants = Constants::default();
         loop {
             let before = constants.0.len();

@@ -1,6 +1,6 @@
 # pnpm-side soak surface + catalog (pnpm reads minimumReleaseAge in MINUTES
 # from a workspace yaml ONLY — .npmrc is ignored for it). Managed by
-# scripts/soak/soak.mts (`npm run soak` / `npm run soak:fix`).
+# scripts/deps/soak/soak.mts (`npm run soak` / `npm run soak:fix`).
 #
 # This file deliberately lives in tools/, not the repo root: the root is
 # npm-managed (package.json + package-lock.json hold the parity-test
@@ -12,7 +12,7 @@ catalog:
   taze: 19.14.1
 
 # Cooldown (minutes) before newly published packages install — value managed
-# by soak:fix; the window is SOAK_DAYS in scripts/soak/constants.mts.
+# by soak:fix; the window is SOAK_DAYS in scripts/deps/soak/constants.mts.
 minimumReleaseAge: 10080
 
 # Exclusions: bare names / scope globs express standing trust; version pins

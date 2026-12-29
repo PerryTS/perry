@@ -301,7 +301,7 @@ pub fn notification_register_remote(callback: f64) {
 }
 
 /// Register the JS closure that fires for foreground FCM payloads (#95).
-/// `PerryFirebaseMessagingService.onMessageReceived` serializes the
+/// The app's `FirebaseMessagingService.onMessageReceived` serializes the
 /// `RemoteMessage` to JSON and calls `nativeNotificationReceive`, which
 /// looks up this key and invokes the closure.
 pub fn notification_on_receive(callback: f64) {
@@ -315,10 +315,8 @@ pub fn notification_on_receive(callback: f64) {
 /// background callback fires for every payload that crosses the service.
 /// If both `notificationOnReceive` and `notificationOnBackgroundReceive` are
 /// registered, both fire (the foreground one first, then the background
-/// one). The cold-start case (process not yet loaded) hits the
-/// `UnsatisfiedLinkError` branch in `PerryFirebaseMessagingService` and is
-/// logged; wiring `Application.onCreate` to load the native lib at process
-/// spawn is a #98 follow-up.
+/// one). On a cold start the native library is not loaded yet, so the JNI call
+/// throws `UnsatisfiedLinkError` and the app's service has to catch it.
 pub fn notification_on_background_receive(callback: f64) {
     let key = crate::callback::register(callback);
     NOTIFICATION_BACKGROUND_RECEIVE_KEY.store(key, std::sync::atomic::Ordering::Relaxed);

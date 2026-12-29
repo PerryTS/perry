@@ -415,7 +415,7 @@ fn x509_time_millis(time: &x509_cert::time::Time) -> f64 {
 }
 
 fn x509_der_to_pem(der: &[u8]) -> String {
-    let b64 = perry_base64::engine::general_purpose::STANDARD.encode(der);
+    let b64 = perry_codec::base64::engine::general_purpose::STANDARD.encode(der);
     let mut pem = String::from("-----BEGIN CERTIFICATE-----\n");
     for chunk in b64.as_bytes().chunks(64) {
         pem.push_str(std::str::from_utf8(chunk).unwrap_or(""));
@@ -426,7 +426,7 @@ fn x509_der_to_pem(der: &[u8]) -> String {
 }
 
 fn x509_public_key_pem(spki_der: &[u8]) -> String {
-    let b64 = perry_base64::engine::general_purpose::STANDARD.encode(spki_der);
+    let b64 = perry_codec::base64::engine::general_purpose::STANDARD.encode(spki_der);
     let mut pem = String::from("-----BEGIN PUBLIC KEY-----\n");
     for chunk in b64.as_bytes().chunks(64) {
         pem.push_str(std::str::from_utf8(chunk).unwrap_or(""));
@@ -669,7 +669,7 @@ fn decode_x509_pem(bytes: &[u8]) -> Option<Vec<u8>> {
     if body.is_empty() {
         return None;
     }
-    perry_base64::engine::general_purpose::STANDARD
+    perry_codec::base64::engine::general_purpose::STANDARD
         .decode(body)
         .ok()
 }

@@ -1,31 +1,14 @@
 # Styling
 
-Perry widgets accept an inline `style: { ... }` object that maps to each
-platform's native styling APIs. The same shape works on every Widget
-constructor — `Button`, `Text`, `Toggle`, `Slider`, `VStack`/`HStack`,
-and friends — so cross-platform styling code stays the same regardless
-of target.
-
-## Inline style — recommended
-
-Pass a `StyleProps` object as the trailing argument to any widget
-constructor. Codegen destructures the literal at HIR time into a
-sequence of native setter calls, so the runtime shape is the same as
-hand-writing the imperative pattern below — but the source is much
-shorter:
+Give a widget colours, fonts, borders and space with a `style` object, the last argument of every widget:
 
 ```typescript
 {{#include ../../examples/ui/styling/button_inline_style.ts:button-inline-full}}
 ```
 
-The `style` arg is optional; widgets without it look identical to
-calls before this API existed. See
-[`docs/examples/ui/styling/button_inline_style.ts`](../../examples/ui/styling/button_inline_style.ts)
-for the full file.
-
 ### What `style` accepts
 
-| Prop | Type | Maps to |
+| Option | Type | Function that does the same later |
 |---|---|---|
 | `backgroundColor` | string \| PerryColor | `widgetSetBackgroundColor` |
 | `color` | string \| PerryColor | `textSetColor` / `buttonSetTextColor` |
@@ -58,11 +41,6 @@ Named colors: `white`, `black`, `red`, `green`, `blue`, `yellow`,
 `cyan`, `magenta`, `gray` / `grey`, `transparent`. Hex forms supported:
 `#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`.
 
-Literals (the first four forms) compile-time-fold into 4 baked-in float
-arguments — zero runtime cost. Runtime variables resolve through
-`js_color_parse_channel` (a small CSS color parser in `perry-runtime`)
-so `backgroundColor: someStringVar` works the same as the literal form.
-
 ### Padding shapes
 
 A single number applies to all four sides; an object picks per-side:
@@ -86,39 +64,24 @@ Both shapes work — `VStack(children, style?)` and `VStack(spacing, children, s
 
 ## Coming from CSS
 
-If you're coming from web, the conceptual mapping is:
-
-| CSS | Perry inline style |
+| CSS | Perry |
 |-----|-------|
 | `display: flex; flex-direction: column` | `VStack(spacing, [...])` |
 | `display: flex; flex-direction: row` | `HStack(spacing, [...])` |
 | `width: 100%` | `widgetMatchParentWidth(widget)` |
 | `padding: 10px 20px` | `padding: { top: 10, right: 20, bottom: 10, left: 20 }` |
 | `gap: 16px` | `VStack(16, [...])` — first argument is the gap |
-| CSS variables / design tokens | [`perry-styling`](theming.md) package |
+| CSS variables / design tokens | [Themes](#themes) |
 | `opacity: 0.5` | `opacity: 0.5` |
 | `border-radius: 8px` | `borderRadius: 8` |
 | `background: #3B82F6` | `backgroundColor: "#3B82F6"` |
 | `box-shadow: 0 4px 12px rgba(0,0,0,0.25)` | `shadow: { color: "#0004", blur: 12, offsetY: 4 }` |
 | `text-decoration: underline` | `textDecoration: "underline"` |
 
-See [Layout](layout.md) for full details on alignment, distribution, overlays, and split views.
+## Change a style later {#imperative-api-underlying}
 
-## Imperative API (underlying)
-
-The inline `style` object lowers to the same FFI calls as Perry's
-imperative free-function setters: `widgetSet*`, `textSet*`,
-`buttonSet*`. They take the widget handle as the first argument and
-remain available for cases where you want fine-grained control or
-need to mutate styles after creation. Colors here are RGBA floats in
-`[0.0, 1.0]` (divide each hex byte by 255 — `0xFF3B30` →
-`(1.0, 0.231, 0.188, 1.0)`). A component outside of that range takes its nearest
-end.
-
-Every snippet below is excerpted from
-[`docs/examples/ui/styling/snippets.ts`](../../examples/ui/styling/snippets.ts),
-which CI compiles and runs on every PR — so the API drawn here is always the
-API the compiler accepts.
+`widgetSet…`, `textSet…` and `buttonSet…` change a widget that exists already. They take the widget first, and a
+colour as four numbers from 0 to 1: red, green, blue and opacity. Divide each part of a hex colour by 255.
 
 ```typescript
 {{#include ../../examples/ui/styling/snippets.ts:imports}}
@@ -158,8 +121,7 @@ Use `"monospaced"` for the system monospaced font.
 
 Use `setPadding(widget, value)` for uniform padding, or
 `setPadding(widget, top, left, bottom, right)` for individual sides.
-The old `widgetSetEdgeInsets` name is deprecated and remains an alias during
-the deprecation window.
+`widgetSetEdgeInsets` is an older name of it.
 
 On macOS, padding applies to stacks, buttons (including borderless buttons),
 `Text` and `AttributedText` labels, text fields, text areas, and scroll views.
@@ -233,44 +195,26 @@ change the font size. On iOS, tvOS, visionOS, watchOS and the Fluent controls of
 {{#include ../../examples/ui/styling/snippets.ts:enabled}}
 ```
 
-### Complete Imperative Example
+### Example
 
 ```typescript
 {{#include ../../examples/ui/styling/counter_card.ts}}
 ```
 
-### Composing Styles (imperative helper functions)
+### Use a style more than once
 
-Reduce repetition by creating helper functions:
+Write a function:
 
 ```typescript
 {{#include ../../examples/ui/styling/snippets.ts:card-helper}}
 ```
 
-For larger apps, use the `perry-styling` package to define design tokens in JSON and generate a typed theme file. See [Theming](theming.md) for the full workflow.
+For a larger app, see [Themes](#themes).
 
 ## Platform support
 
-Per-prop, per-platform support is tracked in the
-[styling matrix](styling-matrix.md) — auto-generated from
-`crates/perry-ui/src/styling_matrix.rs` and CI-checked against each
-backend's `lib.rs` exports on every PR.
-
-The generated summary is the source of truth. It currently reports all 47
-tracked properties wired, with zero stubs or missing exports, on macOS, iOS,
-tvOS, visionOS, watchOS, Android, GTK4, Windows, and Web. The GTK4 and Windows
-closure work is recorded in closed issues
-[#202](https://github.com/PerryTS/perry/issues/202) and
-[#210](https://github.com/PerryTS/perry/issues/210). Do not copy the counts
-into another hand-maintained table; consult the matrix so the documentation
-cannot drift from the backend inventory.
-
-## Next Steps
-
-- [Widgets](widgets.md) — All available widgets
-- [Layout](layout.md) — Layout containers
-- [Animation](animation.md) — Animate style changes
-- [Theming](theming.md) — Design tokens via the `perry-styling` package
+Every property works on every platform unless this page says otherwise. The
+[styling matrix](styling-matrix.md) has the details.
 
 ## Appearance-adaptive colors (macOS)
 
@@ -287,8 +231,42 @@ same arguments for borders and button icons. Border width is still set separatel
 with `widgetSetBorderWidth`. `textSetDynamicColor` also supports button titles,
 like `textSetColor`.
 
-Colors follow the widget's effective appearance, including window-specific
-appearance overrides, and update on existing widgets when appearance changes.
-High-contrast appearances use their matching light or dark variant. Calling the
-corresponding static color setter replaces the dynamic color. These APIs are
-currently macOS-only.
+The colours change with the appearance of the window. Calling the ordinary colour
+function replaces them. They work on macOS only.
+
+## Themes {#themes}
+
+`perry-styling` keeps the colours and sizes of an app in one JSON file, with a light and a dark version. **It is not on
+npm**: copy [`packages/perry-styling`](https://github.com/PerryTS/perry/tree/main/packages/perry-styling) from Perry's
+repository into your project.
+
+```json
+{
+  "colors": { "primary": "#007AFF", "primary-dark": "#0A84FF", "text": "#000000", "text-dark": "#FFFFFF" },
+  "spacing": { "sm": 4, "md": 8 },
+  "radius": { "md": 8 },
+  "fontSize": { "body": 14, "heading": 20 },
+  "borderWidth": { "thin": 1 }
+}
+```
+
+A name with `-dark` is the version for dark mode. Make the TypeScript file from it:
+
+```bash
+perry-styling generate --tokens tokens.json --out src/theme.ts
+```
+
+```typescript,no-test
+import { getTheme, applyTextColor, applyFontSize } from "perry-styling";
+import { theme } from "./theme";
+
+const t = getTheme(theme);   // light or dark, as the system is now
+const c = t.colors.text;
+
+applyTextColor(label, c.r, c.g, c.b, c.a);
+applyFontSize(label, t.fontSize.heading);
+```
+
+There is an `apply…` function for the background, radius, border, padding, opacity, gradient, font, width and
+tooltip of a widget, and for the colours of a button. They take the parts of a colour one by one, not the colour
+object. `isMac`, `isIOS`, `isAndroid`, `isWindows`, `isLinux`, `isDesktop` and `isMobile` say where the program runs.

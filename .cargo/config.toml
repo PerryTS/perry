@@ -4,7 +4,7 @@
 # the resolver unless already in Cargo.lock. Cargo stabilized
 # min-publish-age in Rust 1.100; this policy is now active without an
 # `[unstable]` opt-in.
-# Managed by scripts/soak/soak.mts (`npm run soak` / `npm run soak:fix`).
+# Managed by scripts/deps/soak/soak.mts (`npm run soak` / `npm run soak:fix`).
 [registry]
 global-min-publish-age = "7 days"
 
@@ -25,7 +25,12 @@ global-min-publish-age = "7 days"
 # ~500 KB of `__eh_frame` in every macOS binary. Synchronous tables encode
 # compactly and `eh_walker` decodes compact FRAME/FRAMELESS entries directly.
 # Nightly-only, like the rest of this toolchain (rust-toolchain.toml).
+#
+# `profile` is what a bare `cargo build`, `test`, `check` or `clippy` uses, so
+# that they share target/perry-dev with scripts/dev_build.sh. `--profile dev`
+# or CARGO_BUILD_PROFILE=dev gives the plain debug build in target/debug.
 [build]
+profile = "perry-dev"
 rustflags = ["-C", "force-unwind-tables=yes", "-Z", "use-sync-unwind=yes"]
 
 # No `force-frame-pointers`. #9486 once set it for x86_64 because
@@ -49,7 +54,7 @@ rustflags = ["-C", "force-unwind-tables=yes", "-Z", "use-sync-unwind=yes"]
 # aarch64 Linux to armv8-a (generic), which is what codegen targets there.
 # The runtime's runtime-dispatched SIMD (`is_x86_feature_detected!`) is
 # unaffected. Cargo JOINS this list with a matching
-# `CARGO_TARGET_<TRIPLE>_RUSTFLAGS` (CI, scripts/build_linux_musl.sh), and a
+# `CARGO_TARGET_<TRIPLE>_RUSTFLAGS` (CI, scripts/build/linux_musl.sh), and a
 # set `RUSTFLAGS` overrides it entirely, as it does `[build]`. The `[build]`
 # flags are repeated, as above requires.
 [target.'cfg(all(target_arch = "x86_64", any(target_os = "linux", target_os = "macos", target_os = "windows"), not(target_env = "ohos")))']
@@ -59,7 +64,7 @@ rustflags = ["-C", "force-unwind-tables=yes", "-Z", "use-sync-unwind=yes", "-C",
 # `has-thread-local`, so std's `thread_local!` falls back to one pthread key
 # per declaration, and bionic gives a process about 128 (shared with libc and
 # ART). The runtime's raw `thread_local!`s (the cold allowlist in
-# scripts/check_thread_locals.py) and its dependencies' exhausted them in a
+# scripts/check/check_thread_locals.py) and its dependencies' exhausted them in a
 # real program: std aborts in `LazyKey::lazy_init` the first time one more is
 # touched (a Bloom app on a Pixel 4a, inside the collector). With
 # `has-thread-local`, std (built from source below, so it takes the flag too)
@@ -100,7 +105,7 @@ rustflags = ["-C", "force-unwind-tables=yes", "-Z", "use-sync-unwind=yes", "-Z",
 #   this std does not define, `__popcountdi2`, comes from the platform's
 #   compiler runtime at link time (libgcc on Linux x86-64).
 # std's `unwind` crate (the `_Unwind_*` the JS exception transport walks
-# with) is not a feature and stays. The CI gate scripts/check_std_symbolizer.sh
+# with) is not a feature and stays. The CI gate scripts/release/check_std_symbolizer.sh
 # fails on any std symbolizer symbol in the runtime archives or a linked
 # program.
 #
@@ -150,8 +155,10 @@ rustflags = []
 [profile.release.package.perry-wpfacts]
 rustflags = []
 
-# These development profiles inherit release, unlike dev and test.
+# These development profiles inherit release, unlike dev and test. A standalone
+# workspace below this directory has no perry-dev of its own: it needs `inherits`.
 [profile.perry-dev]
+inherits = "release"
 rustflags = []
 
 [profile.gcaudit]
@@ -190,7 +197,7 @@ build-perry = [
     "-p", "perry-ext-bun",
 ]
 
-# The instrumented prebuilt variant (`scripts/build_instr_runtime.sh`): the
+# The instrumented prebuilt variant (`scripts/build/instr_runtime.sh`): the
 # archives of `build-perry` (not the compiler, not the WebAssembly host) built
 # with `PERRY_RUNTIME_INSTRUMENTS=1` into their own target dir, so each one
 # bundles an instrumented runtime from one graph.
