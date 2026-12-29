@@ -3972,6 +3972,7 @@
     "UNITS",
     "DATE_FIELDS",
     "DISPLAY_NAMES",
+    "PERCENT",
     "INTERVALS"
    ],
    "verdict": "no_heap_address",

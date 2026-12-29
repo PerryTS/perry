@@ -55614,14 +55614,8 @@ msgstr "`PERRY_GC_PROTECT_FROMSPACE=1`"
 msgid "Compacts the heap when the program is idle."
 msgstr ""
 
-#: src/contributing/environment-variables.md:696
-#, fuzzy
-msgid "`PERRY_GC_IDLE_COMPACT_BLOCKS`"
-msgstr "`PERRY_GC_FROMSPACE_SCAN_ABORT=1`"
-
-#: src/contributing/environment-variables.md:696
-msgid "Chooses whole blocks for that."
-msgstr ""
+#~ msgid "`PERRY_GC_IDLE_COMPACT_BLOCKS`"
+#~ msgstr "`PERRY_GC_FROMSPACE_SCAN_ABORT=1`"
 
 #: src/contributing/environment-variables.md:697
 #, fuzzy
@@ -55641,14 +55635,8 @@ msgstr "`PERRY_GC_DIAG=1`"
 msgid "Does a full collection in small steps."
 msgstr ""
 
-#: src/contributing/environment-variables.md:699
-#, fuzzy
-msgid "`PERRY_GC_MALLOC_PURGE`"
-msgstr "`PERRY_GC_TRACE=1`"
-
-#: src/contributing/environment-variables.md:699
-msgid "Hands free memory back to the system after a collection."
-msgstr ""
+#~ msgid "`PERRY_GC_MALLOC_PURGE`"
+#~ msgstr "`PERRY_GC_TRACE=1`"
 
 #: src/contributing/environment-variables.md:700
 #, fuzzy
@@ -55669,14 +55657,8 @@ msgstr "`PERRY_GC_DIAG=1`"
 msgid "Compacts old objects."
 msgstr "Array e oggetti"
 
-#: src/contributing/environment-variables.md:702
-#, fuzzy
-msgid "`PERRY_GC_PAGE_CLASS_TABLE`"
-msgstr "`PERRY_GC_FROMSPACE_SCAN_ABORT=1`"
-
-#: src/contributing/environment-variables.md:702
-msgid "Finds the kind of a memory page in a table."
-msgstr ""
+#~ msgid "`PERRY_GC_PAGE_CLASS_TABLE`"
+#~ msgstr "`PERRY_GC_FROMSPACE_SCAN_ABORT=1`"
 
 #: src/contributing/environment-variables.md:703
 #, fuzzy

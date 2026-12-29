@@ -1446,8 +1446,10 @@ unsafe fn finreg_entries_identity(
         .and_then(|identity| identity(registry, liveness))
 }
 
+#[cfg(target_family = "wasm")]
 pub(crate) type RegistryIdentity =
     unsafe fn(*mut ObjectHeader, &dyn WeakLiveness) -> Option<FinregEntriesIdentity>;
+#[cfg(target_family = "wasm")]
 pub(crate) type RegistryScan =
     unsafe fn(*mut ObjectHeader, &dyn WeakLiveness, bool, usize, usize) -> usize;
 

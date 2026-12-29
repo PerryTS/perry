@@ -48982,14 +48982,6 @@ msgstr ""
 msgid "Compacts the heap when the program is idle."
 msgstr ""
 
-#: src/contributing/environment-variables.md:696
-msgid "`PERRY_GC_IDLE_COMPACT_BLOCKS`"
-msgstr ""
-
-#: src/contributing/environment-variables.md:696
-msgid "Chooses whole blocks for that."
-msgstr ""
-
 #: src/contributing/environment-variables.md:697
 msgid "`PERRY_GC_IDLE_RECLAIM`"
 msgstr ""
@@ -49006,14 +48998,6 @@ msgstr ""
 msgid "Does a full collection in small steps."
 msgstr ""
 
-#: src/contributing/environment-variables.md:699
-msgid "`PERRY_GC_MALLOC_PURGE`"
-msgstr ""
-
-#: src/contributing/environment-variables.md:699
-msgid "Hands free memory back to the system after a collection."
-msgstr ""
-
 #: src/contributing/environment-variables.md:700
 msgid "`PERRY_GC_MOVING_SAFEPOINT`"
 msgstr ""
@@ -49028,14 +49012,6 @@ msgstr ""
 
 #: src/contributing/environment-variables.md:701
 msgid "Compacts old objects."
-msgstr ""
-
-#: src/contributing/environment-variables.md:702
-msgid "`PERRY_GC_PAGE_CLASS_TABLE`"
-msgstr ""
-
-#: src/contributing/environment-variables.md:702
-msgid "Finds the kind of a memory page in a table."
 msgstr ""
 
 #: src/contributing/environment-variables.md:703
