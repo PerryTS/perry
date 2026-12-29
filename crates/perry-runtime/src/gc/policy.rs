@@ -127,8 +127,8 @@ use nursery_cap::GC_NURSERY_CAP_TEST_SUPPRESSED;
 pub(in crate::gc) use nursery_cap::ScavengeNurseryCapTestGuard;
 pub(crate) use nursery_cap::young_generation_holds_a_nursery;
 pub(in crate::gc) use nursery_cap::{
-    effective_next_arena_trigger, gc_scavenge_nursery_cap_bytes, next_arena_trigger_base,
-    young_scavenge_cap_due,
+    committed_trigger_base, effective_next_arena_trigger, gc_scavenge_nursery_cap_bytes,
+    next_arena_trigger_base, young_scavenge_cap_due,
 };
 use nursery_cap::{scavenge_nursery_cap_dueness_bytes, young_scavenge_cap_probe};
 
@@ -138,7 +138,7 @@ pub(in crate::gc) use old_reclaim::{
     GC_OLD_GEN_RECLAIM_GROWTH_BYTES, GC_OLD_GEN_RECLAIM_THRESHOLD_BYTES,
     finish_full_old_reclaim_baseline, gc_old_reclaim_growth_band_bytes,
     maybe_schedule_old_reclaim_after_copied_minor, old_gen_reclaimable_pressure_bytes,
-    old_reclaim_pressure_due, request_old_reclaim_for_untraced_promotions,
+    old_reclaim_pressure_due, request_old_reclaim_for_untraced_promotions, survivors_make_full_due,
 };
 use old_reclaim::{OldReclaimReentryGuard, old_reclaim_at_allocation_point};
 #[cfg(test)]

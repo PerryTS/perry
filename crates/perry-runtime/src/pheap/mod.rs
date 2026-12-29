@@ -161,6 +161,19 @@ struct Heap {
     /// `new_live_cells` of the last young collection and of the one before it.
     young_rule: YoungRule,
     young_reads: [usize; 2],
+    /// R-ONE-TRACE ([`expected_old_bytes`]): the last two readings, the newest first, of the
+    /// share of a window's bytes that survived it, and of the share of survivors that survived
+    /// again. `window_at_full`: the bytes handed out before the full collection now running.
+    stay_new: [Option<f64>; 2],
+    stay_again: [Option<f64>; 2],
+    window_at_full: usize,
+    /// `PHEAP_SABOTAGE` words of R-ONE-TRACE: `stay` (every young byte is expected to stay),
+    /// `fullread` (a full collection records no reading), `heldbound` (the young window is not
+    /// bounded by the data held), `committed` (the committed-bytes trigger stays on).
+    sabotage_stay: bool,
+    sabotage_fullread: bool,
+    sabotage_heldbound: bool,
+    sabotage_committed: bool,
     /// Pages claimed from the pool (small pages and large runs)
     /// since the last collection; test variants of `return_surplus`
     /// (`PHEAP_RETURN=all`: every wholly free region; `lazy`:
@@ -315,13 +328,95 @@ pub fn young_window_bytes() -> Option<usize> {
     match h.young_rule {
         YoungRule::Trace => Some(trace_window_bytes(h.young_reads, h.old_bytes)),
         YoungRule::Trace2 => Some(trace2_window_bytes(h.young_reads)),
-        YoungRule::Trace3 => Some(trace3_window_bytes(
-            h.young_reads,
-            h.old_bytes + h.outcome.new_live_bytes,
-        )),
+        YoungRule::Trace3 => {
+            let held = h.old_bytes + h.outcome.new_live_bytes;
+            let window = trace3_window_bytes(h.young_reads, held);
+            if h.sabotage_heldbound {
+                return Some(window);
+            }
+            let ceiling = crate::gc::gc_trigger_absolute_ceiling_bytes();
+            Some(
+                window
+                    .min(held_bound_bytes(held, ceiling))
+                    .max(region::REGION),
+            )
+        }
         YoungRule::Inherited => None,
         YoungRule::Regions(n) => Some(n * region::REGION),
     }
+}
+
+/// R-ONE-TRACE, the window half: the most a young window may hold when `held` bytes of data are
+/// in the heap. Up to the trigger ceiling the heap may fill the ceiling; above it the window is at
+/// most the data held, so the number of windows of a growing heap follows its doublings. It is
+/// also what a wrong [`trace3_window_bytes`] guess can cost: one such window of garbage.
+pub fn held_bound_bytes(held: usize, ceiling: usize) -> usize {
+    held.max(ceiling.saturating_sub(held))
+}
+
+/// Does this heap's own rule size the young window and leave no part to the
+/// committed-bytes trigger?
+pub fn young_window_governs() -> bool {
+    ALL_CELLS_PAGED && young_window_bytes().is_some() && !heap().sabotage_committed
+}
+
+/// The smaller of the readings taken so far (R2 of [`trace_window_bytes`]).
+fn smaller_reading(reads: [Option<f64>; 2]) -> Option<f64> {
+    reads.into_iter().flatten().reduce(f64::min)
+}
+
+/// R-ONE-TRACE, the merge half: the bytes a young collection run now is expected to leave for
+/// the old generation: the survivors of the last one and the share of the window that survives,
+/// times the share of survivors that survives again. Before the first reading nothing is expected
+/// of a window, and every survivor is expected to stay.
+/// `None` where main's ladder sizes the window.
+pub fn expected_old_bytes() -> Option<usize> {
+    young_window_bytes()?;
+    let h = heap();
+    let stay = if h.sabotage_stay {
+        1.0
+    } else {
+        smaller_reading(h.stay_new).unwrap_or(0.0)
+    };
+    let again = smaller_reading(h.stay_again).unwrap_or(1.0);
+    let survivors = h.outcome.new_live_bytes as f64 + stay * h.young_bytes as f64;
+    Some((survivors * again) as usize)
+}
+
+/// Unit tests of the collector (`gc::tests::one_trace`): the default rule on this thread, with
+/// no reading taken yet.
+#[cfg(test)]
+pub(crate) fn test_rule_on() {
+    let h = heap();
+    h.read_env();
+    h.young_rule = YoungRule::Trace3;
+    h.young_reads = [0; 2];
+    (h.stay_new, h.stay_again) = ([None; 2], [None; 2]);
+    test_set_bytes(0, 0);
+}
+
+/// Old bytes and the bytes of the last collection's survivors, as the rule reads them.
+#[cfg(test)]
+pub(crate) fn test_set_bytes(old: usize, survivors: usize) {
+    heap().old_bytes = old;
+    heap().outcome.new_live_bytes = survivors;
+    crate::gc::trigger_watermark::retire_trigger_watermark();
+}
+
+#[cfg(test)]
+pub(crate) fn test_set_reads(cells: usize) {
+    heap().young_reads = [cells; 2];
+}
+
+#[cfg(test)]
+pub(crate) fn test_set_young_bytes(bytes: usize) {
+    heap().young_bytes = bytes;
+}
+
+/// Young and full collections finished on this thread.
+#[cfg(test)]
+pub(crate) fn test_collections() -> (u64, u64) {
+    (heap().youngs, heap().fulls)
 }
 
 /// The two readings the rule holds (trace line).
@@ -388,6 +483,13 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
         YoungRule::Trace3
     },
     young_reads: [0; 2],
+    stay_new: [None; 2],
+    stay_again: [None; 2],
+    window_at_full: 0,
+    sabotage_stay: false,
+    sabotage_fullread: false,
+    sabotage_heldbound: false,
+    sabotage_committed: false,
     pool_taken: 0,
     return_all: false,
     return_lazy: false,
@@ -425,6 +527,13 @@ impl Heap {
                 .is_ok_and(|v| v.split(',').any(|n| n == "dirtybit"));
             self.sabotage_edge |=
                 std::env::var("PHEAP_SABOTAGE").is_ok_and(|v| v.split(',').any(|n| n == "edge"));
+            if let Ok(v) = std::env::var("PHEAP_SABOTAGE") {
+                let named = |word: &str| v.split(',').any(|n| n == word);
+                self.sabotage_stay |= named("stay");
+                self.sabotage_fullread |= named("fullread");
+                self.sabotage_heldbound |= named("heldbound");
+                self.sabotage_committed |= named("committed");
+            }
             self.madvise_off |= std::env::var_os("PHEAP_NO_MADVISE").is_some();
             if let Ok(v) = std::env::var("PHEAP_YOUNG") {
                 self.young_rule = match (v.as_str(), v.parse::<usize>()) {
@@ -1017,6 +1126,7 @@ pub fn thread_exit() {
     h.pool_hint = 0;
     h.young_bytes = 0;
     h.young_reads = [0; 2];
+    (h.stay_new, h.stay_again) = ([None; 2], [None; 2]);
     h.old_bytes = 0;
     h.old_after_full = 0;
     h.committed = 0;

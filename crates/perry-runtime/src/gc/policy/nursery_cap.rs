@@ -23,6 +23,24 @@ pub(in crate::gc) fn next_arena_trigger_base() -> usize {
     }
 }
 
+/// [`next_arena_trigger_base`] where committed bytes ask for a young
+/// collection, `None` where the page heap's young window alone does.
+///
+/// The trigger re-arms at the committed bytes plus a fixed headroom. That
+/// assumes a young collection gives capacity back: one that copies out
+/// empties its blocks, and what it promoted untraced is credited. A heap that
+/// promotes in place keeps every surviving byte where it is, so its committed
+/// bytes grow with the data and the trigger fires once per headroom for ever.
+/// The page heap bounds its window by the data held instead
+/// (`pheap::held_bound_bytes`). With the nursery cap off nothing reads that
+/// window, and the trigger stays.
+pub(in crate::gc) fn committed_trigger_base() -> Option<usize> {
+    if nursery_cap_active() && crate::pheap::young_window_governs() {
+        return None;
+    }
+    Some(next_arena_trigger_base())
+}
+
 /// True when the young generation (Eden + active survivor space) has
 /// reached the effective scavenge nursery cap.
 ///

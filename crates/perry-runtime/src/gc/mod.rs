@@ -341,6 +341,18 @@ pub(super) enum FullEscalation {
     Refused,
 }
 
+/// R-ONE-TRACE: run the full that this young collection would make due in its
+/// place. THE ONE PLACE that decides it. Not while a cycle is open (it is the
+/// full, and is finished first), and not for a caller that needs the young
+/// collection itself: a cycle that starts at the end of one asks with
+/// `FullEscalation::Refused`, and a collector that marks beside the program
+/// refuses here whenever it can start such a cycle.
+fn full_replaces_young(escalation: FullEscalation) -> bool {
+    escalation == FullEscalation::Allowed
+        && !policy::gc_budgeted_cycle_active()
+        && policy::survivors_make_full_due()
+}
+
 fn gc_collect_minor_with_trigger_inner(
     trigger: GcTriggerSnapshot,
     escalation: FullEscalation,
@@ -353,12 +365,16 @@ fn gc_collect_minor_with_trigger_inner(
     // COLLECTION.
     // A minor request is the page heap's young
     // collection, run by the non-moving minor cycle below
-    // (`GcCycleState::new_minor_fallback`). Two requests stay fulls: young
+    // (`GcCycleState::new_minor_fallback`). Three requests are fulls: young
     // collections switched off (`PHEAP_NO_YOUNG`), and a request whose malloc
     // sweep is due, because a young collection never sweeps malloc objects
     // (no old-to-malloc record exists; the page heap's list names parents of
-    // young CELLS).
-    if !crate::pheap::young_enabled() || oldgen::copied_minor_malloc_sweep_due(trigger.kind) {
+    // young CELLS); and a request whose expected survivors make a full due
+    // (R-ONE-TRACE, `full_replaces_young`).
+    if !crate::pheap::young_enabled()
+        || oldgen::copied_minor_malloc_sweep_due(trigger.kind)
+        || full_replaces_young(escalation)
+    {
         return gc_collect_full_mark_sweep_with_trigger(trigger);
     }
     if let Some(run) = diagnostic_hooks::MINOR_COLLECTION.get() {

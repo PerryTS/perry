@@ -94,6 +94,7 @@ mod old_birth_tenured;
 mod old_free_intrusive;
 mod old_free_large_extent;
 mod oldgen;
+mod one_trace;
 mod os_tag;
 mod overflow_growth_barrier;
 mod owed_release;

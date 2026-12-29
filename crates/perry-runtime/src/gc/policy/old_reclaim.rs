@@ -220,6 +220,21 @@ pub(in crate::gc) fn old_reclaim_pressure_due(old_in_use: usize, baseline: usize
     due
 }
 
+/// R-ONE-TRACE: do the bytes a young collection is expected to promote
+/// (`pheap::expected_old_bytes`), on top of the old bytes, make an old reclaim
+/// due? The full right after that young collection would trace every one of
+/// its survivors again, so the full runs in its place. The reading, the band
+/// and the pricing are the growth arm's own.
+pub(in crate::gc) fn survivors_make_full_due() -> bool {
+    crate::pheap::expected_old_bytes().is_some_and(|expected| {
+        let baseline = GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.get());
+        old_reclaim_pressure_due(
+            old_reclaim_in_use_bytes().saturating_add(expected),
+            baseline,
+        )
+    })
+}
+
 /// The pure predicate: no pacing side effect, so the debt arithmetic and the
 /// unit tests can ask the question without answering it.
 #[inline]

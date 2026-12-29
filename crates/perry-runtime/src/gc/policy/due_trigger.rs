@@ -190,8 +190,11 @@ pub(super) fn gc_budgeted_young_due_probe() -> (Option<BudgetedGcTrigger>, bool,
     // only.
     // Copying capacity never exceeds the gross arena bytes, so the leaf
     // exclusion (a block walk) is owed only once the gross figure is at the base.
-    let base = next_arena_trigger_base();
-    if crate::arena::arena_total_bytes() >= base && crate::arena::copying_capacity_bytes() >= base {
+    // The page heap's own window replaces the first (`committed_trigger_base`).
+    if let Some(base) = committed_trigger_base()
+        && crate::arena::arena_total_bytes() >= base
+        && crate::arena::copying_capacity_bytes() >= base
+    {
         if base_arena_arm_can_act() {
             return (Some(BudgetedGcTrigger::ArenaBytes), true, RETIRED);
         }

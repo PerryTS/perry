@@ -365,6 +365,7 @@ pub fn begin_full() {
     remset::clear_all();
     let h = heap();
     h.read_env();
+    h.window_at_full = h.young_bytes;
     h.mode = Mode::Full;
     for s in h.regions.iter() {
         let r = Region(s.base);
@@ -513,7 +514,12 @@ pub fn finish_young() {
     h.outcome.new_live_cells = new_live_cells;
     // R-YOUNG-TRACE: the reading of the window that just ended, and the one before it.
     h.young_reads = [new_live_cells, h.young_reads[0]];
+    h.note_window_share(h.outcome.allocated_bytes, new_live_bytes);
     h.outcome.promoted_bytes = h.old_bytes.saturating_sub(h.old_at_begin);
+    if h.outcome.entry_survivor_bytes != 0 {
+        let again = h.outcome.promoted_bytes as f64 / h.outcome.entry_survivor_bytes as f64;
+        h.stay_again = [Some(again.min(1.0)), h.stay_again[0]];
+    }
     // Nothing goes back to the system here. The collector calls
     // `return_surplus` once the nursery policy has the next window's limit; it
     // reads the pages this window took from the pool.
@@ -528,8 +534,27 @@ pub fn finish_young() {
     h.mode = Mode::Idle;
 }
 
+impl Heap {
+    /// R-ONE-TRACE: `survived` of the `window` bytes handed out since the
+    /// previous collection were reached by the one that ends now.
+    fn note_window_share(&mut self, window: usize, survived: usize) {
+        if window != 0 {
+            let share = survived as f64 / window as f64;
+            self.stay_new = [Some(share.min(1.0)), self.stay_new[0]];
+        }
+    }
+}
+
+/// What a full collection reached of the cells born since the previous
+/// collection: the readings a young collection takes of its window.
+#[derive(Default)]
+struct Reached {
+    bytes: usize,
+    cells: usize,
+}
+
 /// Full collection: a reached large run is old; false for an unreached one.
-fn keep_large(run: usize, old: &mut usize) -> bool {
+fn keep_large(run: usize, old: &mut usize, new: &mut Reached) -> bool {
     let sp = run_state(run);
     let s = unsafe { *sp };
     if s & L_MARK == 0 {
@@ -546,6 +571,10 @@ fn keep_large(run: usize, old: &mut usize) -> bool {
         }
     }
     *old += run_pages(run) * PAGE;
+    if s & L_AGE == 0 {
+        new.bytes += run_pages(run) * PAGE;
+        new.cells += 1;
+    }
     true
 }
 
@@ -562,12 +591,13 @@ pub fn finish_full() {
         super::poison::check_zombies();
     }
     let (mut old, mut stale) = (0usize, 0u64);
+    let mut new = Reached::default();
     let mut dead_spans: Vec<usize> = Vec::new();
     for si in 0..h.regions.len() {
         let s = h.regions[si];
         let r = Region(s.base);
         if s.n > 1 {
-            if !keep_large(s.base + PAGE, &mut old) {
+            if !keep_large(s.base + PAGE, &mut old, &mut new) {
                 dead_spans.push(s.base + PAGE);
             }
             continue;
@@ -583,7 +613,7 @@ pub fn finish_full() {
             match r.kind(p) {
                 K_SMALL => {
                     let pg = Page(r.page_addr(p));
-                    let mut occupied = 0usize;
+                    let (mut occupied, mut new_cells) = (0usize, 0usize);
                     if h.poison {
                         super::poison::small_page(pg);
                     }
@@ -595,6 +625,8 @@ pub fn finish_full() {
                     for w in 0..pg.geom().bw as usize {
                         unsafe {
                             let m = *pg.mark(w);
+                            // No age bit: born since the previous collection.
+                            let reached = m & !*pg.age(w);
                             if births {
                                 let mut b = *pg.born(w) & m;
                                 while b != 0 {
@@ -613,8 +645,11 @@ pub fn finish_full() {
                                 *pg.age(w) = m;
                             }
                             occupied += m.count_ones() as usize;
+                            new_cells += reached.count_ones() as usize;
                         }
                     }
+                    new.cells += new_cells;
+                    new.bytes += new_cells * pg.cell_words() * 8;
                     if occupied == 0 {
                         if pg.flags() & F_QUEUED != 0 {
                             stale |= 1 << pg.state_id();
@@ -628,7 +663,7 @@ pub fn finish_full() {
                 K_LHEAD => {
                     let run = r.page_addr(p);
                     let n = run_pages(run);
-                    if !keep_large(run, &mut old) {
+                    if !keep_large(run, &mut old, &mut new) {
                         h.free_run(run, n);
                     }
                     p += n - 1;
@@ -646,6 +681,11 @@ pub fn finish_full() {
     h.young_large.clear();
     h.old_bytes = old;
     h.old_after_full = old;
+    // The window this collection ended is read as a young collection reads its own.
+    if h.window_at_full != 0 && !h.sabotage_fullread {
+        h.young_reads = [new.cells, h.young_reads[0]];
+        h.note_window_share(h.window_at_full, new.bytes);
+    }
     // No survivor is left: every reached cell is old.
     h.outcome = super::YoungOutcome::NONE;
     h.pool_taken = 0;
