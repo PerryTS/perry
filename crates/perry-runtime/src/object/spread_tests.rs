@@ -332,6 +332,74 @@ fn assign_into_a_fresh_target_is_born_with_the_source_width() {
     }
 }
 
+/// `Object.assign({}, src)` of a plain source is the copy a spread makes: the
+/// same layout, each value in the slot the source has it in. A source with
+/// an own `__proto__` key keeps the stores one by one, which do not define it.
+#[test]
+fn assign_into_a_fresh_target_takes_the_layout_of_a_plain_source() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _suppress = crate::gc::GcSuppressScope::new();
+    unsafe {
+        for n in [1usize, 6, 40] {
+            let entries = keyed("assign_layout_", n);
+            let source = object_of(&entries);
+            let copy = super::assign::js_object_assign_fresh(source);
+            let spread = js_object_spread_fresh_leading(empty_prefix(), source, 0);
+            assert_ne!(copy.to_bits(), source.to_bits());
+            assert_eq!(
+                shapes::object_shape_stamp(receiver(copy)),
+                shapes::object_shape_stamp(receiver(spread)),
+                "{n} keys"
+            );
+            js_object_set_field_by_name(receiver(copy), key_ptr("assign_layout_0"), 77.0);
+            assert_eq!(get(source, "assign_layout_0"), entries[0].1);
+        }
+        let own = object(&[("a", 1.0)]);
+        let proto = f64::from_bits(crate::JSValue::string_ptr(key_ptr("__proto__")).bits());
+        assert!(
+            crate::proxy::create_data_property(own, proto, 5.0),
+            "premise: the key was defined"
+        );
+        assert_eq!(object_keys(receiver(own)).count(), 2, "premise: an own key");
+        let copy = super::assign::js_object_assign_fresh(own);
+        let keys = object_keys(receiver(copy));
+        assert_eq!(keys.count(), 1, "the copy has no own `__proto__`");
+        assert_eq!(get(copy, "a"), 1.0);
+    }
+}
+
+/// Stores into a target that is there already: a present key keeps its place,
+/// a new one follows in the order of the source, and the target may be the
+/// source itself.
+#[test]
+fn assign_onto_a_plain_target_keeps_the_order_of_its_keys() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _suppress = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let target = object(&[("assign_b", 1.0), ("assign_z", 2.0)]);
+        let source = object(&[("assign_a", 3.0), ("assign_z", 4.0), ("assign_c", 5.0)]);
+        assert_eq!(
+            js_object_assign_one(target, source).to_bits(),
+            target.to_bits()
+        );
+        js_object_assign_one(target, target);
+        let keys = object_keys(receiver(target));
+        let mut short = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+        let names: Vec<Vec<u8>> = (0..keys.count())
+            .map(|at| {
+                crate::string::js_string_key_bytes(keys.get(at), &mut short)
+                    .unwrap()
+                    .to_vec()
+            })
+            .collect();
+        assert_eq!(names, [b"assign_b", b"assign_z", b"assign_a", b"assign_c"]);
+        for (name, value) in [("assign_b", 1.0), ("assign_z", 4.0), ("assign_a", 3.0)] {
+            assert_eq!(get(target, name), value);
+        }
+        assert_eq!(get(source, "assign_z"), 4.0);
+    }
+}
+
 unsafe fn key_of(name: &str) -> *const crate::StringHeader {
     crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32)
 }

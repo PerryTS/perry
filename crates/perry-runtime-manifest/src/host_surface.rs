@@ -24,11 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "host_surface_legacy.rs"]
 mod legacy;
-// HostExoticOp is used through this path by perry-wpfacts; the realm-table build script
-// includes this file without that user.
-#[allow(unused_imports)]
-pub use legacy::HostExoticOp;
-pub use legacy::{HostIndexed, HostNamed};
+pub use legacy::*;
 
 pub const HOST_SURFACE_FORMAT: &str = "host-surface-v1";
 /// The provider name of perry's own realm in a host-surface manifest.
@@ -943,9 +939,24 @@ fn object(
         member(s, &at, m, index, scope, err);
     }
     if let Some(c) = &o.construct {
-        construct(s, o, c, base, objects, index, scope, err);
+        let proto = format!("{}.prototype", o.name);
+        let holder = InterfaceHolder {
+            is_interface: local == base,
+            has_prototype: objects.contains_key(proto.as_str()),
+            proto,
+        };
+        construct(s, o, c, &holder, scope, err);
     }
     legacy::validate(o, local, index, scope, err);
+}
+
+/// What `construct` needs to know of the object that has one.
+struct InterfaceHolder {
+    /// It is `I`, neither `I.prototype` nor `I.instance`.
+    is_interface: bool,
+    /// The manifest declares the object `proto`.
+    has_prototype: bool,
+    proto: String,
 }
 
 /// `construct` of object `o` (`HostConstruct`): on an interface object
@@ -955,34 +966,38 @@ fn construct(
     s: &HostSurface,
     o: &HostObject,
     c: &HostConstruct,
-    base: &str,
-    objects: &BTreeMap<&str, &HostObject>,
-    index: &Index<'_>,
+    holder: &InterfaceHolder,
     scope: &Scope<'_>,
     err: &mut dyn FnMut(String),
 ) {
     let at = format!("{}.<construct>", o.name);
-    let local = o.name.split_once(':').map_or("", |(_, l)| l);
-    if local != base {
+    if !holder.is_interface {
         err(format!(
             "{at}: only an interface object `I` has a construct"
         ));
     }
-    let proto = format!("{}.prototype", o.name);
+    let proto = &holder.proto;
     let holds = o.members.iter().any(|m| {
         m.key == "prototype"
             && m.kind == HostMemberKind::Data
             && m.value.as_deref() == Some(proto.as_str())
     });
-    if !holds || !objects.contains_key(proto.as_str()) {
+    if !holds || !holder.has_prototype {
         err(format!(
             "{at}: the interface object has no own data member prototype holding object {proto}"
         ));
     }
     match &c.entry {
-        Some(entry) => call(
-            s, &at, entry, &c.args, &c.effects, &c.throws, true, index, scope, err,
-        ),
+        Some(entry) => {
+            let body = HostCall {
+                entry,
+                args: &c.args,
+                effects: &c.effects,
+                throws: &c.throws,
+                construct: true,
+            };
+            call(s, &at, body, scope, err)
+        }
         None => {
             if !c.args.is_empty() || !c.effects.is_empty() || c.throws != [ILLEGAL_CONSTRUCT_THROWS]
             {
@@ -1023,9 +1038,16 @@ fn member(
                 err(format!("{at}: a method needs its length"));
             }
             match &m.entry {
-                Some(entry) => call(
-                    s, at, entry, &m.args, &m.effects, &m.throws, false, index, scope, err,
-                ),
+                Some(entry) => {
+                    let body = HostCall {
+                        entry,
+                        args: &m.args,
+                        effects: &m.effects,
+                        throws: &m.throws,
+                        construct: false,
+                    };
+                    call(s, at, body, scope, err)
+                }
                 None => err(format!("{at}: a method needs an entry")),
             }
         }
@@ -1046,9 +1068,14 @@ fn member(
             for (which, f) in [("get", &m.get), ("set", &m.set)] {
                 if let Some(f) = f {
                     let at = format!("{at}.<{which}>");
-                    call(
-                        s, &at, &f.entry, &f.args, &f.effects, &f.throws, false, index, scope, err,
-                    );
+                    let body = HostCall {
+                        entry: &f.entry,
+                        args: &f.args,
+                        effects: &f.effects,
+                        throws: &f.throws,
+                        construct: false,
+                    };
+                    call(s, &at, body, scope, err);
                 }
             }
         }
@@ -1071,18 +1098,30 @@ fn member(
     }
 }
 
+/// A body the realm calls: a method, a getter or setter, or a constructor.
+struct HostCall<'a> {
+    entry: &'a HostEntry,
+    args: &'a [HostArg],
+    effects: &'a [RealmEffect],
+    throws: &'a [String],
+    construct: bool,
+}
+
 fn call(
     s: &HostSurface,
     at: &str,
-    entry: &HostEntry,
-    args: &[HostArg],
-    effects: &[RealmEffect],
-    throws: &[String],
-    construct: bool,
-    index: &Index<'_>,
+    body: HostCall<'_>,
     scope: &Scope<'_>,
     err: &mut dyn FnMut(String),
 ) {
+    let HostCall {
+        entry,
+        args,
+        effects,
+        throws,
+        construct,
+    } = body;
+    let index = scope.index;
     match (s.binding.kind, entry) {
         (HostBindingKind::FunctionEndpoint, HostEntry::Operation(op))
         | (HostBindingKind::Symbol, HostEntry::Symbol(op)) => {

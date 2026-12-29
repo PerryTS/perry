@@ -5403,10 +5403,7 @@ dependencies = [
 name = "perry-realm-table"
 version = "0.5.1663"
 dependencies = [
- "perry-hir",
  "perry-runtime-manifest",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -5495,6 +5492,8 @@ version = "0.5.1663"
 dependencies = [
  "perry-abi",
  "perry-dispatch",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

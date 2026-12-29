@@ -43,8 +43,6 @@
 //! questions" section.
 
 #![deny(missing_docs)]
-// Weak runtime-layout references (`runtime_layouts`), which COFF does not use.
-#![cfg_attr(not(target_os = "windows"), feature(linkage))]
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod runtime_state_key;
@@ -98,7 +96,10 @@ pub use perry_native_registration::{
 mod handle;
 /// GC-proven reclamation of shared-band handle ids (#11453).
 pub mod handle_lifecycle;
-#[allow(deprecated)]
+#[expect(
+    deprecated,
+    reason = "public contract: extensions built against older releases still call it"
+)]
 pub use handle::gc_register_root_scanner;
 pub use handle::{
     GcMutableRootScanner, GcRootVisitor, Handle, HandleIdBuildHasher, HandleIdHasher,

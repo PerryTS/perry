@@ -504,9 +504,12 @@ pub(in crate::derive) fn template_facts(
 /// not a birth key and that some named store after birth writes onto one of
 /// its objects (a data key a program store names: not internal, private,
 /// numeric, `__proto__` or `constructor`), ordered by its first store site,
-/// then by spelling. A store under a key the solve proves to be one String
-/// names that key; any other computed store, or a contract's, makes no late
-/// key: the runtime gives such a key the overflow.
+/// then by where the program first spells it (a table of names is in the order
+/// of its adds more often than in that of the alphabet, and every add out of
+/// the layout's order moves the object to another shape). A store under a key
+/// the solve proves to be one of a few Strings names those keys; any other
+/// computed store, or a contract's, makes no late key: the runtime gives such
+/// a key the overflow.
 pub(crate) fn late_candidates(m: &Model, tm: TmplId, tpl: &Template, ts: &[Tok]) -> Vec<Atom> {
     let literal = matches!(
         tpl.kind,
@@ -544,13 +547,13 @@ pub(crate) fn late_candidates(m: &Model, tm: TmplId, tpl: &Template, ts: &[Tok])
     if !m.late_define_sabotage && m.defined_keys.get(&tm).is_some_and(|k| !k.is_empty()) {
         return Vec::new();
     }
-    let mut out: Vec<(SiteId, &str, Atom)> = Vec::new();
+    let mut out: Vec<(SiteId, NodeId, &str, Atom)> = Vec::new();
     for t in ts {
         let Some(fk) = m.field_keys.get(t) else {
             continue;
         };
         for &a in fk {
-            if tpl.birth_keys.contains(&a) || out.iter().any(|&(_, _, b)| b == a) {
+            if tpl.birth_keys.contains(&a) || out.iter().any(|&(.., b)| b == a) {
                 continue;
             }
             let k = m.atoms[a as usize].as_str();
@@ -572,11 +575,12 @@ pub(crate) fn late_candidates(m: &Model, tm: TmplId, tpl: &Template, ts: &[Tok])
             else {
                 continue;
             };
-            out.push((first, k, a));
+            let spelled = m.str_literals.get(&a).copied().unwrap_or(NO_NODE);
+            out.push((first, spelled, k, a));
         }
     }
     out.sort();
-    out.into_iter().map(|(_, _, a)| a).collect()
+    out.into_iter().map(|(.., a)| a).collect()
 }
 
 /// The spelling of a Symbol key: a well-known symbol, a `Symbol.for` key, the

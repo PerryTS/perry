@@ -555,7 +555,7 @@ pub(crate) fn read_with_atoms(
                 let f = fields(&ts[i + 7..end])?;
                 let kind = constants.value(f.get("kind").ok_or("atom lacks kind")?)?;
                 let index = constants.value(f.get("index").ok_or("atom lacks index")?)?;
-                let spelling = if kind == perry_abi::ATOM_KIND_STRING.into() {
+                let spelling = if kind == perry_abi::ATOM_KIND_STRING as u64 {
                     Some(
                         f.get("hash")
                             .ok_or("atom lacks hash")?

@@ -796,7 +796,7 @@ unsafe fn family_store_value_inner<const CHAIN_CLEAR: bool>(
 /// # Safety
 /// `obj` is a live object or null.
 #[inline(always)]
-pub(super) unsafe fn family_store_admits(obj: *const ObjectHeader) -> bool {
+pub(in crate::object) unsafe fn family_store_admits(obj: *const ObjectHeader) -> bool {
     if obj.is_null() || !crate::value::addr_class::is_plausible_heap_addr(obj as usize) {
         return false;
     }

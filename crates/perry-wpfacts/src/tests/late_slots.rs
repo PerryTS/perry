@@ -112,3 +112,28 @@ fn a_delete_of_a_key_outside_the_layout_stays_hard() {
     assert!(!t.prefix_stable);
     assert!(t.late_keys.is_empty());
 }
+
+/// The late keys of the object that `names` gives its keys.
+fn keys_of_table(names: &str) -> Vec<String> {
+    let src = format!(
+        r#"
+const names = [{names}];
+function make(id: number) {{
+  const out: Record<string, number> = {{}};
+  for (let i = 0; i < names.length; i++) out[names[i]] = id + i;
+  return out;
+}}
+console.log(make(1), make(2));
+"#
+    );
+    let pf = one(&src);
+    let made = |t: &&crate::TemplateFacts| t.birth_keys.is_empty() && !t.fields.is_empty();
+    let t = pf.templates.iter().find(made);
+    let t = t.unwrap_or_else(|| panic!("no template\n{}", pf.dump_text()));
+    t.late_keys.clone()
+}
+
+#[test]
+fn the_keys_of_one_store_are_in_the_order_of_the_program() {
+    assert_eq!(keys_of_table(r#""z", "slug", "a""#), ["z", "slug", "a"]);
+}

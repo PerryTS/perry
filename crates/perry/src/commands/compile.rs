@@ -140,6 +140,7 @@ use bootstrap::{
     run_post_collect_preflight,
 };
 pub(crate) use bootstrap::{debug_knob_env, detach_program, is_debug_build};
+pub(crate) use debug_facts_budget::use_dev_budget;
 // HarmonyOS ArkTS harvest only exists when the arkts backend is compiled in.
 #[cfg(feature = "backend-arkts")]
 use bootstrap::harvest_harmonyos_index_ets;
