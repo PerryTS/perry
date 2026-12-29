@@ -2,16 +2,13 @@
 //! Keep the ordered list authoritative for both caches; the source audit below
 //! requires every compiler environment read to be keyed or explicitly justified.
 
-/// The options that change the program and that the compiler reads far from the
-/// command line (`perry_hir::compile_settings`).
+/// `perry_hir::compile_settings` as an entry of the list below; not a variable.
 const COMPILE_OPTIONS: &str = "compile-options";
 
 /// Conservatively includes toolchain, linking and runtime-feature selection as
 /// well as lowering gates. Sorted and unique so each input is hashed once.
 /// The object key hashes the tools PATH resolves to instead of PATH itself
 /// (`object_cache::compute_object_cache_key`).
-///
-/// [`COMPILE_OPTIONS`] is the one entry that is not a variable.
 pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "ANDROID_NDK_HOME",
     "DYLD_LIBRARY_PATH",

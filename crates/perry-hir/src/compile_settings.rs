@@ -6,21 +6,16 @@ use std::sync::RwLock;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
-    /// `--debug-symbols`.
     pub debug_symbols: bool,
     /// `--opt-report` or `--emit-types`: codegen records what it could not prove.
     pub opt_report: bool,
-    /// `--function-source header`.
     pub function_source_header: bool,
     /// `--facts off`.
     pub no_program_facts: bool,
-    /// `--allow-computed-proto-writes`.
     pub allow_computed_proto_writes: bool,
-    /// `--allow-computed-builtin-writes`.
     pub allow_computed_builtin_writes: bool,
     /// `--facts dev --facts-stop-at`: the number of the seed; 0 does not stop.
     pub facts_stop_at: u64,
-    /// `--facts dev --facts-list-unknown`.
     pub facts_list_unknown: bool,
 }
 

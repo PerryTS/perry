@@ -26,7 +26,6 @@ pub(super) fn configure(
         function_source_header: args.function_source.as_deref() == Some("header"),
         allow_computed_proto_writes: args.allow_computed_proto_writes,
         allow_computed_builtin_writes: args.allow_computed_builtin_writes,
-        // `program_facts::configure` sets the rest.
         ..Default::default()
     });
     super::super::program_facts::configure(args)?;
