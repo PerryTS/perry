@@ -771,16 +771,20 @@ pub(crate) fn suppress_uncaught_drain<F: FnOnce() -> f64>(f: F) -> f64 {
 }
 
 pub(crate) fn update_channel_active(id: i64) {
-    DIAG_CHANNELS.with(|channels| {
-        if let Some(ch) = channels.borrow_mut().get_mut(&id) {
+    // The store may collect, and the collection borrows the map to visit it.
+    let channel = DIAG_CHANNELS.with(|channels| {
+        channels.borrow().get(&id).map(|ch| {
             let active = !ch.subscribers.is_empty()
                 || !ch.stores.is_empty()
                 || channel_key(ch.name)
                     .as_ref()
                     .is_some_and(|key| global_active_count(key) > 0);
-            set_field_value(ch.obj, "hasSubscribers", bool_value(active));
-        }
+            (ch.obj, active)
+        })
     });
+    if let Some((obj, active)) = channel {
+        set_field_value(obj, "hasSubscribers", bool_value(active));
+    }
     update_all_tracing_active();
     super::diagnostics_tail::update_all_bounded_active();
 }
@@ -795,12 +799,18 @@ pub(crate) fn update_all_tracing_active() {
                 .unwrap_or(false)
         })
     };
-    DIAG_TRACES.with(|traces| {
-        for trace in traces.borrow_mut().values_mut() {
-            let active = trace.events.iter().copied().any(active_for);
-            set_field_value(trace.obj, "hasSubscribers", bool_value(active));
-        }
+    // No borrow of the map is held at a store (see `update_channel_active`).
+    // The objects stay in the map, which is a root.
+    let traces: Vec<(*mut ObjectHeader, bool)> = DIAG_TRACES.with(|traces| {
+        traces
+            .borrow()
+            .values()
+            .map(|trace| (trace.obj, trace.events.iter().copied().any(active_for)))
+            .collect()
     });
+    for (obj, active) in traces {
+        set_field_value(obj, "hasSubscribers", bool_value(active));
+    }
 }
 
 // #1309: soft cap on the number of live diagnostics channels. Node holds

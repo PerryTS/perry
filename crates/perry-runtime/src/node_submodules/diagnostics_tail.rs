@@ -177,28 +177,33 @@ fn bounded_events(id: i64) -> [i64; 2] {
 }
 
 fn bounded_active(events: [i64; 2]) -> bool {
-    DIAG_CHANNELS.with(|channels| {
-        let channels = channels.borrow();
-        events.iter().copied().any(|id| {
-            channels.get(&id).is_some_and(|channel| {
-                get_field_value(channel.obj, "hasSubscribers").to_bits() == TAG_TRUE
-                    || !channel.subscribers.is_empty()
-                    || !channel.stores.is_empty()
+    // The field read allocates its key: no borrow of the map is held there.
+    events.iter().copied().any(|id| {
+        let channel = DIAG_CHANNELS.with(|channels| {
+            channels.borrow().get(&id).map(|channel| {
+                let used = !channel.subscribers.is_empty() || !channel.stores.is_empty();
+                (channel.obj, used)
             })
+        });
+        channel.is_some_and(|(obj, used)| {
+            used || get_field_value(obj, "hasSubscribers").to_bits() == TAG_TRUE
         })
     })
 }
 
 pub(crate) fn update_all_bounded_active() {
-    DIAG_BOUNDED_CHANNELS.with(|bounded| {
-        for state in bounded.borrow_mut().values_mut() {
-            set_field_value(
-                state.obj,
-                "hasSubscribers",
-                bool_value(bounded_active(state.events)),
-            );
-        }
+    // No borrow of the map is held at a read or a store (see
+    // `update_channel_active`).
+    let channels: Vec<_> = DIAG_BOUNDED_CHANNELS.with(|bounded| {
+        bounded
+            .borrow()
+            .values()
+            .map(|state| (state.obj, state.events))
+            .collect()
     });
+    for (obj, events) in channels {
+        set_field_value(obj, "hasSubscribers", bool_value(bounded_active(events)));
+    }
 }
 
 pub(crate) extern "C" fn diag_bounded_subscribe(
