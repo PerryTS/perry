@@ -107,7 +107,7 @@ console.log(holesSurviveGrowth());
 // deliberately untouched. They are also, measurably, unable to collect: the
 // whole file allocates inside one 1 MB arena block and makes no `gc_malloc`
 // calls, so `PERRY_GC_DIAG=1` printed NOTHING and every GC arm of
-// `scripts/gc/gc_repsel_matrix.sh` scored the file UNVER — 19 of 19 cells
+// `scripts/gc/gc_repsel_matrix.py` scored the file UNVER — 19 of 19 cells
 // asserting a `Ptr<NumArray>` property about a collector that never ran.
 // Lowering `PERRY_GC_HEAP_LIMIT` could not fix it: `gc_trigger_absolute_
 // ceiling_bytes` is budget/4 with a floor, so 2 MB is already the bottom.

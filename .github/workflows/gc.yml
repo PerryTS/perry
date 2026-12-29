@@ -11,7 +11,6 @@ on:
     tags:
       - v*
   schedule:
-    - cron: 12 */6 * * *
     - cron: 17 */6 * * *
     - cron: 37 */6 * * *
     - cron: 47 */6 * * *
@@ -25,7 +24,6 @@ on:
         options:
           - all
           - gc-ratchet
-          - gc-moving-witnesses
           - gc-native-roots
           - gc-root-dominance
           - gc-parse-churn-gate
@@ -307,229 +305,6 @@ jobs:
     timeout-minutes: 2
     env:
       CHILD_JOB_IDS: '["gc-ratchet__gc-ratchet","gc-ratchet__report-main-result"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  gc-moving-witnesses__gc-moving-witnesses:
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gc-moving-witnesses'] && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests')) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      - name: Checkout repository (inline git)
-        shell: bash
-        env:
-          CHECKOUT_REF: ${{ github.sha }}
-          CHECKOUT_DEPTH: "1"
-          CHECKOUT_TOKEN: ${{ github.token }}
-          CHECKOUT_PERSIST_CREDENTIALS: "false"
-        run: |
-          set -euo pipefail
-          git init
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
-          if [[ "$CHECKOUT_DEPTH" == "0" ]]; then
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --force --tags origin
-            git checkout --force --detach "$CHECKOUT_REF"
-          else
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
-            git checkout --force --detach FETCH_HEAD
-          fi
-          if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
-            git config http.https://github.com/.extraheader "$auth_header"
-          fi
-      - name: Decide whether this change can affect the moving collector
-        id: relevance
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          if [[ "$EVENT_NAME" != "pull_request" ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "Not a pull request; running the witnesses."
-            exit 0
-          fi
-          gh api "repos/$REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename' > changed.txt
-          # Deliberately broad: anything under crates/ can move the collector —
-          # a codegen change alters which roots are stored, a transform change
-          # alters what escapes, a runtime change alters when a cycle fires.
-          # The filter exists only to spare docs-only PRs a compiler build. If
-          # the listing is empty or the API failed, `set -e` already aborted, so
-          # the job cannot silently fall through to "not relevant".
-          if grep -qE '^(crates/|scripts/gc/gc_repsel_matrix\.sh$|scripts/gc/gc_matrix_fixture_env\.py$|tests/tooling/infrastructure/gc/|scripts/gc/gc_corpus_sources\.py$|tests/parity/.*/gc/|tests/parity/gc_repsel_|Cargo\.(toml|lock)$|\.node-version$|\.github/workflows/(gc-moving-witnesses|gc)\.yml$|scripts/ci/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)' changed.txt; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "Change touches collector-relevant paths; running the witnesses."
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "No collector-relevant paths changed."
-          fi
-      - name: Install Rust toolchain
-        if: steps.relevance.outputs.run == 'true'
-        run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm23
-      - uses: ./.github/actions/perry-rust-cache
-        if: steps.relevance.outputs.run == 'true'
-        with:
-          key: gap-suite-build
-      - name: Install clang
-        if: steps.relevance.outputs.run == 'true'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang
-      - name: Setup Node oracle
-        if: steps.relevance.outputs.run == 'true'
-        uses: ./.github/actions/perry/actions/setup-node
-        with:
-          node-version-file: .node-version
-      - name: Check witness settings reach compilation and execution
-        if: steps.relevance.outputs.run == 'true'
-        run: bash scripts/gc/gc_repsel_matrix.sh --self-test-fixture-env
-      - name: Build perry and the runtime archives
-        if: steps.relevance.outputs.run == 'true'
-        env:
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C linker-features=-lld"
-        run: |
-          set -euo pipefail
-          # perry-runtime and perry-stdlib are rlib-only; libperry_runtime.a and
-          # libperry_stdlib.a come from the -static wrapper crates. Building
-          # without them links a stale archive and makes the whole measurement
-          # vacuous. The package set matches gc-stress exactly so cargo feature
-          # unification — and therefore the cache — is identical.
-          cargo build-perry --release
-          scripts/gc_call_effects/sidecars.sh target/release
-          scripts/build/instr_runtime.sh
-          for artifact in perry libperry_runtime.a libperry_stdlib.a libperry_runtime.a.gc-effects; do
-            test -s "target/release/$artifact" \
-              || { echo "::error::target/release/$artifact was not produced"; exit 1; }
-          done
-      - name: Run the stale-root witnesses on the moving collector
-        id: matrix
-        if: steps.relevance.outputs.run == 'true'
-        run: |
-          ./scripts/gc/gc_repsel_matrix.sh \
-            --no-build \
-            --arms loop_polls \
-            --filter /gc/ \
-            --json gc-moving-witnesses.json
-      - name: Assert the witnesses actually ran under a moving collector
-        if: always() && steps.relevance.outputs.run == 'true'
-        run: |
-          python3 - <<'PY'
-          import glob, json, os, sys
-
-          REPORT = "gc-moving-witnesses.json"
-          if not os.path.exists(REPORT):
-              sys.exit("::error::%s was not produced — the matrix step never "
-                       "reported; see its log above." % REPORT)
-
-          report = json.load(open(REPORT))
-          arms = report.get("arms", [])
-          if [(a["id"], a["requires"]) for a in arms] != [("loop_polls", "move")]:
-              sys.exit("::error::expected exactly the loop_polls/move arm, got %r"
-                       % (arms,))
-
-          cells = report.get("cells", [])
-          problems = []
-
-          for c in sorted(cells, key=lambda c: c["test"]):
-              name, result, ev = c["test"], c["result"], c.get("evidence", "")
-              print("%-8s %-46s %s" % (result, name, ev))
-              if result == "PASS":
-                  continue
-              if result == "XFAIL":
-                  # Triaged in tests/parity/gc_repsel_triage.txt, which requires
-                  # an issue number and a written reason. Loud, but not fatal.
-                  print("::warning::%s is a triaged expected-red on this arm: %s"
-                        % (name, ev))
-                  continue
-              if result == "UNVER":
-                  problems.append(
-                      "%s matched the oracle but NOTHING MOVED (%s). On a "
-                      "requires=move arm that means the moving collector never "
-                      "relocated anything, so this witness could not have "
-                      "failed however broken its rooting is. Re-tune its churn "
-                      "budget or fix the collector — do not read it as green."
-                      % (name, ev))
-              else:
-                  problems.append("%s: %s (%s)" % (name, result, ev))
-
-          if not cells:
-              problems.append("no cells at all — the filter matched nothing.")
-
-          if problems:
-              for p in problems:
-                  print("::error::%s" % p)
-              sys.exit(1)
-
-          print("\nOK: %d witnesses, every one relocated under "
-                "PERRY_GC_MOVING_LOOP_POLLS=1." % len(cells))
-          PY
-      - name: Install the npm dependency the dependency-scale witness runs
-        if: steps.relevance.outputs.run == 'true'
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Run the dependency-scale runtime witness
-        if: steps.relevance.outputs.run == 'true'
-        run: ./scripts/gc/gc_dep_scale_witness.sh
-      - name: Upload the witness report
-        if: always() && steps.relevance.outputs.run == 'true'
-        uses: ./.github/actions/perry/actions/upload-artifact
-        with:
-          name: gc-moving-witnesses-${{ github.sha }}
-          path: gc-moving-witnesses.json
-          if-no-files-found: ignore
-          retention-days: 30
-    needs:
-      - route
-    env:
-      CARGO_TERM_COLOR: always
-  # NOTE the absence of `PERRY_NO_AUTO_OPTIMIZE`. gc-ratchet sets it for a
-  # deterministic link; scripts/gc/gc_repsel_matrix.sh deliberately does NOT, and
-  # says why in its own header: the auto-optimizer decides whether the linked
-  # runtime carries the `diagnostics` feature, which changes the GC trace
-  # format the harness parses for its liveness evidence. Setting it here would
-  # override that choice from outside and could silently turn every cell UNVER.
-  #
-  # #7183: `PERRY_GC_MOVING_LOOP_POLLS` became a compile-time gate in #7161 but
-  # is still missing from `build_cache.rs`'s env key list, so the build-level
-  # no-op probe cannot tell a binary built with the flag from one built without
-  # it. Today nothing bites — the per-object cache DOES key it, the build
-  # manifest is keyed on the output path, and the matrix compiles into a fresh
-  # mktemp directory every run — but "safe by three accidents" is not a property
-  # this arm should depend on, since it is the one arm that must not go dark.
-  # Disabling the build cache costs nothing here (each witness is compiled once)
-  # and leaves the object cache, which keys the flag correctly, in place.
-      PERRY_DISABLE_BUILD_CACHE: "1"
-
-    name: gc-moving-witnesses / gc-moving-witnesses
-  gc-moving-witnesses:
-    name: gc-moving-witnesses / suite result
-    needs:
-      - route
-      - gc-moving-witnesses__gc-moving-witnesses
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gc-moving-witnesses']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["gc-moving-witnesses__gc-moving-witnesses"]'
       JOB_RESULTS: ${{ toJSON(needs) }}
     steps:
       - name: Check suite jobs
@@ -986,7 +761,7 @@ jobs:
             exit 0
           fi
           gh api "repos/$REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename' > changed.txt
-          # Deliberately broad, same rationale as gc-moving-witnesses.yml:
+          # Deliberately broad, 
           # anything under crates/ can move the collector or change how JSON
           # parses, and the filter exists only to spare docs-only PRs a
           # compiler build.
@@ -1110,12 +885,12 @@ jobs:
             exit 0
           fi
           gh api "repos/$REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename' > changed.txt
-          # Deliberately broad, same rationale as gc-moving-witnesses.yml:
+          # Deliberately broad, 
           # anything under crates/ can move what a scalar-replaced receiver's
           # method-call lowering resolves to, not just the Ptr<Shape>
           # collectors themselves — #6984's defect lived in
           # lower_call/scalar_method.rs, three files away from ptr_shape.rs.
-          if grep -qE '^(crates/|scripts/gc/gc_repsel_matrix\.sh$|scripts/gc/gc_corpus_sources\.py$|tests/parity/.*/representation/|tests/parity/gc_repsel_|Cargo\.(toml|lock)$|\.node-version$|\.github/workflows/(gc-ptr-shape-off-witness|gc)\.yml$|scripts/ci/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)' changed.txt; then
+          if grep -qE '^(crates/|scripts/gc/gc_repsel_matrix\.py$|scripts/gc/gc_corpus_sources\.py$|tests/parity/.*/representation/|tests/parity/gc_repsel_|Cargo\.(toml|lock)$|\.node-version$|\.github/workflows/(gc-ptr-shape-off-witness|gc)\.yml$|scripts/ci/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)' changed.txt; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "Change touches representation-selection-relevant paths; running the witness."
           else
@@ -1162,9 +937,9 @@ jobs:
       - name: Run the PERRY_PTR_SHAPE_LOCALS=0 witness across the repsel corpus
         if: steps.relevance.outputs.run == 'true'
         run: |
-          ./scripts/gc/gc_repsel_matrix.sh \
-            --no-build \
-            --arms rep_ptr_shape_off \
+          python3 scripts/gc/gc_repsel_matrix.py --self-test
+          python3 scripts/gc/gc_repsel_matrix.py \
+            --arms rep_ptr_shape_off,sabotage_nostack \
             --filter /representation/ \
             --json gc-ptr-shape-off-witness.json
       - name: Upload the witness report
@@ -1179,7 +954,7 @@ jobs:
       - route
     env:
       CARGO_TERM_COLOR: always
-  # scripts/gc/gc_repsel_matrix.sh deliberately does NOT set
+  # scripts/gc/gc_repsel_matrix.py deliberately does NOT set
   # PERRY_NO_AUTO_OPTIMIZE (see its own header): the auto-optimizer decides
   # whether the linked runtime carries the `diagnostics` feature, which
   # changes the GC trace format the harness parses for its liveness evidence.

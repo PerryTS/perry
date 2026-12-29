@@ -99,7 +99,7 @@ fi
 # detail — CLAUDE.md is explicit, and node patch releases change observable
 # output (error-message text, `v8` heap fields). Every kernel here is diffed
 # byte for byte against this node, so a mismatched one silently turns the
-# comparison into a different experiment. `scripts/gc/gc_repsel_matrix.sh` refuses
+# comparison into a different experiment. `scripts/gc/gc_repsel_matrix.py` refuses
 # on the same grounds; do the same rather than quietly measuring the wrong pin.
 if [[ -f "$ROOT/.node-version" ]]; then
   pinned_node="$(tr -d '[:space:]' < "$ROOT/.node-version")"

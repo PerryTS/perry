@@ -415,7 +415,7 @@ GLOB_DRIVEN = (
     ("scripts/parity.py", "every program under tests/parity/<root>/<subject>/ "
      "outside fixtures/ and node_modules/, and every tests/fixtures/programs/*.ts "
      "(is_case; tests/tooling/parity/test_parity_runner.py pins it)"),
-    ("scripts/gc/gc_repsel_matrix.sh", "every case in a gc/ or representation/ "
+    ("scripts/gc/gc_repsel_matrix.py", "every case in a gc/ or representation/ "
      "folder (scripts/gc/gc_corpus_sources.py); an empty folder list is an error"),
     ("scripts/gc/gc_root_dominance_corpus.sh", "the same folders, plus the paths of "
      "scripts/gc/gc_root_dominance_corpus.txt; a listed path that is gone is an error"),

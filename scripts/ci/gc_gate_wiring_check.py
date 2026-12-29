@@ -10,8 +10,8 @@ wiring regression is caught by `lint` (a REQUIRED context) instead of by
 someone re-deriving it during an incident.
 
 The specific miss it was written for (#7194): `gc-stress` carries
-`scripts/gc/gc_repsel_matrix.sh`, the only CI execution of the `requires=move`
-allocation-point arms over the representation corpus. It lives in `test.yml`,
+the GC x representation matrix, the only CI execution of the forced
+collection arms over the representation corpus. It lives in `test.yml`,
 whose `push:` trigger is **tags only** ("Direct pushes to main do NOT trigger
 tests"), and its own `if:` listed `push`, `pull_request` and
 `workflow_dispatch` — but NOT `schedule`. So on the nightly `main` run, which
@@ -55,22 +55,15 @@ GATES = [
     (
         ".github/workflows/test.yml",
         "gc-stress-shard",
-        "scripts/gc/gc_repsel_matrix.sh — the GC x representation-selection matrix, "
-        "and the only CI execution of the requires=move allocation-point arms "
-        "over the representation corpus",
+        "scripts/gc/gc_repsel_matrix.py — the GC x representation-selection matrix "
+        "under PHEAP_VERIFY and PHEAP_POISON, with arms that must be caught",
     ),
     (
         ".github/workflows/test.yml",
         "gc-stress",
-        "scripts/gc/gc_repsel_matrix_merge.py — the strict matrix fan-in that "
-        "rejects missing shards and enforces corpus-wide liveness before "
+        "gc_repsel_matrix.py --merge — the strict matrix fan-in that rejects "
+        "missing shards and enforces corpus-wide liveness before "
         "full-suite-gate can pass",
-    ),
-    (
-        ".github/workflows/gc-moving-witnesses.yml",
-        "gc-moving-witnesses",
-        "the stale-root reproducers in gc/ folders, run under "
-        "PERRY_GC_MOVING_LOOP_POLLS=1 (the only arm in which they can fail)",
     ),
     (
         ".github/workflows/gc-root-dominance.yml",

@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# The runs below set GC instrument knobs; a binary compiled without the
-# `gc-instruments` runtime feature aborts on them rather than run nothing.
-export PERRY_GC_INSTRUMENTS=1
-
-# #8075/#8038: exercise native stack-map roots and streamed Response state when
+# #8075/#8038: exercise the collector and streamed Response state when
 # Perry's runtime and stdlib are process-wide providers and generated code
 # lives only in a later-loaded app image. The fixtures deliberately mirror the
 # reporter's host boundary: each app is a two-module, app-only dylib; the GC
@@ -229,6 +225,22 @@ rustc --edition 2021 -O \
   "$repo_root/tests/fixtures/issue_8038_response_dylib/host.rs" \
   -o "$response_host"
 
+# The checked runs: frequent collections, the whole heap checked at every
+# refill, and a freed cell that stops the program when it is used.
+checked_env=(PERRY_GC_TRACE=1 PERRY_GC_HEAP_LIMIT=8 PHEAP_YOUNG=1
+  PHEAP_VERIFY=1 PHEAP_POISON=1)
+
+# A checked run without a collection says nothing about the collector.
+require_collections() { # <stderr file> <what>
+  local n
+  n=$(grep -c '^{.*"phase_progression"' "$1" || true)
+  if [[ "$n" -eq 0 ]]; then
+    echo "::error::$2: the checked run made no collection" >&2
+    return 1
+  fi
+  echo "$2: $n collections"
+}
+
 run_response_fixture() {
   local mode=$1
   local output="$scratch/issue-8038-$mode.out"
@@ -254,21 +266,15 @@ run_response_fixture() {
   diff -u \
     "$repo_root/tests/parity/expected/node-suite/fetch/cross-module-response-stream.txt" \
     "$output"
-  if [[ "$mode" == forced ]]; then
-    python3 "$repo_root/scripts/gc/gc_evacuation_liveness_assert.py" \
-      "$stderr" --probe "#8038 provider-dylib Response"
+  if [[ "$mode" == checked ]]; then
+    require_collections "$stderr" "provider-dylib Response"
   fi
 }
 
 run_response_fixture normal
-run_response_fixture forced \
-  PERRY_GC_DIAG=1 \
-  PERRY_GC_FORCE_EVACUATE=1 \
-  PERRY_GC_VERIFY_EVACUATION=1 \
-  PERRY_GC_SCHEDULE_SEED=8038 \
-  PERRY_GC_SCHEDULE_RATE=1
+run_response_fixture checked "${checked_env[@]}"
 
-# WASI guests use ALS from the runtime alone. Its native relocation must also
+# WASI guests use ALS from the runtime alone. A collection must also
 # preserve the process-wide context when applications and stdlib are separate
 # images: overlap calls and cross a module boundary, Promise suspension and
 # runtime-owned snapshot/bind callbacks before checking caller restoration.
@@ -289,11 +295,10 @@ else
   als_symbols=$(nm -D --defined-only "$als_app" | awk 'NF >= 3 { print $3 }')
 fi
 als_entry=$(awk '/^__perry_wrap_perry_fn_.*__runWasiAlsProvider$/ { print; count++ } END { if (count != 1) exit 1 }' <<<"$als_symbols")
-for mode in normal forced; do
+for mode in normal checked; do
   als_env=()
-  if [[ "$mode" == forced ]]; then
-    als_env=(PERRY_GC_DIAG=1 PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1
-      PERRY_GC_SCHEDULE_SEED=300 PERRY_GC_SCHEDULE_RATE=1)
+  if [[ "$mode" == checked ]]; then
+    als_env=("${checked_env[@]}")
   fi
   if [[ "$host_os" == Darwin ]]; then
     als_env+=("DYLD_LIBRARY_PATH=$provider_dir")
@@ -303,8 +308,7 @@ for mode in normal forced; do
   env "${als_env[@]}" "$response_host" "$runtime_library" "$stdlib_library" \
     "$als_app" "$als_entry" >"$scratch/wasi-als-$mode.out" 2>"$scratch/wasi-als-$mode.err"
   diff -u "$repo_root/tests/fixtures/wasi_als_provider/expected.txt" "$scratch/wasi-als-$mode.out"
-  if [[ "$mode" == forced ]]; then
-    python3 "$repo_root/scripts/gc/gc_evacuation_liveness_assert.py" \
-      "$scratch/wasi-als-$mode.err" --probe "WASI ALS provider-dylib"
+  if [[ "$mode" == checked ]]; then
+    require_collections "$scratch/wasi-als-$mode.err" "WASI ALS provider-dylib"
   fi
 done
