@@ -3,8 +3,11 @@
 import { checkForUpdate, initUpdater, markHealthy, type Update } from "perry/updater";
 import { appendFileSync, existsSync } from "node:fs";
 
+// No start may outlive the test.
+setTimeout(() => process.exit(9), 60_000).unref();
+
 const VERSION = "9.9.9";
-const { STARTED, MANIFEST, KEY, SKIP_DOWNLOAD, CRASH } = process.env;
+const { STARTED, MANIFEST, KEY, SKIP_DOWNLOAD, CRASH, HOLD } = process.env;
 
 async function main(): Promise<void> {
   appendFileSync(STARTED!, VERSION + "\n");
@@ -14,6 +17,7 @@ async function main(): Promise<void> {
     setTimeout(() => { throw new Error("broken version"); }, 1);
     return;
   }
+  while (HOLD && !existsSync(HOLD)) await new Promise((go) => setTimeout(go, 50));
   if (!MANIFEST) {
     markHealthy();
     return;

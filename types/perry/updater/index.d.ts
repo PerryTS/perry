@@ -22,7 +22,7 @@ export interface UpdateManifest {
   version: string;
   pubDate: string;
   notes: string;
-  /** Keys such as `darwin-aarch64`, `linux-x86_64`. */
+  /** Keys such as `darwin-aarch64`, `linux-x86_64`, `windows-x86_64`. */
   platforms: { [target: string]: PlatformAsset };
 }
 
@@ -197,8 +197,8 @@ export function getSentinelPath(): string;
 /**
  * Atomically replace `targetPath` with `stagedPath`, keeping the displaced
  * version at `<target>.prev`. On Unix, ensures the new binary has 0o755
- * permissions. Returns 1 on success, 0 on any IO error, with `targetPath`
- * unchanged.
+ * permissions. On Windows the program may be running. Returns 1 on success, 0
+ * on any IO error, with `targetPath` unchanged.
  */
 export function installUpdate(stagedPath: string, targetPath: string): number;
 

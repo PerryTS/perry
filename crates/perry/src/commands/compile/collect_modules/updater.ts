@@ -183,8 +183,15 @@ export async function checkForUpdate(opts: UpdaterOptions): Promise<Update | nul
       await downloadAndVerify(asset, stagedPath, verify, onProgress);
     },
     async installAndRelaunch() {
+      assertMayReplace(stagedPath);
+      // Another copy of this program may have installed the same version.
+      const installed = computeFileSha256(targetPath) === asset.sha256.toLowerCase();
       // The staged file may be missing, or not what `download` checked.
-      verify(stagedPath);
+      verify(installed ? targetPath : stagedPath);
+      if (installed) {
+        fs.rmSync(stagedPath, { force: true });
+        startAndExit(targetPath);
+      }
       await applyAndRelaunch(
         stagedPath,
         targetPath,
@@ -230,6 +237,7 @@ export async function initUpdater(options: InitOptions = {}): Promise<void> {
   // callbacks registered by the previous generation. Exit hooks cannot be
   // reliably removed on every target, so they also carry this validity bit.
   invalidateActiveLifecycle();
+  removeLeftovers(getExePath());
 
   if (!autoRollback) return;
 
@@ -256,6 +264,11 @@ export async function initUpdater(options: InitOptions = {}): Promise<void> {
     return;
   }
 
+  // A second copy of a program that runs is not a restart after a crash, and
+  // the first copy watches over the sentinel. Read again: that copy may have
+  // ended well, and cleared it, since the first read.
+  if (state.pid && (isRunning(state.pid) || readSentinel(sentinelPath) !== raw)) return;
+  state.pid = (globalThis as any).process?.pid;
   state.restartCount = (state.restartCount ?? 0) + 1;
 
   if (state.restartCount >= threshold) {
@@ -359,6 +372,8 @@ interface SentinelPayload {
   /** Hash of the new version. Older sentinels have none. */
   sha256?: string;
   restartCount: number;
+  /** The process of the last start that was counted. */
+  pid?: number;
   state: "installing" | "armed";
   /** Opaque install nonce used to reject stale timer and exit callbacks. */
   generation?: string;
@@ -436,12 +451,73 @@ function clearLifecycleQuietly(lifecycle: ActiveLifecycle, context: string): voi
   }
 }
 
+function isRunning(pid: number): boolean {
+  try {
+    (globalThis as any).process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as any).code === "EPERM";
+  }
+}
+
+/** Each process has its own, or two copies would write into one file. */
+function temporaryPath(stagedPath: string): string {
+  return `${stagedPath}.${(globalThis as any).process?.pid}.tmp`;
+}
+
+/** Directory and name of a path that the system returned. */
+function splitPath(path: string): [string, string] {
+  const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
+  return [path.slice(0, cut), path.slice(cut)];
+}
+
+/**
+ * Delete what an earlier process could not: on Windows a replaced program that
+ * was still running, and everywhere the download of a process that was ended.
+ */
+function removeLeftovers(targetPath: string): void {
+  const [dir, name] = splitPath(targetPath);
+  try {
+    for (const entry of fs.readdirSync(dir)) {
+      if (!entry.startsWith(name)) continue;
+      const rest = entry.slice(name.length);
+      const download = /^\.staged\.(\d+)\.tmp$/.exec(rest);
+      const old = download ? !isRunning(Number(download[1])) : /^(\.prev)?\.replaced-\d+-\d+$/.test(rest);
+      if (!old) continue;
+      try {
+        fs.rmSync(dir + entry, { force: true });
+      } catch {
+        // It still runs. A later start deletes it.
+      }
+    }
+  } catch {
+    // A directory that cannot be listed must not stop the program.
+  }
+}
+
+/** Throws when this user may not write beside the program. */
+function assertMayReplace(stagedPath: string): void {
+  const probe = temporaryPath(stagedPath);
+  try {
+    fs.writeFileSync(probe, "");
+    fs.rmSync(probe, { force: true });
+  } catch (error) {
+    if (!["EACCES", "EPERM", "EROFS"].includes((error as any).code)) throw error;
+    throw new Error(
+      `updater: no permission to write in ${splitPath(stagedPath)[0]}, so the program cannot ` +
+      `replace itself. Install the new version with the program's installer, or move the ` +
+      `program to a folder that belongs to the user.`,
+    );
+  }
+}
+
 async function downloadAndVerify(
   asset: PlatformAsset,
   stagedPath: string,
   verify: (path: string) => void,
   onProgress?: (downloaded: number, total: number) => void,
 ): Promise<void> {
+  assertMayReplace(stagedPath);
   fs.rmSync(stagedPath, { force: true });
   const res = await fetchSecure(asset.url, "asset");
   if (!res.ok) {
@@ -451,7 +527,7 @@ async function downloadAndVerify(
   if (onProgress) onProgress(buf.byteLength, asset.size);
 
   // Only a file that passed every check gets the name that is installed.
-  const tmp = `${stagedPath}.tmp`;
+  const tmp = temporaryPath(stagedPath);
   try {
     fs.writeFileSync(tmp, Buffer.from(buf));
     verify(tmp);
@@ -518,16 +594,32 @@ async function applyAndRelaunch(
     throw new Error("updater: failed to write sentinel");
   }
 
-  if (nativeInstallUpdate(stagedPath, targetPath) !== 1) {
+  // Another copy may have used the staged file in the meantime.
+  if (
+    nativeInstallUpdate(stagedPath, targetPath) !== 1 &&
+    computeFileSha256(targetPath) !== sha256
+  ) {
     clearSentinelIfCurrentOrThrow(sentinelPath, serializedSentinel, "after install failure");
-    throw new Error("updater: install failed");
+    throw new Error("updater: install failed; the old version is still in place");
   }
 
+  startAndExit(targetPath, () => {
+    // Windows refuses to start a file that is no program for this computer,
+    // or that a virus scanner took away.
+    if ((globalThis as any).process?.platform !== "win32") return false;
+    if (nativePerformRollback(targetPath) !== 1) return false;
+    clearSentinelIfCurrentOrThrow(sentinelPath, serializedSentinel, "after rollback");
+    return true;
+  });
+}
+
+function startAndExit(targetPath: string, goBack: () => boolean = () => false): void {
   if (nativeRelaunch(targetPath) < 0) {
-    // Relaunch failed — the install already happened, so we're stuck on
-    // the new version. Don't roll back here; let the user retry manually.
-    throw new Error("updater: relaunch failed (install committed; restart manually)");
+    throw new Error(
+      goBack()
+        ? "updater: the new version does not start; the old version is back"
+        : "updater: relaunch failed (install committed; restart manually)",
+    );
   }
-
   (globalThis as any).process?.exit?.(0);
 }

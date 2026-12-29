@@ -6,13 +6,16 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const APP: &str = include_str!("fixtures/updater_app.ts");
-/// Windows cannot replace a running program.
-const INSTALLS: bool = cfg!(any(target_os = "macos", target_os = "linux"));
+const STATE: &str = match cfg!(target_os = "macos") {
+    true => "Library/Application Support/updater-test",
+    false => "updater-test",
+};
+const ARMED: &str = r#"{"restartCount":0,"state":"armed"}"#;
 
 #[derive(Clone)]
 enum Answer {
@@ -222,7 +225,7 @@ impl Bench {
 impl Installed<'_> {
     fn command(&self, env: &[(&str, &str)]) -> Command {
         let mut command = Command::new(&self.exe);
-        for name in ["MANIFEST", "SKIP_DOWNLOAD", "CRASH", "APPIMAGE"] {
+        for name in ["MANIFEST", "SKIP_DOWNLOAD", "CRASH", "HOLD", "APPIMAGE"] {
             command.env_remove(name);
         }
         for name in ["HOME", "LOCALAPPDATA", "XDG_STATE_HOME"] {
@@ -236,8 +239,22 @@ impl Installed<'_> {
         command
     }
 
+    fn start(&self, env: &[(&str, &str)]) -> Child {
+        let mut command = self.command(env);
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        command.spawn().unwrap()
+    }
+
     fn run(&self, env: &[(&str, &str)]) -> String {
-        text(&self.command(env).output().unwrap())
+        text(&self.start(env).wait_with_output().unwrap())
+    }
+
+    fn wait_for_starts(&self, versions: &str) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while self.started() != versions {
+            assert!(Instant::now() < deadline, "{}", self.started());
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     fn started_file(&self) -> PathBuf {
@@ -267,13 +284,22 @@ impl Installed<'_> {
         None
     }
 
+    /// Neither half a download nor a replaced program.
+    fn assert_no_leftovers(&self) {
+        for entry in std::fs::read_dir(self.dir.path()).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            assert!(!name.ends_with(".tmp"), "{name}");
+            assert!(!name.contains(".replaced-"), "{name}");
+        }
+    }
+
     fn assert_untouched(&self) {
         assert!(
             std::fs::read(&self.exe).unwrap() == self.bench.old,
             "the program changed"
         );
         assert!(!self.beside(".prev").exists());
-        assert!(!self.beside(".staged.tmp").exists());
+        self.assert_no_leftovers();
         assert_eq!(self.sentinel(), None);
         assert_eq!(self.started(), "1.0.0\n");
     }
@@ -393,44 +419,29 @@ fn an_update_is_installed_only_when_every_check_passes() {
         output.starts_with("offered 1.0.1\ndownloaded true\n"),
         "{output}"
     );
-    if INSTALLS {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while app.started() != "1.0.0\n1.0.1\n" {
-            assert!(Instant::now() < deadline, "{output}{}", app.started());
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        assert!(std::fs::read(&app.exe).unwrap() == bench.new);
-        assert!(std::fs::read(app.beside(".prev")).unwrap() == bench.old);
+    app.wait_for_starts("1.0.0\n1.0.1\n");
+    assert!(std::fs::read(&app.exe).unwrap() == bench.new, "{output}");
+    assert!(std::fs::read(app.beside(".prev")).unwrap() == bench.old);
 
-        // An installed version that crashes: its second start brings the old
-        // one back, which works from then on.
-        for crash in ["abort 1.0.1", "throw 1.0.1"] {
-            let app = bench.install();
-            let manifest = bench.url("/manifest");
-            app.run(&[("MANIFEST", &manifest), ("CRASH", crash)]);
-            let deadline = Instant::now() + Duration::from_secs(30);
-            while app.started() != "1.0.0\n1.0.1\n" {
-                assert!(Instant::now() < deadline, "{crash}: {}", app.started());
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            // The first start is a process of its own, and still has to crash.
-            std::thread::sleep(Duration::from_secs(1));
-            assert!(app.sentinel().is_some(), "{crash}");
-            let output = app.run(&[("CRASH", crash)]);
-            assert!(
-                std::fs::read(&app.exe).unwrap() == bench.old,
-                "{crash}: {output}"
-            );
-            assert_eq!(app.sentinel(), None, "{crash}");
-            assert_eq!(app.run(&[]), "", "{crash}");
-            assert!(app.started().ends_with("1.0.1\n1.0.0\n"), "{crash}");
-        }
-    } else {
+    // An installed version that crashes: its second start brings the old one
+    // back, which works from then on.
+    for crash in ["abort 1.0.1", "throw 1.0.1"] {
+        let app = bench.install();
+        let manifest = bench.url("/manifest");
+        app.run(&[("MANIFEST", &manifest), ("CRASH", crash)]);
+        app.wait_for_starts("1.0.0\n1.0.1\n");
+        // The first start is a process of its own, and still has to crash.
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(app.sentinel().is_some(), "{crash}");
+        let output = app.run(&[("CRASH", crash)]);
         assert!(
-            output.contains("error: updater: install failed"),
-            "{output}"
+            std::fs::read(&app.exe).unwrap() == bench.old,
+            "{crash}: {output}"
         );
-        app.assert_untouched();
+        assert_eq!(app.sentinel(), None, "{crash}");
+        assert_eq!(app.run(&[]), "", "{crash}");
+        assert!(app.started().ends_with("1.0.1\n1.0.0\n"), "{crash}");
+        app.assert_no_leftovers();
     }
 
     // The new version crashes at each start: the second one brings the old back.
@@ -443,30 +454,142 @@ fn an_update_is_installed_only_when_every_check_passes() {
         let mode = std::fs::Permissions::from_mode(0o755);
         std::fs::set_permissions(app.beside(".prev"), mode).unwrap();
     }
-    let state = app.dir.path().join(match std::env::consts::OS {
-        "macos" => "Library/Application Support/updater-test",
-        _ => "updater-test",
-    });
+    let state = app.dir.path().join(STATE);
     std::fs::create_dir_all(&state).unwrap();
-    std::fs::write(
-        state.join("updater.sentinel"),
-        r#"{"restartCount":0,"state":"armed"}"#,
-    )
-    .unwrap();
+    std::fs::write(state.join("updater.sentinel"), ARMED).unwrap();
     app.run(&[("CRASH", "abort 1.0.1")]);
     assert!(std::fs::read(&app.exe).unwrap() == bench.new);
     assert!(app.sentinel().is_some());
     let output = app.run(&[("CRASH", "abort 1.0.1")]);
-    if INSTALLS {
-        assert!(std::fs::read(&app.exe).unwrap() == bench.old, "{output}");
-        assert_eq!(app.sentinel(), None);
-    } else {
-        assert!(
-            output.contains("error: updater: rollback failed"),
-            "{output}"
-        );
-        assert!(std::fs::read(&app.exe).unwrap() == bench.new);
-        assert!(app.sentinel().is_some());
+    assert!(std::fs::read(&app.exe).unwrap() == bench.old, "{output}");
+    assert_eq!(app.sentinel(), None);
+
+    // While the first copy of a new version runs, more copies are no crashes.
+    let app = bench.install();
+    std::fs::write(&app.exe, &bench.new).unwrap();
+    std::fs::write(app.beside(".prev"), &bench.old).unwrap();
+    let state = app.dir.path().join(STATE);
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("updater.sentinel"), ARMED).unwrap();
+    let release = app.dir.path().join("release");
+    let hold = [("HOLD", release.to_str().unwrap())];
+    let first = app.start(&hold);
+    app.wait_for_starts("1.0.1\n");
+    // The version is noted before the sentinel is counted.
+    std::thread::sleep(Duration::from_secs(1));
+    app.run(&[("CRASH", "abort 1.0.1")]);
+    app.run(&[("CRASH", "abort 1.0.1")]);
+    assert!(std::fs::read(&app.exe).unwrap() == bench.new);
+    assert!(app.beside(".prev").exists());
+    std::fs::write(&release, "").unwrap();
+    assert_eq!(text(&first.wait_with_output().unwrap()), "");
+    assert_eq!(app.sentinel(), None);
+
+    // One copy updates while another runs; then both update at once.
+    let app = bench.install();
+    let release = app.dir.path().join("release");
+    let manifest = bench.url("/manifest");
+    let old = app.start(&[("HOLD", release.to_str().unwrap())]);
+    app.wait_for_starts("1.0.0\n");
+    app.run(&[("MANIFEST", &manifest)]);
+    app.wait_for_starts("1.0.0\n1.0.0\n1.0.1\n");
+    assert!(std::fs::read(&app.exe).unwrap() == bench.new);
+    std::fs::write(&release, "").unwrap();
+    assert_eq!(text(&old.wait_with_output().unwrap()), "");
+
+    let app = bench.install();
+    let copies = [(); 2].map(|()| app.start(&[("MANIFEST", &manifest)]));
+    let output = copies.map(|copy| text(&copy.wait_with_output().unwrap()));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !app.started().contains("1.0.1\n") {
+        assert!(Instant::now() < deadline, "{output:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(std::fs::read(&app.exe).unwrap() == bench.new, "{output:?}");
+    assert!(std::fs::read(app.beside(".prev")).unwrap() == bench.old);
+    app.assert_no_leftovers();
+
+    // What a process that was ended left behind goes at the next start.
+    let app = bench.install();
+    for name in [".staged.4294967295.tmp", ".prev.replaced-1-0", ".old"] {
+        std::fs::write(app.beside(name), "").unwrap();
+    }
+    app.run(&[]);
+    app.assert_no_leftovers();
+    assert!(app.beside(".old").exists());
+
+    // A signed file that Windows cannot start: the old version stays.
+    #[cfg(windows)]
+    {
+        let broken = b"no program".to_vec();
+        bench.offer("1.0.1", &bench.sign(&broken, "1.0.1", "key.json"));
+        bench.server.set("/app", Answer::Body(broken));
+        let output = bench.refused();
+        assert!(output.contains("the old version is back"), "{output}");
+    }
+}
+
+/// A program in a folder that its user may not change.
+#[test]
+fn a_folder_without_write_permission_is_named_before_the_download() {
+    let bench = Bench::new();
+    bench.offer("1.0.1", &bench.sign(&bench.new, "1.0.1", "key.json"));
+    let app = bench.install();
+    let state = tempfile::tempdir().unwrap();
+    let started = state.path().join("started");
+    let _locked = Locked::new(app.dir.path());
+    if std::fs::write(app.dir.path().join("probe"), "").is_ok() {
+        // root may write everywhere.
+        return;
+    }
+    let mut command = app.command(&[("MANIFEST", &bench.url("/manifest"))]);
+    for name in ["HOME", "LOCALAPPDATA", "XDG_STATE_HOME"] {
+        command.env(name, state.path());
+    }
+    let output = text(&command.env("STARTED", &started).output().unwrap());
+    assert!(!output.contains("downloaded"), "{output}");
+    assert_eq!(
+        output.matches("updater: no permission to write in").count(),
+        2,
+        "{output}"
+    );
+    assert!(std::fs::read(&app.exe).unwrap() == bench.old);
+    assert_eq!(std::fs::read_dir(app.dir.path()).unwrap().count(), 1);
+    assert_eq!(std::fs::read_to_string(started).unwrap(), "1.0.0\n");
+}
+
+/// Takes the permission to create files in a directory until it is dropped.
+struct Locked<'a>(&'a Path);
+
+impl<'a> Locked<'a> {
+    fn new(dir: &'a Path) -> Self {
+        Self::set(dir, true);
+        Self(dir)
+    }
+
+    fn set(dir: &Path, locked: bool) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = if locked { 0o555 } else { 0o755 };
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            // S-1-1-0 is everyone, in each language of Windows.
+            let change = match locked {
+                true => ["/deny", "*S-1-1-0:(WD,AD,DC)"],
+                false => ["/remove:d", "*S-1-1-0"],
+            };
+            let output = Command::new("icacls").arg(dir).args(change).output();
+            assert!(output.unwrap().status.success());
+        }
+    }
+}
+
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        Self::set(self.0, false);
     }
 }
 

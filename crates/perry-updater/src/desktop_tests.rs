@@ -18,7 +18,7 @@ fn read_str(p: *mut StringHeader) -> String {
 }
 
 #[test]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn install_and_rollback_roundtrip() {
     let dir = std::env::temp_dir().join(format!("perry-updater-install-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -49,7 +49,7 @@ fn install_and_rollback_roundtrip() {
 }
 
 #[test]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn rollback_after_committed_swap_cleans_up_without_swapping_again() {
     let (_dir, target, stage, _prev) = protocol_fixture(false);
     assert_eq!(
@@ -77,7 +77,7 @@ fn rollback_after_committed_swap_cleans_up_without_swapping_again() {
 }
 
 #[test]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn rollback_with_armed_marker_never_deletes_the_backup() {
     let (_dir, target, _stage, _prev) = protocol_fixture(false);
     // Crash window: the marker is armed before the swap commits, so prev
@@ -95,7 +95,7 @@ fn rollback_with_armed_marker_never_deletes_the_backup() {
 }
 
 #[test]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn rollback_that_ended_before_the_swap_is_done_by_the_next_one() {
     for bundle in [false, cfg!(target_os = "macos")] {
         let (_dir, target, stage, prev) = protocol_fixture(bundle);
@@ -134,7 +134,7 @@ fn an_appimage_is_the_program_only_from_inside_its_mount() {
 }
 
 #[test]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn install_clears_armed_rollback_marker() {
     let (_dir, target, stage, _prev) = protocol_fixture(false);
     let marker = format!("{}.prev.rollback", target);
@@ -154,7 +154,7 @@ fn install_clears_armed_rollback_marker() {
 }
 
 #[test]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn rollback_normalizes_trailing_separator_target() {
     let (_dir, target, stage, _prev) = protocol_fixture(false);
     assert_eq!(
@@ -380,7 +380,7 @@ fn rejected_aliases_and_types_leave_fixture_hash_unchanged() {
 }
 
 #[test]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn initial_install_without_target_keeps_existing_backup() {
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("app");
@@ -400,7 +400,7 @@ fn initial_install_without_target_keeps_existing_backup() {
     assert!(!staged.exists());
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn protocol_fixture(bundle: bool) -> (tempfile::TempDir, String, String, String) {
     let dir = tempfile::tempdir().unwrap();
     for (name, bytes) in [
@@ -425,7 +425,7 @@ fn protocol_fixture(bundle: bool) -> (tempfile::TempDir, String, String, String)
     (dir, target, stage, prev)
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn read_version(path: &str, bundle: bool) -> Vec<u8> {
     std::fs::read(if bundle {
         std::path::Path::new(path).join("binary")
@@ -436,7 +436,7 @@ fn read_version(path: &str, bundle: bool) -> Vec<u8> {
 }
 
 #[test]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn interruption_at_each_publication_keeps_live_target_and_completed_backup() {
     let kinds = if cfg!(target_os = "macos") {
         vec![false, true]
@@ -497,7 +497,7 @@ fn interruption_at_each_publication_keeps_live_target_and_completed_backup() {
 // A separate test process exits without unwinding, so scratch Drop and any
 // in-process error recovery cannot hide an interrupted publication state.
 #[test]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn interruption_child() {
     let Some(root) = std::env::var_os("PERRY_UPDATER_INTERRUPT_FIXTURE") else {
         return;
@@ -532,7 +532,7 @@ fn interruption_child() {
 }
 
 #[test]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn failed_copy_does_not_replace_live_target_or_existing_backup() {
     let (dir, target, stage, _prev) = protocol_fixture(false);
     let before = fixture_hash(dir.path());
@@ -550,7 +550,7 @@ fn failed_copy_does_not_replace_live_target_or_existing_backup() {
 }
 
 #[test]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn failed_publication_preserves_live_target_and_rollback_backup() {
     for error in [
         std::io::ErrorKind::CrossesDevices,
@@ -649,7 +649,7 @@ fn cleanup_failure_after_directory_publication_still_reports_success() {
 }
 
 #[test]
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn unsupported_platform_install_and_rollback_preserve_fixture_hash() {
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("app");
@@ -673,7 +673,7 @@ fn unsupported_platform_install_and_rollback_preserve_fixture_hash() {
 }
 
 #[test]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn rollback_publication_failure_keeps_both_versions() {
     let kinds = if cfg!(target_os = "macos") {
         vec![false, true]
@@ -836,4 +836,142 @@ fn rejected_backup_symlink_preserves_fixture_metadata() {
         0
     );
     assert_eq!(fixture_hash_with_metadata(dir.path(), &metadata), before);
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn a_version_that_is_installed_already_never_becomes_its_own_backup() {
+    let (dir, target, stage, prev) = protocol_fixture(false);
+    assert!(install_with(&stage, &target, &mut publish_path));
+    std::fs::write(&stage, b"new").unwrap();
+    assert!(install_with(&stage, &target, &mut publish_path));
+    assert_eq!(read_version(&target, false), b"new");
+    assert_eq!(read_version(&prev, false), b"old");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+
+    // The other copy takes the staged file while this one makes its backup.
+    std::fs::write(&stage, b"new").unwrap();
+    let mut backup = |target: &str, snapshot: &std::path::Path| {
+        std::fs::remove_file(&stage)?;
+        snapshot_backup(target, snapshot)
+    };
+    assert!(!install_with_io(
+        &stage,
+        &target,
+        &mut publish_path,
+        &mut backup
+    ));
+    assert_eq!(read_version(&prev, false), b"old");
+}
+
+/// A copy of this test program at `path` that runs until the guard goes.
+#[cfg(windows)]
+struct Running(std::process::Child);
+
+#[cfg(windows)]
+impl Running {
+    fn start(path: &str) -> Self {
+        let child = std::process::Command::new(path)
+            // In this process, not in one more below it that `kill` would miss.
+            .args(["-Z", "unstable-options", "--force-run-in-process"])
+            .args(["--exact", "desktop::tests::running_child"])
+            .env("PERRY_UPDATER_RUNNING", "1")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        Self(child)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+#[cfg(windows)]
+fn running_child() {
+    if std::env::var_os("PERRY_UPDATER_RUNNING").is_some() {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+}
+
+/// Programs that differ in their last byte, and still start.
+#[cfg(windows)]
+fn program(version: u8) -> Vec<u8> {
+    let mut bytes = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+    bytes.push(version);
+    bytes
+}
+
+#[test]
+#[cfg(windows)]
+fn programs_that_run_are_replaced_and_restored() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let path = |name: &str| root.join(name).to_str().unwrap().to_owned();
+    let (target, stage, prev) = (path("app.exe"), path("stage"), path("app.exe.prev"));
+    std::fs::write(&target, program(1)).unwrap();
+
+    let first = Running::start(&target);
+    std::fs::write(&stage, program(2)).unwrap();
+    assert!(install_with(&stage, &target, &mut publish_path));
+    assert!(std::fs::read(&target).unwrap() == program(2));
+    assert!(std::fs::read(&prev).unwrap() == program(1));
+
+    // Now the backup runs too, and has no other name.
+    let second = Running::start(&target);
+    std::fs::write(&stage, program(3)).unwrap();
+    assert!(install_with(&stage, &target, &mut publish_path));
+    assert!(std::fs::read(&target).unwrap() == program(3));
+    assert!(std::fs::read(&prev).unwrap() == program(2));
+
+    // The program that rolls back is the one that is replaced.
+    let third = Running::start(&target);
+    assert!(perform_rollback_with(&target, &mut publish_path));
+    assert!(std::fs::read(&target).unwrap() == program(2));
+    assert!(!std::path::Path::new(&prev).exists());
+    drop((first, second, third));
+}
+
+#[test]
+#[cfg(windows)]
+fn without_hard_links_a_running_program_moves_aside_and_comes_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+    let (target, stage) = (path("app.exe"), path("stage"));
+    let no_links = |_: &str, _: &str| Err(std::io::ErrorKind::Unsupported.into());
+    std::fs::write(&target, program(1)).unwrap();
+    let _running = Running::start(&target);
+
+    // The second rename fails.
+    assert!(replace_in_use(&stage, &target, no_links).is_err());
+    assert!(std::fs::read(&target).unwrap() == program(1));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+
+    std::fs::write(&stage, program(2)).unwrap();
+    replace_in_use(&stage, &target, no_links).unwrap();
+    assert!(std::fs::read(&target).unwrap() == program(2));
+    drop(Running::start(&target));
+}
+
+#[test]
+#[cfg(windows)]
+fn a_program_that_is_open_for_writing_starts_once_it_is_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("app.exe");
+    // A program that ends by itself.
+    let system = std::env::var("SystemRoot").unwrap();
+    std::fs::copy(format!(r"{system}\System32\hostname.exe"), &target).unwrap();
+    let writer = std::fs::OpenOptions::new().write(true).open(&target);
+    let writer = writer.unwrap();
+    let closed = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        drop(writer);
+    });
+    assert!(perry_updater_relaunch(make_str(target.to_str().unwrap())) > 0.0);
+    closed.join().unwrap();
 }

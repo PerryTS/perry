@@ -67,6 +67,8 @@ async function loadUpdater(overrides = {}) {
     value: {
       platform: "darwin",
       arch: "arm64",
+      pid: 7,
+      kill: overrides.kill,
       exit: (code) => exits.push(code),
       on: (event, callback) => {
         if (event === "exit") exitHandlers.push(callback);
@@ -177,6 +179,31 @@ test("a clear failure after rollback is reported and does not exit", async () =>
     assert.deepEqual(ctx.exits, []);
   } finally {
     await ctx.restore();
+  }
+});
+
+test("only a start whose process ended without clearing the sentinel is a crash", async () => {
+  const sentinel = JSON.stringify({ ...JSON.parse(armed("generation-1", 1)), pid: 5 });
+  const ended = () => {
+    throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+  };
+  for (const [kill, rollbacks] of [
+    [() => true, 0],
+    [(ctx) => { ctx.sentinel = ""; ended(); }, 0],
+    [ended, 1],
+  ]) {
+    let done = 0;
+    const ctx = await loadUpdater({
+      sentinel,
+      kill: () => kill(ctx),
+      native: { performRollback: () => (done += 1) },
+    });
+    try {
+      await ctx.updater.initUpdater({ crashLoopThreshold: 2 });
+      assert.equal(done, rollbacks);
+    } finally {
+      await ctx.restore();
+    }
   }
 });
 

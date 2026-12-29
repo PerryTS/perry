@@ -5,8 +5,8 @@ This page is for programs that you ship outside an app store. There are two sepa
 - [A notice](#a-notice): the program tells its user that a newer version exists. Works on
   macOS, Linux and Windows.
 - [An installer](#an-installer): the program downloads the new version, checks its
-  signature, replaces itself and starts again. **Works on macOS, and on Linux for a program
-  that is one file. It does not install on Windows.**
+  signature, replaces itself and starts again. **Works on macOS, and on Linux and Windows for
+  a program that is one file.**
 
 App stores update their own apps; on phones, tablets, watches and TVs both parts do nothing.
 For updates of Perry itself, see [Updates](../cli/updates.md).
@@ -102,10 +102,17 @@ the same names from `perry/updater`.
 |---|---|
 | macOS | a single program. For a whole `.app`, see [your own installer](#your-own-installer) |
 | Linux | a single program or an AppImage, not a directory |
-| Windows | nothing: the installation fails and leaves the old version in place |
+| Windows | a single program, not a directory |
 
-It writes only where the user may write, so not to `/Applications` of another user or to
-system directories. It has no partial downloads and no channels such as "beta".
+It writes only where the user may write, so not to `/Applications` of another user, to
+`C:\Program Files` or to system directories. There `download` stops at once with an error that
+names the folder; it never asks for more rights. It has no partial downloads and no channels
+such as "beta".
+
+It replaces the program and nothing beside it, on every system. The folder
+`<program>.perry-native` of a program with [native addons](../packages/porting.md#native-addons)
+stays as it is, and the new version refuses an addon that it was not built with. Use an
+installer for a release that changes an addon. Only a whole `.app` on macOS contains the folder.
 
 ### 1. Make a key pair
 
@@ -171,8 +178,13 @@ program loses the memory of its last update.
 ### If something goes wrong
 
 The old version is copied to `<program>.prev` first, and the new one then takes its place in
-one step. If the power fails in between, one of the two is in place, whole. Do not run two
-updates at the same time, and do not use a network drive.
+one step. If the power fails in between, one of the two is in place, whole. Do not use a
+network drive.
+
+On Windows, copies that are still open go on with the old version, and `initUpdater` deletes
+their file at a later start. If Windows cannot start the new version, the old one comes back
+at once. A disk without hard links, such as FAT, needs two steps: if the power fails between
+them, rename `<program>.prev` back.
 
 ## Your own installer
 
