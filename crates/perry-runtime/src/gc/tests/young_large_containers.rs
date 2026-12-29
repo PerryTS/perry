@@ -48,6 +48,17 @@ fn live_large_array_is_promoted_by_identity_and_remembers_its_young_child() {
         crate::array::js_array_set_f64_extend(arr, 0, f64::from_bits(ptr_bits(child as usize)));
         let trace = collect_minor_trace(GcTriggerKind::Direct);
         assert_young_collection(&trace);
+        // A cell is old after two young collections. A child written between
+        // them stays young when the container becomes old.
+        assert!(
+            crate::gc::kept_in_place(slot_value(arr, 0), child as usize),
+            "the collection must have reached the first child"
+        );
+        let child = small_array();
+        crate::array::js_array_set_f64_extend(arr, 0, f64::from_bits(ptr_bits(child as usize)));
+        let trace = collect_minor_trace(GcTriggerKind::Direct);
+        assert_young_collection(&trace);
+        assert_eq!(cell_generation(p), Some(crate::pheap::Gen::Old));
         assert_eq!(
             (js_shadow_slot_get(0) & POINTER_MASK) as usize,
             p,
@@ -106,6 +117,12 @@ fn old_parent_retains_young_large_array_and_a_later_full_reclaims_it() {
         runtime_write_barrier_slot(old as usize, elements as usize, ptr_bits(p));
         assert!(remembered_child_needs_tracking(p));
         let _ = collect_minor_trace(GcTriggerKind::Direct);
+        let _ = collect_minor_trace(GcTriggerKind::Direct);
+        assert_eq!(
+            cell_generation(p),
+            Some(crate::pheap::Gen::Old),
+            "old after two young collections"
+        );
         assert_eq!((*elements & POINTER_MASK) as usize, p);
         assert_eq!(
             crate::arena::classify_heap_generation(p),

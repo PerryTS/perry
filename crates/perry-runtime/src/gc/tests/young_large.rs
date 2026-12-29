@@ -26,6 +26,10 @@ fn old_edge_retains_large_leaf_by_identity_and_a_later_full_reclaims_it() {
         assert!(crate::pheap::remset_len() > 0);
         let trace = collect_minor_trace(GcTriggerKind::Direct);
         assert_young_collection(&trace);
+        // A cell is old after two young collections.
+        let trace = collect_minor_trace(GcTriggerKind::Direct);
+        assert_young_collection(&trace);
+        assert_eq!(cell_generation(p), Some(crate::pheap::Gen::Old));
         let value = crate::array::js_array_get_f64(old, 0).to_bits();
         assert_eq!((value & POINTER_MASK) as usize, p);
         assert_eq!(

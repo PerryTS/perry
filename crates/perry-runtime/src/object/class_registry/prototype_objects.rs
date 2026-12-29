@@ -1139,6 +1139,8 @@ mod born_old_tests {
             "a young function's prototype is born old and never-move"
         );
         let old = scope.root_nanbox_f64(make());
+        // A cell is old after two young collections.
+        let _ = crate::gc::gc_collect_minor();
         let _ = crate::gc::gc_collect_minor();
         let old_addr =
             JSValue::from_bits(old.get_nanbox_f64().to_bits()).as_pointer::<u8>() as usize;

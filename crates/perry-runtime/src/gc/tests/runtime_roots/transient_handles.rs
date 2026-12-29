@@ -392,7 +392,8 @@ fn test_string_method_replace_roots_receiver_across_result_allocation_gc() {
 
 #[test]
 fn test_transient_runtime_handle_array_push_gc() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
+    let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
+    crate::gc::testing::poison();
     let _guard = CopyingNurseryTestGuard::new(0);
     let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_runtime_handle_root_scanner_for_tests();
@@ -400,11 +401,11 @@ fn test_transient_runtime_handle_array_push_gc() {
     // An old source: its growth target is born old through the collecting
     // allocation, the GC point this test holds custody across. (A young
     // source grows without collecting.)
-    let arr = unsafe { promote_young_large(crate::array::js_array_alloc_with_length(200_000)) };
+    let arr = unsafe { age_young_large(crate::array::js_array_alloc_with_length(200_000)) };
     let value = crate::string::js_string_from_bytes(b"array-payload".as_ptr(), 13);
     let value_bits = string_bits(value as usize);
 
-    trigger_guard.make_arena_trigger_due();
+    arm_birth_collection(&trigger_guard);
     let before = gc_collection_count();
     let grown = crate::array::js_array_push_f64(arr, f64::from_bits(value_bits));
 
@@ -419,6 +420,10 @@ fn test_transient_runtime_handle_array_push_gc() {
         let stored = *elements.add(200_000);
         assert_eq!(stored & TAG_MASK, STRING_TAG);
         let stored_ptr = (stored & POINTER_MASK) as *const crate::StringHeader;
+        assert!(
+            crate::gc::kept_in_place(value, value),
+            "the collection must have reached the pushed string at its address"
+        );
         assert_string_bytes(stored_ptr, b"array-payload");
     }
 }

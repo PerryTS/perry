@@ -751,7 +751,13 @@ fn test_s7b_class_identity_word_rewrites_a_young_holder_of_an_old_carrier() {
     let owner = crate::object::js_object_alloc(cid, 0);
     js_shadow_slot_set(0, ptr_bits(owner as usize));
     gc_collect_minor();
+    gc_collect_minor();
     let owner = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
+    assert_eq!(
+        cell_generation(owner),
+        Some(crate::pheap::Gen::Old),
+        "the carrier must be old before publication"
+    );
     assert!(
         !crate::arena::pointer_in_nursery(owner),
         "the carrier must be old before publication"
@@ -779,9 +785,9 @@ fn test_s7b_class_identity_word_rewrites_a_young_holder_of_an_old_carrier() {
     assert_eq!((js_shadow_slot_get(0) & POINTER_MASK) as usize, owner);
     let word = crate::object::shapes::identity_prototype_word(pid);
     let new_proto = (word & POINTER_MASK) as usize;
-    assert_ne!(
-        new_proto, old_proto,
-        "the shared CLASS word must be rewritten"
+    assert!(
+        crate::gc::kept_in_place(new_proto, old_proto),
+        "page heap: the class word must name the same holder, and the collection must have reached it"
     );
     assert_eq!(
         unsafe {

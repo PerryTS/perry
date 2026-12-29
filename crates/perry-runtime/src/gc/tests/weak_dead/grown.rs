@@ -211,9 +211,9 @@ fn tenured_weakref(lives: bool, promote: bool, twin: bool) -> (Seen, bool) {
         let holder = crate::weakref::test_support::weakref_without_realm(bits_f(first));
         js_shadow_slot_set(0, ptr_bits(holder as usize));
         js_shadow_slot_set(2, ptr_bits(first));
-        {
-            young_collection();
-        }
+        // A cell is old after two young collections.
+        young_collection();
+        young_collection();
         let holder = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
         assert!(crate::arena::pointer_in_old_gen(holder), "premise: tenured");
         let source = small_array();
@@ -279,9 +279,9 @@ fn old_stub_of_a_young_array(set: bool, budgeted: bool, unrecorded: bool) -> (us
         js_shadow_slot_set(1, ptr_bits(first));
         let holder = if set { Holder::Set } else { Holder::Map };
         let _ = hold(holder, first);
-        {
-            young_collection();
-        }
+        // A cell is old after two young collections.
+        young_collection();
+        young_collection();
         let source = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
         let map = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
         let table = crate::weakref::storage::owned_storage(map as *const _) as usize;

@@ -807,7 +807,7 @@ fn test_copying_minor_ignores_cleared_dead_shadow_slot_but_preserves_live_slot()
 fn large_object_old_born_array_slot_write_keeps_young_child_alive() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let arr = unsafe { promote_young_large(crate::array::js_array_alloc(OLD_BORN_ELEMENTS)) };
+    let arr = unsafe { age_young_large(crate::array::js_array_alloc(OLD_BORN_ELEMENTS)) };
     let child = young_leaf();
 
     assert!(crate::arena::pointer_in_old_gen(arr as usize));
@@ -839,8 +839,7 @@ fn large_object_old_born_array_slot_write_keeps_young_child_alive() {
 fn large_object_array_literal_direct_store_keeps_young_child_alive_and_excludes_parent() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let arr =
-        unsafe { promote_young_large(crate::array::js_array_alloc_literal(OLD_BORN_ELEMENTS)) };
+    let arr = unsafe { age_young_large(crate::array::js_array_alloc_literal(OLD_BORN_ELEMENTS)) };
     let child = young_leaf();
     let child_total = unsafe { (*header_from_user_ptr(child as *const u8)).size as usize };
     let parent_total = unsafe { (*header_from_user_ptr(arr as *const u8)).size as usize };
@@ -881,7 +880,7 @@ fn large_object_array_literal_direct_store_keeps_young_child_alive_and_excludes_
 fn large_object_inline_push_store_keeps_young_child_alive_and_excludes_parent() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let arr = unsafe { promote_young_large(crate::array::js_array_alloc(OLD_BORN_ELEMENTS)) };
+    let arr = unsafe { age_young_large(crate::array::js_array_alloc(OLD_BORN_ELEMENTS)) };
     let child = young_leaf();
     let child_total = unsafe { (*header_from_user_ptr(child as *const u8)).size as usize };
     let parent_total = unsafe { (*header_from_user_ptr(arr as *const u8)).size as usize };
@@ -967,6 +966,21 @@ fn large_object_clone_direct_copy_keeps_young_child_alive_and_is_promoted_in_pla
 
     assert_young_collection(&trace);
     assert_eq!(clone_after, clone as usize, "traced in place, never moved");
+    // A cell is old after two young collections. A child written between them
+    // is one collection younger than the clone, so it stays young.
+    assert!(
+        crate::gc::kept_in_place(rewritten, child),
+        "the collection must have reached the child through the copied field"
+    );
+    let child = young_leaf();
+    crate::object::js_object_set_field(clone, 0, crate::value::JSValue::from_bits(ptr_bits(child)));
+    let _ = collect_minor_trace(GcTriggerKind::Direct);
+    let rewritten = unsafe { (*fields & POINTER_MASK) as usize };
+    assert_eq!(
+        cell_generation(clone as usize),
+        Some(crate::pheap::Gen::Old),
+        "promoted at its address"
+    );
     assert!(
         crate::arena::pointer_in_old_gen(clone as usize),
         "promoted at its address"
