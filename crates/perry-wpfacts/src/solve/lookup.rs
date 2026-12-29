@@ -455,12 +455,15 @@ impl Model {
         // `JSON.parse` record) runs with the receiver as `this`, now or
         // when it is defined later in the solve (as in `own_values_of`).
         if key == Key::any() && self.is_array_like(t) && !self.is_args(t) {
-            let act = ChainAct::Load(dst, self.read_region());
-            self.any_walk_holders
-                .entry(t)
-                .or_default()
-                .push((origin, Key::any(), act));
-            self.accessor_hit(origin, t, Key::any(), act);
+            // So does one on its chain (10.1.8.1 step 3: the parent's
+            // [[Get]] with the same Receiver): a key nobody knows may be
+            // its name, an index or a Symbol (`accessor_walk`).
+            self.accessor_walk(
+                origin,
+                t,
+                Key::any(),
+                ChainAct::Load(dst, self.read_region()),
+            );
             // An ordinary object a builtin made finds `Object.prototype`'s
             // members in `tok_load`; a prototype the program gave it
             // (`Object.setPrototypeOf`) is on its chain: its values and,

@@ -300,3 +300,174 @@ fn an_element_access_runs_the_accessor_of_its_index() {
     }
     assert!(flipped > 0, "control");
 }
+
+/// A key nobody knows may be any String or Symbol: it runs the accessor
+/// under a name, an index or a Symbol, on an array, a rest array, a typed
+/// array and an arguments object.
+#[test]
+fn an_access_under_an_unknown_key_runs_every_accessor() {
+    let get = "{ get(this: any) { this[0] = unknown(); return 1; }, configurable: true }";
+    let rest = "function mk(...r: any[]) { return r; } const o: any = mk(new V());";
+    let end = "console.log(o[0].witness());";
+    for birth in [ARR, rest] {
+        for k in ["\"zork\"", "\"3\"", "Symbol.for(\"q\")", "Symbol()"] {
+            let define = format!("Object.defineProperty(Array.prototype, {k}, {get});");
+            for lookup in [
+                "function r(q: any, k: any) { return q[k]; } console.log(r(o, unknown()));",
+                "console.log(Reflect.get(o, unknown()));",
+            ] {
+                lost(&define, birth, lookup, end);
+            }
+        }
+    }
+    let args = "function mk(..._: any[]) { return arguments; } const o: any = mk(new V());";
+    let define = format!("Object.defineProperty(Object.prototype, \"constructor\", {get});");
+    lost(&define, args, "console.log(o[unknown()]);", end);
+    let get = "{ get(this: any) { this.a = unknown(); return 1; }, configurable: true }";
+    let ta = "const o: any = new Uint8Array(4); o.a = new V();";
+    for k in ["\"zork\"", "Symbol()"] {
+        let define = format!("Object.defineProperty(Uint8Array.prototype, {k}, {get});");
+        lost(
+            &define,
+            ta,
+            "console.log(o[unknown()]);",
+            "console.log(o.a.witness());",
+        );
+    }
+}
+
+/// The accessors an access under a key of each shape runs: [[Get]] and
+/// [[Set]] ask for one property key (10.1.8.1, 10.1.9.2) at every link of the
+/// chain, `in` and `delete` call none (10.1.7.1, 10.1.10.1). The getter
+/// writes a field of the object the receiver holds, and the end reads that
+/// field off the object itself: no chain is asked for it.
+/// Rows: the access key; columns: the accessor's key (an index, a name, a
+/// Symbol, an unknown String, an unknown value). `+` it runs, `.` it does
+/// not, `~` it does not and the analysis runs it.
+fn key_table(birth: &str, holder: &str, lookup: impl Fn(&str) -> String, rows: [&str; 8]) {
+    const KEYS: [&str; 8] = [
+        "process.argv.length",
+        "\"\" + process.argv.length",
+        "process.argv[2]",
+        "S",
+        "T",
+        "unknown()",
+        "\"length\"",
+        "\"zork\"",
+    ];
+    const ACCS: [&str; 5] = ["\"3\"", "\"zork\"", "S", "key(\"zo\", \"rk\")", "unknown()"];
+    for (k, row) in KEYS.iter().zip(rows) {
+        for (a, want) in ACCS.iter().zip(row.chars()) {
+            let look = lookup(k);
+            let half = match look.contains("= 5") {
+                true => "set(this: any, x: any) { this[0].f = unknown(); }",
+                false => "get(this: any) { this[0].f = unknown(); return () => 1; }",
+            };
+            let src = format!(
+                "{CELL}class H {{ f: any = new V(); }} const v: any = new H();
+                const S = Symbol.for(\"q\"); const T = Symbol();
+                {birth}
+                Object.defineProperty({holder}, {a}, {{ {half}, configurable: true }});
+                {look} console.log(v.f.witness());"
+            );
+            match want {
+                '+' => assert!(!proven(&src), "{k} runs {a}: {look}"),
+                '.' => assert!(proven(&src), "{k} runs no {a}: {look}"),
+                _ => {}
+            }
+        }
+    }
+}
+
+const HELD: &str = "const o: any = [v];";
+const MADE: &str = "const P0: any = {}; const o: any = Object.create(P0); o[0] = v;";
+
+#[test]
+fn a_read_runs_the_accessors_its_key_may_name() {
+    let rows = [
+        "+.~++", "+.~++", "++~++", "..+~+", "..~~+", "+++++", ".....", ".+~++",
+    ];
+    key_table(
+        HELD,
+        "Array.prototype",
+        |k| format!("console.log(o[{k}]);"),
+        rows,
+    );
+    let rows = [
+        "+~~++", "+~~++", "++~++", "..+~+", "...~+", "+++++", "...~~", ".+.++",
+    ];
+    key_table(MADE, "P0", |k| format!("console.log(o[{k}]);"), rows);
+}
+
+#[test]
+fn a_store_runs_the_setters_its_key_may_name() {
+    let rows = [
+        "+~~++", "+~~++", "++~++", "..+~+", "..~~+", "+++++", ".....", ".+~++",
+    ];
+    key_table(HELD, "Array.prototype", |k| format!("o[{k}] = 5;"), rows);
+    let rows = [
+        "+~~++", "+~.++", "++.++", "..+~+", "...~+", "+++++", "...~~", ".+.++",
+    ];
+    key_table(MADE, "P0", |k| format!("o[{k}] = 5;"), rows);
+}
+
+#[test]
+fn a_method_call_runs_the_getters_its_key_may_name() {
+    let rows = [
+        "+~~++", "+~~++", "++~++", "~.+~+", "~.~~+", "+++++", "..~~~", "~+~++",
+    ];
+    key_table(HELD, "Array.prototype", |k| format!("o[{k}]();"), rows);
+}
+
+#[test]
+fn other_accesses_run_the_accessors_their_key_may_name() {
+    let destructured = |k: &str| format!("const {{ [{k}]: q }} = o; console.log(q);");
+    let rows = [
+        "+.~++", "+.~++", "++~++", "..+~+", "..~~+", "+++++", ".....", ".+~++",
+    ];
+    key_table(HELD, "Array.prototype", destructured, rows);
+    // A record the runtime made is an array-like holder of its own.
+    let json = "const o: any = JSON.parse(\"[1]\"); o[0] = v;";
+    let rows = [
+        "~~~~~", "~~~~~", "~+~~~", "~~~~~", "~~~~~", "~+~~~", "~~~~~", "~~~~~",
+    ];
+    key_table(
+        json,
+        "Array.prototype",
+        |k| format!("console.log(o[{k}]);"),
+        rows,
+    );
+    let rest = "function mk(...r: any[]) { return r; } const o: any = mk(v);";
+    key_table(
+        rest,
+        "Array.prototype",
+        |k| format!("console.log(Reflect.get(o, {k}));"),
+        rows,
+    );
+    let none = [
+        "~~~~~", "~~~~~", ".....", "~~~~~", "~~~~~", ".....", "~~~~~", "~~~~~",
+    ];
+    key_table(
+        HELD,
+        "Array.prototype",
+        |k| format!("console.log(({k}) in o);"),
+        none,
+    );
+    key_table(
+        HELD,
+        "Array.prototype",
+        |k| format!("console.log(delete o[{k}]);"),
+        none,
+    );
+    // An iteration reads each index below the length: a hole asks the chain.
+    let hole = "const o: any = [v, , 1];";
+    let index = ["+.~++", "", "", "", "", "", "", ""];
+    for look in [
+        "for (const x of o) console.log(x);",
+        "console.log([...o]);",
+        "console.log(Math.max(...o));",
+        "const [x, y] = o; console.log(y);",
+    ] {
+        key_table(hole, "Array.prototype", |_| look.into(), index);
+    }
+}
