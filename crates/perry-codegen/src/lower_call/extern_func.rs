@@ -36,6 +36,18 @@ enum PointerForm {
     Array,
 }
 
+/// The type the declaration gives the argument at `idx`.
+fn declared_type(params: &[HirType], idx: usize) -> Option<&HirType> {
+    match params.last() {
+        Some(HirType::Generic { base, type_args })
+            if base == perry_hir::types::REST_PARAMETER && idx + 1 >= params.len() =>
+        {
+            type_args.first()
+        }
+        _ => params.get(idx),
+    }
+}
+
 /// What a parameter declared as `ty` takes, also when it may be left out.
 fn declared_form(ty: &HirType) -> Option<PointerForm> {
     match ty {
@@ -1129,7 +1141,7 @@ pub fn try_lower_extern_func_call(
             .iter()
             .enumerate()
             .map(|(idx, arg)| {
-                let declared = ext_param_types.get(idx).and_then(declared_form);
+                let declared = declared_type(ext_param_types, idx).and_then(declared_form);
                 declared.or_else(|| {
                     if is_string_expr(ctx, arg) {
                         Some(PointerForm::Text)

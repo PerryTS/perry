@@ -240,6 +240,25 @@ fn a_declared_array_parameter_is_its_elements_whatever_the_argument_is_proven_to
 }
 
 #[test]
+fn each_argument_of_a_declared_rest_parameter_takes_the_form_of_one() {
+    let rest = |of| Type::Generic {
+        base: perry_hir::types::REST_PARAMETER.to_string(),
+        type_args: vec![of],
+    };
+    let call = |of| {
+        let args = vec![Expr::Integer(1), object("a"), object("b")];
+        let ir = call_with("vendor_all", vec![Type::Number, rest(of)], args);
+        let line = call_line(&ir, "vendor_all").to_string();
+        (
+            line.matches("ptr ").count(),
+            line.matches("double ").count(),
+        )
+    };
+    assert_eq!(call(Type::String), (2, 1));
+    assert_eq!(call(Type::Number), (0, 3));
+}
+
+#[test]
 fn a_declared_perry_call_may_leave_out_arguments() {
     let ir = call_with(
         "perry_background_register_task",
