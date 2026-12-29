@@ -795,8 +795,10 @@ pub fn named(word: u64, f: &mut dyn FnMut(Cell, Form)) {
 #[inline]
 pub(crate) fn named_as(word: u64, tagged_pointers: bool, f: &mut dyn FnMut(Cell, Form)) {
     // A growing string does not store the address of its cell as it is.
+    let mut boxed = 0;
     if crate::value::is_heap_ref_bits(word) {
         let a = crate::value::heap_ref_addr(word);
+        boxed = a;
         if let Some(cell) = super::cell_of(a) {
             if cell.header as usize + 8 == a {
                 f(cell, Form::Boxed);
@@ -809,7 +811,7 @@ pub(crate) fn named_as(word: u64, tagged_pointers: bool, f: &mut dyn FnMut(Cell,
     }
     let sabotage = sabotage();
     for a in raw_candidates(word, tagged_pointers) {
-        if a == 0 {
+        if a == 0 || a == boxed {
             continue;
         }
         raw(a, false, sabotage, f);
