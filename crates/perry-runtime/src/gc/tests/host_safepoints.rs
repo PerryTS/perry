@@ -255,3 +255,99 @@ fn rearm_after_idle_eden(discharge: Discharge) -> (Rearm, usize) {
     .join()
     .unwrap()
 }
+
+/// A rooted young string, garbage around it, and a nursery cap that is due.
+fn young_pressure() -> usize {
+    let live = live_test_string(b"live across a deferred young collection");
+    js_shadow_slot_set(0, string_bits(live));
+    for _ in 0..6_000 {
+        let _ = young_leaf();
+    }
+    policy::set_safepoint_pending(false);
+    live
+}
+
+fn assert_collected_once(before: u64, live: usize, dead: usize, at: &str) {
+    assert_eq!(gc_collection_count(), before + 1, "{at}: one collection");
+    assert!(collection_reached(live), "{at}: the rooted string");
+    assert_eq!(cell_generation(dead), None, "{at}: the garbage");
+    assert_eq!(js_shadow_slot_get(0), string_bits(live));
+}
+
+/// A host safepoint has no precise roots to offer the nursery cap: it arms the
+/// next precise safepoint and collects nothing. Red control: drop the
+/// `defer_nursery_cap_to_precise_safepoint()` call of `gc_budgeted_start_or_step`.
+#[test]
+fn a_host_safepoint_hands_the_nursery_cap_to_the_next_precise_safepoint() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _pacing = policy::force_moving_gc_pacing();
+    let _scan = ConservativeScanDisabledGuard::new();
+    reset_old_reclaim_pressure();
+    let live = young_pressure();
+    let dead = young_leaf();
+    let _cap = policy::ScavengeNurseryCapTestGuard::due_at_bytes(1);
+    let before = gc_collection_count();
+    let deferrals = instruments::budgeted_step_nursery_cap_deferrals();
+
+    assert_eq!(gc_runtime_safepoint().status, JS_GC_STEP_STATUS_IDLE);
+    assert_eq!(gc_collection_count(), before);
+    assert!(!gc_budgeted_cycle_active());
+    assert!(instruments::budgeted_step_nursery_cap_deferrals() > deferrals);
+    assert!(GC_SAFEPOINT_PENDING.with(|pending| pending.get()));
+
+    assert!(gc_safepoint_moving_minor());
+    assert_collected_once(before, live, dead, "precise safepoint");
+    assert!(!GC_SAFEPOINT_PENDING.with(|pending| pending.get()));
+}
+
+/// Both pumps of the event loop end at a boundary that collects what is due,
+/// also when no callback was queued. Red control: drop the
+/// `finish_gc_boundary()` call of the matching path in `run_microtasks`.
+#[test]
+fn every_microtask_pump_collects_at_its_boundary() {
+    let pumps: [(&str, extern "C" fn() -> i32); 2] = [
+        (
+            "event loop, nothing queued",
+            crate::promise::js_promise_run_microtasks_event_loop,
+        ),
+        ("full pump", crate::promise::js_promise_run_microtasks),
+    ];
+    for (name, pump) in pumps {
+        let _guard = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _pacing = policy::force_moving_gc_pacing();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_old_reclaim_pressure();
+        assert!(crate::promise::microtasks::empty_checkpoint_eligible_for_test());
+        let live = young_pressure();
+        let dead = young_leaf();
+        let _cap = policy::ScavengeNurseryCapTestGuard::due_at_bytes(1);
+        let before = gc_collection_count();
+        assert_eq!(pump(), 0, "{name}: no callback ran");
+        assert_collected_once(before, live, dead, name);
+    }
+}
+
+/// The stdlib pump runs below native frames, so it only arms the precise
+/// safepoint; the microtask pump that follows it in the loop collects. Red
+/// control: drop the `gc_runtime_safepoint_poll()` call of `js_run_stdlib_pump`.
+#[test]
+fn the_stdlib_pump_arms_the_safepoint_for_the_next_boundary() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _pacing = policy::force_moving_gc_pacing();
+    let _scan = ConservativeScanDisabledGuard::new();
+    reset_old_reclaim_pressure();
+    let live = young_pressure();
+    let dead = young_leaf();
+    let _cap = policy::ScavengeNurseryCapTestGuard::due_at_bytes(1);
+    let before = gc_collection_count();
+
+    crate::stdlib_pump::js_run_stdlib_pump();
+    assert_eq!(gc_collection_count(), before);
+    assert!(GC_SAFEPOINT_PENDING.with(|pending| pending.get()));
+
+    crate::promise::js_promise_run_microtasks_event_loop();
+    assert_collected_once(before, live, dead, "the boundary after the pump");
+}
