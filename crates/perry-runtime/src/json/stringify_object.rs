@@ -651,6 +651,21 @@ pub(super) unsafe fn stringify_object_walk(
                 | crate::object::key_attrs::SUMMARY_ACCESSOR
         }
     };
+    // The keys are the ones present after the object's own `toJSON` lookup.
+    let key_order = if super::member_position::keys_if_moved(
+        ptr as *const crate::ObjectHeader,
+        snapshot_slots(),
+    )
+    .is_some()
+    {
+        key_order
+    } else {
+        let obj = ptr as *const crate::ObjectHeader;
+        crate::object::key_view::present_keys(obj, crate::object::object_keys(obj), key_order)
+    };
+    let actual_fields = key_order
+        .as_ref()
+        .map_or(actual_fields, |order| order.len() as u32);
     buf.push('{');
     let mut first = true;
     // `pos(j)` maps the j-th enumerated slot to its key/field index: spec

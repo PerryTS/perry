@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the real offline CLI and the final CI gate, without compiling Rust."""
+"""Exercise the real offline CLI and its place in lint, without compiling Rust."""
 import json
 import os
 from pathlib import Path
@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
-SCRIPT = ROOT / "scripts/tokio_inventory.py"
+SCRIPT = ROOT / "scripts/check/tokio_inventory.py"
 WORKFLOW = ROOT / ".github/workflows/test.yml"
 CLEAN_LOCK = 'version = 4\n\n[[package]]\nname = "serde"\nversion = "1.0.0"\n'
 DIRTY_LOCK = CLEAN_LOCK + '''
@@ -40,8 +40,8 @@ class TokioGateTests(unittest.TestCase):
             root = Path(directory)
             subprocess.run(["git", "init", "--quiet", str(root)], check=True)
             (root / "Cargo.toml").write_text("[workspace]\nmembers = []\n")
-            scripts = root / "scripts"
-            scripts.mkdir()
+            scripts = root / "scripts/check/baselines"
+            scripts.mkdir(parents=True)
             baseline = scripts / "tokio_inventory.json"
             baseline.write_text(json.dumps({"edges": [], "lockfile": {}, "not_tokio": []}))
             binary = root / "bin"
@@ -86,40 +86,14 @@ alias = { package = "tokio", version = "1", optional = true }
             (nested / "Cargo.lock").write_text(CLEAN_LOCK)
             run(0, "--offline")
 
-    def test_independent_preflight_is_not_optional(self):
-        preflight = job("tokio-ban")
-        self.assertIn("needs: route", preflight)
-        self.assertNotIn("needs: plan", preflight)
-        self.assertIn("github.event_name == 'pull_request'", preflight)
-        self.assertIn("needs.route.outputs.run_core == 'true'", preflight)
-        self.assertIn("scripts/tokio_inventory.py --offline", preflight)
-        self.assertIn("tests/tooling/infrastructure/test_tokio_gate.py", preflight)
-        self.assertNotIn("continue-on-error", preflight)
-        self.assertNotIn("|| true", preflight)
-        self.assertNotIn("cargo ", preflight)
-        self.assertIn("      - tokio-ban\n", job("gate"))
-
-    def test_actual_final_gate_requires_explicit_preflight_success(self):
-        # Run the workflow's actual shell, rather than a Python reimplementation
-        # of its policy. jq is supplied by the Ubuntu runner for this CI check.
-        shell = job("gate").split("        run: |\n", 1)[1]
-        shell = "\n".join(line[10:] for line in shell.splitlines() if line.startswith("          "))
-        for state in ["success", "skipped", "failure", "cancelled", None]:
-            with self.subTest(preflight=state):
-                needs = {
-                    "route": {"result": "success"},
-                    "plan": {"result": "success", "outputs": {
-                        "plan": json.dumps({"jobs": {"wasi_execution": False}})}},
-                    "lint": {"result": "success"},
-                    "wasi-execution": {"result": "skipped"},
-                }
-                if state is not None:
-                    needs["tokio-ban"] = {"result": state}
-                result = subprocess.run(["bash", "-c", shell], capture_output=True, text=True,
-                                        env={**os.environ, "NEEDS": json.dumps(needs), "TIER": "pr"},
-                                        timeout=30)
-                self.assertEqual(result.returncode, 0 if state == "success" else 1,
-                                 result.stdout + result.stderr)
+    def test_the_ban_is_a_step_of_lint(self):
+        lint = job("lint")
+        for command in ("scripts/check/tokio_inventory.py --offline", "tests/tooling/infrastructure/test_tokio_gate.py"):
+            step = next(s for s in re.split(r"(?m)^      - ", lint) if command in s)
+            self.assertIn("!cancelled()", step)
+            self.assertNotIn("continue-on-error", step)
+            self.assertNotIn("|| true", step)
+        self.assertIn("      - lint\n", job("gate"))
 
 
 if __name__ == "__main__":

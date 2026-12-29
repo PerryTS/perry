@@ -5,7 +5,7 @@
 //! is a sibling of `mod.rs`, so every relative path resolves identically.
 
 // ---------------------------------------------------------------------------
-// The per-module migration ledger (RFC step 3).
+// The per-module migration ledger.
 //
 // "Migrate one family at a time [...] `#[deny]` the escape hatch per-module as
 // each module finishes, so migrated code cannot regress." Rust has no attribute

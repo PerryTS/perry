@@ -209,13 +209,13 @@ pub(super) fn run(
             .collect(),
         &ctx.cache_dir,
         activation,
-        super::super::program_facts::native_externs(&ctx.native_libraries),
+        super::super::program_facts::native_functions(ctx)?,
         // perry installs the Node-API host, the only loader of a `.node`
         // file, for a program with an approved native addon.
         !ctx.native_addons.is_empty(),
         host,
         args.target.as_deref(),
-    );
+    )?;
     ctx.analysis_out_of_memory = super::super::facts_memory::take_left_out();
     // A facts phase that claims nothing (production mode past its budget,
     // owner 2026-12-17) leaves the program as the pass off has it: the

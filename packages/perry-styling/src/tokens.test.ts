@@ -1,4 +1,4 @@
-// tokens.test.ts — regression test for the `borderWidth` design token.
+// tokens.test.ts — the theme that generateTheme() writes from the tokens.
 //
 // Perry's compiler doesn't (yet) ship a test runner for this package, so this
 // follows the same pattern used across the repo's tests/fixtures/programs/*.ts gap tests:
@@ -46,10 +46,19 @@ assertEqual(tokens.borderWidth["lg"], 4, "borderWidth.lg");
 
 // 2. generateTheme() must emit borderWidth in both the PerryTheme interface
 //    and the emitted `theme` object literal — matching the documented
-//    PerryTheme/ResolvedTheme shape in docs/src/ui/theming.md.
+//    PerryTheme/ResolvedTheme shape in packages/perry-styling/src.
 const output = generateTheme(tokens, {}, {});
 
 assertContains(output, "borderWidth: { none: number; thin: number; md: number; lg: number; };", "PerryTheme.borderWidth field type");
 assertContains(output, "borderWidth: { none: 0, thin: 0.5, md: 2, lg: 4 },", "theme.borderWidth value");
 
 console.log("PASS: borderWidth flows through parseTokens() -> generateTheme()");
+
+// 3. The generated file must be valid TypeScript, with the original colour as
+//    a comment behind each value and without one.
+new Bun.Transpiler({ loader: "ts" }).transformSync(output);
+new Bun.Transpiler({ loader: "ts" }).transformSync(
+  generateTheme(parseTokens(JSON.stringify({ colors: { a: "#000", b: "#fff" } })), { a: "#000", b: "#fff" }, {}),
+);
+
+console.log("PASS: the generated theme is valid TypeScript");

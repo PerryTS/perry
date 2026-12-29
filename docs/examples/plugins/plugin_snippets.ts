@@ -1,5 +1,5 @@
-// demonstrates: plugin-side perry/plugin API used in docs/src/plugins/{creating-plugins,hooks-and-events}.md
-// docs: docs/src/plugins/creating-plugins.md
+// demonstrates: plugin-side perry/plugin API used in docs/src/plugins/overview.md
+// docs: docs/src/plugins/overview.md
 // platforms: macos, linux, windows
 // run: false
 

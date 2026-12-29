@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-spec = importlib.util.spec_from_file_location("runtime_size_budget", ROOT / "scripts/runtime_size_budget.py")
+spec = importlib.util.spec_from_file_location("runtime_size_budget", ROOT / "scripts/check/runtime_size_budget.py")
 budget = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(budget)
 

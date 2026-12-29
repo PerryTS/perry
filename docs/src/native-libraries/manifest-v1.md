@@ -1,281 +1,58 @@
-# `perry.nativeLibrary` manifest — spec v1
+# The Manifest of a Native Binding
 
-> **New here?** Start with [Native Bindings — Overview](overview.md)
-> for the architectural picture and the
-> [Authoring Guide](authoring-guide.md) for a step-by-step that uses
-> this manifest. This page is reference-grade detail.
-
-This page is the authoritative spec for the `perry.nativeLibrary`
-field a native-bindings package declares in its `package.json`. The
-Perry compiler reads this manifest at resolve time and uses it to:
-
-1. Decide whether the import is "native" (calls into a Rust
-   `staticlib`) vs. plain TypeScript / JavaScript.
-2. Map TypeScript-side function calls onto the right
-   `extern "C"` symbol with the right calling convention.
-3. Pull the right `.a` archive into the link line, with the right
-   frameworks / system libs / pkg-config dependencies for the
-   user's compile target.
-
-A companion JSON schema lives at
-[`docs/api/manifest.schema.json`](../../api/manifest.schema.json) for
-editor validation.
-
-## Versioning
-
-The schema is versioned via the `abiVersion` field. Every wrapper
-declares which `perry-ffi` ABI it was built against:
+A package with native code describes it under `perry.nativeLibrary` in its `package.json`: which
+functions the library has, how values are passed, and what to link on each system. This page is
+the reference; [Write a native binding](authoring-guide.md) shows how to start.
 
 ```json
 {
+  "name": "@example/hash",
+  "version": "1.0.0",
   "perry": {
     "nativeLibrary": {
-      "abiVersion": "0.5",
-      "...": "..."
-    }
-  }
-}
-```
-
-The `perry` binary refuses to load a wrapper whose declared
-`abiVersion` admits no manifest ABI that build implements (see
-[`abiVersion`](#abiversion) below).
-
-**Transitional rule for the v0.5.x cycle**: missing `abiVersion`
-is allowed but emits a warning naming the package and pointing at
-this spec. From v0.6.0 onwards it becomes a hard error.
-
-See [`docs/src/native-libraries/abi.md`](abi.md) for what the v0.5
-ABI surface actually contains.
-
-## Top-level shape
-
-```jsonc
-{
-  "perry": {
-    "nativeLibrary": {
-      // Required from v0.6.0; warning-only in v0.5.x.
-      "abiVersion": "0.5",
-
-      // FFI function declarations — what TypeScript-side
-      // call sites bind to. See "Functions" below.
+      "abiVersion": "0.6",
       "functions": [
-        { "name": "js_my_thing", "params": ["string"], "returns": "string" }
+        { "name": "js_hash_fast", "params": ["bytes"], "returns": "u32" },
+        { "name": "js_hash_file", "params": ["string"], "returns": "promise" }
       ],
-
-      // Per-target build configuration. Optional; if omitted, no
-      // crate is built and the wrapper is purely a `.d.ts`-style
-      // declaration of pre-built symbols (rare).
       "targets": {
-        "macos":     { "...": "..." },
-        "ios":       { "...": "..." },
-        "linux":     { "...": "..." },
-        "windows":   { "...": "..." },
-        "android":   { "...": "..." },
-        "web":       { "...": "..." },
-        "harmonyos": { "...": "..." },
-        "tvos":      { "...": "..." },
-        "watchos":   { "...": "..." },
-        "visionos":  { "...": "..." }
+        "macos":   { "crate": "native", "lib": "libexample_hash.a" },
+        "linux":   { "crate": "native", "lib": "libexample_hash.a", "libs": ["m"] },
+        "windows": { "prebuilt": "./prebuilt/windows/example_hash.lib" }
       }
     }
   }
 }
 ```
 
+A [JSON schema](https://github.com/PerryTS/perry/blob/main/docs/api/manifest.schema.json) checks it
+in an editor. `perry native validate` checks it against the library.
+
 ## `abiVersion`
 
-Semver string (e.g. `"0.6"`, `"0.5"`, `"^0.5"`).
+The version of the types on this page that the package uses. It is not the version of Perry.
 
-The manifest ABI is a `major.minor` version: the parameter and return
-descriptors this page lists, with the `perry-ffi` major.minor of the same
-number. It is not the version of the `perry` compiler. Each Perry build
-implements one current ABI and still loads a range of older ones:
-
-| ABI | Adds |
+| Version | Types |
 |---|---|
-| 0.5 | every descriptor not listed below |
-| 0.6 | `bytes`, `number?` / `f64?` (current) |
+| `"0.5"` | All but those below |
+| `"0.6"` | Also `bytes`, `f64?` and `number?` |
 
-The compiler reads `abiVersion` as a range; a bare version gets a caret, as
-in Cargo, so under major 0 `"0.5"` means `0.5.x` and `"0.6"` means `0.6.x`.
-The patch carries no ABI meaning. The range must admit an ABI this build
-loads (today 0.5 and 0.6); the wrapper then gets the newest one it admits.
-A descriptor newer than that ABI is an error, so a wrapper that uses
-`bytes` declares `"0.6"`. A missing `abiVersion` is read as the oldest ABI
-the build loads.
-
-A range that admits none aborts compilation with:
-
-```
-error: native library `<package>` declares native ABI "0.7", but this Perry
-       build implements native ABI 0.6 and loads packages declaring ABI 0.5
-       through 0.6. Update Perry or the package.
-```
-
-## `programAccess`
-
-Optional. The one value is `"handed"`: the library reaches program values
-only through what its calls are handed, that is its `jsvalue`, `ptr` and
-`promise` arguments and the arguments of closures it was handed. A `bytes` or
-`f64?` argument hands nothing: the library gets the bytes or the number, never
-the value they came from, so the compiler keeps every fact about that value
-across the call. Declare a byte argument the library only reads as `bytes` and
-an optional number as `f64?`, not as `ptr` or `jsvalue`. It looks up no property by name,
-reads no global and calls nothing it was not handed.
-
-With the declaration the compiler treats what a call returns, settles its
-promise with or throws as a value the library made or was handed. Without
-it the library is unknown code: a call that passes or returns a `jsvalue`
-can reach any object of the program.
-
-The declaration is verified when the library is linked. The compiler follows
-the references from the archive's entry points and checks every runtime
-entry they reach. An entry that runs a property lookup, reads a global or
-calls by name (for example `js_object_get_field_by_name`,
-`js_runtime_state_key_get`, `js_json_stringify`), or one that is no part of
-the `perry-ffi` surface, is a compile error that names the entry and the
-function it is reached from. Any other value of the key is an error too.
-
-A runtime entry here is any `js_*` / `perry_*` symbol, or an import that the
-runtime archives of the link define. The runtime archives also define names
-that are no part of the runtime: the C math names (`acos`, `pow`, ...), the
-compiler's arithmetic helpers and the C libraries they bundle. Such an import
-is decided by the code it resolves to, followed the same way through the
-runtime archives: it is allowed when that code refers to no storage (nothing
-writable, nothing thread-local) and to no `js_*` / `perry_*` entry but an
-allowed one, so it computes from its arguments only. The walk ends at the
-panic handler: the runtime is built with `panic = "abort"`, so a panic (a
-failed bounds check in a math kernel) ends the process. One that keeps state,
-for example a bundled allocator, is refused. An import that no runtime
-archive defines is the system's and is not checked.
-
-The allowed `js_*` / `perry_*` entries make ordinary
-objects, Arrays, Errors, Promises and byte views, each with its intrinsic
-prototype. `js_object_alloc` takes a class id, which can select a class of
-the program, and `js_array_push` runs the `push` of a Proxy or of an Array
-subclass it is given, so neither is allowed; `js_object_alloc_with_shape`
-and `js_array_alloc` are. A shared object cannot be verified and is refused.
+Perry loads both. It is a version range as in Cargo: `"0.5"` means `0.5.x`. The build stops if Perry
+does not know the version, or if a function uses a type that is newer than the version. Without
+`abiVersion` Perry assumes `0.5` and prints a warning.
 
 ## `functions`
 
-Array of function declarations. Each entry binds a TypeScript-visible
-name to an `extern "C"` symbol exported by the wrapper's staticlib.
+| Field | What it is |
+|---|---|
+| `name` | The name of the function in the library |
+| `params` | The type of each argument |
+| `returns` | The type of the result |
 
-| Field    | Type            | Required | Notes                                         |
-|----------|-----------------|----------|-----------------------------------------------|
-| `name`   | string          | yes      | Symbol name (Perry prepends an underscore on macOS). |
-| `params` | ABI descriptor[] | yes     | Parameter ABI descriptors — see "Param types" below. |
-| `returns`| ABI descriptor   | yes     | Return ABI descriptor — see "Return types" below. |
+A type is a word such as `"u32"`, or an object such as `{ "kind": "promise", "result": "string" }`.
+It says how the value reaches the native function. In TypeScript a `u32` is still a `number`.
 
-ABI descriptors describe the native calling convention, not the
-TypeScript type system. Perry keeps three layers separate:
-
-- JS-visible values (`number`, `string`, opaque handles, promises)
-- native ABI descriptors in the manifest (`f32`, `usize`, `buffer+len`)
-- lowered LLVM/C ABI slots (`double`, `i64`, `ptr`, etc.)
-
-Existing string spellings remain valid. The canonical descriptor
-vocabulary is:
-
-```text
-jsvalue, string, json, bool, i8, i16, i32, i64, i64_str,
-u8, byte, u16, u32, u64, isize, usize, f32, f64, number, f64?, number?,
-ptr, buffer_len, buffer+len, bytes, handle<T>,
-promise<T>, pod, void
-```
-
-`number` is a compatibility alias for `f64` and `number?` for `f64?`; `js_value` and `boolean`
-are compatibility aliases for `jsvalue` and `bool`. Bare `handle` is
-the same as an untyped `handle<T>`. Bare `promise` is the same as
-`promise<jsvalue>`. Unlike handles and promises, `pod` has no
-string-only spelling; use object form so the field order and scalar ABI
-types are explicit. `json` is parameter-only: it serializes its argument
-with `JSON.stringify` at the callsite and passes the result in a
-`string`-shaped slot (see "Param types").
-
-Descriptors with metadata may also use object form:
-
-```json
-{ "kind": "handle", "type": "MyThing" }
-{
-  "kind": "handle",
-  "type": "MyThing",
-  "ownership": "owned",
-  "nullable": true,
-  "thread": "creator",
-  "finalizer": "my_thing_free",
-  "debugName": "MyThing"
-}
-{ "kind": "promise", "result": "jsvalue" }
-{ "kind": "promise", "result": "void", "rejects": "error" }
-{ "kind": "buffer+len" }
-{
-  "kind": "pod",
-  "name": "Packet",
-  "source": "./src/native.ts#Packet",
-  "fields": [
-    { "name": "tag", "type": "u8" },
-    { "name": "count", "type": "usize" },
-    { "name": "weight", "abi": { "kind": "f32" } }
-  ]
-}
-```
-
-Structured handles are GC-managed Perry native handle objects on the
-JavaScript side. They are opaque and branded; user code cannot forge a
-valid handle by passing a number or ordinary object. Use `"ptr"` only
-when you intentionally want the raw pointer payload escape hatch.
-
-Handle fields:
-
-| Field | Values | Default | Notes |
-|---|---|---|---|
-| `type` | string | untyped | Branded handle type. Legacy `"handle<T>"` maps here. |
-| `ownership` | `"borrowed"` / `"owned"` | `"borrowed"` | Owned return handles may run a native finalizer. Params may not declare finalizers. |
-| `nullable` | boolean | `false` | Nullable handles may wrap a null resource pointer and unwrap to `0`. Non-null descriptors reject null handles. |
-| `thread` | `"any"` / `"main"` / `"creator"` | `"any"` | Runtime validation rejects use from the wrong thread. |
-| `finalizer` | symbol string | none | Valid only on owned return handles. The symbol must have `void(ptr, ptr)` ABI and must not call Perry JS APIs during GC. |
-| `debugName` | string | `type` or `"handle"` | Stored inline for diagnostics. |
-
-POD descriptors are parameter-only. A POD parameter describes one
-closed JavaScript object shape that Perry can copy into verifier-backed
-C-layout storage and pass to native code as a pointer. The `fields`
-array is ordered, and field order is part of the ABI. Each field must
-have a non-empty `name` and exactly one of `type` or `abi`.
-
-Instead of repeating the record, `source` may reference an exported
-`pod<T>` alias in the same package:
-
-```json
-{ "kind": "pod", "source": "./src/native.ts#Packet" }
-```
-
-The path must be package-relative and cannot escape the package. Perry derives
-the ordered fields from source during compilation and `perry native validate`.
-When both `source` and `fields` are present, they must match recursively;
-width, signedness, field order, and nested-record drift are reported before
-native code is called. A source without `#ExportName` uses the descriptor's
-`name`. The referenced declaration must be an exported, non-generic `pod<T>`
-alias whose record is closed and contains no optional, managed, or pointerful
-fields.
-
-POD field types are restricted to numeric ABI scalars that have stable
-C layout:
-
-```text
-i8, i16, i32, i64, u8, byte, u16, u32, u64, isize, usize,
-f32, f64, number, buffer_len, handle_id, nested pod
-```
-
-`byte` aliases `u8`, `number` aliases `f64`, and `buffer_len` is a `u32`
-byte-length scalar. `handle_id` is a pointer-free integer identifier; it is
-not an owned or borrowed `handle`.
-Dynamic or pointerful descriptors such as `jsvalue`, `string`, `json`,
-`bool`, `ptr`, `buffer+len`, `handle`, `promise`, and
-`void` are rejected in POD fields.
-
-### Param types
+### Arguments
 
 | Manifest descriptor | Maps to Rust signature | TypeScript callsite view |
 |---|---|---|
@@ -305,7 +82,9 @@ Dynamic or pointerful descriptors such as `jsvalue`, `string`, `json`,
 | `"promise"` / `"promise<T>"` | `i64` promise handle | `Promise` handle metadata |
 | `{ "kind": "pod", ... }` | pointer to C-layout record storage | one object-shaped argument |
 
-### Return types
+An argument that does not fit an integer type throws an error, it is never cut off.
+
+### Results
 
 | Manifest descriptor | Rust signature | TypeScript view |
 |---|---|---|
@@ -332,298 +111,149 @@ Dynamic or pointerful descriptors such as `jsvalue`, `string`, `json`,
 | `"promise"` / `"promise<T>"` | `-> i64` | JavaScript `Promise` |
 | `"void"` | `-> ()` | `undefined` |
 
-Signed and unsigned 64-bit returns (including `isize`/`usize`) are checked
-before becoming a TypeScript `number`. A value outside JavaScript's exact
-safe-integer range throws a `RangeError`; Perry never silently rounds it.
+A 64-bit result that a `number` cannot hold exactly throws a `RangeError`.
 
-> Note on `"string"` vs. `"i64_str"`: both produce a string on the
-> TypeScript side, but they differ in how Rust returns the pointer.
-> Use `"string"` / `"ptr"` when your `extern "C" fn` is declared
-> `-> *const u8` (or `*const StringHeader`); use `"i64_str"` when
-> it's `-> i64` and the value happens to be a `StringHeader` address
-> (closes [#222]).
+### Handles
 
-`"void"` is valid only as a return descriptor. `"buffer+len"`,
-`"f64?"`, `"json"` and `{ "kind": "pod", ... }` are valid only as parameter
-descriptors:
-`"buffer+len"` expands one JavaScript argument into two native ABI
-slots, while `pod` lowers one object-shaped argument to a pointer to
-verifier-backed C-layout storage.
+A handle is an object without fields that stands for something on the native side. A program cannot
+make one up. Instead of the word `"handle"` you can write an object:
 
-> Note on `"json"`: the callsite runs the JavaScript argument through
-> `JSON.stringify` and passes the resulting `*const StringHeader` in a
-> single ABI slot — the exact wire shape of a `"string"` param, so the
-> native side reads it with `read_string` and `serde_json`-deserializes
-> it unchanged (no binding Rust change versus a `"string"` param). Use it
-> for descriptor-object arguments where `"string"` would reject the live
-> object. It is opt-in and param-only, so real-string `"string"` params
-> keep their strict non-string-rejecting check.
+| Field | Values | Default | What it does |
+|---|---|---|---|
+| `type` | a name | none | Handles of another type are refused |
+| `ownership` | `"borrowed"`, `"owned"` | `"borrowed"` | An owned result can have a `finalizer` |
+| `finalizer` | a function name | none | Frees the thing once the program no longer uses the handle. Only for owned results |
+| `nullable` | `true`, `false` | `false` | Allow a null pointer |
+| `thread` | `"any"`, `"main"`, `"creator"` | `"any"` | Refuse use on another thread |
+| `debugName` | a name | the type | Name in error messages |
 
-Native-only numeric descriptors (`i8` through `i64`, `u8` through `u64`,
-`isize`, `usize`, `f32`,
-`buffer_len`) render as TypeScript `number`. Handles remain opaque
-GC-managed values, even though native functions still receive and
-return raw `i64` resource pointers at the ABI boundary. POD parameters
-remain ordinary JavaScript objects at the boundary; guarded hot paths
-may pass native record storage directly, and dynamic values fall back to
-validated object-field materialization.
-Promises remain JavaScript promises; the optional `promise<T>` result
-metadata is currently recorded in compiler proof artifacts rather
-than changing the runtime ABI.
+The finalizer has the C type `void (void *, void *)`. It runs during garbage collection, so it must
+only free native memory and never call Perry.
 
-A library that settles its promises with perry-ffi's `reject_string` may
-say what a rejection is: `{ "kind": "promise", "result": "void", "rejects":
-"error" }`. The rejection is then an `Error` made from a message
-(`Error.prototype`, own `message` and `stack`, no `code`). The default,
-`"any"`, says nothing. It is valid only on a return. The runtime checks the
-reason where the promise is rejected, in every build: any other reason reaches
-the program as a `TypeError` that names the function and the declaration.
-`PERRY_VERIFY_FACTS` builds stop there instead, and check the declared result
-too.
+### Promises
 
-## `targets.<target>`
+`{ "kind": "promise", "result": "void", "rejects": "error" }` says that every rejection comes from
+`reject_string`, so that it is an `Error` with a message and no `code`. If the library rejects with
+something else, the program gets a `TypeError` that names the function. Leave `rejects` out if you
+are not sure.
 
-Per-target build configuration. The `<target>` key is one of:
-`macos`, `ios`, `linux`, `windows`, `android`, `web`, `harmonyos`,
-`tvos`, `watchos`, `visionos`. Simulator variants use the same key
-as their device counterpart (`ios` covers both `ios-simulator` and
-`ios`).
+### Records
 
-| Field           | Type             | Required | Notes |
-|-----------------|------------------|----------|-------|
-| `crate`         | path string      | yes\*    | Path (relative to package.json) to the Cargo crate that produces the staticlib. Required when `prebuilt` is absent. |
-| `lib`           | string           | yes\*    | Library name (without the `lib` prefix or `.a` extension). Required when `prebuilt` is absent. |
-| `frameworks`    | array of string  | no       | Apple-only — system frameworks to pass to `clang -framework` (resolved from the SDK's `System/Library/Frameworks`). |
-| `optionalFrameworks` | array of string | no  | Apple-only — vendored third-party frameworks linked **only** when `frameworksEnv` resolves to a directory containing them. `-framework <name>` per entry. Static frameworks only (see below). Snake_case `optional_frameworks` also accepted. |
-| `frameworksEnv` | string           | no       | Name of an env var that points at the directory holding `optionalFrameworks`. When set + the path is a directory, `-F <dir>` is added to the link line; when unset, the optional frameworks are skipped silently. Snake_case `frameworks_env` also accepted. |
-| `libs`          | array of string  | no       | System libraries to pass to the linker (`-lcurl`, etc.). |
-| `libDirs`       | array of paths   | no       | Extra linker search paths. Emitted before `libs` as `-L<dir>` (or `/LIBPATH:<dir>` on Windows MSVC). Relative entries resolve against `package.json`. |
-| `pkgConfig`     | array of string  | no       | pkg-config package names. The compiler runs `pkg-config --libs` and forwards the output. |
-| `available`     | boolean          | no       | Set `false` when the package intentionally does not ship this target. Perry skips it without requiring `crate` / `lib` / `prebuilt`. |
-| `unavailableReason` | string       | no       | Optional diagnostic text shown when `available: false`. Snake_case `unavailable_reason` also accepted. |
-| `resources`     | array of paths   | no       | Native resource files/directories copied into `NativeLibraries/<package>/` in the target bundle or output staging directory. |
-| `shaderOutputs` | array of paths   | no       | Precompiled shader/resource files copied into `NativeLibraries/<package>/`. Snake_case `shader_outputs` also accepted. |
-| `backends`      | object           | no       | Backend-specific packaging blocks for `metal`, `vulkan`, and `d3d12`; see below. |
-| `swift_sources` | array of paths   | no       | Swift sources to compile via `swiftc` and link in. Used by SwiftUI wrappers. |
-| `metal_sources` | array of paths   | no       | Metal shader sources to compile via `xcrun metal` into `<app>.app/default.metallib`. |
-| `prebuilt`      | path string      | no       | Path (relative to package.json) to a pre-built `.a` archive. When present, Perry uses this instead of running `cargo build`. |
-
-When both `prebuilt` and `crate`/`lib` are absent for the user's
-compile target, the wrapper is silently skipped on that target —
-useful for platform-specific bindings that only exist on macOS, etc.
-
-### Backend packaging (`backends`)
-
-`targets.<target>.backends` describes backend-owned packaging without
-adding app-specific graphics APIs to Perry. The keys are:
-
-| Backend | Valid target keys |
-|---------|-------------------|
-| `metal` | `macos`, `ios`, `tvos`, `watchos`, `visionos` |
-| `vulkan` | `macos`, `linux`, `windows`, `android`, `harmonyos` |
-| `d3d12` | `windows` |
-
-Unsupported combinations fail during manifest parsing or
-`perry native validate`, before any SDK-specific tool is invoked.
-
-Each backend block accepts:
-
-| Field | Type | Notes |
-|-------|------|-------|
-| `available` | boolean | Set `false` to document an intentionally unavailable backend for that target. |
-| `unavailableReason` | string | Optional skip reason. Snake_case alias accepted. |
-| `prebuilt` | path string | Backend-specific archive linked in addition to the target-level archive. |
-| `frameworks` | array of string | Apple framework names for Metal packaging. |
-| `libs` | array of string | System libraries such as `vulkan`, `d3d12`, `dxgi`, `dxguid`. |
-| `libDirs` | array of paths | Extra backend library search paths. |
-| `pkgConfig` | array of string | Backend pkg-config packages. |
-| `shaderSources` | array of paths | Source shaders that require backend tools (`xcrun metal`, `glslc`, `dxc`) when Perry packages them. Snake_case alias accepted. |
-| `shaderOutputs` | array of paths | Precompiled shader outputs (`.metallib`, `.spv`, `.dxil`, `.cso`) copied into the target bundle or output staging directory. Snake_case alias accepted. |
-| `resources` | array of paths | Backend-owned resource files/directories copied into `NativeLibraries/<package>/<backend>/`. |
-| `package` | object | Optional descriptive metadata: `name`, `version`, `kind`. Perry writes it to `NativeLibraries/<package>/<backend>/perry-backend-package.json`; native code owns interpretation. |
-
-Example:
-
-```json
-"targets": {
-  "macos": {
-    "prebuilt": "./prebuilt/macos/libdemo.a",
-    "backends": {
-      "metal": {
-        "frameworks": ["Metal", "QuartzCore"],
-        "shaderSources": ["shaders/default.metal"],
-        "shaderOutputs": ["prebuilt/default.metallib"],
-        "resources": ["resources/metal"],
-        "package": {
-          "name": "demo-metal",
-          "version": "1.0.0",
-          "kind": "metallib"
-        }
-      },
-      "vulkan": {
-        "libs": ["vulkan"],
-        "shaderOutputs": ["prebuilt/default.spv"]
-      }
-    }
-  },
-  "windows": {
-    "prebuilt": "./prebuilt/windows/demo.lib",
-    "backends": {
-      "d3d12": {
-        "libs": ["d3d12", "dxgi", "dxguid"],
-        "shaderOutputs": ["prebuilt/default.dxil"]
-      },
-      "vulkan": {
-        "libs": ["vulkan-1"],
-        "shaderOutputs": ["prebuilt/default.spv"]
-      }
-    }
-  }
-}
-```
-
-For Apple app-bundle targets, Metal shader sources are compiled into
-`default.metallib`. Set `PERRY_XCRUN=/path/to/fake-or-real-xcrun` to
-override tool discovery in tests. Vulkan shader sources are compiled
-with `glslc` into `NativeLibraries/<package>/vulkan/<source>.spv`;
-set `PERRY_GLSLC=/path/to/glslc` to override discovery. D3D12 shader
-sources are compiled with `dxc` into
-`NativeLibraries/<package>/d3d12/<source>.dxil`; set
-`PERRY_DXC=/path/to/dxc` to override discovery. If your shader build
-needs custom profiles, entry points, or flags, ship prebuilt
-`shaderOutputs` from your package build instead.
-
-### Vendored frameworks (`optionalFrameworks` + `frameworksEnv`)
-
-Some Apple SDKs can't be redistributed through npm (licensing) or
-are too large to vendor — GoogleSignIn is the canonical example. For
-these, the wrapper declares the SDK's framework name(s) in
-`optionalFrameworks` and the name of an environment variable in
-`frameworksEnv`. The app developer builds/downloads the framework
-locally, points the env var at the directory holding it, and Perry's
-linker adds `-F <dir>` plus `-framework <name>` for each entry.
-
-```json
-"targets": {
-  "ios": {
-    "crate": "crate-ios",
-    "lib": "perry_google_auth",
-    "optionalFrameworks": ["GoogleSignIn"],
-    "frameworksEnv": "PERRY_GOOGLE_SIGN_IN_FRAMEWORK_DIR"
-  }
-}
-```
-
-```bash
-PERRY_GOOGLE_SIGN_IN_FRAMEWORK_DIR=/path/to/Frameworks \
-  perry compile app.ts --target ios
-```
-
-When the env var is **unset** (or points at a non-directory), the
-optional frameworks are skipped silently. This pairs with a Swift
-bridge guarded by `#if canImport(GoogleSignIn)`: the no-SDK fallback
-compiles and the binary still links, returning a runtime
-"framework not linked" result instead of failing with undefined
-symbols. The same `build.rs` opt-in (`-F $DIR` to `swiftc`) must
-gate the bridge's compile so both halves agree.
-
-**Project-relative `framework_dir` (survives `perry publish`).** The
-env var works for local `perry compile`, but `perry publish` uploads
-the project to a remote build worker where the dev's shell env
-doesn't transfer and an absolute local path wouldn't exist anyway.
-For the round-trip, declare the framework search dir **relative to
-the project root** in `perry.toml`:
-
-```toml
-[google_auth]
-framework_dir = "vendor/google-sign-in/frameworks"   # relative to perry.toml
-```
-
-Perry resolves it to an absolute path and exports it as the
-package's `frameworksEnv` before building the wrapper crate — on the
-local machine **and** on the worker — and `perry publish` forces the
-directory into the upload tarball (even though it holds the static
-archive binary, which the default binary-artifact exclusion would
-otherwise drop). Precedence is **explicit env var > `framework_dir`**,
-so existing local setups are unchanged. Issue #1303.
-
-**Contract — static frameworks only.** `-framework` links the
-archive directly; Perry does **not** embed the `.framework` into
-`<app>.app/Frameworks/` or add an `@executable_path/Frameworks`
-rpath. A dynamic framework would link but fail to load at runtime.
-Vendor a statically-linked `.framework` (or a `.xcframework` slice
-containing a static Mach-O). Embedding dynamic frameworks and their resource
-bundles remains unsupported. Closed issue #1304 implemented the optional
-static-framework link path described above; it does not track dynamic
-embedding.
-
-## Resolution
-
-1. The user writes `import { foo } from "@perryts/iroh"`.
-2. Perry resolves `@perryts/iroh` against `node_modules/`. If a
-   matching directory has a `perry.nativeLibrary` manifest in its
-   `package.json`, **this file's spec applies** and the wrapper is
-   used.
-3. If `node_modules/<name>/` exists *without* a manifest, the import
-   falls through to V8 (existing behavior — TypeScript / JavaScript
-   package).
-4. If no `node_modules` entry matches, Perry consults its
-   built-in well-known bindings table (see #466 Phase 4) — the
-   same spec applies to the bundled wrapper.
-5. None of the above match → resolution error.
-
-A wrapper installed in `node_modules` always beats the well-known
-table — that's how users override a bundled binding with a fork or
-a beta version.
-
-## Reference example
-
-Illustrative minimal package—three FFI functions, two targets. It matches the
-`perry-ext-dotenv` shape:
+A `pod` argument passes an object as a pointer to a C struct. The order of the fields matters:
 
 ```json
 {
-  "name": "@perryts/dotenv",
-  "version": "0.5.0",
-  "perry": {
-    "nativeLibrary": {
-      "abiVersion": "0.5",
-      "functions": [
-        { "name": "js_dotenv_config",      "params": [],          "returns": "number" },
-        { "name": "js_dotenv_config_path", "params": ["string"],  "returns": "number" },
-        { "name": "js_dotenv_parse",       "params": ["string"],  "returns": "string" }
-      ],
-      "targets": {
-        "macos":   { "crate": "native/macos",   "lib": "perry_ext_dotenv" },
-        "linux":   { "crate": "native/linux",   "lib": "perry_ext_dotenv" }
-      }
-    }
+  "kind": "pod",
+  "name": "Packet",
+  "fields": [
+    { "name": "tag", "type": "u8" },
+    { "name": "count", "type": "usize" },
+    { "name": "weight", "type": "f32" }
+  ]
+}
+```
+
+- A field is a number type, `buffer_len`, `handle_id` (a number, not a handle) or another `pod`.
+- `"source": "./src/native.ts#Packet"` takes the fields from an exported
+  [`pod<T>`](../language/native-values.md) type of the package. If you give both, they must agree.
+- A `pod` is for arguments only, as are `json`, `buffer+len` and `f64?`.
+
+## `programAccess`
+
+`"programAccess": "handed"` promises that the library touches only the values that its calls give it.
+Perry can then optimize the rest of the program better. Leave it out if the library reads properties
+by name, uses globals, or calls functions it was not given.
+
+Perry checks the promise when it links: a library that calls a runtime function outside of what is
+allowed stops the build, with the name of that function. The check needs a static library.
+
+An argument that the library only reads should be `bytes`, not `ptr`, and an optional number `f64?`,
+not `jsvalue`: such an argument gives the library no value of the program.
+
+## `targets`
+
+The keys are `macos`, `ios`, `linux`, `windows`, `android`, `web`, `harmonyos`, `tvos`, `watchos` and
+`visionos`. A simulator uses the key of its device. On a system without an entry nothing is linked.
+
+| Field | What it does |
+|---|---|
+| `crate` | Directory of the Rust crate to build |
+| `lib` | File name of the library that the crate makes, such as `libhash.a` or `hash.lib` |
+| `prebuilt` | A ready-made library, used instead of `crate` and `lib` |
+| `libs` | System libraries to link |
+| `libDirs` | Directories to search for them |
+| `pkgConfig` | Packages to ask `pkg-config` for |
+| `frameworks` | Apple frameworks to link |
+| `optionalFrameworks`, `frameworksEnv` | [Frameworks that the user provides](#frameworks-that-the-user-provides) |
+| `available`, `unavailableReason` | `false` says that the package does not support this system, and why |
+| `resources` | Files copied into `NativeLibraries/<package>/` of the app |
+| `shaderOutputs` | The same, for compiled shaders |
+| `backends` | [Settings for a graphics API](#graphics) |
+| `swift_sources` | Swift files to compile. watchOS only |
+| `metal_sources` | Metal shaders to compile into the app. iOS, tvOS, watchOS and visionOS |
+
+Paths start at the directory of `package.json`. `crate` and `lib` always go together.
+
+### Graphics
+
+A library that draws with Metal, Vulkan or Direct3D 12 lists what each of them needs:
+
+```json
+"macos": {
+  "prebuilt": "./prebuilt/macos/libdemo.a",
+  "backends": {
+    "metal": {
+      "frameworks": ["Metal", "QuartzCore"],
+      "shaderSources": ["shaders/default.metal"]
+    },
+    "vulkan": { "libs": ["vulkan"], "shaderOutputs": ["prebuilt/default.spv"] }
   }
 }
 ```
 
-A larger reference is Bloom Engine's manifest (~230 functions,
-6 targets, frameworks + metal_sources) in the `bloom` repo.
+| Backend | Systems | `shaderSources` are compiled with |
+|---|---|---|
+| `metal` | macOS, iOS, tvOS, watchOS, visionOS | `xcrun metal` |
+| `vulkan` | macOS, Linux, Windows, Android, HarmonyOS | `glslc` |
+| `d3d12` | Windows | `dxc` |
 
-## Compatibility & migration
+A backend takes `available`, `unavailableReason`, `prebuilt`, `frameworks`, `libs`, `libDirs`,
+`pkgConfig`, `shaderSources`, `shaderOutputs`, `resources`, and `package` with a `name`, `version` and
+`kind` for the library itself to read. Its files go to `NativeLibraries/<package>/<backend>/`. If a
+shader needs special options, compile it yourself and use `shaderOutputs`.
+[Environment variables](../cli/environment.md) can name other shader compilers.
 
-The manifest schema is itself versioned by `abiVersion`. The major
-version of `perry-ffi` is the major version of this manifest spec —
-they move in lockstep:
+### Frameworks that the user provides
 
-- **0.5.x** — current; `abiVersion` is recommended but optional.
-- **ABI 0.6** (current): the read-only byte span `bytes` (as a return, a
-  fresh `Uint8Array`), a promise's `rejects`, and the optional
-  number `f64?` / `number?`. 0.5 wrappers keep loading.
-- **0.6.0** — `abiVersion` becomes required; missing field is a
-  hard resolution error.
-- **1.0.0** — first stable release; backwards-compat guarantees
-  begin.
+Some Apple SDKs, such as GoogleSignIn, may not be put into an npm package. Name the framework and a
+variable that says where it is:
 
-Anything not documented on this page (custom keys, undocumented
-`returns` values) is **unsupported** and may break between releases. Open a
-[new Perry issue](https://github.com/PerryTS/perry/issues/new) for an addition;
-closed [#466] remains the v1 design record.
+```json
+"ios": {
+  "crate": "crate-ios",
+  "lib": "libperry_google_auth.a",
+  "optionalFrameworks": ["GoogleSignIn"],
+  "frameworksEnv": "PERRY_GOOGLE_SIGN_IN_FRAMEWORK_DIR"
+}
+```
 
-[#222]: https://github.com/PerryTS/perry/issues/222
-[#466]: https://github.com/PerryTS/perry/issues/466
+The user sets the variable to the directory with the framework. Without it, the framework is not
+linked and the build goes on, so guard the Swift code with `#if canImport(GoogleSignIn)`.
+
+For `perry publish`, which builds on another machine, the user names the directory in `perry.toml`
+instead, and Perry uploads it too. The variable wins if both are set:
+
+```toml
+[google_auth]
+framework_dir = "vendor/google-sign-in/frameworks"
+```
+
+Only static frameworks work. Perry does not copy a dynamic one into the app.
+
+## Which package an import finds
+
+1. A package that Perry [has built in](overview.md#packages-that-perry-has-built-in), unless
+   `compilePackages` names it.
+2. An installed package with `perry.nativeLibrary`: its native library.
+3. Another installed package: [its source is compiled](../packages/porting.md).
+4. Otherwise the build stops.

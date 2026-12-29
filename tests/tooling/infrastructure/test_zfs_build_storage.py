@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-spec = importlib.util.spec_from_file_location("storage", Path(__file__).resolve().parents[3] / "scripts/check_zfs_build_storage.py")
+spec = importlib.util.spec_from_file_location("storage", Path(__file__).resolve().parents[3] / "scripts/build/zfs_storage.py")
 storage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(storage)
 

@@ -22,7 +22,7 @@
 // of allocation cadence. RSS (checked by the harness) is the leak signal.
 //
 // Run under all four GC modes (default / mark-sweep / gen-gc / force-evac+
-// verify) by scripts/run_memory_stability_tests.sh.
+// verify) by scripts/test/run_memory_stability_tests.sh.
 
 declare function gc(): void;
 

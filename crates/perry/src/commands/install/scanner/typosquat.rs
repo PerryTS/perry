@@ -198,7 +198,7 @@ fn has_file_with_prefix(dir: &Path, prefixes: &[&str]) -> bool {
 
 /// Classic two-row Levenshtein implementation. O(n·m) time, O(min(n,m))
 /// space. Plenty fast for package names (single-digit char counts).
-fn levenshtein(a: &str, b: &str) -> usize {
+pub(crate) fn levenshtein(a: &str, b: &str) -> usize {
     if a == b {
         return 0;
     }

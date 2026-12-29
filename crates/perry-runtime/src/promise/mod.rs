@@ -851,15 +851,8 @@ pub(crate) fn snap_pending_job_list() -> Option<Vec<SnapPendingJob>> {
     any(test, all(target_os = "linux", target_arch = "x86_64"))
 ))]
 pub(crate) fn snap_closure_code(callback: ClosurePtr) -> usize {
-    if callback.is_null() {
-        return 0;
-    }
-    let info = unsafe { (*callback).info };
-    if info.is_null() {
-        0
-    } else {
-        unsafe { (*info).code as usize }
-    }
+    // A queued callback can be a Proxy, which has no code.
+    crate::closure::closure_info(callback).map_or(0, |info| info.code as usize)
 }
 
 /// SNAPK4 census: the scheduled resolutions in queue order, one

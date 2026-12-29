@@ -1,4 +1,4 @@
-//! Representation-selection Phase 1 (RFC `docs/representation-selection-rfc.md`):
+//! Representation-selection Phase 1 (`internals/representation.md`):
 //! canonical unboxed i32 storage for proven-integer locals.
 //!
 //! ## The structural inversion
@@ -17,7 +17,7 @@
 //!
 //! ## The mechanism (what Phase 2 builds on)
 //!
-//! - [`SlotRep`] is the seed of the RFC's representation lattice. `Boxed` is
+//! - [`SlotRep`] is the seed of the representation lattice. `Boxed` is
 //!   top and always sound; a local absent from `FnCtx::local_slot_reps` is
 //!   `Boxed`.
 //! - `FnCtx::local_slot_reps: HashMap<u32, SlotRep>` maps LocalId → selected
@@ -76,7 +76,7 @@ use std::collections::HashSet;
 use super::FnCtx;
 use crate::types::{DOUBLE, I32, I64};
 
-/// Slot representation for a function-local binding. Seed of the RFC's
+/// Slot representation for a function-local binding. Seed of the
 /// representation lattice — grows richer reps (F64, Ptr, …) in later phases.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SlotRep {
@@ -113,7 +113,7 @@ pub(crate) enum SlotRep {
     /// materializing, number-coercing) `js_get_string_pointer_unified`.
     /// Every specialized site keeps a fallback arm with the legacy sequence,
     /// so a type-annotation lie degrades to today's behavior, never to a
-    /// wrong-value coercion (RFC §5.5 acceptance contract).
+    /// wrong-value coercion (`internals/representation.md` §12).
     Str,
 }
 
@@ -484,7 +484,7 @@ pub(crate) const PTR_SHAPE_SCALAR_REPLACED: &str = "scalar_replaced";
 /// element-shape-proven array (#7034 §3), and single-`Let` alias bindings. Any
 /// other bare reference disqualifies it. So a selected local whose uses are
 /// exclusively of that kind is proven and then has nowhere to spend the proof.
-/// `buildRows`'s `row` in `benchmarks/app-patterns/kernels/batch.ts` is the
+/// `buildRows`'s `row` in `benchmarks/apps/batch.ts` is the
 /// corpus example: its only use is `rows.push(row)`. The field reads happen
 /// later, through the array's own element-shape fact, on a different value.
 ///

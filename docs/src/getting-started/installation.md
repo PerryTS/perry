@@ -1,286 +1,110 @@
 # Installation
 
-## Prerequisites
+This page installs Perry on macOS, Linux or Windows and checks that it works. Perry
+needs a linker on the computer; the rest comes with it.
 
-Perry compiles TypeScript to native binaries by linking with your system's C
-toolchain, so every install path needs a linker:
+## 1. Install a linker
 
-- **macOS**: Xcode Command Line Tools (`xcode-select --install`)
-- **Linux**: `gcc` or `clang` for linking (also on musl/Alpine) — see your distro below
-- **Windows**: LLVM (`winget install LLVM.LLVM`) + `perry setup windows` (lightweight, ~1.5 GB, no Visual Studio needed), or MSVC Build Tools with the "Desktop development with C++" workload — see the [Windows platform guide](../platforms/windows.md) for both options
-
-Perry's shipped compiler generates and assembles object code with its own
-in-process LLVM 23, so a normal compile needs no host clang. Two paths still
-run a host **clang (version 15 or newer)**: `--embed` on a Windows host, and
-the external backend (`PERRY_LLVM_INPROCESS=0`, or a build without the default
-`llvm-inprocess` feature).
-
-Perry looks for clang in this order:
-
-1. `PERRY_LLVM_CLANG`, a path to a clang executable (used as given when the
-   path exists; there is no version check, so point it at clang 15 or newer).
-2. `clang` on `PATH`, then `clang-<N>` on `PATH` (newest first), then the
-   well-known LLVM prefixes (`/usr/lib/llvm-<N>/bin/clang`, Homebrew LLVM on
-   macOS). A `clang` older than 15 (for example Ubuntu 22.04's clang 14) is
-   skipped when a newer versioned clang is installed.
-
-Linux toolchain by distribution:
-
-```bash
-# Debian / Ubuntu / Pop!_OS / Mint
-sudo apt install build-essential
-
-# Arch / Manjaro / CachyOS / EndeavourOS
-sudo pacman -S base-devel gcc
-
-# Fedora / RHEL / CentOS Stream
-sudo dnf install gcc gcc-c++ glibc-devel
-
-# openSUSE
-sudo zypper install -t pattern devel_basis
-
-# Alpine / musl-based
-sudo apk add build-base
-
-# Void Linux
-sudo xbps-install -S base-devel
-```
-
-Run `perry doctor` afterwards to verify the linker and platform tools; it warns
-when clang is missing or too old, and fails if the external backend is selected.
-
-A source build has additional Rust, LLVM 23, and libclang prerequisites; see
-[Building from Source](../contributing/building.md) before running Cargo.
-
-## Install Perry
-
-### npm / npx (recommended — any platform)
-
-Perry ships as a prebuilt-binary npm package. This is the fastest way to get started and the only path that covers all seven host binary variants (macOS arm64/x64, Linux x64/arm64 glibc + musl, Windows x64) with a single command:
-
-```bash
-# Project-local (pins Perry's version alongside your deps)
-npm install @perryts/perry
-npx perry compile src/main.ts -o myapp && ./myapp
-
-# Global
-npm install -g @perryts/perry
-perry compile src/main.ts -o myapp
-
-# Zero-install, one-shot
-npx -y @perryts/perry compile src/main.ts -o myapp
-```
-
-[`@perryts/perry`](https://www.npmjs.com/package/@perryts/perry) is a thin launcher; npm automatically picks the matching prebuilt via `optionalDependencies` (`@perryts/perry-darwin-arm64`, `@perryts/perry-linux-x64-musl`, etc.) based on your `os` / `cpu` / `libc`. Requires Node.js ≥ 16.
-
-| Platform | Prebuilt package |
+| System | Command |
 |---|---|
-| macOS arm64 (Apple Silicon) | `@perryts/perry-darwin-arm64` |
-| macOS x64 (Intel) | `@perryts/perry-darwin-x64` |
-| Linux x64 (glibc) | `@perryts/perry-linux-x64` |
-| Linux arm64 (glibc) | `@perryts/perry-linux-arm64` |
-| Linux x64 (musl / Alpine) | `@perryts/perry-linux-x64-musl` |
-| Linux arm64 (musl / Alpine) | `@perryts/perry-linux-arm64-musl` |
-| Windows x64 | `@perryts/perry-win32-x64` |
+| macOS | `xcode-select --install` |
+| Debian, Ubuntu | `sudo apt install build-essential` |
+| Fedora, RHEL | `sudo dnf install gcc gcc-c++ glibc-devel` |
+| Arch | `sudo pacman -S base-devel gcc` |
+| openSUSE | `sudo zypper install -t pattern devel_basis` |
+| Alpine | `sudo apk add build-base` |
+| Void | `sudo xbps-install -S base-devel` |
+| Windows | `winget install LLVM.LLVM`, and after step 2 `perry setup windows` |
 
-Every install channel (npm, Homebrew, apt, winget and install.sh) installs the
-host compiler, runtime, stdlib and sidecars. Optional host libraries are three
-independent packages, fetched only when a program links that kind:
+On Windows you can use the Visual Studio Build Tools instead, with the workload "Desktop
+development with C++". Both ways are described in [Windows](../platforms/windows.md).
 
-| Program | Package | Install ahead of time |
-|---|---|---|
-| `perry/ui` | `@perryts/perry-ui-<triple>` | `perry target add --ui` |
-| `WebAssembly` | `@perryts/perry-wasm-host-<triple>` | `perry target add --wasm-host` |
-| Native extensions (bcrypt, node:http, ws, zlib, ...) | `@perryts/perry-ext-<triple>` | `perry target add --ext` |
+## 2. Install Perry
 
-A hello program fetches nothing. Each kind is installed once per Perry version
-in `~/.perry/<kind>/<version>/<triple>/`, after checking its signed release
-manifest and archive hashes. UI packages cover Darwin, glibc Linux and Windows
-on arm64/x64; musl hosts have wasm-host and ext packages only.
-
-Lookup prefers installed library directories, then a matching npm package
-beside Perry, then the matching version's `~/.perry` directory, then downloads
-only the missing kind. `PERRY_NO_AUTO_FETCH=1` disables downloads and reports
-the exact package, pinned npm command and `perry target add` command instead.
-A Perry built from source without release keys cannot verify a download: it
-reports the `cargo build` command for the missing library instead.
-For npm, install the exact matching version alongside Perry:
-`npm install -g @perryts/perry-ui-<triple>@<perry-version>` (or use
-`--save-dev` for a project install). `perry target list --verify` checks all
-kinds; `perry target remove --ui` and `--wasm-host` remove the selected kind
-from `~/.perry`. These commands accept an optional Rust triple.
-
-Cross-target libraries (`--target android`, `ios`, `wasi`, ...) remain separate
-`@perryts/perry-target-<triple>` packages, with runtime, stdlib, UI and sidecars
-for that target. `perry target add <target>` installs one ahead of time.
-
-#### Linux glibc requirement
-
-The Linux **glibc** binaries are built against a glibc 2.31 sysroot, so they require **glibc ≥ 2.31**. This includes Ubuntu 20.04+, Debian 11+, RHEL 9+ and Amazon Linux 2023. Release CI checks the compiler's imported glibc symbol versions and exercises a compiled program inside that environment.
-
-On older glibc hosts Perry uses the **fully-static musl build** instead, which has no libc dependency and runs on any Linux:
-
-- **`install.sh`** detects the glibc version and downloads `perry-linux-<arch>-musl.tar.gz` automatically.
-- **npm** — the launcher routes to `@perryts/perry-linux-x64-musl` (or `-arm64-musl`) and prints a one-time notice. npm does not install that package on a glibc machine by itself (its `libc` selector says `musl`), so install it once:
-
-  ```bash
-  npm install --force @perryts/perry-linux-x64-musl
-  ```
-
-The static build is the same compiler and produces the same binaries. The only feature it does not support is `perry/ui` (GTK4 desktop apps), which needs glibc. The glibc UI package supplies the GTK4 archive, built separately on Ubuntu 24.04; linking a UI app still requires the GTK4, WebKitGTK, libshumate and GStreamer development libraries. Tracking issues: [#6298](https://github.com/PerryTS/perry/issues/6298), [#6351](https://github.com/PerryTS/perry/issues/6351).
-
-### Homebrew (macOS)
+With npm, on any system (Node.js 16 or newer):
 
 ```bash
-brew install perryts/perry/perry
+npm install -g @perryts/perry
 ```
 
-### winget (Windows)
+Or with the package manager of the system:
 
 ```bash
-winget install PerryTS.Perry
+brew install perryts/perry/perry        # macOS
+winget install PerryTS.Perry            # Windows
 ```
 
-### APT (Debian / Ubuntu)
-
 ```bash
+# Debian and Ubuntu
 curl -fsSL https://perryts.github.io/perry-apt/perry.gpg.pub | sudo gpg --dearmor -o /usr/share/keyrings/perry.gpg
 echo "deb [signed-by=/usr/share/keyrings/perry.gpg] https://perryts.github.io/perry-apt stable main" | sudo tee /etc/apt/sources.list.d/perry.list
 sudo apt update && sudo apt install perry
 ```
 
-### From Source
+To keep the version of Perry with a project, install it there: `npm install @perryts/perry`,
+then `npx perry compile src/main.ts -o app`.
 
-Install the prerequisites in [Building from Source](../contributing/building.md)
-first. In particular, the default compiler build requires the LLVM 23
-development archive; installing Rust alone is not sufficient.
+There are builds for macOS (Apple silicon and Intel), Linux (x86-64 and ARM64, glibc and
+musl) and Windows (x86-64). To build Perry yourself, see
+[Building from source](../contributing/building.md).
 
-```bash
-git clone https://github.com/PerryTS/perry.git
-cd perry
-cargo build --release
-```
-
-The binary is at `target/release/perry`. Add it to your PATH:
-
-```bash
-# Add to ~/.zshrc or ~/.bashrc
-export PATH="/path/to/perry/target/release:$PATH"
-```
-
-### Self-Update
-
-Once installed, Perry can update itself:
-
-```bash
-perry update
-```
-
-This downloads the latest release, verifies its signature, and atomically
-replaces the binary.
-
-If you installed Perry through a package manager, use that instead — Perry will
-tell you which command, and will not overwrite a binary the manager is tracking:
-
-| installed with | upgrade with |
-|---|---|
-| Homebrew | `brew upgrade perryts/perry/perry` |
-| npm | `npm install -g @perryts/perry@latest` |
-| apt | `sudo apt update && sudo apt install --only-upgrade perry` |
-| winget | `winget upgrade PerryTS.Perry` |
-
-Perry can also mention new versions, ask before installing, or install
-unattended. See [Updates](../cli/updates.md).
-
-## Verify Installation
+## 3. Check it
 
 ```bash
 perry doctor
 ```
 
-This checks your installation, shows the current version, and reports if an update is available.
+It names what is missing. When everything is there, go on to
+[your first program](hello-world.md).
+
+## Update
+
+| Installed with | Update with |
+|---|---|
+| npm | `npm install -g @perryts/perry@latest` |
+| Homebrew | `brew upgrade perryts/perry/perry` |
+| apt | `sudo apt update && sudo apt install --only-upgrade perry` |
+| winget | `winget upgrade PerryTS.Perry` |
+| an archive or the install script | `perry update` |
+
+`perry update` names the right command if a package manager installed Perry. See
+[Updates](../cli/updates.md).
+
+## Parts that Perry downloads later
+
+Some programs need libraries that are not in the first install. Perry downloads each one
+the first time a program needs it, checks its signature and keeps it in `~/.perry`.
+
+| The program uses | To install it before | npm package |
+|---|---|---|
+| `perry/ui` | `perry target add --ui` | `@perryts/perry-ui-<triple>` |
+| `WebAssembly` | `perry target add --wasm-host` | `@perryts/perry-wasm-host-<triple>` |
+| native modules such as `node:http`, `zlib` or `bcrypt` | `perry target add --ext` | `@perryts/perry-ext-<triple>` |
+| `--target android`, `ios`, `wasi` and so on | `perry target add <target>` | `@perryts/perry-target-<triple>` |
+
+Install an npm package in exactly the version of Perry. With `PERRY_NO_AUTO_FETCH=1` Perry
+downloads nothing and tells you what is missing. A Perry that you built yourself cannot
+check a download; it names the `cargo build` command instead. `perry target list --verify`
+checks what is installed.
+
+A Linux program with windows also needs the GTK4 development libraries, see
+[Linux](../platforms/linux.md).
+
+## Older Linux systems
+
+The glibc builds need glibc 2.31 or newer, for example Ubuntu 20.04, Debian 11 or RHEL 9.
+On an older system the install script takes the static musl build, which runs anywhere.
+With npm, install it once by hand:
 
 ```bash
-perry --version
+npm install --force @perryts/perry-linux-x64-musl     # or perry-linux-arm64-musl
 ```
 
-## Platform-Specific Setup
+It makes the same programs, except that it cannot build for `perry/ui`.
 
-### macOS
+## When Perry needs clang
 
-No additional setup needed. Perry uses the system `cc` linker and AppKit for UI apps.
-
-For iOS development, install Xcode (not just Command Line Tools) for the iOS SDK and simulator.
-
-### Linux
-
-Install GTK4 + libshumate + GStreamer development libraries for UI apps. (You
-only need these if you build for `--target linux` — pure-CLI / cross-compile
-to other platforms doesn't require them.)
-
-```bash
-# Ubuntu / Debian
-sudo apt install libgtk-4-dev libshumate-dev libgstreamer1.0-dev
-
-# Fedora
-sudo dnf install gtk4-devel libshumate-devel gstreamer1-devel \
-                 gstreamer1-plugins-base-devel
-
-# Arch
-sudo pacman -S gtk4 libshumate gstreamer gst-plugins-base
-```
-
-### Windows
-
-Two toolchain options — pick one. Both produce identical binaries.
-
-**Lightweight (recommended, ~1.5 GB, no Visual Studio):**
-
-```powershell
-winget install LLVM.LLVM
-perry setup windows
-```
-
-`perry setup windows` downloads the Microsoft CRT + Windows SDK libraries via xwin after prompting for license acceptance. Pass `--accept-license` to skip the prompt in CI.
-
-**MSVC Build Tools (~8 GB):**
-
-Install Visual Studio Build Tools with the "Desktop development with C++" workload — via the Visual Studio Installer, or:
-
-```powershell
-winget install Microsoft.VisualStudio.2022.BuildTools --override `
-  "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
-```
-
-Run `perry doctor` to verify the toolchain. See the [Windows platform guide](../platforms/windows.md) for details.
-
-## What's Next
-
-- [Write your first program](hello-world.md)
-- [Build a native app](first-app.md)
-
-### Authenticated self-update and release migration
-
-`perry update` only installs a release when the matching
-`<archive>.update.json` is present and validates against a public-key keyring
-compiled into the CLI. The manifest is Ed25519-signed over a domain-separated
-payload that binds the key id, version, platform, artifact name, HTTPS URL,
-SHA-256 digest, and size. Old releases that only publish `*.sha256` sidecars
-are therefore intentionally **not** eligible for automatic installation;
-download them manually from the release page.
-
-Release maintainers must configure these GitHub settings before enabling a
-release: repository variable `PERRY_CLI_UPDATE_PUBLIC_KEYS` (a JSON array of
-`{"key_id":"...","public_key":"<base64-32-byte-Ed25519-key>"}`),
-repository variable `PERRY_CLI_UPDATE_KEY_ID`, and protected secret
-`PERRY_CLI_UPDATE_SIGNING_KEY` (the matching base64 32-byte seed). The workflow
-fails rather than publishing an unsigned manifest when the secret/key id is
-missing. Keep the old public key in the compiled keyring during rotation, sign
-new manifests with the new `key_id`, and remove the old key only after the
-minimum supported CLI has shipped with the replacement.
-
-The updater stages under the install directory with owner-only permissions,
-verifies before extraction, rejects links/path traversal, and restores the old
-binary and libraries after an interrupted transaction. It never recommends
-running the updater with elevated privileges; use the package manager or a
-manual install when the installation directory is not writable.
+A normal compile needs no clang. [`--embed`](../cli/embedding.md) on Windows does, and so
+does the external backend (`PERRY_LLVM_INPROCESS=0`). It must be version 15 or newer. Perry
+takes the path in `PERRY_LLVM_CLANG`, then `clang` or `clang-<N>` on `PATH`, then the usual
+LLVM directories.

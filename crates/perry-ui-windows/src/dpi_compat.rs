@@ -31,7 +31,7 @@
 //! GetProcAddress cost exactly once per process. After the cache is warm the
 //! cost is one atomic load + one indirect call per DPI query.
 //!
-//! See `docs/src/platforms/windows-7.md` for the user-facing story.
+//! See `docs/src/platforms/windows.md` for the user-facing story.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, AtomicU8, Ordering};

@@ -192,8 +192,8 @@ fn replaces_exports(s: &ast::Stmt) -> Option<&ast::Expr> {
 }
 
 /// Reaches of the initial object besides the record and the body's
-/// top-level receiver ([`top_level_receiver_uses`]): `exports`; bindings of
-/// `module` or `Symbol`.
+/// top-level receiver (`perry_hir::lower::top_level_receiver_uses`): `exports`;
+/// bindings of `module` or `Symbol`.
 #[derive(Default)]
 struct Reach {
     found: bool,
@@ -225,79 +225,6 @@ impl Visit for Reach {
     }
 }
 
-/// The body's own receiver at its top level: `this`, `arguments` and
-/// `new.target` outside every non-arrow function and class body (a class's
-/// `extends` and computed keys are the top level). In the factory these are
-/// the module function's call; at module scope (the flat emission) `this` is
-/// the module's stand-in and `arguments` is free.
-#[derive(Default)]
-struct Receiver {
-    found: bool,
-    /// Depth of non-arrow functions and class bodies.
-    depth: u32,
-}
-
-impl Visit for Receiver {
-    fn visit_ident(&mut self, id: &ast::Ident) {
-        if self.depth == 0 && id.sym == *"arguments" {
-            self.found = true;
-        }
-    }
-    fn visit_this_expr(&mut self, _: &ast::ThisExpr) {
-        if self.depth == 0 {
-            self.found = true;
-        }
-    }
-    fn visit_meta_prop_expr(&mut self, m: &ast::MetaPropExpr) {
-        if self.depth == 0 && m.kind == ast::MetaPropKind::NewTarget {
-            self.found = true;
-        }
-    }
-    fn visit_function(&mut self, f: &ast::Function) {
-        self.depth += 1;
-        f.visit_children_with(self);
-        self.depth -= 1;
-    }
-    fn visit_class(&mut self, c: &ast::Class) {
-        // `extends` and computed keys are evaluated in the enclosing scope.
-        if let Some(s) = &c.super_class {
-            s.visit_with(self);
-        }
-        for member in &c.body {
-            let key = match member {
-                ast::ClassMember::Method(m) => Some(&m.key),
-                ast::ClassMember::ClassProp(p) => Some(&p.key),
-                _ => None,
-            };
-            if let Some(ast::PropName::Computed(k)) = key {
-                k.visit_with(self);
-            }
-        }
-        self.depth += 1;
-        c.body.visit_with(self);
-        self.depth -= 1;
-    }
-    fn visit_getter_prop(&mut self, g: &ast::GetterProp) {
-        self.depth += 1;
-        g.visit_children_with(self);
-        self.depth -= 1;
-    }
-    fn visit_setter_prop(&mut self, s: &ast::SetterProp) {
-        self.depth += 1;
-        s.visit_children_with(self);
-        self.depth -= 1;
-    }
-}
-
-/// Whether the body reads its own receiver at its top level (`Receiver`):
-/// the CJS-END window and the flat emission (R-CJS-FLAT, eligibility E2)
-/// both refuse such a body.
-pub(super) fn top_level_receiver_uses(module: &ast::Module) -> bool {
-    let mut receiver = Receiver::default();
-    module.visit_with(&mut receiver);
-    receiver.found
-}
-
 /// Rule CJS-END on a module's source (`None`: the module keeps its initial
 /// exports object).
 pub(super) fn end_exports(source: &str, path: &std::path::Path) -> Option<EndExports> {
@@ -308,7 +235,7 @@ pub(super) fn end_exports(source: &str, path: &std::path::Path) -> Option<EndExp
         perry_parser::parse_typescript(source, &super::analysis_filename(path, "end")).ok()?;
     let mut reach = Reach::default();
     module.visit_with(&mut reach);
-    if reach.found || top_level_receiver_uses(&module) {
+    if reach.found || perry_hir::lower::top_level_receiver_uses(&module) {
         return None;
     }
     let stmts: Vec<&ast::Stmt> = module

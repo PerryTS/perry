@@ -691,9 +691,6 @@ pub(crate) fn family_slot(
     let Some(fam) = ctx.program_layouts.families.get(&cid) else {
         return Ok(None);
     };
-    if !crate::layout_desc::layouts_enabled(true, ctx.target_triple) {
-        return Ok(None);
-    }
     let at = |keys: &[(crate::layout_families::FamilyKey, u32)]| {
         keys.iter().find(|(k, _)| *k == property).map(|(_, s)| *s)
     };
@@ -1913,10 +1910,6 @@ pub(crate) fn prove_store(
 /// null/undefined). The element access may then skip its receiver test and
 /// owner-brand test; the bounds test stays (a detached owner has length 0).
 pub(crate) fn ta_field_kind(ctx: &FnCtx<'_>, ta_expr: &Expr) -> Option<u8> {
-    // `PERRY_FACTS_ELIDE_TA=0`: keep the element tests (A/B control).
-    if std::env::var("PERRY_FACTS_ELIDE_TA").as_deref() == Ok("0") {
-        return None;
-    }
     let Expr::PropertyGet {
         object, property, ..
     } = ta_expr

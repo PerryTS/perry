@@ -219,7 +219,7 @@ pub struct LoopStats {
     /// routing — P1 net, P2 process, P3 JS timers and P4 pool together.
     ///
     /// NOT "net completions", which this comment used to claim and which an
-    /// instrument then quoted: `scripts/turnloop/server_ab.py` justified its
+    /// instrument then quoted: `scripts/bench/http_server_ab.py` justified its
     /// "turnloop really carried the I/O" check with those words, so a server
     /// that had declined its listener to hyper but armed a keep-alive deadline
     /// would still have shown a non-zero count and passed. Nonzero here means
@@ -1552,9 +1552,9 @@ fn print_extra_stats() {
 
 fn print_stats(id: AgentId, stats: LoopStats) {
     // `agent=` is APPENDED, never inserted. Two instruments parse this line
-    // positionally — `scripts/turnloop/server_ab.py` matches the literal
+    // positionally — `scripts/bench/http_server_ab.py` matches the literal
     // prefix `[perry-loop] driver=turnloop` as its arm marker, and
-    // `scripts/turnloop_p0_loop_stats.py` has a regex anchored on
+    // `scripts/test/turnloop_loop_stats.py` has a regex anchored on
     // `driver=turnloop turns=… turn_errors=…` — so a new field in the middle
     // would make the A/B harness reject every sample as "wrong arm", which is
     // exactly the check that stops it comparing a tree against itself.

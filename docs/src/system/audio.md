@@ -1,124 +1,88 @@
-# Audio Capture
+# Microphone and sound
 
-The `perry/system` module provides real-time audio capture from the device
-microphone, with A-weighted dB(A) level metering and waveform sampling —
-everything needed to build a sound meter, audio visualizer, or voice-level
-indicator. Every snippet below is excerpted from
-[`docs/examples/system/snippets.ts`](../../examples/system/snippets.ts) — CI
-links it on every PR.
+`perry/system` records from the microphone. `perry/audio` plays short sounds that may overlap, such as effects in a
+game or clicks in an app. For long tracks, streams and the lock screen use [`perry/media`](media.md).
+
+## Play sounds {#play}
 
 ```typescript,no-test
-{{#include ../../examples/system/snippets.ts:audio}}
+import { loadSound, play, stop, setVolume, createBus } from "perry/audio";
+
+const effects = createBus("effects");
+const music = createBus("music");
+
+const click = loadSound("assets/click.wav", effects);
+const song = loadSound("assets/song.mp3", music, true);   // true: read from disk while playing
+
+play(click);
+play(click, 0.7, false, 0.95);   // volume, loop, rate: a little lower in pitch
+const playing = play(song, 1, true);
+
+setVolume(music, 0.3);           // every sound on this bus
+stop(playing, 500);              // fade out in half a second
 ```
 
-## API Reference
+- A **sound** is a loaded file. Load it once; it stays in memory until `unload(sound)`.
+- Each `play` returns an id for that one **playback**, so the same sound can overlap with itself.
+- A **bus** is a group of sounds with one volume.
 
-### `audioStart()`
+| Function | What it does |
+|---|---|
+| `loadSound(path, bus?, stream?)`, `unload(sound)` | Load and free a file. |
+| `play(sound, volume?, loop?, rate?, pan?, fadeInMs?)` | Start a playback. |
+| `stop(handle, fadeOutMs?)` | Stop one playback, or every playback of a sound. |
+| `pause(playback)`, `resume(playback)` | |
+| `setVolume(handle, volume, fadeMs?)` | For a sound, a playback or a bus. |
+| `setRate(playback, rate)`, `setPan(playback, pan)` | Pitch and stereo position. |
+| `fadeIn(playback, ms, volume?)`, `fadeOut(playback, ms)`, `crossfade(a, b, ms)` | |
+| `createBus(name, parent?)`, `destroyBus(bus)`, `muteBus(bus, on)`, `soloBus(bus, on)` | |
+| `setMasterVolume(volume, fadeMs?)`, `suspend()`, `resumeAll()` | For everything. |
+| `isPlaying(handle)`, `getDuration(sound)`, `getPosition(playback)` | |
+| `onLoaded(sound, cb)`, `onEnded(playback, cb)` | |
 
-Start capturing audio from the device microphone. Returns `1` on success, `0`
-on failure (permission denied, no microphone, etc.).
+### File formats
 
-On platforms that require permission (iOS, Android), the system
-permission dialog is shown automatically.
+WAV and MP3 play everywhere. The others depend on the platform:
 
-### `audioStop()`
+| Format | Apple systems | Linux, Windows, Android | Web |
+|---|---|---|---|
+| WAV, MP3 | yes | yes | yes |
+| AAC, M4A | yes | no | yes |
+| OGG Vorbis | no | yes | most browsers |
+| FLAC | yes | yes | not Safari |
+| Opus | yes | yes | yes |
 
-Stop audio capture and release the microphone.
+A browser plays nothing before the user has clicked or typed. Call `resumeAll()` in a click handler. On
+watchOS, sound in the background needs the audio background mode of the app.
 
-### `audioGetLevel()`
-
-Get the current A-weighted sound level (a smoothed value with a 125 ms time
-constant). Typical ranges:
-
-- ~30 dB — quiet room
-- ~50 dB — normal conversation
-- ~70 dB — busy street
-- ~90 dB — loud music
-- ~110+ dB — dangerously loud
-
-### `audioGetPeak()`
-
-Get the current peak sample amplitude (`0.0`–`1.0`). Useful for simple level
-indicators without dB conversion.
-
-### `audioGetWaveform(sampleCount)`
-
-Get the last `sampleCount` sound levels (up to 256), oldest first, as an array
-of the values `audioGetLevel()` had after each buffer of audio. Useful for
-drawing level history charts.
-
-### `audioSetOutputFilename(filename)`
-
-Set the destination path for the next call to `audioStartRecording`. Pass an
-absolute path or a path relative to the app's working directory. Must be
-called **before** `audioStartRecording`.
-
-### `audioStartRecording()`
-
-Begin writing captured microphone audio to the file set by
-`audioSetOutputFilename`. The output is a WAV file (16-bit PCM, mono) at the
-[capture sample rate](#platform-implementations) of the host. The destination is
-read when the recording stops: without one, nothing is written. On `--target web`, a second start during
-a recording keeps the current take, earlier audio included; native hosts restart
-it.
-
-### `audioStopRecording()`
-
-Finalize the in-progress recording — flushes pending samples, writes the
-RIFF/WAVE header sizes, and closes the file. Safe to call when no
-recording is in flight. It consumes the output filename: set it again before
-the next recording.
+## Record from the microphone {#record}
 
 ```typescript,no-test
 import {
-  audioStart,
-  audioStop,
-  audioSetOutputFilename,
-  audioStartRecording,
-  audioStopRecording,
+  audioStart, audioStop, audioSetOutputFilename, audioStartRecording, audioStopRecording,
 } from "perry/system";
 
-audioStart();
-audioSetOutputFilename("/tmp/captured.wav");
-audioStartRecording();
-// … capture for some duration …
-audioStopRecording();
-audioStop();
+if (audioStart() === 1) {                 // 0: refused, or no microphone
+  audioSetOutputFilename("note.wav");
+  audioStartRecording();
+  setTimeout(() => {
+    audioStopRecording();                 // writes the file
+    audioStop();
+  }, 5000);
+}
 ```
 
-`audioStartRecording` does not imply `audioStart` — start the input first,
-then start the file writer.
+Call `audioStart` first: `audioStartRecording` does not open the microphone. Set the file name again before
+each recording. The file is a mono WAV with 16 bits, at the rate of the device (48 kHz on Android and
+Linux).
 
-## Platform Implementations
+To show a level while the microphone is open:
 
-| Platform | Audio Backend | Permissions |
-|----------|--------------|-------------|
-| macOS | AVAudioEngine | Microphone permission dialog |
-| iOS | AVAudioSession + AVAudioEngine | System permission dialog |
-| Android | AudioRecord (JNI) | RECORD_AUDIO permission |
-| Linux | PulseAudio (libpulse-simple) | None (system-level) |
-| Windows | WASAPI (shared mode) | None |
-| Web (`--target web`) | `getUserMedia`, Web Audio and `MediaRecorder` | Browser permission prompt |
+| Function | Gives |
+|---|---|
+| `audioGetLevel()` | The loudness in dB(A), smoothed. A quiet room is about 30, a conversation about 50. |
+| `audioGetPeak()` | The highest sample, from `0` to `1`. |
+| `audioGetWaveform(n)` | The last `n` levels, at most 256, oldest first. |
 
-In a browser without `MediaRecorder`, metering works but nothing is recorded:
-`audioStartRecording()` logs an error to the console and `audioStopRecording()`
-writes no file.
-
-On `--target web`, `audioStart()` waits for the permission answer and
-returns `0` if it is refused. The meters update while the program is idle, at the
-browser's sample rate, and recordings are captured with `MediaRecorder` and
-written as 16-bit mono WAV to the program's (in-browser) filesystem.
-
-The capture sample rate, which is also the one written to the WAV header:
-
-- **Apple platforms:** the input device's rate.
-- **Windows:** the rate of the device's WASAPI mix format.
-- **Android and Linux:** 48 kHz.
-- **Web:** the rate of the browser's `AudioContext`.
-
-Every platform applies the same A-weighting curve (IEC 61672 standard).
-
-## Next Steps
-
-- [Camera](../ui/camera.md) — Live camera preview (iOS)
-- [Overview](overview.md) — All system APIs
+iOS, macOS, Android and browsers ask the user for permission. Android needs `RECORD_AUDIO`. A browser without
+`MediaRecorder` shows levels but writes no file.

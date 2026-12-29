@@ -56,9 +56,9 @@ pub fn resolve_entry_file(input: Option<&Path>) -> Result<PathBuf> {
     }
 
     Err(anyhow!(
-        "No input file specified and no main.ts found.\n\
-         Usage: perry run <file.ts>\n\
-         Or create src/main.ts or main.ts, or set entry in perry.toml"
+        "No main.ts found in `{}`.\n\
+         Name the file to compile, create src/main.ts or main.ts, or set entry in perry.toml",
+        project_dir.display()
     ))
 }
 
@@ -84,6 +84,18 @@ fn typed_web_name(typed: &str) -> String {
         eprintln!("{warning}");
     }
     resolved.name.to_string()
+}
+
+fn no_apple_device(kind: &str, platform: &str) -> anyhow::Error {
+    if cfg!(target_os = "macos") {
+        anyhow!(
+            "No {kind} found.\n\
+             Boot a simulator:  xcrun simctl boot <UDID>\n\
+             Or specify one:    perry run {platform} --simulator <UDID>"
+        )
+    } else {
+        anyhow!("`perry run {platform}` needs a Mac with Xcode")
+    }
 }
 
 /// Resolve the compilation target and optional device UDID
@@ -156,11 +168,7 @@ pub fn resolve_target(
             }
 
             if all.is_empty() {
-                return Err(anyhow!(
-                    "No iOS simulators or devices found.\n\
-                     Boot a simulator:  xcrun simctl boot <UDID>\n\
-                     Or specify one:    perry run ios --simulator <UDID>"
-                ));
+                return Err(no_apple_device("iOS simulators or devices", "ios"));
             }
 
             if all.len() == 1 {
@@ -188,11 +196,7 @@ pub fn resolve_target(
             let simulators = detect_booted_visionos_simulators().unwrap_or_default();
 
             if simulators.is_empty() {
-                return Err(anyhow!(
-                    "No Apple Vision Pro simulators found.\n\
-                     Boot a simulator:  xcrun simctl boot <UDID>\n\
-                     Or specify one:    perry run visionos --simulator <UDID>"
-                ));
+                return Err(no_apple_device("Apple Vision Pro simulators", "visionos"));
             }
 
             if simulators.len() == 1 {
@@ -220,11 +224,7 @@ pub fn resolve_target(
             let simulators = detect_booted_watch_simulators().unwrap_or_default();
 
             if simulators.is_empty() {
-                return Err(anyhow!(
-                    "No Apple Watch simulators found.\n\
-                     Boot a simulator:  xcrun simctl boot <UDID>\n\
-                     Or specify one:    perry run watchos --simulator <UDID>"
-                ));
+                return Err(no_apple_device("Apple Watch simulators", "watchos"));
             }
 
             if simulators.len() == 1 {
@@ -252,11 +252,7 @@ pub fn resolve_target(
             let simulators = detect_booted_tv_simulators().unwrap_or_default();
 
             if simulators.is_empty() {
-                return Err(anyhow!(
-                    "No Apple TV simulators found.\n\
-                     Boot a simulator:  xcrun simctl boot <UDID>\n\
-                     Or specify one:    perry run tvos --simulator <UDID>"
-                ));
+                return Err(no_apple_device("Apple TV simulators", "tvos"));
             }
 
             if simulators.len() == 1 {

@@ -6,7 +6,7 @@
 //! transfer function of its construct, and every unknown value or operation
 //! goes to ⊤ (`TOP` token for values coming from unmodeled code, `TopSink`
 //! for values leaving into it). The rules here are the executable form of
-//! design section 3.2; `scripts/wpfacts_recompute.py` re-implements them.
+//! design section 3.2; `tests/integration/facts/wpfacts_recompute.py` re-implements them.
 
 mod accessor_lookup;
 mod accessors;

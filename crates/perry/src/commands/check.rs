@@ -12,13 +12,15 @@ use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 use super::deps::{
-    CompatibilityIssue, DependencyResolver, IssueKind, check_node_builtin_imports,
+    CompatibilityIssue, DependencyResolver, check_node_builtin_imports,
     compatibility_to_diagnostics, scan_project_file_for_issues, unresolved_imports_to_diagnostics,
 };
 use super::fix_applier::FixApplier;
 use super::fixer::{Confidence, Fixer};
+use super::lower_diagnostic::{lower_error_to_diagnostic, source_span};
 use super::progress::{ProgressSnapshot, VerboseProgress};
 use crate::OutputFormat;
+use crate::cli::paths::plain_paths;
 
 #[derive(Args, Debug)]
 #[command(after_help = "\
@@ -33,14 +35,6 @@ pub struct CheckArgs {
     /// Also check the packages in node_modules
     #[arg(long)]
     pub check_deps: bool,
-
-    /// Has no effect
-    #[arg(long, hide = true)]
-    pub deep_deps: bool,
-
-    /// Has no effect
-    #[arg(long, hide = true)]
-    pub all: bool,
 
     /// Fail on warnings too
     #[arg(long)]
@@ -108,6 +102,9 @@ fn is_checkable_ts_file(path: &Path) -> bool {
 }
 
 pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) -> Result<()> {
+    if !args.input.exists() {
+        anyhow::bail!("File not found: {}", args.input.display());
+    }
     let project_root = if args.input.is_file() {
         args.input
             .parent()
@@ -149,10 +146,12 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
     if verbose > 0 || matches!(format, OutputFormat::Text) {
         match format {
             OutputFormat::Text => {
-                println!("Checking {} file(s)...", files.len());
-                if args.check_deps {
-                    println!("Dependency checking enabled.");
-                }
+                let packages = if args.check_deps {
+                    " and the packages in node_modules"
+                } else {
+                    ""
+                };
+                println!("Checking {}{packages}...", count(files.len(), "file"));
             }
             OutputFormat::Json => {}
         }
@@ -182,7 +181,7 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
         }
         visited.insert(canonical.clone());
 
-        let source = match fs::read_to_string(&canonical) {
+        let raw = match fs::read_to_string(&canonical) {
             Ok(s) => s,
             Err(e) => {
                 if verbose > 0 {
@@ -192,6 +191,8 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
             }
         };
 
+        // SWC counts its bytes from after the byte order mark.
+        let source = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
         let filename = canonical.to_string_lossy().to_string();
 
         // Parse with diagnostics
@@ -202,41 +203,37 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
             total: Some(files.len()),
             ..Default::default()
         });
-        let parse_result = match perry_parser::parse_typescript_with_cache(
-            &source,
-            &filename,
-            &mut source_cache,
-        ) {
-            Ok(result) => result,
-            Err(e) => {
-                checked_files += 1;
-                // A file that does not parse is a check FAILURE, not a file to
-                // skip. Before this, the error was printed only under `-v` and
-                // the file was dropped without touching `all_diagnostics`, so
-                // `error_count()` stayed 0 and `perry check` reported "All
-                // checks passed!" with exit 0 on syntactically invalid code —
-                // while `perry compile` correctly rejected the same file.
-                // Record it as a real diagnostic so the text summary, the JSON
-                // `success` field and the exit code all agree.
-                all_diagnostics.push(
-                    Diagnostic::error(
-                        DiagnosticCode::ParseError,
-                        format!("{}: {}", canonical.display(), e),
-                    )
-                    .build(),
-                );
-                continue;
-            }
-        };
+        let parse_result =
+            match perry_parser::parse_typescript_with_cache(source, &filename, &mut source_cache) {
+                Ok(result) => result,
+                Err(e) => {
+                    checked_files += 1;
+                    // A file that does not parse is a check FAILURE, not a file to
+                    // skip. Before this, the error was printed only under `-v` and
+                    // the file was dropped without touching `all_diagnostics`, so
+                    // `error_count()` stayed 0 and `perry check` reported "All
+                    // checks passed!" with exit 0 on syntactically invalid code —
+                    // while `perry compile` correctly rejected the same file.
+                    // Record it as a real diagnostic so the text summary, the JSON
+                    // `success` field and the exit code all agree.
+                    let file_id = source_cache.add_file(&filename, source.to_string());
+                    all_diagnostics.push(lower_error_to_diagnostic(&e, file_id, &filename));
+                    continue;
+                }
+            };
 
         all_diagnostics.extend(parse_result.diagnostics);
 
         // Run fixer analysis if --fix or --fix-dry-run is enabled
         if args.fix || args.fix_dry_run {
-            let fixable_issues =
-                Fixer::analyze(&parse_result.module, parse_result.file_id, &source);
+            let fixable_issues = Fixer::analyze(&parse_result.module, parse_result.file_id, source);
             for issue in &fixable_issues {
-                fix_applier.add_issue(issue, &canonical, &source, min_confidence);
+                fix_applier.add_issue(issue, &canonical, &raw, min_confidence);
+                let span = Span::new(
+                    issue.span.file_id,
+                    issue.span.start.saturating_sub(1),
+                    issue.span.end.saturating_sub(1),
+                );
 
                 // Add a diagnostic for each fixable issue so it shows in output
                 let diag = match &issue.kind {
@@ -244,13 +241,13 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
                         DiagnosticCode::AnyTypeUsage,
                         format!("{} (--fix to apply)", issue.message),
                     )
-                    .with_span(issue.span)
+                    .with_span(span)
                     .build(),
                     super::fixer::FixableKind::TemplateLiteral => Diagnostic::warning(
                         DiagnosticCode::UnsupportedFeature,
                         format!("{} (--fix to apply)", issue.message),
                     )
-                    .with_span(issue.span)
+                    .with_span(span)
                     .build(),
                 };
                 all_diagnostics.push(diag);
@@ -283,7 +280,7 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
 
         // Scan source for dynamic patterns (eval, new Function, etc.)
         if args.check_deps {
-            let issues = scan_project_file_for_issues(&canonical, &source);
+            let issues = scan_project_file_for_issues(&canonical, source);
             for issue in issues {
                 let diag = issue_to_diagnostic(&issue);
                 all_diagnostics.push(diag);
@@ -302,7 +299,7 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
             total: Some(files.len()),
             ..Default::default()
         });
-        perry_hir::set_current_module_source(source.clone());
+        perry_hir::set_current_module_source(source.to_string());
         let lower_outcome = perry_hir::lower_module(&parse_result.module, &filename, &filename);
         perry_hir::clear_current_module_source();
         match lower_outcome {
@@ -317,9 +314,7 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
                 // so the emitter can at least show the filename). #5249:
                 // shared with the `compile` path so both front-ends render
                 // lowering errors identically.
-                all_diagnostics.push(super::lower_diagnostic::lower_error_to_diagnostic(
-                    &e, file_id, &filename,
-                ));
+                all_diagnostics.push(lower_error_to_diagnostic(&e, file_id, &filename));
             }
         }
 
@@ -382,138 +377,66 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
     }
 
     // Emit diagnostics
-    let stderr = std::io::stderr();
+    let errors = all_diagnostics.error_count();
+    let warnings = all_diagnostics.warning_count();
+    let failed = errors > 0 || (args.strict && warnings > 0);
 
     match format {
         OutputFormat::Text => {
-            let mut emitter = TerminalEmitter::new(stderr.lock(), use_color);
-            emitter.emit_all(&all_diagnostics, &source_cache)?;
+            let mut rendered = Vec::new();
+            TerminalEmitter::new(&mut rendered, use_color)
+                .emit_all(&all_diagnostics, &source_cache)?;
+            eprint!("{}", plain_paths(&String::from_utf8_lossy(&rendered)));
 
+            // The error this function returns is the summary of a failed check.
             println!();
-
-            // Print summary
-            let errors = all_diagnostics.error_count();
-            let warnings = all_diagnostics.warning_count();
-
-            if errors > 0 {
-                if use_color {
-                    println!(
-                        "{}: {} error(s), {} warning(s)",
-                        console::style("Check failed").red().bold(),
-                        errors,
-                        warnings
-                    );
+            if !failed {
+                let summary = if warnings > 0 {
+                    console::style(format!("Check passed with {}", count(warnings, "warning")))
+                        .yellow()
                 } else {
-                    println!("Check failed: {} error(s), {} warning(s)", errors, warnings);
-                }
-            } else if warnings > 0 && args.strict {
-                if use_color {
-                    println!(
-                        "{}: {} warning(s) (strict mode)",
-                        console::style("Check failed").yellow().bold(),
-                        warnings
-                    );
-                } else {
-                    println!("Check failed: {} warning(s) (strict mode)", warnings);
-                }
-            } else if warnings > 0 {
-                if use_color {
-                    println!(
-                        "{}: {} warning(s)",
-                        console::style("Check passed").yellow(),
-                        warnings
-                    );
-                } else {
-                    println!("Check passed: {} warning(s)", warnings);
-                }
-            } else {
-                if use_color {
-                    println!(
-                        "{} - {} file(s) checked",
-                        console::style("All checks passed!").green().bold(),
-                        checked_files
-                    );
-                } else {
-                    println!("All checks passed! - {} file(s) checked", checked_files);
-                }
-            }
-
-            // Print compilation guarantee
-            if args.check_deps && errors == 0 && (warnings == 0 || !args.strict) {
-                println!();
-                if use_color {
-                    println!(
-                        "{}",
-                        console::style("✓ Parsing, HIR lowering, and dependency checks passed")
-                            .green()
-                    );
-                    println!(
-                        "{}",
-                        console::style("  (codegen not verified — run `perry compile` for end-to-end validation)").dim()
-                    );
-                } else {
-                    println!("[OK] Parsing, HIR lowering, and dependency checks passed");
-                    println!(
-                        "     (codegen not verified — run `perry compile` for end-to-end validation)"
-                    );
-                }
-            } else if args.check_deps {
-                println!();
-                if use_color {
-                    println!(
-                        "{}",
-                        console::style("✗ Compilation may fail due to issues above").red()
-                    );
-                } else {
-                    println!("[FAIL] Compilation may fail due to issues above");
-                }
-            } else if errors == 0 {
-                println!();
-                println!("Note: Run with --check-deps to verify dependencies.");
+                    console::style(format!(
+                        "No problems found in {}",
+                        count(checked_files, "file")
+                    ))
+                    .green()
+                    .bold()
+                };
+                println!("{}", paint(summary, use_color));
+                println!(
+                    "{}",
+                    if args.check_deps {
+                        "`perry compile` can still find other problems."
+                    } else {
+                        "Add --check-deps to also check the packages in node_modules."
+                    }
+                );
+                println!("`perry check` does not check types: use `npx tsc --noEmit` for that.");
             }
 
             // Handle fix output
             if args.fix_dry_run && fix_applier.pending_fixes() > 0 {
                 println!();
-                if use_color {
-                    println!(
-                        "{}",
-                        console::style(format!(
-                            "Would fix {} issue(s) in {} file(s)",
-                            fix_applier.pending_fixes(),
-                            fix_applier.pending_files()
-                        ))
-                        .cyan()
-                    );
-                } else {
-                    println!(
-                        "Would fix {} issue(s) in {} file(s)",
-                        fix_applier.pending_fixes(),
-                        fix_applier.pending_files()
-                    );
-                }
-                println!("Run with --fix to apply changes.");
+                let summary = format!(
+                    "--fix would fix {} in {}",
+                    count(fix_applier.pending_fixes(), "problem"),
+                    count(fix_applier.pending_files(), "file")
+                );
+                println!("{}", paint(console::style(summary).cyan(), use_color));
                 println!();
-                println!("{}", fix_applier.dry_run());
+                println!("{}", plain_paths(&fix_applier.dry_run()));
             } else if args.fix && fix_applier.pending_fixes() > 0 {
                 let result = fix_applier.apply();
                 println!();
-                if use_color {
-                    println!(
-                        "{}",
-                        console::style(format!(
-                            "Fixed {} issue(s) in {} file(s)",
-                            result.fixes_applied, result.files_modified
-                        ))
-                        .green()
-                        .bold()
-                    );
-                } else {
-                    println!(
-                        "Fixed {} issue(s) in {} file(s)",
-                        result.fixes_applied, result.files_modified
-                    );
-                }
+                let summary = format!(
+                    "Fixed {} in {}",
+                    count(result.fixes_applied, "problem"),
+                    count(result.files_modified, "file")
+                );
+                println!(
+                    "{}",
+                    paint(console::style(summary).green().bold(), use_color)
+                );
                 for err in &result.errors {
                     eprintln!("Error: {}", err);
                 }
@@ -523,8 +446,6 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
             let mut emitter = JsonEmitter::new(std::io::stdout().lock());
             emitter.emit_all(&all_diagnostics, &source_cache)?;
 
-            let errors = all_diagnostics.error_count();
-            let warnings = all_diagnostics.warning_count();
             // Key `compilation_guaranteed`: the check runs only parse, HIR lowering, and
             // dependency checks, not codegen. The name is part of the JSON output contract.
             let compilation_guaranteed =
@@ -555,14 +476,38 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
         }
     }
 
-    let has_blocking_issues =
-        all_diagnostics.has_errors() || (args.strict && all_diagnostics.warning_count() > 0);
-
-    if has_blocking_issues {
-        Err(anyhow!("Check failed with errors"))
-    } else {
+    if !failed {
         Ok(())
+    } else if matches!(format, OutputFormat::Json) {
+        Err(anyhow!("Check failed with errors"))
+    } else if errors == 0 {
+        Err(anyhow!(
+            "found {}, and --strict allows none",
+            count(warnings, "warning")
+        ))
+    } else if warnings == 0 {
+        Err(anyhow!("found {}", count(errors, "error")))
+    } else {
+        Err(anyhow!(
+            "found {} and {}",
+            count(errors, "error"),
+            count(warnings, "warning")
+        ))
     }
+}
+
+/// Also without colors where `console` allows them but the user asked for none.
+fn paint(text: console::StyledObject<String>, use_color: bool) -> String {
+    if use_color {
+        text.to_string()
+    } else {
+        text.force_styling(false).to_string()
+    }
+}
+
+/// `1 file`, `2 files`.
+fn count(n: usize, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
 
 /// Extract imports from AST without full HIR lowering
@@ -708,7 +653,7 @@ fn scan_imports_for_stubs(
                     local_name, source, entry.reason, issue_tag,
                 );
                 let diag = Diagnostic::warning(DiagnosticCode::NoOpStub, msg)
-                    .with_span(Span::new(file_id, span.lo.0, span.hi.0))
+                    .with_span(source_span(file_id, span))
                     .build();
                 diagnostics.push(diag);
                 break;
@@ -719,15 +664,6 @@ fn scan_imports_for_stubs(
 
 /// Convert a CompatibilityIssue to a Diagnostic
 fn issue_to_diagnostic(issue: &CompatibilityIssue) -> Diagnostic {
-    let code = match issue.kind {
-        IssueKind::DynamicCode => DiagnosticCode::EvalUsage,
-        IssueKind::DynamicImport => DiagnosticCode::DynamicImport,
-        IssueKind::AnyType => DiagnosticCode::AnyTypeUsage,
-        IssueKind::DynamicPropertyAccess => DiagnosticCode::DynamicPropertyAccess,
-        IssueKind::UnsupportedSyntax => DiagnosticCode::UnsupportedFeature,
-        IssueKind::MissingTypes => DiagnosticCode::MissingTypeAnnotation,
-    };
-
     let severity_fn = if issue.kind.severity() == "error" {
         Diagnostic::error
     } else {
@@ -740,7 +676,7 @@ fn issue_to_diagnostic(issue: &CompatibilityIssue) -> Diagnostic {
         String::new()
     };
 
-    severity_fn(code, format!("{}{}", issue.message, location)).build()
+    severity_fn(issue.kind.code(), format!("{}{}", issue.message, location)).build()
 }
 
 #[cfg(test)]
@@ -760,6 +696,21 @@ mod tests {
         assert!(!is_checkable_ts_file(Path::new("src/types.d.cts")));
         assert!(!is_checkable_ts_file(Path::new("src/data.json")));
         assert!(!is_checkable_ts_file(Path::new("src/no_extension")));
+    }
+
+    /// Perry compiles both calls and interprets the text, so neither may fail the check.
+    #[test]
+    fn eval_and_new_function_are_warnings_with_their_own_codes() {
+        for (source, code) in [("eval(text);", "D002"), ("new Function(text)();", "D003")] {
+            let issues = scan_project_file_for_issues(Path::new("main.ts"), source);
+            assert_eq!(issues.len(), 1, "{source}");
+            let diagnostic = issue_to_diagnostic(&issues[0]);
+            assert_eq!(diagnostic.code.as_str(), code);
+            assert!(diagnostic.message.contains("Perry's interpreter"));
+            let mut found = Diagnostics::new();
+            found.push(diagnostic);
+            assert_eq!((found.error_count(), found.warning_count()), (0, 1));
+        }
     }
 
     /// `perry check src/main.mts` must check exactly that file; a file input must not

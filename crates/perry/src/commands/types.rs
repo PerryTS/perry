@@ -32,6 +32,7 @@ const PERRY_TUI_DTS: &str = include_str!("../../../../types/perry/tui/index.d.ts
 const PERRY_WEBASSEMBLY_DTS: &str = include_str!("../../../../types/perry/webassembly/index.d.ts");
 const PERRY_BUILD_DTS: &str = include_str!("../../../../types/perry/build/index.d.ts");
 const PERRY_NATIVE_DTS: &str = include_str!("../../../../types/perry/native/index.d.ts");
+const PERRY_UPDATER_DTS: &str = include_str!("../../../../types/perry/updater/index.d.ts");
 
 // Auto-generated stdlib `.d.ts` from the API manifest (#465's
 // "stretch" deliverable: editor `.d.ts` shipped alongside the
@@ -68,6 +69,7 @@ pub fn write_perry_type_stubs(project_path: &Path, quiet: bool) -> Result<()> {
         // Issue #6827 — stable author-facing aliases over Perry's existing
         // native scalar, POD-layout, and arena intrinsics.
         ("native", PERRY_NATIVE_DTS),
+        ("updater", PERRY_UPDATER_DTS),
     ];
 
     // Each sub-module gets index.d.ts
@@ -87,9 +89,7 @@ pub fn write_perry_type_stubs(project_path: &Path, quiet: bool) -> Result<()> {
     fs::write(stdlib_dir.join("index.d.ts"), PERRY_STDLIB_DTS)?;
 
     if !quiet {
-        println!(
-            "  Created .perry/types/ type stubs (ui, ios, thread, i18n, system, media, audio, tui, webassembly, build, native, stdlib)"
-        );
+        println!("  Created .perry/types/ (type definitions for your editor)");
     }
 
     Ok(())
@@ -143,6 +143,23 @@ mod tests {
         assert!(source.contains("export declare function u32(value: number): u32"));
         assert!(source.contains("export type pod<T>"));
         assert!(source.contains("export declare const NativeArena"));
+    }
+
+    /// An ambient `declare module` wins over a file that `paths` names, so the
+    /// stdlib stub must not have one for the updater.
+    #[test]
+    fn the_updater_has_its_own_types() {
+        let project = tempfile::tempdir().expect("temporary project");
+        write_perry_type_stubs(project.path(), true).expect("write type stubs");
+
+        let types = project.path().join(".perry/types");
+        let updater = fs::read_to_string(types.join("perry/updater/index.d.ts")).unwrap();
+        for entry in perry_api_manifest::entries_for_module("perry/updater") {
+            let declared = format!("export function {}(", entry.name);
+            assert!(updater.contains(&declared), "{}", entry.name);
+        }
+        let stdlib = fs::read_to_string(types.join("stdlib/index.d.ts")).unwrap();
+        assert!(!stdlib.contains("declare module \"perry/updater\""));
     }
 
     #[test]

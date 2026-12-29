@@ -332,7 +332,7 @@ unsafe fn object_proto_tojson_signature() -> Option<ObjectProtoToJsonSignature> 
 ///   `try_read_gc_header` rejects the handle band and out-of-range garbage
 ///   before `addr - GC_HEADER_SIZE` is formed, and it is the module-owned
 ///   predicate rather than a re-typed literal
-///   (`scripts/addr_class_inventory.py` enforces that).
+///   (`scripts/check/addr_class_inventory.py` enforces that).
 ///
 /// Worth 584 instructions per object visited, 260 of them the two arena-range
 /// classifications this skips (#10696). Keeping the magnitude guard costs 10
@@ -615,7 +615,7 @@ pub(crate) unsafe fn to_json_definitely_absent(ptr: *const u8) -> bool {
 /// because the default-prototype lookup can allocate on its first use.
 pub(super) unsafe fn to_json_definitely_absent_after_own_keys(ptr: *const u8) -> bool {
     let obj = ptr as *const crate::ObjectHeader;
-    let class_id = (*obj).class_id;
+    let class_id = crate::object::member_class_id((*obj).class_id);
     if class_id != 0 && class_chain_may_have_to_json(class_id) && !class_holders_lack_to_json(ptr) {
         return false;
     }

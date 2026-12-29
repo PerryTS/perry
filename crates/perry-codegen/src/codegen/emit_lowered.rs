@@ -107,7 +107,11 @@ pub(super) fn emit_lowered_module(lowered: LoweredModule) -> Result<Vec<u8>> {
     let n_units = if opts.emit_ir_only || wasm32 {
         1
     } else {
-        decide_codegen_units(callable_count, llmod.estimated_function_ir_bytes())
+        decide_codegen_units(
+            callable_count,
+            llmod.estimated_function_ir_bytes(),
+            crate::layout_ordinals::is_debug_build(),
+        )
     };
     super::report_job(super::JobProgress::Units {
         done: 0,

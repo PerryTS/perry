@@ -4,7 +4,7 @@
 //! through one pipe (`screen`), whose reader is the only writer of the
 //! terminal: it prints whole lines above the progress line and leaves out the
 //! notes the line replaces. Without a line nothing is redirected.
-#![cfg_attr(not(unix), allow(dead_code))]
+#![cfg_attr(not(any(unix, windows)), allow(dead_code))]
 
 use super::terminal_progress::ProgressBar;
 use crate::OutputFormat;
@@ -40,7 +40,7 @@ pub fn stderr_is_terminal() -> bool {
 
 /// Ends the line when the compile returns.
 pub struct Shown {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     _screen: screen::Screen,
 }
 
@@ -60,7 +60,7 @@ pub fn show(format: OutputFormat, quiet: bool, verbose: u8) -> Option<Shown> {
     if quiet || verbose > 0 || asked || dumb || !matches!(format, OutputFormat::Text) || active() {
         return None;
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     {
         let (screen, term) = screen::Screen::open()?;
         let line = Arc::new(Line {
@@ -72,8 +72,21 @@ pub fn show(format: OutputFormat, quiet: bool, verbose: u8) -> Option<Shown> {
         tell(Event::Files(0));
         Some(Shown { _screen: screen })
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     None
+}
+
+/// Prints what the compile wrote and takes the line away: before the process
+/// ends in a way that runs no destructor.
+pub fn give_back() {
+    #[cfg(any(unix, windows))]
+    screen::give_back();
+}
+
+/// [`std::process::exit`] during a compile.
+pub fn exit(code: i32) -> ! {
+    give_back();
+    std::process::exit(code)
 }
 
 /// Turns codegen's progress lines off while the line shows what they say; asks
@@ -365,11 +378,70 @@ fn is_kept(line: &[u8]) -> bool {
         || (text.starts_with("Found ") && text.contains(" module(s): ")))
 }
 
+/// Written to the pipe after the last output, to end its reader: children may
+/// keep the pipe open.
+const END: &[u8] = b"\0perry: end of output\0";
+
+/// How long a line without its end waits: then it is a question or the last
+/// word of a tool.
+const QUIET: Duration = Duration::from_millis(200);
+
+/// What a pipe gives.
+enum Got {
+    Output,
+    /// Nothing came for [`QUIET`].
+    Nothing,
+    End,
+}
+
+/// Prints what `next` appends to its buffer above the line, until [`END`].
+/// `next` waits without a limit unless it is told that a line is pending.
+fn copy(line: &Line, mut next: impl FnMut(&mut Vec<u8>, bool) -> Got) {
+    let mut pending: Vec<u8> = Vec::new();
+    // The start of the pending line is already on the screen.
+    let mut open = false;
+    loop {
+        let waiting = !pending.is_empty();
+        match next(&mut pending, waiting) {
+            Got::Output => {}
+            Got::Nothing => {
+                line.bar.print(&pending);
+                pending.clear();
+                open = true;
+                continue;
+            }
+            Got::End => break,
+        }
+        let end = pending.windows(END.len()).position(|part| part == END);
+        if let Some(end) = end {
+            pending.truncate(end);
+        }
+        let mut start = 0;
+        while let Some(length) = pending[start..].iter().position(|byte| *byte == b'\n') {
+            let text = &pending[start..=start + length];
+            if std::mem::take(&mut open) || is_kept(text) {
+                line.bar.print(text);
+            }
+            start += length + 1;
+        }
+        pending.drain(..start);
+        if end.is_some() {
+            break;
+        }
+    }
+    line.bar.print(&pending);
+}
+
+#[cfg(windows)]
+#[path = "compile_line/windows.rs"]
+mod screen;
+
 #[cfg(unix)]
 mod screen {
     //! The terminal of a compile that shows its line.
 
-    use super::{Line, is_kept};
+    use super::{END, Got, Line, QUIET, copy};
+    use crate::terminal_progress::Terminal;
     use std::cell::UnsafeCell;
     use std::fs::File;
     use std::io::{IsTerminal, PipeReader, PipeWriter, Read, Write};
@@ -379,10 +451,6 @@ mod screen {
     use std::sync::Once;
     use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
     use std::thread::JoinHandle;
-
-    /// Written to the pipe after the last output, to end its reader: children
-    /// may keep the pipe open.
-    const END: &[u8] = b"\0perry: end of output\0";
 
     /// Signals that end the process. A fault comes back when the handler
     /// returns, to the handler that knows its address; the others are raised
@@ -398,7 +466,7 @@ mod screen {
 
     /// What a signal handler needs to give the terminal back.
     static REDIRECTED: AtomicBool = AtomicBool::new(false);
-    static READER_DONE: AtomicBool = AtomicBool::new(false);
+    static READER_DONE: AtomicBool = AtomicBool::new(true);
     static TERMINAL: AtomicI32 = AtomicI32::new(-1);
     static STDOUT: AtomicI32 = AtomicI32::new(-1);
     static PIPE: AtomicI32 = AtomicI32::new(-1);
@@ -436,7 +504,7 @@ mod screen {
 
     impl Screen {
         /// `None` when stderr is no terminal.
-        pub(super) fn open() -> Option<(Opened, console::Term)> {
+        pub(super) fn open() -> Option<(Opened, Terminal)> {
             if !std::io::stderr().is_terminal() {
                 return None;
             }
@@ -454,7 +522,7 @@ mod screen {
                 reader,
                 writer,
             };
-            Some((opened, term))
+            Some((opened, term.into()))
         }
     }
 
@@ -572,7 +640,7 @@ mod screen {
 
     /// For a process that ends here: waits until the terminal has everything
     /// that was printed and no progress line.
-    extern "C" fn give_back() {
+    pub(super) extern "C" fn give_back() {
         end_output();
         for _ in 0..100 {
             if READER_DONE.load(Ordering::SeqCst) {
@@ -591,100 +659,82 @@ mod screen {
         unsafe { libc::write(libc::STDERR_FILENO, clear.as_ptr().cast(), clear.len()) };
     }
 
-    fn read(mut input: PipeReader, line: &Line) {
+    pub(super) fn read(mut input: PipeReader, line: &Line) {
         let mut buffer = vec![0; 1 << 16];
-        let mut pending: Vec<u8> = Vec::new();
-        // The start of the pending line is already on the screen.
-        let mut open = false;
-        loop {
-            let mut ready = libc::pollfd {
-                fd: input.as_raw_fd(),
-                events: libc::POLLIN,
-                revents: 0,
-            };
-            // A line without its end that waits this long is a question or the
-            // last word of a tool: show it.
-            let timeout = if pending.is_empty() { -1 } else { 200 };
-            // SAFETY: one valid pollfd.
-            if unsafe { libc::poll(&mut ready, 1, timeout) } == 0 {
-                line.bar.print(&pending);
-                pending.clear();
-                open = true;
-                continue;
-            }
-            match input.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(n) => pending.extend_from_slice(&buffer[..n]),
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => break,
-            }
-            let end = pending.windows(END.len()).position(|part| part == END);
-            if let Some(end) = end {
-                pending.truncate(end);
-            }
-            let mut start = 0;
-            while let Some(length) = pending[start..].iter().position(|byte| *byte == b'\n') {
-                let text = &pending[start..=start + length];
-                if std::mem::take(&mut open) || is_kept(text) {
-                    line.bar.print(text);
+        copy(line, |pending, waiting| {
+            loop {
+                let mut ready = libc::pollfd {
+                    fd: input.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                let timeout = if waiting {
+                    QUIET.as_millis() as i32
+                } else {
+                    -1
+                };
+                // SAFETY: one valid pollfd.
+                if unsafe { libc::poll(&mut ready, 1, timeout) } == 0 {
+                    return Got::Nothing;
                 }
-                start += length + 1;
+                return match input.read(&mut buffer) {
+                    Ok(0) => Got::End,
+                    Ok(n) => {
+                        pending.extend_from_slice(&buffer[..n]);
+                        Got::Output
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => Got::End,
+                };
             }
-            pending.drain(..start);
-            if end.is_some() {
-                break;
-            }
-        }
-        line.bar.print(&pending);
+        });
     }
+}
 
-    #[cfg(test)]
-    mod tests {
-        use super::super::{Event, Progress};
-        use super::*;
-        use std::sync::Mutex;
-        use std::time::Duration;
+#[cfg(all(test, any(unix, windows)))]
+mod screen_tests {
+    use super::*;
+    use crate::terminal_progress::Terminal;
+    use std::io::{Read, Write};
 
-        #[test]
-        fn output_stays_whole_above_the_line_and_the_line_goes_away() {
-            let mut file = tempfile::tempfile().unwrap();
-            let end = || file.try_clone().unwrap();
-            let line = Line {
-                progress: Mutex::new(Progress::default()),
-                bar: super::super::ProgressBar::compile(console::Term::read_write_pair(
-                    end(),
-                    end(),
-                )),
-            };
-            let (input, mut output) = std::io::pipe().unwrap();
-            std::thread::scope(|scope| {
-                scope.spawn(|| {
-                    read(input, &line);
-                    line.bar.finish_and_clear();
-                });
-                output
-                    .write_all(b"Collecting modules...\nerror: a\n")
-                    .unwrap();
-                line.progress.lock().unwrap().apply(Event::Files(2));
-                line.bar.set_step("reading files 2".into(), None);
-                std::thread::sleep(Duration::from_millis(1700));
-                output.write_all(b"go on? ").unwrap();
-                std::thread::sleep(Duration::from_millis(700));
-                output.write_all(b"yes\nlast").unwrap();
-                output.write_all(END).unwrap();
+    #[test]
+    fn output_stays_whole_above_the_line_and_the_line_goes_away() {
+        let mut file = tempfile::tempfile().unwrap();
+        let line = Line {
+            progress: Mutex::new(Progress::default()),
+            bar: ProgressBar::compile(Terminal {
+                out: Box::new(file.try_clone().unwrap()),
+                width: Box::new(|| 80),
+            }),
+        };
+        let (input, mut output) = std::io::pipe().unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                screen::read(input, &line);
+                line.bar.finish_and_clear();
             });
-            std::io::Seek::rewind(&mut file).unwrap();
-            let mut text = String::new();
-            file.read_to_string(&mut text).unwrap();
-            let clear = "\r\x1b[2K";
-            // A question keeps the line away until it is answered.
-            let (before, after) = text.split_once("go on? yes\n").expect(&text);
-            assert!(before.starts_with(&format!(
-                "error: a\n{clear}Compiling  reading files 2  0:01"
-            )));
-            assert!(before.ends_with(clear), "{text:?}");
-            assert!(after.ends_with(&format!("{clear}last")), "{text:?}");
-        }
+            output
+                .write_all(b"Collecting modules...\nerror: a\n")
+                .unwrap();
+            line.progress.lock().unwrap().apply(Event::Files(2));
+            line.bar.set_step("reading files 2".into(), None);
+            std::thread::sleep(Duration::from_millis(1700));
+            output.write_all(b"go on? ").unwrap();
+            std::thread::sleep(Duration::from_millis(700));
+            output.write_all(b"yes\nlast").unwrap();
+            output.write_all(END).unwrap();
+        });
+        std::io::Seek::rewind(&mut file).unwrap();
+        let mut text = String::new();
+        file.read_to_string(&mut text).unwrap();
+        let clear = "\r\x1b[2K";
+        // A question keeps the line away until it is answered.
+        let (before, after) = text.split_once("go on? yes\n").expect(&text);
+        assert!(before.starts_with(&format!(
+            "error: a\n{clear}Compiling  reading files 2  0:01"
+        )));
+        assert!(before.ends_with(clear), "{text:?}");
+        assert!(after.ends_with(&format!("{clear}last")), "{text:?}");
     }
 }
 

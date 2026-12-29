@@ -1,5 +1,5 @@
-//! Representation-selection Phase 4a.3 (RFC `docs/representation-selection-rfc.md`
-//! §4 `Array<number>` row, §5.7): numeric-array locals proven for GUARD-FREE
+//! Representation-selection Phase 4a.3 (`internals/representation.md`
+//! §14): numeric-array locals proven for GUARD-FREE
 //! element access (`Ptr<NumArray>`).
 //!
 //! ## What this proves
@@ -445,7 +445,7 @@ impl<'a> UseWalk<'a> {
                 };
                 if !numeric_array_ty {
                     // #7112: this verdict is CORRECT but the report used to
-                    // throw it away. `benchmarks/suite/11_prime_sieve.ts`
+                    // throw it away. `benchmarks/arrays/prime-sieve.ts`
                     // declares `const sieve: boolean[]` and reports 0
                     // `ptr-numarray` candidates — which reads as "this program
                     // has no array worth promoting", for a program whose

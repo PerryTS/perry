@@ -199,6 +199,8 @@ pub fn declare_phase1(module: &mut LlModule) {
         I64,
         &[DOUBLE],
     );
+    module.declare_function("js_native_declared_array", I64, &[DOUBLE]);
+    module.declare_function("js_native_declared_array_data", PTR, &[I64]);
     module.declare_function("js_native_abi_check_promise", I64, &[DOUBLE]);
     module.declare_function("js_native_abi_check_pod_object", I64, &[DOUBLE]);
 

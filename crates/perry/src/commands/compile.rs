@@ -9,6 +9,7 @@ use crate::OutputFormat;
 // `compile/` directory. The `compile.rs` orchestrator stays as the
 // public API surface; helpers move to focused modules so unrelated
 // changes don't churn this file.
+mod analysis_cache;
 pub(crate) mod android_target;
 mod app_intents_build;
 mod app_metadata;
@@ -27,6 +28,7 @@ mod class_numbering;
 mod compile_env;
 mod debug_facts_budget;
 mod defines;
+mod disk_space;
 mod lowered_program;
 mod module_aliases;
 mod module_prefixes;

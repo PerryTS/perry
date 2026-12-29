@@ -4,8 +4,8 @@
 // disqualified it from BOTH guarded object-write fast paths — the whole-loop
 // numeric clone and the static write PIC — so every `record.field = …` on
 // parsed data took the generic `[[Set]]` path for the life of the program
-// (measured at 129.5x the instruction count of the identical object-literal
-// cell in `benchmarks/object-write-6812/matrix.ts`).
+// (measured at 129.5x the instruction count of the identical writes to
+// an object literal).
 //
 // The fix admits a parsed receiver by marking it ORDINARY at birth, which the
 // generated guards re-test per object. That means the fast paths now RUN on

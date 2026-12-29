@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { prepareRequireRuntime } from '../../../scripts/test-require-runtime.mjs';
+import { prepareRequireRuntime } from '../../../scripts/test/require_runtime.mjs';
 
 // Text emission spells attributes inline; LLVM's native printer interns groups.
 function functionAttributes(ir, header) {
@@ -48,7 +48,7 @@ if (process.argv.includes('--self-test')) {
   process.exit(0);
 }
 prepareRequireRuntime(root);
-const compiler = process.env.PERRY_BIN ?? path.join(root, 'target/debug/perry');
+const compiler = process.env.PERRY_BIN ?? path.join(root, 'target/perry-dev/perry');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'perry-minsize-inline-'));
 const source = path.join(work, 'fixture.ts');
 fs.copyFileSync(path.join(root, 'tests/parity/language/function/minsize-inline-policy.ts'), source);

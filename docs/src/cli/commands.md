@@ -65,7 +65,7 @@ perry compile main.ts -o app --target linux
 
 | Flag | What it does |
 |---|---|
-| `-o, --output <PATH>` | Where to write the program; a directory for `--target web` |
+| `-o, --output <PATH>` | Where to write the program; a directory for `--target web`. Perry creates missing folders |
 | `--target <TARGET>` | [Platform](flags.md#targets) to build for (default: this computer) |
 | `--debug` | Build faster, for a slower program |
 | `--debug-symbols` | Keep function names and line numbers for debuggers and crash reports |
@@ -83,13 +83,13 @@ Compiling  [#############-----------]  58%  optimizing 9/15  1:12
 ```
 
 The percentage stands still while Perry analyzes the whole program; the step count next
-to it keeps rising. Warnings and errors appear above the line, a repeated warning once.
+to it keeps rising. After a minute Perry says how to compile without that analysis. Warnings and errors appear above the line, a repeated warning once.
 
 - `-v` shows the time and memory of each phase instead, to see why a compile is slow,
   and the messages of the linker and other tools. `-vv` shows every step. If a tool
   fails, Perry always shows its messages.
 - `-q` shows only errors.
-- On Windows, with `TERM=dumb`, or when the output goes to a file or a pipe, Perry prints
+- With `TERM=dumb`, or when the output goes to a file or a pipe, Perry prints
   its steps as plain lines. `PERRY_CODEGEN_PROGRESS=1` prints those of code generation in
   a terminal too.
 
@@ -129,10 +129,21 @@ Builds and starts the program, and does it again whenever a file changes.
 
 ```bash
 perry dev src/main.ts
+perry dev src/server.ts -- --port 3000       # arguments for the program
+perry dev src/app.ts --watch shared/         # watch one more directory
 ```
 
-`--watch <DIR>` watches one more directory, and `-o` sets the output (default:
-`.perry-dev/<name>`). See [Watch mode](dev.md).
+Perry watches the project directory, which is the nearest one with a `package.json` or
+`perry.toml`, for changes of `.ts`, `.tsx`, `.mts`, `.cts`, `.json` and `.toml` files. It leaves out
+`node_modules`, `target`, `.git`, `dist`, `build`, `.perry-dev` and `.perry-cache`. If a build fails, it
+waits for the next change. The builds are [debug builds](flags.md#debug-builds), and `-o` sets the
+output (default: `.perry-dev/<name>`).
+
+A `perry/ui` `State` with a number or a boolean that a widget reads keeps its value across a
+restart. Other values start fresh. Perry finds a state by the order in which the program creates
+them, so a new one can give later ones a wrong value; start `perry dev` again then.
+
+[Environment variables](environment.md#perry-dev) lists more settings.
 
 ## target
 
@@ -160,7 +171,8 @@ See [Cache directory](cache-dir.md).
 
 ## check
 
-Finds code that Perry cannot compile, without compiling it.
+Finds code that Perry cannot compile, without compiling it. It does not check types: use
+`npx tsc --noEmit`, or compile with `--type-check`.
 
 ```bash
 perry check src/
@@ -176,8 +188,6 @@ perry check src/ --fix
 | `--fix-unsafe` | Include fixes that Perry is less sure of |
 | `--target harmonyos` | Also warn about calls that do nothing on HarmonyOS |
 
-`--all` and `--deep-deps` have no effect.
-
 ## doctor
 
 Checks the linker, Perry's runtime library and the project configuration, and looks for
@@ -187,7 +197,7 @@ a new version.
 perry doctor
 ```
 
-`--quiet` shows only the checks that fail.
+`--quiet` shows only the checks that fail. `-v` adds details for people who work on Perry.
 [Compatibility reports](telemetry.md) have two flags here: `--show-pending-reports` and
 `--clear-report-cache`.
 
@@ -217,7 +227,7 @@ perry audit src/ --fail-on B
 | `--sbom` | List the Node APIs each package uses, from the last compile, and scan nothing |
 
 `--sbom` works without the network. See
-[Which APIs a package uses](perry-audit-sbom.md).
+[Which APIs a package uses](security.md#sbom).
 
 ## verify
 
@@ -228,7 +238,7 @@ perry verify ./app
 perry verify --attest ./app      # compare with ./app.attest.json, without the network
 ```
 
-See [Attestation](emit-attest.md) for the second form.
+See [Attestation](security.md#emit-attest) for the second form.
 
 ## lock
 
@@ -303,8 +313,8 @@ perry login
 
 ## updater
 
-Signs updates for an app that updates itself with `@perry/updater`. See
-[Update checks in your apps](app-updates.md).
+Signs updates for an app that updates itself with `perry/updater`. See
+[Update checks in your apps](../updater/overview.md).
 
 ```bash
 perry updater keygen -o keys.json

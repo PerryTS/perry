@@ -41,7 +41,7 @@ pub extern "C" fn js_crypto_random_bytes_hex(size: f64) -> *mut StringHeader {
                 rand::rng().fill_bytes(&mut bytes);
                 perry_runtime::census_inputs! {
                 perry_runtime::snap_census::record_input_value("crypto.random.bytes", &bytes); }
-                let hex_str = perry_hex::encode(&bytes);
+                let hex_str = perry_codec::hex::encode(&bytes);
 
                 js_string_from_bytes(hex_str.as_ptr(), hex_str.len() as u32)
             },
@@ -61,7 +61,7 @@ pub extern "C" fn js_crypto_random_bytes_hex(size: f64) -> *mut StringHeader {
         rand::rng().fill_bytes(&mut bytes);
         perry_runtime::census_inputs! {
         perry_runtime::snap_census::record_input_value("crypto.random.bytes", &bytes); }
-        let hex_str = perry_hex::encode(&bytes);
+        let hex_str = perry_codec::hex::encode(&bytes);
 
         js_string_from_bytes(hex_str.as_ptr(), hex_str.len() as u32)
     }

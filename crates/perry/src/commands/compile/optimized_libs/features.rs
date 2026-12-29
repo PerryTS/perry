@@ -97,7 +97,6 @@ pub(crate) const GC_INSTRUMENT_KNOBS: &[&str] = &[
     "PERRY_GC_FROMSPACE_SCAN_ABORT",
     "PERRY_ALLOC_SITE_SAMPLE",
     "PERRY_GC_VERIFY_MARK",
-    "PERRY_GC_VERIFY_CLASSIFIER",
     "PERRY_STACK_SYMBOLS",
     "PERRY_FIELD_REPR_VERIFY",
     "PERRY_GROWING_STRINGS",
@@ -202,7 +201,7 @@ pub(crate) fn gc_trace_requested() -> bool {
 
 /// Whether this compile links the instrumented prebuilt archives
 /// (`libperry_runtime_instr.a` and its stdlib / wrapper siblings, built by
-/// `scripts/build_instr_runtime.sh`) instead of the default ones. The default
+/// `scripts/build/instr_runtime.sh`) instead of the default ones. The default
 /// archives carry no GC/diagnostic instruments, so the choice is made here,
 /// before codegen, from the same knobs the instruments answer to: any
 /// instrument or hot-diag knob set while compiling, `PERRY_GC_INSTRUMENTS=1`,

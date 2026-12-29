@@ -1225,8 +1225,7 @@ pub(super) fn compile_closure(
             &cross_module.scope_map,
             &cross_module.target_triple,
         )
-    } else if crate::expr::box_capture_entry_cells_enabled()
-        && !is_async
+    } else if !is_async
         // Match the repsel context gate: generator wrappers and CPS async-step
         // closures route locals through shared cells, and their entry blocks
         // have re-entry semantics this cache has not been audited against.
@@ -1284,7 +1283,6 @@ pub(super) fn compile_closure(
     // are loaded and stored per use through the base. A group that cache
     // already roots reuses that root.
     let scope_capture_bases = if !trusted_box_captures
-        && crate::expr::box_capture_entry_cells_enabled()
         && !is_async
         && !cross_module.local_generator_funcs.contains(&func_id)
         && !cross_module.async_step_closures.contains(&func_id)

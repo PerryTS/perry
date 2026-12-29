@@ -1,5 +1,5 @@
 // demonstrates: per-API i18n snippets shown in docs/src/i18n/*.md
-// docs: docs/src/i18n/overview.md, interpolation.md, formatting.md
+// docs: docs/src/i18n/overview.md
 // platforms: macos, linux, windows
 
 // Each ANCHOR block is the exact code that the i18n docs render inline (via

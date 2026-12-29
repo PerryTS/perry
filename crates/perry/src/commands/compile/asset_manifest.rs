@@ -111,7 +111,10 @@ pub(super) fn write(
     json.push('\n');
     super::cache_files::write_atomic(&path, json)?;
     if matches!(format, OutputFormat::Text) {
-        println!("Asset manifest: {}", path.display());
+        println!(
+            "Asset manifest: {}",
+            crate::cli::paths::plain_paths(&path.to_string_lossy())
+        );
     }
     Ok(())
 }

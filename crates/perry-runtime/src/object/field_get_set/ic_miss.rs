@@ -1444,7 +1444,7 @@ pub extern "C" fn js_class_field_add(mut receiver: f64, mut key: f64, mut value:
 fn family_holder_built(receiver: f64, value: f64) -> f64 {
     let obj = (receiver.to_bits() & crate::value::POINTER_MASK) as *const crate::ObjectHeader;
     // SAFETY: `family_define_field` admitted `receiver` as a live family object.
-    let class_id = unsafe { (*obj).class_id };
+    let class_id = unsafe { crate::object::class_registry::member_class_id((*obj).class_id) };
     if crate::object::class_registry::class_holder_word(class_id) != crate::value::TAG_UNDEFINED {
         return value;
     }

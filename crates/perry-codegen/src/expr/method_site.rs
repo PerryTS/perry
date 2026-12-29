@@ -41,7 +41,6 @@ use crate::types::{DOUBLE, I1, I16, I32, I64, PTR};
 const EMPTY_SHAPE_DIR: &str = "@PERRY_EMPTY_SHAPE_DIR";
 
 /// Is the One Path method site available for this call?
-/// `PERRY_METHOD_SITE=0` at compile time keeps the old dispatcher (A/B).
 pub(crate) fn method_site_enabled(ctx: &FnCtx<'_>, property: &str, argc: usize) -> bool {
     site_target_enabled(ctx)
         && !(property.is_empty()
@@ -60,10 +59,6 @@ pub(crate) fn keyed_method_site_enabled(ctx: &FnCtx<'_>, argc: usize) -> bool {
 
 /// The method site's target and build conditions, independent of the key.
 fn site_target_enabled(ctx: &FnCtx<'_>) -> bool {
-    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *OFF.get_or_init(|| std::env::var("PERRY_METHOD_SITE").as_deref() == Ok("0")) {
-        return false;
-    }
     // The site addresses 8-byte slots behind the 16-byte object header and
     // compares an 8-byte receiver word. Both are the same on the LP64 targets
     // and on wasm32 (NaN-boxed words; `target_layout` pads the ILP32 header

@@ -1,5 +1,5 @@
 // demonstrates: counter App with reactive State — shared between watchOS and wasm/web docs
-// docs: docs/src/platforms/watchos.md, docs/src/platforms/wasm.md
+// docs: docs/src/platforms/watchos.md, docs/src/platforms/web.md
 // platforms: macos, linux, windows
 // targets: watchos-simulator, web
 

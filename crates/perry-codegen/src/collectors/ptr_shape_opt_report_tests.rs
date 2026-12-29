@@ -1043,7 +1043,7 @@ fn a_bare_return_is_still_a_return_position_and_still_served() {
 ///
 /// `return <local>` is the shape that gets a local past rule 2 with no access
 /// site at all (#7034 §4 exempts a bare return), which is the corpus shape too:
-/// `buildRows`'s `row` in `benchmarks/app-patterns/kernels/batch.ts` survives
+/// `buildRows`'s `row` in `benchmarks/apps/batch.ts` survives
 /// on a contained `rows.push(row)` and never reads a field.
 #[test]
 fn a_selected_promotion_with_no_access_site_names_its_mechanism() {

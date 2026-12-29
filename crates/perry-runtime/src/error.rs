@@ -2064,7 +2064,7 @@ pub(crate) fn throw_refused_write(receiver: f64, key: f64) -> ! {
 /// # Safety
 /// `obj` is a live ordinary object.
 pub(crate) unsafe fn throw_frozen_write(obj: *const crate::ObjectHeader, key: &str) -> ! {
-    let class_id = crate::object::js_object_get_class_id(obj);
+    let class_id = crate::object::object_member_class_id(obj);
     if class_id != 0 {
         if let Some(class_name) = crate::object::class_name_for_id(class_id) {
             crate::collection_iter::throw_type_error(&format!(

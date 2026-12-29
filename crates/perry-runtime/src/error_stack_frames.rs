@@ -1,7 +1,7 @@
 //! #9486 — real, named frames in `Error.prototype.stack`.
 //!
 //! Split out of `error.rs` to keep that file under the 2,000-line CI cap
-//! (`scripts/check_file_size.sh`); included from there with
+//! (`scripts/check/check_file_size.sh`); included from there with
 //! `#[path = "error_stack_frames.rs"] mod stack_frames;`, so `use super::*`
 //! resolves against `error.rs`.
 //!

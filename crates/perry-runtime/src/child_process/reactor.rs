@@ -267,8 +267,11 @@ pub(super) struct CpExecPending {
     file: String,
     /// The stream whose output passed `maxBuffer` (the child is then killed).
     exceeded: Option<&'static str>,
-    /// Set when the `timeout` fired and the child was killed.
+    /// Set when the `timeout` fired before the callback was called.
     timed_out: bool,
+    /// The running `timeout`: it ends with this record, not with the child's
+    /// exit, as Node's timer does.
+    _timer: Option<std::sync::mpsc::Sender<()>>,
     /// Set when an abort gave the callback its error before the child closed.
     settled: bool,
 }
@@ -835,22 +838,7 @@ fn cp_read_abort_kill_signal(opts_val: f64) -> i32 {
     if JSValue::from_bits(signal.to_bits()).is_undefined() {
         return libc_sigterm();
     }
-    cp_signal_number_from_value(signal)
-}
-
-fn cp_signal_number_from_value(signal: f64) -> i32 {
-    #[cfg(unix)]
-    {
-        cp_parse_signal(signal)
-    }
-    #[cfg(not(unix))]
-    {
-        // Windows: parse names/numbers with the shared cross-platform mapper
-        // so `killSignal: 'SIGKILL'` round-trips into the exit event's
-        // `signal` field. The number is only a reporting token — every
-        // terminating signal degrades to `TerminateProcess` at the kill site.
-        cp_signal_from_value(signal)
-    }
+    cp_signal_from_value(signal)
 }
 
 fn cp_take_abort_fields(handle: u64) -> Option<(i32, u64, u64)> {
@@ -1669,25 +1657,33 @@ fn cp_reactor_pump_inner() {
                 crate::promise::microtasks::js_promise_run_microtasks_checkpoint();
             }
             CpEvent::Timeout { handle, signal } => {
-                // Mark an exec child as timed-out so its callback carries the
-                // timeout error shape (#4912); a `spawn` child flips `killed`.
-                let mut is_exec = false;
-                {
-                    let mut guard = cp_live_lock();
-                    if let Some(lc) = guard.as_mut().and_then(|m| m.get_mut(&handle)) {
-                        if let Some(exec) = lc.exec.as_mut() {
-                            // Node's timer goes once the callback was called.
-                            if exec.settled {
-                                continue;
-                            }
-                            exec.timed_out = true;
-                            is_exec = true;
-                        }
-                    }
+                // `Some(settled)` for an exec child, whose callback error tells
+                // that the timeout fired.
+                let exec = cp_live_lock()
+                    .as_mut()
+                    .and_then(|map| map.get_mut(&handle)?.exec.as_mut())
+                    .map(|exec| {
+                        exec.timed_out |= !exec.settled;
+                        exec.settled
+                    });
+                // Node's timer goes once the callback was called.
+                if exec == Some(true) {
+                    continue;
                 }
                 if let Some(cp_bits) = cp_live_kill_signum(handle, signal) {
-                    if !is_exec {
-                        cp_set_field(f64::from_bits(cp_bits), b"killed", TAG_TRUE_F64);
+                    cp_set_field(f64::from_bits(cp_bits), b"killed", TAG_TRUE_F64);
+                }
+                // Node's `execFile` destroys stdout and stderr too: a pipe that
+                // a grandchild holds open does not delay the callback.
+                #[cfg(unix)]
+                if exec.is_some() {
+                    if let Some(cp_bits) = cp_lookup_cp_bits(handle) {
+                        let scope = crate::gc::RuntimeHandleScope::new();
+                        let cp = scope.root_nanbox_u64(cp_bits);
+                        cp_loop_turn(|| {
+                            cp_destroy_pipe(cp.get_nanbox_f64(), b"stdout");
+                            cp_destroy_pipe(cp.get_nanbox_f64(), b"stderr");
+                        });
                     }
                 }
             }
@@ -1696,6 +1692,10 @@ fn cp_reactor_pump_inner() {
                 else {
                     continue;
                 };
+                // The listener's removal, the error, the callback and the
+                // listeners of `error` allocate.
+                let scope = crate::gc::RuntimeHandleScope::new();
+                let abort_signal = scope.root_nanbox_u64(signal_bits);
                 cp_cleanup_abort_listener(signal_bits, listener_bits);
                 if !cp_live_kill_signal(handle, kill_signal) {
                     continue;
@@ -1703,11 +1703,10 @@ fn cp_reactor_pump_inner() {
                 let Some(cp_bits) = cp_lookup_cp_bits(handle) else {
                     continue;
                 };
-                // The error, the callback and the listeners allocate.
-                let scope = crate::gc::RuntimeHandleScope::new();
                 let cp = scope.root_nanbox_u64(cp_bits);
                 cp_set_field(cp.get_nanbox_f64(), b"killed", TAG_TRUE_F64);
-                let error = cp_abort_child(handle, cp.get_nanbox_f64());
+                let error =
+                    cp_abort_child(handle, cp.get_nanbox_f64(), abort_signal.get_nanbox_f64());
                 cp_loop_turn(|| {
                     cp_emit(cp.get_nanbox_f64(), "error", &[error]);
                 });
@@ -1858,7 +1857,7 @@ fn cp_finish_close(item: CpCloseItem) {
             item.process_ids
         };
         crate::async_hook_slots::enter_resource_scope(ids);
-        cp_loop_turn(|| cp_exec_fire_close(exec, item.code, item.signal, item.pid));
+        cp_loop_turn(|| cp_exec_fire_close(item.handle, exec, item.code, item.signal, item.pid));
         crate::async_hook_slots::leave_resource_scope(ids.async_id);
     }
     if let Some(cp_bits) = cp_lookup_cp_bits(item.handle) {
