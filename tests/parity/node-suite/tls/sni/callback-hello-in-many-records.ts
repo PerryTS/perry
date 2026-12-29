@@ -68,7 +68,7 @@ for (const [label, create] of servers) {
     judged();
   };
   server.on("tlsClientError", (_: any, socket: any) => say(`refused ${socket.authorizationError} ${socket.servername}`));
-  server.on(label === "http2" ? "session" : "secureConnection", (it: any) => say(`authorized ${(it.socket ?? it).authorized}`));
+  server.on(label === "http2" ? "session" : "secureConnection", (it: any) => say(`authorized ${(label === "http2" ? it.socket : it).authorized}`));
   const port = await listen(server);
   for (const size of [4000, 1]) {
     const proxy = cutter(port, size);
