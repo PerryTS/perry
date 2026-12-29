@@ -20,8 +20,8 @@ pub(super) unsafe fn append_dense_run(
     let from = array_elements_ptr(source) as *const u64;
     let to = array_elements_ptr(dest).add((*dest).length as usize);
     crate::gc::satb_log_range(to, count as usize);
-    let claims = element_claims(source, count);
-    append_words(dest, from, count, claims, (*source).ek_prefix);
+    let claims = element_claims(source, 0, count);
+    append_words::<false>(dest, from, count, claims, (*source).ek_prefix);
 }
 
 /// Append all of `source` to `arr`, growing it at most once, when `arr` is a
@@ -68,22 +68,108 @@ pub(super) unsafe fn append_if_plain(
     Some(grown)
 }
 
-/// What the header of `source` proves about its first `count` elements: raw
-/// doubles, only pointers, or nothing (0). The all-pointer claim tells the
-/// collector what to visit; only the dense prefix proves that no element is a
-/// hole.
-unsafe fn element_claims(source: *const ArrayHeader, count: u32) -> u16 {
-    use crate::gc::{GC_ARRAY_RAW_F64_LAYOUT, GC_LAYOUT_ALL_POINTERS};
+/// What the header of `source` proves about its elements `start..start +
+/// count`: raw doubles, only pointers, no pointer, or nothing. The
+/// all-pointer claim tells the collector what to visit; only the dense prefix
+/// proves that no element is a hole. "No pointer" is a value of the state
+/// field, not a bit of its own: [`claims_no_pointer`] reads it.
+unsafe fn element_claims(source: *const ArrayHeader, start: u32, count: u32) -> u16 {
+    use crate::gc::{GC_ARRAY_RAW_F64_LAYOUT, GC_LAYOUT_ALL_POINTERS, GC_LAYOUT_STATE_MASK};
     let flags = array_object_flags_resolved(source);
-    if (*source).ek_prefix >= count {
-        flags & (GC_ARRAY_RAW_F64_LAYOUT | GC_LAYOUT_ALL_POINTERS)
+    if (*source).ek_prefix >= start + count {
+        flags & (GC_ARRAY_RAW_F64_LAYOUT | GC_LAYOUT_ALL_POINTERS | GC_LAYOUT_STATE_MASK)
     } else {
-        flags & GC_ARRAY_RAW_F64_LAYOUT
+        flags & (GC_ARRAY_RAW_F64_LAYOUT | GC_LAYOUT_STATE_MASK)
     }
 }
 
+/// Do `claims` say that no element is a pointer?
+fn claims_no_pointer(claims: u16) -> bool {
+    claims & crate::gc::GC_LAYOUT_STATE_MASK == crate::gc::GC_LAYOUT_POINTER_FREE
+}
+
+/// Do the `count` words at `from` keep what `claims` says of them?
+#[cfg(any(test, debug_assertions))]
+unsafe fn claims_hold(from: *const u64, count: u32, claims: u16) -> bool {
+    use crate::gc::{GC_ARRAY_RAW_F64_LAYOUT, GC_LAYOUT_ALL_POINTERS};
+    (0..count as usize).all(|i| {
+        let bits = *from.add(i);
+        let pointer = crate::gc::layout_pointer_bearing_bits(bits);
+        let raw = value_bits_to_number(bits).is_some_and(|number| number.to_bits() == bits);
+        (claims & GC_ARRAY_RAW_F64_LAYOUT == 0 || raw)
+            && (claims & GC_LAYOUT_ALL_POINTERS == 0 || pointer)
+            && (!claims_no_pointer(claims) || !pointer)
+    })
+}
+
+/// Append elements `start..start + count` of `source` to `dest` as a copy that
+/// keeps holes. Allocates nothing.
+///
+/// # Safety
+/// As [`append_dense_run`]; the range is inside `source`'s store, and `dest`
+/// is an array this copy made: nothing else has seen it.
+pub(super) unsafe fn append_part(
+    dest: *mut ArrayHeader,
+    source: *const ArrayHeader,
+    start: u32,
+    count: u32,
+) {
+    let from = (array_elements_ptr(source) as *const u64).add(start as usize);
+    let claims = element_claims(source, start, count);
+    let dense = (*source).ek_prefix.saturating_sub(start);
+    append_words::<true>(dest, from, count, claims, dense);
+}
+
+/// Append one value to an array this copy made. Allocates nothing.
+///
+/// # Safety
+/// As [`append_part`], with room for one more element. `value` is a value of
+/// the program, so no hole.
+pub(super) unsafe fn append_value(dest: *mut ArrayHeader, value: f64) {
+    debug_assert_ne!(value.to_bits(), crate::value::TAG_HOLE);
+    append_words::<true>(dest, &value.to_bits(), 1, 0, 1);
+}
+
+/// The birth of a copy with `count` elements that cannot collect, or null.
+pub(super) fn try_copy_birth(count: u32) -> *mut ArrayHeader {
+    let young = js_array_try_alloc_tag_scanned_unfilled(count);
+    if !young.is_null() {
+        // SAFETY: a fresh array nothing else references yet.
+        unsafe {
+            super::alloc::initialize_fresh_array_layout(young, true, false);
+            fill_capacity_with_holes_from(young, count);
+        }
+    }
+    young
+}
+
+/// A fresh array holding elements `start..start + count` of `source`, holes
+/// kept.
+///
+/// # Safety
+/// `source` is a live, forwarding-resolved Array head whose slots are its
+/// elements, with the range inside its store and nothing allocated since the
+/// range was read.
+pub(super) unsafe fn part_of(
+    source: *const ArrayHeader,
+    start: u32,
+    count: u32,
+) -> *mut ArrayHeader {
+    let young = try_copy_birth(count);
+    if !young.is_null() {
+        append_part(young, source, start, count);
+        return young;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let source = scope.root_raw_const_ptr(source);
+    let (array, source) = source.across_const::<ArrayHeader, _>(|| js_array_alloc(count));
+    append_part(array, clean_arr_ptr(source), start, count);
+    array
+}
+
 /// Append the `count` element words at `from`, which `claims` describes as
-/// [`element_claims`] does and of which the first `dense` are no holes. The
+/// [`element_claims`] does and of which the first `dense` are no holes. With
+/// `KEEP` a hole stays a hole; without, it is the `undefined` iteration gives. The
 /// layout, the dense prefix and the barrier are settled once for the run. The
 /// function that copies is nested, so no other caller can leave them out. What
 /// the slots held is not logged for a running mark: those of a newborn array
@@ -91,7 +177,7 @@ unsafe fn element_claims(source: *const ArrayHeader, count: u32) -> u16 {
 ///
 /// # Safety
 /// As [`append_dense_run`].
-unsafe fn append_words(
+unsafe fn append_words<const KEEP: bool>(
     dest: *mut ArrayHeader,
     from: *const u64,
     count: u32,
@@ -131,8 +217,12 @@ unsafe fn append_words(
     let start = (*dest).length;
     let n = count as usize;
     debug_assert!(start + count <= (*dest).capacity);
+    #[cfg(any(test, debug_assertions))]
+    assert!(claims_hold(from, count, claims));
     let flags = array_object_flags_resolved(dest);
-    if flags & crate::gc::GC_ARRAY_ELEMENT_SHAPE != 0 {
+    // An array a copy made has no element-shape proof yet.
+    debug_assert!(!KEEP || flags & crate::gc::GC_ARRAY_ELEMENT_SHAPE == 0);
+    if !KEEP && flags & crate::gc::GC_ARRAY_ELEMENT_SHAPE != 0 {
         // The element-shape proof is kept or revoked element by element.
         for i in 0..n {
             let bits = element_or_undefined(*from.add(i));
@@ -152,13 +242,15 @@ unsafe fn append_words(
     let pointers = claims & GC_LAYOUT_ALL_POINTERS != 0;
     let (mut any_pointer, mut all_pointers, mut all_numbers) = (pointers, pointers, !pointers);
     copy_words(from, to, n);
-    if claims == 0 {
+    if claims & (GC_ARRAY_RAW_F64_LAYOUT | GC_LAYOUT_ALL_POINTERS) == 0 {
         // Each scan stops at the element that decides it, so that a long run of
         // mixed values costs little more than its copy.
         let run = std::slice::from_raw_parts_mut(to, n);
-        for word in run.iter_mut().skip(dense as usize) {
-            // GC_STORE_AUDIT(POINTER_FREE): an immediate replaces a hole word.
-            *word = element_or_undefined(*word);
+        if !KEEP {
+            for word in run.iter_mut().skip(dense as usize) {
+                // GC_STORE_AUDIT(POINTER_FREE): an immediate replaces a hole word.
+                *word = element_or_undefined(*word);
+            }
         }
         let raw = flags & (GC_ARRAY_RAW_F64_LAYOUT | GC_ARRAY_RAW_F64_HOLES) != 0;
         all_numbers = run.iter_mut().all(|word| {
@@ -170,8 +262,9 @@ unsafe fn append_words(
             number.is_some()
         });
         let pointer = |word: &u64| crate::gc::layout_pointer_bearing_bits(*word);
-        all_pointers = !all_numbers && run.iter().all(pointer);
-        any_pointer = all_pointers || (!all_numbers && run.iter().any(pointer));
+        let scan = !all_numbers && !claims_no_pointer(claims);
+        all_pointers = scan && run.iter().all(pointer);
+        any_pointer = all_pointers || (scan && run.iter().any(pointer));
     }
 
     // Clearing the layout state makes the collector test every slot's tag.
@@ -200,7 +293,10 @@ unsafe fn append_words(
     (*dest).length = start + count;
     let prefix = (*dest).ek_prefix;
     if prefix == start {
-        ek_set_prefix(dest, prefix, start + count);
+        // Numbers and pointers are no holes; a kept hole ends the prefix.
+        let known = !KEEP || all_numbers || all_pointers;
+        let added = if known { count } else { dense.min(count) };
+        ek_set_prefix(dest, prefix, start + added);
     }
     ek_debug_verify(dest);
 }
@@ -230,8 +326,8 @@ pub(super) fn dense_spread_birth(source: *const ArrayHeader, extra: u32) -> *mut
             super::alloc::initialize_fresh_array_layout(young, true, false);
             fill_capacity_with_holes_from(young, length);
             let from = array_elements_ptr(source) as *const u64;
-            let claims = element_claims(source, length);
-            append_words(young, from, length, claims, (*source).ek_prefix);
+            let claims = element_claims(source, 0, length);
+            append_words::<false>(young, from, length, claims, (*source).ek_prefix);
             return young;
         }
         let scope = crate::gc::RuntimeHandleScope::new();
@@ -299,7 +395,7 @@ pub unsafe extern "C" fn js_array_literal_push(
         (*array).ek_prefix = length + 1;
         return array;
     }
-    append_words(array, &value.to_bits(), 1, 0, 0);
+    append_words::<false>(array, &value.to_bits(), 1, 0, 0);
     array
 }
 
