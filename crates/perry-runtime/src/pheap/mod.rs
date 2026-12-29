@@ -17,6 +17,7 @@
 
 mod alloc;
 mod classes;
+pub mod cmark;
 mod large;
 pub(crate) mod os;
 mod page;
@@ -25,6 +26,7 @@ mod poison;
 mod region;
 mod remset;
 pub mod scan;
+pub mod sweep;
 #[cfg(test)]
 mod tests;
 mod verify;
@@ -44,9 +46,9 @@ pub use pass::{for_each_pinned_candidate, note_pinned};
 /// Bytes of one region (one slot of the reservation).
 pub const REGION_BYTES: usize = region::REGION;
 pub use pass::{
-    EdgeFacts, Marked, Place, Start, begin_full, begin_young, collect_full, collect_young, died,
-    finish_full, finish_young, for_each_dead_finalizable, place_of, place_of_in, set_mark,
-    test_mark,
+    EdgeFacts, Marked, Place, Start, begin_full, begin_young, collect_end, collect_full,
+    collect_young, died, finish_full, finish_young, for_each_dead_finalizable, place_of,
+    place_of_in, set_mark, test_mark,
 };
 pub use remset::{
     for_each_remembered, reads_slot, record_store, remember, remember_all, remset_keep, remset_len,
@@ -200,9 +202,18 @@ struct Heap {
     /// path that finds young bytes handed out since the last collection.
     stress_every_slow: bool,
     zombies: Vec<usize>,
+    /// This collection ends a marking cycle: a cell is reached when the
+    /// marker's row says so ([`Page::reached`]).
+    judge: bool,
+    /// Bases of the regions with unswept pages, and of those left with only
+    /// pages whose dead cells owe a finalize hook (`sweep.rs`).
+    sweep_plain: Vec<usize>,
+    sweep_hooks: Vec<usize>,
     poison_stats: [u64; 6],
     /// Bytes `PHEAP_POISON` made inaccessible (whole OS pages).
     poison_protected: u64,
+    /// The full marker (`cmark`).
+    cm: cmark::Cm,
 }
 
 /// What a young collection measured (the readings
@@ -519,8 +530,12 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     poison: false,
     stress_every_slow: false,
     zombies: Vec::new(),
+    judge: false,
+    sweep_plain: Vec::new(),
+    sweep_hooks: Vec::new(),
     poison_stats: [0; 6],
     poison_protected: 0,
+    cm: cmark::Cm::NEW,
 }));
 
 /// This thread's heap. Callers keep the borrow short: never across a callback.
@@ -543,6 +558,7 @@ impl Heap {
     fn read_env(&mut self) {
         if !self.env_read {
             self.env_read = true;
+            self.cm.read_env();
             self.gaps_first |= std::env::var_os("PHEAP_GAPS_FIRST").is_some();
             self.verify |= std::env::var_os("PHEAP_VERIFY").is_some();
             let sabotage = scan::sabotage_words();
@@ -891,7 +907,9 @@ pub fn for_each_cell(f: &mut dyn FnMut(Cell)) {
     for s in spans {
         let r = Region(s.base);
         if s.n > 1 {
-            if unsafe { *run_state(s.base + PAGE) } & poison::L_ZOMBIE == 0 {
+            let st = unsafe { *run_state(s.base + PAGE) };
+            let swept_out = r.test(region::UNSWEPT, 1) && st & large::L_FMARK == 0;
+            if st & poison::L_ZOMBIE == 0 && !swept_out {
                 f(large_cell(s.base + PAGE));
             }
             continue;
@@ -903,7 +921,12 @@ pub fn for_each_cell(f: &mut dyn FnMut(Cell)) {
                     let pg = Page(r.page_addr(p));
                     let g = pg.geom();
                     for w in 0..g.bw as usize {
-                        let mut bits = unsafe { *pg.mark(w) | *pg.age(w) | *pg.born(w) };
+                        // An unswept page holds old cells only; the marker's row names the live ones.
+                        let mut bits = if r.test(region::UNSWEPT, p) {
+                            pg.fmark(w).load(std::sync::atomic::Ordering::Relaxed)
+                        } else {
+                            unsafe { *pg.mark(w) | *pg.age(w) | *pg.born(w) }
+                        };
                         while bits != 0 {
                             let i = w * 64 + bits.trailing_zeros() as usize;
                             bits &= bits - 1;
@@ -920,7 +943,11 @@ pub fn for_each_cell(f: &mut dyn FnMut(Cell)) {
                 }
                 K_LHEAD => {
                     let run = r.page_addr(p);
-                    f(large_cell(run));
+                    // Unswept and not in the marker's row: dead.
+                    let st = unsafe { *run_state(run) };
+                    if !r.test(region::UNSWEPT, p) || st & large::L_FMARK != 0 {
+                        f(large_cell(run));
+                    }
                     p += run_pages(run) - 1;
                 }
                 _ => {}
@@ -1207,6 +1234,9 @@ pub fn thread_exit() {
     h.zombies = Vec::new();
     h.remset = Vec::new();
     h.mode = Mode::Idle;
+    h.judge = false;
+    (h.sweep_plain, h.sweep_hooks) = (Vec::new(), Vec::new());
+    cmark::thread_exit(h);
     h.pool_hint = 0;
     h.young_bytes = 0;
     h.young_reads = [0; 2];

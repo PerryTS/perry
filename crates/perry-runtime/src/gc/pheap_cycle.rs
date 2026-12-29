@@ -55,6 +55,8 @@ pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
     if crate::pheap::verify_enabled() {
         verify_marks_after_trace();
     }
+    // cmark: the equality check, on the exact marks, before a pin is marked or a cell freed.
+    crate::pheap::cmark::check_after_trace();
     keep_unmarked_pins();
     let mut dead_objects = 0u64;
     crate::pheap::for_each_dead_finalizable(&mut |cell| unsafe {
@@ -66,7 +68,17 @@ pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
         dead_objects += 1;
     });
     let before = crate::pheap::used_bytes();
-    crate::pheap::finish_full();
+    if crate::pheap::sweep::judging() {
+        crate::pheap::cmark::lap("tables_and_hooks");
+        crate::pheap::sweep::finish_end();
+        crate::pheap::cmark::lap("young_pages");
+        // The verifier reads the rows of every page.
+        if crate::pheap::verify_enabled() {
+            finish_pending_sweep();
+        }
+    } else {
+        crate::pheap::finish_full();
+    }
     super::noroots::live_line("full");
     crate::pheap::verify_after_collection();
     let live = crate::pheap::used_bytes();
@@ -420,6 +432,7 @@ fn finish_young(dead_owners_pruned: bool) -> PagedFullStats {
     let before = crate::pheap::used_bytes();
     let entry_cap = super::tenuring::scavenge_nursery_cap_effective_bytes();
     crate::pheap::finish_young();
+    crate::pheap::sweep::after_young(&mut finalize_swept);
     super::noroots::live_line("young");
     crate::pheap::verify_after_collection();
     feed_nursery_policy(entry_cap);
@@ -455,7 +468,23 @@ fn keep_unmarked_pins() {
 /// a marked object (page heap, image, malloc) holds into the page heap names
 /// a marked cell; an unmarked one is about to be freed under it.
 fn verify_marks_after_trace() {
-    let stats = super::verify::verify_marked_heap_stats(&|child| crate::pheap::contains(child));
+    verify_children_marked(&|child| crate::pheap::contains(child));
+}
+
+/// The same for malloc children, in the collection that ends a marking cycle,
+/// before its malloc sweep: an unmarked one is about to be freed.
+pub(super) fn verify_malloc_marks_at_end() {
+    if crate::pheap::verify_enabled() {
+        verify_children_marked(&|child| {
+            child > GC_HEADER_SIZE
+                && !crate::pheap::contains(child)
+                && super::gc_malloc_header_is_tracked((child - GC_HEADER_SIZE) as *const GcHeader)
+        });
+    }
+}
+
+fn verify_children_marked(freed_unmarked: &dyn Fn(usize) -> bool) {
+    let stats = super::verify::verify_marked_heap_stats(freed_unmarked);
     if let Some(m) = stats.first_missing {
         let word = |user: usize| unsafe { *((user - GC_HEADER_SIZE) as *const u64) };
         eprintln!(
@@ -471,5 +500,38 @@ fn verify_marks_after_trace() {
             crate::pheap::remset_len()
         );
         std::process::abort();
+    }
+}
+
+/// cmark: open (close) this thread's SATB log for a full marking cycle.
+pub(crate) fn cmark_log_open(on: bool) {
+    if on {
+        super::barrier::satb::satb_arm();
+    } else {
+        super::barrier::satb::satb_disarm();
+    }
+}
+
+/// cmark: hand the local log chunk to the marker (the termination test).
+pub(crate) fn cmark_log_flush() {
+    super::barrier::satb::satb_drain();
+}
+
+/// The hook of an old cell the sweep after a marking cycle found dead. The
+/// collection that ended the cycle pruned every table keyed by its address.
+fn finalize_swept(cell: *mut u8) {
+    unsafe {
+        super::oldgen::finalize_dead_arena_payload(
+            cell as *mut GcHeader,
+            cell.add(GC_HEADER_SIZE),
+            true,
+        )
+    };
+}
+
+/// Sweep what the last marking cycle left unswept.
+pub(crate) fn finish_pending_sweep() {
+    if crate::pheap::sweep::pending() {
+        crate::pheap::sweep::finish(&mut finalize_swept);
     }
 }

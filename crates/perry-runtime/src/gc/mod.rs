@@ -285,8 +285,9 @@ pub(crate) mod census;
 mod census_field_repr;
 mod heap_snapshot;
 mod heap_stats;
-mod noroots;
 mod pheap_cycle;
+pub(crate) use pheap_cycle::{cmark_log_flush, cmark_log_open};
+mod noroots;
 pub(crate) use noroots::image_has_root_records;
 #[cfg(perry_gc_instruments)]
 pub(crate) mod life_why;
@@ -367,6 +368,10 @@ fn gc_collect_minor_with_trigger_inner(
     // Every request is answered before it gets here.
     // The scan origin of this collection.
     crate::pheap::scan::scan_origin!();
+    // The full marker's cycle is due to end: this collection is its stop-the-world end.
+    if crate::pheap::cmark::BUILT && crate::pheap::cmark::end_due() {
+        return gc_collect_full_mark_sweep_with_trigger(trigger);
+    }
 
     // THE ONE PLACE A MINOR REQUEST BECOMES A FULL
     // COLLECTION.
@@ -448,7 +453,7 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
     // so its headroom is 0 (R-AT-THRESHOLD-IS-SYNC): the synchronous full. A
     // budgeted full opened here would promote into fresh blocks until its sweep
     // ends, on top of the dead bytes it was started to reclaim.
-    if may_escalate && arena_growth_full_escalation_due() {
+    if may_escalate && arena_growth_full_escalation_due() && !cmark_takes_full() {
         #[cfg(test)]
         if policy::budgeted_test::ESCALATION_OPENS_SABOTAGED.with(std::cell::Cell::get) {
             return policy::test_open_escalated_full(prev_in_alloc);
@@ -708,7 +713,62 @@ pub(crate) fn test_collect_synchronous_full_trace() {
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
 }
 
+/// cmark: a full collection is asked for. With the word on its marking is the
+/// marker's: started by a young collection (if no cycle exists), then the marker
+/// run to completion here. The full that follows is the stop-the-world end.
+#[inline(never)]
+fn cmark_before_full(trigger: GcTriggerSnapshot) {
+    use crate::pheap::cmark;
+    if !cmark::BUILT || crate::pheap::collection_off() || crate::pheap::collecting() || !cmark::on()
+    {
+        return;
+    }
+    if cmark::phase() == cmark::Phase::Idle
+        && crate::pheap::young_enabled()
+        && gen_gc_enabled()
+        && !oldgen::copied_minor_malloc_sweep_due(trigger.kind)
+        && cmark::request_start()
+    {
+        let _ = gc_collect_minor_with_trigger_inner(trigger, FullEscalation::Refused);
+    }
+    cmark::run_to_end();
+    if cmark::ends_by_row() {
+        return;
+    }
+    // THE CLOSING STEP: one more young collection reports the roots and the
+    // young cells' slots as they are now; the marker scans what that adds.
+    if cmark::phase() == cmark::Phase::Done && !cmark::closing() {
+        if crate::pheap::young_enabled()
+            && gen_gc_enabled()
+            && !oldgen::copied_minor_malloc_sweep_due(trigger.kind)
+        {
+            if cmark::begin_closing() {
+                let _ = gc_collect_minor_with_trigger_inner(trigger, FullEscalation::Refused);
+                cmark::end_closing();
+            }
+        } else {
+            cmark::abandon();
+        }
+    }
+}
+
+/// cmark: an escalation of a young collection to a full is due. With the word
+/// on, this young collection starts the cycle instead (or one is under way).
+fn cmark_takes_full() -> bool {
+    use crate::pheap::cmark;
+    if !cmark::BUILT || !cmark::on() {
+        return false;
+    }
+    let _ = cmark::request_start();
+    true
+}
+
 fn gc_collect_full_mark_sweep_with_trigger(trigger: GcTriggerSnapshot) -> GcCollectOutcome {
+    // Between collections only: the sweep of the last cycle is finished first.
+    if !crate::pheap::collecting() && !crate::pheap::collection_off() {
+        pheap_cycle::finish_pending_sweep();
+    }
+    cmark_before_full(trigger);
     // Every request is answered before it gets here.
     // The scan origin of this collection.
     crate::pheap::scan::scan_origin!();
@@ -735,7 +795,20 @@ fn gc_collect_full_mark_sweep_with_trigger(trigger: GcTriggerSnapshot) -> GcColl
     gc_drain_active_budgeted_cycle("full");
     GC_TRIGGER_BUMPED.with(|c| c.set(false));
     diagnostic_hooks::site_full_started(diagnostic_hooks::site_take_full_site(), trigger.kind);
+    let by_row = crate::pheap::cmark::ends_by_row();
     let outcome = GcCycleState::new_full(trigger).run_to_completion();
+    if by_row {
+        crate::pheap::cmark::lap("rest");
+    }
+    // Whoever asked for the memory gets it now; a cycle's own end leaves the sweep to the program's refills.
+    if matches!(
+        trigger.kind.progress_kind(GcCollectionKind::Full),
+        GcProgressKind::ExplicitSynchronous
+            | GcProgressKind::ExplicitFull
+            | GcProgressKind::EmergencyFull
+    ) {
+        pheap_cycle::finish_pending_sweep();
+    }
     // An embedded agent's soft heap limit (`agent_state`), checked on the
     // heap a full collection left.
     if crate::agent_state::active() {

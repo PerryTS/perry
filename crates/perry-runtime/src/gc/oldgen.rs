@@ -268,7 +268,10 @@ impl MallocSweepCycleState {
             unsafe {
                 if self.sweep_malloc && malloc_sweep_frees(header) {
                     self.free_at(self.unvisited, header);
+                } else if self.sweep_malloc {
+                    crate::gc::mark_state::clear_malloc_marks(header);
                 } else {
+                    // A young collection: the marking cycle's mark stays.
                     crate::gc::mark_state::clear_marked(header);
                 }
             }

@@ -297,6 +297,7 @@ unsafe fn allocate(capacity: u32) -> *mut WeakStorage {
         live: 0,
         free: EMPTY,
     });
+    crate::pheap::cmark::weak_holder_born(storage as usize);
     (*storage).rebuild();
     storage
 }

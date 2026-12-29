@@ -313,7 +313,7 @@ pub(super) fn scan_roots(valid_ptrs: &ValidPointerSet) {
         return;
     }
     let young = crate::pheap::young_collecting();
-    let handles = !young && full_trace::handle_trace_active();
+    let handles = full_trace::handle_trace_active();
     let started = std::time::Instant::now();
     let (mut words, mut cand, mut malloc_roots, mut no_header) = (0u64, 0u64, 0u64, 0u64);
     let mut by_form = [0u64; 6];
@@ -631,7 +631,7 @@ pub(super) fn after_trace(valid_ptrs: &ValidPointerSet) -> bool {
 
     // The scan.
     let started = std::time::Instant::now();
-    let handles = !young && full_trace::handle_trace_active();
+    let handles = full_trace::handle_trace_active();
     let extents = if young { Vec::new() } else { malloc_extents() };
     // (header, where the word was, form)
     let mut hits: Vec<(usize, usize, u8)> = Vec::new();

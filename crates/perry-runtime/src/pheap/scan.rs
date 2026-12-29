@@ -715,6 +715,16 @@ pub(crate) fn on_this_stack(address: usize) -> bool {
     address >= here && address < top
 }
 
+/// The lowest stack address the scan of this collection reads (0: no origin).
+pub fn origin_rsp() -> usize {
+    let origin = ORIGIN.get();
+    if origin.is_null() {
+        0
+    } else {
+        unsafe { (*origin).rsp }
+    }
+}
+
 /// Call `f(word, where)` for the captured registers (`where` = 0..REGS) and
 /// for every word of `[origin.rsp, stack top)` (`where` = its address).
 /// Returns that range. No origin or no stack bound is fatal: a scan that

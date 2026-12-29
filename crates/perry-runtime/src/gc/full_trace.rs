@@ -14,6 +14,23 @@ crate::perry_thread_local! {
     /// already running does not answer it: that one keeps the ids retired
     /// during it.
     static HANDLE_TRACE_OWED: Cell<bool> = const { Cell::new(false) };
+    /// The collection that starts a full marking cycle is tracing: a handle
+    /// word it meets is noted for the cycle's end (`pheap::cmark::note_id`).
+    static NOTE_IDS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The starting collection of a marking cycle begins (`true`) or ends.
+pub(crate) fn note_handle_ids(on: bool) {
+    NOTE_IDS.with(|note| note.set(on));
+}
+/// A handle provider is registered on this thread: a full trace owes it words.
+pub(crate) fn has_handle_provider() -> bool {
+    FETCH_TRACE.with(Cell::get).is_some() || POOL_TRACE.with(Cell::get).is_some()
+}
+/// The word names a Fetch handle or a shared-pool handle, boxed or raw.
+#[inline(always)]
+pub(crate) fn is_provider_word(bits: u64) -> bool {
+    is_fetch_handle_word(bits) || is_pool_handle_word(bits)
 }
 
 pub(crate) fn begin_full_trace() {
@@ -165,7 +182,9 @@ pub extern "C" fn perry_ffi_gc_thread_is_mutator() -> bool {
 /// Fetch, or a shared-pool handle trace is running on this thread.
 #[inline]
 pub(crate) fn handle_trace_active() -> bool {
-    FETCH_TRACE_ARMED.with(Cell::get) || POOL_TRACE_ARMED.with(Cell::get)
+    FETCH_TRACE_ARMED.with(Cell::get)
+        || POOL_TRACE_ARMED.with(Cell::get)
+        || NOTE_IDS.with(Cell::get)
 }
 
 /// Shared shape storage is private key/attribute metadata, never a JS array.
@@ -230,6 +249,13 @@ fn is_pool_handle_word(bits: u64) -> bool {
 }
 
 pub(crate) fn observe_handle(bits: u64, valid_ptrs: &super::ValidPointerSet) -> bool {
+    if NOTE_IDS.with(Cell::get) {
+        // The young collection goes on as if nobody had asked.
+        if is_provider_word(bits) {
+            crate::pheap::cmark::note_id(bits);
+        }
+        return false;
+    }
     if is_fetch_handle_word(bits) {
         return observe_fetch_handle(bits, valid_ptrs);
     }

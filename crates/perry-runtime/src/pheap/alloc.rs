@@ -85,6 +85,7 @@ pub fn alloc_old(total: usize, finalize: bool) -> *mut u8 {
         *pg.mark(i >> 6) |= 1u64 << (i & 63);
         *pg.age(i >> 6) |= 1u64 << (i & 63);
     }
+    super::cmark::born_small(heap(), pg, i);
     let h = heap();
     let bytes = pg.cell_words() * 8;
     h.old_bytes += bytes;
@@ -110,6 +111,7 @@ fn fresh_page(a: usize, class: u8, finalize: bool) -> Page {
     let pg = Page(a);
     pg.init(class, finalize);
     let (r, p) = (Region::of(a), Region::page_index(a));
+    r.clear(super::region::UNSWEPT, p);
     r.set(TOUCHED, p);
     if finalize {
         r.set(FINALIZE, p);
@@ -160,7 +162,7 @@ unsafe fn verify_births_marked(st: *mut ClassState) {
         let g = pg.geom();
         let (hb, bytes) = (g.hdr_words as usize * 8, g.words as usize * 8);
         for i in ((*st).run_start - hb) / bytes..((*st).offset - hb) / bytes {
-            let (mark, _, _) = pg.bits(i);
+            let mark = *pg.reached(i >> 6, heap().judge) & (1u64 << (i & 63)) != 0;
             if !mark {
                 panic!(
                     "pheap verify: (g) cell {:#x} was born during the collection and has no mark",
@@ -205,6 +207,10 @@ fn refill_slow(id: usize) {
                     pg.set_scan(e);
                     h.young_bytes += (e - s) * bytes;
                     h.born += (e - s) * bytes;
+                    // The full marker advances with the program: bytes for bytes at every refill.
+                    if h.cm.phase == super::cmark::Phase::Marking && !birth_in_gc {
+                        super::cmark::slice(h, (e - s) * bytes);
+                    }
                     // With young collections on, the trigger reads `young_bytes`
                     // live against its watermark; only the control arm's reading
                     // (old + young as one number) moves here.
@@ -215,7 +221,8 @@ fn refill_slow(id: usize) {
                         verify::structural(verify::When::Refill);
                     }
                     if birth_in_gc && !h.sabotage_births {
-                        *pg.mark(s >> 6) |= 1u64 << (s & 63);
+                        *pg.reached(s >> 6, h.judge) |= 1u64 << (s & 63);
+                        h.cm.live_bytes += if h.judge { bytes } else { 0 };
                         if h.mode == super::Mode::Full {
                             pg.set_flags(pg.flags() | super::page::F_BIRTHS);
                         }
@@ -224,6 +231,9 @@ fn refill_slow(id: usize) {
                     return;
                 }
                 *st = EMPTY;
+            }
+            if h.sweeping() && h.mode == super::Mode::Idle {
+                super::sweep::on_refill(h);
             }
             let pg = pick_page(h, id);
             // An empty run at the page start: nothing to record, nothing to bump.
@@ -258,7 +268,11 @@ pub fn retire_all() {
             // A one-cell run of a collection that was never bumped gives its mark back.
             if h.mode != super::Mode::Idle {
                 for i in s..((*st).limit - hb) / bytes {
-                    *pg.mark(i >> 6) &= !(1u64 << (i & 63));
+                    let bit = 1u64 << (i & 63);
+                    if h.judge && *pg.reached(i >> 6, true) & bit != 0 {
+                        h.cm.live_bytes -= bytes;
+                    }
+                    *pg.reached(i >> 6, h.judge) &= !bit;
                 }
             }
             if pg.flags() & F_QUEUED == 0 && pg.next_run(s).is_some() {

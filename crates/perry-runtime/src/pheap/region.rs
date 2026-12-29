@@ -38,6 +38,11 @@ const OFF_COUNTS: usize = 1800;
 /// Pages that carry a pin note (`page::F_PINNED`, `large::L_PINNED` on a
 /// run's first page): the row `pass::for_each_pinned_candidate` reads.
 pub const PINNED: usize = 1816;
+/// The page (a run: its first page) was in use when a marking cycle ended and
+/// was not swept since: its `mark` row still holds the old cells that died,
+/// `fmark` holds the live ones (`sweep.rs`).
+pub const UNSWEPT: usize = PINNED + PAGES / 8;
+const _: () = assert!(UNSWEPT + PAGES / 8 <= PAGE);
 const _: () = assert!(PINNED == OFF_COUNTS + 16 && PINNED + PAGES / 8 <= PAGE);
 pub const C_FREE: usize = 0;
 pub const C_SMALL: usize = 1;
@@ -90,6 +95,11 @@ impl Region {
     #[inline]
     pub fn kind(self, p: usize) -> u8 {
         unsafe { *((self.0 + OFF_KIND + p) as *const u8) }
+    }
+    /// The kind byte of page `p`, for the full marker's atomic read.
+    #[inline]
+    pub fn kind_ptr(self, p: usize) -> *mut u8 {
+        (self.0 + OFF_KIND + p) as *mut u8
     }
     #[inline]
     pub fn set_kind(self, p: usize, k: u8) {
@@ -339,6 +349,7 @@ impl Heap {
 
     fn claim_run(r: Region, p: usize, n: usize) -> usize {
         r.set_kind(p, K_LHEAD);
+        r.clear(UNSWEPT, p);
         for q in p + 1..p + n {
             r.set_kind(q, K_LTAIL);
             r.set_head(q, p);
@@ -406,6 +417,7 @@ impl Heap {
             let i = self.regions.partition_point(|x| x.base < s.base);
             self.regions.remove(i);
             self.committed -= s.n * REGION;
+            super::cmark::mapping_leaves(self, s.base);
             unmap(s.base, s.n);
             return;
         }
@@ -464,6 +476,16 @@ impl Heap {
     }
 
     /// Unmap every region whose 511 pages are free.
+    /// Unmap one region if no page of it is in use.
+    pub fn release_region(&mut self, base: usize) {
+        let i = self.regions.partition_point(|x| x.base < base);
+        let s = self.regions[i];
+        if s.n == 1 && Region(base).free() == PAGES - 1 && !self.poison {
+            self.regions.remove(i);
+            self.committed -= REGION;
+            unmap(base, 1);
+        }
+    }
     pub fn release_empty(&mut self) {
         let mut freed = 0;
         self.regions.retain(|s| {
