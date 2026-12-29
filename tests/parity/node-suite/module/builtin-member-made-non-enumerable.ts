@@ -116,3 +116,27 @@ fixed("constants", constants, "SIGINT");
 Object.defineProperty(constants, "SIGINT", { value: constants.SIGINT });
 Object.defineProperty(types, "isDate", { enumerable: false });
 show("types", types, "isDate");
+
+// An accessor made a data property without a value holds undefined, not the
+// value from before the accessor.
+Object.defineProperty(os, "extra", { value: 7, configurable: true, enumerable: true });
+Object.defineProperty(os, "extra", { get: () => 5 });
+added("extra");
+Object.defineProperty(os, "extra", { writable: true });
+added("extra");
+
+// A refused delete keeps the member.
+function refused(key: string) {
+  const object: any = os;
+  let thrown = "";
+  try { delete object[key]; } catch (error: any) { thrown = error.name; }
+  console.log("refused", key, Reflect.deleteProperty(object, key), Reflect.deleteProperty(new Proxy(object, {}), key), thrown,
+    typeof object[key]);
+  added(key);
+}
+Object.defineProperty(os, "kept", { value: 7 });
+refused("kept");
+Object.defineProperty(os, "keptAccessor", { get: () => 5, enumerable: true });
+refused("keptAccessor");
+Object.defineProperty(os, "endianness", { value: 1, configurable: false });
+refused("endianness");

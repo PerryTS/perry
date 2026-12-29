@@ -1326,11 +1326,11 @@ pub(crate) unsafe fn apply_property_descriptor(
                 } else if had_existing_accessor {
                     // Accessor → data with no `value`: the value becomes the
                     // data default `undefined`.
-                    across!(define_property_force_store_value(
-                        obj,
-                        key_str,
-                        f64::from_bits(crate::value::TAG_UNDEFINED),
-                    ));
+                    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+                    across!(define_property_force_store_value(obj, key_str, undefined));
+                    if is_namespace {
+                        across!(store_namespace_member(obj, key_str, undefined));
+                    }
                 } else {
                     across!(ensure_key_in_keys_array(obj, key_str));
                 }

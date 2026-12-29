@@ -83,7 +83,7 @@ impl NmMember {
 /// # Safety
 /// `obj` must point to a live `ObjectHeader`.
 pub(crate) unsafe fn nm_readonly_constant(obj: *const ObjectHeader, key: f64) -> Option<bool> {
-    match nm_member_of(obj, key)? {
+    match nm_name(obj, key, nm_member)?? {
         NmMember::ReadonlyConstant { enumerable } => Some(enumerable),
         _ => None,
     }
@@ -99,7 +99,15 @@ pub(crate) unsafe fn nm_fixed_attrs(
     obj: *const ObjectHeader,
     key: f64,
 ) -> Option<super::PropertyAttrs> {
-    let (writable, enumerable) = match nm_member_of(obj, key)? {
+    let exit_code = |module: &str, name: &str| {
+        matches!(module, "process" | "process.default") && name == "exitCode"
+    };
+    // A fixed accessor in Node, and no member of the table: only an assignment
+    // sets the status.
+    if nm_name(obj, key, exit_code)? {
+        return Some(super::PropertyAttrs::new(false, true, false));
+    }
+    let (writable, enumerable) = match nm_name(obj, key, nm_member)?? {
         NmMember::ReadonlyConstant { enumerable } => (false, enumerable),
         NmMember::ReadonlyData => (false, true),
         NmMember::Data {
@@ -110,7 +118,16 @@ pub(crate) unsafe fn nm_fixed_attrs(
     Some(super::PropertyAttrs::new(writable, enumerable, false))
 }
 
-unsafe fn nm_member_of(obj: *const ObjectHeader, key: f64) -> Option<NmMember> {
+fn nm_member(module: &str, name: &str) -> Option<NmMember> {
+    (nm_namespace_ops()?.member)(module, name)
+}
+
+/// `ask` with the module and the name of `key` when `obj` is a native namespace.
+unsafe fn nm_name<R>(
+    obj: *const ObjectHeader,
+    key: f64,
+    ask: impl FnOnce(&str, &str) -> R,
+) -> Option<R> {
     if (*obj).class_id != super::native_module::NATIVE_MODULE_CLASS_ID {
         return None;
     }
@@ -126,10 +143,10 @@ unsafe fn nm_member_of(obj: *const ObjectHeader, key: f64) -> Option<NmMember> {
         crate::value::JSValue::from_bits(key.to_bits()),
         &mut key_buf,
     )?;
-    (nm_namespace_ops()?.member)(
+    Some(ask(
         std::str::from_utf8(module).ok()?,
         std::str::from_utf8(name).ok()?,
-    )
+    ))
 }
 
 /// `[[Delete]]` of an own member of a native namespace (`delete console.log`,
@@ -137,7 +154,8 @@ unsafe fn nm_member_of(obj: *const ObjectHeader, key: f64) -> Option<NmMember> {
 /// (`delete o.k`, `delete o[k]`, `Reflect.deleteProperty` and a trap-less
 /// proxy), so a binary without one links none of it; the module tables are
 /// reached through the armed ops (a namespace exists only once they are). A
-/// member the tables describe as non-configurable is kept: `Some(0)`. A
+/// member that the tables or the program's definition of it make
+/// non-configurable is kept: `Some(0)`. A
 /// described or stored member is marked deleted in the override table, then
 /// `None`: the caller's ordinary delete drops any own field, accessor or
 /// attributes of the key and answers `true`.
@@ -179,6 +197,9 @@ pub(crate) unsafe fn nm_delete_member(obj: f64, key: f64) -> Option<i32> {
             return None;
         }
         _ => {}
+    }
+    if super::get_property_attrs(ptr as usize, name).is_some_and(|attrs| !attrs.configurable()) {
+        return Some(0);
     }
     super::native_module::native_namespace_prop_override_delete(module, name);
     None
