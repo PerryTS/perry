@@ -419,13 +419,13 @@
   "crates/perry-runtime/src/arena/layarea.rs::FIRST": {
     "claim": "A lexical name collision, not a reader: an allocation-area size read from the environment once; no assertion reads it. Re-audited for the page heap: padding of LayState for 32-bit targets; FIRST is untouched.",
     "source_sha256": {
-      "crates/perry-runtime/src/arena/layarea.rs": "876fb70abbcd3508de38c80b374ad7573f69bd8cbea9d7ee3d924a24f536d6fc"
+      "crates/perry-runtime/src/arena/layarea.rs": "283dc7c0ac40bc423f47aa67112003b5f068be93322d79180fffea12df7fe596"
     }
   },
   "crates/perry-runtime/src/arena/layarea.rs::MAX": {
     "claim": "A lexical name collision, not a reader: an allocation-area size read from the environment once; the assertions name the constants of integer types (usize::MAX). Re-audited for the page heap: padding of LayState for 32-bit targets; MAX is untouched.",
     "source_sha256": {
-      "crates/perry-runtime/src/arena/layarea.rs": "876fb70abbcd3508de38c80b374ad7573f69bd8cbea9d7ee3d924a24f536d6fc"
+      "crates/perry-runtime/src/arena/layarea.rs": "283dc7c0ac40bc423f47aa67112003b5f068be93322d79180fffea12df7fe596"
     }
   },
   "crates/perry-runtime/src/gc/pheap_cycle.rs::ON": {
@@ -437,7 +437,7 @@
   "crates/perry-runtime/src/pheap/mod.rs::OFF": {
     "claim": "A lexical name collision, not a reader: a fn-local OnceLock of the PHEAP_NO_YOUNG switch; the hits are the word OFF in assertion messages. Re-audited for the page heap: OFF is still the fn-local switch.",
     "source_sha256": {
-      "crates/perry-runtime/src/pheap/mod.rs": "e30454742ea92dbf5e90b56322b0caeceb82d9b957671c5f13e2d30ad8546969"
+      "crates/perry-runtime/src/pheap/mod.rs": "64b26faede4b18ebdcc44198db556eb8b170e6803385c59e9f40ad7f02fd6019"
     }
   },
   "crates/perry-runtime/src/gc/tests/scan_service.rs::DROPS": {

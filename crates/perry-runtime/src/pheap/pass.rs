@@ -164,6 +164,15 @@ impl EdgeFacts {
         }
     }
 
+    /// Does the scan of a cell this trace marks owe the full marker nothing? A
+    /// young collection that starts a cycle or runs inside one hands every cell
+    /// it scans to the marker; the ending collection finds carried notes the
+    /// marker made, which say nothing about its own marks.
+    #[inline(always)]
+    pub fn owes_marker_nothing(&self) -> bool {
+        !(self.cm_young || self.cm_start || self.judge)
+    }
+
     /// Is a full collection running?
     #[inline(always)]
     pub fn full(&self) -> bool {

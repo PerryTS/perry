@@ -6,7 +6,8 @@ use crate::object::shapes;
 
 /// Would the scan of `header`, a page-heap cell this trace has just marked,
 /// find nothing that is not already discharged? The caller has excluded
-/// forwarding stubs and an active handle observer.
+/// forwarding stubs and an active handle observer. While the full marker has a
+/// cycle open every cell is queued ([`crate::pheap::EdgeFacts::owes_marker_nothing`]).
 ///
 /// The scan of an object follows these edges and makes these notes
 /// (`visit_object_layout_slots`):
@@ -30,7 +31,8 @@ pub(super) unsafe fn owes_no_scan(
     header: *mut GcHeader,
     stays_young: bool,
 ) -> bool {
-    if !crate::gc_type_is_object!((*header).obj_type)
+    if !facts.owes_marker_nothing()
+        || !crate::gc_type_is_object!((*header).obj_type)
         || (*header)._reserved & OBJ_FLAG_ARGUMENTS != 0
     {
         return false;

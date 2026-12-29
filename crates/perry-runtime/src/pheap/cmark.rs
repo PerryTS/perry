@@ -1903,6 +1903,8 @@ pub(super) fn close(h: &mut Heap) {
     (h.cm.cur, h.cm.cur_end) = (0, 0);
     if !complete {
         h.cm.abandoned += 1;
+        // The marker made carried notes, and nothing followed what they stand for.
+        crate::object::shapes::clear_carried_notes_after_abort();
         clear_fmark(h);
         (h.cm.t0_cells, h.cm.t0_words, h.cm.t0_young, h.cm.t0_stack) =
             (Vec::new(), Vec::new(), Vec::new(), (0, Vec::new()));

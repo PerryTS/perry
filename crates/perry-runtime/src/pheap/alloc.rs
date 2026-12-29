@@ -122,6 +122,10 @@ unsafe fn open_run(st: *mut ClassState, pg: Page, s: usize, e: usize) {
     pg.set_scan(e);
     h.young_bytes += (e - s) * bytes;
     h.born += (e - s) * bytes;
+    // The full marker advances with the program: bytes for bytes at every run.
+    if h.cm.phase == super::cmark::Phase::Marking && h.mode == super::Mode::Idle {
+        super::cmark::slice(h, (e - s) * bytes);
+    }
     // With young collections on, the trigger reads `young_bytes`
     // live against its watermark; only the control arm's reading
     // (old + young as one number) moves here.
