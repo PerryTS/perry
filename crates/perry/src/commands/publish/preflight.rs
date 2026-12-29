@@ -78,7 +78,6 @@ pub(super) fn run_security_audit_step(
 
 /// Pre-flight validation for iOS App Store / TestFlight — detect common rejection reasons.
 /// Extracted from `run_async` (line ~1558) so the runner stays under the file-size cap.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn ios_preflight_validation(
     ios_distribute: Option<&str>,
     provisioning_profile_path: Option<&str>,
@@ -286,7 +285,6 @@ pub(super) fn ios_preflight_validation(
 
 /// Pre-flight validation for macOS App Store / Both distribution.
 /// Extracted from `run_async` (line ~1757) so the runner stays under the file-size cap.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn macos_preflight_validation(
     macos_distribute: Option<&str>,
     icon: Option<&str>,

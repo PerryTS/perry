@@ -359,7 +359,7 @@ fn make_export_descriptor(name: *const c_char, name_len: usize, kind: u8) -> f64
     let name_bytes = if name.is_null() {
         &[][..]
     } else {
-        unsafe { std::slice::from_raw_parts(name as *const u8, name_len) }
+        unsafe { std::slice::from_raw_parts(name.cast::<u8>(), name_len) }
     };
     obj = object_set_string(obj, b"name", name_bytes);
     obj = object_set_string(obj, b"kind", extern_kind_name(kind));
@@ -377,12 +377,12 @@ fn make_import_descriptor(
     let module_bytes = if module.is_null() {
         &[][..]
     } else {
-        unsafe { std::slice::from_raw_parts(module as *const u8, module_len) }
+        unsafe { std::slice::from_raw_parts(module.cast::<u8>(), module_len) }
     };
     let name_bytes = if name.is_null() {
         &[][..]
     } else {
-        unsafe { std::slice::from_raw_parts(name as *const u8, name_len) }
+        unsafe { std::slice::from_raw_parts(name.cast::<u8>(), name_len) }
     };
     obj = object_set_string(obj, b"module", module_bytes);
     obj = object_set_string(obj, b"name", name_bytes);
@@ -1304,7 +1304,7 @@ fn make_instance_value(module: *mut c_void, inst: *mut c_void, imports: f64, rec
         {
             continue;
         }
-        let name = unsafe { std::slice::from_raw_parts(name as *const u8, name_len) };
+        let name = unsafe { std::slice::from_raw_parts(name.cast::<u8>(), name_len) };
         let value = scope.root_nanbox_f64(match kind {
             WASM_EXTERN_KIND_FUNCTION => make_export_function(
                 inst,

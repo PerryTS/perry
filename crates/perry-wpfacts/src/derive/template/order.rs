@@ -27,11 +27,7 @@ use super::*;
 /// One pass from the last key: the later keys' writers are summarized as
 /// the once bodies that hold them (the first site of each) and their
 /// modules.
-pub(in crate::derive) fn ordered_declared_adds(
-    m: &mut Model,
-    tm: TmplId,
-    keys: &[Atom],
-) -> Vec<bool> {
+pub(in crate::derive) fn ordered_declared_adds(m: &Model, tm: TmplId, keys: &[Atom]) -> Vec<bool> {
     let mut out = vec![false; keys.len()];
     let tpl = &m.tmpls[tm as usize];
     let birth_len = tpl.birth_keys.len();
@@ -162,12 +158,13 @@ fn run_own(m: &Model, s: SiteId) -> bool {
 /// reaches `a` through static evaluation dependencies (`Model::eval_deps`)
 /// and `a` does not reach `b` (in a cycle the order is the walk's). Each
 /// module's reach is computed once, when first asked (`Model::eval_reach`).
-fn evaluated_before(m: &mut Model, a: u32, b: u32) -> bool {
+fn evaluated_before(m: &Model, a: u32, b: u32) -> bool {
     a != b && module_reaches(m, b, a) && !module_reaches(m, a, b)
 }
 
-fn module_reaches(m: &mut Model, from: u32, to: u32) -> bool {
-    if !m.eval_reach.contains_key(&from) {
+fn module_reaches(m: &Model, from: u32, to: u32) -> bool {
+    let mut reach = m.eval_reach.borrow_mut();
+    let bits = reach.entry(from).or_insert_with(|| {
         let n = m.eval_deps.len();
         let mut bits = vec![0u64; n.div_ceil(64)];
         let mut work = vec![from];
@@ -184,9 +181,8 @@ fn module_reaches(m: &mut Model, from: u32, to: u32) -> bool {
                 }
             }
         }
-        m.eval_reach.insert(from, bits);
-    }
-    m.eval_reach[&from]
-        .get(to as usize / 64)
+        bits
+    });
+    bits.get(to as usize / 64)
         .is_some_and(|w| w & (1u64 << (to % 64)) != 0)
 }

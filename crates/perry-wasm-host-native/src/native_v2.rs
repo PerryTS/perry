@@ -364,7 +364,6 @@ pub extern "C" fn perry_wasm_host_ref_epoch_v2() -> u64 {
     host_runtime::ref_epoch()
 }
 
-#[allow(clippy::too_many_arguments)]
 unsafe fn call(
     handle: *mut c_void,
     kinds: *const u8,

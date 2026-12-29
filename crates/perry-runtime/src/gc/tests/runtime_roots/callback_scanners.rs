@@ -1026,10 +1026,7 @@ fn test_promise_iter_result_mutable_scanner_rewrites_slot() {
     let valid_ptrs = build_valid_pointer_set();
     let old_user = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
     unsafe {
-        set_forwarding_address(
-            header_from_user_ptr(nursery_user) as *mut GcHeader,
-            old_user,
-        );
+        set_forwarding_address(header_from_user_ptr(nursery_user), old_user);
     }
 
     let initial = f64::from_bits(POINTER_TAG | (nursery_user as u64 & POINTER_MASK));
@@ -1051,10 +1048,7 @@ fn test_promise_iter_result_raw_f64_slot_is_not_scanned_as_root() {
     let valid_ptrs = build_valid_pointer_set();
     let old_user = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
     unsafe {
-        set_forwarding_address(
-            header_from_user_ptr(nursery_user) as *mut GcHeader,
-            old_user,
-        );
+        set_forwarding_address(header_from_user_ptr(nursery_user), old_user);
     }
 
     let raw_pointer_like = f64::from_bits(POINTER_TAG | (nursery_user as u64 & POINTER_MASK));
@@ -1245,10 +1239,7 @@ impl ForwardedRootFixture {
         let valid_ptrs = build_valid_pointer_set();
         let old_user = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
         unsafe {
-            set_forwarding_address(
-                header_from_user_ptr(nursery_user) as *mut GcHeader,
-                old_user,
-            );
+            set_forwarding_address(header_from_user_ptr(nursery_user), old_user);
         }
         Self {
             valid_ptrs,

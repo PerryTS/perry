@@ -156,7 +156,7 @@
     {
       "path": "crates/perry-runtime/src/object/canonical_keys.rs",
       "function": "publish_canonical",
-      "body_sha256": "33864451410eaa318af71b4fd773d524a265f7e71e0eb3b81a0f6ba02093c514",
+      "body_sha256": "1b2a48b438da911d7b3fb5a7f849efec96b98b008831e3ee8dfd467df859949e",
       "claim": "Only heap strings are replaced by heap atoms. Inline slots remain unchanged; layout rebuild and publication still run for the whole backing.",
       "rule": "heap-tag-only",
       "support_files": []
@@ -224,7 +224,7 @@
     {
       "path": "crates/perry-runtime/src/map/string_key.rs",
       "function": "matches_indexed",
-      "body_sha256": "19147ed55bd79577782c0edc32ecd3c1283876ef5acd3f577afce199b0e1ec3f",
+      "body_sha256": "176eb04d76d41f9f4d35604f3079d53c21e4b2f89189507bbabc61a8099e28db",
       "claim": "Only an entry whose upper 16 bits equal STRING_TAG>>48 (a heap string) is masked and read as a StringHeader. An inline-string entry carries SHORT_STRING_TAG, skips that branch and is compared by the masked-tail equality below, so no inline payload is dereferenced as a header; the query side is already split into StrKey::Short and StrKey::Heap.",
       "rule": "mask-cast",
       "support_files": []
@@ -469,18 +469,18 @@
     }
   ],
   "support_files": {
-    "crates/perry-runtime/src/node_stream_event_emitter.rs": "8a232f3eff8483b3fbe9a23e94a98931a7bd756f0c2a41d6adba0622a4a63f5a",
-    "crates/perry-runtime/src/string/concat.rs": "5027918fda642d3fcc5a00d1fd1bc3272cb05c6622a1dcc95902dffd8c84fa10",
-    "crates/perry-runtime/src/object/builtin_proto_entries.rs": "03e68cfb95381a5ea324e6403dd3d8bf4e24b8339ef3a90b1452ffc086c36076",
-    "crates/perry-runtime/src/object/property_ops/put_value.rs": "743e43fa92ff24988787e3f9b3c3c8d1cbf8bf3c04a07465f0af18a9e17180a1",
-    "crates/perry-runtime/src/array/join.rs": "fe8340f9954f229a7c95973005d7691626202eabfb7be949a56f27ece5b5623d",
+    "crates/perry-runtime/src/node_stream_event_emitter.rs": "499cf881761caf9450473b3f4052d06cd59a74baac0c460c235f38fadb340e10",
+    "crates/perry-runtime/src/string/concat.rs": "5e4ac27d9d3bf2f592d14da64cba0a9698eb03bc1f959625f59a152fcc25a711",
+    "crates/perry-runtime/src/object/builtin_proto_entries.rs": "4b3de22cb8ef5f7a42525ef63b1ce6d53a44cbd410b1facc39e99836632b258f",
+    "crates/perry-runtime/src/object/property_ops/put_value.rs": "f202101bb7131abb2fac55c534a19c46855e6d75fa99c9f3fd50f825e49fea1a",
+    "crates/perry-runtime/src/array/join.rs": "f1a13047a61d16c687ecdecf7359a126b70ac2b0b55e7536d587457e9ce618b6",
     "crates/perry-runtime/src/dgram/listeners.rs": "9745d2b263cbf72fe35ad642ed39e3a75a5b1993644625b2cb28df32f4ee42c4",
-    "crates/perry-codegen/src/expr/rest_fields.rs": "9f69050622864acde172c0b0b7b43a7b130cd9a751ffc2b7177f5ce57567f27c",
-    "crates/perry-runtime/src/object/layout_probe/computed.rs": "124b88fc49b879c6798cff6a39dc8647a0c8c4e7c3e8196c35c5feabc06aee22",
-    "crates/perry-runtime/src/object/property_key.rs": "8b19c186cf4592fe8ef12465653a4e13bb44f00dd9eee27a0025ab0316049b9d",
+    "crates/perry-codegen/src/expr/rest_fields.rs": "24091eaad7503a41772c030590e0db04235be4d99aa7ed73969ad934e0cc067c",
+    "crates/perry-runtime/src/object/layout_probe/computed.rs": "6265a19653aa5ddfb299d6fa1d37ecf18c0726c872988706a2aea2d9e8de9a31",
+    "crates/perry-runtime/src/object/property_key.rs": "fcd8efb511fc8db7e73d9e6b49c8063726297f660de922497fd2e6ed097a55fd",
     "crates/perry-runtime/src/object/key_add_edge.rs": "bf72ea3ad60f2ea7d4462eea637b847d0ccd4f43311d8a0375a7332e5739cb8a",
-    "crates/perry-runtime/src/object/layout_probe.rs": "a902eb3ac91799c82ea17b820cc4ed2094980245b0364bacdddef32144640370",
+    "crates/perry-runtime/src/object/layout_probe.rs": "a9301e93b3def9948c9480982c7a163529d8b639899afbecd2bacb394bec3b36",
     "crates/perry-runtime/src/object/layout_probe/write.rs": "5057ebc271413f8282a785563f93c27e7039dba7747f6a1b4eba7fb3440bd9b4",
-    "crates/perry-runtime/src/object/global_this/host_string_intrinsics.rs": "1b1936d41c80de498ebfb5a6540db911f46d8b15571a5fb8936fac98be5e956a"
+    "crates/perry-runtime/src/object/global_this/host_string_intrinsics.rs": "0eb8d37968c66387472f535a625665d58688b74a789202bfbd8cf7d2099e04c0"
   }
 }

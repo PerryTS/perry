@@ -43,9 +43,9 @@ pub(crate) fn typed_array_view_to_index(value: f64) -> i64 {
 ///   - when `length` is omitted, the remaining bytes are a whole multiple of
 ///     `BYTES_PER_ELEMENT`,
 ///   - `byteOffset + length * BYTES_PER_ELEMENT <= buffer.byteLength`.
-/// `offset_value` / `length_value` are the raw NaN-boxed arguments
-/// (`undefined` when absent) so `ToIndex` runs here. A non-`ArrayBuffer`
-/// source routes to the normal `js_typed_array_new` constructor.
+///     `offset_value` / `length_value` are the raw NaN-boxed arguments
+///     (`undefined` when absent) so `ToIndex` runs here. A non-`ArrayBuffer`
+///     source routes to the normal `js_typed_array_new` constructor.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_view(
     kind: i32,

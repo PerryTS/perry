@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 /// VStack/HStack: detect (Array, ...) vs (Number, Array, ...) signatures.
@@ -12,7 +11,6 @@ use crate::*;
 /// children are appended after the explicit children list (and ClearChildren
 /// from the mutator side drops earlier explicit children too). Conditional
 /// children become `if (cond) { ChildA() } else { ChildB() }` blocks.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_stack(
     arkui_kind: &str,
     args: &[Expr],

@@ -72,8 +72,8 @@ fn test_registered_class_side_table_scanner_rewrites_values_and_function_keys() 
     );
     unsafe {
         init_test_closure(key_old);
-        set_forwarding_address(header_from_user_ptr(value_user) as *mut GcHeader, value_old);
-        set_forwarding_address(header_from_user_ptr(key_user) as *mut GcHeader, key_old);
+        set_forwarding_address(header_from_user_ptr(value_user), value_old);
+        set_forwarding_address(header_from_user_ptr(key_user), key_old);
     }
 
     let _key_bits = ptr_bits(key_user as usize);
@@ -104,10 +104,7 @@ fn test_runtime_root_visitor_rewrites_raw_pointer_slots() {
     let valid_ptrs = build_valid_pointer_set();
     let old_user = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
     unsafe {
-        set_forwarding_address(
-            header_from_user_ptr(nursery_user) as *mut GcHeader,
-            old_user,
-        );
+        set_forwarding_address(header_from_user_ptr(nursery_user), old_user);
     }
 
     let mut mut_ptr = nursery_user;
@@ -159,8 +156,8 @@ fn test_class_inheritance_side_table_roots_mark_and_rewrite() {
     let valid_ptrs = build_valid_pointer_set();
     let proto_old = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
     let closure_old = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-    let proto_hdr = unsafe { header_from_user_ptr(proto_user) as *mut GcHeader };
-    let closure_hdr = unsafe { header_from_user_ptr(closure_user) as *mut GcHeader };
+    let proto_hdr = unsafe { header_from_user_ptr(proto_user) };
+    let closure_hdr = unsafe { header_from_user_ptr(closure_user) };
 
     test_seed_class_inheritance_roots(PROTO_CID, proto_user as usize);
     test_seed_class_parent_closure_root(CLOSURE_CID, closure_user as usize);
@@ -219,10 +216,7 @@ fn test_runtime_root_visitor_rewrites_cell_and_atomic_slots() {
     let valid_ptrs = build_valid_pointer_set();
     let old_user = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
     unsafe {
-        set_forwarding_address(
-            header_from_user_ptr(nursery_user) as *mut GcHeader,
-            old_user,
-        );
+        set_forwarding_address(header_from_user_ptr(nursery_user), old_user);
     }
 
     let cell = Cell::new(f64::from_bits(
@@ -273,7 +267,7 @@ fn test_runtime_root_visitor_rewrites_metadata_without_marking() {
     let nursery_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let valid_ptrs = build_valid_pointer_set();
     let old_user = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-    let nursery_hdr = unsafe { header_from_user_ptr(nursery_user) as *mut GcHeader };
+    let nursery_hdr = unsafe { header_from_user_ptr(nursery_user) };
     unsafe {
         set_forwarding_address(nursery_hdr, old_user);
     }
@@ -316,8 +310,7 @@ fn check_objtables_builtin_flag() {
     assert!(crate::object::builtin_closure_is_non_constructable(moved));
     // Negative control: removing the owner-local invariant changes the verdict.
     unsafe {
-        (*(header_from_user_ptr(moved as *const u8) as *mut GcHeader))._reserved &=
-            !GC_CLOSURE_NON_CONSTRUCTABLE;
+        (*header_from_user_ptr(moved as *const u8))._reserved &= !GC_CLOSURE_NON_CONSTRUCTABLE;
     }
     assert!(!crate::object::builtin_closure_is_non_constructable(moved));
     js_shadow_slot_set(0, 0);

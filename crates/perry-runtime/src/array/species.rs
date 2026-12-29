@@ -153,10 +153,8 @@ unsafe fn resolve_species(original: f64, method_owner: Option<f64>) -> SpeciesCh
     // C = Get(C, @@species); a null species → undefined.
     let mut c = read_constructor(original);
     #[cfg(feature = "native-host-objects")]
-    if native {
-        if let Some(choice) = native_foreign_intrinsic_array(&mut c, method_owner) {
-            return choice;
-        }
+    if native && let Some(choice) = native_foreign_intrinsic_array(&mut c, method_owner) {
+        return choice;
     }
     let _ = method_owner;
     if is_object_value(c) {

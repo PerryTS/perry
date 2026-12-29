@@ -1321,7 +1321,7 @@ pub unsafe extern "C" fn perry_probe_get_length(
     if (*r).kind_is(super::ShapeObjectKind::Arguments)
         || (*r).kind_is(super::ShapeObjectKind::ArgumentsStrict)
     {
-        return crate::object::arguments::arguments_born_length(obj).unwrap_or_else(|| hole());
+        return crate::object::arguments::arguments_born_length(obj).unwrap_or_else(hole);
     }
     // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));

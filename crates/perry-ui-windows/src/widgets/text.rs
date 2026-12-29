@@ -292,20 +292,20 @@ pub fn set_font_family(handle: i64, family: &str) {
     // Preserve existing font size and weight from the current HFONT
     let (size, weight) = TEXT_STYLES.with(|styles| {
         let styles = styles.borrow();
-        if let Some(style) = styles.get(&handle) {
-            if !style.font.is_invalid() {
-                let mut lf = LOGFONTW::default();
-                unsafe {
-                    GetObjectW(
-                        style.font.into(),
-                        std::mem::size_of::<LOGFONTW>() as i32,
-                        Some(&mut lf as *mut _ as *mut _),
-                    );
-                }
-                // Undo DPI scaling to get the logical size back
-                let logical_size = ((-lf.lfHeight) as f64 / crate::app::get_dpi_scale()) as i32;
-                return (logical_size.max(1), lf.lfWeight);
+        if let Some(style) = styles.get(&handle)
+            && !style.font.is_invalid()
+        {
+            let mut lf = LOGFONTW::default();
+            unsafe {
+                GetObjectW(
+                    style.font.into(),
+                    std::mem::size_of::<LOGFONTW>() as i32,
+                    Some(&mut lf as *mut _ as *mut _),
+                );
             }
+            // Undo DPI scaling to get the logical size back
+            let logical_size = ((-lf.lfHeight) as f64 / crate::app::get_dpi_scale()) as i32;
+            return (logical_size.max(1), lf.lfWeight);
         }
         (14, 400) // default fallback
     });
@@ -331,10 +331,10 @@ fn find_ancestor_brush(mut hwnd: HWND) -> Option<HBRUSH> {
                 break;
             }
             let parent_handle = super::find_handle_by_hwnd(parent);
-            if parent_handle > 0 {
-                if let Some(brush) = super::get_bg_brush(parent_handle) {
-                    return Some(brush);
-                }
+            if parent_handle > 0
+                && let Some(brush) = super::get_bg_brush(parent_handle)
+            {
+                return Some(brush);
             }
             hwnd = parent;
         } else {

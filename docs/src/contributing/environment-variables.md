@@ -116,7 +116,6 @@ row: the test that reads one says what it does.
 | `PERRY_FACTS_SUPPRESS_BIRTH` | birth site | Leaves one object out of the analysis; only with `PERRY_FACTS_ONLY=1`. |
 | `PERRY_FACTS_RELATIONS` | `1` | Adds the relations between values to the file, for an independent check. |
 | `PERRY_FACTS_PROVENANCE` | `1` | Writes where each value came from into a second file. |
-| `PERRY_FACTS_BUDGET_SECS` | seconds (no limit) | Stops the analysis after this time. |
 | `PERRY_FACTS_MAX_PTS` | number (no limit) | Stops the analysis when its sets of objects reach this size. |
 | `PERRY_FACTS_CURVE_STEP` | work units | Sets how often the growth of the analysis is printed. |
 | `PERRY_FACTS_ORDER` | `fifo`, `lifo`, `shuffle:<seed>` (`fifo`) | Sets the order of the work, which must not change the result. |

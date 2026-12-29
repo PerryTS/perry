@@ -158,7 +158,7 @@ fn native_retirement_cancels_collectors_without_masking_a_public_rejection() {
         native.ready = vec![1, 2];
     }
     assert_eq!(
-        crate::exception::catch_js_throw(|| poll::poll_components()),
+        crate::exception::catch_js_throw(poll::poll_components),
         Ok(1)
     );
     assert_eq!(

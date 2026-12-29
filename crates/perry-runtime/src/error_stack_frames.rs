@@ -197,7 +197,7 @@ fn decode_pcs(blob: &[u8]) -> Vec<usize> {
         return Vec::new();
     }
     let mut out = Vec::with_capacity(blob.len() / PC_CHARS);
-    for chunk in blob.chunks_exact(PC_CHARS) {
+    for chunk in blob.as_chunks::<PC_CHARS>().0 {
         let mut v: u64 = 0;
         for &c in chunk {
             match decode_char(c) {

@@ -123,7 +123,6 @@ impl TypedFeedbackContract {
     }
 
     // #854: near-future typed-feedback contract seam, not yet emitted.
-    #[allow(dead_code)]
     pub(crate) const fn bounded_numeric_array_set_index() -> Self {
         Self::new(
             "numeric_array_index_set_guard",

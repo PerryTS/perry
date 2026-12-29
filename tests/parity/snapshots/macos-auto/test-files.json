@@ -22,13 +22,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "test_ads_compile_smoke": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "test_bun_plugin": {
       "status": "parity_fail",
       "issue": null,

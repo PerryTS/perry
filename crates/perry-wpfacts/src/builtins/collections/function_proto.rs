@@ -476,6 +476,7 @@ pub(in crate::builtins) fn function_method(
                     site: c.site,
                     region: c.region,
                     fwd_of: None,
+                    own_to: None,
                 }
             });
         }
@@ -529,6 +530,7 @@ pub(in crate::builtins) fn function_method(
                     site: c.site,
                     region: c.region,
                     fwd_of: None,
+                    own_to: None,
                 }
             });
         }
@@ -575,6 +577,7 @@ pub(in crate::builtins) fn function_method(
                     site: c.site,
                     region: c.region,
                     fwd_of: None,
+                    own_to: None,
                 }
             });
         }
@@ -691,6 +694,7 @@ pub(in crate::builtins) fn function_method(
                     site: c.site,
                     region: m.calls[call as usize].region,
                     fwd_of: None,
+                    own_to: None,
                 },
             );
             m.resume_generator(call2, t);

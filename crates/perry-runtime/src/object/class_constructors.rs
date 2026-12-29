@@ -470,7 +470,26 @@ pub(crate) fn forget_class_capture_values_in_range(begin: u32, end: u32) -> usiz
 
 /// The decl-site capture snapshot for `class_id`, if one was registered.
 fn class_capture_values(class_id: u32) -> Option<Vec<u64>> {
+    let values = class_capture_words(class_id)?;
+    for bits in &values {
+        crate::thread::refuse_other_agent_capture(f64::from_bits(*bits));
+    }
+    Some(values)
+}
+
+/// The same with the words a perry/thread worker may not read.
+pub(crate) fn class_capture_words(class_id: u32) -> Option<Vec<u64>> {
     CLASS_CAPTURE_VALUES.with(|m| m.borrow().get(&class_id).cloned())
+}
+
+/// Append slot `index` to the snapshot a perry/thread worker starts with.
+pub(crate) fn set_class_capture_value(class_id: u32, index: usize, bits: u64) {
+    CLASS_CAPTURE_VALUES.with(|m| {
+        let mut m = m.borrow_mut();
+        let values = m.entry(class_id).or_default();
+        values.truncate(index);
+        values.push(bits);
+    });
 }
 
 /// Codegen FFI: read one slot of a class's decl-site capture snapshot —
@@ -478,13 +497,14 @@ fn class_capture_values(class_id: u32) -> Option<Vec<u64>> {
 /// `__perry_cap_*` fields). Absent snapshot/slot reads `undefined`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_class_capture_value(class_id: u32, index: u32) -> f64 {
-    CLASS_CAPTURE_VALUES.with(|m| {
+    let value = CLASS_CAPTURE_VALUES.with(|m| {
         m.borrow()
             .get(&class_id)
             .and_then(|v| v.get(index as usize).copied())
             .map(f64::from_bits)
             .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
-    })
+    });
+    crate::thread::refuse_other_agent_capture(value)
 }
 
 /// #5437: read one slot of a class's decl-site capture snapshot, falling back
@@ -504,7 +524,7 @@ pub extern "C" fn js_class_capture_value(class_id: u32, index: u32) -> f64 {
 /// the snapshot-less case.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_class_capture_value_or(class_id: u32, index: u32, fallback: f64) -> f64 {
-    CLASS_CAPTURE_VALUES.with(|m| {
+    let value = CLASS_CAPTURE_VALUES.with(|m| {
         match m.borrow().get(&class_id) {
             // A snapshot exists for this class. The recorded slot is
             // authoritative WHEN IT HOLDS A REAL VALUE (W6: the bundle's
@@ -579,7 +599,8 @@ pub extern "C" fn js_class_capture_value_or(class_id: u32, index: u32, fallback:
                 }
             }
         }
-    })
+    });
+    crate::thread::refuse_other_agent_capture(value)
 }
 
 /// #5437 (cross-module member-`new`, param-first): inverse of
@@ -612,13 +633,14 @@ pub extern "C" fn js_param_or_class_capture_value(param: f64, class_id: u32, ind
     // param is `undefined` (cross-module construct dropped the cap arg):
     // recover from the decl-site snapshot when one is registered for this
     // class; otherwise stay `undefined`.
-    CLASS_CAPTURE_VALUES.with(|m| {
+    let value = CLASS_CAPTURE_VALUES.with(|m| {
         m.borrow()
             .get(&class_id)
             .and_then(|v| v.get(index as usize).copied())
             .map(f64::from_bits)
             .unwrap_or(param)
-    })
+    });
+    crate::thread::refuse_other_agent_capture(value)
 }
 
 /// A legitimate JSValue is either NaN-boxed (top 16 bits ≥ 0x7FF9 — the boxed

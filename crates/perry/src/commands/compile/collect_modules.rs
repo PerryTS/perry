@@ -155,7 +155,6 @@ pub(crate) struct PreparedModule {
     hir_module: std::sync::Arc<perry_hir::Module>,
 }
 
-#[allow(clippy::too_many_arguments)]
 /// The CommonJS support module's path: under the cache dir, named by the
 /// entry, so one program always compiles it at the same path.
 fn cjs_support_path(ctx: &mut ModuleWalk<'_>) -> PathBuf {
@@ -2076,6 +2075,12 @@ fn collect_module_one(
                 }
             }
         } else {
+            if import.source == "perry/ads" && !import.type_only {
+                anyhow::bail!(
+                    "`perry/ads`, imported by {}, was removed because it never showed ads.",
+                    canonical.display()
+                );
+            }
             // Could not resolve - might be a Node.js builtin or missing module
             // Generated inputs must fail at collection time. Continuing with
             // an empty binding makes a stale/missing preparation step look

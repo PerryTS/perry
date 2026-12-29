@@ -154,7 +154,6 @@ fn emit_static_store_ic_site(
 /// so it has no marking arm. A scalar emits nothing; a value that may carry a
 /// pointer keeps the obligations call (remembering), and its
 /// non-pointer edge goes straight to the store.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_static_store_ic_bookkeeping(
     ctx: &mut FnCtx<'_>,
     handle: &str,

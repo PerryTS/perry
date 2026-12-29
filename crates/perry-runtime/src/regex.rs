@@ -604,7 +604,7 @@ pub(crate) fn test_last_exec_groups() -> usize {
 pub extern "C" fn js_regexp_get_source(re: *const RegExpHeader) -> *mut StringHeader {
     #[cfg(feature = "regex-engine")]
     {
-        hooked::source(re).unwrap_or_else(|| js_regexp_empty_source())
+        hooked::source(re).unwrap_or_else(js_regexp_empty_source)
     }
     #[cfg(not(feature = "regex-engine"))]
     unsafe {
@@ -672,8 +672,8 @@ pub extern "C" fn js_regexp_to_string(re: *const RegExpHeader) -> *mut StringHea
     {
         let scope = crate::gc::RuntimeHandleScope::new();
         let re = scope.root_raw_const_ptr(re);
-        let src = scope.root_string_ptr(re.with_const_ptr(|p| js_regexp_get_source(p)));
-        let flg = scope.root_string_ptr(re.with_const_ptr(|p| js_regexp_get_flags(p)));
+        let src = scope.root_string_ptr(re.with_const_ptr(js_regexp_get_source));
+        let flg = scope.root_string_ptr(re.with_const_ptr(js_regexp_get_flags));
         // Copied into Rust storage before the next GC allocation.
         let out = src.with_const_ptr(|src| {
             flg.with_const_ptr(|flg| format!("/{}/{}", string_as_str(src), string_as_str(flg)))

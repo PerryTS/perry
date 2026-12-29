@@ -319,7 +319,7 @@ mod tests {
         .join()
         .unwrap();
 
-        let b = std::thread::spawn(|| enter_worker_agent()).join().unwrap();
+        let b = std::thread::spawn(enter_worker_agent).join().unwrap();
 
         assert_ne!(a, PRIMARY_AGENT);
         assert_ne!(b, PRIMARY_AGENT);

@@ -79,7 +79,6 @@ pub(crate) fn shadow_stack_has_active_frame() -> bool {
 #[cfg(any(test, not(perry_native_stack_maps)))]
 pub(crate) use shadow_layout::{SLOT_ACTIVE, SLOT_PTR_MASK, ShadowEntry};
 // ABI layout is also exported to compiler contract consumers.
-#[allow(unused_imports)]
 pub use shadow_layout::{
     SHADOW_ENTRY_META_OFFSET, SHADOW_ENTRY_SIZE, SHADOW_SLOT_ACTIVE_BIT, SHADOW_STACK_GROW_RESERVE,
     SHADOW_STACK_HEADER_SLOTS, SHADOW_STATE_CAP_OFFSET, SHADOW_STATE_FRAME_TOP_OFFSET,
@@ -792,7 +791,6 @@ pub(crate) fn for_each_global_root_slot(mut f: impl FnMut(usize)) {
 }
 
 /// Suppress GC triggers. While suppressed, `gc_check_trigger` is a no-op.
-
 pub(super) fn mark_stack_roots_for_decision(
     valid_ptrs: &ValidPointerSet,
     decision: ConservativeStackScanDecision,

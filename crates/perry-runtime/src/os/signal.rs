@@ -1270,7 +1270,7 @@ fn win_error_to_kill_code(err: u32) -> &'static str {
 ///   like Unix `kill(pid, 0)` on a reaped pid).
 /// * SIGHUP/SIGINT/SIGQUIT/SIGKILL/SIGTERM — `OpenProcess(PROCESS_TERMINATE)`
 ///   + `TerminateProcess(h, 1)`. There is no graceful termination on Windows;
-///   this is exactly what libuv does for all of them.
+///     this is exactly what libuv does for all of them.
 /// * Other signals in `0..NSIG` — ENOSYS (libuv's "unsupported signal");
 ///   outside that range — EINVAL.
 #[cfg(windows)]

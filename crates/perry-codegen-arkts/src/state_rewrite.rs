@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 /// Walk a Vec<Stmt> and rewrite any `state.set(v)` calls (where state's

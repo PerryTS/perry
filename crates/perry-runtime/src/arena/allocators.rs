@@ -324,7 +324,7 @@ pub fn arena_alloc_gc_old(size: usize, align: usize, obj_type: u8) -> *mut u8 {
         align,
         obj_type,
         |total| crate::gc::old_free_take(total, None),
-        |header, total| defer_old_object_page_registration(header, total),
+        defer_old_object_page_registration,
     );
     #[cfg(perry_gc_instruments)]
     life_old_birth(user, gc_padded_total_size(size, align), obj_type);

@@ -43,7 +43,7 @@ fn fromspace_scan_finds_an_unrewritten_old_to_young_reference() {
     // this cycle and this reference was not updated.
     unsafe {
         plant_reference(holder, young);
-        let young_header = header_from_user_ptr(young) as *mut GcHeader;
+        let young_header = header_from_user_ptr(young);
         (*young_header).gc_flags |= GC_FLAG_FORWARDED;
     }
 
@@ -72,7 +72,7 @@ fn fromspace_scan_finds_an_unrewritten_old_to_young_reference() {
     );
 
     unsafe {
-        let young_header = header_from_user_ptr(young) as *mut GcHeader;
+        let young_header = header_from_user_ptr(young);
         (*young_header).gc_flags &= !GC_FLAG_FORWARDED;
     }
 }
@@ -86,7 +86,7 @@ fn fromspace_scan_separates_dangling_from_missing_rewrite() {
     let young = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     unsafe {
         std::ptr::write_bytes(holder, 0, 64);
-        let young_header = header_from_user_ptr(young) as *mut GcHeader;
+        let young_header = header_from_user_ptr(young);
         (*young_header).gc_flags &= !GC_FLAG_FORWARDED;
     }
 
@@ -127,7 +127,7 @@ fn fromspace_scan_ignores_references_held_by_from_space_objects() {
     let baseline = scan_heap_for_fromspace_refs();
     unsafe {
         plant_reference(dead_holder, young);
-        let young_header = header_from_user_ptr(young) as *mut GcHeader;
+        let young_header = header_from_user_ptr(young);
         (*young_header).gc_flags |= GC_FLAG_FORWARDED;
     }
     let planted = scan_heap_for_fromspace_refs();
@@ -139,7 +139,7 @@ fn fromspace_scan_ignores_references_held_by_from_space_objects() {
 
     unsafe {
         clear_reference(dead_holder);
-        let young_header = header_from_user_ptr(young) as *mut GcHeader;
+        let young_header = header_from_user_ptr(young);
         (*young_header).gc_flags &= !GC_FLAG_FORWARDED;
     }
 }
@@ -166,7 +166,7 @@ fn fromspace_scan_skips_but_counts_forwarded_owners_7154() {
     // Same planted offender as the positive test above...
     unsafe {
         plant_reference(holder, young);
-        let young_header = header_from_user_ptr(young) as *mut GcHeader;
+        let young_header = header_from_user_ptr(young);
         (*young_header).gc_flags |= GC_FLAG_FORWARDED;
     }
     let reported = scan_heap_for_fromspace_refs();
@@ -181,7 +181,7 @@ fn fromspace_scan_skips_but_counts_forwarded_owners_7154() {
     // ...but once the HOLDER itself is forwarded it is dead, and the identical
     // planted reference must stop being an offender.
     unsafe {
-        let holder_header = header_from_user_ptr(holder) as *mut GcHeader;
+        let holder_header = header_from_user_ptr(holder);
         (*holder_header).gc_flags |= GC_FLAG_FORWARDED;
     }
     let after = scan_heap_for_fromspace_refs();
@@ -201,9 +201,9 @@ fn fromspace_scan_skips_but_counts_forwarded_owners_7154() {
 
     unsafe {
         clear_reference(holder);
-        let holder_header = header_from_user_ptr(holder) as *mut GcHeader;
+        let holder_header = header_from_user_ptr(holder);
         (*holder_header).gc_flags &= !GC_FLAG_FORWARDED;
-        let young_header = header_from_user_ptr(young) as *mut GcHeader;
+        let young_header = header_from_user_ptr(young);
         (*young_header).gc_flags &= !GC_FLAG_FORWARDED;
     }
 }
@@ -238,7 +238,7 @@ fn fromspace_scan_bounds_a_string_by_its_byte_len() {
         (*sh).utf16_len = 4;
         (*sh).byte_len = 4;
         (*sh).capacity = capacity as u32;
-        let young_header = header_from_user_ptr(young) as *mut GcHeader;
+        let young_header = header_from_user_ptr(young);
         (*young_header).gc_flags &= !GC_FLAG_FORWARDED;
     }
 
@@ -298,7 +298,7 @@ fn fromspace_scan_bounds_a_buffer_by_its_capacity() {
         let bh = holder as *mut crate::buffer::BufferHeader;
         crate::buffer::store::set_length(bh as usize, capacity as u32);
         crate::buffer::store::set_test_capacity(bh as usize, capacity as u32);
-        let young_header = header_from_user_ptr(young) as *mut GcHeader;
+        let young_header = header_from_user_ptr(young);
         (*young_header).gc_flags &= !GC_FLAG_FORWARDED;
     }
 

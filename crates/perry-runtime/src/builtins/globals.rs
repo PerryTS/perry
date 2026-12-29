@@ -215,7 +215,7 @@ fn extract_string_bytes_from_nanbox(value: f64) -> ExtractedStringBytes {
         };
     }
     unsafe {
-        let header = str_ptr as *const StringHeader;
+        let header = str_ptr;
         let len = (*header).byte_len as usize;
         let flags = (*header).flags;
         let data = (header as *const u8).add(std::mem::size_of::<StringHeader>());

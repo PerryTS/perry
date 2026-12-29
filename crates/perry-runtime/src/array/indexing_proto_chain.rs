@@ -59,8 +59,7 @@ fn array_index_present<const OWN: bool>(arr: *const ArrayHeader, index: u32) -> 
         if array_holes_are_absent(arr) {
             return index < (*arr).length
                 && ptr::read(
-                    (crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const u64)
-                        .add(index as usize),
+                    (crate::array::array_elements_ptr(arr) as *const u64).add(index as usize),
                 ) != crate::value::TAG_HOLE;
         }
         if array_has_own_index(arr, index) {

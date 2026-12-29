@@ -374,7 +374,6 @@ fn concat_parts_simple<const M: usize, const UNROLL: bool>(
 /// Literals, digits and the stack conversions do not move.
 #[cold]
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn concat_parts_rooted_copy<const M: usize>(
     parts: *const ConcatPartSlot,
     n: usize,
@@ -407,8 +406,7 @@ fn concat_parts_rooted_copy<const M: usize>(
                 continue;
             }
             if let Some(handle) = handles[i] {
-                piece_ptrs[i] =
-                    handle.with_const_ptr::<StringHeader, _>(|handle_ptr| string_data(handle_ptr));
+                piece_ptrs[i] = handle.with_const_ptr::<StringHeader, _>(string_data);
             }
             if piece_ptrs[i].is_null() {
                 write_decimal(cursor, digits[i], len);

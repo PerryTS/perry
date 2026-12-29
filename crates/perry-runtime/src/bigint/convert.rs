@@ -25,8 +25,8 @@ static KEEP_JS_BIGINT_FROM_I128_PARTS: extern "C" fn(u64, i64) -> *mut BigIntHea
 ///   - `true` / `false`      → `1n` / `0n`
 ///   - existing BigInt       → pass-through
 ///   - Number (incl. int32)  → must be a finite integer, else `RangeError`;
-///                             the full integer value is preserved (not
-///                             truncated/saturated to i64)
+///     the full integer value is preserved (not
+///     truncated/saturated to i64)
 ///   - string                → parsed; invalid syntax → `SyntaxError`
 ///
 /// The argument arrives NaN-boxed, so a real Number is a plain f64 while

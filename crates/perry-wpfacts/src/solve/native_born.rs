@@ -163,6 +163,7 @@ impl Model {
             site: 0,
             region,
             fwd_of: None,
+            own_to: None,
         });
         self.foreign_cbs.insert((origin, t), cb);
         self.foreign_cb_origin.insert(cb, origin);
@@ -330,6 +331,8 @@ impl Model {
             // that holds any token has no Number interval
             // (`Model::range_input`), so the result is every Number.
             Cons::Range { .. } => self.native_value_carried(n, c, t),
+            // The value is in both operands: it passes as itself.
+            Cons::Meet { .. } => self.native_value_carried(n, c, t),
             // `+` and the arithmetic operators ask an object operand no
             // kind: after ToPrimitive it is a String or a numeric value
             // (ECMA-262 13.15.3 ApplyStringOrNumericBinaryOperator). The

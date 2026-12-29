@@ -754,6 +754,7 @@ impl Model {
             | Cons::NotObjectProto { .. }
             | Cons::NotInstance { .. }
             | Cons::MemberOf { .. }
+            | Cons::Meet { .. }
             | Cons::ObjTagProbe { .. }
             | Cons::TopIfAny { .. }
             | Cons::TopIfTop { .. }

@@ -126,8 +126,7 @@ unsafe fn set_integrity_level_proxy(obj_value: f64, frozen: bool) -> f64 {
     if keys.with_const_ptr::<crate::array::ArrayHeader, _>(|ptr| ptr.is_null()) {
         return obj_value;
     }
-    let len = keys
-        .with_const_ptr::<crate::array::ArrayHeader, _>(|ptr| crate::array::js_array_length(ptr));
+    let len = keys.with_const_ptr::<crate::array::ArrayHeader, _>(crate::array::js_array_length);
     for i in 0..len {
         let key_scope = crate::gc::RuntimeHandleScope::new();
         let k =
@@ -176,8 +175,7 @@ unsafe fn test_integrity_level_proxy(obj_value: f64, frozen: bool) -> bool {
     if keys.with_const_ptr::<crate::array::ArrayHeader, _>(|ptr| ptr.is_null()) {
         return true;
     }
-    let len = keys
-        .with_const_ptr::<crate::array::ArrayHeader, _>(|ptr| crate::array::js_array_length(ptr));
+    let len = keys.with_const_ptr::<crate::array::ArrayHeader, _>(crate::array::js_array_length);
     for i in 0..len {
         let key_scope = crate::gc::RuntimeHandleScope::new();
         let k =

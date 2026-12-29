@@ -407,7 +407,7 @@ pub fn app_run(_app_handle: i64) {
                             // Native fullscreen needs Resizable in the style
                             // mask; transient borderless / non-resizable
                             // windows can't enter it cleanly.
-                            let resizable = NSWindowStyleMask::Resizable.0 as usize;
+                            let resizable = NSWindowStyleMask::Resizable.0;
                             if style_mask & resizable != 0 {
                                 let _: () = msg_send![
                                     &*entry.window,

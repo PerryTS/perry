@@ -242,12 +242,7 @@ pub(crate) fn family_add_of(class_name: &str) -> Option<FamilyAdd> {
 }
 
 /// Whether `key` spells an atom (the descriptor emitter's test).
-pub(crate) fn key_is_atom(key: &str) -> bool {
-    !key.is_empty() && key.len() <= ATOM_MAX_BYTES
-}
-
-/// Longest key spelling that is an atom (the runtime's `INTERN_MAX_BYTE_LEN`).
-const ATOM_MAX_BYTES: usize = 64;
+pub(crate) use perry_hir::key_is_atom;
 
 /// The section of a record the runtime finds by walking its section (atoms,
 /// layout descriptors, the shadow-name descriptor), not by a reference from
@@ -991,7 +986,6 @@ fn declared_proto_tag(class: &perry_hir::Class) -> u8 {
 /// descriptor without a static identity takes its word from the plan, and
 /// the plan holds only what this pre-pass reported, so no such descriptor
 /// of the final code escapes the report.
-#[allow(clippy::too_many_arguments)]
 fn note_desc_band_row(
     triple: &str,
     sect: &str,
@@ -1041,7 +1035,6 @@ fn note_desc_band_row(
 
 /// One descriptor plus its keys and index tables. `keys` is the key sequence
 /// in enumeration order with each key's slot.
-#[allow(clippy::too_many_arguments)]
 fn emit_desc(
     llmod: &mut LlModule,
     sect: &str,
@@ -1687,7 +1680,6 @@ pub(crate) fn literal_desc_symbol(prefix: &str, id: u32) -> String {
 }
 
 /// Emit one descriptor (its key sequence, slot = position, and key index).
-#[allow(clippy::too_many_arguments)]
 fn emit_descriptor(
     llmod: &mut LlModule,
     sect: &str,

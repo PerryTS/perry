@@ -427,7 +427,7 @@ fn declared_symbol_members_are_born_after_the_string_members() {
     let cid = 0x6F10;
     register(cid, b"SymbolDeclared");
     let info = crate::fn_info!(symbol_entry, 0; with_flags(crate::codegen_abi::FN_PERMANENT_IMAGE))
-        as *const crate::closure::JsFunctionInfo as usize;
+        as usize;
     // The born-final path builds only a prototype whose every method has its
     // compiled entry (a string member without one takes the general path).
     let entry_backed = |name: &str, order: u32| {

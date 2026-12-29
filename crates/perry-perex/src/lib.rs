@@ -275,7 +275,6 @@ impl Regex {
         result
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn find_inner(
         &self,
         subject: &[u8],

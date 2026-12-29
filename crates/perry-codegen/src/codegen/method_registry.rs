@@ -23,7 +23,6 @@ use super::static_method_registry_key;
 /// Build the `(class, method) → symbol` registry and emit extern declares
 /// for imported classes. `class_table` is the merged local+imported lookup;
 /// the remaining maps disambiguate imported renamed/shadowed classes.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_method_names(
     llmod: &mut LlModule,
     hir: &HirModule,

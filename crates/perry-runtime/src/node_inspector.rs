@@ -1749,7 +1749,7 @@ fn post_callback(session_raw: i64, method_value: f64, params: f64, callback: f64
             .as_deref()
             == Some("new Promise(() => {})")
         && get_prop(params, "awaitPromise")
-            .map(|value| crate::value::js_is_truthy(value))
+            .map(crate::value::js_is_truthy)
             .unwrap_or(0)
             != 0
         && is_callable_value(callback)
@@ -1800,7 +1800,7 @@ fn post_promise(session_raw: i64, method_value: f64, mut params: f64) -> f64 {
     let expression = get_prop(params, "expression").and_then(string_to_rust);
     if method == "Runtime.evaluate"
         && get_prop(params, "awaitPromise")
-            .map(|value| crate::value::js_is_truthy(value))
+            .map(crate::value::js_is_truthy)
             .unwrap_or(0)
             != 0
         && expression

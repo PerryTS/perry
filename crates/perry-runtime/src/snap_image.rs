@@ -554,7 +554,7 @@ pub(crate) fn build_from(
             (format::WORD_TLS, &b.tls, &b.pre_tls),
         ];
         for (region, (lo, old), pre) in regions {
-            for (i, o) in old.chunks_exact(8).enumerate() {
+            for (i, o) in old.as_chunks::<8>().0.iter().enumerate() {
                 let a = lo + i * 8;
                 if a >= own && a < own + 8 {
                     continue;
@@ -1196,7 +1196,6 @@ fn completeness(
 /// (`cteval`: the image is linked into another binary than the one that ran) an
 /// untraced word that holds an address in the binary stops it too: only a slot is
 /// relocated, a raw word keeps the runner's address.
-#[allow(clippy::too_many_arguments)]
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 fn cell_forms(
     w: &Where,

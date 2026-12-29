@@ -29,6 +29,7 @@
 //! which no ShapeId carries (object model §3.6; set by `object::shadow`).
 
 mod literal_birth;
+pub(crate) use literal_birth::alloc_literal_layout;
 pub use literal_birth::perry_alloc_literal_layout;
 mod optional_family;
 
@@ -2118,9 +2119,7 @@ pub(crate) unsafe fn adopt_family_layout(obj: *mut ObjectHeader) -> *mut ObjectH
                 super::MetaReason::AdoptFamilyLayout,
             )
         });
-        crate::gc::satb_pre_store(
-            std::ptr::addr_of!((*meta).private_evaluation_brand) as *const u64
-        );
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).private_evaluation_brand));
         (*meta).private_evaluation_brand = brand.get_nanbox_u64();
         crate::gc::runtime_write_barrier_slot(
             meta as usize,

@@ -326,7 +326,6 @@ pub struct Bound {
 /// turnloop HTTP listener bound with `SO_REUSEPORT` on and Nagle on — a second
 /// `listen()` on the same port quietly succeeded where Node answers
 /// `EADDRINUSE`, and no connection ever got `TCP_NODELAY`. Pass them by name.
-#[allow(clippy::too_many_arguments)]
 pub fn listen(
     subsystem: u8,
     host: Arc<dyn Host>,

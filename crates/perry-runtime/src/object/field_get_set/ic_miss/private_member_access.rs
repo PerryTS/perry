@@ -520,7 +520,7 @@ fn throw_private_type_error(msg: &str) -> ! {
         msg.as_ptr(),
         msg.len() as u32,
     ));
-    let err = s.with_mut_ptr::<crate::StringHeader, _>(|s| crate::error::CoreError::type_error(s));
+    let err = s.with_mut_ptr::<crate::StringHeader, _>(crate::error::CoreError::type_error);
     let v = err;
     crate::exception::throw_core(v)
 }

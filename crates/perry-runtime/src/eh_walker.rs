@@ -409,16 +409,16 @@ fn find_eh_frame_images() -> Vec<EhFrameImage> {
         if info.dlpi_phdr.is_null() || info.dlpi_phnum == 0 {
             return 0;
         }
-        let base = info.dlpi_addr as u64;
+        let base = info.dlpi_addr;
         let phdrs =
             unsafe { core::slice::from_raw_parts(info.dlpi_phdr, info.dlpi_phnum as usize) };
         let mut hdr_seg = None;
         let mut text = (u64::MAX, 0u64);
         for ph in phdrs {
-            let lo = base.wrapping_add(ph.p_vaddr as u64);
-            let hi = lo.wrapping_add(ph.p_memsz as u64);
+            let lo = base.wrapping_add(ph.p_vaddr);
+            let hi = lo.wrapping_add(ph.p_memsz);
             if ph.p_type == libc::PT_GNU_EH_FRAME {
-                hdr_seg = Some((lo, ph.p_memsz as u64));
+                hdr_seg = Some((lo, ph.p_memsz));
             } else if ph.p_type == libc::PT_LOAD && ph.p_flags & libc::PF_X != 0 {
                 text = (text.0.min(lo), text.1.max(hi));
             }
@@ -444,8 +444,8 @@ fn find_eh_frame_images() -> Vec<EhFrameImage> {
         }
         // The read-only PT_LOAD that holds .eh_frame bounds the slice.
         let Some(load_end) = phdrs.iter().find_map(|ph| {
-            let lo = base.wrapping_add(ph.p_vaddr as u64);
-            let hi = lo.wrapping_add(ph.p_memsz as u64);
+            let lo = base.wrapping_add(ph.p_vaddr);
+            let hi = lo.wrapping_add(ph.p_memsz);
             (ph.p_type == libc::PT_LOAD && eh_frame_addr >= lo && eh_frame_addr < hi).then_some(hi)
         }) else {
             return 0;
@@ -570,7 +570,7 @@ fn image_generation() -> ImageGeneration {
         data: *mut libc::c_void,
     ) -> libc::c_int {
         let info = unsafe { &*info };
-        unsafe { *(data as *mut ImageGeneration) = (info.dlpi_adds as u64, info.dlpi_subs as u64) };
+        unsafe { *(data as *mut ImageGeneration) = (info.dlpi_adds, info.dlpi_subs) };
         // The counters are process-wide and identical in every callback.
         1
     }

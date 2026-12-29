@@ -684,7 +684,6 @@ pub(crate) fn lower_string_coerce_concat(
 /// indentation — and so the ONE place that still needs a nested scope (the
 /// both-non-string fallback, whose left coercion has to survive the right
 /// coercion) reads as the exception it is.
-#[allow(clippy::too_many_arguments)]
 fn coerce_concat_body(
     ctx: &mut FnCtx<'_>,
     left: &Expr,

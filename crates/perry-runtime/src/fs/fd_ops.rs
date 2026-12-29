@@ -709,8 +709,7 @@ pub(crate) fn readv_result(
         let mut total = 0usize;
         let mut failed = None;
         unsafe {
-            let len =
-                buffers.with_const_ptr(|buffers_ptr| crate::array::js_array_length(buffers_ptr));
+            let len = buffers.with_const_ptr(crate::array::js_array_length);
             for i in 0..len {
                 let value = buffers
                     .with_const_ptr(|buffers_ptr| crate::array::js_array_get_f64(buffers_ptr, i));
@@ -799,7 +798,7 @@ pub(crate) fn writev_result(
         };
         let mut out = file.writer_at(position);
         let mut failed = None;
-        let len = buffers.with_const_ptr(|buffers_ptr| crate::array::js_array_length(buffers_ptr));
+        let len = buffers.with_const_ptr(crate::array::js_array_length);
         for i in 0..len {
             let value = buffers
                 .with_const_ptr(|buffers_ptr| crate::array::js_array_get_f64(buffers_ptr, i));
