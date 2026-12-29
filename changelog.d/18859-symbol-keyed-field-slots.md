@@ -1,0 +1,1 @@
+Classes with a field keyed by a well-known or registered symbol (`[Symbol.toStringTag] = "Tag"`) are created several times faster, and their other fields and methods are read without a runtime call. Loops over a class with any computed-key field read and write its fields inline (follow-up to #17961).

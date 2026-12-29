@@ -71,6 +71,24 @@ pub enum FamilyKey {
     /// the layout. A store compiled for the layout reads the byte
     /// ([`FamilyKey::plain`]).
     Defined(String, u8),
+    /// A field keyed by a symbol every module names the same way, by the
+    /// spelling of its atom ([`symbol_atom_spelling`]). No property name
+    /// equals it, and only its definition fills its hole
+    /// (`js_class_field_add`).
+    Symbol(String),
+}
+
+/// The atom spelling of the well-known or registered symbol `key` evaluates
+/// to: `@@wk:<number>` or `@@for:<key>`. `None` when `key` may be a string or
+/// names another symbol.
+pub(crate) fn symbol_atom_spelling(key: &Expr) -> Option<String> {
+    match key {
+        Expr::WellKnownSymbol(name) => {
+            perry_abi::well_known_symbol_number(name).map(|number| format!("@@wk:{number}"))
+        }
+        Expr::SymbolFor(_) => key.known_symbol().map(|text| format!("@@for:{text}")),
+        _ => None,
+    }
 }
 
 impl FamilyKey {
@@ -78,7 +96,7 @@ impl FamilyKey {
     pub fn name(&self) -> Option<&str> {
         match self {
             FamilyKey::Name(n) | FamilyKey::Defined(n, _) => Some(n),
-            FamilyKey::Private(_) => None,
+            FamilyKey::Private(_) | FamilyKey::Symbol(_) => None,
         }
     }
 
@@ -86,7 +104,10 @@ impl FamilyKey {
     /// qualified storage name.
     pub fn spelling(&self) -> &str {
         match self {
-            FamilyKey::Name(n) | FamilyKey::Private(n) | FamilyKey::Defined(n, _) => n,
+            FamilyKey::Name(n)
+            | FamilyKey::Private(n)
+            | FamilyKey::Defined(n, _)
+            | FamilyKey::Symbol(n) => n,
         }
     }
 
@@ -884,7 +905,7 @@ fn own_keys(
     // order and ahead of every constructor-body store: a key of the family
     // like a prologue store. A private field is the runtime's claim of its
     // private element (`js_private_field_add`), at the same point. Anything
-    // else the phase can do (a computed key, a decorator, a reservation that
+    // else the phase can do (a key that may be a string, a decorator, a reservation that
     // carries an initializer) is not modelled.
     let mut defined: Vec<(FamilyKey, bool)> = Vec::new();
     // `defined_open`: no code has run since the birth (every value so far is
@@ -896,6 +917,7 @@ fn own_keys(
     let mut unobserved = true;
     // The constructor-store reservations, in the class's order.
     let mut reserved: Vec<String> = Vec::new();
+    let mut symbols: Vec<(FamilyKey, bool)> = Vec::new();
     let receiver_free_init =
         |f: &perry_hir::ClassField| f.init.as_ref().is_none_or(|e| !mentions_receiver(e));
     for f in &class.fields {
@@ -935,6 +957,21 @@ fn own_keys(
             defined_open = false;
             unobserved = false;
             continue;
+        }
+        // A symbol key follows the class's string keys: OrdinaryOwnPropertyKeys
+        // lists it after them wherever it is declared, so its place is not
+        // observable, and the named fields keep the slots they have without it.
+        // Its definition runs no code of the program.
+        if f.origin.is_definition() && f.decorators.is_empty() && !fresh {
+            if let Some(symbol) = f.key_expr.as_ref().and_then(symbol_atom_spelling) {
+                defined_open &= f.init.as_ref().is_none_or(|e| inert(e, &BTreeSet::new()));
+                unobserved &= receiver_free_init(f);
+                let key = FamilyKey::Symbol(symbol);
+                if !symbols.iter().any(|(x, _)| *x == key) {
+                    symbols.push((key, unobserved));
+                }
+                continue;
+            }
         }
         let plain = f.key_expr.is_none()
             && !f.is_private
@@ -998,6 +1035,7 @@ fn own_keys(
             }
         }
     }
+    defined.extend(symbols);
     let unobserved_all = class.fields.iter().all(receiver_free_init);
     let Some(ctor) = class.constructor.as_ref() else {
         // A base class without a constructor stores only its fields; a
