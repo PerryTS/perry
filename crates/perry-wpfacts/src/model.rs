@@ -3178,6 +3178,12 @@ pub struct Model {
     /// Negative control (`FactsConfig::sabotage` = `viewspecies`): every
     /// species of a view is constructed with the view itself.
     pub view_species_sabotage: bool,
+    /// Rule R-TA-SOURCE-ONCE (`typed_array_methods::source`): the elements a
+    /// typed-array construct reads from its source, one per (call, source).
+    pub ta_sources: crate::pts::FxHashMap<(CallId, NodeId), NodeId>,
+    /// Control (`PERRY_FACTS_SABOTAGE=tasource`): each constructor a call
+    /// may run reads the source on its own. The facts are the same.
+    pub ta_source_off: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=tafrom`): `%TypedArray%.from`
     /// with the realm constructor calls no map function and converts no element.
     pub ta_from_sabotage: bool,
