@@ -25,6 +25,15 @@ fn alive(bits: u64) -> bool {
     crate::pheap::is_cell_start((bits & POINTER_MASK) as usize - GC_HEADER_SIZE)
 }
 
+/// The young objects of a fixture become old. The young collection that starts
+/// a cycle reports what a young holder or table entry names, so only an old one
+/// holds its object by nothing but the weak place.
+fn grow_old() {
+    for _ in 0..4 {
+        let _ = gc_collect_minor();
+    }
+}
+
 /// Run one cycle. `seed` fills the weak place and returns nothing it holds;
 /// `read` returns the word it read. True when the word's cell is allocated
 /// after the sweep.
@@ -38,7 +47,8 @@ fn survives(sab: u16, seed: &mut dyn FnMut(), read: &mut dyn FnMut() -> u64) -> 
     assert!(cmark::request_start());
     let _ = gc_collect_minor();
     assert!(cmark::phase() == cmark::Phase::Marking, "the cycle started");
-    cmark::run_to_end(0);
+    // Dry, but open: a young collection inside `read` is not the cycle's end.
+    assert!(cmark::step_words(usize::MAX));
     let word = read();
     assert!(
         word & POINTER_MASK != 0,
@@ -46,6 +56,7 @@ fn survives(sab: u16, seed: &mut dyn FnMut(), read: &mut dyn FnMut() -> u64) -> 
     );
     let keep = (js_shadow_slot_get(KEEP) & POINTER_MASK) as *mut crate::ObjectHeader;
     crate::object::js_object_set_field(keep, 0, crate::JSValue::from_bits(word));
+    cmark::run_to_end(0);
     assert!(cmark::ends_by_row());
     let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot {
         kind: GcTriggerKind::Direct,
@@ -96,6 +107,7 @@ fn weakmap_get_in_a_cycle() {
                 f64::from_bits(old_bits()),
             );
             js_shadow_slot_set(A, weak_ref_to(key));
+            grow_old();
         },
         &mut || {
             let key = crate::weakref::js_weakref_deref(value(A));
@@ -114,6 +126,7 @@ fn weak_collection_listing_in_a_cycle() {
                 f64::from_bits(old_bits()),
                 f64::from_bits(old_bits()),
             );
+            grow_old();
         },
         &mut || {
             let map = (js_shadow_slot_get(B) & POINTER_MASK) as *const crate::ObjectHeader;
@@ -128,7 +141,9 @@ fn atom_lookup_in_a_cycle() {
     let atom = || crate::value::STRING_TAG | crate::string::intern_ascii_literal(name) as u64;
     check(
         &mut || {
-            atom();
+            js_shadow_slot_set(A, atom());
+            grow_old();
+            js_shadow_slot_set(A, 0);
         },
         &mut || atom(),
     );
@@ -160,9 +175,7 @@ fn shape_found_again_in_a_cycle() {
         &mut || {
             js_shadow_slot_set(A, ptr_bits(fresh() as usize));
             js_shadow_slot_set(B, 0);
-            for _ in 0..4 {
-                let _ = gc_collect_minor();
-            }
+            grow_old();
             shaped(fresh());
         },
         &mut || shaped((js_shadow_slot_get(A) & POINTER_MASK) as *mut crate::ObjectHeader),
@@ -183,9 +196,7 @@ fn a_weak_map_promoted_in_a_cycle_keeps_its_value() {
             crate::weakref::js_weakmap_set(value(B), value(A), f64::from_bits(!value_bits));
         },
         &mut || {
-            for _ in 0..4 {
-                let _ = gc_collect_minor();
-            }
+            grow_old();
             js_shadow_slot_get(A)
         },
     );

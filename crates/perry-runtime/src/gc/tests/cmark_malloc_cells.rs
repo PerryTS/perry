@@ -103,6 +103,23 @@ fn end() {
     cmark::configure(false, 0, 0);
 }
 
+/// Everything the marker has is scanned; the cycle stays open, so the next
+/// young collection is not its end.
+fn marker_runs_dry() {
+    assert!(cmark::step_words(usize::MAX));
+}
+/// A stored malloc cell puts its old parent on the remembered list, and the
+/// end of a cycle scans every parent on it, so the marker's mark of the cell
+/// would decide nothing. One young collection takes the parent off the list.
+fn parents_leave_the_list() {
+    let _ = gc_collect_minor();
+    let parents = crate::pheap::listed_parents();
+    for slot in [KEEP, OTHER] {
+        let parent = address(js_shadow_slot_get(slot)) - GC_HEADER_SIZE;
+        assert!(!parents.contains(&parent), "the parent is still listed");
+    }
+}
+
 /// The guards of one fixture, with its two old objects in place.
 fn fixture() -> impl Sized {
     let guard = CopyingNurseryTestGuard::new(2);
@@ -121,9 +138,10 @@ fn held(sab: u16, make: fn() -> u64) -> u64 {
 }
 fn born(sab: u16, make: fn() -> u64) -> u64 {
     start(sab);
-    cmark::run_to_end(0);
+    marker_runs_dry();
     let cell = make();
     store(KEEP, cell);
+    parents_leave_the_list();
     cell
 }
 /// The other object gives the cell up before the marker reads it, and the
@@ -131,10 +149,12 @@ fn born(sab: u16, make: fn() -> u64) -> u64 {
 fn moved(sab: u16, make: fn() -> u64) -> u64 {
     let cell = make();
     store(OTHER, cell);
+    parents_leave_the_list();
     start(sab);
     store(OTHER, UNDEFINED);
-    cmark::run_to_end(0);
+    marker_runs_dry();
     store(KEEP, cell);
+    parents_leave_the_list();
     cell
 }
 
@@ -197,6 +217,7 @@ fn an_old_child_of_a_malloc_cell_in_a_cycle() {
         let child = old_bits();
         let closure = closure_over(child);
         store(KEEP, closure);
+        parents_leave_the_list();
         start(sab);
         end();
         assert_eq!(page_cell(child), sab == 0, "sabotage {sab}");

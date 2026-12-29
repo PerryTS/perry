@@ -29,6 +29,7 @@ mod cmark_handle_ids;
 mod cmark_malloc_cells;
 mod cmark_requests;
 mod cmark_weak_reads;
+mod cmark_words;
 mod concat_site;
 mod conservative_resolve;
 mod contract;
