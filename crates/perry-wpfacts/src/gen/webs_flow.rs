@@ -56,6 +56,7 @@ pub(super) struct Builder {
     pub(super) pseudo: Option<VarInitRefs>,
     /// R-VAR-INIT: the entry-undefined defs (site, local, value).
     pub(super) entry_undef: Vec<(Site, Local, ValId)>,
+    pub(super) typeofs: super::typeof_copy::TypeofCopies,
 }
 
 /// R-VAR-INIT: where a reference to a closure that can read a tracked
@@ -94,6 +95,7 @@ impl Builder {
             stats: WebStats::default(),
             pseudo: None,
             entry_undef: Vec::new(),
+            typeofs: Default::default(),
         }
     }
 
@@ -336,6 +338,7 @@ impl Builder {
         }
         let v = self.read(l, self.cur);
         self.ssa.uses.push((site, l, v));
+        self.typeof_copy_use(l, site, v);
     }
 
     /// R-VAR-INIT: a read of `h` takes a reference to the closures bound to
@@ -477,6 +480,7 @@ impl Builder {
                     self.expr(e);
                     let undef = matches!(e, Expr::Undefined) && self.entry_prior(*id, *lexical);
                     self.def(*id, Site::stmt(s));
+                    self.typeof_copy_def(*id, e);
                     if undef {
                         self.note_entry_undef(*id, Site::stmt(s));
                     }
@@ -863,7 +867,8 @@ impl Builder {
             }
             Expr::LocalSet(id, v) => {
                 self.expr(v);
-                return self.def(*id, site);
+                self.def(*id, site);
+                return self.typeof_copy_def(*id, v);
             }
             Expr::Update { id, .. } => {
                 self.pseudo_use(*id, site);
@@ -1035,6 +1040,7 @@ impl Builder {
             self.blocks.iter().all(|b| b.sealed),
             "unsealed block at body end"
         );
+        out.typeof_copies = self.typeof_copies();
         // Group by (local, class root).
         #[derive(Default)]
         struct Class {

@@ -2069,6 +2069,7 @@ mod thisbind1;
 mod throw_extent;
 mod topc;
 mod typeof_call;
+mod typeof_local;
 mod typeof_object;
 mod typeof_str;
 mod unres_import;
