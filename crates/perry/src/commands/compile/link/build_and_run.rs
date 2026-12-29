@@ -392,6 +392,9 @@ pub(crate) fn build_and_run_link(
         // pass /RELEASE so the linker falls back to /OPT:NOREF, pulling in the
         // entire perry-stdlib archive even when only a fraction is used.
         cmd.args(["/OPT:REF", "/OPT:NOICF"]);
+        // A hash of the content instead of the time of the link: two builds of
+        // one program are the same file.
+        cmd.arg("/Brepro");
         if debug_symbols {
             // `/DEBUG` makes lld-link emit a PDB next to the .exe from the
             // debug info already present in the input objects/libs. Without
