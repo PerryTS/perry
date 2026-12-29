@@ -838,6 +838,7 @@ fn the_raw_bit_on_a_literal_birth_is_all_that_marking_adds() {
             for i in 0..len as usize {
                 unsafe {
                     let slot = crate::array::array_elements_ptr(arr).add(i) as *mut f64;
+                    // GC_STORE_AUDIT(POINTER_FREE): plain doubles.
                     std::ptr::write(slot, i as f64 + 0.5);
                 }
             }

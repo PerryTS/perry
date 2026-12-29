@@ -32,7 +32,7 @@ use super::receive_timeout::Clock;
 use perry_ext_net::native_transport::{self as net, RootedSocket};
 use perry_ffi::native_payload::{self as np, PayloadFamily};
 use perry_ffi::turnloop_net as tl;
-use perry_ffi::{JsValue, TransientRootScope};
+use perry_ffi::{JsValue, TransientRootScope, native_stream as ns};
 use turnloop_http::http1;
 
 use super::wire::{self, Framing};
@@ -234,12 +234,10 @@ pub(crate) struct Conn {
 }
 
 /// Holds its server, a body feed that restarts socket reads, callbacks.
-impl perry_ffi::native_stream::Payload for Conn {
-    const RELEASE: perry_ffi::native_stream::ReleaseKind =
-        perry_ffi::native_stream::ReleaseKind::Foreign;
+impl ns::Payload for Conn {
+    const RELEASE: ns::ReleaseKind = ns::ReleaseKind::Foreign;
 }
-static PARSER_VTABLE: perry_ffi::native_stream::PayloadVTable =
-    perry_ffi::native_stream::payload_vtable::<Conn>(None);
+static PARSER_VTABLE: ns::PayloadVTable = ns::payload_vtable::<Conn>(None);
 static PARSER: PayloadFamily = PayloadFamily::new::<Conn>(
     perry_ffi::native_class_ids::HTTP_PARSER,
     "HTTPParser",

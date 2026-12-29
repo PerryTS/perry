@@ -2646,12 +2646,6 @@
       "why": "Boolean test flag. The type cannot encode an address."
     },
     {
-      "file": "crates/perry-runtime/src/intl/percent_pattern.rs",
-      "name": "LAST",
-      "verdict": "not_a_gc_pointer",
-      "why": "Cached percent pattern of one locale: owned Rust strings only, no JS value."
-    },
-    {
       "file": "crates/perry-runtime/src/util_parse_args.rs",
       "name": "UNROOTED_DEFAULTS",
       "verdict": "not_a_gc_pointer",
