@@ -961,8 +961,6 @@ pub(super) enum AllocatorMaintenanceReason {
     ExplicitOrEmergency,
     /// #9612: the allocator purge is major-only; this cycle was a minor.
     MinorCollection,
-    /// #9612: `PERRY_GC_MALLOC_PURGE=0`.
-    Disabled,
 }
 
 impl AllocatorMaintenanceReason {
@@ -974,7 +972,6 @@ impl AllocatorMaintenanceReason {
             Self::NotSupported => "not_supported",
             Self::ExplicitOrEmergency => "explicit_or_emergency",
             Self::MinorCollection => "minor_collection",
-            Self::Disabled => "disabled",
         }
     }
 }

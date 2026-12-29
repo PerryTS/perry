@@ -33,8 +33,6 @@ fn tiny(closures: bool) -> Limits {
         guard_min: 4,
         chunk_min: 4,
         closures,
-        sink: true,
-        typed: true,
         max_regions: usize::MAX,
         interface_nodes: 0,
     }
@@ -244,8 +242,6 @@ fn small_bodies_are_left_alone() {
             guard_min: 24,
             chunk_min: 200,
             closures: true,
-            sink: true,
-            typed: true,
             max_regions: usize::MAX,
             interface_nodes: 40,
         },

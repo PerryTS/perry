@@ -298,7 +298,7 @@ pub extern "C" fn js_for_in_keys_value(value: f64) -> *mut ArrayHeader {
     {
         return keys;
     }
-    for_in_keys_with(value, lazy_shadow_enabled(), false)
+    for_in_keys_with(value, false)
 }
 
 /// The for-in loop's begin (DYNP E6 step 4): its keys, the loop fact
@@ -336,7 +336,7 @@ pub extern "C" fn js_for_in_begin(
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(value);
-    let keys = for_in_keys_with(value, lazy_shadow_enabled(), true);
+    let keys = for_in_keys_with(value, true);
     let fact =
         unsafe { ordinary_keys::for_in_loop_fact(receiver.get_nanbox_f64().to_bits(), keys) };
     unsafe {
@@ -349,9 +349,7 @@ pub extern "C" fn js_for_in_begin(
     keys
 }
 
-/// The walk itself, with the shadow-set strategy as a parameter so a test can
-/// run BOTH and assert they agree. `js_for_in_keys_value` reads the env once
-/// and delegates here.
+/// The walk itself.
 ///
 /// `proxy_subject`: the caller checks every key at its visit through
 /// `js_for_in_key_live` (the for-in loop's begin). A Proxy subject then runs
@@ -359,11 +357,7 @@ pub extern "C" fn js_for_in_begin(
 /// and all shadow the rest of the chain, and each key's descriptor is read at
 /// its visit (`for_in_proxy`), not here. Without a per-key check
 /// (`js_for_in_keys_value`) the Proxy level is filtered here, as `Object.keys`.
-pub(crate) fn for_in_keys_with(
-    value: f64,
-    lazy_shadow: bool,
-    proxy_subject: bool,
-) -> *mut ArrayHeader {
+pub(crate) fn for_in_keys_with(value: f64, proxy_subject: bool) -> *mut ArrayHeader {
     let jv = JSValue::from_bits(value.to_bits());
     let diag = crate::hot_diag::enum_on();
     if diag {
@@ -418,7 +412,7 @@ pub(crate) fn for_in_keys_with(
     // Inline: calls walk about 2 prototype levels, so a spill to the heap is the pathological
     // case, and a `Vec` here would cost one malloc per `for-in`.
     let mut visited = VisitedLevels::default();
-    let mut shadow_live = !lazy_shadow;
+    let mut shadow_live = false;
     let mut level: u32 = 0;
     // Depth cap guards against pathological / cyclic prototype graphs.
     for _ in 0..1000 {
@@ -467,7 +461,7 @@ pub(crate) fn for_in_keys_with(
             // Level 0 can be shadowed by nothing, so its own enumerable names go
             // straight out — own property names are unique within one object, which
             // is the only thing the set was doing for this level.
-            if lazy_shadow && level == 0 && !shadow_live {
+            if level == 0 {
                 for i in 0..en {
                     let kv = enum_arr.with_const_ptr(|keys| crate::array::js_array_get(keys, i));
                     let updated = out.with_mut_ptr(|out| {
@@ -615,18 +609,6 @@ impl VisitedSlice<'_, '_> {
             .map(|h| h.get_nanbox_f64())
             .chain(self.tail.iter().map(|h| h.get_nanbox_f64()))
     }
-}
-
-/// `PERRY_FORIN_LAZY_SHADOW=0` restores the eager shadow set, so one binary
-/// carries both paths and an A/B is one environment variable.
-fn lazy_shadow_enabled() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *crate::once_init::get_or_init(&ON, || {
-        !matches!(
-            std::env::var("PERRY_FORIN_LAZY_SHADOW").ok().as_deref(),
-            Some("0") | Some("off") | Some("false") | Some("no")
-        )
-    })
 }
 
 /// Add every own name of `recv` — enumerable or not — to the shadow set.

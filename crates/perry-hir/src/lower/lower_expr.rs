@@ -299,7 +299,12 @@ fn lower_expr_impl(ctx: &mut LoweringContext, expr: &ast::Expr) -> Result<Expr> 
             }
         }
         ast::Expr::Object(obj) => expr_object::lower_object(ctx, obj),
-        ast::Expr::This(_) => {
+        ast::Expr::This(this) => {
+            if ctx.cjs_this_reads.contains(&this.span.lo.0) {
+                if let Some(id) = ctx.lookup_local(super::CJS_THIS) {
+                    return Ok(Expr::LocalGet(id));
+                }
+            }
             if ctx.browser_code_type == Some(crate::BrowserCodeType::Script)
                 && ctx.scope_depth == 0
                 && ctx.current_class.is_none()

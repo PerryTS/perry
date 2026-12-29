@@ -135,6 +135,30 @@ fn mark_promisified(promisified: f64) -> f64 {
     promisified.get_nanbox_f64()
 }
 
+/// Give a builtin its promise form as Node does: a constant, non-enumerable
+/// `util.promisify.custom`.
+pub(crate) fn define_promisify_custom(function: f64, promise_form: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let function = scope.root_nanbox_f64(function);
+    let promise_form = scope.root_nanbox_f64(promise_form);
+    let custom = scope.root_nanbox_f64(promisify_custom_symbol());
+    let descriptor = crate::object::object_ops::DescView::data(
+        &scope,
+        promise_form.get_nanbox_f64(),
+        false,
+        false,
+        false,
+    );
+    unsafe {
+        crate::object::object_ops::define_own_property_decoded(
+            &scope,
+            &function,
+            &custom,
+            &descriptor,
+        );
+    }
+}
+
 fn deprecate_info() -> *const crate::closure::JsFunctionInfo {
     crate::fn_info!(deprecate_outer_thunk, 1; with_rest(0))
 }

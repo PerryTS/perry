@@ -1,0 +1,1 @@
+**The functions of `node:timers` check their callback and have their names.** `timers.setTimeout("text")`, through the module object or a renamed import, crashed at run time where Node throws `ERR_INVALID_ARG_TYPE`, and `.name` was empty.

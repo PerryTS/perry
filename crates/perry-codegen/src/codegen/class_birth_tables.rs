@@ -203,7 +203,7 @@ pub(super) fn build_class_birth_tables(
     {
         let mut adds = std::collections::HashMap::new();
         let mut layouts: Vec<crate::layout_desc::FamilyLayout> = Vec::new();
-        if crate::layout_desc::layouts_enabled(opts.permanent_image(), triple) {
+        if opts.permanent_image() {
             let mut by_global: std::collections::HashMap<String, String> =
                 std::collections::HashMap::new();
             let mut names: Vec<&String> = anon_key_adds.keys().collect();
@@ -298,8 +298,7 @@ pub(super) fn build_class_birth_tables(
                 );
             }
         }
-        let layouts_enabled = crate::layout_desc::layouts_enabled(opts.permanent_image(), triple);
-        if layouts_enabled {
+        if opts.permanent_image() {
             layouts.extend(crate::layout_desc::array_families::collect(
                 hir,
                 &module_prefix,
@@ -309,7 +308,7 @@ pub(super) fn build_class_birth_tables(
             crate::layout_desc::create_families::clear();
         }
         crate::layout_desc::set_module_families(adds, layouts);
-        if layouts_enabled {
+        if opts.permanent_image() {
             crate::layout_desc::set_array_layout_prefix(&module_prefix);
         }
     }

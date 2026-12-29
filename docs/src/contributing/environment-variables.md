@@ -101,7 +101,6 @@ row: the test that reads one says what it does.
 | `PERRY_GUARD_BIND` | `0` | Reads a property once when a test and its use both read it. |
 | `PERRY_INLINE_LOOP_HELPER` | `0` turns it off, `diag` reports (on) | Puts a small function that is one loop into its caller. |
 | `PERRY_INLINE_PURE_ARGS` | `0` | Inlines a call when its arguments can be read in any order. |
-| `PERRY_PROP_CSE` | `0` | Reads the same property once instead of twice. |
 | `PERRY_ARRAY_METHOD_TIERS` | `0` | Uses direct code for array methods on a proven array. |
 | `PERRY_PUSH_METHOD_TIERS` | `0` | Uses direct code for `push` on a proven array. |
 
@@ -428,7 +427,7 @@ row: the test that reads one says what it does.
 | `PERRY_VERIFY_ZERO_SIGN_REPORT` | `1` | Prints how many claims about `-0` such a build checks. |
 | `PERRY_SEED_IMAGE_VERIFY` | `1` | Makes the program check the object shapes stored in the binary. |
 | `PERRY_COLD_ARM_SABOTAGE` | `invert` | Marks the wrong side of a branch as likely, to prove that a test finds it. |
-| `PERRY_DEFINITE_INIT_SABOTAGE` | names of checks, separated by commas | Skips checks of `PERRY_DEFINITE_INIT`, to prove that a test finds it. |
+| `PERRY_DEFINITE_INIT_SABOTAGE` | names of checks, separated by commas | Skips checks of the types of variables that get their value once, to prove that a test finds it. |
 | `PERRY_FAMILY_SLOT_SABOTAGE` | `1` | Describes a layout wrongly, to prove that `PERRY_PROBE_VERIFY` finds it. |
 | `PERRY_INT_CMP_SABOTAGE` | `unsigned`, `bounds` | Compiles integer comparisons wrongly, to prove that a test finds it. |
 | `PERRY_RECEIVER_COLD_ARM_SABOTAGE` | name of a step, such as `handle` | Leaves a stale address after a rare branch, to prove that a test finds it. |
@@ -441,23 +440,20 @@ row: the test that reads one says what it does.
 | `PERRY_SNAP_IMAGE_LIST_PAST_STOPS` | file | Writes the values that keep the start state out of the binary. |
 | `PERRY_SNAP_CENSUS` | `1` | Compiles a program that can take a census of its start state. |
 | `PERRY_CTEVAL_NO_GATE` | `1` | Runs start code at compile time without its safety check, for the tests of that check. |
+| `PERRY_WASM_STATIC_RELOC` | `1` | Links WebAssembly programs at fixed addresses. |
 
 ## Code generation: switches
 
 | Variable | Values | What it does |
 |---|---|---|
 | `PERRY_ADD_NUMBER` | `0` | Adds a number and an element that may be missing without a type test. |
-| `PERRY_AGENT_PTR_ACCESS` | `call` (direct) | Reaches the data of the current thread directly and not by a call. |
 | `PERRY_ANNOTATION_RECEIVER_TESTS` | `0` | Checks a value whose type is only annotated; off can crash the program. |
 | `PERRY_ATOMICS_I32` | `0` | Uses integers for `Atomics` on 32-bit arrays. |
 | `PERRY_ATOMICS_INLINE` | `0` | Compiles `Atomics` calls to processor instructions. |
 | `PERRY_ATOMICS_REGION` | `0` | Checks the array of `Atomics` calls once per loop. |
 | `PERRY_BIRTH_IMAGE` | `0` | Creates an object with all its fields in one step. |
-| `PERRY_BOX_CAPTURE_ENTRY_CELLS` | `0` | Finds a shared variable once per closure call. |
 | `PERRY_BYTE_STORE_TONUMBER` | `0` | Converts a value stored into a byte array as JavaScript requires; off is wrong. |
 | `PERRY_BYTE_VIEW_LOOP` | `0` | Compiles loops over bytes without a check per byte. |
-| `PERRY_CALL_DEVIRT` | `0` | Calls a function directly when a variable can hold only that one. |
-| `PERRY_CALLEE_BINDING_RESOLUTION` | `0` | Finds the function that a loop calls once before the loop. |
 | `PERRY_CANONICAL_I32_LOCALS` | `0` | Keeps a variable as a 32-bit integer only. |
 | `PERRY_CANONICAL_STR_LOCALS` | `0` | Keeps a variable as a string address only. |
 | `PERRY_CLASS_FIELD_UPDATE` | `0` | Compiles `this.x++` without a call. |
@@ -468,7 +464,6 @@ row: the test that reads one says what it does.
 | `PERRY_CONCAT_SITE_CACHE` | `0` | Remembers the last result of a string concatenation. |
 | `PERRY_CONST_ARRAY_DESCRIPTOR` | `0` | Stores a large constant array as data. |
 | `PERRY_CTEVAL` | `0` off, `1` with reports (on) | Runs start code of modules at compile time and stores the result. |
-| `PERRY_DEFINITE_INIT` | `0` | Knows variables that are always set before they are read. |
 | `PERRY_DISABLE_BUFFER_FAST_PATH` | `1` turns it off (on) | Reads and writes `Buffer` and `Uint8Array` directly; the same as `--disable-buffer-fast-path`. |
 | `PERRY_DV_BIGINT` | `0` | Compiles 64-bit `DataView` access without a call. |
 | `PERRY_DV_LANE` | `0` | Uses the integer of a `DataView` read directly. |
@@ -481,7 +476,6 @@ row: the test that reads one says what it does.
 | `PERRY_FACTS_COLD` | `0` | Compiles functions that seem never to run for size. |
 | `PERRY_FACTS_CONST_LENGTH` | `0` | Replaces the length of an array that never changes with a number. |
 | `PERRY_FACTS_DIRECT_NUMBER_CALLS` | `0` | Knows that a direct call returns a number. |
-| `PERRY_FACTS_ELIDE_TA` | `0` | Leaves out the type check of a typed array in a field. |
 | `PERRY_FACTS_FN_BASES` | `0` | Keeps the address of an array in a field over a whole method. |
 | `PERRY_FACTS_INT32_LOCALS` | `0` | Keeps proven variables as 32-bit integers. |
 | `PERRY_FACTS_INT64_LOCALS` | `0` | Keeps proven variables as 64-bit integers. |
@@ -524,32 +518,21 @@ row: the test that reads one says what it does.
 | `PERRY_IOM_FACTS` | `0` | Uses the analysis for elements that may be missing. |
 | `PERRY_IOM_KEYS` | `0` | Uses such an element as an index. |
 | `PERRY_IOM_VALUE_READS` | `0` | Keeps such an element as an integer although it is also used as a value. |
-| `PERRY_JSCVT` | `0` | Uses the ARM instruction that converts a number to an integer as JavaScript does. |
-| `PERRY_LAYOUT_DESCS` | `0` | Stores a description of the object layouts in the binary. |
-| `PERRY_LAYOUT_FAMILIES` | `0` | Gives classes with common fields a common layout. |
-| `PERRY_LAYOUT_READS` | `0` | Orders fields so that one read works for several classes. |
-| `PERRY_LAYOUT_VARIANTS` | `0` | Gives objects of one class different layouts by where they are created. |
 | `PERRY_LEAF_STACK_GUARD` | `0` | Leaves out the stack check in a function that calls nothing. |
 | `PERRY_LITERAL_ARRAY_WRITE_CHECK` | `0` | Looks at later writes before it treats an array literal as numbers; off is wrong. |
 | `PERRY_LL_SIZE_OPT` | `0` | Compiles the program for size (`-Os`); `0` compiles it for speed (`-O3`). |
 | `PERRY_LOOP_BISECT_BOUND` | `0` | Counts the rounds of a binary search by its limit. |
 | `PERRY_LOOP_NOPOLL` | `0` | Makes a copy of a loop without a collector check. |
 | `PERRY_LOOP_NOPOLL_WHILE` | `0` | Does the same for `while` loops. |
-| `PERRY_METHOD_INLINE_PROBE` | `0` | Checks the class of a method call without a call. |
-| `PERRY_METHOD_SITE` | `0` | Calls a method through the layout of its object. |
 | `PERRY_NAN_BRANCH` | `0` | Uses a branch where a number may be NaN. |
 | `PERRY_NOPOLL_DECLARED` | `0` | Uses the array that such a loop copy checked at its start. |
 | `PERRY_NUMBER_BY_CONSTRUCTION` | `0` | Knows a sum that starts as a number and stays one. |
 | `PERRY_NUMBER_INDEX_SPLIT` | `0` | Checks a number index at the call and not in the function. |
-| `PERRY_NUMBER_LOCAL_LOOP` | `0` | Keeps a number in a register over a loop. |
 | `PERRY_NUMBER_STORE_ARM` | `0` | Overwrites a number with a number without a collector note. |
 | `PERRY_NUMERIC_ADD_BITS` | `0` | Knows that a sum of numbers is a plain number. |
 | `PERRY_OBJECT_LITERAL_SHAPE_METHODS` | `0` | Gives an object literal with methods a fixed shape. |
 | `PERRY_OUTLINE_ENTRY` | `0` off (large modules only) | Splits the top-level code of a large module. |
-| `PERRY_OUTLINE_METHOD_DISPATCH` | `0` | Compiles method calls of very large modules as a call. |
 | `PERRY_OWNED_PUSH_ARRAYS` | `0` | Knows an array that only its loop fills. |
-| `PERRY_PACKED_LOOP_ABRUPT` | `0` | Allows `break` and `return` in the fast copy of an array loop. |
-| `PERRY_PACKED_LOOP_NUMERIC_ACCUMULATOR` | `0` | Keeps the sum of an array loop as a number. |
 | `PERRY_PROLOGUE_COST` | `0` | Leaves out needless stack checks at the start of functions. |
 | `PERRY_PTR_NUMARRAY_LOCALS` | `0` | Keeps the address of an array of numbers in a variable. |
 | `PERRY_PTR_SHAPE_LOCALS` | `0` | Keeps the address of an object of known shape in a variable. |
@@ -566,12 +549,9 @@ row: the test that reads one says what it does.
 | `PERRY_REGION_IMUL` | `0` | Allows `Math.imul` in such a loop. |
 | `PERRY_REGION_INT_CMP` | `0` | Compares integers as integers in such a loop. |
 | `PERRY_REGION_INT_REP` | `0` | Keeps integers as integers in such a loop. |
-| `PERRY_REGION_JOINT` | `0` | Checks several objects of a loop body together. |
 | `PERRY_REGION_PAIR` | `0` | Keeps elements that may be missing as integers in such a loop. |
 | `PERRY_REGION_PROOF` | `0` | Uses a check from before the loop. |
-| `PERRY_REGION_READS` | `0` | Checks the layout of an object once for several reads. |
 | `PERRY_REGION_SCALE` | `0` | Allows an index such as `2 * j`. |
-| `PERRY_REGION_SPILL` | `0` | Makes a copy of that code for objects with fields outside the object. |
 | `PERRY_REGION_SUM` | `0` | Computes sums in such a loop as integers. |
 | `PERRY_REGION_VAR` | `0` | Allows a `var` counter. |
 | `PERRY_REGION_VIEWS` | `0` | Allows views of an `ArrayBuffer`. |
@@ -589,11 +569,7 @@ row: the test that reads one says what it does.
 | `PERRY_SNAP_IMAGE_RUN` | `0` | Uses facts that hold only when the start state is stored in the binary. |
 | `PERRY_SPEC_ENTRY_DATA` | `0` | Reads the address of a typed-array argument without a call. |
 | `PERRY_SPEC_INLINE` | `0` | Inlines specialized functions. |
-| `PERRY_SPEC_PRESERVE_NONE` | `0` | Uses a faster calling convention for specialized functions. |
 | `PERRY_SPECIALIZED_ABI` | `0` | Compiles a copy of a function for its proven argument types. |
-| `PERRY_SPLIT` | `0` | Splits very large functions, so that LLVM handles them faster. |
-| `PERRY_SPLIT_SINK` | `0` | Moves a variable into the part that uses it. |
-| `PERRY_SPLIT_TYPED` | `0` | Keeps the types of variables passed between parts. |
 | `PERRY_STACK_GUARD_CALL_SITES` | `0` | Moves the stack check to the calls of a function. |
 | `PERRY_STACK_GUARD_REGIONS` | `0` | Moves the stack check into the rare branches of a fast loop. |
 | `PERRY_STATIC_STORE_BARRIERS` | `0` | Stores a constant string with a shorter collector note. |
@@ -617,7 +593,6 @@ row: the test that reads one says what it does.
 | `PERRY_TA_STORE_LANE` | `0` off, `sabotage` breaks it for a test (on) | Stores integers without converting them. |
 | `PERRY_TOINT32_LOCAL` | `0` | Keeps a variable that only bit operations read as an integer. |
 | `PERRY_TYPED_ARRAY_RMW` | `0` | Compiles `x[k] += v` on a typed array directly. |
-| `PERRY_TYPED_LOCALS` | `0` | Finds variables that are always a string or a number. |
 | `PERRY_U32_LANE` | `0` | Keeps integers above 2^31 as integers. |
 | `PERRY_U8_ARITH` | `0` | Computes values stored into an integer array as integers. |
 | `PERRY_U8_ARITH_LOCALS` | `0` | Does the same through variables, `Math.abs` and comparisons. |
@@ -626,7 +601,6 @@ row: the test that reads one says what it does.
 | `PERRY_UNBOXED_CLASS_FIELDS` | `0` | Uses the known number type of class fields. |
 | `PERRY_UNSIGNED_BOUND` | `0` | Checks sign and length of an index in one step. |
 | `PERRY_VALUE_RECORD_LANE_FACTS` | `0`, `number` (all) | Sets which facts hold for the parts of an object passed as plain values. |
-| `PERRY_WASM_STATIC_RELOC` | `0` | Links WebAssembly programs at fixed addresses. |
 | `PERRY_WP_ELEMENT_READS` | `0` | Uses the proof that an element read is in an array. |
 | `PERRY_WP_REP_P1` | `0` | Takes the type of variables from the analysis. |
 | `PERRY_WP_REP_P2` | `0` | Takes the type of parameters from the analysis. |
@@ -693,17 +667,13 @@ row: the test that reads one says what it does.
 | `PERRY_GEN_GC` | `0` | Collects new objects apart from old ones. |
 | `PERRY_GC_ARENA_REBASELINE_ALL` | `0` | Sets the next start point after every kind of collection. |
 | `PERRY_GC_IDLE_COMPACT` | `0` | Compacts the heap when the program is idle. |
-| `PERRY_GC_IDLE_COMPACT_BLOCKS` | `0` | Chooses whole blocks for that. |
 | `PERRY_GC_IDLE_RECLAIM` | `0` | Frees memory when the program is idle. |
 | `PERRY_GC_INCREMENTAL` | `0` | Does a full collection in small steps. |
-| `PERRY_GC_MALLOC_PURGE` | `0` | Hands free memory back to the system after a collection. |
 | `PERRY_GC_MOVING_SAFEPOINT` | `0` | Moves objects between two turns of the event loop. |
 | `PERRY_GC_OLD_DEFRAG` | `0` | Compacts old objects. |
-| `PERRY_GC_PAGE_CLASS_TABLE` | `0` | Finds the kind of a memory page in a table. |
 | `PERRY_GC_PROMOTE_IN_PLACE` | `0` | Makes a full block old without moving its objects. |
 | `PERRY_GC_RESTORE_DIRTY_PAGES` | `0` off, `verify` compares (on) | Visits only changed pages after a collection. |
 | `PERRY_GC_SCAVENGE` | `0` | Uses the fast way to collect new objects. |
-| `PERRY_LAZY_STACK_MAPS` | `0` | Reads the description of the stack only when it is needed. |
 | `PERRY_CONSERVATIVE_STACK_SCAN` | `auto`, `1`, `0` (`auto`) | Treats every stack value that looks like an address as one. |
 
 ## Runtime: tools
@@ -768,10 +738,7 @@ them: `PERRY_REJECTION_DIAG`, `PERRY_MT_PROFILE`, `PERRY_FAMILY_DIAG`, `PERRY_BI
 | Variable | Values | What it does |
 |---|---|---|
 | `PERRY_ARRAY_SUBCLASS_ELEMENTS` | `0` | Stores the elements of a class that extends `Array` like an array. |
-| `PERRY_DYN_NO_PARSE_CACHE` | `1` turns it off (on) | Remembers source text that was parsed at run time. |
-| `PERRY_FORIN_LAZY_SHADOW` | `0` | Looks for hidden keys in a `for...in` only when needed. |
 | `PERRY_JSON_TAPE` | `0`, `1` (by size) | Reads JSON first into a compact form. |
-| `PERRY_LEARNED_INLINE` | `0` | Remembers how many fields the objects of a class get. |
 | `PERRY_NET_DEFER_EOF` | `0` | Reports the end of a connection after its last data was handled. |
 | `PERRY_SPIN_THROTTLE` | `0` | Waits a little when the event loop turns without work. |
 | `PERRY_STRING_FAST_PATHS` | `0` | Uses fast code for short strings. |

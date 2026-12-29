@@ -92,6 +92,10 @@ drive a background server, or an external service must declare a non-empty
 smoke and the fixture's lifecycle-specific harness remain responsible for its
 coverage. Keep the reason concrete and name that harness when one exists.
 
+`// parity-rlimit-as-mb: 2048` limits the address space of the compiled program,
+not of Node or the compiler. It is not a limit on resident memory. If the
+machine cannot set it, the case exits with 125 instead of running without it.
+
 ### Triage fields (#797)
 
 An entry carries `issue`, `added`, `category` and `reason` beside its

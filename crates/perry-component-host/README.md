@@ -2,8 +2,7 @@
 
 `perry-component-host` implements the stable WASI Preview 2 command imports on
 Wasmtime's synchronous component API. The adapter lives in `src/sync_wasi`.
-Its WIT is the unchanged 0.2.12 snapshot described by `wit/provenance.json`;
-`add_to_linker` installs all 27 interfaces used by the previous host. The
+Its WIT is the unchanged 0.2.12 snapshot described by `wit/provenance.json`. The
 optional archive is selected only for programs importing `perry/component`.
 
 ## Store state and authority
@@ -60,16 +59,10 @@ the C table. The allocating module supplies the matching destruction function.
 The runtime and optional host do not exchange Rust-owned containers or trait
 objects across that boundary.
 
-## Validation
+## Tests
 
-The host unit tests cover capability isolation, all stable provider groups,
-file confinement and mutation, stream ownership, TCP/UDP traffic and polling,
-DNS, command exits, component resource lifetimes and interruption. The runtime
-test checks that a guest wait preserves unrelated completions and other
-component operations. `tests/integration/wasi/components/network` additionally schedules a
-JavaScript timer during a guest wait and checks deferred, exactly-once delivery.
-
-Run the three `tests/integration/wasi/component_acceptance/component_{host,command,guest}_acceptance.py` harnesses with matching
-compiler/runtime archives to exercise native hosts, command guests and Perry
-library guests, including the independent Rust host and moving-GC witnesses.
-The strict Tokio inventory and cargo-deny ban remain unmodified.
+The unit tests cover isolation, files, streams, TCP and UDP, DNS, exits and
+interruption. `tests/integration/wasi/component_acceptance/component_{host,command,guest}_acceptance.py`
+run real components, and need a compiler and a runtime from the same build.
+`tests/integration/wasi/components/network` checks that a JavaScript timer that
+ends while a guest waits runs afterwards, exactly once.
