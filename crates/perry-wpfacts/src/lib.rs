@@ -929,6 +929,11 @@ fn generate<'a>(
         Some("obsall" | "obsbirth" | "sharedalone")
     ) || std::env::var("PERRY_FACTS_OBS_ALL").is_ok_and(|v| v == "0");
     g.m.mixed_key_sabotage = cfg.sabotage.as_deref() == Some("mixedkey");
+    g.m.key_union_sabotage = match cfg.sabotage.as_deref() {
+        Some("keyunion-each") => 1,
+        Some("keyunion-drop") => 2,
+        _ => 0,
+    };
     g.m.key_object_sabotage = cfg.sabotage.as_deref() == Some("keyobject");
     g.m.key_replay_sabotage = match cfg.sabotage.as_deref() {
         Some("keyreplay") => 1,

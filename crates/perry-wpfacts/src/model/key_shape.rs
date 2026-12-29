@@ -409,6 +409,35 @@ impl Model {
         id
     }
 
+    /// One shape that admits a name when one of `shapes` does (none for no
+    /// shape). They have wildcards and free forms only (`entry_key_shape`),
+    /// no `except`, which would take names from the others.
+    pub(crate) fn union_shapes(&mut self, mut shapes: Vec<KeyShapeId>) -> Option<KeyShapeId> {
+        shapes.sort_unstable();
+        shapes.dedup();
+        if shapes.len() < 2 {
+            return shapes.pop();
+        }
+        let mut u = KeyShape {
+            globs: Vec::new(),
+            free: Vec::new(),
+            except: Vec::new(),
+            numeric: false,
+        };
+        for s in shapes {
+            let k = &self.key_shapes[s as usize];
+            debug_assert!(k.except.is_empty() && !k.has_any_symbol());
+            u.globs.extend(k.globs.iter().cloned());
+            u.free.extend(k.free.iter().cloned());
+            u.numeric |= k.numeric;
+        }
+        u.globs.sort();
+        u.globs.dedup();
+        u.free.sort();
+        u.free.dedup();
+        Some(self.intern_key_shape(u))
+    }
+
     /// Every String key but `names` (`KeyShape::except`), interned as
     /// `glob_shape` is: it may spell a Number key.
     pub fn except_shape(&mut self, mut names: Vec<String>) -> KeyShapeId {

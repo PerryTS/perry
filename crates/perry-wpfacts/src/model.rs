@@ -2079,6 +2079,10 @@ pub struct Model {
     /// that may be a Number beside String constants reads under the site's
     /// shape (rule MIXED-KEY off).
     pub mixed_key_sabotage: bool,
+    /// Negative controls of rule R-KEY-UNION: 1
+    /// (`PERRY_FACTS_SABOTAGE=keyunion-each`): one key per solver entry; 2
+    /// (`keyunion-drop`): the union lacks its last entry.
+    pub key_union_sabotage: u8,
     /// Negative control (`PERRY_FACTS_SABOTAGE=keyobject`): an object key
     /// is the general key (rule R-KEY-OBJECT off).
     pub key_object_sabotage: bool,
@@ -3690,13 +3694,14 @@ pub struct Model {
     /// (key node, receiver node, value node, store site, atom) a
     /// `StoreIndexed` named store has been added for, by a string constant
     /// of the key (`Node::strs`).
-    pub str_store_done: crate::pts::FxHashSet<(NodeId, NodeId, NodeId, SiteId, Atom)>,
-    /// (key node, holder, destination, entry) a rule-M3 `IdxKey` read has
-    /// been made for: one per string constant or known prefix of the key.
-    pub idx_atom_done: once::AtomsDone,
-    /// (key node, holder, call, entry) a rule-M3-CALL `IdxKeyCall` lookup
-    /// has been made for: one per string constant or known prefix of the key.
-    pub idx_call_atom_done: crate::pts::FxHashSet<(NodeId, Tok, CallId, Atom)>,
+    pub str_store_done: crate::pts::FxHashSet<(NodeId, NodeId, NodeId, SiteId, Key)>,
+    /// (key node, holder, destination, key) a rule-M3 `IdxKey` read has
+    /// been made for: one per string constant of the key and one per union
+    /// of its solver entries (`solve::strs::EntryKeys`).
+    pub idx_atom_done: once::KeysDone,
+    /// (key node, holder, call, key) a rule-M3-CALL `IdxKeyCall` lookup
+    /// has been made for, as `idx_atom_done`.
+    pub idx_call_atom_done: crate::pts::FxHashSet<(NodeId, Tok, CallId, Key)>,
     /// The interned string-constant sets (`StrSet`) and their index.
     pub str_sets: Vec<Box<[Atom]>>,
     pub str_set_index: crate::solve::strs::StrSetIndex,
@@ -3705,6 +3710,9 @@ pub struct Model {
     pub(crate) str_set_class: Vec<u8>,
     /// What the `+` rules made of large sets (`strs::SumMemo`).
     pub(crate) sum_memo: crate::solve::strs::SumMemo,
+    /// Per string set (`STRS_RUN` off) used as a computed key: the keys its
+    /// entries name (`Model::strs_keys`). A set never changes.
+    pub(crate) strs_keys: crate::pts::FxHashMap<StrSet, crate::solve::strs::EntryKeysRef>,
     /// One source node per string literal atom (`Gen::str_literal`).
     pub str_literals: crate::pts::FxHashMap<Atom, NodeId>,
     /// For-in bodies that define a property under their key.

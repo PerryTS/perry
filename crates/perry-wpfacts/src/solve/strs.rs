@@ -446,6 +446,27 @@ impl StrSetIndex {
 /// keys a program writes are (`Model::spelled_atoms`).
 pub(crate) const NUMBER_KEY_NAMES: [&str; 3] = ["NaN", "Infinity", "-Infinity"];
 
+/// Rule R-KEY-UNION: the keys the entries of one string set name. A computed
+/// key is one of the set's Strings (ECMA-262 7.1.19: a String key is itself),
+/// so a read, store or call under it is one under each of `keys`, all with
+/// one destination or value.
+///
+/// A constant is its own name. The solver entries (`p*`, `*s`, `X s`, `*c*`)
+/// are one shape, which admits a name when one of them does: what the
+/// operation does under the union is what it does under every entry, since
+/// each lookup asks a shape only which names it may spell
+/// (`Model::key_may_name`, `shapes_meet`). An operation that keeps no names
+/// apart for one entry covers there what the others name too.
+#[derive(Default)]
+pub(crate) struct EntryKeys {
+    /// The constants, then the union of the solver entries.
+    pub(crate) keys: Vec<Key>,
+    /// An entry may spell any key.
+    pub(crate) any: bool,
+}
+
+pub(crate) type EntryKeysRef = Arc<EntryKeys>;
+
 impl Model {
     /// The interned set of `atoms` (sorted, distinct; `STRS_TOP` past
     /// `STRS_K`).
@@ -1331,7 +1352,7 @@ impl Model {
     /// names and the elements, never every member of the chain. A reader
     /// that has no numeric part of its own (`define_shaped_key`) checks
     /// the Number bits itself.
-    pub(crate) fn key_entry_shapes(&mut self, n: NodeId) -> Option<Vec<(Atom, KeyShapeId)>> {
+    pub(crate) fn key_entry_shapes(&mut self, n: NodeId) -> Option<EntryKeysRef> {
         let node = &self.nodes[n as usize];
         let mut named = prim::STR | prim::BOOL | prim::NULL | prim::UNDEF;
         if !self.mixed_key_sabotage {
@@ -1348,21 +1369,45 @@ impl Model {
         if node.prim & prim::STR == 0 || node.prim & !named != 0 || objs || node.strs < STRS_SET0 {
             return None;
         }
+        let strs = node.strs;
+        Some(self.strs_keys(strs)).filter(|k| !k.any)
+    }
+
+    /// The keys the entries of string set `strs` name (`EntryKeys`), built
+    /// once per set.
+    pub(crate) fn strs_keys(&mut self, strs: StrSet) -> EntryKeysRef {
+        let id = strs & !STRS_RUN;
+        if let Some(keys) = self.strs_keys.get(&id) {
+            return keys.clone();
+        }
+        let mut out = EntryKeys::default();
+        let mut shapes = Vec::new();
         // R-SUBSTR-SPAN: a key names each member itself (listed).
-        let atoms = self.flat_atoms(node.strs);
-        let mut out = Vec::with_capacity(atoms.len());
-        for a in atoms {
+        for a in self.flat_atoms(id) {
             // Rule NUM-CONST-KEY: a program constant names itself (7.1.19),
             // also one that spells a Number key ("1", "1e1"), for which
             // `key_shape` keeps no shape (`may_be_numeric`): only a solver
             // spelling (`atom_is_mark`) is read by its shape, and one with
             // no shape is any key.
+            if !self.atom_is_mark(a) {
+                out.keys.push(Key::Named(a));
+                continue;
+            }
             match self.entry_key_shape(a) {
-                0 if self.atom_is_mark(a) => return None,
-                s => out.push((a, s)),
+                0 => out.any = true,
+                s => shapes.push(s),
             }
         }
-        Some(out)
+        self.charge_step(shapes.len() as u64);
+        if self.key_union_sabotage == 1 {
+            out.keys.extend(shapes.drain(..).map(Key::Any));
+        } else if self.key_union_sabotage == 2 && shapes.len() > 1 {
+            shapes.pop();
+        }
+        out.keys.extend(self.union_shapes(shapes).map(Key::Any));
+        let out = EntryKeysRef::new(out);
+        self.strs_keys.insert(id, out.clone());
+        out
     }
 
     /// Rule STORE-ENTRY (with M3, K7, EXCL-KEY, M4; ECMA-262 7.1.19: a

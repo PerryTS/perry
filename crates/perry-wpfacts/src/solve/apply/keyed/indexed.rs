@@ -30,24 +30,19 @@ impl Model {
                 let mut index = prim & prim::NUM != 0;
                 let mut names: Vec<Atom> = Vec::new();
                 let mut index_strs: Vec<i64> = Vec::new();
-                // Rule M3: a known prefix writes the names it admits
-                // (`prefix_key_shape`); one that may spell a Number key is
-                // any string.
-                let mut prefixed: Vec<(Atom, KeyShapeId)> = Vec::new();
-                let mut any_prefix = false;
-                if prim & prim::STR != 0 {
-                    // R-SUBSTR-SPAN: each member (listed).
-                    let strs = self.flat_strs(strs);
-                    for i in 0..self.str_atoms(strs).len() {
-                        let a = self.str_atoms(strs)[i];
-                        if self.atom_is_mark(a) {
-                            // Rule STORE-ENTRY: an entry writes the names it
-                            // may spell, as its read reads them.
-                            match self.entry_key_shape(a) {
-                                0 => any_prefix = true,
-                                s => prefixed.push((a, s)),
-                            }
-                        } else if super::strs::index_string(&self.atoms[a as usize]) {
+                // Rule STORE-ENTRY: the solver entries write the names they
+                // may spell, as their read reads them (`strs_keys`).
+                let mut shaped: Vec<Key> = Vec::new();
+                let mut any_entry = false;
+                if prim & prim::STR != 0 && strs >= STRS_SET0 {
+                    let entries = self.strs_keys(strs);
+                    any_entry = entries.any;
+                    for &key in &entries.keys {
+                        let Key::Named(a) = key else {
+                            shaped.push(key);
+                            continue;
+                        };
+                        if super::strs::index_string(&self.atoms[a as usize]) {
                             index = true;
                             index_strs.push(self.atoms[a as usize].parse::<i64>().unwrap_or(-1));
                         } else {
@@ -250,7 +245,7 @@ impl Model {
                 // key's (`store_into`), whatever else the key holds.
                 let digits = prim & prim::BIGINT != 0;
                 let any =
-                    not_str || (prim & prim::STR != 0 && strs_unrestricted(strs)) || any_prefix;
+                    not_str || (prim & prim::STR != 0 && strs_unrestricted(strs)) || any_entry;
                 // An Any store under no shape or the any-String shape (this
                 // pop's or an earlier one's) is every name's.
                 if shape == 0
@@ -259,14 +254,14 @@ impl Model {
                         || self.index_store_done.contains(&(n, o, src, site, 2)))
                 {
                     names.clear();
-                    prefixed.clear();
+                    shaped.clear();
                 }
-                for (a, s) in prefixed {
-                    if self.str_store_done.insert((n, o, src, site, a)) {
+                for key in shaped {
+                    if self.str_store_done.insert((n, o, src, site, key)) {
                         self.cons(
                             o,
                             Cons::Store {
-                                key: Key::Any(s),
+                                key,
                                 src,
                                 site,
                                 region,
@@ -275,7 +270,7 @@ impl Model {
                     }
                 }
                 for a in names {
-                    if self.str_store_done.insert((n, o, src, site, a)) {
+                    if self.str_store_done.insert((n, o, src, site, Key::Named(a))) {
                         self.cons(
                             o,
                             Cons::Store {
@@ -301,7 +296,7 @@ impl Model {
                 };
                 if let Some(atoms) = sym_ids {
                     for a in atoms {
-                        if self.str_store_done.insert((n, o, src, site, a)) {
+                        if self.str_store_done.insert((n, o, src, site, Key::Named(a))) {
                             self.cons(
                                 o,
                                 Cons::Store {
