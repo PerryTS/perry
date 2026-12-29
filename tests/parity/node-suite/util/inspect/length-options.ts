@@ -111,3 +111,29 @@ for (const options of unlimited) {
     console.log(inspect(value, options));
   }
 }
+
+// A limit of NaN hides every byte of an ArrayBuffer, and names no rest.
+for (const maxArrayLength of [NaN, undefined, 0, 1]) {
+  console.log(inspect(bytes, { maxArrayLength }), inspect(new DataView(new ArrayBuffer(2)), { maxArrayLength }));
+}
+
+// `%s` always groups as `compact: 3` does; `%O` follows the option.
+const eight = big.slice(0, 8);
+for (const compact of [true, false, 3]) {
+  console.log(formatWithOptions({ compact }, "%s %s %O", eight, { a: 1, b: eight }, eight));
+}
+
+// Aligning the "more items" entry and a named key reads no getter.
+let reads = 0;
+const withGetter = (length: number, index: number): any => {
+  const list = big.slice(0, length);
+  const get = () => {
+    reads++;
+    throw new Error("read");
+  };
+  return Object.defineProperty(list, index, { get, enumerable: true });
+};
+const keyed = withGetter(3, 2);
+keyed.x = 1;
+console.log(inspect(withGetter(2, 1), { maxArrayLength: 1, getters: false }));
+console.log(inspect(keyed, { maxArrayLength: 1, getters: false }), inspect(keyed), reads);

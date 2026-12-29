@@ -179,6 +179,28 @@ pub(crate) unsafe fn array_for_each_own_slot_at(
     )
 }
 
+/// The own element at `index` of a plain Array; `None` for a hole, an absent
+/// index and an accessor. Runs no program code and does not collect.
+///
+/// # Safety
+/// `arr` is a live, forwarding-resolved plain Array.
+pub(crate) unsafe fn array_own_data_element(arr: *const ArrayHeader, index: u32) -> Option<f64> {
+    if index >= (*arr).length {
+        return None;
+    }
+    let is_accessor = super::array_has_element_accessors_resolved(arr)
+        && crate::object::get_accessor_descriptor(arr as usize, &index.to_string()).is_some();
+    if is_accessor {
+        return None;
+    }
+    let value = if index < (*arr).capacity {
+        f64::from_bits(*(array_elements_ptr(arr) as *const u64).add(index as usize))
+    } else {
+        super::named_props::array_named_property_get_by_name(arr, &index.to_string())?
+    };
+    (value.to_bits() != crate::value::TAG_HOLE).then_some(value)
+}
+
 unsafe fn array_for_each_own_element_with(
     current: impl Fn() -> *const ArrayHeader,
     far_value: impl Fn(*const ArrayHeader, &str) -> Option<f64>,

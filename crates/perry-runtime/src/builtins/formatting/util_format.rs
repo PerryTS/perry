@@ -136,7 +136,7 @@ pub(crate) fn inspect_table_cell(value: f64, collapse: bool) -> String {
     let _settings = InspectSettingsGuard::new(InspectSettings {
         depth: 0,
         max_array_length: Some(3),
-        break_length: InspectSettings::ONE_LINE,
+        break_length: Some(InspectSettings::ONE_LINE),
         ..InspectSettings::DEFAULT
     });
     if collapse {
@@ -279,6 +279,8 @@ pub extern "C" fn js_util_format(arr_ptr: *const crate::array::ArrayHeader) -> f
                             InspectSettings {
                                 depth: 0,
                                 colors: false,
+                                compact: true,
+                                is_compact_true: false,
                                 ..inspect_settings()
                             },
                             overlay_user_options(&[
@@ -428,7 +430,7 @@ pub extern "C" fn js_util_format_with_options(
     let default = InspectSettings::DEFAULT;
     let settings = InspectSettings {
         max_array_length: length_option(options, "maxArrayLength"),
-        break_length: length_option(options, "breakLength").unwrap_or(default.break_length),
+        break_length: length_option(options, "breakLength"),
         depth: max_depth,
         colors,
         show_hidden,
@@ -469,8 +471,7 @@ pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
     let settings = InspectSettings {
         max_array_length: length_option(options, "maxArrayLength"),
         break_length: length_option(options, "breakLength")
-            .or_else(|| length_option(default_options, "breakLength"))
-            .unwrap_or(default.break_length),
+            .or_else(|| length_option(default_options, "breakLength")),
         depth: max_depth,
         colors,
         show_hidden,

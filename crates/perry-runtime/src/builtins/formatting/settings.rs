@@ -71,7 +71,8 @@ pub(crate) struct InspectSettings {
     /// `None`: no `maxArrayLength` was asked for. Read it with
     /// [`max_array_length`].
     pub(crate) max_array_length: Option<usize>,
-    pub(crate) break_length: usize,
+    /// `None`: no `breakLength` was asked for. Read it with [`break_length`].
+    pub(crate) break_length: Option<usize>,
     pub(crate) colors: bool,
 }
 
@@ -84,6 +85,15 @@ impl InspectSettings {
     /// elements.
     pub(crate) const NOT_A_NUMBER: usize = usize::MAX - 1;
 
+    /// The option value of a length.
+    pub(super) fn length_value(length: usize) -> f64 {
+        match length {
+            usize::MAX => f64::INFINITY,
+            Self::NOT_A_NUMBER => f64::NAN,
+            length => length as f64,
+        }
+    }
+
     pub(crate) const DEFAULT: Self = Self {
         depth: 2,
         show_hidden: false,
@@ -94,7 +104,7 @@ impl InspectSettings {
         compact: true,
         is_compact_true: false,
         max_array_length: None,
-        break_length: super::array_layout::BREAK_LENGTH,
+        break_length: None,
         colors: false,
     };
 }
@@ -115,15 +125,35 @@ pub(crate) fn inspect_settings() -> InspectSettings {
     })
 }
 
-/// How many items of an Array, a typed array, a Map or a Set are shown. A
-/// program sets `inspect.defaultOptions.maxArrayLength` for `console.log`,
-/// which takes no options.
+/// How many items of an Array, a typed array, a Map or a Set are shown.
 pub(super) fn max_array_length() -> usize {
-    inspect_settings().max_array_length.unwrap_or_else(|| {
-        crate::object::util_inspect_default_options_if_made()
-            .and_then(|options| length_option(options, "maxArrayLength"))
-            .unwrap_or(100)
-    })
+    inspect_settings().max_array_length.unwrap_or(100)
+}
+
+/// The width a container or a string may take on one line.
+pub(super) fn break_length() -> usize {
+    let length = inspect_settings().break_length;
+    length.unwrap_or(super::array_layout::BREAK_LENGTH)
+}
+
+/// Puts the lengths of `inspect.defaultOptions` in force for one top-level
+/// value, where no option gives them. As Node, which reads them once for each
+/// value: a hook that changes them does not change the rest of that value.
+/// `None` when there is nothing to put, as while no program has read them.
+pub(super) fn begin_default_lengths() -> Option<InspectSettingsGuard> {
+    let defaults = crate::object::util_inspect_default_options_if_made()?;
+    let settings = inspect_settings();
+    if settings.max_array_length.is_some() && settings.break_length.is_some() {
+        return None;
+    }
+    let max_array_length = settings.max_array_length;
+    let break_length = settings.break_length;
+    let settings = InspectSettings {
+        max_array_length: max_array_length.or_else(|| length_option(defaults, "maxArrayLength")),
+        break_length: break_length.or_else(|| length_option(defaults, "breakLength")),
+        ..settings
+    };
+    Some(InspectSettingsGuard::with_options(settings, user_options()))
 }
 
 /// The `maxArrayLength` or `breakLength` of `options`: `usize::MAX` when there

@@ -218,9 +218,8 @@ where
     let len = len.min((*live).length as usize);
     // As Node, which aligns the columns by the value at each entry's index:
     // that of the "more items" entry is the first one not shown.
-    let next_is_numeric = u32::try_from(limit).is_ok_and(|limit| {
-        (limit as usize) < len && entry_is_numeric(crate::array::js_array_get_f64(live, limit))
-    });
+    let next_is_numeric = u32::try_from(limit)
+        .is_ok_and(|limit| (limit as usize) < len && holds_number_at(live, limit));
     runs.finish(len, next_is_numeric)
 }
 
@@ -275,6 +274,16 @@ pub(crate) fn entry_is_numeric(elem: f64) -> bool {
     let jv = JSValue::from_bits(elem.to_bits());
     // node right-aligns a column of numbers and bigints alike.
     jv.is_number() || jv.is_bigint()
+}
+
+/// Whether the own element at `index` is a number or a bigint. An accessor
+/// counts as neither: aligning a column runs no getter.
+///
+/// # Safety
+///
+/// `arr` is a live, forwarding-resolved plain Array.
+pub(super) unsafe fn holds_number_at(arr: *const crate::array::ArrayHeader, index: u32) -> bool {
+    crate::array::array_own_data_element(arr, index).is_some_and(entry_is_numeric)
 }
 
 /// Node's `showHidden` tail for an array body. An array's own `length` is a

@@ -403,7 +403,7 @@ fn props_body(base: String, parts: Vec<String>, depth: usize, brace_len: usize) 
     // Beside a bare brace a single entry stays, however wide.
     let is_beside_brace = settings.is_compact_true && parts.len() == 1 && base.is_empty();
     let on_one_line = settings.compact
-        && (total <= settings.break_length || is_beside_brace)
+        && (total <= settings::break_length() || is_beside_brace)
         && !base.contains('\n')
         && !parts.iter().any(|part| part.contains('\n'));
     let text_len: usize = parts.iter().map(|part| part.len() + 4).sum();
@@ -627,7 +627,9 @@ pub(crate) fn format_jsvalue(value: f64, depth: usize) -> String {
     }
 
     let jsval = JSValue::from_bits(value.to_bits());
-    let _run = (depth == 0 && jsval.is_reference()).then(|| circular::InspectRun::begin(value));
+    let is_top_level = depth == 0 && jsval.is_reference();
+    let _run = is_top_level.then(|| circular::InspectRun::begin(value));
+    let _lengths = is_top_level.then(settings::begin_default_lengths);
 
     unsafe {
         if jsval.is_undefined() {
@@ -851,8 +853,8 @@ unsafe fn format_array_value(
     // also where the entry is a key.
     let live = value_repr::rooted_array(&arr);
     for (index, part) in parts.iter_mut().enumerate().skip(elements) {
-        part.numeric = index < (*live).length as usize
-            && value_repr::entry_is_numeric(crate::array::js_array_get_f64(live, index as u32));
+        part.numeric =
+            index < (*live).length as usize && value_repr::holds_number_at(live, index as u32);
     }
     // Node leaves the brackets apart when a limit of NaN hides every element.
     if parts.is_empty() && (*live).length > 0 {
@@ -1907,7 +1909,9 @@ fn format_jsvalue_for_json(value: f64, depth: usize) -> String {
     }
 
     let jsval = JSValue::from_bits(value.to_bits());
-    let _run = (depth == 0 && jsval.is_reference()).then(|| circular::InspectRun::begin(value));
+    let is_top_level = depth == 0 && jsval.is_reference();
+    let _run = is_top_level.then(|| circular::InspectRun::begin(value));
+    let _lengths = is_top_level.then(settings::begin_default_lengths);
 
     unsafe {
         if jsval.is_undefined() {
