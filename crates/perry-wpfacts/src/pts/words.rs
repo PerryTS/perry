@@ -23,9 +23,20 @@ impl Words {
 
     pub(super) fn contains(&self, t: u32) -> bool {
         let (run, bit) = split(t);
-        self.at
+        let Some(&last) = self.at.last() else {
+            return false;
+        };
+        if run > last {
+            return false;
+        }
+        // Run `r` is at index `r` less the runs below it that hold none, and
+        // at most `absent` hold none: a dense set is searched in a few steps.
+        let absent = last as usize + 1 - self.at.len();
+        let from = (run as usize).saturating_sub(absent);
+        let to = self.at.len().min(run as usize + 1);
+        self.at[from..to]
             .binary_search(&run)
-            .is_ok_and(|i| self.bits[i] & bit != 0)
+            .is_ok_and(|i| self.bits[from + i] & bit != 0)
     }
 
     pub(super) fn insert(&mut self, t: u32) -> bool {
