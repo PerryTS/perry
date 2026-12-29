@@ -101,7 +101,7 @@ impl<'a> Gen<'a> {
     }
 
     /// Element stores have no construction phase.
-    pub(super) fn store_elem(
+    pub(crate) fn store_elem(
         &mut self,
         fx: &Fx,
         recv: NodeId,
