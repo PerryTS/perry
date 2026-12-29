@@ -50,7 +50,8 @@ pub(crate) struct NodeTagStore {
 }
 /// Strings and serials of its own.
 impl perry_runtime::native_payload::Payload for NodeTagStore {
-    const RELEASE: perry_runtime::native_payload::ReleaseKind = perry_runtime::native_payload::ReleaseKind::Leaf;
+    const RELEASE: perry_runtime::native_payload::ReleaseKind =
+        perry_runtime::native_payload::ReleaseKind::Leaf;
 }
 
 impl NodeTagStore {

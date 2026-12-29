@@ -20,7 +20,8 @@ impl Drop for CodecProbe {
 }
 /// Bytes.
 impl perry_ffi::native_stream::Payload for CodecProbe {
-    const RELEASE: perry_ffi::native_stream::ReleaseKind = perry_ffi::native_stream::ReleaseKind::Leaf;
+    const RELEASE: perry_ffi::native_stream::ReleaseKind =
+        perry_ffi::native_stream::ReleaseKind::Leaf;
 }
 static CODEC_VTABLE: perry_ffi::native_stream::PayloadVTable =
     perry_ffi::native_stream::payload_vtable::<CodecProbe>(None);

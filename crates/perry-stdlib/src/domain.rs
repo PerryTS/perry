@@ -15,7 +15,8 @@ const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
 struct DomainPayload;
 /// No state.
 impl perry_runtime::native_payload::Payload for DomainPayload {
-    const RELEASE: perry_runtime::native_payload::ReleaseKind = perry_runtime::native_payload::ReleaseKind::Leaf;
+    const RELEASE: perry_runtime::native_payload::ReleaseKind =
+        perry_runtime::native_payload::ReleaseKind::Leaf;
 }
 
 static DOMAIN_FAMILY: NativePayloadFamily = NativePayloadFamily {

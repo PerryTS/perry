@@ -41,7 +41,8 @@ pub struct CipherState {
 }
 /// Key material and buffers of its own.
 impl perry_runtime::native_payload::Payload for CipherState {
-    const RELEASE: perry_runtime::native_payload::ReleaseKind = perry_runtime::native_payload::ReleaseKind::Leaf;
+    const RELEASE: perry_runtime::native_payload::ReleaseKind =
+        perry_runtime::native_payload::ReleaseKind::Leaf;
 }
 
 impl CipherState {

@@ -52,7 +52,8 @@ impl Input {
 }
 /// Output bytes.
 impl perry_ffi::native_stream::Payload for Completion {
-    const RELEASE: perry_ffi::native_stream::ReleaseKind = perry_ffi::native_stream::ReleaseKind::Leaf;
+    const RELEASE: perry_ffi::native_stream::ReleaseKind =
+        perry_ffi::native_stream::ReleaseKind::Leaf;
 }
 static COMPLETION_VTABLE: ns::PayloadVTable = ns::payload_vtable::<Completion>(None);
 static COMPLETION: np::PayloadFamily =

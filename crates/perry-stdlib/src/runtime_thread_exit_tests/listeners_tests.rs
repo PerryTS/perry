@@ -178,7 +178,8 @@ fn thread_exit_drops_the_socket_owned_tls_state() {
     struct Probe(std::sync::Arc<std::sync::atomic::AtomicUsize>);
     /// A fixture whose drop reports to a shared counter.
     impl perry_runtime::native_payload::Payload for Probe {
-        const RELEASE: perry_runtime::native_payload::ReleaseKind = perry_runtime::native_payload::ReleaseKind::Foreign;
+        const RELEASE: perry_runtime::native_payload::ReleaseKind =
+            perry_runtime::native_payload::ReleaseKind::Foreign;
     }
     impl Drop for Probe {
         fn drop(&mut self) {

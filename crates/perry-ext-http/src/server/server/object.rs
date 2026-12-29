@@ -8,7 +8,8 @@ use perry_ffi::{
 
 /// Its drop updates the shared activity count.
 impl perry_ffi::native_stream::Payload for HttpServer {
-    const RELEASE: perry_ffi::native_stream::ReleaseKind = perry_ffi::native_stream::ReleaseKind::Foreign;
+    const RELEASE: perry_ffi::native_stream::ReleaseKind =
+        perry_ffi::native_stream::ReleaseKind::Foreign;
 }
 static VTABLE: native_stream::PayloadVTable = native_stream::payload_vtable::<HttpServer>(None);
 static FAMILY: payload::PayloadFamily = payload::PayloadFamily::new::<HttpServer>(

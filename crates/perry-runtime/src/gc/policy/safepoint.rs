@@ -581,42 +581,60 @@ fn serve_foreign_at_compiled_allocation() {
     // arming retired the watermark) and retires it when nothing is left.
 }
 
-/// Scan targets, R-RELEASE-ENTRY: the body of [`js_gc_native_entry`], which
-/// compiled code calls directly before it calls a runtime symbol that may
-/// re-enter the program (every native function, method dispatcher,
-/// constructor and call by value is one: `Reenters` in the archive's effects
-/// table). A loop that creates foreign native handles without an inline
-/// allocation and without reaching a microtask boundary owes their releases
-/// to no other point (the births are external births entered from runtime
-/// frames, which run leaf releases only).
+/// Scan targets, R-RELEASE-ENTRY. A loop that creates foreign native handles
+/// without an inline allocation and without a microtask boundary owes their
+/// releases to no other point: the births are external births entered from
+/// runtime frames, which run leaf releases only. Two places therefore run the
+/// owed foreign releases before native code that can create a handle:
 ///
-/// Why the point is free: the symbol is called by compiled code alone, so the
+/// - compiled code, directly before it calls such a runtime symbol by name
+///   (`Entry::births_native` of the archive's effects table), through
+///   [`js_gc_native_entry`];
+/// - the runtime's one ladder for a call of a native function VALUE
+///   (`closure::dispatch::calln`), through [`value_call_point`]: a callback a
+///   built-in runs, a promise reaction, a bound or by-name method.
+///
+/// Why the first is free: the symbol is called by compiled code alone, so the
 /// frame above holds JS values, which the scan reads, and no runtime borrow,
 /// lock or half-made update; and the compiled caller already assumes that the
 /// call it is about to make runs arbitrary code, so it holds no fact a release
-/// could break. Runtime frames further up called compiled code back and
-/// allow anything it does, except inside a no-collect region or under a root
-/// lock, which [`foreign_release_point_is_free`] reads.
+/// could break.
 ///
-/// What is owed here was queued by a collection that found the cell dead:
-/// no argument the caller has evaluated for the call can name it. A release
-/// that allocates may collect; the caller's values are in its frame.
+/// Why the second is free: whoever calls a function value lets it run
+/// anything. Had the callee been a compiled function, the points in its body
+/// would have run the same releases under the same frames.
+///
+/// Both check a no-collect region and a root lock further up
+/// ([`foreign_release_point_is_free`]). What is owed here was queued by a
+/// collection that found the cell dead: no argument already evaluated for the
+/// call can name it. A release that allocates may collect; the arguments are
+/// in the frames the scan reads.
 ///
 /// The request stays armed (other work may be owed to the precise safepoint):
 /// the next evaluated allocation slow path retires it.
 /// Precise targets: nothing; their compiled poll serves the request.
 #[inline(always)]
-pub(crate) fn compiled_native_entry_point() {
-    if GC_SAFEPOINT_PENDING.with(Cell::get) && crate::pheap::scan::scanning() {
+pub(crate) fn value_call_point() {
+    if GC_SAFEPOINT_PENDING.with(Cell::get) {
+        serve_foreign_at_value_call();
+    }
+}
+
+/// The out-of-line half of [`value_call_point`]. The effects analyzer finds
+/// the call ladder by this name (`perry-gc-effects`, `native_births.rs`).
+#[cold]
+#[inline(never)]
+fn serve_foreign_at_value_call() {
+    if crate::pheap::scan::scanning() {
         serve_foreign_at_compiled_allocation();
     }
 }
 
-/// See [`compiled_native_entry_point`]. No runtime, stdlib or extension
-/// function calls this symbol: the frame above is compiled code.
+/// See [`value_call_point`]. No runtime, stdlib or extension function calls
+/// this symbol: the frame above is compiled code.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_gc_native_entry() {
-    compiled_native_entry_point();
+    compiled_allocation_point();
 }
 
 /// Scan targets: the allocation slow path of an external birth (a byte store's

@@ -184,7 +184,8 @@ pub(crate) struct NodeDb {
 }
 /// Its drop deletes sessions and closes the connection.
 impl perry_runtime::native_payload::Payload for NodeDb {
-    const RELEASE: perry_runtime::native_payload::ReleaseKind = perry_runtime::native_payload::ReleaseKind::Foreign;
+    const RELEASE: perry_runtime::native_payload::ReleaseKind =
+        perry_runtime::native_payload::ReleaseKind::Foreign;
 }
 
 impl Drop for NodeDb {

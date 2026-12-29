@@ -11,7 +11,8 @@ use perry_ext_net::native_transport::RootedSocket;
 use perry_ffi::{JsValue, TransientRootScope, native_payload as payload, native_stream};
 /// Request state tied to its connection.
 impl perry_ffi::native_stream::Payload for IncomingMessage {
-    const RELEASE: perry_ffi::native_stream::ReleaseKind = perry_ffi::native_stream::ReleaseKind::Foreign;
+    const RELEASE: perry_ffi::native_stream::ReleaseKind =
+        perry_ffi::native_stream::ReleaseKind::Foreign;
 }
 static VTABLE: native_stream::PayloadVTable =
     native_stream::payload_vtable::<IncomingMessage>(None);

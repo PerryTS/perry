@@ -372,7 +372,8 @@ pub struct HashPayload {
 }
 /// Digest state and buffers of its own.
 impl perry_runtime::native_payload::Payload for HashPayload {
-    const RELEASE: perry_runtime::native_payload::ReleaseKind = perry_runtime::native_payload::ReleaseKind::Leaf;
+    const RELEASE: perry_runtime::native_payload::ReleaseKind =
+        perry_runtime::native_payload::ReleaseKind::Leaf;
 }
 
 impl HashPayload {
@@ -408,7 +409,8 @@ pub struct HmacPayload {
 }
 /// Digest state and buffers of its own.
 impl perry_runtime::native_payload::Payload for HmacPayload {
-    const RELEASE: perry_runtime::native_payload::ReleaseKind = perry_runtime::native_payload::ReleaseKind::Leaf;
+    const RELEASE: perry_runtime::native_payload::ReleaseKind =
+        perry_runtime::native_payload::ReleaseKind::Leaf;
 }
 
 /// `crypto.Hash` / `crypto.Hmac` are node's deprecate() wrappers; the real
@@ -441,7 +443,8 @@ pub struct MacPayload {
 }
 /// Digest state and buffers of its own.
 impl perry_runtime::native_payload::Payload for MacPayload {
-    const RELEASE: perry_runtime::native_payload::ReleaseKind = perry_runtime::native_payload::ReleaseKind::Leaf;
+    const RELEASE: perry_runtime::native_payload::ReleaseKind =
+        perry_runtime::native_payload::ReleaseKind::Leaf;
 }
 
 /// node does not export `Mac`; instances are born on the internal `#Mac`

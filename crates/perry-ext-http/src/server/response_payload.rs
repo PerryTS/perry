@@ -5,7 +5,8 @@ use super::types::{PTR_MASK, TAG_TRUE, TAG_UNDEFINED};
 use perry_ffi::{JsValue, TransientRootScope, native_payload as payload, native_stream};
 /// Response state tied to its connection.
 impl perry_ffi::native_stream::Payload for ResponseState {
-    const RELEASE: perry_ffi::native_stream::ReleaseKind = perry_ffi::native_stream::ReleaseKind::Foreign;
+    const RELEASE: perry_ffi::native_stream::ReleaseKind =
+        perry_ffi::native_stream::ReleaseKind::Foreign;
 }
 static VTABLE: native_stream::PayloadVTable = native_stream::payload_vtable::<ResponseState>(None);
 static FAMILY: payload::PayloadFamily = payload::PayloadFamily::new::<ResponseState>(

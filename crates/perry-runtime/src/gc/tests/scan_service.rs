@@ -103,7 +103,10 @@ fn foreign_release_waits_for_the_compiled_slow_path_on_scan_targets() {
         "a foreign release ran at a slow path a runtime function entered"
     );
     assert_eq!(crate::native_handle::deferred_release_count(), 1);
-    assert!(test_safepoint_owed(), "the foreign release is no longer owed");
+    assert!(
+        test_safepoint_owed(),
+        "the foreign release is no longer owed"
+    );
     // Control: with the service removed the compiled entry leaves it owed too.
     test_sabotage_scan_service(true);
     test_compiled_allocation_slow_path();
@@ -206,6 +209,88 @@ fn the_native_entry_symbol_respects_no_collect_regions_and_precise_targets() {
     js_gc_native_entry();
     assert_eq!(DROPS.load(Ordering::SeqCst), 1);
     assert_eq!(crate::native_handle::deferred_release_count(), 0);
+}
+
+extern "C" fn native_body(
+    _: *const crate::closure::ClosureHeader,
+    _: crate::closure::JsThis,
+    a: f64,
+) -> f64 {
+    // Whether the releases owed at the call had run when the body started.
+    a * 10.0 + crate::native_handle::deferred_release_count() as f64
+}
+
+/// R-RELEASE-ENTRY: a runtime frame that calls a native function value (a
+/// built-in's callback, a promise reaction) runs the owed foreign releases
+/// before the body. Controls: the service removed, a no-collect region, a
+/// precise target.
+#[test]
+fn a_call_of_a_native_function_value_runs_owed_foreign_releases_first() {
+    static DROPS: AtomicUsize = AtomicUsize::new(0);
+    let _guard = GcTestIsolationGuard::new();
+    let closure = crate::closure::js_closure_alloc(crate::fn_info!(native_body, 1), 0);
+    let call =
+        || crate::closure::js_closure_call1(closure, crate::closure::plain_call_receiver(), 4.0);
+    owe_one_release(&DROPS);
+    assert_eq!(call(), 41.0, "a precise target ran a release at a call");
+    crate::pheap::scan::test_force_scan();
+    test_sabotage_scan_service(true);
+    assert_eq!(call(), 41.0);
+    test_sabotage_scan_service(false);
+    {
+        let _region = GcSuppressScope::new();
+        assert_eq!(call(), 41.0, "a release ran inside a no-collect region");
+    }
+    assert_eq!(DROPS.load(Ordering::SeqCst), 0);
+    assert_eq!(call(), 40.0, "the body ran before the owed release");
+    assert_eq!(DROPS.load(Ordering::SeqCst), 1);
+}
+
+unsafe extern "C" fn collect_and_churn(resource: *mut c_void, _hint: *mut c_void) {
+    (*(resource as *const AtomicUsize)).fetch_add(1, Ordering::SeqCst);
+    crate::gc::js_gc_collect();
+    for i in 0..2000 {
+        crate::string::js_string_from_bytes([b'z', i as u8].as_ptr(), 2);
+    }
+}
+
+/// A release may allocate and collect. What the caller evaluated for the call
+/// it is about to make (here one string only the caller's frame holds) is
+/// found by the stack scan and survives it.
+#[test]
+fn an_argument_evaluated_before_the_entry_survives_a_release_that_collects() {
+    static DROPS: AtomicUsize = AtomicUsize::new(0);
+    let _guard = GcTestIsolationGuard::new();
+    crate::pheap::scan::test_force_scan();
+    let name = b"ScanServiceCollects";
+    let value = crate::native_handle::js_native_handle_new_owned(
+        &DROPS as *const AtomicUsize as i64,
+        crate::native_handle::js_native_handle_type_id(name.as_ptr(), name.len()),
+        0,
+        0,
+        collect_and_churn as *mut c_void,
+        name.as_ptr(),
+        name.len() as i64,
+    );
+    let handle = crate::value::JSValue::from_bits(value.to_bits())
+        .as_pointer::<crate::native_handle::NativeHandleHeader>()
+        as *mut crate::native_handle::NativeHandleHeader;
+    unsafe { crate::native_handle::finalize_native_handle_for_gc(handle) };
+    let text = b"an evaluated argument, long enough for a heap string";
+    let argument = std::hint::black_box(crate::string::js_string_from_bytes(
+        text.as_ptr(),
+        text.len() as u32,
+    ));
+    js_gc_native_entry();
+    assert_eq!(DROPS.load(Ordering::SeqCst), 1);
+    let argument = std::hint::black_box(argument);
+    let bytes = unsafe {
+        std::slice::from_raw_parts(
+            crate::string::string_data(argument),
+            (*argument).byte_len as usize,
+        )
+    };
+    assert_eq!(bytes, text);
 }
 
 thread_local! {

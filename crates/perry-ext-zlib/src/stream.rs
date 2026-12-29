@@ -547,7 +547,8 @@ static HOOKS: ns::StreamHooks = ns::StreamHooks {
 };
 /// Codec memory of its own (zlib, brotli, zstd contexts).
 impl perry_ffi::native_stream::Payload for driver::Payload {
-    const RELEASE: perry_ffi::native_stream::ReleaseKind = perry_ffi::native_stream::ReleaseKind::Leaf;
+    const RELEASE: perry_ffi::native_stream::ReleaseKind =
+        perry_ffi::native_stream::ReleaseKind::Leaf;
 }
 static CODEC_VTABLE: ns::PayloadVTable = ns::payload_vtable::<driver::Payload>(Some(&HOOKS));
 

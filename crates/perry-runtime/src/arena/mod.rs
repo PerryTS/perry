@@ -12,9 +12,9 @@ pub(crate) mod alloc_life;
 pub(crate) mod alloc_sample;
 mod allocators;
 mod block;
-pub(crate) use block::discard_dead_payload_pages;
 #[cfg(test)]
 pub(crate) use block::arena_borrow_depth;
+pub(crate) use block::discard_dead_payload_pages;
 mod construction;
 #[cfg(test)]
 pub(crate) fn young_in_use_bytes() -> usize {

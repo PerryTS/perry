@@ -27,7 +27,8 @@ pub(super) struct Db {
 }
 /// Its drop closes the connection.
 impl perry_runtime::native_payload::Payload for Db {
-    const RELEASE: perry_runtime::native_payload::ReleaseKind = perry_runtime::native_payload::ReleaseKind::Foreign;
+    const RELEASE: perry_runtime::native_payload::ReleaseKind =
+        perry_runtime::native_payload::ReleaseKind::Foreign;
 }
 impl Db {
     fn close(&mut self) {

@@ -138,7 +138,10 @@ pub(super) fn alloc_slots_object(class_id: u32, interface: &str, slots: u32) -> 
 /// A ReadableStream owning `payload`, on `proto` (the intrinsic
 /// `ReadableStream.prototype` unless a caller passes another), with its slot
 /// array.
-pub(super) fn alloc_rs_object<T: native_payload::Payload>(payload: T, external_bytes: usize) -> f64 {
+pub(super) fn alloc_rs_object<T: native_payload::Payload>(
+    payload: T,
+    external_bytes: usize,
+) -> f64 {
     let proto = intrinsic_prototype("ReadableStream");
     let proto_ptr = perry_runtime::value::JSValue::from_bits(proto.to_bits());
     if !proto_ptr.is_pointer() {
@@ -337,7 +340,8 @@ mod tests {
     struct Probe(u32);
     /// A number.
     impl perry_runtime::native_payload::Payload for Probe {
-        const RELEASE: perry_runtime::native_payload::ReleaseKind = perry_runtime::native_payload::ReleaseKind::Leaf;
+        const RELEASE: perry_runtime::native_payload::ReleaseKind =
+            perry_runtime::native_payload::ReleaseKind::Leaf;
     }
 
     #[test]

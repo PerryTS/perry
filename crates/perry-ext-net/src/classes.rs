@@ -9,7 +9,8 @@ const BLOCK_LIST_ID: u32 = perry_ffi::native_class_ids::NET_BLOCK_LIST;
 const SOCKET_ADDRESS_ID: u32 = perry_ffi::native_class_ids::NET_SOCKET_ADDRESS;
 /// A list of addresses.
 impl perry_ffi::native_stream::Payload for BlockListState {
-    const RELEASE: perry_ffi::native_stream::ReleaseKind = perry_ffi::native_stream::ReleaseKind::Leaf;
+    const RELEASE: perry_ffi::native_stream::ReleaseKind =
+        perry_ffi::native_stream::ReleaseKind::Leaf;
 }
 static BLOCK_LIST_VTABLE: perry_ffi::native_stream::PayloadVTable =
     perry_ffi::native_stream::payload_vtable::<BlockListState>(None);
@@ -19,7 +20,8 @@ static BLOCK_LIST: PayloadFamily =
         .with_installer(prototype::install_block_list);
 /// An address.
 impl perry_ffi::native_stream::Payload for SocketAddressState {
-    const RELEASE: perry_ffi::native_stream::ReleaseKind = perry_ffi::native_stream::ReleaseKind::Leaf;
+    const RELEASE: perry_ffi::native_stream::ReleaseKind =
+        perry_ffi::native_stream::ReleaseKind::Leaf;
 }
 static SOCKET_ADDRESS_VTABLE: perry_ffi::native_stream::PayloadVTable =
     perry_ffi::native_stream::payload_vtable::<SocketAddressState>(None);

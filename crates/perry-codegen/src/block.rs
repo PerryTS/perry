@@ -1645,12 +1645,20 @@ impl LlBlock {
 
     /// R-RELEASE-ENTRY: the call of [`crate::gc_call_effects::NATIVE_ENTRY`]
     /// directly before a call of `func_name` when that call enters native
-    /// code that may run anything (`GcEffects::enters_native`). Part of the
+    /// code that may create a native cell (`GcEffects::enters_native_birth`). Part of the
     /// same call for every judgement the block keeps (the entry runs nothing
     /// the call itself could not run). It cannot unwind (`extern "C"`), so it
     /// is a plain call inside a handler scope too.
     fn native_entry_before(&mut self, func_name: &str) {
-        if !self.counter.gc_effects().enters_native(func_name) {
+        if self.counter.gc_effects().enters_native_birth(func_name) {
+            self.native_entry();
+        }
+    }
+
+    /// The release point itself (scan targets; nothing elsewhere), for a call
+    /// whose symbol no table can speak for: a native library of the program.
+    pub(crate) fn native_entry(&mut self) {
+        if !crate::codegen::helpers::scan_roots() {
             return;
         }
         self.push_inst(crate::inst::LlInst::Call {

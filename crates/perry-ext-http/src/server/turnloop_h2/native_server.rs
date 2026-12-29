@@ -13,7 +13,8 @@ use turnloop_http::http2::Role;
 const LINK_SUBSYSTEM: u8 = 15;
 /// Session state tied to a transport and a server handle.
 impl perry_ffi::native_stream::Payload for H2Conn {
-    const RELEASE: perry_ffi::native_stream::ReleaseKind = perry_ffi::native_stream::ReleaseKind::Foreign;
+    const RELEASE: perry_ffi::native_stream::ReleaseKind =
+        perry_ffi::native_stream::ReleaseKind::Foreign;
 }
 static FAMILY_VTABLE: perry_ffi::native_stream::PayloadVTable =
     perry_ffi::native_stream::payload_vtable::<H2Conn>(None);

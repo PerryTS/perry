@@ -18,7 +18,8 @@ struct SocketCodec {
 }
 /// Names a socket of the shared table.
 impl perry_ffi::native_stream::Payload for SocketCodec {
-    const RELEASE: perry_ffi::native_stream::ReleaseKind = perry_ffi::native_stream::ReleaseKind::Foreign;
+    const RELEASE: perry_ffi::native_stream::ReleaseKind =
+        perry_ffi::native_stream::ReleaseKind::Foreign;
 }
 static FAMILY_VTABLE: perry_ffi::native_stream::PayloadVTable =
     perry_ffi::native_stream::payload_vtable::<SocketCodec>(None);

@@ -100,7 +100,8 @@ pub(crate) struct NodeStmt {
 }
 /// Its drop finalizes a statement of the shared connection.
 impl perry_runtime::native_payload::Payload for NodeStmt {
-    const RELEASE: perry_runtime::native_payload::ReleaseKind = perry_runtime::native_payload::ReleaseKind::Foreign;
+    const RELEASE: perry_runtime::native_payload::ReleaseKind =
+        perry_runtime::native_payload::ReleaseKind::Foreign;
 }
 
 impl Drop for NodeStmt {
@@ -129,7 +130,8 @@ pub(crate) struct NodeStmtIter {
 }
 /// Numbers and flags.
 impl perry_runtime::native_payload::Payload for NodeStmtIter {
-    const RELEASE: perry_runtime::native_payload::ReleaseKind = perry_runtime::native_payload::ReleaseKind::Leaf;
+    const RELEASE: perry_runtime::native_payload::ReleaseKind =
+        perry_runtime::native_payload::ReleaseKind::Leaf;
 }
 
 #[unsafe(no_mangle)]
