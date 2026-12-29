@@ -103,9 +103,10 @@ p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pem"]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 # The compiler itself allocates heavily (glibc malloc/free was ~35% of a Storage
-# compile's CPU self time). perry-runtime sets mimalloc for compiled programs;
-# the CLI must not link perry-runtime, so it declares its own. Unix 64-bit only.
-[target.'cfg(all(unix, target_pointer_width = "64"))'.dependencies]
+# compile's CPU self time; the Windows heap costs 12% of the analysis of zod).
+# perry-runtime sets mimalloc for compiled programs; the CLI must not link
+# perry-runtime, so it declares its own. 64-bit Unix and Windows only.
+[target.'cfg(all(any(unix, windows), target_pointer_width = "64"))'.dependencies]
 mimalloc = { version = "0.1", default-features = false }
 
 [features]
