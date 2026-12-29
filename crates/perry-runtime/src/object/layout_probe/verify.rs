@@ -42,6 +42,22 @@ pub(crate) fn answer(obj: usize, key_bits: u64, v: f64) -> f64 {
     v
 }
 
+/// `probe`'s answer, taken back when [`answer`] held it: a global binding's
+/// read has no slow entry that checks it. What an earlier read left held is
+/// dropped first, so only this read's own answer is taken back.
+#[inline(always)]
+pub(crate) fn unheld(obj: usize, key_bits: u64, probe: impl FnOnce() -> f64) -> f64 {
+    let on = ON.load(Relaxed);
+    if on {
+        HELD.set((0, 0, 0));
+    }
+    let v = probe();
+    if on && v.to_bits() == TAG_HOLE && HELD.get().0 == obj && HELD.get().1 == key_bits {
+        return f64::from_bits(HELD.replace((0, 0, 0)).2);
+    }
+    v
+}
+
 /// The slow entry for `key_bits` on the object at `obj`: check a held
 /// answer for exactly this read.
 #[cold]
