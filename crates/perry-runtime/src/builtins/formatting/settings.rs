@@ -187,8 +187,11 @@ pub(super) fn begin_default_lengths() -> Option<InspectSettingsGuard> {
 /// The `maxArrayLength` or `breakLength` of `options`: `usize::MAX` when there
 /// is no limit, which `maxArrayLength` can also say with null.
 pub(crate) fn length_option(options: f64, name: &str) -> Option<usize> {
+    // The entry that holds it in `inspect.defaultOptions`, which every value
+    // printed after `util.inspect` was read looks at.
+    let near = if name == "breakLength" { 7 } else { 5 };
     // SAFETY: the reader checks the kind of `options`.
-    let value = unsafe { crate::builtins::console::decode_dir_option(options, name) }?;
+    let value = unsafe { crate::builtins::console::decode_option_near(options, name, near) }?;
     let value = crate::value::JSValue::from_bits(value.to_bits());
     if value.is_null() && name == "maxArrayLength" {
         return Some(usize::MAX);

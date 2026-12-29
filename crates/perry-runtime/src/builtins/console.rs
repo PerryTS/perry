@@ -1702,6 +1702,15 @@ pub(crate) unsafe fn decode_dir_bool_option(options_value: f64, option_name: &st
 
 /// The value of an own option, as the program wrote it.
 pub(crate) unsafe fn decode_dir_option(options_value: f64, option_name: &str) -> Option<f64> {
+    decode_option_near(options_value, option_name, 0)
+}
+
+/// [`decode_dir_option`], looking first at the entry `near`.
+pub(crate) unsafe fn decode_option_near(
+    options_value: f64,
+    option_name: &str,
+    near: usize,
+) -> Option<f64> {
     let jsval = JSValue::from_bits(options_value.to_bits());
     if !jsval.is_pointer() {
         return None;
@@ -1722,7 +1731,8 @@ pub(crate) unsafe fn decode_dir_option(options_value: f64, option_name: &str) ->
     }
     let target = option_name.as_bytes();
     let key_count = keys_array_view.count() as usize;
-    for i in 0..key_count {
+    let near = near.min(key_count);
+    for i in (near..key_count).chain(0..near) {
         let key_val = crate::array::js_array_get(keys_array, i as u32);
         if !key_val.is_string() {
             continue;
