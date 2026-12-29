@@ -214,7 +214,11 @@ fn refill_slow(id: usize) {
                     // then keeps it: a survivor after a young collection, old after a full
                     // (`finish_full` writes its TENURED). Independent of main's birth colour.
                     let birth_in_gc = h.mode != super::Mode::Idle;
-                    let e = if birth_in_gc { s + 1 } else { e };
+                    let one_cell = birth_in_gc || h.stress_every_alloc;
+                    let e = if one_cell { s + 1 } else { e };
+                    if h.stress_every_alloc {
+                        super::note_stress_run(h);
+                    }
                     #[cfg(feature = "pheap-audit")]
                     let e = if super::audit::every_alloc() {
                         s + 1

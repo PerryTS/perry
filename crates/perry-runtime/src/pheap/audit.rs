@@ -43,7 +43,7 @@
 //! those whose first frame outside the standard library lies in `gc` or `pheap`
 //! and is not a root holder: excluded by who allocated, never by address.
 //!
-//! `PHEAP_STRESS=everyalloc` (this build only): runs hold one cell, so every
+//! `PHEAP_STRESS=everyalloc` (in this build): runs hold one cell, so every
 //! small birth passes the slow path, and a FULL collection is due at each one.
 //! After `step` collections at every second birth, then at every fourth, and so
 //! on (`PHEAP_AUDIT_STEP=<step>[,<skip>]`, default 3000; `skip` births first).

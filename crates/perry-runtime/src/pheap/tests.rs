@@ -1479,6 +1479,54 @@ fn sabotaged_birth_rule_frees_the_cells_born_in_a_collection() {
     }
 }
 
+/// `PHEAP_STRESS=everyalloc`: every birth finds the next one on the slow path with a collection
+/// due, later every second birth does, and one collection in [`STRESS_FULL_EVERY`] is a full.
+#[test]
+fn the_everyalloc_schedule_asks_at_every_birth() {
+    let class = class_of(64);
+    let asked = |on: bool, collections: u64| {
+        let h = heap();
+        (h.stress_every_alloc, h.youngs, h.fulls) = (on, collections, 0);
+        let mut asked = 0;
+        for _ in 0..8 {
+            young(64, false);
+            if super::needs_refill(class, false) && super::young_due() {
+                asked += 1;
+                // As a collection leaves it.
+                heap().stress_runs = 0;
+            }
+        }
+        thread_exit();
+        asked
+    };
+    assert_eq!(asked(false, 0), 0);
+    assert_eq!(asked(true, 0), 8);
+    assert_eq!(asked(true, STRESS_STEP), 4);
+
+    (heap().stress_every_alloc, heap().youngs) = (true, 0);
+    let mut fulls = Vec::new();
+    for i in 1..=2 * STRESS_FULL_EVERY {
+        let mut h = host(&[]);
+        if stress_full_due() {
+            fulls.push(i);
+            collect_full(&mut h);
+        } else {
+            collect_young(&mut h);
+        }
+    }
+    assert_eq!(fulls, [STRESS_FULL_EVERY, 2 * STRESS_FULL_EVERY]);
+    heap().stress_every_alloc = false;
+    thread_exit();
+}
+
+#[test]
+fn the_stress_words_are_known() {
+    let of = |named: &str| scan::known_words("PHEAP_STRESS", named, &STRESS_WORDS);
+    assert_eq!(of("everyalloc"), ["everyalloc"]);
+    assert_eq!(of("everyslow,everyalloc"), ["everyslow", "everyalloc"]);
+    assert!(of("").is_empty());
+}
+
 // ---------------------------------------------------------------------------
 // The conservative scan (`pheap::scan`, rules NP-2..NP-4).
 //

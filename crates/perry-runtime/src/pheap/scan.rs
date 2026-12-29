@@ -306,24 +306,25 @@ pub const SABOTAGE_WORDS: [&str; 22] = [
     "deadparent",
 ];
 
-/// The words `PHEAP_SABOTAGE` names. A word that is not in `SABOTAGE_WORDS` ends the process: a run
-/// with a misspelled word would otherwise report its sabotage as not caught.
+/// The words `PHEAP_SABOTAGE` names.
 pub fn sabotage_words() -> Vec<&'static str> {
-    let Ok(named) = std::env::var("PHEAP_SABOTAGE") else {
-        return Vec::new();
-    };
-    named
-        .split(',')
-        .filter(|word| !word.is_empty())
-        .map(
-            |word| match SABOTAGE_WORDS.iter().find(|known| **known == word) {
-                Some(known) => *known,
-                None => fatal(&format!(
-                    "PHEAP_SABOTAGE={word}: not a sabotage word ({})",
-                    SABOTAGE_WORDS.join("|")
-                )),
-            },
-        )
+    let named = std::env::var("PHEAP_SABOTAGE").unwrap_or_default();
+    known_words("PHEAP_SABOTAGE", &named, &SABOTAGE_WORDS)
+}
+
+/// The words of the list `named`, the value of the switch `var`. A word that is not in `known`
+/// ends the process: a run with a misspelled word would otherwise test nothing and pass.
+pub(super) fn known_words(
+    var: &str,
+    named: &str,
+    known: &'static [&'static str],
+) -> Vec<&'static str> {
+    (named.split(',').filter(|word| !word.is_empty()))
+        .map(|word| {
+            let found = known.iter().find(|known| **known == word);
+            *found
+                .unwrap_or_else(|| fatal(&format!("{var}={word}: not one of {}", known.join("|"))))
+        })
         .collect()
 }
 // Cells seeded by a register word (read last: no stack word named them) and by a word of the upper half.

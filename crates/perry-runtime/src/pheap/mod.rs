@@ -202,6 +202,12 @@ struct Heap {
     /// `PHEAP_STRESS=everyslow` (tests): a young collection is due at every allocation slow
     /// path that finds young bytes handed out since the last collection.
     stress_every_slow: bool,
+    /// `PHEAP_STRESS=everyalloc`: runs hold one cell, so every birth of a small cell is a slow
+    /// path ([`stress_due`]); the runs opened since the last collection, and the collections
+    /// finished when that count began.
+    stress_every_alloc: bool,
+    stress_runs: u64,
+    stress_runs_since: u64,
     zombies: Vec<usize>,
     poison_stats: [u64; 6],
     /// Bytes `PHEAP_POISON` made inaccessible (whole OS pages).
@@ -347,6 +353,10 @@ pub fn young_window_bytes() -> Option<usize> {
     if audit::every_alloc() {
         // Due now, or asked again at the next birth.
         return Some(if audit::due() { 1 } else { h.young_bytes + 1 });
+    }
+    if h.stress_every_alloc {
+        // Due now, or asked again at the next birth.
+        return Some(if stress_due(h) { 1 } else { h.young_bytes + 1 });
     }
     if h.stress_every_slow {
         // `PHEAP_STRESS=everyslow`: `young_due` sends every slow path to the trigger, and the
@@ -534,6 +544,9 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     return_lazy: false,
     poison: false,
     stress_every_slow: false,
+    stress_every_alloc: false,
+    stress_runs: 0,
+    stress_runs_since: 0,
     zombies: Vec::new(),
     poison_stats: [0; 6],
     poison_protected: 0,
@@ -596,14 +609,55 @@ impl Heap {
                 };
             }
             self.poison |= crate::gc::env_flag_enabled("PHEAP_POISON");
-            self.stress_every_slow |=
-                std::env::var("PHEAP_STRESS").is_ok_and(|v| v.split(',').any(|n| n == "everyslow"));
+            for word in stress_words() {
+                // An audit build runs `everyalloc` by its own schedule (`pheap::audit`).
+                let every_alloc = word == "everyalloc" && cfg!(not(feature = "pheap-audit"));
+                self.stress_every_alloc |= every_alloc;
+                self.stress_every_slow |= word == "everyslow";
+            }
             if let Ok(v) = std::env::var("PHEAP_RETURN") {
                 self.return_all |= v.split(',').any(|n| n == "all");
                 self.return_lazy |= v.split(',').any(|n| n == "lazy");
             }
         }
     }
+}
+
+/// Every `PHEAP_STRESS` word.
+const STRESS_WORDS: [&str; 2] = ["everyslow", "everyalloc"];
+
+/// The words `PHEAP_STRESS` names.
+fn stress_words() -> Vec<&'static str> {
+    let named = std::env::var("PHEAP_STRESS").unwrap_or_default();
+    scan::known_words("PHEAP_STRESS", &named, &STRESS_WORDS)
+}
+
+/// `PHEAP_STRESS=everyalloc` collects at every birth of a small cell for this many collections,
+/// then at every second one for as many, then at every fourth: a long program ends too.
+const STRESS_STEP: u64 = 10_000;
+
+/// Is a collection due by the `everyalloc` schedule?
+fn stress_due(h: &Heap) -> bool {
+    h.stress_every_alloc && h.stress_runs >= 1 << ((h.youngs + h.fulls) / STRESS_STEP).min(40)
+}
+
+/// The `everyalloc` schedule: a run of one cell was opened.
+fn note_stress_run(h: &mut Heap) {
+    let collections = h.youngs + h.fulls;
+    if h.stress_runs_since != collections {
+        (h.stress_runs_since, h.stress_runs) = (collections, 0);
+    }
+    h.stress_runs += 1;
+}
+
+/// Under `PHEAP_STRESS=everyalloc` one collection in this many is a full: a young collection
+/// frees no old cell, so it cannot show that one was lost.
+const STRESS_FULL_EVERY: u64 = 16;
+
+/// Does the stress schedule want the collection that is asked for to be a full?
+pub(crate) fn stress_full_due() -> bool {
+    let h = heap();
+    h.stress_every_alloc && (h.youngs + h.fulls) % STRESS_FULL_EVERY == STRESS_FULL_EVERY - 1
 }
 
 /// Generation of a cell.
@@ -1140,7 +1194,7 @@ pub fn young_due() -> bool {
     if h.young_bytes > 0 && audit::due() {
         return true;
     }
-    h.young_bytes >= h.young_budget || (h.stress_every_slow && h.young_bytes > 0)
+    h.young_bytes >= h.young_budget || (h.young_bytes > 0 && (h.stress_every_slow || stress_due(h)))
 }
 
 /// Refill order: free runs inside used pages before whole free pages

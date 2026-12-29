@@ -378,12 +378,13 @@ fn gc_collect_minor_with_trigger_inner(
     // COLLECTION.
     // A minor request is the page heap's young
     // collection, run by the non-moving minor cycle below
-    // (`GcCycleState::new_minor_fallback`). Three requests are fulls: young
+    // (`GcCycleState::new_minor_fallback`). Four requests are fulls: young
     // collections switched off (`PHEAP_NO_YOUNG`), and a request whose malloc
     // sweep is due, because a young collection never sweeps malloc objects
     // (no old-to-malloc record exists; the page heap's list names parents of
-    // young CELLS); and a request whose expected survivors make a full due
-    // (R-ONE-TRACE, `full_replaces_young`).
+    // young CELLS); a request whose expected survivors make a full due
+    // (R-ONE-TRACE, `full_replaces_young`); and the fulls of the stress
+    // schedule (`PHEAP_STRESS=everyalloc`).
     #[cfg(feature = "pheap-audit")]
     if crate::pheap::audit::every_alloc() {
         // An old object is lost only in a full collection.
@@ -392,6 +393,7 @@ fn gc_collect_minor_with_trigger_inner(
     if !crate::pheap::young_enabled()
         || oldgen::copied_minor_malloc_sweep_due(trigger.kind)
         || full_replaces_young(escalation)
+        || crate::pheap::stress_full_due()
     {
         return gc_collect_full_mark_sweep_with_trigger(trigger);
     }
