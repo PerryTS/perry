@@ -17,6 +17,10 @@ It collects at every birth of a small object, so a value that the collector does
 at the next one. The `[poison]` line at the end counts the collections. The run needs address space
 for all memory the program ever used.
 
+`// parity-gc: verify` is the `PHEAP_VERIFY=1` run (`scripts/gc/verify.env`), for tests of the
+remembered list: it checks the list itself. A dead parent on the list does no harm that a stress
+run would see.
+
 ## Which tool sees what
 
 | Fault | Tool |

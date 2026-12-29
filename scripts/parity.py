@@ -207,13 +207,20 @@ def select(root: Path, selectors=(), suite="all", filters=(), shard=None) -> lis
 
 # --- one case ----------------------------------------------------------------
 
+GC_ENVS = ("stress", "verify")
+
+
 def gc_env(name: str | None) -> dict:
-    """The switches of a `parity-gc:` header. `stress` is the one list every test shares."""
+    """The switches of a `parity-gc:` header, from `scripts/gc/<name>.env`.
+
+    `stress` is the one list every test shares. `verify` is for tests of the remembered list: it
+    checks the list itself, where a dead parent does no harm that a stress run would see.
+    """
     if name is None:
         return {}
-    if name != "stress":
+    if name not in GC_ENVS:
         raise HarnessError(f"unknown parity-gc header: {name}")
-    lines = (SCRIPTS / "gc/stress.env").read_text(encoding="utf-8").split()
+    lines = (SCRIPTS / f"gc/{name}.env").read_text(encoding="utf-8").split()
     return dict(line.split("=", 1) for line in lines)
 
 
