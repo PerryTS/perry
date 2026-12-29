@@ -382,37 +382,27 @@ pub(crate) unsafe fn handle_response_destroyed_event(request_handle: Handle) {
     }
 }
 
-/// Fire a client request's `'error'` listeners with `arg`.
+/// Fire a client request's `'error'` listeners with `arg`. With no listener the
+/// error is an uncaught exception, as in node's `emit('error')`.
 ///
 /// # Safety
 ///
 /// Same listener-liveness contract as [`fire_request_event_listeners`].
 pub(crate) unsafe fn fire_request_error_listeners(request_handle: Handle, arg: f64) {
     unsafe {
-        let listeners = get_handle_mut::<ClientRequestHandle>(request_handle)
-            .map(|request| take_request_event_listeners(request, "error"))
+        let (listeners, has_signal) = get_handle_mut::<ClientRequestHandle>(request_handle)
+            .map(|request| {
+                let listeners = take_request_event_listeners(request, "error");
+                (listeners, request.has_signal)
+            })
             .unwrap_or_default();
+        if listeners.is_empty() {
+            if !has_signal {
+                perry_ext_net::native_transport::uncaught(arg);
+            }
+            return;
+        }
         call_request_listeners(request_handle, &listeners, &[arg]);
-    }
-}
-
-/// [`fire_request_error_listeners`], and an uncaught exception without any.
-///
-/// # Safety
-///
-/// Same listener-liveness contract as [`fire_request_event_listeners`].
-pub(crate) unsafe fn raise_request_error(request_handle: Handle, error: f64) {
-    let heard = with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |request| {
-        request
-            .listeners
-            .get("error")
-            .is_some_and(|listeners| !listeners.is_empty())
-    })
-    .unwrap_or(false);
-    if heard {
-        unsafe { fire_request_error_listeners(request_handle, error) };
-    } else {
-        perry_ext_net::native_transport::uncaught(error);
     }
 }
 
