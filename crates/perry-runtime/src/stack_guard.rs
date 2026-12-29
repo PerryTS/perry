@@ -35,8 +35,8 @@ struct Published {
     /// [`js_stack_overflow`] builds its error; 0 while unknown.
     limit: usize,
     relaxed: usize,
-    /// `[low, top)` of the stack: the top is 0 while unknown, the low 0 where
-    /// only the top is known. See [`on_live_native_stack`].
+    /// `[low, top)` of the stack, both 0 while unknown. See
+    /// [`on_live_native_stack`].
     low: usize,
     top: usize,
 }
