@@ -16,7 +16,7 @@ set -e
 # Both spellings count as "this object was heap-allocated". Layout-owned
 # classes now allocate through `perry_alloc_layout(@perry_layout_class_N)`; a
 # guard that only knew the older helpers would pass the scalar half vacuously.
-ALLOC_RE='call .*@(js_inline_arena_state|js_object_alloc|perry_alloc_layout)'
+ALLOC_RE='call .*@(js_inline_arena_state|js_pheap_states|js_object_alloc|perry_alloc_layout)'
 DISPATCH_RE='call .*@(js_native_call_value|js_native_call_method|perry_method_.*__getValue)'
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -108,9 +108,9 @@ if [ ! -s "$MAIN_IR" ] || ! grep -q '^define double @perry_fn_main_ts__main(' "$
   exit 1
 fi
 
-if grep -Eq 'call .*@(js_inline_arena_state|js_object_alloc|js_object_alloc_class|perry_alloc_layout|perry_method_.*MyClass.*getValue|js_native_call_method)' "$MAIN_IR"; then
+if grep -Eq 'call .*@(js_inline_arena_state|js_pheap_states|js_object_alloc|js_object_alloc_class|perry_alloc_layout|perry_method_.*MyClass.*getValue|js_native_call_method)' "$MAIN_IR"; then
   echo "FAIL: scalar field-return method still allocates or dispatches"
-  grep -En 'call .*@(js_inline_arena_state|js_object_alloc|js_object_alloc_class|perry_alloc_layout|perry_method_.*MyClass.*getValue|js_native_call_method)' "$MAIN_IR" || true
+  grep -En 'call .*@(js_inline_arena_state|js_pheap_states|js_object_alloc|js_object_alloc_class|perry_alloc_layout|perry_method_.*MyClass.*getValue|js_native_call_method)' "$MAIN_IR" || true
   exit 1
 fi
 

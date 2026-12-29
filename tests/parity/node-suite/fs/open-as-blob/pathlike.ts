@@ -1,11 +1,10 @@
 import * as fs from "node:fs";
 import { Buffer } from "node:buffer";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_open_as_blob_pathlike";
-try {
-  fs.rmSync(ROOT, { recursive: true, force: true });
-} catch (_e) {}
-fs.mkdirSync(ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_open_as_blob_pathlike-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 
 const file = ROOT + "/file.txt";
 fs.writeFileSync(file, "pathlike");

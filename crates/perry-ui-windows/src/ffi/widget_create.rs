@@ -13,15 +13,6 @@ pub extern "C" fn perry_ui_label_create(text_ptr: i64, _field: i64) -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_accessibility_label(_handle: i64, _text_ptr: i64) {}
 
-/// Create an AdBanner placeholder (#867). `unit_id_ptr` / `size_ptr` are
-/// string pointers per the `AdBanner(unitId, size)` dispatch row. This
-/// symbol was previously absent from the Windows staticlib, so any TS
-/// program using AdBanner failed at link time.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_adbanner_create(unit_id_ptr: i64, size_ptr: i64) -> i64 {
-    widgets::ad_banner::create(unit_id_ptr as *const u8, size_ptr as *const u8)
-}
-
 /// Create a VStack container (spacing DPI-scaled).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_vstack_create(spacing: f64) -> i64 {

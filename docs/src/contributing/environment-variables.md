@@ -474,7 +474,7 @@ row: the test that reads one says what it does.
 | `PERRY_FACTS_ARRAY_STORE` | `0` | Writes into a proven array directly. |
 | `PERRY_FACTS_ARRAY_TIER` | `0` | Reads from a proven array directly. |
 | `PERRY_FACTS_BOUNDED_LOOPS` | `0` | Leaves out the collector check in a short loop without calls. |
-| `PERRY_FACTS_COLD` | `0` | Compiles functions that seem never to run for size. |
+| `PERRY_FACTS_COLD` | `0` | Compiles functions that seem never to run for size, and does not optimize them. |
 | `PERRY_FACTS_CONST_LENGTH` | `0` | Replaces the length of an array that never changes with a number. |
 | `PERRY_FACTS_DIRECT_NUMBER_CALLS` | `0` | Knows that a direct call returns a number. |
 | `PERRY_FACTS_FN_BASES` | `0` | Keeps the address of an array in a field over a whole method. |
@@ -637,8 +637,7 @@ row: the test that reads one says what it does.
 | `PERRY_GC_MAJOR_PACING_FLOOR_MB` | megabytes | Sets the heap size below which no full collection starts. |
 | `PERRY_GC_MAJOR_PACING_GROWTH` | number (2) | Sets how much the heap grows before the next full collection. |
 | `PERRY_GC_SCAVENGE_NURSERY_MB` | megabytes | Sets the size of the area for new objects. |
-| `PERRY_GC_TENURING_SURVIVALS` | `0` to `3` (chosen while running) | Sets after how many collections an object counts as old. |
-| `PERRY_GC_TENURING_SURVIVALS_MAX` | number | Limits that number when the collector chooses it. |
+| `PERRY_GC_TENURING_SURVIVALS_MAX` | number | Limits after how many collections an object counts as old. |
 | `PERRY_EXPERIMENTAL_EXTERNAL_GC_FOUNDATION` | `1` | Lets a host program supply the heap; an experiment. |
 | `PERRY_ALLOC_CENSUS` | file | Writes the number of allocations by kind. |
 | `PERRY_ALLOC_SITE_SAMPLE` | bytes | Records which code allocates, once per this many bytes. |
@@ -665,13 +664,6 @@ row: the test that reads one says what it does.
 | `PERRY_GC_MOVING_SAFEPOINT` | `0` | Moves objects between two turns of the event loop. |
 | `PERRY_GC_RESTORE_DIRTY_PAGES` | `0` off, `verify` compares (on) | Visits only changed pages after a collection. |
 | `PERRY_GC_SCAVENGE` | `0` | Uses the fast way to collect new objects. |
-| `PERRY_EXP_LAYAREA` | see the code | Experiment with one memory area per object layout; generated code does not use it now. |
-| `PERRY_EXP_LAYAREA_MODE` | `L`, `K`, `J`, `P`, `O`, `N`, `B` (`L`) | The same experiment: how an area grows. |
-| `PERRY_EXP_LAYAREA_FIRST` | bytes | The same experiment: size of the first area. |
-| `PERRY_EXP_LAYAREA_MAX` | bytes | The same experiment: size of the largest area. |
-| `PERRY_EXP_LAYAREA_PREFILL` | `0`, `1` | The same experiment: whether a new area is filled first. |
-| `PERRY_EXP_LAYAREA_STAT` | set | The same experiment: prints its counts at exit. |
-| `PERRY_EXP_LAYAREA_STAT_STATES` | set | The same experiment: prints one line per layout too. |
 | `PERRY_CONSERVATIVE_STACK_SCAN` | `auto`, `1`, `0` (`auto`) | Treats every stack value that looks like an address as one. |
 
 ## Runtime: tools

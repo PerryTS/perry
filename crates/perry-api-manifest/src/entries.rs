@@ -31,7 +31,6 @@ pub const NATIVE_MODULES: &[&str] = &[
     // ── Third-party npm packages (native wrappers; see well_known_bindings.toml) ──
     "bcrypt",         // bcrypt password hashing (replaces the N-API addon)
     "argon2",         // Argon2 password hashing (replaces the N-API addon)
-    "node-fetch",     // WHATWG fetch client
     "zlib",           // (Node builtin) gzip/deflate/brotli/zstd compression
     "crypto",         // (Node builtin) hashing, HMAC, cipher, sign/verify, WebCrypto
     "better-sqlite3", // synchronous SQLite (replaces the N-API addon)
@@ -127,11 +126,6 @@ pub const NATIVE_MODULES: &[&str] = &[
     "perry/audio",             // audio surface
     "perry/background",        // background-task surface
     // ── More third-party npm packages ──
-    // `@perryts/pdf` — official PDF creation package (#516).
-    // Bundled wrapper lives in `crates/perry-ext-pdf`; the producer
-    // side companion to the existing PdfView widget. d.ts at
-    // `types/perry/pdf/index.d.ts`.
-    "@perryts/pdf",
     // #2513: deprecated Punycode/IDNA conversion module.
     "punycode",
     // #6560 — Bun compatibility: the `"bun"` module specifier (named
@@ -184,7 +178,7 @@ pub const NODE_SUBMODULES: &[&str] = &[
 /// Internal manifest keys used by dispatch/property gates but not importable
 /// module specifiers. `fetch` covers the built-in Web Fetch API's value-typed
 /// dispatch tag (`Response`/`Headers`/`Request`/`Blob`/`FormData` + the bare
-/// global `fetch()` call) — real fetch/HTTP-client I/O, distinct from the npm `node-fetch` package.
+/// global `fetch()` call) — real fetch/HTTP-client I/O.
 #[cfg(test)]
 pub(crate) const INTERNAL_MODULE_KEYS: &[&str] = &["inspector.Network", "punycode.ucs2", "fetch"];
 
@@ -456,6 +450,11 @@ const fn p_any(name: &'static str) -> ParamSpec {
     }
 }
 
+const ARGON2_OPTIONS: ParamSpec = ParamSpec::Named {
+    name: "options",
+    ty: TypeSpec::Any,
+    optional: true,
+};
 /// `bcrypt.genSalt` / `genSaltSync`: rounds is optional (node defaults to 10).
 const BCRYPT_ROUNDS: ParamSpec = ParamSpec::Named {
     name: "rounds",

@@ -88,6 +88,8 @@ use crate::types::{DOUBLE, F32, I1, I8, I16, I32, I64, PTR};
 pub(crate) mod agent_ptr;
 pub(crate) mod borrowed_call;
 pub(crate) mod function_bind;
+mod inline_ctor_return;
+pub(crate) use inline_ctor_return::InlineCtorReturn;
 pub(crate) mod layout_read;
 pub(crate) mod record_witness;
 
@@ -400,31 +402,6 @@ pub(crate) use shadow_slot::{
     expr_is_known_non_pointer_shadow_value, root_inlined_ctor_pointer_locals,
     try_current_closure_ptr_value,
 };
-
-/// One in-flight inline-constructor return target. See
-/// `FnCtx::inline_ctor_return`.
-#[derive(Clone)]
-pub(crate) struct InlineCtorReturn {
-    /// `alloca` (as `%name`) holding the constructed instance, overwritten by
-    /// an explicit `return <object>` (spec return-override). Loaded as the
-    /// `new`-expression's value after the body's `after_label` block.
-    pub result_slot: String,
-    /// Label of the block that follows the inlined constructor body. Every
-    /// `return` inside the body branches here instead of emitting `ret`.
-    pub after_label: String,
-    /// True for a derived class (`class X extends Y`). A derived ctor that
-    /// `return`s a non-object, non-undefined value throws a TypeError; a base
-    /// ctor silently ignores it and keeps `this`.
-    pub is_derived: bool,
-    /// Object model step 2c: the body's run of family stores in flight
-    /// (`layout_read::family_run_plan`); every statement that is not a
-    /// `this.k = v` store ends it.
-    pub family_run: Option<crate::expr::layout_read::FamilyRun>,
-    /// A run store whose value is `this.k.bind(...)` arms this (`Some(None)`);
-    /// the bind call's lowering records whether the builtin ran
-    /// (`function_bind::emit_bind_call`).
-    pub bind_watch: Option<Option<String>>,
-}
 
 /// Per-function codegen context. Held briefly during lowering, never stored.
 /// #8122: where an inline-`new` site gets its `<2 x i64>` header image from.
@@ -2983,46 +2960,25 @@ pub(crate) fn emit_versioned_loop_callback_deopt(ctx: &mut FnCtx<'_>) {
     ctx.current_block = continue_idx;
 }
 
-/// #8591: return this invocation's cached inline-arena state.
-///
-/// Recursive allocator bodies may seed the cache from a hidden parameter;
-/// every other function lazily emits the ordinary entry accessor when its
-/// first inline allocation site is lowered.
+/// The shared bump state, for a cell without a size class.
 pub(crate) fn load_inline_arena_state(ctx: &mut FnCtx<'_>) -> String {
     load_inline_arena_state_impl(ctx)
 }
 
-/// Layout areas (`PERRY_EXP_LAYAREA`): `PERRY_EXP_LAYAREA=1` at compile time.
-pub(crate) fn layarea_enabled() -> bool {
-    layarea_mode() != 0
-}
-
-/// 0 = off, 1 = one state per layout key, 2 = every site uses state 0.
-pub(crate) fn layarea_mode() -> u8 {
-    static S: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *S.get_or_init(|| match std::env::var("PERRY_EXP_LAYAREA").as_deref() {
-        Ok("1") => 1,
-        Ok("2") => 2,
-        _ => 0,
-    })
-}
-
 /// Does a cell of `size` bytes (header included) have a size
-/// class whose state generated code can address? The state is a constant TLS
-/// offset, so the target needs executable TLS.
-pub(crate) fn pheap_class_of(target: &str, size: u64) -> Option<u8> {
-    (size <= perry_abi::pheap_classes::MAX_SMALL_BYTES as u64
-        && size % 8 == 0
-        && agent_ptr::executable_tls(target))
-    .then(|| perry_abi::pheap_classes::class_of(size as usize))
+/// class? Its state is at a constant offset from [`pheap_states`], on every
+/// target.
+pub(crate) fn pheap_class_of(size: u64) -> Option<u8> {
+    (size <= perry_abi::pheap_classes::MAX_SMALL_BYTES as u64 && size % 8 == 0)
+        .then(|| perry_abi::pheap_classes::class_of(size as usize))
 }
 
 /// What a birth of `size` bytes adds to its bump state: the
 /// cell size of its class (`PERRY_PHEAP_STATES[class]` hands out whole
 /// cells), or `size` itself where the shared state is used. That state's
 /// limit is 0 for ever, so its site always takes the runtime call.
-pub(crate) fn arena_bump_bytes(target: &str, size: u64) -> u64 {
-    match pheap_class_of(target, size) {
+pub(crate) fn arena_bump_bytes(size: u64) -> u64 {
+    match pheap_class_of(size) {
         Some(class) => perry_abi::pheap_classes::cell_bytes(class) as u64,
         None => size,
     }
@@ -3030,11 +2986,10 @@ pub(crate) fn arena_bump_bytes(target: &str, size: u64) -> u64 {
 
 /// The bump state of the size class of `size`
 /// (`PERRY_PHEAP_STATES[class]`, 64 bytes each, same first three words as
-/// the shared `InlineArenaState`), or `None`: the shared state. The layout
-/// key of the layout areas is not used.
-pub(crate) fn layout_arena_state(ctx: &mut FnCtx<'_>, _key: String, size: u64) -> Option<String> {
-    let class = pheap_class_of(ctx.target_triple, size)?;
-    let base = ctx.func.entry_tls_address("PERRY_PHEAP_STATES");
+/// the shared `InlineArenaState`), or `None`: the shared state.
+pub(crate) fn class_arena_state(ctx: &mut FnCtx<'_>, size: u64) -> Option<String> {
+    let class = pheap_class_of(size)?;
+    let base = pheap_states(ctx);
     Some(ctx.block().gep(
         crate::types::I8,
         &base,
@@ -3042,9 +2997,9 @@ pub(crate) fn layout_arena_state(ctx: &mut FnCtx<'_>, _key: String, size: u64) -
     ))
 }
 
-/// [`load_inline_arena_state`] or the layout's own state (layout areas).
-pub(crate) fn load_arena_state_for(ctx: &mut FnCtx<'_>, key: String, size: u64) -> String {
-    match layout_arena_state(ctx, key, size) {
+/// [`class_arena_state`], or [`load_inline_arena_state`] for a size without a class.
+pub(crate) fn load_arena_state_for(ctx: &mut FnCtx<'_>, size: u64) -> String {
+    match class_arena_state(ctx, size) {
         Some(state) => state,
         None => load_inline_arena_state(ctx),
     }
@@ -3058,6 +3013,28 @@ fn load_inline_arena_state_impl(ctx: &mut FnCtx<'_>) -> String {
         return ctx
             .func
             .entry_materialized_tls_address("PERRY_INLINE_ARENA_STATE");
+    }
+    if agent_ptr::executable_tls(ctx.target_triple) {
+        // A self-recursive allocator's hidden parameter (#8591).
+        let seeded = ctx.arena_state_slot.clone().expect("a seeded slot");
+        return ctx.block().load(PTR, &seeded);
+    }
+    // Elsewhere the slot (seeded or lazy) holds the class states' address
+    // ([`pheap_states`]). This state never opens, so its site goes on to a
+    // runtime birth of more than 2 KiB: it asks for the address itself.
+    ctx.block().call(PTR, "js_inline_arena_state", &[])
+}
+
+/// The address of this thread's class states (`PERRY_PHEAP_STATES`), one
+/// resolution per activation. An ELF executable names them at a fixed offset
+/// from the thread pointer. Every other image asks at its first birth
+/// (`HotTls` on Apple aarch64, else `js_pheap_states`) and keeps the address
+/// in an entry slot. The address is a constant of the thread, and an
+/// activation runs start to finish on one thread (`agent_ptr`, module docs):
+/// a resumed `await` or `yield` is a new activation, with a slot of its own.
+pub(crate) fn pheap_states(ctx: &mut FnCtx<'_>) -> String {
+    if agent_ptr::executable_tls(ctx.target_triple) {
+        return ctx.func.entry_tls_address("PERRY_PHEAP_STATES");
     }
     // The state is resolved on the first allocation that actually executes,
     // not in the entry block: a function whose hot path never allocates
@@ -3089,33 +3066,24 @@ fn load_inline_arena_state_impl(ctx: &mut FnCtx<'_>) -> String {
 
     ctx.current_block = init_idx;
     let (fresh, init_pred) = if hot_tls::inline_hot_tls_enabled(ctx) {
-        // Apple aarch64: the runtime accessor is one hot-cache lookup, a
-        // field load and a lazy-init test — do those here and keep the call
-        // for the misses (no key, unpublished cache, uninitialised state).
+        // Apple aarch64: the accessor is one hot-cache lookup and a field load.
+        // Do those here and keep the call for the misses (no key, cache not
+        // published). A published cache has every field.
         let lookup = hot_tls::emit_hot_tls_lookup(ctx, "arena_state");
-        let ready_idx = ctx.new_block("arena_state.hot_tls.ready");
         let resolved_idx = ctx.new_block("arena_state.hot_tls.resolved");
-        let ready_label = ctx.block_label(ready_idx);
         let resolved_label = ctx.block_label(resolved_idx);
-        let slow_label = ctx.block_label(lookup.slow_idx);
-        let state_ptr =
-            hot_tls::hot_tls_field(ctx, &lookup.hot, hot_tls::HOT_TLS_INLINE_STATE_OFFSET);
-        let state = {
-            let blk = ctx.block();
-            let state = blk.load(PTR, &state_ptr);
-            let data = blk.load(PTR, &state);
-            let data_initialised = blk.icmp_ne(PTR, &data, "null");
-            let initialised = data_initialised;
-            blk.cond_br(&initialised, &ready_label, &slow_label);
-            state
-        };
-        ctx.current_block = ready_idx;
+        let field = hot_tls::hot_tls_field(
+            ctx,
+            &lookup.hot,
+            &crate::runtime_abi::HOT_TLS_PHEAP_STATES_OFFSET.to_string(),
+        );
+        let state = ctx.block().load(PTR, &field);
         ctx.block().store(PTR, &state, &arena_state_slot);
         let ready_pred = ctx.block().label.clone();
         ctx.block().br(&resolved_label);
 
         ctx.current_block = lookup.slow_idx;
-        let called = ctx.block().call(PTR, "js_inline_arena_state", &[]);
+        let called = ctx.block().call(PTR, "js_pheap_states", &[]);
         ctx.block().store(PTR, &called, &arena_state_slot);
         let slow_pred = ctx.block().label.clone();
         ctx.block().br(&resolved_label);
@@ -3126,7 +3094,7 @@ fn load_inline_arena_state_impl(ctx: &mut FnCtx<'_>) -> String {
             .phi(PTR, &[(&state, &ready_pred), (&called, &slow_pred)]);
         (resolved, ctx.block().label.clone())
     } else {
-        let fresh = ctx.block().call(PTR, "js_inline_arena_state", &[]);
+        let fresh = ctx.block().call(PTR, "js_pheap_states", &[]);
         ctx.block().store(PTR, &fresh, &arena_state_slot);
         (fresh, ctx.block().label.clone())
     };

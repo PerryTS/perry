@@ -262,7 +262,8 @@ fn validate_create_require_base(filename_or_url: f64) {
             throw_invalid_value("filename", filename_or_url);
         };
         let s = String::from_utf8_lossy(bytes);
-        if s.starts_with("file:") || std::path::Path::new(s.as_ref()).is_absolute() {
+        // As `path.isAbsolute`: on Windows a path without a drive counts too.
+        if s.starts_with("file:") || std::path::Path::new(s.as_ref()).has_root() {
             return;
         }
         throw_invalid_value("filename", filename_or_url);
@@ -347,7 +348,7 @@ fn resolve_file_candidate(path: &std::path::Path) -> Option<std::path::PathBuf> 
         return Some(payload);
     }
     if path.is_file() {
-        return Some(std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()));
+        return Some(crate::fs::real_path(path).unwrap_or_else(|_| path.to_path_buf()));
     }
     if !path.is_absolute() {
         return None;
@@ -381,10 +382,11 @@ fn resolve_file(path: &std::path::Path) -> Option<std::path::PathBuf> {
                 component => normalized.push(component.as_os_str()),
             }
         }
-        let key = normalized.to_string_lossy();
+        // A virtual path has `/` on every system.
+        let key = normalized.to_string_lossy().replace('\\', "/");
         return (crate::embedded::is_virtual_path(&key)
             && crate::embedded::lookup_text_module(&key).is_some())
-        .then_some(normalized);
+        .then(|| std::path::PathBuf::from(key));
     }
     if let Some(found) = resolve_file_candidate(path) {
         return Some(found);
@@ -1024,7 +1026,7 @@ pub extern "C" fn js_module_create_require(filename_or_url: f64) -> f64 {
 /// require is the one of a file named `noop.js` inside it, so its base
 /// directory is that directory, not its parent.
 fn directory_base_as_file(base: String) -> String {
-    if base.ends_with('/') {
+    if base.ends_with(std::path::is_separator) {
         format!("{base}noop.js")
     } else {
         base
@@ -1109,13 +1111,13 @@ fn canonicalize_module_path(path: &str) -> String {
     let resolved = if normal {
         canonical_or_literal_suffix(candidate)
     } else {
-        std::fs::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf())
+        crate::fs::real_path(candidate).unwrap_or_else(|_| candidate.to_path_buf())
     };
     resolved.to_string_lossy().into_owned()
 }
 
 fn canonical_or_literal_suffix(path: &std::path::Path) -> std::path::PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| match (path.parent(), path.file_name()) {
+    crate::fs::real_path(path).unwrap_or_else(|_| match (path.parent(), path.file_name()) {
         (Some(parent), Some(name)) if parent != path => {
             canonical_or_literal_suffix(parent).join(name)
         }
@@ -1146,7 +1148,7 @@ fn module_lookup_key(path: &str) -> String {
 ///
 /// The path is the module's KEY, baked verbatim. The compiler canonicalized it
 /// when it collected the module (`ctx.native_modules` is keyed by
-/// `std::fs::canonicalize` of each source path), and the CommonJS wrapper's
+/// the canonical form of each source path), and the CommonJS wrapper's
 /// partial/final publications and `__filename` carry the same string, so every
 /// compiler-emitted spelling of a module is its one key. The table therefore
 /// never touches the filesystem: canonicalizing 6,877 OpenCode paths again at
@@ -1799,6 +1801,29 @@ pub extern "C" fn js_module_dynamic_import_not_found(spec: f64) -> f64 {
 #[used(compiler)]
 static KEEP_JS_MODULE_DYNAMIC_IMPORT_NOT_FOUND: extern "C" fn(f64) -> f64 =
     js_module_dynamic_import_not_found;
+
+/// Codegen entry for the match arm of an `import()` of a compiled module in a
+/// program without top-level await: runs the target's `__init` and settles the
+/// promise with its namespace, or rejects it with the evaluation error (the
+/// init guard caches that error, so a later import rejects with the same
+/// value). `import()` never throws synchronously.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_module_dynamic_import_evaluate(init: i64, namespace: i64) -> f64 {
+    // NOT-A-JS-BODY: the compiler's own `void ()` module initializer, which
+    // takes no callee and no receiver.
+    let init: extern "C" fn() = unsafe { std::mem::transmute(init as usize) };
+    let promise = match crate::exception::catch_thrown(init) {
+        Ok(()) => crate::promise::js_promise_resolved(unsafe { *(namespace as *const f64) }),
+        Err(caught) => crate::promise::js_promise_rejected(caught.value()),
+    };
+    js_nanbox_pointer(promise as i64)
+}
+
+/// Keepalive anchor (same pattern as the ambient-require anchors above).
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_JS_MODULE_DYNAMIC_IMPORT_EVALUATE: extern "C" fn(i64, i64) -> f64 =
+    js_module_dynamic_import_evaluate;
 
 /// Codegen entry for #5230 *deferred* dynamic-import sites (runtime-computed
 /// specifier under the default non-strict policy). Same builtin-or-reject

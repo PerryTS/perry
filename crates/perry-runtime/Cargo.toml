@@ -113,15 +113,13 @@ keepalive-anchors = []
 # Route every Rust heap allocation through mimalloc (#62) — ~3-5× faster
 # per-alloc than macOS `malloc` on hot paths, at ~140 KB of binary. In
 # `default` (and force-added by the auto-optimize rebuild) so behavior is
-# unchanged everywhere; a size-optimized rebuild (`PERRY_SIZE_OPT=z|s`)
+# unchanged everywhere; a size-optimized rebuild
 # leaves it off and falls back to the system allocator. The #6882 VM-tag
 # retag rides the same gate (it only exists to label mimalloc's mappings).
 alloc-mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]
 
 # GC diagnostic instruments (binary size): the heap census (`PERRY_GC_CENSUS`),
-# the from-space quarantine (`PERRY_GC_PROTECT_FROMSPACE`), the seeded
-# collection schedule (`PERRY_GC_SCHEDULE_SEED`), the from-space scan
-# (`PERRY_GC_FROMSPACE_SCAN`), allocation-site sampling
+# the seeded collection schedule (`PERRY_GC_SCHEDULE_SEED`), allocation-site sampling
 # (`PERRY_ALLOC_SITE_SAMPLE`), and the mark verifier
 # (`PERRY_GC_VERIFY_MARK`, #10572). ~210 KB that
 # no shipped program needs. (`PERRY_GC_VERIFY_EVACUATION` is NOT here: CI
@@ -135,9 +133,9 @@ alloc-mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]
 # knobs is set at run time — an instrument that silently did nothing would
 # turn every gate that relies on it green (CLAUDE.md "gate unable to fail").
 gc-instruments = []
-# The streams tests' moving-collection points (`arena::gc_collect_minor_poisoning_from_space`)
-# poison the from-space they retire, in debug and release test builds alike and
-# whatever `PERRY_GC_PROTECT_FROMSPACE` says. Enable ONLY from [dev-dependencies].
+# The collections of `gc::testing::rooted_only`, which read no stack word: the
+# runtime lists its live handles for them, a cost no shipped build may carry.
+# For test crates. Enable ONLY from [dev-dependencies].
 gc-test-hooks = []
 # wpfacts contract build (`PERRY_CHECK_CONTRACTS=1` at compile time): check
 # every dynamic operation against the program's `.perry_facts` claims and
@@ -541,7 +539,7 @@ sha2 = "0.11"
 # Build-time only (does NOT ship in the runtime binary): generates the WHATWG
 # single-byte TextDecoder index tables so they are always spec-accurate. Only
 # the generated `[u16; 128]` arrays land in the binary. Already vetted in the
-# workspace lock (allsorts / lopdf depend on it).
+# workspace lock.
 encoding_rs = "0.8"
 
 # #9591: OS change notifications behind `fs.watch` / `fsPromises.watch`

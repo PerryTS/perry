@@ -1413,7 +1413,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("js_create_family_contract_check", VOID, &[PTR, DOUBLE]);
     module.declare_function("js_shape_run_static_seed", VOID, &[]);
     // Inline bump-allocator state accessor + slow path. Ordinary allocation
-    // kernels cache `js_inline_arena_state` at function entry. Self-recursive
+    // kernels keep `js_pheap_states` for the activation. Self-recursive
     // allocators resolve it in a public wrapper and forward it as a hidden body
     // parameter. Both forms then read/write the bump-pointer state via fixed
     // GEPs (data=0, offset=8, size=16). When the bump check fails, codegen calls
@@ -1435,7 +1435,8 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         module.declare_function("js_inline_arena_slow_alloc", PTR, &[PTR, I64, I64]);
         // The page heap's class states and their refill entry.
         module.add_external_tls_global("PERRY_PHEAP_STATES", "[62 x [8 x i64]]", "initialexec");
-        module.declare_function("js_layarea_refill", VOID, &[PTR, I64]);
+        module.declare_function("js_pheap_refill", VOID, &[PTR]);
+        module.declare_function("js_pheap_states", PTR, &[]);
     }
     module.declare_function("js_object_delete_field", I32, &[I64, I64]);
     // Primitive-safe `delete` wrappers: take the RAW NaN-boxed receiver (DOUBLE)
@@ -1926,6 +1927,9 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // module, in a program that cannot register loader hooks: rejects with
     // `ERR_MODULE_NOT_FOUND`, names no builtin.
     module.declare_function("js_module_dynamic_import_not_found", DOUBLE, &[DOUBLE]);
+    // The match arm of a resolved `import()` without top-level await: the
+    // target's `__init` and namespace global, as addresses.
+    module.declare_function("js_module_dynamic_import_evaluate", DOUBLE, &[I64, I64]);
     // #13488: a resolved `import()` site validates its options first; `0`
     // or the rejected promise the call evaluates to.
     module.declare_function("js_module_dynamic_import_check_options", I64, &[DOUBLE]);

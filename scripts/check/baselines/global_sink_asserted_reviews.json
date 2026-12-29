@@ -350,7 +350,7 @@
   "crates/perry-runtime/src/object/runtime_layouts/hole_tests.rs::CLASS_HOLEY": {
     "claim": "A static mut PerryLayoutDesc in the perry_layouts image section, born from in this file and its child module define_fill_last_tests. The one assertion naming it reads (*CLASS_HOLEY).layout_id, an image fact fixed by the initializer and never written, and compares it with the born object's parent_class_id. Under panic-abort-tests (.cargo/config.toml) each test runs in its own process.",
     "source_sha256": {
-      "crates/perry-runtime/src/object/runtime_layouts/hole_tests.rs": "a81c8179098229053d4a6fe156fe7ebd13e96f904750450cefe00a9dc354cd00",
+      "crates/perry-runtime/src/object/runtime_layouts/hole_tests.rs": "8b8ccbb3c7740a3688cec4ca0f3d8e1397175cbc720e67693ca7c5366024f0cd",
       "crates/perry-runtime/src/object/runtime_layouts/define_fill_last_tests.rs": "a49faa906bf01b209947848019a571d0ef2b9d9960b543822e6ce5513ac82c18"
     }
   },
@@ -365,13 +365,13 @@
   "crates/perry-runtime/src/builtin_write_guard.rs::MEMBERS": {
     "claim": "Private pointer to the compiled member table. The guard reads it during lookup. No assertion reads this pointer.",
     "source_sha256": {
-      "crates/perry-runtime/src/builtin_write_guard.rs": "a7d8006fa32ec6b376bb3629e823992915d1644283bdeca5eed7edda5ed980a8"
+      "crates/perry-runtime/src/builtin_write_guard.rs": "45545a9363f56035d2208e2f2b3a1eea5d9c66026bd9be84f76b3c1b9c782933"
     }
   },
   "crates/perry-runtime/src/builtin_write_guard.rs::NAMES": {
     "claim": "Private member-name filter populated by the guard initializer. The matching test identifier is outside this module.",
     "source_sha256": {
-      "crates/perry-runtime/src/builtin_write_guard.rs": "a7d8006fa32ec6b376bb3629e823992915d1644283bdeca5eed7edda5ed980a8"
+      "crates/perry-runtime/src/builtin_write_guard.rs": "45545a9363f56035d2208e2f2b3a1eea5d9c66026bd9be84f76b3c1b9c782933"
     }
   },
   "crates/perry-runtime/src/cluster_sched.rs::KEYS": {
@@ -419,25 +419,13 @@
   "crates/perry-runtime/src/arena/layarea.rs::FIRST": {
     "claim": "A lexical name collision, not a reader: an allocation-area size read from the environment once; no assertion reads it. Re-audited for the page heap: padding of LayState for 32-bit targets; FIRST is untouched.",
     "source_sha256": {
-      "crates/perry-runtime/src/arena/layarea.rs": "106ffb1557936aa14e73a9f27f36022133df41db62d686642c1db493426a5aef"
-    }
-  },
-  "crates/perry-runtime/src/arena/layarea.rs::MAX": {
-    "claim": "A lexical name collision, not a reader: an allocation-area size read from the environment once; the assertions name the constants of integer types (usize::MAX). Re-audited for the page heap: padding of LayState for 32-bit targets; MAX is untouched.",
-    "source_sha256": {
-      "crates/perry-runtime/src/arena/layarea.rs": "106ffb1557936aa14e73a9f27f36022133df41db62d686642c1db493426a5aef"
-    }
-  },
-  "crates/perry-runtime/src/gc/pheap_cycle.rs::ON": {
-    "claim": "A lexical name collision, not a reader: a fn-local OnceLock of the PHEAP_YOUNG_TRACE switch; the hits are the word ON in assertion messages. Re-audited for the page heap: ON is still the fn-local switch.",
-    "source_sha256": {
-      "crates/perry-runtime/src/gc/pheap_cycle.rs": "d2a33a5c94535de5a7107196c4294408ebe2a4d531933344d683980eaea7caff"
+      "crates/perry-runtime/src/arena/layarea.rs": "96a6b0b4ec5017519330a14dc10b1b1b6765555dd7f588e7de02845d9d3ae017"
     }
   },
   "crates/perry-runtime/src/pheap/mod.rs::OFF": {
     "claim": "A lexical name collision, not a reader: a fn-local OnceLock of the PHEAP_NO_YOUNG switch; the hits are the word OFF in assertion messages. Re-audited for the page heap: OFF is still the fn-local switch.",
     "source_sha256": {
-      "crates/perry-runtime/src/pheap/mod.rs": "e2000a3161ef747b712e5c3313ef44d88c01b9283591de4b2b82da56ffd3be74"
+      "crates/perry-runtime/src/pheap/mod.rs": "967821b5f6e7ad0e9aa450eabc3ab8e8ba26c38299d4e81838700ffb3295ce51"
     }
   },
   "crates/perry-runtime/src/gc/tests/scan_service.rs::DROPS": {

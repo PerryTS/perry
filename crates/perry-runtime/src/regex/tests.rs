@@ -277,7 +277,6 @@ fn regexp_brand_requires_the_private_entry_not_a_public_spelling() {
 #[test]
 fn regexp_data_needs_no_object_metadata_or_expando_move_hook() {
     let info = crate::gc::gc_type_info(crate::gc::GC_TYPE_REGEXP).unwrap();
-    assert_eq!(info.move_hook_kind, crate::gc::GcMoveHookKind::None);
     assert_eq!(info.finalize_hook_kind, crate::gc::GcFinalizeHookKind::None);
     assert_eq!(std::mem::size_of::<RegExpData>(), 96);
 }

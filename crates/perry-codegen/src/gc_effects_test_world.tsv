@@ -31,6 +31,7 @@ js_i32_box_set	Leaf	no
 js_immediate_has_pending	Leaf	no
 js_inline_arena_slow_alloc	AllocOnly	no
 js_inline_arena_state	Leaf	no
+js_pheap_states	Leaf	no
 js_interval_timer_has_pending	Leaf	no
 js_is_truthy	Leaf	no
 js_microtasks_pending	Leaf	no

@@ -9,14 +9,16 @@
 //! sampled (per-site rate 1 for the first 32 samples, halved each time the
 //! site's sample count doubles, floor 1/65536; `PERRY_LIFE_MEASURE_RATE=1`:
 //! every birth). A sample is a claim of the check mode's table (state
-//! `Probe`) and moves with its object. At each of its boundaries (iteration,
-//! return, the caller's return, turn end), in order, a probe decides it: a
-//! forced copied minor while it is young (reached: alive, with the walk phase
-//! that reached it; not reached: dead there and at every later boundary), the
-//! turn's synchronous full while it is old (marked or not). Any copied minor
-//! that does not reach a sample proves it dead from its next boundary on. An
-//! old sample at another boundary, or one whose claims were dropped by an
-//! unobserved collection, is `unresolved` there, never guessed.
+//! `Probe`). At each of its boundaries (iteration, return, the caller's
+//! return, turn end), in order, a probe decides it: a forced young collection
+//! while it is young, and a synchronous full where that one found a holder
+//! (old objects count as alive in a young collection) or the sample is old at
+//! the turn's end. Freed: dead there and at every later boundary. Held by a
+//! root or an object (`life.rs`): alive. Named by a word of the native stack
+//! only: `unresolved`, because the word may be a live local or a leftover. So
+//! the holder columns `frame`, `outer_frame` and `shadow` stay empty, and what
+//! a frame holds is among the unresolved. An old sample at another boundary is
+//! `unresolved` too. Never guessed.
 //!
 //! Activations nest in hook order (an inlined body enters in its caller's
 //! frame). A throw leaves activations without `perry_life_return`: the
@@ -94,6 +96,8 @@ struct Sample {
     r#gen: u32,
     old: bool,
     reached: bool,
+    /// Marked before the stack scan of the running full.
+    rooted: bool,
     holder: u8,
     /// Dynamic boundaries still to decide (bit 0: `dyn`, bit 1: `dyn2`).
     dyn_: u8,
@@ -142,8 +146,6 @@ pub(super) struct Measure {
     loops: Vec<LoopIt>,
     dyn_probes: u64,
     start: Option<std::time::Instant>,
-    /// During a probe: the probed activation's frame pointer.
-    probe_fp: usize,
     in_probe: bool,
     probe_late: bool,
     /// During the turn's full: the old samples it decides.
@@ -317,7 +319,6 @@ impl Measure {
 fn table<R>(f: impl FnOnce(&mut Table) -> R) -> Option<R> {
     super::life::ensure();
     with(|t| {
-        super::life::sync(t);
         if t.measure.start.is_none() {
             t.measure.start = Some(std::time::Instant::now());
         }
@@ -362,7 +363,7 @@ fn pop_deeper(fp: usize) {
 /// callees' samples' caller boundary, are decided by one probe.
 fn pop_top(late: bool) {
     // Its loop iterations in progress end with it.
-    let (dyn_keys, _, dyn_young) = match table(|t| {
+    let (dyn_keys, dyn_young) = match table(|t| {
         let m = &t.measure;
         let n = m.acts.len();
         m.loops.iter().position(|l| l.act >= n && n > 0)
@@ -370,23 +371,23 @@ fn pop_top(late: bool) {
     .flatten()
     {
         Some(k) => take_loops(k),
-        None => (Vec::new(), 0, 0),
+        None => (Vec::new(), 0),
     };
-    let Some((pend, fp)) = table(|t| {
+    let Some(pend) = table(|t| {
         let a = t.measure.acts.last_mut()?;
-        Some((std::mem::take(&mut a.pend), a.fp))
+        Some(std::mem::take(&mut a.pend))
     })
     .flatten() else {
         // No activation: the dynamic boundaries alone.
         if !dyn_keys.is_empty() {
-            let ran = probe(&[], &dyn_keys, 0, late, dyn_young);
+            let ran = probe(&[], &dyn_keys, late, dyn_young);
             settle_loops(&dyn_keys, ran);
         }
         return;
     };
     // One collection decides the return (and the iteration) of this
     // activation's samples and the dynamic boundaries ending with it.
-    let ran = probe(&pend, &dyn_keys, fp, late, dyn_young);
+    let ran = probe(&pend, &dyn_keys, late, dyn_young);
     settle_loops(&dyn_keys, ran);
     let _ = table(|t| {
         let m = &mut t.measure;
@@ -419,11 +420,11 @@ fn pop_top(late: bool) {
 /// The loop iterations from index `k` up end (innermost first is not needed:
 /// one probe decides them all at this point).
 fn end_loops(k: usize) {
-    let (keys, fp, young) = take_loops(k);
+    let (keys, young) = take_loops(k);
     if keys.is_empty() {
         return;
     }
-    let ran = probe(&[], &keys, fp, false, young);
+    let ran = probe(&[], &keys, false, young);
     settle_loops(&keys, ran);
 }
 
@@ -432,18 +433,17 @@ fn end_loops(k: usize) {
 /// frame and how many young samples the caller's ONE collection must decide
 /// (with any iteration/return probe at the same point: a second forced minor
 /// would age the survivors the other probe decides).
-fn take_loops(k: usize) -> (Vec<(u32, u32, u8)>, usize, usize) {
-    let Some((keys, fp)) = table(|t| {
+fn take_loops(k: usize) -> (Vec<(u32, u32, u8)>, usize) {
+    let Some(keys) = table(|t| {
         let m = &mut t.measure;
         if k >= m.loops.len() {
             return None;
         }
-        let fp = m.loops[k].fp;
         let keys: Vec<_> = m.loops.drain(k..).flat_map(|l| l.pend).collect();
-        Some((keys, fp))
+        Some(keys)
     })
     .flatten() else {
-        return (Vec::new(), 0, 0);
+        return (Vec::new(), 0);
     };
     let young = table(|t| {
         let m = &mut t.measure;
@@ -467,7 +467,7 @@ fn take_loops(k: usize) -> (Vec<(u32, u32, u8)>, usize, usize) {
         young
     })
     .unwrap_or(0);
-    (keys, fp, young)
+    (keys, young)
 }
 
 fn dyn_live(m: &Measure, &(i, g, bit): &(u32, u32, u8)) -> bool {
@@ -502,8 +502,7 @@ fn settle_loops(keys: &[(u32, u32, u8)], ran: Option<bool>) {
     });
 }
 
-/// Decides the pending samples `keys` at a boundary of the activation at
-/// frame `fp`: old ones are unresolved (except at turn), young ones go
+/// Decides the pending samples `keys` at a boundary of an activation: old ones are unresolved (except at turn), young ones go
 /// through one forced copied minor. After it, a sample still live was reached.
 ///
 /// A sample the minor reached only through the remembered set or another
@@ -513,10 +512,10 @@ fn settle_loops(keys: &[(u32, u32, u8)], ran: Option<bool>) {
 fn probe(
     keys: &[(u32, u32)],
     dyn_keys: &[(u32, u32, u8)],
-    fp: usize,
     late: bool,
     extra: usize,
 ) -> Option<bool> {
+    let mut asked: Vec<(u32, u32)> = Vec::new();
     let young = table(|t| {
         let m = &mut t.measure;
         let mut young = 0;
@@ -529,12 +528,12 @@ fn probe(
                 m.unresolved_from(k.0, true);
             } else {
                 s.reached = false;
+                asked.push(k);
                 young += 1;
             }
         }
         if young + extra > 0 {
             m.in_probe = true;
-            m.probe_fp = fp;
             m.probe_late = late;
             m.probes += 1;
         }
@@ -561,6 +560,7 @@ fn probe(
         }
     });
     if ran {
+        stack_only(&asked, dyn_keys);
         confirm(keys, dyn_keys, late);
     }
     let _ = with(|t| {
@@ -569,6 +569,28 @@ fn probe(
         budget(m);
     });
     Some(ran)
+}
+
+/// The samples a probe's collection left alive without a root or an object
+/// that holds them: only a word of the native stack names them. The word may
+/// be a live local or a leftover of a finished call, so the boundary is
+/// `unresolved`.
+fn stack_only(keys: &[(u32, u32)], dyn_keys: &[(u32, u32, u8)]) {
+    let _ = with(|t| {
+        let m = &mut t.measure;
+        for k in dyn_keys {
+            if dyn_live(m, k) && !m.samples[k.0 as usize].reached {
+                let site = m.samples[k.0 as usize].site;
+                m.sites.entry(site).or_default().d[(k.2 >> 1) as usize].unresolved += 1;
+                m.samples[k.0 as usize].dyn_ &= !k.2;
+            }
+        }
+        for &k in keys {
+            if m.live(k) && !m.samples[k.0 as usize].reached {
+                m.unresolved_from(k.0, false);
+            }
+        }
+    });
 }
 
 /// The confirming full of a probe (see `probe`).
@@ -631,68 +653,55 @@ fn budget(m: &mut Measure) {
     }
 }
 
-/// A copied minor reached sample `i` (now at `new`).
-pub(super) fn reached(t: &mut Table, i: u32, new: usize) {
+/// The trace of every root but the native stack marked sample `i`, the object
+/// at `addr`. A young collection takes old objects as alive, so the holder is
+/// `other` and a full confirms it (`life::minor_decides`).
+pub(super) fn rooted(t: &mut Table, i: u32, addr: usize, young: bool) {
     let in_probe = t.measure.in_probe;
-    let fp = t.measure.probe_fp;
     let Some(s) = t.measure.samples.get_mut(i as usize) else {
         return;
     };
-    s.addr = new;
-    if !crate::arena::pointer_in_nursery(new) {
-        s.old = true;
+    if s.addr != addr || s.next == DONE {
+        return;
     }
-    if in_probe && !s.reached {
+    if !young {
+        s.rooted = true;
+    } else if in_probe && !s.reached {
         s.reached = true;
-        let (phase, frame) = crate::gc::diagnostic_hooks::life_holder();
-        let phase = phase.unwrap_or("");
-        s.holder = if phase.contains("native") {
-            match frame {
-                Some((_, _, slot)) if fp != 0 && slot < fp + 16 => 0,
-                _ => 1,
-            }
-        } else if phase.contains("shadow") {
-            2
-        } else if phase.contains("global") {
-            3
-        } else if phase.contains("remembered") {
-            4
-        } else if phase.contains("worklist") {
-            5
-        } else {
-            6
-        };
-    }
-    if s.old {
-        // A minor never sees it again: its claim leaves the table.
-        t.claims.remove(&new);
+        s.holder = 6;
     }
 }
 
-/// A copied minor did not reach sample `i`: dead from its next boundary on.
-pub(super) fn died(t: &mut Table, i: u32) {
+/// The page pass of the running collection frees the object of sample `i`:
+/// dead from its next boundary on.
+pub(super) fn died(t: &mut Table, i: u32, addr: usize) {
     let m = &mut t.measure;
-    if m.samples.get(i as usize).is_some_and(|s| s.next != DONE) {
+    if m.samples
+        .get(i as usize)
+        .is_some_and(|s| s.addr == addr && s.next != DONE)
+    {
         let late = m.in_probe && m.probe_late;
         m.dead_from(i, late);
     }
 }
 
-/// An unobserved collection dropped sample `i`'s claim.
-pub(super) fn dropped(t: &mut Table, i: u32) {
-    let m = &mut t.measure;
-    if m.samples.get(i as usize).is_some_and(|s| s.next != DONE) {
-        m.unresolved_from(i, false);
+/// The object of sample `i` is old after the running collection: a young one
+/// decides nothing about it any more.
+pub(super) fn aged(t: &mut Table, i: u32, addr: usize) {
+    if let Some(s) = t.measure.samples.get_mut(i as usize)
+        && s.addr == addr
+    {
+        s.old = true;
     }
 }
 
-/// A synchronous full has complete marks: an unmarked old sample is dead
-/// from its next boundary on; in the turn's own full, a marked one waiting
-/// for the turn is alive at it.
+/// A synchronous full has complete marks: an unmarked old sample is dead from
+/// its next boundary on; in the turn's own full, one waiting for the turn is
+/// alive at it when a root or an object holds it ([`rooted`]) and unresolved
+/// when only a word of the native stack names it.
 pub(super) fn full_marked() {
     super::life_regions::full_marked();
     let _ = with(|t| {
-        t.full_pending = true;
         let m = &mut t.measure;
         // A probe's confirming full: its weakly reached samples, young or old.
         let late = m.probe_late;
@@ -701,13 +710,14 @@ pub(super) fn full_marked() {
                 continue;
             }
             let addr = m.samples[i as usize].addr;
-            if super::life::full_alive(addr) {
-                m.confirm_alive += 1;
-            } else {
+            if !super::life::full_alive(addr) {
                 m.confirm_dead += 1;
                 m.dead_from(i, late);
-                // Its claim leaves the table (the index is reused).
-                t.claims.remove(&addr);
+            } else if m.samples[i as usize].rooted {
+                m.confirm_alive += 1;
+            } else {
+                m.confirm_unres += 1;
+                m.unresolved_from(i, false);
             }
         }
         let turn_full = !m.full.is_empty();
@@ -715,16 +725,20 @@ pub(super) fn full_marked() {
         m.full.clear();
         for i in 0..m.samples.len() as u32 {
             let s = m.samples[i as usize];
+            m.samples[i as usize].rooted = false;
             if s.next == DONE || !s.old {
                 continue;
             }
-            let marked = super::life::full_alive(s.addr);
-            if !marked {
+            if !super::life::full_alive(s.addr) {
                 m.dead_from(i, false);
             } else if turn_full && s.next as usize == TURN {
-                m.samples[i as usize].holder = 6;
-                m.alive_at(i, TURN, false);
-                m.release(i);
+                if s.rooted {
+                    m.samples[i as usize].holder = 6;
+                    m.alive_at(i, TURN, false);
+                    m.release(i);
+                } else {
+                    m.unresolved_from(i, false);
+                }
             }
         }
     });
@@ -824,6 +838,7 @@ pub extern "C" fn perry_life_birth(bits: i64, site: i64, loop_id: i64, fp: usize
             r#gen,
             old: !crate::arena::pointer_in_nursery(addr),
             reached: false,
+            rooted: false,
             holder: 6,
             dyn_: 0,
         };
@@ -846,16 +861,18 @@ pub extern "C" fn perry_life_birth(bits: i64, site: i64, loop_id: i64, fp: usize
             if b as usize != TURN {
                 m.unresolved_from(i, true);
             }
-        } else {
-            t.claims.insert(
-                addr,
-                Claim {
-                    site: 0,
-                    len: 0,
-                    state: State::Probe(i),
-                },
-            );
         }
+        t.claims.insert(
+            addr,
+            Claim {
+                site: 0,
+                len: 0,
+                old: false,
+                held: false,
+                counted: false,
+                state: State::Probe(i),
+            },
+        );
         if keep() {
             let slot = Box::new(bits);
             crate::gc::js_gc_register_global_root(&*slot as *const u64 as i64);
@@ -970,9 +987,9 @@ pub extern "C" fn perry_life_iter(loop_id: i64, fp: usize) {
         k
     })
     .flatten();
-    let (dyn_keys, _, dyn_young) = match k {
+    let (dyn_keys, dyn_young) = match k {
         Some(k) => take_loops(k),
-        None => (Vec::new(), 0, 0),
+        None => (Vec::new(), 0),
     };
     let keys = table(|t| {
         let m = &mut t.measure;
@@ -1000,7 +1017,7 @@ pub extern "C" fn perry_life_iter(loop_id: i64, fp: usize) {
     .unwrap_or_default();
     // One collection decides this iteration's own-function samples and the
     // dynamic boundaries ending here.
-    let ran = probe(&keys, &dyn_keys, fp, false, dyn_young);
+    let ran = probe(&keys, &dyn_keys, false, dyn_young);
     settle_loops(&dyn_keys, ran);
     if keys.is_empty() {
         return;
@@ -1033,7 +1050,7 @@ pub extern "C" fn perry_life_turn() {
     end_loops(0);
     // Iteration-pending samples with no activation: the turn ended their loop.
     let root = table(|t| std::mem::take(&mut t.measure.root)).unwrap_or_default();
-    probe(&root, &[], 0, true, 0);
+    probe(&root, &[], true, 0);
     let _ = table(|t| {
         let m = &mut t.measure;
         for &k in &root {
@@ -1045,7 +1062,7 @@ pub extern "C" fn perry_life_turn() {
         }
     });
     let turn = table(|t| std::mem::take(&mut t.measure.turn)).unwrap_or_default();
-    probe(&turn, &[], 0, false, 0);
+    probe(&turn, &[], false, 0);
     let old = table(|t| {
         let m = &mut t.measure;
         let mut old = Vec::new();

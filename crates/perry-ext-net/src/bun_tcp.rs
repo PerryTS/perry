@@ -428,6 +428,10 @@ pub unsafe extern "C" fn js_bun_tcp_listen(options: f64) -> i64 {
     unsafe {
         let scope = TransientRootScope::enter();
         let options = scope.root_nanbox(options);
+        // Events reach a socket through the `emit` of `net`'s prototypes, and
+        // a program that imports only "bun" has no other call of this hook. It
+        // allocates, so the options are rooted first.
+        crate::native_dispatch::js_ext_net_nm_install();
         let (path, host, port) = endpoint(options.get(), true);
         let owner = scope.root_nanbox(server::new_server(
             crate::payload_io::ROUTE,
@@ -468,6 +472,8 @@ pub unsafe extern "C" fn js_bun_tcp_listen(options: f64) -> i64 {
 pub unsafe extern "C" fn js_bun_tcp_connect(options: f64) -> *mut Promise {
     let scope = TransientRootScope::enter();
     let options = scope.root_nanbox(options);
+    // See `js_bun_tcp_listen`.
+    unsafe { crate::native_dispatch::js_ext_net_nm_install() };
     let (path, host, port) = endpoint(options.get(), false);
     let owner = scope.root_nanbox(socket::new_socket(crate::payload_io::ROUTE, options.get()));
     install(owner.get(), options.get());

@@ -7,7 +7,7 @@
 //! nothing in the output said anything was wrong.
 //!
 //! The mechanism is escape analysis plus scalar replacement, not the delete
-//! representation (it reproduced identically with `PERRY_OBJECT_TOMBSTONES=0`)
+//! representation (it reproduced identically without tombstones)
 //! and not the `Ptr<Shape>` proven path (`--opt-report` says `0 selected /
 //! 1 denied`: ptr-shape rule 5 disables the whole module on a `delete`).
 //!

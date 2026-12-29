@@ -703,6 +703,10 @@ unsafe fn uint8_join(addr: usize, separator_value: f64, len: usize) -> f64 {
     let separator = if is_undefined_arg(separator_value) {
         b",".to_vec()
     } else {
+        // `ToString(separator)`: a Symbol is a TypeError, not "Symbol(…)".
+        if crate::symbol::js_is_symbol(separator_value) != 0 {
+            crate::collection_iter::throw_type_error("Cannot convert a Symbol value to a string");
+        }
         let separator = crate::value::js_jsvalue_to_string(separator_value);
         crate::string::string_as_bytes(separator as *const crate::string::StringHeader).to_vec()
     };
@@ -827,8 +831,7 @@ impl<'s> RootedUint8Buffer<'s> {
 /// per element, with its address RE-READ from the root before every call.
 ///
 /// **This is the live half of #8179.** A closure is an ordinary nursery
-/// allocation (`GC_TYPE_CLOSURE`, `GcAllocationPolicy::ArenaOrMalloc`, with a
-/// `GcMoveHookKind::ClosureDynamicProps` move hook — it both moves and dies),
+/// allocation (`GC_TYPE_CLOSURE`),
 /// and a callback handed in by a frameless caller — the arrow in
 /// `Uint8Array.prototype.map.call(u, v => v + 1)` — is reachable ONLY through
 /// a raw parameter plus the native stack, which an evacuating minor does not

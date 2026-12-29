@@ -168,10 +168,7 @@ pub(crate) fn test_set_side_deallocation_snapshot() -> (u64, u64) {
 
 mod store;
 use store::{SetStore, alloc_store};
-pub(crate) use store::{
-    finalize_owned_store, owned_element_slot_range, owned_store_moved_for_gc,
-    refresh_elements_alias,
-};
+pub(crate) use store::{finalize_owned_store, owned_element_slot_range, refresh_elements_alias};
 
 #[cfg(test)]
 thread_local! {
@@ -224,25 +221,6 @@ fn rebuild_set_index(set: *mut SetHeader) {
     unsafe {
         index::rebuild_index(set);
     }
-}
-
-pub(crate) fn set_header_moved_for_gc(old_addr: usize, new_addr: usize) {
-    if old_addr == 0 || new_addr == 0 || old_addr == new_addr {
-        return;
-    }
-    unsafe {
-        // GC_STORE_AUDIT(POINTER_FREE): ownership transferred to the live copy.
-        let old = old_addr as *mut SetHeader;
-        (*old).store = ptr::null_mut();
-        (*old).elements = ptr::null_mut();
-    }
-    SET_FOREACH_STACK.with(|stack| {
-        for addr in stack.borrow_mut().iter_mut() {
-            if *addr == old_addr {
-                *addr = new_addr;
-            }
-        }
-    });
 }
 
 #[cfg(test)]

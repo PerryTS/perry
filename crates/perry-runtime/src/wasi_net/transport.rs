@@ -208,6 +208,17 @@ pub unsafe fn write(
     let id = bind(core, link, "write")?.id.ok_or_else(|| bad("write"))?;
     super::write(id, bytes, user)
 }
+/// [`write`] of `head` and `bytes` behind it as one write.
+pub unsafe fn write_two(
+    core: *mut TransportCore,
+    link: OwnerLink,
+    head: &[u8],
+    bytes: &[u8],
+    user: u64,
+) -> NetResult<usize> {
+    // SAFETY: the caller's.
+    unsafe { write(core, link, [head, bytes].concat(), user) }
+}
 pub unsafe fn shutdown(core: *mut TransportCore, link: OwnerLink, user: u64) -> NetResult<()> {
     let id = bind(core, link, "shutdown")?
         .id

@@ -27,7 +27,7 @@ fn json_requires_and_cache_reloads_survive_deleted_sources() {
 const first = require('./data.json');
 console.log('data', first.value, first.nested[0]);
 console.log('same', require('./data.json') === first);
-const key = __dirname + '/data.json';
+const key = require('node:path').join(__dirname, 'data.json');
 first.value = 99;
 delete require.cache[key];
 const second = require('./data.json');

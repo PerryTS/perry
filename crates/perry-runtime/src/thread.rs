@@ -328,6 +328,26 @@ pub enum SerializedValue {
         captures: Vec<SerializedValue>,
     },
 
+    /// The function object of a class. Each agent has its own for the class id,
+    /// so only its evaluation state and a parent that is no plain
+    /// `Function.prototype` cross.
+    Class {
+        class_id: u32,
+        state: u64,
+        parent: Option<Box<SerializedValue>>,
+    },
+
+    /// A class object: one evaluation of a class that is evaluated anew each time
+    /// its definition runs. The receiving thread evaluates the class again with
+    /// the same parent, captured variables and static fields.
+    ClassEvaluation {
+        class_id: u32,
+        parent: Option<Box<SerializedValue>>,
+        captures: Option<Vec<SerializedValue>>,
+        /// Name, is it private, and value.
+        fields: Vec<(Vec<u8>, bool, SerializedValue)>,
+    },
+
     /// A closure capture slot that, on the source thread, held a pointer to a
     /// mutable `Box` rather than a NaN-boxed value — the shape codegen produces
     /// for every `async`-fn body local (boxed by the async-to-generator
@@ -476,6 +496,7 @@ impl SerializedValue {
 // The writer is `thread/clone_write.rs`, the reader `thread/clone_read.rs`.
 
 mod agent_slots;
+pub(crate) mod class_statics;
 mod clone_read;
 #[cfg(perry_gc_instruments)]
 mod clone_timing;
@@ -547,6 +568,20 @@ pub(crate) fn first_unsupported_transfer_type(sv: &SerializedValue) -> Option<&'
         SerializedValue::Closure { captures, .. } => {
             captures.iter().find_map(first_unsupported_transfer_type)
         }
+        SerializedValue::Class { parent, .. } => {
+            parent.as_deref().and_then(first_unsupported_transfer_type)
+        }
+        SerializedValue::ClassEvaluation {
+            parent,
+            captures,
+            fields,
+            ..
+        } => parent
+            .as_deref()
+            .into_iter()
+            .chain(captures.iter().flatten())
+            .chain(fields.iter().map(|(_, _, value)| value))
+            .find_map(first_unsupported_transfer_type),
         SerializedValue::BoxedCapture(inner) => first_unsupported_transfer_type(inner),
         SerializedValue::ScopeCapture(slots) => {
             slots.iter().find_map(first_unsupported_transfer_type)

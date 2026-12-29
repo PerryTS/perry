@@ -113,3 +113,28 @@ fn a_file_is_compared_by_its_url_and_a_specifier_by_its_text() {
     assert!(calls(&ir, EQUALS), "{ir}");
     assert!(!calls(&ir, NAMES_FILE), "{ir}");
 }
+
+/// The match arm evaluates its target through the runtime, which turns a
+/// throwing module body into a rejected promise: `import()` never throws.
+#[test]
+fn the_match_arm_evaluates_its_target_inside_the_promise() {
+    let ir = ir_of(LITERAL, &["./ui.ts"], &[("./ui.ts", "ui_ts")], false);
+    // The lines that name the target, so a failure stays readable.
+    let target: Vec<&str> = ir
+        .lines()
+        .filter(|l| l.contains("ui_ts") || l.contains("dynamic_import"))
+        .collect();
+    let arm = target
+        .iter()
+        .find(|l| {
+            (l.contains("call ") || l.contains("invoke "))
+                && l.contains("@js_module_dynamic_import_evaluate(")
+        })
+        .unwrap_or_else(|| panic!("no evaluate call in {target:#?}"));
+    assert!(arm.contains("ptr @ui_ts__init to i64"), "{arm}");
+    assert!(
+        ir.contains("ptrtoint ptr @__perry_ns_ui_ts to i64"),
+        "{target:#?}"
+    );
+    assert!(!calls(&ir, "@ui_ts__init()"), "{target:#?}");
+}

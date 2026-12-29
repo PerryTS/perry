@@ -1,10 +1,5 @@
 //! Source-level DWARF line tables under `--debug-symbols` (discussion #9856).
 //!
-//! Before this, `PERRY_DEBUG_SYMBOLS` handed clang `-g`, but Perry's IR carried
-//! no `DICompileUnit`/`DISubprogram`/`!dbg` metadata, so the object had no
-//! `.debug_line` at all and no debugger (lldb in Xcode, CodeLLDB in VS Code,
-//! gdb) could bind a `file.ts:line` breakpoint.
-//!
 //! Two halves, deliberately decoupled:
 //!
 //! 1. **Codegen drops markers.** [`mark_expr_location`] runs at the top of

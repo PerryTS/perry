@@ -461,9 +461,9 @@ pub(super) fn rsa_public_key_to_pem(public_key: &RsaPublicKey) -> Option<String>
     use rsa::pkcs8::EncodePublicKey;
 
     public_key
-        .to_public_key_pem(Default::default())
+        .to_public_key_pem(pkcs8::LineEnding::LF)
         .ok()
-        .or_else(|| public_key.to_pkcs1_pem(Default::default()).ok())
+        .or_else(|| public_key.to_pkcs1_pem(pkcs8::LineEnding::LF).ok())
         .map(|pem| pem.to_string())
 }
 
@@ -1201,7 +1201,7 @@ unsafe fn jwk_rsa_private_to_pem(jwk: &Jwk) -> Option<String> {
     let [n, e, d, p, q] = jwk.read([b"n", b"e", b"d", b"p", b"q"]);
     let primes = [&p.uint()?, &q.uint()?];
     let key = rsa_private_key_from_components(&n.uint()?, &e.uint()?, &d.uint()?, &primes)?;
-    key.to_pkcs8_pem(Default::default())
+    key.to_pkcs8_pem(pkcs8::LineEnding::LF)
         .ok()
         .map(|pem| pem.to_string())
 }

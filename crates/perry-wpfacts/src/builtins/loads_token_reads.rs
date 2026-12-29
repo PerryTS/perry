@@ -301,7 +301,7 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 None => {
                     global_shaped_read(m, t, key, dst);
                 }
-                // PN151 what-if (env PERRY_PN151_GLOBVAL=1): the global
+                // PN151: the global
                 // object's own value properties (ECMA-262 19.1). NaN and
                 // Infinity are numbers, undefined is undefined; all three are
                 // {writable:false, configurable:false} (perry-runtime

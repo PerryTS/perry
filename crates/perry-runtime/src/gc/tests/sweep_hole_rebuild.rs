@@ -84,15 +84,6 @@ fn synchronous_full() {
     ));
 }
 
-fn hole_listed(planted: &Planted) -> bool {
-    let taken = super::super::old_free::old_free_take(planted.hole_size, None);
-    if let Some(user) = taken {
-        // Put it back so the sweep's accounting is left as found.
-        super::super::old_free::old_free_push_for_test(user, planted.hole_size);
-    }
-    taken == Some(planted.hole_user)
-}
-
 /// Root 4.5 blocks of old strings except two ADJACENT 200-byte ones in the
 /// second block, which die. Returns the roots and the two dead objects.
 unsafe fn plant_adjacent_pair() -> (Vec<Box<u64>>, (usize, usize), (usize, usize)) {

@@ -15,7 +15,7 @@
 
 use std::collections::HashSet;
 
-use super::classes::{GEOM, PAGE, SMALL_CLASSES};
+use super::classes::{GEOM, SMALL_CLASSES};
 use super::large::{L_AGE, L_MARK, LARGE_HDR, run_pages, run_state};
 use super::page::{F_PINNED, F_QUEUED, Page};
 use super::region::{

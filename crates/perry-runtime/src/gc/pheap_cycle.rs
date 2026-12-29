@@ -57,6 +57,8 @@ pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
         verify_marks_after_trace();
     }
     keep_unmarked_pins();
+    #[cfg(perry_gc_instruments)]
+    super::diagnostic_hooks::life_sweep(false);
     let mut dead_objects = 0u64;
     crate::pheap::for_each_dead_finalizable(&mut |cell| unsafe {
         #[cfg(feature = "pheap-audit")]
@@ -72,7 +74,8 @@ pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
     #[cfg(feature = "pheap-audit")]
     crate::pheap::audit::before_page_pass("full");
     crate::pheap::finish_full();
-    super::noroots::live_line("full");
+    #[cfg(feature = "pheap-audit")]
+    super::noroots::collection_ended();
     crate::pheap::verify_after_collection();
     let live = crate::pheap::used_bytes();
     PagedFullStats {
@@ -322,6 +325,10 @@ pub(super) fn reconstruct_remembered() {
     if !crate::pheap::ALL_CELLS_PAGED || crate::pheap::collection_off() {
         return;
     }
+    #[cfg(test)]
+    if super::remembered::arming_walk_sabotage::skipping_every_block() {
+        return;
+    }
     let parents = old_parents();
     let young_now = |word: u64| {
         let user = word_addr(word);
@@ -390,7 +397,7 @@ pub(super) fn young_roots(valid_ptrs: &super::mark::ValidPointerSet) {
 /// THE NURSERY POLICY'S READINGS. Main's copying minor ends by telling its
 /// policy what it measured (gc/copying.rs, after its collection): the young
 /// survival (the pacing latch for fulls; not reported here, see
-/// `feed_nursery_policy_inner`), the old-reclaim request, the
+/// the body), the old-reclaim request, the
 /// surviving objects' mean size (the cap's object denomination), the minor's
 /// fixed cost against the mutator interval, and the influx (the cap scale).
 /// The young collection reports the other readings, in the same order, so the
@@ -398,45 +405,7 @@ pub(super) fn young_roots(valid_ptrs: &super::mark::ValidPointerSet) {
 /// Eden's live bytes = the cells born since the last collection that were
 /// reached (they all stay young: one survival promotes nothing); the first
 /// round's live bytes = the survivors reached again (promoted now).
-fn young_trace() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *crate::once_init::get_or_init(&ON, || crate::gc::env_flag_enabled("PHEAP_YOUNG_TRACE"))
-}
-
 fn feed_nursery_policy(entry_cap: usize) {
-    if !young_trace() {
-        return feed_nursery_policy_inner(entry_cap);
-    }
-    let o = crate::pheap::young_outcome();
-    let before = super::tenuring::young_trace_state();
-    feed_nursery_policy_inner(entry_cap);
-    eprintln!(
-        "[young] win={} cap={} full_window={} entry_surv={} new_live={}/{} large_new={} promoted={}/{} large_prom={} traced={}/{} remset={} pages={}/{} pool={} old={} next={} reads={}/{} | before: {before} | after: {}",
-        o.allocated_bytes,
-        entry_cap,
-        o.allocated_bytes != 0 && o.allocated_bytes >= entry_cap,
-        o.entry_survivor_bytes,
-        o.new_live_bytes,
-        o.new_live_cells,
-        o.large_new_bytes,
-        o.promoted_bytes,
-        o.promoted_cells,
-        o.large_promoted_bytes,
-        o.traced_cells,
-        o.traced_slots,
-        o.remset_len,
-        o.pages_passed,
-        o.pages_freed,
-        o.pool_pages,
-        crate::pheap::old_bytes(),
-        super::tenuring::scavenge_nursery_cap_effective_bytes(),
-        crate::pheap::young_reads()[0],
-        crate::pheap::young_reads()[1],
-        super::tenuring::young_trace_state(),
-    );
-}
-
-fn feed_nursery_policy_inner(entry_cap: usize) {
     let o = crate::pheap::young_outcome();
     let survived = o.new_live_bytes + o.promoted_bytes;
     // NOT REPORTED: the young survival. Main's copying minor arms the retaining
@@ -473,6 +442,8 @@ fn finish_young(dead_owners_pruned: bool) -> PagedFullStats {
         // an old cell that names a young cell the trace did not reach.
         verify_marks_after_trace();
     }
+    #[cfg(perry_gc_instruments)]
+    super::diagnostic_hooks::life_sweep(true);
     let mut dead_objects = 0u64;
     crate::pheap::for_each_dead_finalizable(&mut |cell| unsafe {
         #[cfg(feature = "pheap-audit")]
@@ -489,7 +460,8 @@ fn finish_young(dead_owners_pruned: bool) -> PagedFullStats {
     #[cfg(feature = "pheap-audit")]
     crate::pheap::audit::before_page_pass("young");
     crate::pheap::finish_young();
-    super::noroots::live_line("young");
+    #[cfg(feature = "pheap-audit")]
+    super::noroots::collection_ended();
     crate::pheap::verify_after_collection();
     feed_nursery_policy(entry_cap);
     // The policy has set the next window's limit; free regions

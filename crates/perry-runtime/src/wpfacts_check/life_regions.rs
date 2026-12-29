@@ -12,19 +12,17 @@
 //! flushes the census (the pending inline burst, the inline slow call) and then
 //! reads the number, so an instance's inside set is the objects numbered
 //! between its start and its end. Every numbered object is tracked by address
-//! (moved by the copied minor's reach, dropped when a minor does not reach it,
-//! moved by the old-page evacuation, dropped by a full's sweep).
+//! (nothing moves) until the page pass of a collection frees it.
 //!
-//! Decision at the end, for a sampled instance: one forced copied minor at that
-//! point (shared by every instance ending there); a tracked inside object still
-//! present was reached (survivor; holder = the walk phase of the reach) when the
-//! walk reached it from a root (`life::minor_decides`). An inside object reached
-//! only through the remembered set or another object (a dead, uncollected old
-//! object may hold it), and an old inside object the minor did not reach
-//! (promoted by a collection inside the instance, or born old), are decided by
-//! one synchronous full at the same point (its mark); with fulls off
-//! (`PERRY_LIFE_REGIONS_FULL=0`), or a full that is not observed, the instance
-//! is `unresolved`, as with any collection the hooks did not observe. Never guessed.
+//! Decision at the end, for a sampled instance: one forced young collection at
+//! that point (shared by every instance ending there) frees what nothing names.
+//! For a tracked inside object still present, and for an old one, one
+//! synchronous full at the same point decides: held by a root or an object
+//! (`life.rs`): survivor. Named by a word of the native stack only: the
+//! instance is `unresolved`, because the word may be a live local or a
+//! leftover, and so it is with fulls off (`PERRY_LIFE_REGIONS_FULL=0`) or a
+//! full that is not observed, and with an object of compiled code that the
+//! census did not number ([`unseen`]). Never guessed.
 //! Confirming fulls are budgeted outermost first (`CONFIRM_*`, printed in `#totals`
 //! as `confirm_budget`); over the budget the instance is `unresolved`.
 //! `PERRY_LIFE_REGIONS_CONFIRM=all`: no budget.
@@ -63,8 +61,10 @@ struct Ent {
     bytes: u32,
     /// The minor that last reached it (0: none).
     reached: u32,
-    /// The full whose marks found it alive (0: none).
+    /// The full that found it held by a root or an object (0: none).
     full_alive: u32,
+    /// The full whose trace marked it before the stack scan (0: none).
+    rooted: u32,
     holder: u8,
 }
 
@@ -134,20 +134,17 @@ struct Reg {
     bytes: u64,
     before_bytes: u64,
     young: HashMap<usize, Ent>,
-    from: HashMap<usize, Ent>,
     old: BTreeMap<u64, (usize, Ent)>,
     old_addr: HashMap<usize, u64>,
     minor_id: u32,
     full_id: u32,
-    synced: u64,
-    full_pending: bool,
-    in_minor: bool,
     in_probe: bool,
-    probe_fp: usize,
     last_born: Option<(usize, Option<u32>)>,
     stats: HashMap<(u8, u64), Stat>,
     bs: Vec<ByteSample>,
     orphan_bs: u64,
+    /// Births the census did not number ([`unseen`]).
+    unseen: u64,
     rng: u64,
     global_shift: u32,
     decisions: u64,
@@ -159,8 +156,6 @@ struct Reg {
     confirm_fulls: u64,
     confirm_unres: u64,
     confirm_ns: u64,
-    unobserved: u64,
-    born_in_minor: u64,
     probe_ns: u64,
     start: Option<std::time::Instant>,
     turns: u64,
@@ -374,33 +369,17 @@ impl Reg {
         self.stack.push(inst);
     }
 
-    /// A collection the hooks did not observe ran: tracked objects may be
-    /// freed (addresses reused), so every open instance is unresolved.
-    fn sync(&mut self) {
-        let now = count();
-        if now == self.synced {
-            return;
-        }
-        if !(self.full_pending && now == self.synced + 1) {
-            self.unobserved += 1;
-            for i in &mut self.stack {
-                i.unresolved = true;
-            }
-            self.young.clear();
-            self.old.clear();
-            self.old_addr.clear();
-        }
-        self.full_pending = false;
-        self.synced = now;
-    }
-
     fn untrack_old(&mut self, addr: usize) -> Option<Ent> {
         let seq = self.old_addr.remove(&addr)?;
         self.old.remove(&seq).map(|(_, e)| e)
     }
 
     fn track(&mut self, addr: usize, e: Ent) {
-        if crate::arena::pointer_in_nursery(addr) {
+        self.place(addr, e, crate::arena::pointer_in_nursery(addr));
+    }
+
+    fn place(&mut self, addr: usize, e: Ent, young: bool) {
+        if young {
             self.young.insert(addr, e);
         } else {
             self.untrack_old(addr);
@@ -416,7 +395,6 @@ fn ensure_started() {
     let _ = with(|r| {
         if !r.started {
             r.started = true;
-            r.synced = count();
             r.start = Some(std::time::Instant::now());
             r.global_shift = knob("PERRY_LIFE_REGIONS_SHIFT")
                 .and_then(|v| v.parse().ok())
@@ -435,10 +413,6 @@ pub(crate) fn born(addr: usize, bytes: u32, n: u32) {
             r.before_bytes += bytes as u64;
             return;
         }
-        if r.in_minor {
-            r.born_in_minor += 1;
-            return;
-        }
         r.seq += 1;
         r.cnt += 1;
         r.bytes += bytes as u64;
@@ -447,6 +421,7 @@ pub(crate) fn born(addr: usize, bytes: u32, n: u32) {
             bytes,
             reached: 0,
             full_alive: 0,
+            rooted: 0,
             holder: 6,
         };
         r.track(addr, e);
@@ -474,128 +449,100 @@ pub(crate) fn born(addr: usize, bytes: u32, n: u32) {
     }
 }
 
-/// The old-page evacuation moved the object at `old` to `new` (whose fresh
-/// header the census just numbered as a birth: taken back).
-pub(crate) fn evacuated(old: usize, new: usize, total: u32) {
+/// Compiled code gave birth to an object the allocation census did not number
+/// (its inline path takes cells of the page heap, which no census walk reads):
+/// no open instance knows its inside set, so none of them gets a verdict.
+pub(crate) fn unseen() {
+    let _ = with(|r| {
+        r.unseen += 1;
+        for i in &mut r.stack {
+            i.unresolved = true;
+        }
+    });
+}
+
+/// The trace of every root but the native stack has ended.
+pub(super) fn roots_marked(young: bool) {
     let _ = with(|r| {
         if !r.started {
             return;
         }
-        if let Some((addr, sample)) = r.last_born.take()
-            && addr == new
-        {
-            r.cnt -= 1;
-            r.bytes -= total as u64;
-            r.untrack_old(new);
-            if let Some(i) = sample {
-                if let Some(top) = r.stack.last_mut() {
-                    top.bs.retain(|&b| b != i);
+        if young {
+            r.minor_id += 1;
+        }
+        let (minor, full) = (r.minor_id, r.full_id + 1);
+        let mark = |addr: usize, e: &mut Ent| {
+            if super::life::full_alive(addr) {
+                if young {
+                    e.reached = minor;
+                    e.holder = 6;
+                } else {
+                    e.rooted = full;
                 }
-                r.bs[i as usize].n = 0;
+            }
+        };
+        for (addr, e) in r.young.iter_mut() {
+            mark(*addr, e);
+        }
+        // An old object carries its mark through a young collection.
+        if !young {
+            for (addr, e) in r.old.values_mut() {
+                mark(*addr, e);
             }
         }
-        // A tenured nursery object (or an old one) moves to the old arena.
-        if let Some(e) = r.young.remove(&old).or_else(|| r.untrack_old(old)) {
-            r.track(new, e);
-        }
     });
 }
 
-pub(super) fn before_minor() {
+/// The page pass of the running collection comes next: it frees every tracked
+/// object without a mark. One that only a word of the native stack names keeps
+/// the holder `other`, which no young collection decides.
+pub(super) fn swept(young: bool) {
     let _ = with(|r| {
-        r.sync();
-        r.in_minor = true;
-        r.minor_id += 1;
-        r.from = std::mem::take(&mut r.young);
+        if !r.started {
+            return;
+        }
+        let minor = r.minor_id;
+        for (addr, mut e) in std::mem::take(&mut r.young) {
+            if !super::life::full_alive(addr) {
+                continue;
+            }
+            if young && e.reached != minor {
+                e.reached = minor;
+                e.holder = 6;
+            }
+            // Every object a full keeps is old after it.
+            let stays = young && super::life::stays_young(addr);
+            r.place(addr, e, stays);
+        }
+        if !young {
+            let dead: Vec<usize> = (r.old.values())
+                .filter(|(addr, _)| !super::life::full_alive(*addr))
+                .map(|(addr, _)| *addr)
+                .collect();
+            for addr in dead {
+                r.untrack_old(addr);
+            }
+        }
     });
 }
 
-pub(super) fn reached(old: usize, new: usize) {
-    let hit = with(|r| {
-        if let Some(e) = r.from.remove(&old) {
-            Some((e, r.in_probe, r.probe_fp))
-        } else if let Some(&seq) = r.old_addr.get(&old) {
-            // A young-large or in-place promoted object (`old == new`).
-            r.old.get(&seq).map(|(_, e)| (*e, r.in_probe, r.probe_fp))
-        } else {
-            None
-        }
-    })
-    .flatten();
-    let Some((mut e, in_probe, fp)) = hit else {
-        return;
-    };
-    e.holder = if in_probe { holder(fp) } else { 6 };
-    let _ = with(|r| {
-        e.reached = r.minor_id;
-        if old != new {
-            r.untrack_old(old);
-        }
-        r.track(new, e);
-    });
-}
-
-fn holder(fp: usize) -> u8 {
-    let (phase, frame) = crate::gc::diagnostic_hooks::life_holder();
-    let phase = phase.unwrap_or("");
-    if phase.contains("native") {
-        match frame {
-            Some((_, _, slot)) if fp != 0 && slot < fp + 16 => 0,
-            _ => 1,
-        }
-    } else if phase.contains("shadow") {
-        2
-    } else if phase.contains("global") {
-        3
-    } else if phase.contains("remembered") {
-        4
-    } else if phase.contains("worklist") {
-        5
-    } else {
-        6
-    }
-}
-
-pub(super) fn after_minor() {
-    let _ = with(|r| {
-        // Every young object the minor did not reach is freed.
-        r.from.clear();
-        r.in_minor = false;
-        r.synced = count();
-    });
-}
-
-/// A synchronous full has complete marks: an unmarked old object is freed,
-/// a marked one is alive (its full id).
+/// A synchronous full has complete marks. A tracked object it marked before
+/// the stack scan is alive (its full id); one it marked after it has only a
+/// stack word, and its instance stays unresolved.
 pub(super) fn full_marked() {
     let _ = with(|r| {
         if !r.started {
             return;
         }
         r.full_id += 1;
-        r.full_pending = true;
         let id = r.full_id;
-        // A young inside object a probe minor reached through the remembered
-        // set or another object waits for this mark (`life::minor_decides`).
-        r.young.retain(|addr, e| {
-            let alive = super::life::full_alive(*addr);
-            if alive {
+        let rooted = |e: &mut Ent| {
+            if e.rooted == id {
                 e.full_alive = id;
             }
-            alive
-        });
-        let mut dead = Vec::new();
-        for (seq, (addr, e)) in r.old.iter_mut() {
-            if super::life::full_alive(*addr) {
-                e.full_alive = id;
-            } else {
-                dead.push((*seq, *addr));
-            }
-        }
-        for (seq, addr) in dead {
-            r.old.remove(&seq);
-            r.old_addr.remove(&addr);
-        }
+        };
+        r.young.values_mut().for_each(rooted);
+        r.old.values_mut().for_each(|(_, e)| rooted(e));
     });
 }
 
@@ -615,11 +562,10 @@ fn budget(r: &mut Reg) {
     }
 }
 
-/// Ends the instances `stack[k..]` (inner first) at the frame `fp`.
-fn end_from(k: usize, fp: usize) {
+/// Ends the instances `stack[k..]` (inner first).
+fn end_from(k: usize) {
     crate::arena::alloc_life::sync_point();
     let Some((insts, need)) = with(|r| {
-        r.sync();
         if k >= r.stack.len() {
             return None;
         }
@@ -637,7 +583,6 @@ fn end_from(k: usize, fp: usize) {
     if need {
         let _ = with(|r| {
             r.in_probe = true;
-            r.probe_fp = fp;
         });
         let before = count();
         crate::gc::gc_collect_minor();
@@ -645,7 +590,6 @@ fn end_from(k: usize, fp: usize) {
         probe_minor = with(|r| {
             r.in_probe = false;
             r.minors += 1;
-            r.sync();
             if ran { r.minor_id } else { 0 }
         })
         .unwrap_or(0);
@@ -727,7 +671,6 @@ fn end_from(k: usize, fp: usize) {
                 s.confirm_fulls += 1;
                 s.confirm_ns += full_ns;
             }
-            r.sync();
             if r.full_id != id {
                 r.full_id
             } else {
@@ -925,7 +868,7 @@ pub(super) fn loop_start(id: u64, fp: usize) {
     // the one before).
     if let Some(k) = find(fp, |i| i.kind == LOOP && i.id == id) {
         let _ = with(|r| r.stats.entry((LOOP, id)).or_default().restarted += 1);
-        end_from(k, fp);
+        end_from(k);
     }
     let _ = with(|r| r.open(LOOP, id, fp));
 }
@@ -933,14 +876,14 @@ pub(super) fn loop_start(id: u64, fp: usize) {
 pub(super) fn ret(fp: usize) {
     ensure_started();
     if let Some(k) = find(fp, |i| i.kind == BODY) {
-        end_from(k, fp);
+        end_from(k);
     }
 }
 
 pub(super) fn iter(id: u64, fp: usize) {
     ensure_started();
     if let Some(k) = find(fp, |i| i.kind == LOOP && i.id == id) {
-        end_from(k, fp);
+        end_from(k);
     }
 }
 
@@ -948,12 +891,12 @@ pub(super) fn iter(id: u64, fp: usize) {
 /// iterations open: everything opened after it ends here.
 pub(super) fn catch(acts: usize, loops: usize, fp: usize) {
     ensure_started();
-    end_from(1 + acts + loops, fp);
+    end_from(1 + acts + loops);
 }
 
 pub(super) fn turn() {
     ensure_started();
-    end_from(0, 0);
+    end_from(0);
     let _ = with(|r| {
         // No open instance holds an object born before this point.
         r.young.clear();
@@ -1038,7 +981,7 @@ fn write(r: &mut Reg, exit: bool) {
     }
     let elapsed = r.start.map_or(0, |s| s.elapsed().as_nanos() as u64);
     out.push_str(&format!(
-        "#totals\tinterval={}\tborn_objects={}\tborn_bytes={}\tbefore_bytes={}\tturns={}\tturn_bytes={}\ttail_bytes={}\texit={}\tdecisions={}\tminors={}\tfulls={}\tfulls_unseen={}\tconfirm_fulls={}\tconfirm_unres={}\tconfirm_budget={}\tunobserved={}\tborn_in_minor={}\tbusy={}\torphan_bs={}\tglobal_shift={}\tprobe_ns={}\telapsed_ns={elapsed}\n",
+        "#totals\tinterval={}\tborn_objects={}\tborn_bytes={}\tbefore_bytes={}\tturns={}\tturn_bytes={}\ttail_bytes={}\texit={}\tdecisions={}\tminors={}\tfulls={}\tfulls_unseen={}\tconfirm_fulls={}\tconfirm_unres={}\tconfirm_budget={}\tbusy={}\torphan_bs={}\tunseen_births={}\tglobal_shift={}\tprobe_ns={}\telapsed_ns={elapsed}\n",
         crate::arena::alloc_life::interval(),
         r.cnt,
         r.bytes,
@@ -1058,10 +1001,9 @@ fn write(r: &mut Reg, exit: bool) {
         } else {
             format!("n0:{CONFIRM_N0},r:{CONFIRM_R},global:outermost,global_ns:{CONFIRM_GLOBAL_NS}")
         },
-        r.unobserved,
-        r.born_in_minor,
         BUSY.load(Ordering::Relaxed),
         r.orphan_bs,
+        r.unseen,
         r.global_shift,
         r.probe_ns,
     ));

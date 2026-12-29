@@ -6,9 +6,9 @@ const INTERVAL: usize = 4096;
 const BIRTHS: usize = 200_000;
 const TOTAL: usize = (GC_HEADER_SIZE + 40 + 7) & !7;
 
-/// One birth the way codegen's inline allocator places it: bump the inline
-/// state's offset when the next offset stays within the limit it loads from
-/// memory, else `js_inline_arena_slow_alloc`.
+/// One birth the way generated code places it: bump the class state of the
+/// size when the cell stays within the open run, else
+/// `js_inline_arena_slow_alloc`.
 unsafe fn inline_birth(state: *mut InlineArenaState) {
     let at = (*state).offset;
     let raw = if !(*state).data.is_null() && at + TOTAL <= (*state).size {
@@ -35,14 +35,15 @@ fn inline_samples(sabotage: u8) -> (u64, u64, u64) {
     let o = out.clone();
     tests::run_with_fresh_arenas(move || unsafe {
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let state = js_inline_arena_state();
-        sync_inline_arena_state();
+        let class = crate::pheap::class_of(TOTAL);
+        assert_eq!(crate::pheap::cell_bytes(class), TOTAL, "the bump is a cell");
+        let state = crate::pheap::class_state(class).cast::<InlineArenaState>();
+        // A run opened before the sampler was on keeps its births to itself.
+        crate::pheap::retire_all();
         alloc_sample::set_test_interval(INTERVAL, sabotage);
-        refresh_inline_allocation_limit();
         for _ in 0..BIRTHS {
             inline_birth(state);
         }
-        sync_inline_arena_state();
         *o.lock().unwrap() = alloc_sample::test_counts();
         alloc_sample::set_test_interval(0, 0);
     });

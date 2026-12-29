@@ -182,9 +182,8 @@ fn test_7187_without_the_reconstruct_the_unarmed_edge_is_uncovered() {
     clear_marks();
     let _window = UnarmedWindowGuard::open();
 
-    let (_old, fields, young) = unsafe { born_old_parent_with_young_child() };
-    let slot_page = crate::arena::generation_page_for_addr(fields as usize);
-    assert_eq!(remembered_dirty_page_count(), 0);
+    let (old, _fields, young) = unsafe { born_old_parent_with_young_child() };
+    assert_parent_not_remembered(old, "the unarmed store lists nothing");
 
     // Suppress the reconstruct by marking this thread as already-reconstructed
     // WITHOUT having reconstructed — the one thing the production path can
@@ -200,9 +199,9 @@ fn test_7187_without_the_reconstruct_the_unarmed_edge_is_uncovered() {
         "sabotage arm must actually suppress the reconstruct"
     );
     assert!(
-        !old_page_has_recorded_slot(slot_page),
+        !parent_remembered(old),
         "with the reconstruct suppressed the unarmed edge must stay uncovered \
-         — if this page is dirty, something else is covering it and the \
+         — if the parent is listed, something else is covering it and the \
          positive test above proves nothing"
     );
     assert_eq!(
@@ -326,7 +325,7 @@ fn test_11549_arming_walk_that_skips_old_blocks_loses_the_edge() {
     clear_marks();
     let _window = UnarmedWindowGuard::open();
 
-    let (slot_page, _young) = arming_walk_fixture();
+    let (old, _young) = arming_walk_fixture();
     let _sabotage = crate::gc::remembered::arming_walk_sabotage::Guard::arm();
     let valid_ptrs = build_valid_pointer_set();
     let _ = mark_remembered_set_roots(&valid_ptrs);
@@ -335,9 +334,9 @@ fn test_11549_arming_walk_that_skips_old_blocks_loses_the_edge() {
     assert_eq!(census.reconstructs, 1, "the reconstruct must still run");
     assert_eq!(census.objects_walked, 0, "sabotage must skip every block");
     assert!(
-        !old_page_has_recorded_slot(slot_page),
-        "with every block skipped the edge must be uncovered — if the page is \
-         dirty, something other than the walk covers it and the positive test \
+        !parent_remembered(old),
+        "with every block skipped the edge must be uncovered — if the parent \
+         is listed, something other than the walk covers it and the positive test \
          proves nothing"
     );
 

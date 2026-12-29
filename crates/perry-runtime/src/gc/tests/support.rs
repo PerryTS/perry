@@ -544,7 +544,6 @@ pub(super) fn reset_copying_nursery_runtime_test_state() {
     // earlier pinning test would otherwise leave every later copying test
     // running the preflight — masking the skip path entirely. Callers hold
     // the copying-nursery isolation lock, so this reset is not racy.
-    crate::gc::test_reset_young_pin_latch();
     activate_malloc_registry_for_tests();
     crate::object::test_clear_transition_cache_root();
     crate::object::test_clear_object_cache_roots();
@@ -906,11 +905,6 @@ pub(super) fn remembered_coverage_pages() -> Vec<usize> {
 
 pub(super) fn remembered_coverage_page_count() -> usize {
     remembered_coverage_pages().len()
-}
-
-/// Is `page` covered by a recorded slot or an owner entry?
-pub(super) fn old_page_has_recorded_slot(page: usize) -> bool {
-    remembered_coverage_pages().contains(&page)
 }
 
 /// Drop the recorded slots of one page (a fixture premise: nothing covers it).

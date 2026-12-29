@@ -174,7 +174,7 @@ const _: () = assert!(GC_TENURING_SURVIVALS_MAX <= GC_MAX_PROMOTION_AGE + 1);
 /// nothing about lifetime.
 ///
 /// Measured on the compiled claude-code TUI, 4 streamed turns in one process,
-/// both arms from one binary via `PERRY_GC_TENURING_SURVIVALS` (3300-char):
+/// both arms from one binary (3300-char):
 ///
 /// | | adaptive | pinned S=2 |
 /// |---|---|---|
@@ -431,18 +431,6 @@ impl FixedCostClock {
         }
     }
 
-    /// Work that is neither minor nor program ran after the last reading
-    /// closed: the next mutator interval starts at `now`.
-    fn mutator_restarted(self, now: u64) -> Self {
-        match self.last_end_ns {
-            Some(_) => FixedCostClock {
-                last_end_ns: Some(now),
-                ..self
-            },
-            None => self,
-        }
-    }
-
     /// The reading of the minor in progress finishing at `now`:
     /// `(fixed_ns, minor_ns, mutator_ns)`. Fixed is the minor's time less its
     /// survivor drains and its page returns.
@@ -519,71 +507,6 @@ thread_local! {
     static OCCUPANCY_MAX_TEST_OVERRIDE: Cell<Option<u8>> = const { Cell::new(None) };
 }
 
-/// The survivals threshold the next copying minor should promote at:
-/// `next_age >= tenuring_survivals()` tenures. In `1..=4`; 4 is the
-/// original fixed policy, 1 promotes every live nursery object on first
-/// copy. Diagnostic pins accept 0 (also promotes on the first copy) through
-/// `GC_MAX_PROMOTION_AGE`; larger u8 pins saturate with one process warning.
-pub(super) fn tenuring_survivals() -> u8 {
-    #[cfg(test)]
-    if let Some(forced) = TENURING_SURVIVALS_TEST_OVERRIDE.with(Cell::get) {
-        return forced;
-    }
-    if let Some(forced) = tenuring_survivals_override() {
-        return forced;
-    }
-    TENURING_SURVIVALS.with(Cell::get)
-}
-
-/// An immutable per-minor promotion decision. A pending nursery-growth sample
-/// must be rated before its pointer-bearing parents become old roots: promoting
-/// them while measuring their first round makes their later-dead remembered
-/// edges retain arbitrary amounts of new Eden data. One extra young round keeps
-/// those parents collectible until the sample reaches the controller. Leaf
-/// objects cannot retain a younger graph and keep the ordinary threshold.
-#[derive(Clone, Copy)]
-pub(super) struct PromotionPolicy {
-    survivals: u8,
-    parent_probe: bool,
-}
-
-impl PromotionPolicy {
-    pub(super) fn snapshot() -> Self {
-        #[cfg(test)]
-        let pinned = TENURING_SURVIVALS_TEST_OVERRIDE.with(Cell::get).is_some();
-        #[cfg(not(test))]
-        let pinned = false;
-        let pinned = pinned || tenuring_survivals_override().is_some();
-        Self {
-            survivals: tenuring_survivals(),
-            parent_probe: !pinned
-                && !PROMOTE_LOCK.with(Cell::get)
-                && !SURVIVOR_ROUND_MEASURED.with(Cell::get)
-                && PREV_COPIED_BYTES.with(Cell::get) != 0
-                && CAP_GROW_STREAK.with(Cell::get) != 0,
-        }
-    }
-
-    pub(super) fn survivals(self) -> u8 {
-        self.survivals
-    }
-
-    pub(super) fn parent_probe_active(self) -> bool {
-        self.parent_probe
-    }
-
-    #[inline]
-    pub(super) fn for_type(self, obj_type: u8) -> u8 {
-        if self.parent_probe && gc_type_info(obj_type).is_none_or(|info| !info.pointer_free) {
-            // The usual floor produces a first-round sample; one further age
-            // keeps its parents young until that sample can guide a later GC.
-            self.survivals.max(OCCUPANCY_MIN_SURVIVALS + 1)
-        } else {
-            self.survivals
-        }
-    }
-}
-
 /// Pin the promotion age for a threshold-sensitive test on this thread.
 /// Restores the previous pin on drop; the adaptive policy continues to run
 /// underneath it, but every copying minor snapshots the explicitly pinned age.
@@ -605,71 +528,13 @@ impl Drop for TenuringSurvivalsTestGuard {
     }
 }
 
-/// `PERRY_GC_TENURING_SURVIVALS=<u8>` pins the promotion age, overriding the
-/// adaptive threshold (#7432). Effective range 0..=3; larger u8 values
-/// saturate to `GC_MAX_PROMOTION_AGE` with one stderr warning per process.
-/// Diagnostic only; unset means adaptive.
-///
-/// # Why (#7803)
-///
-/// Three independent measurements say this bug gets LESS likely as collections
-/// get denser — paced ~30-50%, interpreter safepoints on 2/8 vs 6/8, unpaced
-/// (9.4x the cycles) passing. That is backwards for a value held unrooted
-/// across a collection point, and it is what four separate rooting fixes
-/// failing to move the rate looks like.
-///
-/// `moved_objects` explains it: 892k unpaced against 862k paced, despite 9.4x
-/// the cycles. The extra collections are not relocating MORE, they are
-/// promoting the same objects SOONER — and an old-gen object is not moved by a
-/// minor. So denser collections mean fewer relocations per object.
-///
-/// If the defect needs an object RELOCATED while a stale reference to it
-/// exists, this knob tests it directly instead of through the schedule:
-///
-///   `=1`   promote on the first minor  -> fewest relocations -> predicts the
-///          failure disappears;
-///   `=3`   promote on the third minor -> up to two survivor relocations.
-///
-/// Historical `=255` experiments disabled promotion by age. Those pins now
-/// saturate to 3 so every young age remains representable in the header.
-///
-/// Pair it with `PERRY_GC_SCHEDULE_ALLOC_KB=0`, which pins the schedule
-/// exactly (63,941 safepoints, reproduced to the digit), so a change in
-/// outcome at a fixed seed is attributable to this knob and nothing else.
-fn tenuring_survivals_override() -> Option<u8> {
-    use std::sync::OnceLock;
-    static OVERRIDE: OnceLock<Option<u8>> = OnceLock::new();
-    *crate::once_init::get_or_init(&OVERRIDE, || {
-        std::env::var("PERRY_GC_TENURING_SURVIVALS")
-            .ok()
-            .and_then(|v| v.trim().parse::<u8>().ok())
-            .map(|pin| {
-                let effective = saturated_tenuring_pin(pin);
-                if effective != pin {
-                    eprintln!(
-                        "[gc] PERRY_GC_TENURING_SURVIVALS={pin} exceeds {GC_MAX_PROMOTION_AGE}; using {effective}"
-                    );
-                }
-                effective
-            })
-    })
-}
-
-/// Shared bound for diagnostic pins; the adaptive loop retains its existing
-/// compare-before-store fourth-survival endpoint.
-#[inline]
-pub(super) fn saturated_tenuring_pin(pin: u8) -> u8 {
-    pin.min(GC_MAX_PROMOTION_AGE)
-}
-
 /// The ceiling the occupancy rule may raise the threshold to:
 /// [`OCCUPANCY_MAX_SURVIVALS`] unless `PERRY_GC_TENURING_SURVIVALS_MAX=<u8>`
 /// is set (read once per process). Values outside
 /// `OCCUPANCY_MIN_SURVIVALS..=GC_TENURING_SURVIVALS_MAX` are clamped with one
 /// stderr warning; `=4` restores the previous 2 -> 3 -> 4 climb. It bounds the
 /// occupancy rule only: the survival-rate lock, the sweep seed and the unlock
-/// step are unaffected, and `PERRY_GC_TENURING_SURVIVALS` still pins S for
-/// every minor regardless of this ceiling.
+/// step are unaffected.
 fn occupancy_max_survivals() -> u8 {
     #[cfg(test)]
     if let Some(forced) = OCCUPANCY_MAX_TEST_OVERRIDE.with(Cell::get) {
@@ -717,14 +582,6 @@ impl Drop for OccupancyMaxTestGuard {
     fn drop(&mut self) {
         OCCUPANCY_MAX_TEST_OVERRIDE.with(|cell| cell.set(self.0));
     }
-}
-
-#[cfg(test)]
-pub(super) fn set_env_pin_for_test(pin: u8) -> TenuringSurvivalsTestGuard {
-    TenuringSurvivalsTestGuard(
-        TENURING_SURVIVALS_TEST_OVERRIDE
-            .with(|cell| cell.replace(Some(saturated_tenuring_pin(pin)))),
-    )
 }
 
 /// The effective scavenge nursery cap: the configured base
@@ -889,17 +746,6 @@ pub(super) fn desired_survivor_bytes() -> usize {
 
 fn desired_survivor_bytes_at_cap(cap: usize) -> usize {
     cap.max(gc_scavenge_nursery_cap_bytes()) / 16
-}
-
-/// Fresh allocation needed for one complete Eden lifetime observation.
-/// Ordinary survivors already consume part of the nursery's trigger budget.
-/// Credit that occupancy only up to its target: excessive carryover must not
-/// turn a short allocation interval into another quiet lifetime sample.
-pub(super) fn eden_allocation_window_bytes(cap: usize, survivor_bytes: usize) -> usize {
-    let survivor_budget =
-        desired_survivor_bytes_at_cap(cap).min(cap / usize::from(OCCUPANCY_MIN_SURVIVALS));
-    cap.saturating_sub(survivor_bytes.min(survivor_budget))
-        .max(1)
 }
 
 /// The effective influx-driven cap at the floor of the ladder, before the
@@ -1409,16 +1255,6 @@ pub(super) fn fixed_cost_note_page_return() {
     }
 }
 
-/// A copying minor's reading has closed and the collector then advised pooled
-/// blocks back to the kernel (their reuse window expired). That time is
-/// neither the minor's nor the program's: the next mutator interval starts
-/// now. Call it only when pages were returned.
-pub(super) fn fixed_cost_restart_mutator() {
-    if let Some(now) = thread_cpu_ns() {
-        FIXED_COST_CLOCK.with(|c| c.set(c.get().mutator_restarted(now)));
-    }
-}
-
 /// The copying minor's worklist drain ran from `started` (a [`thread_cpu_ns`]
 /// reading) until now: survivor work, not fixed cost.
 pub(super) fn note_fixed_cost_drain(started: Option<u64>) {
@@ -1451,36 +1287,12 @@ pub(super) fn note_minor_fixed_cost(entry_cap: usize, full_eden_window: bool) {
         })
     });
     let Some((fixed_ns, minor_ns, mutator_ns)) = now.and_then(|now| clock.reading(now)) else {
-        YOUNG_TRACE_FIXED.with(|c| c.set((0, 0, 0)));
         return;
     };
-    YOUNG_TRACE_FIXED.with(|c| c.set((fixed_ns, minor_ns, mutator_ns)));
     if !full_eden_window {
         return;
     }
     retune_fixed_cost_scale(fixed_ns, minor_ns, mutator_ns, entry_cap);
-}
-
-crate::perry_thread_local! {
-    /// `PHEAP_YOUNG_TRACE`: the last fixed-cost reading (fixed, minor, mutator ns).
-    static YOUNG_TRACE_FIXED: Cell<(u64, u64, u64)> = const { Cell::new((0, 0, 0)) };
-}
-
-/// `PHEAP_YOUNG_TRACE`: the inherited policy's state, as text.
-pub(super) fn young_trace_state() -> String {
-    let (fixed_ns, minor_ns, mutator_ns) = YOUNG_TRACE_FIXED.with(Cell::get);
-    format!(
-        "scale={} fixed_scale={} grow_streak={} shrink_streak={} mean_obj={} obj_permille={} cap={} survivals={} lock={} fixed_ns={fixed_ns} minor_ns={minor_ns} mutator_ns={mutator_ns}",
-        NURSERY_CAP_SCALE.with(TriggerInput::get),
-        FIXED_COST_SCALE.with(TriggerInput::get),
-        CAP_GROW_STREAK.with(Cell::get),
-        CAP_SHRINK_STREAK.with(Cell::get),
-        mean_surviving_object_bytes(),
-        nursery_cap_object_scale_permille(mean_surviving_object_bytes()),
-        scavenge_nursery_cap_effective_bytes(),
-        TENURING_SURVIVALS.with(Cell::get),
-        PROMOTE_LOCK.with(Cell::get),
-    )
 }
 
 /// Retune the ladder's fixed-cost floor from one copying minor: `fixed_ns` of
@@ -1775,22 +1587,6 @@ pub(super) fn seed_promote_lock_from_sweep(eden_live_bytes: usize, eden_dead_byt
     // PREV_COPIED_BYTES is deliberately untouched: it is the survival-rate
     // lock's denominator, owned by the copying path.
     set_survivals(current, 1, eden_live_bytes, "sweep-seed");
-}
-
-/// Called from the collector's existing diagnostic block, with no extra
-/// diagnostic check or state reads on the disabled path.
-pub(super) fn report_nursery_policy(eden_live_bytes: usize) {
-    eprintln!(
-        "[gc-nursery-policy] next_scale={} next_cap={} influx={eden_live_bytes} mean={} grow_streak={} shrink_streak={} promote_locked={} next_survivals={} fixed_cost_scale={}",
-        NURSERY_CAP_SCALE.with(TriggerInput::get),
-        scavenge_nursery_cap_effective_bytes(),
-        MEAN_SURVIVING_OBJECT_BYTES.with(TriggerInput::get),
-        CAP_GROW_STREAK.with(Cell::get),
-        CAP_SHRINK_STREAK.with(Cell::get),
-        PROMOTE_LOCK.with(Cell::get),
-        TENURING_SURVIVALS.with(Cell::get),
-        FIXED_COST_SCALE.with(TriggerInput::get),
-    );
 }
 
 fn diag_fixed_cost_scale(

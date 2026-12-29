@@ -1114,7 +1114,6 @@ def assert_authority_surfaces(sources: dict[str, str]) -> None:
     # Data has only traced strings/program edges. It has no receiver identity,
     # expando owner, relocation registry or per-object finalization work.
     for pattern, label in (
-        (r"GcMoveHookKind::None", "no RegExpData move hook"),
         (r"GcRewriteHookKind::None", "no RegExpData address registry"),
         (r"GcFinalizeHookKind::None", "no RegExpData finalize hook"),
         (r"GcLayoutSlotKind::RegExpFields", "RegExpData traced field layout"),

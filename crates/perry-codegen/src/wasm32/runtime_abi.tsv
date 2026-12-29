@@ -47,12 +47,9 @@ js_apply_value2	f64	f64,f64,f64,f64,ptr
 js_apply_value_n	f64	f64,f64,ptr,usize,ptr
 js_arena_alloc	ptr	i32u
 js_arena_stats	void	ptr,ptr
-js_argon2_hash	ptr	ptr
-js_argon2_hash_options	i64	
-js_argon2_hash_sync	ptr	ptr
-js_argon2_needs_rehash	i32s	ptr
-js_argon2_verify	ptr	ptr,ptr
-js_argon2_verify_sync	i32s	ptr,ptr
+js_argon2_hash	ptr	i64,i64
+js_argon2_needs_rehash	f64	i64,i64
+js_argon2_verify	ptr	i64,i64,i64
 js_arguments_bundle_call_spread	f64	f64,f64,i64,f64,f64
 js_arguments_bundle_get_slow	f64	f64,f64,f64,ptr,i32s
 js_arguments_bundle_index_get	f64	f64,f64
@@ -2020,7 +2017,6 @@ js_jsvalue_to_string_radix	ptr	f64,f64
 js_jsx	f64	f64,f64
 js_jsx_render_stream_from_value	f64	f64
 js_jsxs	f64	f64,f64
-js_layarea_refill	void	ptr,usize
 js_lazy_array_index_probe	f64	i64,i64
 js_le	i64	i64,i64
 js_link_path_module_parent	void	f64
@@ -2137,6 +2133,7 @@ js_module_create_require_devirt	f64	f64
 js_module_dynamic_import_apply_hooks	f64	f64
 js_module_dynamic_import_check_options	i64	f64
 js_module_dynamic_import_deferred	f64	f64,f64,f64
+js_module_dynamic_import_evaluate	f64	i64,i64
 js_module_dynamic_import_fallback	f64	f64,f64
 js_module_dynamic_import_names_file	i32s	f64,f64
 js_module_dynamic_import_not_found	f64	f64
@@ -2970,11 +2967,6 @@ js_path_win32_relative	ptr	ptr,ptr
 js_path_win32_relative_checked	ptr	f64,f64
 js_path_win32_resolve_values	ptr	ptr,i32u
 js_path_win32_to_namespaced_path_value	f64	f64
-js_pdf_add_line	void	i64,f64,f64,f64,f64
-js_pdf_add_text	void	i64,ptr,f64,f64,f64
-js_pdf_create_pdf	i64	f64
-js_pdf_new_page	void	i64
-js_pdf_save	void	i64
 js_perf_clear_marks	f64	f64
 js_perf_clear_measures	f64	f64
 js_perf_clear_resource_timings	f64	
@@ -3085,7 +3077,7 @@ js_perry_net_link_tcp_connect	i32s	ptr,usize,ptr,usize,i16u,i32s,ptr
 js_perry_net_link_tcp_connect_addrs	i32s	ptr,usize,ptr,usize,i32s,i32u,ptr
 js_perry_net_link_tcp_connect_pending	i32s	ptr,usize,ptr
 js_perry_net_link_tcp_listen	i32s	ptr,usize,ptr,usize,i16u,i32u,i32s,i32s,ptr
-js_perry_net_link_write	i32s	ptr,usize,ptr,usize,i64,ptr,ptr
+js_perry_net_link_write	i32s	ptr,usize,ptr,usize,ptr,usize,i64,ptr,ptr
 js_perry_net_live_handles	usize	
 js_perry_net_local_address	i32s	i64,ptr,usize,ptr,ptr,ptr
 js_perry_net_peer_address	i32s	i64,ptr,usize,ptr,ptr,ptr
@@ -3222,6 +3214,8 @@ js_perry_tui_use_state_slot	f64	f64
 js_perry_tui_use_state_tuple	i64	f64
 js_perry_tui_use_stdout	i64	
 js_perry_tui_wait_until_exit	f64	
+js_pheap_refill	void	ptr
+js_pheap_states	ptr	
 js_pod_scalar_write_compatible	i32s	f64,i32s
 js_pointer_event_new	f64	f64,f64,i32u,i32u
 js_private_brand_add	f64	f64,i32u

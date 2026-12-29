@@ -12,11 +12,10 @@
 //!
 //! ## Shape
 //!
-//! - **Off by default.** [`enabled`] is a `OnceLock<bool>` over
-//!   `PERRY_OPT_REPORT`; every recording entry point early-returns when it is
-//!   false, *before* any string is formatted or allocated. The CLI promotes
-//!   `--opt-report` to that env var on the main thread before rayon spawns
-//!   the module workers, exactly like `--trace llvm` promotes `PERRY_SAVE_LL`.
+//! - **Off by default.** [`enabled`] reads the settings of the compile
+//!   (`perry_hir::compile_settings`); every recording entry point
+//!   early-returns when it is false, *before* any string is formatted or
+//!   allocated.
 //! - **Observational only.** Nothing in this module is read by codegen. The
 //!   collectors record *in addition to*, never *instead of*, the `continue`
 //!   that denied the candidate — the returned fact sets are bit-identical
@@ -51,11 +50,7 @@ pub use render::{render_json, render_text};
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// `PERRY_OPT_REPORT` gate. Off unless the value is one of `1` / `text` /
-/// `json` (`0`, `off`, `false`, empty, and unset are all off).
-///
-/// Read exactly once per process. The CLI sets the var single-threaded before
-/// module codegen spawns, so the `OnceLock` can never latch a stale `false`.
+/// Whether this compile records (`--opt-report`, `--emit-types`).
 pub fn enabled() -> bool {
     #[cfg(test)]
     if test_support::forced() {
@@ -65,18 +60,11 @@ pub fn enabled() -> bool {
         // would emit into the holder's sink and add a neighbour's rows to its snapshot.
         return test_support::recording_thread_is_current();
     }
-    static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| {
-        matches!(
-            std::env::var("PERRY_OPT_REPORT").as_deref(),
-            Ok("1") | Ok("text") | Ok("json")
-        )
-    })
+    perry_hir::compile_settings::get().opt_report
 }
 
-/// Turning the report on in a unit test cannot go through the env var: the
-/// gate is a `OnceLock`, and cargo runs the crate's tests in one process, so
-/// whichever test read it first would latch the answer for all of them.
+/// Turning the report on in a unit test cannot go through the settings: they
+/// are the process's, and cargo runs the crate's tests in one process.
 /// Instead tests take a lock and flip an atomic, which also serialises them
 /// against the process-global sink.
 #[cfg(test)]

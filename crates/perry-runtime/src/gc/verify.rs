@@ -447,6 +447,7 @@ pub(super) unsafe fn verify_marked_object_child_marks_reclaimed_by(
 
 /// One array element the collector's own slot enumeration does not reach,
 /// even though the element holds a heap reference.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct UnenumeratedArraySlot {
     pub(super) array: usize,
@@ -456,6 +457,7 @@ pub(super) struct UnenumeratedArraySlot {
     pub(super) child: usize,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct ArraySlotEnumerationStats {
     pub(super) checked_arrays: usize,
@@ -486,6 +488,7 @@ pub(super) struct ArraySlotEnumerationStats {
 /// Arrays only, deliberately: an array's payload is `length` elements at a
 /// known offset, so "which words are supposed to be reachable" needs no layout
 /// interpretation and the check cannot inherit the bug it is looking for.
+#[cfg(test)]
 pub(super) unsafe fn verify_array_pointer_slots_enumerated_for(
     stats: &mut ArraySlotEnumerationStats,
     header: *mut GcHeader,
@@ -555,6 +558,7 @@ pub(super) unsafe fn verify_array_pointer_slots_enumerated_for(
 /// and not to the per-object check: liveness is only decidable while marks are
 /// final, and the per-object form is also asked about a specific array by
 /// tests, where nothing has marked anything.
+#[cfg(test)]
 unsafe fn array_is_sweep_eligible(header: *mut GcHeader) -> bool {
     let flags = crate::gc::mark_state::flags(header);
     flags & (GC_FLAG_MARKED | GC_FLAG_PINNED) == 0
@@ -645,6 +649,7 @@ pub(super) fn verify_array_hole_tails_at_collection() {
 }
 
 /// [`verify_array_pointer_slots_enumerated_for`] over every live array.
+#[cfg(test)]
 pub(super) fn verify_array_pointer_slots_enumerated() -> ArraySlotEnumerationStats {
     let mut stats = ArraySlotEnumerationStats::default();
     crate::arena::arena_walk_objects(|hp| unsafe {
@@ -666,6 +671,7 @@ pub(super) fn verify_array_pointer_slots_enumerated() -> ArraySlotEnumerationSta
 /// point is to name the array, the element and the child at the cycle the
 /// invariant breaks, instead of leaving a garbage-header abort hundreds of
 /// collections downstream.
+#[cfg(test)]
 pub(super) fn verify_array_pointer_slots_enumerated_report(phase: &str) {
     let stats = verify_array_pointer_slots_enumerated();
     match stats.first {
@@ -755,45 +761,6 @@ pub(super) fn verify_marked_heap_stats(
         }
     }
     stats
-}
-
-/// Non-fatal mark-invariant probe (`PERRY_GC_VERIFY_MARK`): walks the marked
-/// heap and, instead of panicking, logs the first marked→UNMARKED-child edge
-/// with parent/child obj_types. Lets the bundle be driven to reproduce a
-/// swept-live-child (freed Map value) without aborting. Diagnostic only.
-///
-/// `reclaims` names the children the cycle frees when unmarked (see
-/// [`verify_marked_object_child_marks_reclaimed_by`]).
-pub(super) fn verify_marked_heap_report_nonfatal(phase: &str, reclaims: impl Fn(usize) -> bool) {
-    let stats = verify_marked_heap_stats(&reclaims);
-    let tn = |t: u8| gc_type_info(t).map_or("?", |i| i.name);
-    if let Some(m) = stats.first_missing {
-        let (ptype, ctype) = unsafe {
-            let ph = (m.parent as *const u8).sub(GC_HEADER_SIZE) as *const GcHeader;
-            let ch = (m.child as *const u8).sub(GC_HEADER_SIZE) as *const GcHeader;
-            ((*ph).obj_type, (*ch).obj_type)
-        };
-        eprintln!(
-            "[gc-mark-verify:{}] marked->UNMARKED edges={} checked_marked={} checked_edges={} unreclaimed_children={} | first parent=0x{:x} ptype={}({}) slot=0x{:x} child=0x{:x} ctype={}({})",
-            phase,
-            stats.missing_edges,
-            stats.checked_marked_objects,
-            stats.checked_edges,
-            stats.unreclaimed_children,
-            m.parent,
-            tn(ptype),
-            ptype,
-            m.slot,
-            m.child,
-            tn(ctype),
-            ctype,
-        );
-    } else {
-        eprintln!(
-            "[gc-mark-verify:{}] OK (no marked->unmarked) checked_marked={} checked_edges={} unreclaimed_children={}",
-            phase, stats.checked_marked_objects, stats.checked_edges, stats.unreclaimed_children,
-        );
-    }
 }
 
 /// Non-fatal minor-sweep probe (`PERRY_GC_VERIFY_MARK`): at the minor's

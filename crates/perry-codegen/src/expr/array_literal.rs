@@ -242,9 +242,8 @@ pub(crate) fn emit_array_birth<'f>(
         // multiple of 8, every prior alloc rounds offset to 8, and blocks
         // start 8-aligned, so no align-up step is needed.
         let arena = crate::target_layout::inline_arena_layout(ctx.target_triple);
-        let state_ptr =
-            crate::expr::load_arena_state_for(ctx, format!("a:{total_size}"), total_size);
-        let bump = crate::expr::arena_bump_bytes(ctx.target_triple, total_size).to_string();
+        let state_ptr = crate::expr::load_arena_state_for(ctx, total_size);
+        let bump = crate::expr::arena_bump_bytes(total_size).to_string();
         let blk = ctx.block();
         let (offset_field_ptr, offset_val) =
             super::inline_birth::arena_load(blk, &arena, &state_ptr, arena.offset);

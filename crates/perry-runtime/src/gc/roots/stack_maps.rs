@@ -300,39 +300,6 @@ pub(crate) fn image_has_stack_map_sections() -> bool {
     })
 }
 
-// #7803 creation-cycle verifier (diagnostic, `PERRY_GC_NATIVE_SLOT_VERIFY=1`).
-//
-// Runs a SECOND, non-rewriting native-slot walk after the rewrite passes of
-// a copying minor, while from-space is still classifiable, and aborts on the
-// FIRST slot still naming a from-space address. A stale native slot whose
-// target later becomes unclassifiable is skipped silently by every ordinary
-// walk (`mark_addr` returns `None`), so the cycle that CREATED the staleness
-// never printed anything — this names it, with the owning frame from the
-// pin-latch context.
-//
-// `//` not `///`: rustdoc discards a doc comment on a macro invocation, and
-// `rustc-warnings` runs with `-D warnings`, so `///` here is a hard error in
-// that job (#8176). The text is worth keeping, so keep it as a plain comment.
-crate::perry_thread_local! {
-    /// The rewrite walk's stats for the CURRENT cycle, published so the
-    /// #7803 native-slot verifier can compare its own traversal against the
-    /// one that was supposed to rewrite (a rewrite walk that stopped early
-    /// and a verify walk that did not is the difference between "slot
-    /// skipped" and "slot unrewritable").
-    static LAST_REWRITE_WALK: std::cell::Cell<(usize, usize, usize)> =
-        const { std::cell::Cell::new((0, 0, 0)) };
-}
-
-pub(in crate::gc) fn publish_rewrite_walk_stats(stats: &NativeStackWalkStats) {
-    LAST_REWRITE_WALK.with(|c| {
-        c.set((
-            stats.frames_visited,
-            stats.records_matched,
-            stats.locations_visited,
-        ))
-    });
-}
-
 /// Upper bound on how far a derived pointer may sit from its base before the
 /// rewrite refuses to touch it. LLVM only pairs a derived pointer with the
 /// base it was actually derived from, so a delta beyond any plausible object
@@ -629,18 +596,15 @@ pub(super) struct ResolvedRoot {
 }
 
 impl ResolvedRoot {
-    /// Visit this slot with its provenance published for the pin-latch abort:
-    /// the walker resolved the owning function, record and address, and until
-    /// #7803 threw all of it away one call before the latch printed
-    /// `mutable_root_slots/native_stack` with no owner. Two `Cell` stores per
-    /// slot; the clear keeps a later phase from being blamed on this frame.
+    /// Visit this slot with its provenance published (the owning function, the
+    /// return address and the slot) for the diagnostics that name the holder of
+    /// a marked cell. The clear keeps a later phase from being blamed on this
+    /// frame.
     fn visit_with_context(self, visit: &mut impl FnMut(MutableRootSlot)) {
         super::super::pin::set_native_root_slot_context(Some(
             super::super::pin::NativeRootSlotContext {
                 ip: self.ip,
                 function_address: self.function_address,
-                dwarf_reg: self.dwarf_reg,
-                offset: self.offset,
                 slot_addr: self.address,
             },
         ));
@@ -1732,8 +1696,6 @@ use fp_chain as fast_walk;
 /// The walk `Fast` mode runs before (if it fails closed) the system unwinder.
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
 use frame_walk as fast_walk;
-#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
-pub(in crate::gc) use frame_walk::{diag_frames, diag_function_slots};
 
 // The compact-map decoder. Its own file because this one is close to the
 // 2000-line cap; the re-export is named rather than a glob because a glob does

@@ -20,6 +20,7 @@ import os
 import platform
 import re
 import shutil
+import signal
 import socket
 import statistics
 import subprocess
@@ -113,6 +114,11 @@ def finish(proc, pattern, report):
         os.killpg(proc.pid, 9)
         proc.communicate()
         return {"exit": "timeout", "out": "", "err": ""}
+    except BaseException:
+        # Interrupted: the program is in a session of its own and gets no Ctrl-C.
+        os.killpg(proc.pid, 9)
+        proc.communicate()
+        raise
     finally:
         report.unlink()
     if not numbers:
@@ -135,21 +141,27 @@ def free_port():
 
 
 def once(cmd, size, peer, cwd):
-    """One run of a case. A `peer` is the other side of the connection: Node, and not measured."""
+    """One run of a case, with a temporary folder of its own: some cases write gigabytes there."""
+    with tempfile.TemporaryDirectory(prefix="perry-bench-") as temp:
+        return run_program(cmd, size, peer, cwd, {**os.environ, "TMPDIR": temp, "TEMP": temp, "TMP": temp})
+
+
+def run_program(cmd, size, peer, cwd, env):
+    """A `peer` is the other side of the connection: Node, and not measured."""
     args = [str(size)] if size else []
     if not peer:
-        return measure([*cmd, *args], cwd)
+        return measure([*cmd, *args], cwd, env)
     port = free_port()
     node_peer = ["node", str(HERE / "http/peer.mjs"), peer, port, str(size)]
     if peer == "serve":
         server = subprocess.Popen(node_peer, stdout=subprocess.PIPE, text=True)
         server.stdout.readline()
         try:
-            return measure([*cmd, *args, port], cwd)
+            return measure([*cmd, *args, port], cwd, env)
         finally:
             server.kill()
             server.communicate()
-    proc, pattern, report = start([*cmd, *args, port], cwd)
+    proc, pattern, report = start([*cmd, *args, port], cwd, env)
     watchdog = threading.Timer(TIMEOUT_S, os.killpg, (proc.pid, 9))
     watchdog.start()
     first = proc.stdout.readline()
@@ -478,4 +490,6 @@ def main():
 
 
 if __name__ == "__main__":
+    # Ends like Ctrl-C, which deletes the temporary folders.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     sys.exit(main())

@@ -457,6 +457,7 @@ pub(crate) fn reserve_arena_block(min_size: usize) -> ArenaBlock {
     reserve_arena_block_for(min_size, HeapGeneration::Nursery)
 }
 
+#[cfg(test)]
 fn reserve_arena_block_for(min_size: usize, generation: HeapGeneration) -> ArenaBlock {
     if let Some(block) = try_alloc_block(min_size, true, generation) {
         return block;
@@ -544,6 +545,7 @@ impl ArenaBlock {
     }
 
     /// The exact object-start words (without the remembered set).
+    #[cfg(test)]
     #[inline]
     pub(crate) fn object_start_words(&self) -> &[u64] {
         self.object_starts.starts()
@@ -598,6 +600,7 @@ impl ArenaBlock {
 
     /// Try to allocate within this block, respecting alignment
     #[inline]
+    #[cfg(test)]
     pub(crate) fn alloc(&mut self, size: usize, align: usize) -> Option<*mut u8> {
         // Always preserve at least 8-byte alignment between calls so
         // the codegen inline bump-allocator fast path
@@ -654,6 +657,7 @@ impl ArenaBlock {
     /// then past `bump_end`.
     #[cold]
     #[inline(never)]
+    #[cfg(test)]
     fn alloc_whole_extent(&mut self, size: usize) -> Option<*mut u8> {
         if self.offset != 0 || size > self.size {
             return None;
@@ -664,6 +668,7 @@ impl ArenaBlock {
     }
 
     #[inline]
+    #[cfg(test)]
     fn allocation_start(&self, size: usize, align: usize) -> Option<usize> {
         if self.data.is_null() {
             return None;
@@ -676,20 +681,6 @@ impl ArenaBlock {
             return None;
         }
         (self.data as usize).checked_add(aligned_offset)
-    }
-
-    #[inline]
-    pub(crate) fn alloc_excluding_pages(
-        &mut self,
-        size: usize,
-        align: usize,
-        excluded_pages: &crate::fast_hash::PtrHashSet<usize>,
-    ) -> Option<*mut u8> {
-        let start = self.allocation_start(size, align)?;
-        if address_span_overlaps_pages(start, size, excluded_pages) {
-            return None;
-        }
-        self.alloc(size, align)
     }
 }
 
@@ -724,12 +715,24 @@ const _: () = {
     let mut i = 0;
     while i < kinds.len() {
         assert!(kinds[i] >= OWNED_HOLDER_KIND_FIRST && kinds[i] <= OWNED_HOLDER_KIND_LAST);
+        assert!(crate::gc::gc_type_owes_per_object_sweep(kinds[i]));
         i += 1;
     }
     // No byte-cell kind sits below the holder range or inside it.
     let mut kind = 0u8;
     while kind <= OWNED_HOLDER_KIND_LAST {
         assert!(!crate::gc::is_byte_family_type(kind));
+        kind += 1;
+    }
+    // Every byte kind that can own a backing has a finalize hook, so a walk
+    // over the finalize pages meets every cell with thread-exit work.
+    let mut kind = 0u8;
+    while kind < u8::MAX {
+        assert!(
+            !crate::gc::is_byte_family_type(kind)
+                || crate::gc::is_byte_view_type(kind)
+                || crate::gc::gc_type_owes_per_object_sweep(kind)
+        );
         kind += 1;
     }
 };
@@ -769,7 +772,7 @@ impl Drop for Arena {
         }
         if self.space == HeapSpace::NurseryEden {
             // This thread's cells live in the page heap.
-            crate::pheap::for_each_cell(&mut |cell| unsafe {
+            crate::pheap::for_each_finalize_cell(&mut |cell| unsafe {
                 thread_exit_cell(cell.header.cast())
             });
             for (start, end) in crate::pheap::mapped_ranges() {
@@ -940,13 +943,8 @@ impl Arena {
     /// successful offset advance of an old-arena block MUST go through
     /// here — a bypassed site silently skews the OldReclaim trigger.
     #[inline]
+    #[cfg(test)]
     fn try_block_alloc(&mut self, idx: usize, size: usize, align: usize) -> Option<*mut u8> {
-        if matches!(
-            self.blocks[idx].extent_kind,
-            super::region::Kind::CollectingHolder
-        ) {
-            return None;
-        }
         let before = self.blocks[idx].offset;
         if self.space == HeapSpace::NurseryEden
             && self.blocks[idx].bump_target()
@@ -968,51 +966,8 @@ impl Arena {
         Some(ptr)
     }
 
-    pub(crate) fn try_alloc_collecting_holder(
-        &mut self,
-        size: usize,
-        align: usize,
-    ) -> Option<*mut u8> {
-        let idx = self.blocks.iter().rposition(|b| {
-            matches!(b.extent_kind, super::region::Kind::CollectingHolder)
-                && !b.data.is_null()
-                && ((b.offset + align - 1) & !(align - 1))
-                    .checked_add(size)
-                    .is_some_and(|n| n <= b.bump_end)
-        })?;
-        let before = self.blocks[idx].offset;
-        let ptr = self.blocks[idx].alloc(size, align)?;
-        let bytes = self.blocks[idx].offset - before;
-        self.note_allocation(bytes, size >= 16 * 1024);
-        old_gen_in_use_bytes_add(bytes);
-        Some(ptr)
-    }
-
-    /// `try_block_alloc` twin for the page-excluding path.
     #[inline]
-    fn try_block_alloc_excluding_pages(
-        &mut self,
-        idx: usize,
-        size: usize,
-        align: usize,
-        excluded_pages: &crate::fast_hash::PtrHashSet<usize>,
-    ) -> Option<*mut u8> {
-        if matches!(
-            self.blocks[idx].extent_kind,
-            super::region::Kind::CollectingHolder
-        ) {
-            return None;
-        }
-        let before = self.blocks[idx].offset;
-        let ptr = self.blocks[idx].alloc_excluding_pages(size, align, excluded_pages)?;
-        self.note_allocation(self.blocks[idx].offset - before, size >= 16 * 1024);
-        if self.generation == HeapGeneration::Old {
-            old_gen_in_use_bytes_add(self.blocks[idx].offset - before);
-        }
-        Some(ptr)
-    }
-
-    #[inline]
+    #[cfg(test)]
     fn resync_inline_to_current(&self) {
         // `INLINE_STATE` mirrors ONLY the general nursery-Eden arena — the
         // one the codegen inline bump-allocator (`js_inline_arena_state`)
@@ -1094,50 +1049,12 @@ impl Arena {
         new_idx
     }
 
-    fn alloc_fresh_block(&mut self, size: usize, align: usize) -> *mut u8 {
-        let idx = self.install_fresh_block(size);
-        self.try_block_alloc(idx, size, align)
-            .expect("Fresh block should have space")
-    }
-
-    fn alloc_fresh_block_excluding_pages(
-        &mut self,
-        size: usize,
-        align: usize,
-        excluded_pages: &crate::fast_hash::PtrHashSet<usize>,
-    ) -> *mut u8 {
-        loop {
-            let idx = self.install_fresh_block(size);
-            if let Some(ptr) =
-                self.try_block_alloc_excluding_pages(idx, size, align, excluded_pages)
-            {
-                return ptr;
-            }
-        }
-    }
-
     /// Fast path only: bump within the current block. Never collects, never
     /// pushes a block — so it is safe to call under a short `&mut` borrow.
     #[inline]
+    #[cfg(test)]
     pub(crate) fn try_alloc_current(&mut self, size: usize, align: usize) -> Option<*mut u8> {
         self.try_block_alloc(self.current, size, align)
-    }
-
-    /// Everything `alloc` does *after* the GC trigger: retry the (possibly
-    /// newly reset) current block, scan the other blocks, then install a fresh
-    /// one. Split out of `alloc` for #7022 — see [`arena_cell_alloc`].
-    #[inline]
-    pub(crate) fn alloc_after_gc(&mut self, size: usize, align: usize) -> *mut u8 {
-        if let Some(ptr) = self.try_alloc_after_gc(size, align) {
-            return ptr;
-        }
-        // Still no room anywhere — need a fresh block. C4b-δ:
-        // prefer reusing a tombstoned slot (a block released by
-        // `arena_reset_empty_blocks` after staying idle past the
-        // release threshold) over growing the Vec, so block_idx
-        // semantics stay bounded even on workloads that churn
-        // through nursery blocks.
-        self.alloc_fresh_block(size, align)
     }
 
     /// The part of [`Self::alloc_after_gc`] that can be satisfied from blocks
@@ -1145,6 +1062,7 @@ impl Arena {
     /// which `arena_cell_alloc` reserves with no borrow live, because that
     /// reservation can collect (#7022).
     #[inline]
+    #[cfg(test)]
     pub(crate) fn try_alloc_after_gc(&mut self, size: usize, align: usize) -> Option<*mut u8> {
         // Retry the (possibly newly-reset) current block. arena.current
         // may have been changed by arena_reset_empty_blocks to point
@@ -1173,68 +1091,6 @@ impl Arena {
         }
         None
     }
-
-    /// GC-free allocation. Used by paths that already run inside a collection
-    /// (`alloc_excluding_pages`) and by the tests; the collecting entry point
-    /// is [`arena_cell_alloc`].
-    #[inline]
-    pub(crate) fn alloc(&mut self, size: usize, align: usize) -> *mut u8 {
-        if let Some(ptr) = self.try_alloc_current(size, align) {
-            return ptr;
-        }
-        self.alloc_after_gc(size, align)
-    }
-
-    pub(crate) fn alloc_excluding_pages(
-        &mut self,
-        size: usize,
-        align: usize,
-        excluded_pages: &crate::fast_hash::PtrHashSet<usize>,
-    ) -> *mut u8 {
-        if excluded_pages.is_empty() {
-            return self.alloc(size, align);
-        }
-        if let Some(ptr) =
-            self.try_block_alloc_excluding_pages(self.current, size, align, excluded_pages)
-        {
-            return ptr;
-        }
-        for i in 0..self.blocks.len() {
-            // Dedicated large owners are never ordinary bump targets. The
-            // current block is always installed by the ordinary allocator;
-            // only this cold search can encounter a leaf-space block.
-            if i == self.current || self.blocks[i].extent_kind == super::region::Kind::LargeObject {
-                continue;
-            }
-            if let Some(ptr) = self.try_block_alloc_excluding_pages(i, size, align, excluded_pages)
-            {
-                self.set_current(i);
-                self.resync_inline_to_current();
-                return ptr;
-            }
-        }
-        self.alloc_fresh_block_excluding_pages(size, align, excluded_pages)
-    }
-}
-
-/// Reserve collecting-holder backing outside an arena borrow. The class
-/// lives on the existing block, and its objects use the normal old page index.
-pub(crate) unsafe fn arena_cell_alloc_collecting_holder(
-    arena: *mut Arena,
-    size: usize,
-    align: usize,
-) -> *mut u8 {
-    if let Some(ptr) = (*arena).try_alloc_collecting_holder(size, align) {
-        return ptr;
-    }
-    let mut fresh = reserve_arena_block_for(size, HeapGeneration::Old);
-    fresh.extent_kind = super::region::Kind::CollectingHolder;
-    let previous = (*arena).current;
-    (*arena).install_reserved_block(fresh);
-    (*arena).set_current(previous);
-    (*arena)
-        .try_alloc_collecting_holder(size, align)
-        .expect("fresh collecting-holder block")
 }
 
 /// Allocate from an arena that lives behind a thread-local `UnsafeCell`,
@@ -1266,37 +1122,8 @@ pub(crate) unsafe fn arena_cell_alloc_collecting_holder(
 /// # Safety
 /// `arena` must be the `UnsafeCell` payload of a live thread-local `Arena` for
 /// the current thread.
-/// [`arena_cell_alloc`]'s FIRST step, and only that step: serve the request
-/// from the block that is already open, or report that it cannot.
-///
-/// Everything past that step in `arena_cell_alloc` is either the
-/// allocation-point collection (`gc_check_trigger`) or a block reservation
-/// that can reach one, so a `Some` from here is the runtime's proof that
-/// **no collection ran and therefore nothing moved**. That proof is what
-/// [`super::arena_alloc_gc_no_collect`] sells to helpers holding raw heap
-/// pointers they have not rooted.
-///
-/// Deliberately a copy of the two lines rather than a refactor of
-/// `arena_cell_alloc` to call it: that function is `#[inline]`d into every
-/// arena allocation in the program, and interposing a call there moved
-/// `pipeline` by +5.5% retired instructions on a measured A/B while the
-/// concatenation change it was supposed to be serving moved nothing there.
-/// A shared allocation path is not the place to find out whether the
-/// inliner agrees with you.
-///
-/// # Safety
-/// Same as [`arena_cell_alloc`].
-#[inline(always)]
-pub(crate) unsafe fn arena_cell_try_alloc_current(
-    arena: *mut Arena,
-    size: usize,
-    align: usize,
-) -> Option<*mut u8> {
-    let _borrow = ArenaBorrowGuard::new();
-    (*arena).try_alloc_current(size, align)
-}
-
 #[inline]
+#[cfg(test)]
 pub(crate) unsafe fn arena_cell_alloc(arena: *mut Arena, size: usize, align: usize) -> *mut u8 {
     // Try current block first, under a borrow that ends with this statement.
     {
@@ -1366,21 +1193,22 @@ thread_local! {
 }
 
 /// RAII marker for a live `&mut Arena` borrow (test builds only).
+#[cfg(test)]
 pub(crate) struct ArenaBorrowGuard;
 
+#[cfg(test)]
 impl ArenaBorrowGuard {
     #[inline(always)]
     fn new() -> Self {
-        #[cfg(test)]
         ARENA_BORROW_DEPTH.with(|d| d.set(d.get() + 1));
         ArenaBorrowGuard
     }
 }
 
+#[cfg(test)]
 impl Drop for ArenaBorrowGuard {
     #[inline(always)]
     fn drop(&mut self) {
-        #[cfg(test)]
         ARENA_BORROW_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
     }
 }
@@ -1391,14 +1219,11 @@ pub(crate) fn arena_borrow_depth() -> u32 {
     ARENA_BORROW_DEPTH.with(Cell::get)
 }
 
-#[inline(always)]
+#[cfg(test)]
 fn note_gc_trigger_arena_borrow_depth() {
-    #[cfg(test)]
-    {
-        let depth = ARENA_BORROW_DEPTH.with(Cell::get);
-        GC_TRIGGER_BORROW_DEPTH.with(|d| d.set(depth));
-        GC_TRIGGER_CALLS.with(|c| c.set(c.get() + 1));
-    }
+    let depth = ARENA_BORROW_DEPTH.with(Cell::get);
+    GC_TRIGGER_BORROW_DEPTH.with(|d| d.set(depth));
+    GC_TRIGGER_CALLS.with(|c| c.set(c.get() + 1));
 }
 
 /// Arena-borrow depth observed at the most recent allocation-point GC trigger,

@@ -3,7 +3,7 @@
 //! and hand each module's codegen its view (facts + contract claims).
 //!
 //! Knobs (all keyed into the object cache through the view):
-//! - `PERRY_PROGRAM_FACTS=0` turns the pass off (every fact off);
+//! - `--facts off` turns the pass off (every fact off);
 //! - `PERRY_FACTS_DUMP=<path>` writes the facts dump (and `<path>.rel`, the
 //!   constraint relations for `tests/integration/facts/wpfacts_recompute.py`, when
 //!   `PERRY_FACTS_RELATIONS=1`);
@@ -38,8 +38,7 @@
 //! - `PERRY_FACTS_ONLY=1`: stop after writing the dump (analysis-only runs);
 //! - The facts are solved over the whole program (decision 251: one solve
 //!   over every module, where a body contributes once the program can run
-//!   it, decision 225); owner decision 2026-11-03. The per-unit mode
-//!   (`PERRY_FACTS_UNITS`) is retired; a set variable is ignored.
+//!   it, decision 225); owner decision 2026-11-03.
 //!
 //! Interpreted code (`new Function`, `eval`, `vm`) is no program-wide kill
 //! (decision 150): the analysis models the values it is handed as the ⊤
@@ -284,38 +283,16 @@ pub(super) fn configure(args: &mut super::types::CompileArgs) -> anyhow::Result<
     if dev && args.facts_memory.is_some() {
         anyhow::bail!("--facts dev has no memory limit. Leave out --facts-memory.");
     }
-    if let Some(mode) = mode {
-        // Set process knobs before starting compilation workers, like the
-        // other session knobs. The CLI takes precedence over inherited flags.
-        unsafe {
-            std::env::set_var(
-                "PERRY_PROGRAM_FACTS",
-                if mode == FactsMode::Off { "0" } else { "1" },
-            );
-            if args.facts.is_some()
-                || !dev
-                || args.facts_list_unknown
-                || args.facts_stop_at.is_some()
-            {
-                std::env::remove_var("PERRY_FACTS_STOP_AT_UNKNOWN");
-                std::env::remove_var("PERRY_FACTS_UNKNOWN_SEEDS");
-            }
-        }
-    }
-    let seed = std::env::var("PERRY_FACTS_STOP_AT_UNKNOWN")
-        .ok()
-        .filter(|v| !v.is_empty());
-    let list =
-        args.facts_list_unknown || std::env::var("PERRY_FACTS_UNKNOWN_SEEDS").as_deref() == Ok("1");
-    if dev || seed.is_some() || list {
-        if args.facts_budget.is_some() {
-            anyhow::bail!("unknown-value diagnostics have no budget. Leave out --facts-budget.");
-        }
-        if args.facts_memory.is_some() {
-            anyhow::bail!(
-                "unknown-value diagnostics have no memory limit. Leave out --facts-memory."
-            );
-        }
+    let mut settings = perry_hir::compile_settings::get();
+    settings.no_program_facts = mode == Some(FactsMode::Off);
+    settings.facts_list_unknown = dev && args.facts_list_unknown;
+    settings.facts_stop_at = if dev && !args.facts_list_unknown {
+        args.facts_stop_at.unwrap_or(1)
+    } else {
+        0
+    };
+    perry_hir::compile_settings::set(settings);
+    if dev {
         args.no_cache = true;
         unsafe {
             std::env::set_var("PERRY_FACTS_MAX_WORK", "0");
@@ -323,16 +300,12 @@ pub(super) fn configure(args: &mut super::types::CompileArgs) -> anyhow::Result<
             std::env::remove_var("PERRY_DYNAMIC_REACH_MAX_WORK");
             std::env::remove_var("PERRY_FACTS_MAX_PTS");
             std::env::set_var(facts_memory::TIME_VARIABLE, "0");
-            if list {
-                std::env::set_var("PERRY_FACTS_UNKNOWN_SEEDS", "1");
-            }
-            if !list || seed.is_some() {
-                let n = seed.unwrap_or_else(|| args.facts_stop_at.unwrap_or(1).to_string());
-                std::env::set_var("PERRY_FACTS_STOP_AT_UNKNOWN", &n);
-                eprintln!("perry: dev mode: stopping at unknown value #{n} (exit 88).");
-            } else {
-                eprintln!("perry: dev mode: listing unknown values in discovery order.");
-            }
+        }
+        if settings.facts_list_unknown {
+            eprintln!("perry: dev mode: listing unknown values in discovery order.");
+        } else {
+            let n = settings.facts_stop_at;
+            eprintln!("perry: dev mode: stopping at unknown value #{n} (exit 88).");
         }
     }
     if let Some(budget) = args.facts_budget.as_deref() {
@@ -579,7 +552,7 @@ pub(crate) fn run(
     host: Option<&'static perry_wpfacts::host::HostTable>,
     target: Option<&str>,
 ) -> anyhow::Result<Option<Arc<perry_wpfacts::ProgramFacts>>> {
-    if !perry_wpfacts::enabled_from_env() {
+    if !perry_wpfacts::enabled() {
         return Ok(None);
     }
     let started = std::time::Instant::now();
@@ -2037,7 +2010,7 @@ pub(crate) fn activation(
     cache_dir: &Path,
     target: Option<&str>,
 ) -> anyhow::Result<Option<perry_wpfacts::Activation>> {
-    if !perry_wpfacts::enabled_from_env() {
+    if !perry_wpfacts::enabled() {
         return Ok(None);
     }
     let flags = format!("{dynamic_code} {data_url_import} {node_addons}");

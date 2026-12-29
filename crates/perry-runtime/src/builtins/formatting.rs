@@ -1078,6 +1078,9 @@ unsafe fn inherited_inspect_custom_closure(obj: f64) -> f64 {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
     let sym = f64::from_bits(crate::value::JSValue::pointer(custom_sym as *const u8).bits());
+    if crate::symbol::plain_object_lacks_inspect_custom(obj, sym) {
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
+    }
     crate::symbol::js_object_get_symbol_property(obj, sym)
 }
 

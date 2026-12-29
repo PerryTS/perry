@@ -12,8 +12,9 @@
 //!   and right after the call, on the normal edge, the token is declared dead
 //!   (`perry_verify_facts_life_arg_dead`).
 //!
-//! The runtime (`wpfacts_check/life.rs`) reports a collection that reaches a
-//! dead object, with the holder. Without `PERRY_VERIFY_FACTS=1` the census
+//! The runtime (`wpfacts_check/life.rs`) reports a dead object that a root or
+//! another object still holds, with the holder; a word of the native stack
+//! proves nothing there. Without `PERRY_VERIFY_FACTS=1` the census
 //! yields no claims and nothing here emits.
 use std::cell::RefCell;
 

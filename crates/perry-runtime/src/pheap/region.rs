@@ -434,7 +434,7 @@ impl Heap {
     /// (Returning every wholly free region at every young collection made
     /// the next window fault the same pages in again.)
     pub fn return_surplus(&mut self, limit_bytes: usize) {
-        if self.madvise_off || !super::os::RETURNS {
+        if !super::os::RETURNS {
             return;
         }
         let keep = self.window_reach(limit_bytes);
@@ -450,7 +450,7 @@ impl Heap {
                 let (a, len) = r.returnable();
                 let returned = unsafe {
                     *r.count(C_RETURNED) = 1;
-                    super::os::discard(a, len, self.return_lazy)
+                    super::os::discard(a, len)
                 };
                 self.madvise_calls += 1;
                 self.madvise_bytes += returned as u64;
@@ -463,9 +463,6 @@ impl Heap {
     /// its nursery limit in pages, or what the window that just ended took
     /// from the pool if that was more.
     fn window_reach(&self, limit_bytes: usize) -> usize {
-        if self.return_all {
-            return 0;
-        }
         limit_bytes.div_ceil(PAGE).max(self.outcome.pool_pages)
     }
 

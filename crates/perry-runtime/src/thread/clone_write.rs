@@ -330,6 +330,9 @@ struct ViewBounds {
     required: usize,
 }
 
+const CHANGED_CLASS: &str =
+    "class of a function whose members were changed or that has a static one with a computed name";
+
 struct Writer<'a> {
     scope: &'a RuntimeHandleScope,
     sources: Vec<Option<(RuntimeHandle<'a>, usize)>>,
@@ -908,6 +911,9 @@ impl Writer<'_> {
             return seen;
         }
         if class_id != 0 && self.mode == CloneMode::Thread {
+            if crate::object::is_class_object_ptr(addr as *const u8) {
+                return self.class_evaluation(obj, class_id);
+            }
             return self.class_instance(obj, class_id);
         }
         self.plain_object(obj)
@@ -1355,7 +1361,19 @@ impl Writer<'_> {
         let closure = addr as *const ClosureHeader;
         let class_value = f64::from_bits(POINTER_TAG | addr as u64);
         if let Some(class_id) = crate::object::class_ref_id(class_value) {
+            if crate::object::class_value::class_value_is_first_evaluation(class_id)
+                && crate::object::class_changes::first_evaluation_changed(closure, class_id)
+            {
+                return self.unsupported(CHANGED_CLASS);
+            }
             super::agent_slots::reach_class(class_id);
+            let closure = addr as *mut ClosureHeader;
+            let parent = crate::object::class_value::constructor_parent_bits(closure);
+            return SerializedValue::Class {
+                class_id,
+                state: crate::object::class_value::evaluation_state(closure),
+                parent: self.class_parent(parent),
+            };
         }
         let capture_count = (*closure).capture_count;
         let count = real_capture_count(capture_count) as usize;
@@ -1368,6 +1386,87 @@ impl Writer<'_> {
             info: (*closure).info as usize,
             capture_count,
             captures,
+        }
+    }
+
+    /// The parent `bits` of a class, or `None` when the receiving agent finds the
+    /// same one by itself.
+    unsafe fn class_parent(&mut self, bits: u64) -> Option<Box<SerializedValue>> {
+        let own = !crate::value::is_reference_bits(bits)
+            || crate::object::is_function_prototype_object_value(f64::from_bits(bits));
+        (!own).then(|| Box::new(self.value(bits)))
+    }
+
+    #[cold]
+    #[optimize(size)]
+    unsafe fn class_evaluation(
+        &mut self,
+        obj: *const crate::object::ObjectHeader,
+        class_id: u32,
+    ) -> SerializedValue {
+        use crate::object::declarations::{CLASS_COMPUTED_NAMES_KEY, class_declaration};
+        // The keys of computed members belong to one evaluation of one agent, and
+        // the class objects a worker makes end with it.
+        if class_declaration(class_id).is_some_and(|class| class.has_computed_members())
+            || crate::object::class_object_own_field_bytes(obj, CLASS_COMPUTED_NAMES_KEY).is_some()
+        {
+            return self.unsupported("class with a computed member name that a function declares");
+        }
+        if super::agent_slots::is_thread_worker() {
+            return self.unsupported("class that a function declares");
+        }
+        if crate::object::class_changes::changed(obj, class_id) {
+            return self.unsupported(CHANGED_CLASS);
+        }
+        super::agent_slots::reach_class(class_id);
+        let parent = crate::object::class_object_pinned_parent(obj)
+            .and_then(|parent| self.class_parent(parent.to_bits()));
+        let keys_view = crate::object::object_keys(obj);
+        let mut captures = None;
+        let mut fields = Vec::new();
+        let mut short = [0; crate::value::SHORT_STRING_MAX_LEN];
+        for i in 0..keys_view.count() {
+            let keys = keys_view.arr();
+            let key = *(crate::array::array_elements_ptr(keys) as *const u64).add(i as usize);
+            if key == TAG_HOLE || crate::object::key_view::position_is_hole(obj, keys_view, i) {
+                continue;
+            }
+            let Some(name) =
+                crate::string::js_string_key_bytes(JSValue::from_bits(key), &mut short)
+            else {
+                continue;
+            };
+            let entry = crate::object::key_attrs::keys_entry(keys, i);
+            let private = crate::object::key_attrs::entry_is_private(entry);
+            let value = crate::object::js_object_get_key_field(obj, i).bits();
+            if name == crate::object::field_get_set::CTOR_CAPS_KEY {
+                let array = (value & POINTER_MASK) as *const crate::array::ArrayHeader;
+                let count = crate::array::js_array_length(array);
+                captures = Some(
+                    (0..count)
+                        .map(|i| self.value(crate::array::js_array_get_f64(array, i).to_bits()))
+                        .collect(),
+                );
+                continue;
+            }
+            // `length`, `name`, the static members and the runtime's own keys come
+            // with the class, unchanged (`object/class_changes.rs`).
+            let hidden = entry & crate::object::key_attrs::ENTRY_NON_ENUMERABLE != 0;
+            if !private
+                && (hidden
+                    || name.starts_with(b"#<perry:")
+                    || crate::object::key_attrs::key_is_accessor_at(keys, i))
+            {
+                continue;
+            }
+            let name = name.to_vec();
+            fields.push((name, private, self.value(value)));
+        }
+        SerializedValue::ClassEvaluation {
+            class_id,
+            parent,
+            captures,
+            fields,
         }
     }
 

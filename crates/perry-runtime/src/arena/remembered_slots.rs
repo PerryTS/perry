@@ -87,19 +87,6 @@ impl BlockMeta {
         }
     }
 
-    /// Every word, the header included; empty for a default value.
-    #[inline]
-    fn words(&self) -> &[u64] {
-        // SAFETY: the owned allocation, live until `drop`.
-        unsafe { self.0.as_ref() }
-    }
-
-    /// The object-start words.
-    #[inline]
-    pub(crate) fn starts(&self) -> &[u64] {
-        self.words().get(META_HEADER..).unwrap_or(&[])
-    }
-
     #[inline]
     pub(crate) fn starts_mut(&mut self) -> &mut [u64] {
         // SAFETY: the owned allocation, live until `drop`.
@@ -107,8 +94,11 @@ impl BlockMeta {
             .get_mut(META_HEADER..)
             .unwrap_or(&mut [])
     }
+}
 
+impl Drop for BlockMeta {
     /// Does the block own a remembered bitmap? (It does exactly while old.)
+    #[cfg(test)]
     #[inline]
     pub(crate) fn has_remembered(&self) -> bool {
         self.words().get(1).is_some_and(|&rs| rs != 0)
@@ -116,6 +106,7 @@ impl BlockMeta {
 
     /// Bytes allocated: the metadata plus the remembered mapping (address
     /// space; only its touched pages are resident).
+    #[cfg(test)]
     pub(crate) fn bytes(&self) -> usize {
         let rs = if self.has_remembered() {
             remembered_map_bytes(self.words()[0] as usize)
@@ -124,9 +115,7 @@ impl BlockMeta {
         };
         self.0.len() * std::mem::size_of::<u64>() + rs
     }
-}
 
-impl Drop for BlockMeta {
     fn drop(&mut self) {
         let starts = self.starts_ptr();
         if !starts.is_null() {
@@ -319,17 +308,6 @@ impl RememberedBits {
     #[inline(always)]
     pub(crate) unsafe fn peek_word(self, word: usize) -> u64 {
         *self.rs.add(word)
-    }
-
-    /// Remembered word `word`, read and zeroed. Its summary bit stays set
-    /// until [`Self::settle_word`]: the visit of the taken bits re-records the
-    /// slots that still name a young child.
-    #[inline(always)]
-    pub(crate) unsafe fn take_word(self, word: usize) -> u64 {
-        let w = self.rs.add(word);
-        let bits = *w;
-        *w = 0;
-        bits
     }
 
     /// Clear the summary bit of `word` if nothing re-recorded it.
@@ -631,6 +609,7 @@ pub(crate) fn remembered_slot_count() -> usize {
 }
 
 /// Drop every recorded slot (the young generation was promoted whole).
+#[cfg(test)]
 pub(crate) fn remembered_clear_all() {
     for bits in old_block_bits() {
         unsafe { bits.clear_all() };
@@ -688,28 +667,34 @@ impl RememberedSlotCursor {
 #[cfg(test)]
 pub(crate) mod sabotage {
     use std::cell::Cell;
-    pub(crate) const BARRIER: u8 = 1;
-    pub(crate) const COPY: u8 = 2;
-    pub(crate) const REPLAY: u8 = 4;
-    pub(crate) const PROMOTE: u8 = 8;
+    pub(crate) const BARRIER: u16 = 1;
+    pub(crate) const COPY: u16 = 2;
+    pub(crate) const REPLAY: u16 = 4;
+    pub(crate) const PROMOTE: u16 = 8;
     /// The clear of a dead old object's bits (`gc::oldgen::retire_dead_old_arena_header`).
-    pub(crate) const DEATH: u8 = 16;
+    pub(crate) const DEATH: u16 = 16;
     /// Not a bit producer: the copying minor's remembered walk drains its
     /// grey list after every slot instead of once after the walk
     /// (R-WALK-ONE-DRAIN, `gc::copying::run_copied_minor_attempt`).
-    pub(crate) const WALK_DRAIN: u8 = 32;
+    pub(crate) const WALK_DRAIN: u16 = 32;
     /// Not a bit producer: a birth that cannot collect takes new memory even
     /// when a collection may be owed (`arena::allocators::no_collect_declines`).
-    pub(crate) const NO_COLLECT_DECLINES: u8 = 64;
+    pub(crate) const NO_COLLECT_DECLINES: u16 = 64;
+    /// The growth replay of a large page-heap parent ends with its first page
+    /// (`gc::barrier::replay_old_parent_slot_range`).
+    pub(crate) const REPLAY_PAGES: u16 = 128;
+    /// Not a bit producer: a birth takes a new page without asking the trigger
+    /// (`arena::allocators::small_collecting`).
+    pub(crate) const PAGE_TRIGGER: u16 = 256;
     thread_local! {
-        static OFF: Cell<u8> = const { Cell::new(0) };
+        static OFF: Cell<u16> = const { Cell::new(0) };
     }
-    pub(crate) fn skipping(producer: u8) -> bool {
+    pub(crate) fn skipping(producer: u16) -> bool {
         OFF.with(|off| off.get() & producer != 0)
     }
-    pub(crate) struct Guard(u8);
+    pub(crate) struct Guard(u16);
     impl Guard {
-        pub(crate) fn arm(producer: u8) -> Self {
+        pub(crate) fn arm(producer: u16) -> Self {
             OFF.with(|off| off.set(off.get() | producer));
             Self(producer)
         }

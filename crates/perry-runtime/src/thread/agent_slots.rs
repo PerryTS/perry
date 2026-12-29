@@ -160,7 +160,7 @@ fn with_reading<R>(f: impl FnOnce(&mut Reading) -> R) -> Option<R> {
 
 /// `bits` as the worker may have it. `objects`: a variable of a function, which
 /// is copied whatever it holds.
-unsafe fn copy(bits: u64, objects: bool) -> SerializedValue {
+pub(super) unsafe fn copy(bits: u64, objects: bool) -> SerializedValue {
     let value = crate::value::JSValue::from_bits(bits);
     let address = crate::value::addr_class::object_ref_addr(f64::from_bits(bits));
     let sendable = objects
@@ -252,7 +252,7 @@ impl AgentSlots {
         WALK.with(|walk| *walk.borrow_mut() = Some(Walk::Adopting(self.clone(), 0)));
         walk_slots(SLOTS.load(Ordering::Acquire));
         let walk = WALK.with(|walk| walk.borrow_mut().take());
-        debug_assert!(
+        assert!(
             matches!(walk, Some(Walk::Adopting(_, visited)) if visited == self.copies.len()),
             "a worker walks the slots its launch copied"
         );

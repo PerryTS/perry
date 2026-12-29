@@ -6,8 +6,6 @@ use std::ptr;
 
 #[path = "push_pop/growth.rs"]
 mod growth;
-#[cfg(test)]
-pub(crate) use growth::GrowInPlaceTestGuard;
 use growth::initialize_growth_slack;
 pub(super) use growth::install_array_growth_forwarding_with;
 
@@ -79,17 +77,14 @@ crate::cteval!(pure);
 /// room, so a regrowth no longer pays the generic push (`push_spec_if_plain`,
 /// the descriptor guard, a handle scope, the classifying slot store).
 ///
-/// The head returned has `capacity > length`, and is either `arr` itself
-/// (extended in place, see [`growth::try_extend_in_place`]) or a young
-/// replacement with a forwarding stub left at `arr`. Null means "declined,
+/// The head returned has `capacity > length`, and is a young replacement with a forwarding stub left at `arr`. Null means "declined,
 /// nothing changed": anything this would have to collect for, a receiver the
 /// cheap header re-check does not admit, an old or large source. The caller
 /// then takes its complete push.
 ///
 /// Never collects, never runs JavaScript, never throws: the caller's value and
-/// receiver registers stay valid across the call. Not a GC leaf: a large grow
-/// births young-large storage, which arms the loop poll
-/// (`arm_young_after_large_birth`), so its class is `AllocOnly`.
+/// receiver registers stay valid across the call. Its class is
+/// `AllocOnly`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_grow_for_push(arr: *mut ArrayHeader) -> *mut ArrayHeader {
     let Some(header) = (unsafe { value::addr_class::try_read_gc_header(arr as usize) }) else {
@@ -108,12 +103,6 @@ pub extern "C" fn js_array_grow_for_push(arr: *mut ArrayHeader) -> *mut ArrayHea
         // is declined here with every other receiver that has one.
         if length != (*arr).capacity || length >= 100_000_000 || !(*arr).named.is_null() {
             return ptr::null_mut();
-        }
-        // The in-place arm first, on the header just read: it needs none of
-        // `grow_backing`'s re-classification.
-        let header = (arr as *mut u8).sub(gc::GC_HEADER_SIZE) as *mut gc::GcHeader;
-        if growth::try_extend_in_place(arr, header, grown_capacity(length, length + 1)) {
-            return arr;
         }
         grow_backing::<false>(arr, length + 1)
     }
@@ -284,17 +273,6 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         // in front of logical element 0, so `capacity` excludes them on both
         // sides and the element copy below is verbatim at the same byte offset.
         let old_header = (arr as *mut u8).sub(gc::GC_HEADER_SIZE) as *mut gc::GcHeader;
-        // The common case of a loop filling a fresh array: nothing was
-        // allocated after it, so the open nursery block can lengthen it where
-        // it stands. No copy, no forwarding stub, no new address for an alias
-        // to chase (see `try_extend_in_place`).
-        if growth::try_extend_in_place(arr, old_header, new_capacity) {
-            return if sparse_source {
-                growth::adopt_sparse_indices(arr, old_capacity)
-            } else {
-                arr
-            };
-        }
         let reserve = crate::array::key_attrs_reserve(arr);
         // The source is a live allocation, so its size is within the ceiling.
         // The no-collect form declined a target past it above; only the

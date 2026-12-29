@@ -47,8 +47,11 @@ use crate::server::server::{HttpPendingRequest, limits, with_base_server, with_b
 
 #[path = "body_delivery.rs"]
 mod body_delivery;
+#[path = "writes.rs"]
+mod writes;
 use body_delivery::{INCOMING_KEY, release_input, set_reading, settle_input, settle_turn};
 pub(crate) use body_delivery::{flush_bodies, flush_body_of, resume_body};
+use writes::{write_raw, write_raw_notified, write_two, write_two_notified};
 
 #[cfg(test)]
 #[path = "body_feed_tests.rs"]
@@ -1333,6 +1336,10 @@ struct Prepared {
     endless: bool,
 }
 
+/// A body of so many bytes is sent from where it is; copying a smaller one
+/// behind its head costs less than a second range for the kernel.
+const BODY_OF_ITS_OWN: usize = 4096;
+
 /// `res.end()` on a fully buffered response. `notify` builds a callback that
 /// runs once the response bytes have been handed to the OS. Returns whether
 /// that callback was armed; when it was not, `notify` was never called.
@@ -1388,12 +1395,15 @@ pub(crate) fn send_response_notified(
             if !joins_body(&shape, framing) {
                 out = latin1::encode_head(out);
             }
-            out.extend_from_slice(&body);
             if let Some(active) = c.active.as_mut() {
                 active.head_sent = true;
                 active.framing = framing;
             }
-            return Some((out, framing));
+            if body.len() >= BODY_OF_ITS_OWN {
+                return Some((out, body, framing));
+            }
+            out.extend_from_slice(&body);
+            return Some((out, Vec::new(), framing));
         }
         let head = match wire::encode_head(shape.status, message, &shape.headers, framing) {
             Ok(head) => head,
@@ -1405,6 +1415,7 @@ pub(crate) fn send_response_notified(
                 return Some((
                     b"HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
                         .to_vec(),
+                    Vec::new(),
                     Framing::UntilClose,
                 ))
             }
@@ -1436,12 +1447,12 @@ pub(crate) fn send_response_notified(
             active.head_sent = true;
             active.framing = framing;
         }
-        Some((out, framing))
+        Some((out, Vec::new(), framing))
     });
-    let Some(Some((out, framing))) = bytes else {
+    let Some(Some((head, body, framing))) = bytes else {
         return false;
     };
-    let armed = write_raw_notified(conn_id, &out, notify);
+    let armed = write_two_notified(conn_id, &head, &body, notify);
     complete_response(conn_id, seq, framing);
     armed
 }
@@ -1485,15 +1496,19 @@ pub(crate) fn committed_length(conn_id: f64, seq: u64) -> Option<(RootedSocket, 
     })
 }
 
-/// Send the whole message [`commit_sized_head`] committed.
+/// Send the whole message [`commit_sized_head`] committed: `message` gives its
+/// head and its body once the callback of `notify` is registered.
 pub(crate) fn send_committed(
     conn_id: &RootedSocket,
     seq: u64,
-    bytes: &[u8],
     len: u64,
     notify: &mut dyn FnMut() -> f64,
+    message: &mut dyn FnMut(&mut dyn FnMut(&[u8], &[u8])),
 ) {
-    write_raw_notified(conn_id, bytes, Some(notify));
+    if conn_id.is_current() {
+        let user = net::write_callback(conn_id.value(), notify());
+        message(&mut |head, body| write_two(conn_id, head, body, user));
+    }
     complete_response(conn_id, seq, Framing::Sized(len));
 }
 
@@ -1883,45 +1898,6 @@ fn finish_and_close(conn_id: &RootedSocket) {
     if net::shutdown(conn_id.value(), 0).is_err() {
         net::destroy(conn_id.value());
     }
-}
-
-fn write_raw(conn_id: &RootedSocket, bytes: &[u8]) {
-    if bytes.is_empty() {
-        return;
-    }
-    if conn_id
-        .write(bytes, 0)
-        .is_some_and(|result| result.is_err())
-    {
-        destroy_connection(conn_id)
-    }
-}
-
-/// [`write_raw`] that registers the callback `notify` builds for these bytes.
-/// Returns false, without calling `notify`, when there is no live connection to
-/// write to, no `notify`, or nothing to wait for.
-fn write_raw_notified(
-    conn_id: &RootedSocket,
-    bytes: &[u8],
-    notify: Option<&mut dyn FnMut() -> f64>,
-) -> bool {
-    let Some(notify) = notify else {
-        write_raw(conn_id, bytes);
-        return false;
-    };
-    // An empty write waits for the ones ahead of it, and is done without any.
-    if !conn_id.is_current() || bytes.is_empty() && !net::writes_ahead(conn_id.value()) {
-        return false;
-    }
-    let callback = notify();
-    let user = net::write_callback(conn_id.value(), callback);
-    if conn_id
-        .write(bytes, user)
-        .is_some_and(|result| result.is_err())
-    {
-        destroy_connection(conn_id)
-    }
-    true
 }
 
 /// A request the decoder refused.

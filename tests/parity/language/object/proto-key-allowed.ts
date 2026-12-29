@@ -1,4 +1,4 @@
-// parity-env: PERRY_ALLOW_COMPUTED_PROTO_WRITES=1
+// parity-compile-argv: --allow-computed-proto-writes
 // DECISIONS 217: with --allow-computed-proto-writes a computed or copied key
 // "__proto__" sets the prototype as in Node.
 const P = { tag: "P" };

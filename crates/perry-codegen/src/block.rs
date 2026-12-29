@@ -507,8 +507,8 @@ impl LlBlock {
     // -------- Arithmetic (double) --------
     //
     // FP ops are emitted with no LLVM fast-math flags by default. Setting
-    // `FpFlags::fast_math = true` (driven by the `--fast-math` CLI flag,
-    // `PERRY_FAST_MATH=1` env var, or `perry.fastMath` in package.json)
+    // `FpFlags::fast_math = true` (driven by the `--fast-math` CLI flag
+    // or `perry.fastMath` in package.json)
     // adds `reassoc`; setting `fp_contract_mode` to `on` or `fast`
     // adds `contract` to every fadd/fsub/fmul/fdiv/frem/fneg.
     //

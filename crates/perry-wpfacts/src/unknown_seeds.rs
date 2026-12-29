@@ -1,20 +1,15 @@
 //! Unknown seeds (diagnostic only): where the solver's unknown value (⊤)
 //! is BORN, before it spreads.
 //!
-//! `PERRY_FACTS_STOP_AT_UNKNOWN=<n>`: the solve stops when the n-th seed
-//! is born (`1` = the first) and prints one block; the process exits with
-//! code 88 ([`EXIT_CODE`]). `PERRY_FACTS_UNKNOWN_SEEDS=1`: the solve runs to
-//! its end and prints every seed once, in the order they were born, each
-//! with its reach, then the seeds by reason id and the top 20 by reach. Both
-//! may be set (a list of the seeds before the stop is then not printed: the
-//! stop exits first). Unset: `Model::stop_top` is `None` (as without
-//! `PERRY_FACTS_STOP_ON_TOP`) and none of this runs; nothing here is read by
-//! a fact.
-//!
-//! `perry compile --facts dev` (`--facts-stop-at N`, `--facts-list-unknown`,
-//! `PERRY_FACTS_MODE=dev`) is this same mechanism: the driver sets these two
-//! variables (`program_facts::configure`), and a run with either variable
-//! set gets the rest of dev mode too (no budget, no cache).
+//! `perry compile --facts dev`, or `PERRY_FACTS_MODE=dev`, runs it without a
+//! budget and without the cache (`program_facts::configure`). The solve stops
+//! when the n-th seed is born (`--facts-stop-at <n>`, default 1) and prints one
+//! block; the process exits with code 88 ([`EXIT_CODE`]). With
+//! `--facts-list-unknown` the solve runs to its end and prints every seed once,
+//! in the order they were born, each with its reach, then the seeds by reason id
+//! and the top 20 by reach. In any other mode `Model::stop_top` is `None` (as
+//! without `PERRY_FACTS_STOP_ON_TOP`) and none of this runs; nothing here is
+//! read by a fact.
 //!
 //! A seed is a rule or a model that makes ⊤ from nothing unknown: the result
 //! of a builtin or import the solver has no model for, a value handed to
@@ -55,7 +50,7 @@
 //! const cfg = JSON.parse(process.argv[2]);
 //! console.log(cfg.port);
 //! ```
-//! `PERRY_FACTS_STOP_AT_UNKNOWN=1 perry compile app.ts` prints
+//! `perry compile --facts dev app.ts` prints
 //! ```text
 //! UNKNOWN SEED #1 reason=origin.builtins/loads
 //!   why:      <the solver's words: what has no model>
@@ -64,15 +59,15 @@
 //!   solver:   crates/perry-wpfacts/src/builtins/loads.rs:<line>
 //!   receives: <the node it is first stored in>
 //! ```
-//! and exits 88; `PERRY_FACTS_STOP_AT_UNKNOWN=2` prints the next one,
-//! `PERRY_FACTS_UNKNOWN_SEEDS=1` prints `SEED #k reach=.. reason=..` lines.
+//! and exits 88; `--facts-stop-at 2` prints the next one,
+//! `--facts-list-unknown` prints `SEED #k reach=.. reason=..` lines.
 
 use crate::model::{Cons, Model, NO_NODE, NodeId, TOP, Tok};
 use crate::pts::{FxHashMap, FxHashSet};
 use crate::topstop::NOPOS;
 use std::panic::Location;
 
-/// The exit code of `PERRY_FACTS_STOP_AT_UNKNOWN` (86 and 87 are
+/// The exit code of `--facts-stop-at` (86 and 87 are
 /// `PERRY_FACTS_STOP_ON_TOP` / `PERRY_FACTS_STOP_ON_ANYKEY`).
 pub const EXIT_CODE: i32 = 88;
 
@@ -192,7 +187,7 @@ fn one_line(s: &str, max: usize) -> String {
 }
 
 impl Seeds {
-    pub(crate) fn from_env() -> Option<Box<Seeds>> {
+    pub(crate) fn from_settings() -> Option<Box<Seeds>> {
         if let Some((stop_at, list)) = CAPTURE.with_borrow(|c| c.as_ref().map(|c| (c.0, c.1))) {
             return Some(Box::new(Seeds {
                 stop_at,
@@ -201,17 +196,8 @@ impl Seeds {
                 ..Default::default()
             }));
         }
-        let stop_at = match std::env::var("PERRY_FACTS_STOP_AT_UNKNOWN") {
-            Ok(v) if !v.is_empty() => match v.parse::<u64>() {
-                Ok(n) if n >= 1 => n,
-                _ => {
-                    eprintln!("PERRY_FACTS_STOP_AT_UNKNOWN: a seed number >= 1 (got {v:?})");
-                    std::process::exit(2);
-                }
-            },
-            _ => 0,
-        };
-        let list = std::env::var("PERRY_FACTS_UNKNOWN_SEEDS").ok().as_deref() == Some("1");
+        let settings = perry_hir::compile_settings::get();
+        let (stop_at, list) = (settings.facts_stop_at, settings.facts_list_unknown);
         if stop_at == 0 && !list {
             return None;
         }

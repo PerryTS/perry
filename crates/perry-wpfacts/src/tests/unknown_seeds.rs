@@ -1,4 +1,4 @@
-//! SEEDSTOP1: `PERRY_FACTS_STOP_AT_UNKNOWN` / `PERRY_FACTS_UNKNOWN_SEEDS`
+//! SEEDSTOP1: `--facts-stop-at` / `--facts-list-unknown`
 //! (`unknown_seeds`) name where ⊤ is born, before it spreads.
 
 use super::*;

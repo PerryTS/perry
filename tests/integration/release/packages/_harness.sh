@@ -20,7 +20,6 @@
 # Env:
 #   PERRY_BIN                 path to perry (default: target/release/perry)
 #   PERRY_TEST_SUMMARY_OUT    write JSON summary here (no-op if unset)
-#   PERRY_RELEASE_SWEEP_QUICK if "1", fixtures may shorten their workload
 
 set -uo pipefail
 

@@ -17,6 +17,7 @@ fn ir(has_rest: bool, has_arguments: bool) -> String {
         has_own_constructor: true,
         constructor_has_rest: has_rest,
         constructor_has_synthetic_arguments: has_arguments,
+        constructor_reads_new_target: true,
         ..crate::expr::super_constructor::no_heritage_tests::same_named_import("Base")
     };
     let options = CompileOptions {

@@ -19,7 +19,7 @@
 //
 // NO reads between (2) and (3), deliberately: an earlier probe that read the
 // rows at every stage did not reproduce, so a read here could mask exactly
-// what this witness pins. Unfixed, under `PERRY_OBJECT_TOMBSTONES=1` with an
+// what this witness pins. Unfixed, with tombstones and an
 // evacuating arm, the final line printed `undefined/undefined/undefined[]`
 // for both deleted receivers — the silent shapeless wrong answer.
 //

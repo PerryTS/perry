@@ -38,7 +38,6 @@ pub fn arena_reset_all_blocks_to_zero() {
         crate::gc::ARENA_FREE_LIST.with(|fl| fl.borrow_mut().clear());
         crate::gc::ARENA_FREE_LIST_NONEMPTY.with(|c| c.set(false));
         // Resync inline state to the bump block (offset 0, full size).
-        super::layarea::epoch_end();
         INLINE_STATE.with(|s| {
             let inline = &mut *s.get();
             if !inline.data.is_null() {
@@ -49,60 +48,6 @@ pub fn arena_reset_all_blocks_to_zero() {
             }
         });
     });
-}
-
-/// What a from-space reset does with each block's idle-cycle count.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum DeadCycles {
-    /// Survivor semispaces: start every block's count afresh.
-    Clear,
-    /// Eden: [`release_idle_eden_blocks`] has just counted this collection,
-    /// and the reset must not erase what it counted.
-    Keep,
-}
-
-fn reset_region_to_zero(arena: &mut Arena, dead_cycles: DeadCycles) -> (usize, usize) {
-    crate::gc::heap_generation::debug_assert_heap_change_open();
-    let mut reset_blocks = 0usize;
-    let mut reusable_bytes = 0usize;
-    for block in arena.blocks.iter_mut() {
-        if block.data.is_null() || block.extent_kind == super::region::Kind::LargeObject {
-            continue;
-        }
-        if block.offset != 0 {
-            reset_blocks += 1;
-            reusable_bytes = reusable_bytes.saturating_add(block.offset);
-        }
-        block.clear_object_starts();
-        block.offset = 0;
-        if dead_cycles == DeadCycles::Clear {
-            block.dead_cycles = 0;
-        }
-    }
-    // Delta-maintain the cached old-gen in-use counter. Only Eden and
-    // the survivor semispaces are reset through here today, but this
-    // takes any `&mut Arena` — keep the counter honest if an old-gen
-    // caller ever appears.
-    if arena.generation == HeapGeneration::Old {
-        old_gen_in_use_bytes_sub(reusable_bytes);
-    }
-    // Slot 0 may hold a dedicated large extent; `point_eden_at_first_mapped_block`
-    // still covers an all-tombstone prefix.
-    let first = arena
-        .blocks
-        .iter()
-        .position(ArenaBlock::bump_target)
-        .unwrap_or(0);
-    arena.set_current(first);
-    (reset_blocks, reusable_bytes)
-}
-
-/// Bytes currently allocated in the active survivor from-space.
-pub(crate) fn copying_active_survivor_in_use_bytes() -> usize {
-    let active = ACTIVE_SURVIVOR.with(|active| active.get());
-    with_survivor_arena(active, |arena| {
-        arena.blocks.iter().map(|b| b.offset).sum::<usize>()
-    })
 }
 
 /// Bytes currently allocated in Eden plus the active survivor from-space.
@@ -146,89 +91,6 @@ pub(crate) fn discard_previously_idle_eden_pages() -> usize {
         }
         released
     })
-}
-
-/// #11736: age Eden's blocks for a moving minor by the rule the non-moving
-/// reclaim ages them, and release the ones idle for
-/// [`GENERAL_DEALLOC_DEAD_CYCLES`] consecutive collections.
-///
-/// Without this the layout a collection leaves behind depended on which
-/// collector ran. The non-moving reclaim releases an Eden block that two
-/// collections in a row found empty; the moving minor's from-space reset
-/// zeroed every count and kept every block. The whole-arena trigger re-arms
-/// from `arena_total_bytes()`, so the same heap re-armed a block's worth higher
-/// for every idle block the moving minor kept: 62 MB on TypeScript, where the
-/// first collection after a full was a coin flip between the two collectors.
-///
-/// The count is of collections that found the block **idle** — not allocated
-/// into since the previous collection, `offset == 0` on entry. A block the
-/// mutator filled this cycle is the moving minor's working nursery: its count
-/// starts over, so a steady copying workload, which fills the same blocks
-/// every cycle, never releases or re-maps any of them. The window
-/// `current-4..=current` is kept for the same reason the non-moving reclaim
-/// keeps it: those are the blocks allocation is about to use again.
-///
-/// Must run before the reset, which is what erases `offset`. A released block
-/// leaves the tombstone every walker already skips, through the same
-/// pool-or-deallocate funnel and the same `ARENA_TOTAL_BYTES` delta as the
-/// non-moving reclaim. The caller drops Eden's free list wholesale, so no
-/// entry can point into a released block.
-pub(super) fn release_idle_eden_blocks(arena: &mut Arena) -> ArenaResetStats {
-    crate::gc::heap_generation::debug_assert_heap_change_open();
-    debug_assert!(
-        matches!(arena.space, HeapSpace::NurseryEden),
-        "only Eden's idle blocks are aged by the moving minor"
-    );
-    let current = arena.current;
-    let keep_low = current.saturating_sub(4);
-    let mut stats = ArenaResetStats::default();
-    for (i, block) in arena.blocks.iter_mut().enumerate() {
-        if block.data.is_null() || block.extent_kind == super::region::Kind::LargeObject {
-            continue;
-        }
-        if (keep_low..=current).contains(&i) || block.offset != 0 {
-            block.dead_cycles = 0;
-            continue;
-        }
-        block.dead_cycles = block.dead_cycles.saturating_add(1);
-        if block.dead_cycles < GENERAL_DEALLOC_DEAD_CYCLES {
-            continue;
-        }
-        let size = block.size;
-        unregister_block_generation(block.data as usize, size);
-        let release = release_arena_block(block.data, size);
-        ARENA_TOTAL_BYTES.with(|total| total.set(total.get().saturating_sub(size)));
-        stats.record_block_release(size, release);
-        block.retire_extent();
-        block.object_starts = super::BlockMeta::default();
-        block.offset = 0;
-        block.dead_cycles = 0;
-    }
-    if stats.removed_blocks > 0 && crate::gc::diagnostic_hooks::enabled() {
-        eprintln!(
-            "[gc-block-release] moving_minor removed {} idle Eden blocks ({} bytes): pooled={} bytes, deallocated={} bytes",
-            stats.removed_blocks, stats.removed_bytes, stats.pooled_bytes, stats.deallocated_bytes
-        );
-    }
-    stats
-}
-
-/// After a whole-Eden reset, point allocation at the first block that is still
-/// mapped. `reset_region_to_zero` points it at slot 0, which a release may have
-/// tombstoned; allocating there would map a fresh block while empty ones sit
-/// behind it.
-pub(super) fn point_eden_at_first_mapped_block(arena: &mut Arena) {
-    if arena.blocks[arena.current].bump_target() {
-        return;
-    }
-    match arena.blocks.iter().position(ArenaBlock::bump_target) {
-        Some(first) => arena.set_current(first),
-        // Only large extents remain mapped: never bump inside one.
-        None if arena.blocks.iter().any(|block| !block.data.is_null()) => {
-            arena.install_fresh_block(BLOCK_SIZE);
-        }
-        None => {}
-    }
 }
 
 /// Reset arena blocks that have zero live objects after a GC sweep.
@@ -464,7 +326,6 @@ pub fn arena_reset_empty_blocks(block_has_live: &[bool]) -> ArenaResetStats {
                 arena.set_current(new_current);
             }
             let _ = (n_live, n_total);
-            super::layarea::epoch_end();
             INLINE_STATE.with(|s| {
                 let inline = &mut *s.get();
                 if !inline.data.is_null() {
@@ -786,7 +647,6 @@ impl ArenaResetEmptyBlocksState {
             {
                 arena.set_current(new_current);
             }
-            super::layarea::epoch_end();
             INLINE_STATE.with(|s| {
                 let inline = &mut *s.get();
                 if !inline.data.is_null()

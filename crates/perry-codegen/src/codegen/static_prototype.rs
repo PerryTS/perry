@@ -451,6 +451,43 @@ pub(crate) fn add_chain(
     None
 }
 
+/// [`add_chain`] of a class by its id, from the program's prototype layouts
+/// alone: a class this module has no declaration of. A prototype on its
+/// static layout has the parent that layout names, so the links need no
+/// declaration to confirm them.
+pub(crate) fn program_add_chain(cid: u32, keys: &[&str]) -> Option<Vec<(u32, StaticWord)>> {
+    const INTERCEPTS: u8 = 0x08 | 0x01 | 0x40;
+    if keys.contains(&"__proto__") {
+        return None;
+    }
+    let mut cid = cid;
+    let mut result: Vec<(u32, StaticWord)> = Vec::new();
+    for _ in 0..64 {
+        let (id, shape) = super::static_shape_ids::static_prototype_layout(cid)?;
+        if shape.attrs.len() != shape.key_count as usize {
+            return None;
+        }
+        let intercepted = shape
+            .keys
+            .split(|&b| b == 0)
+            .take(shape.key_count as usize)
+            .zip(&shape.attrs)
+            .any(|(k, &attr)| attr & INTERCEPTS != 0 && keys.iter().any(|key| key.as_bytes() == k));
+        if intercepted {
+            return None;
+        }
+        result.push((cid, id));
+        let BirthProto::Prototype(_, parent) = shape.proto else {
+            return None;
+        };
+        if parent == 0 {
+            return Some(result);
+        }
+        cid = parent;
+    }
+    None
+}
+
 /// A learned inherited 5C entry can name its declaration holder P statically.
 pub(crate) fn inherited_lane(
     ctx: &crate::expr::FnCtx<'_>,

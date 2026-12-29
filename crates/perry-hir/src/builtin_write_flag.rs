@@ -3,18 +3,11 @@
 
 use crate::ir::Expr;
 
-/// The environment form of `--allow-computed-builtin-writes` (a build-cache
-/// input: `compile_env`).
-pub const ENV: &str = "PERRY_ALLOW_COMPUTED_BUILTIN_WRITES";
-
-/// The user turned the guard off: a store under a key the compiler cannot read
+/// `--allow-computed-builtin-writes` turned the guard off: a store under a key the compiler cannot read
 /// replaces a built-in static or global function as in Node, so the scan
 /// (`patched_builtins`) takes such a store to name every member.
 pub fn allowed() -> bool {
-    matches!(
-        std::env::var(ENV).as_deref(),
-        Ok("1") | Ok("on") | Ok("true")
-    )
+    crate::compile_settings::get().allow_computed_builtin_writes
 }
 
 static DIRECT_MEMBERS: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());

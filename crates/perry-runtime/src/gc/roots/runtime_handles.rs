@@ -296,11 +296,14 @@ fn visit_native_handle_slot(
             }
             visitor.visit_nanbox_u64_slot(bits)
         }
+        #[cfg(target_arch = "wasm32")]
         RuntimeHandleSlot::NanboxCell(address) => unsafe {
             visitor.visit_nanbox_u64_slot(&mut *(*address as *mut u64))
         },
         RuntimeHandleSlot::RawPointer(addr) => visitor.visit_tagged_usize_slot(addr, POINTER_TAG),
+        #[cfg(target_arch = "wasm32")]
         RuntimeHandleSlot::RawString(addr) => visitor.visit_tagged_usize_slot(addr, STRING_TAG),
+        #[cfg(target_arch = "wasm32")]
         RuntimeHandleSlot::RawBigInt(addr) => visitor.visit_tagged_usize_slot(addr, BIGINT_TAG),
         RuntimeHandleSlot::Vacant => false,
         RuntimeHandleSlot::HandleVec(address) => {
@@ -328,7 +331,7 @@ pub(crate) fn scan_runtime_handle_roots_mut(visitor: &mut RuntimeRootVisitor<'_>
     }
     #[cfg(any(test, target_arch = "wasm32"))]
     super::held_list::visit(visitor);
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(all(any(test, feature = "gc-test-hooks"), not(target_arch = "wasm32")))]
     scoped::live_words::visit(visitor);
 }
 
@@ -364,7 +367,7 @@ pub(crate) fn scan_runtime_handle_roots_mut_step(
     if done {
         super::held_list::visit(visitor);
     }
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(all(any(test, feature = "gc-test-hooks"), not(target_arch = "wasm32")))]
     if done {
         scoped::live_words::visit(visitor);
     }

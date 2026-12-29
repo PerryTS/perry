@@ -4,6 +4,8 @@ import https from "node:https";
 import net from "node:net";
 import tls from "node:tls";
 import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const events = (socket: net.Socket) => {
@@ -128,7 +130,7 @@ const refused = (label: string, socket: net.Socket) => {
   server.close();
 }
 if (process.platform !== "win32") {
-  const path = `/tmp/perry-reset-${process.pid}.sock`;
+  const path = join(tmpdir(), `reset-${process.pid}.sock`);
   const server = net.createServer((peer) => peer.on("error", () => {}));
   await new Promise<void>((resolve) => server.listen(path, resolve));
   const early = net.connect(path);

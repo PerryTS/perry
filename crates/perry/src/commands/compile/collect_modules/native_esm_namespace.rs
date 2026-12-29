@@ -64,16 +64,9 @@ fn updater_source() -> String {
 /// so the ordinary module init guard owns their identity and GC roots.
 pub(super) fn materialize(cache_dir: &Path, specifier: &str) -> Result<PathBuf> {
     let module = specifier.strip_prefix("node:").unwrap_or(specifier);
-    let filename = module
-        .as_bytes()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
-    let path = cache_dir
-        .join("synthetic-modules")
-        // This compiler-owned bridge is TypeScript source even when its generated
-        // directory sits under node_modules; it must never enter runtime JS.
-        .join(format!("native-esm-{filename}.ts"));
+    // This compiler-owned bridge is TypeScript source even when its generated
+    // directory sits under node_modules; it must never enter runtime JS.
+    let path = cache_dir.join(perry_hir::stdlib_reach::generated_file(module));
     let source = source(module);
     if std::fs::read(&path).ok().as_deref() != Some(source.as_bytes()) {
         // Concurrent compiles share this directory: tolerate an existing one

@@ -66,8 +66,7 @@ static CLANG_PROBE: OnceLock<Option<String>> = OnceLock::new();
 /// #509. And because the *directory* is recorded nowhere, #7144 could put every
 /// compile's `.ll` in a directory of its own and delete it again.
 ///
-/// **`PERRY_DEBUG_SYMBOLS` is not an exception**, contrary to what the comment
-/// here used to say. `-g` was assumed to pull the `.ll`'s absolute path plus
+/// **`--debug-symbols` is not an exception.** `-g` was assumed to pull the `.ll`'s absolute path plus
 /// `DW_AT_comp_dir` into DWARF, which would have made the file part of the
 /// shipped object and forced it to persist at a stable path. Measured on a real
 /// Perry module (Apple clang 21, `-target x86_64-unknown-linux-gnu` and
@@ -91,7 +90,7 @@ struct TempFilePolicy {
     /// `PERRY_LLVM_KEEP_IR` — retain every intermediate and write the compile
     /// plan alongside it. The only input that changes the files' lifetime.
     keep: bool,
-    /// `PERRY_DEBUG_SYMBOLS` — clang gets `-g`. Carried here only so the flag
+    /// `--debug-symbols` — clang gets `-g`. Carried here only so the flag
     /// is a parameter rather than an env probe buried in plan construction; it
     /// deliberately does **not** affect cleanup (see `TEMP_NONCE_COUNTER`).
     debug_symbols: bool,
@@ -107,7 +106,7 @@ impl TempFilePolicy {
             for_speed: false,
             sanitizer: None,
             keep: env::var_os("PERRY_LLVM_KEEP_IR").is_some(),
-            debug_symbols: env::var_os("PERRY_DEBUG_SYMBOLS").is_some(),
+            debug_symbols: perry_hir::compile_settings::get().debug_symbols,
         }
     }
 }
@@ -746,9 +745,8 @@ pub(crate) fn cpu_has_crc32c(triple: &str, cpu: &str) -> Result<bool> {
 ///   failure's IR is retained for diagnosis; later failures are removed (#8249).
 /// * **`PERRY_LLVM_KEEP_IR`**: everything is kept and its location printed,
 ///   plus the compile plan as JSON.
-/// * **`PERRY_DEBUG_SYMBOLS`**: no effect on any of the above. It was believed
-///   to put the `.ll`'s absolute path into DWARF; measured, it does not put
-///   anything there at all. See `TEMP_NONCE_COUNTER`.
+/// * **`--debug-symbols`**: no effect on any of the above, because it does not
+///   put the `.ll`'s absolute path into DWARF. See `TEMP_NONCE_COUNTER`.
 ///   exp/llvm-inprocess Phase 2: plan argv for a natively-constructed module,
 ///   produced by the SAME decision code as the clang path so optimization and
 ///   CPU tuning cannot drift. The paths in the argv are placeholders the
@@ -760,7 +758,7 @@ pub(crate) fn native_plan_args(target_triple: Option<&str>) -> (String, Vec<Stri
         PathBuf::from("(native-module)"),
         PathBuf::from("(native-object)"),
         target_triple,
-        env::var_os("PERRY_DEBUG_SYMBOLS").is_some(),
+        perry_hir::compile_settings::get().debug_symbols,
     );
     (plan.effective_target, plan.clang_args)
 }
@@ -1191,7 +1189,7 @@ fn compile_input_to_object_in_with_retention(
         // know about, so anything clang chose to drop beside them goes too and
         // the directory cannot survive as an empty husk.
         //
-        // Unconditional, including under `PERRY_DEBUG_SYMBOLS`: `-g` records
+        // Unconditional, including under `--debug-symbols`: `-g` records
         // nothing about this path, measured — see `TEMP_NONCE_COUNTER`.
         let _ = fs::remove_dir_all(&scratch_dir);
     }

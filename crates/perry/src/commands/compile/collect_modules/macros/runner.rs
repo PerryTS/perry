@@ -81,8 +81,7 @@ pub(super) fn execute(
         .args(["--no-cache", "--no-codegen", "--platform", "bun"])
         .arg("--cache-dir")
         .arg(root.join("objects"))
-        .env_remove("PERRY_SOURCE_ROOT")
-        .env_remove("PERRY_SOURCE_ROOT_TARGET")
+        .args(crate::commands::compile::compile_env::options_for_helper())
         .env_remove("PERRY_FACTS_ONLY")
         .env_remove("PERRY_FACTS_DUMP")
         // The runner is a program the parent executes: a parent that stops

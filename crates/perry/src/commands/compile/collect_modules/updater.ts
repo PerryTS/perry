@@ -6,7 +6,6 @@ import * as fs from "node:fs";
 import {
   compareVersions,
   verifyHash,
-  verifySignature,
   verifySignatureV2,
   computeFileSha256,
   writeSentinel,
@@ -27,8 +26,12 @@ export interface PlatformAsset {
   url: string;
   sha256: string;
   signature: string;
+  /** Bytes. The download has to have exactly this many. */
   size: number;
 }
+
+/** A program is far smaller, and a wrong manifest must not fill the disk. */
+const MAX_PROGRAM_BYTES = 1024 ** 3;
 
 export interface UpdateManifest {
   schemaVersion: number;
@@ -156,8 +159,11 @@ export async function checkForUpdate(opts: UpdaterOptions): Promise<Update | nul
   }
   const manifest = (await res.json()) as UpdateManifest;
 
-  if (manifest.schemaVersion !== 1 && manifest.schemaVersion !== 2) {
-    throw new Error(`updater: unsupported manifest schemaVersion ${manifest.schemaVersion}`);
+  if (manifest.schemaVersion !== 2) {
+    throw new Error(
+      `updater: the manifest must have schemaVersion 2 (got ${manifest.schemaVersion}). ` +
+      `Sign the update with "perry updater sign", which signs for version 2.`,
+    );
   }
 
   const cmp = compareVersions(opts.currentVersion, manifest.version);
@@ -167,11 +173,17 @@ export async function checkForUpdate(opts: UpdaterOptions): Promise<Update | nul
   const key = platformKey();
   const asset = manifest.platforms[key];
   if (!asset) return null;
+  if (!Number.isInteger(asset.size) || asset.size <= 0 || asset.size > MAX_PROGRAM_BYTES) {
+    throw new Error(
+      `updater: the manifest must state the size of the program as a whole number from 1 ` +
+      `to ${MAX_PROGRAM_BYTES} (got ${asset.size})`,
+    );
+  }
 
   const targetPath = getExePath();
   const stagedPath = `${targetPath}.staged`;
   const verify = (path: string) =>
-    verifyAsset(path, asset, opts.publicKey, manifest.version, manifest.schemaVersion);
+    verifyAsset(path, asset, opts.publicKey, manifest.version);
 
   return {
     version: manifest.version,
@@ -183,8 +195,22 @@ export async function checkForUpdate(opts: UpdaterOptions): Promise<Update | nul
       await downloadAndVerify(asset, stagedPath, verify, onProgress);
     },
     async installAndRelaunch() {
-      // The staged file may be missing, or not what `download` checked.
-      verify(stagedPath);
+      assertMayReplace(stagedPath);
+      // Another copy of this program may install the same version at any time.
+      const installed = () => computeFileSha256(targetPath) === asset.sha256.toLowerCase();
+      if (!installed()) {
+        try {
+          // The staged file may be missing, or not what `download` checked.
+          verify(stagedPath);
+        } catch (error) {
+          if (!installed()) throw error;
+        }
+      }
+      if (installed()) {
+        verify(targetPath);
+        fs.rmSync(stagedPath, { force: true });
+        startAndExit(targetPath);
+      }
       await applyAndRelaunch(
         stagedPath,
         targetPath,
@@ -230,6 +256,7 @@ export async function initUpdater(options: InitOptions = {}): Promise<void> {
   // callbacks registered by the previous generation. Exit hooks cannot be
   // reliably removed on every target, so they also carry this validity bit.
   invalidateActiveLifecycle();
+  removeLeftovers(getExePath());
 
   if (!autoRollback) return;
 
@@ -251,12 +278,31 @@ export async function initUpdater(options: InitOptions = {}): Promise<void> {
   // The update ended between the sentinel and the installation: this is still
   // the old version, and a backup beside it is older yet.
   const target = getExePath();
-  if (state.sha256 && computeFileSha256(`${target}.staged`) === state.sha256) {
+  if (
+    state.sha256 &&
+    computeFileSha256(`${target}.staged`) === state.sha256 &&
+    // A second copy may have downloaded it again after the installation.
+    computeFileSha256(target) !== state.sha256
+  ) {
     clearSentinelIfCurrentOrThrow(sentinelPath, raw, "of an unfinished update");
     return;
   }
 
-  state.restartCount = (state.restartCount ?? 0) + 1;
+  // A second copy of a program that runs is not a restart after a crash, and
+  // the first copy watches over the sentinel. Read again: that copy may have
+  // ended well, and cleared it, since the first read.
+  // This process's own number is of no other copy: a container gives each start
+  // the same one. A second call in one start does not count again.
+  const pid = (globalThis as any).process?.pid;
+  if (state.pid !== pid || !startCounted) {
+    if (
+      state.pid && state.pid !== pid &&
+      (isRunning(state.pid) || readSentinel(sentinelPath) !== raw)
+    ) return;
+    state.pid = pid;
+    state.restartCount = (state.restartCount ?? 0) + 1;
+    startCounted = true;
+  }
 
   if (state.restartCount >= threshold) {
     // Crash loop — roll back and bail.
@@ -359,6 +405,8 @@ interface SentinelPayload {
   /** Hash of the new version. Older sentinels have none. */
   sha256?: string;
   restartCount: number;
+  /** The process of the last start that was counted. */
+  pid?: number;
   state: "installing" | "armed";
   /** Opaque install nonce used to reject stale timer and exit callbacks. */
   generation?: string;
@@ -374,6 +422,8 @@ interface ActiveLifecycle {
 
 let activeLifecycle: ActiveLifecycle | undefined;
 let generationCounter = 0;
+/** Whether this process counted its own start in the sentinel. */
+let startCounted = false;
 
 function nextGeneration(): string {
   generationCounter += 1;
@@ -436,24 +486,91 @@ function clearLifecycleQuietly(lifecycle: ActiveLifecycle, context: string): voi
   }
 }
 
+function isRunning(pid: number): boolean {
+  try {
+    (globalThis as any).process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as any).code === "EPERM";
+  }
+}
+
+/** Each process has its own, or two copies would write into one file. */
+function temporaryPath(stagedPath: string): string {
+  return `${stagedPath}.${(globalThis as any).process?.pid}.tmp`;
+}
+
+/** A new file, never one that is there already or the target of a link. */
+function createFile(path: string): number {
+  fs.rmSync(path, { force: true });
+  return fs.openSync(path, "wx");
+}
+
+/** Directory and name of a path that the system returned. */
+function splitPath(path: string): [string, string] {
+  const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
+  return [path.slice(0, cut), path.slice(cut)];
+}
+
+/**
+ * Delete what an earlier process could not: on Windows a replaced program that
+ * was still running, and everywhere the download of a process that was ended.
+ */
+function removeLeftovers(targetPath: string): void {
+  const [dir, name] = splitPath(targetPath);
+  try {
+    for (const entry of fs.readdirSync(dir)) {
+      if (!entry.startsWith(name)) continue;
+      const rest = entry.slice(name.length);
+      const download = /^\.staged\.(\d+)\.tmp$/.exec(rest);
+      const old = download ? !isRunning(Number(download[1])) : /^(\.prev)?\.replaced-\d+-\d+$/.test(rest);
+      if (!old) continue;
+      try {
+        fs.rmSync(dir + entry, { force: true });
+      } catch {
+        // It still runs. A later start deletes it.
+      }
+    }
+  } catch {
+    // A directory that cannot be listed must not stop the program.
+  }
+}
+
+/** Throws when this user may not write beside the program. */
+function assertMayReplace(stagedPath: string): void {
+  const probe = temporaryPath(stagedPath);
+  try {
+    fs.closeSync(createFile(probe));
+    fs.rmSync(probe, { force: true });
+  } catch (error) {
+    if (!["EACCES", "EPERM", "EROFS"].includes((error as any).code)) throw error;
+    throw new Error(
+      `updater: no permission to write in ${splitPath(stagedPath)[0]}, so the program cannot ` +
+      `replace itself. Install the new version with the program's installer, or move the ` +
+      `program to a folder that belongs to the user.`,
+    );
+  }
+}
+
 async function downloadAndVerify(
   asset: PlatformAsset,
   stagedPath: string,
   verify: (path: string) => void,
   onProgress?: (downloaded: number, total: number) => void,
 ): Promise<void> {
-  fs.rmSync(stagedPath, { force: true });
+  // A staged file stays until this download replaces it: another copy of the
+  // program may be about to install it, and installs only what it checked.
+  assertMayReplace(stagedPath);
   const res = await fetchSecure(asset.url, "asset");
   if (!res.ok) {
     throw new Error(`updater: download failed: ${res.status}`);
   }
-  const buf = await res.arrayBuffer();
-  if (onProgress) onProgress(buf.byteLength, asset.size);
 
   // Only a file that passed every check gets the name that is installed.
-  const tmp = `${stagedPath}.tmp`;
+  const tmp = temporaryPath(stagedPath);
   try {
-    fs.writeFileSync(tmp, Buffer.from(buf));
+    const received = await writeBody(res, tmp, asset.size);
+    if (onProgress) onProgress(received, asset.size);
     verify(tmp);
     fs.renameSync(tmp, stagedPath);
   } catch (error) {
@@ -462,27 +579,45 @@ async function downloadAndVerify(
   }
 }
 
+/** Writes the answer to `path`, and stops at the first byte beyond `size`. */
+async function writeBody(res: Response, path: string, size: number): Promise<number> {
+  const reader = res.body!.getReader();
+  const file = createFile(path);
+  let received = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.byteLength;
+      if (received > size) {
+        reader.cancel().catch(() => {});
+        throw new Error(`updater: the download is longer than the ${size} bytes of the manifest`);
+      }
+      let written = 0;
+      while (written < value.byteLength) written += fs.writeSync(file, value, written);
+    }
+  } finally {
+    fs.closeSync(file);
+  }
+  if (received < size) {
+    throw new Error(`updater: the download has ${received} bytes, and the manifest states ${size}`);
+  }
+  return received;
+}
+
 /** Throws unless `path` is the signed program of `version`. */
 function verifyAsset(
   path: string,
   asset: PlatformAsset,
   publicKey: string,
   version: string,
-  schemaVersion: number,
 ): void {
   if (verifyHash(path, asset.sha256) !== 1) {
     const actual = computeFileSha256(path) || "no file";
     throw new Error(`updater: SHA-256 mismatch — expected ${asset.sha256}, got ${actual}`);
   }
-  // Version 1 signs `SHA256(file)`, version 2 `SHA256(file) || version`.
-  const sigOk =
-    schemaVersion === 2
-      ? verifySignatureV2(path, asset.signature, publicKey, version)
-      : verifySignature(path, asset.signature, publicKey);
-  if (sigOk !== 1) {
-    throw new Error(
-      `updater: Ed25519 signature verification failed (schemaVersion ${schemaVersion})`,
-    );
+  if (verifySignatureV2(path, asset.signature, publicKey, version) !== 1) {
+    throw new Error("updater: Ed25519 signature verification failed");
   }
 }
 
@@ -518,16 +653,31 @@ async function applyAndRelaunch(
     throw new Error("updater: failed to write sentinel");
   }
 
-  if (nativeInstallUpdate(stagedPath, targetPath) !== 1) {
+  // Another copy may have used the staged file in the meantime.
+  if (
+    nativeInstallUpdate(stagedPath, targetPath) !== 1 &&
+    computeFileSha256(targetPath) !== sha256
+  ) {
     clearSentinelIfCurrentOrThrow(sentinelPath, serializedSentinel, "after install failure");
-    throw new Error("updater: install failed");
+    throw new Error("updater: install failed; the old version is still in place");
   }
 
+  startAndExit(targetPath, () => {
+    // The system refuses a program for another computer, and on Windows a
+    // virus scanner may have taken the file away.
+    if (nativePerformRollback(targetPath) !== 1) return false;
+    clearSentinelIfCurrentOrThrow(sentinelPath, serializedSentinel, "after rollback");
+    return true;
+  });
+}
+
+function startAndExit(targetPath: string, goBack: () => boolean = () => false): void {
   if (nativeRelaunch(targetPath) < 0) {
-    // Relaunch failed — the install already happened, so we're stuck on
-    // the new version. Don't roll back here; let the user retry manually.
-    throw new Error("updater: relaunch failed (install committed; restart manually)");
+    throw new Error(
+      goBack()
+        ? "updater: the new version does not start; the old version is back"
+        : "updater: relaunch failed (install committed; restart manually)",
+    );
   }
-
   (globalThis as any).process?.exit?.(0);
 }

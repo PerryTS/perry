@@ -276,10 +276,6 @@ impl ArenaObjectCursor {
         None
     }
 
-    pub(crate) fn is_finished(&self) -> bool {
-        self.finished
-    }
-
     /// Hand out the next whole block as `(global block index, data, offset,
     /// size)`, snapshotted exactly as `next_budgeted` would walk it, for a
     /// caller that parses the block itself (#10182). Honours `set_skip_blocks`.
@@ -472,42 +468,6 @@ pub(crate) fn young_out_of_cycle() {
     ARENA.with(|arena| unsafe { out(&*arena.get()) });
     SURVIVOR_ARENA_0.with(|arena| unsafe { out(&*arena.get()) });
     SURVIVOR_ARENA_1.with(|arena| unsafe { out(&*arena.get()) });
-}
-
-/// R-MINOR-IN-CYCLE (TRIGFULL1): a minor runs inside the open budgeted full.
-/// Every young block drops the TAMS `young_out_of_cycle` gave it and every
-/// mark bit (a birth below TAMS: a young-large extent, a survivor copy born
-/// while the full marked), so the minor judges young objects by its own marks.
-/// Returns the young blocks' bases: the minor may turn some of them old
-/// ([`young_turned_old_live`]).
-pub(crate) fn young_into_minor() -> Vec<usize> {
-    sync_inline_arena_state();
-    let mut bases = Vec::new();
-    let mut lift = |arena: &Arena| {
-        for block in &arena.blocks {
-            if !block.data.is_null() && block_is_young(block) {
-                unsafe { super::MarkBits::of(block.data as usize).clear_young_cycle() };
-                bases.push(block.data as usize);
-            }
-        }
-    };
-    ARENA.with(|arena| unsafe { lift(&*arena.get()) });
-    SURVIVOR_ARENA_0.with(|arena| unsafe { lift(&*arena.get()) });
-    SURVIVOR_ARENA_1.with(|arena| unsafe { lift(&*arena.get()) });
-    bases
-}
-
-/// R-ENTER-OLD-LIVE (TRIGFULL1): a block that was young when the minor began
-/// and is old now (an Eden block promoted in place, a young-large extent
-/// retagged old) is born after the open full's snapshot as a whole: TAMS at
-/// its start, one word, no per-object work. Blocks the minor released are not
-/// touched (their pages no longer classify as old).
-pub(crate) fn young_turned_old_live(young_bases: &[usize]) {
-    for &base in young_bases {
-        if super::classify_heap_generation(base) == HeapGeneration::Old {
-            unsafe { super::MarkBits::of(base).young_out(base) };
-        }
-    }
 }
 
 /// The arena extents allocated after `snapshots` were taken (a sweep's block
@@ -934,37 +894,6 @@ pub(crate) fn for_each_young_region_header(
     });
 }
 
-/// Bytes of objects flagged `GC_FLAG_TENURED` (and not forwarded) that still
-/// sit in nursery blocks: the evacuation policy's stage-1 input for a
-/// synchronous minor that may move (`evacuation_policy_initial_decision`).
-/// Walks the nursery's blocks only, parsed as the allocator laid them out.
-pub(crate) fn nursery_tenured_bytes() -> usize {
-    use crate::gc::{GC_FLAG_FORWARDED, GC_FLAG_TENURED, GcHeader};
-
-    sync_inline_arena_state();
-    let mut bytes = 0usize;
-    let mut walk = |blocks: &[ArenaBlock]| {
-        for block in blocks {
-            if block.offset == 0 || !super::pointer_in_nursery(block.data as usize) {
-                continue;
-            }
-            for_each_block_header(block, |header: *mut GcHeader| unsafe {
-                let flags = (*header).gc_flags;
-                if flags & GC_FLAG_TENURED != 0 && flags & GC_FLAG_FORWARDED == 0 {
-                    bytes += (*header).size as usize;
-                }
-            });
-        }
-    };
-    ARENA.with(|arena| {
-        let arena = unsafe { &*arena.get() };
-        walk(&arena.blocks);
-    });
-    with_survivor_arena(0, |arena| walk(&arena.blocks));
-    with_survivor_arena(1, |arena| walk(&arena.blocks));
-    bytes
-}
-
 /// Every old cell of the page heap with a written header of a walkable kind.
 /// The header says "old" (`pheap::is_old`), so the answer also holds inside a
 /// collection: a cell the running collection made old is one. `callback` must
@@ -1154,21 +1083,6 @@ pub fn general_block_count() -> usize {
     ARENA.with(|arena| unsafe { (*arena.get()).blocks.len() })
 }
 
-/// Per-block `size` for the general (nursery-Eden) arena, indexed by
-/// general block index (`0..general_block_count()`, tombstones report
-/// size 0). Used by the evacuation policy to translate "this block's
-/// reset is blocked only by movable candidates" into the block-granule
-/// bytes a defrag would actually hand back.
-pub(crate) fn general_block_sizes() -> Vec<usize> {
-    ARENA.with(|arena| unsafe {
-        (*arena.get())
-            .blocks
-            .iter()
-            .map(|block| if block.data.is_null() { 0 } else { block.size })
-            .collect()
-    })
-}
-
 /// Whether a general-arena block is in the caller-saved-register safety
 /// window used by `arena_reset_empty_blocks`.
 #[inline]
@@ -1268,7 +1182,7 @@ fn large_extent_lists_holes() -> bool {
 pub(crate) fn old_arena_walk_all_headers_listing_holes(
     old_block_start: usize,
     mut block_filter: impl FnMut(usize) -> bool,
-    mut callback: impl FnMut(*mut u8, usize, bool) -> bool,
+    mut callback: impl FnMut(*mut u8, usize) -> bool,
 ) {
     use crate::gc::GcHeader;
     OLD_ARENA.with(|arena| {
@@ -1283,7 +1197,6 @@ pub(crate) fn old_arena_walk_all_headers_listing_holes(
             {
                 continue;
             }
-            let holder = matches!(block.extent_kind, super::region::Kind::CollectingHolder);
             let data = block.data;
             let mut listed = false;
             // Adjacent holes become one: `(offset, bytes)` of the run of
@@ -1295,7 +1208,7 @@ pub(crate) fn old_arena_walk_all_headers_listing_holes(
                     (*header).size = bytes as u32;
                     super::page_meta::clear_arena_object_starts(header as usize, bytes);
                 }
-                callback(header as *mut u8, block_idx, holder)
+                callback(header as *mut u8, block_idx)
             };
             let mut offset = 0usize;
             while offset < block.offset {

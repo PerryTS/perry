@@ -152,8 +152,6 @@ pub(crate) mod never_move;
 mod pin;
 #[cfg(test)]
 pub(crate) use pin::scan_pinned_object_roots_mut;
-#[cfg(test)]
-pub(crate) use pin::test_reset_young_pin_latch;
 
 /// Test-only: pin the copying minor's promotion age for the guard's life.
 #[cfg(test)]
@@ -167,16 +165,15 @@ pub(crate) fn old_slot_page_is_remembered_for_test(slot_addr: usize) -> bool {
     crate::arena::remembered_slot_is_set(slot_addr)
 }
 pub use pin::{
-    copied_minor_preflight_skips, copied_minor_preflight_walks, pin_object, pin_object_non_young,
-    pin_user_ptr_non_young, unpin_object, unpin_user_ptr,
+    pin_object, pin_object_non_young, pin_user_ptr_non_young, unpin_object, unpin_user_ptr,
 };
-use pin::{note_preflight_skipped, note_preflight_walked, young_pin_latch_armed};
 /// Software prefetch helpers for the collector's pointer-chasing loops
 /// (drain, `clear_marks`, the remembered-set dirty scan).
 // `regex` prefetches its owner-table walks through this too.
 pub(crate) mod prefetch;
 
 mod idle_reclaim;
+#[cfg(test)]
 mod minor_in_cycle;
 pub use idle_reclaim::{
     IDLE_RECLAIM_MAX_BACKOFF_SHIFT, IDLE_RECLAIM_MIN_INTERVAL_MS,
@@ -194,10 +191,7 @@ pub(crate) use remembered::remember_rewritten_growth_stub;
 pub(crate) mod object_support;
 mod static_scan;
 pub(crate) use diagnostic_hooks::site_primitive_dispatch as diag_primitive_dispatch;
-/// Per-scanner root attribution for the copied-minor root scan (#7915).
-mod scanner_profile;
 mod sticky_remembered;
-mod survival_diag;
 /// #9754: per-side-table young-entry logs (remembered sets for the runtime
 /// side tables), so a minor-scoped root scan visits only the entries that
 /// can hold a pointer a minor acts on.
@@ -213,16 +207,11 @@ pub(crate) use oldgen::malloc_sweep_frees;
 mod dead_owner;
 #[cfg(target_family = "wasm")]
 pub(crate) use dead_owner::settle_shapes_after_full_trace;
-pub(crate) use dead_owner::{died_in_this_minor, owner_is_dead_copied_minor_from_space_of_type};
 mod old_free;
 use old_free::*;
-pub(crate) use old_free::{
-    old_free_bytes, old_free_filter_range, old_free_heap_bytes, old_free_note_unlisted,
-    old_free_take, old_free_take_collecting_holder, old_free_take_promoted,
-};
-mod tenuring;
-use tenuring::*;
+pub(crate) use old_free::{old_free_bytes, old_free_filter_range, old_free_heap_bytes};
 mod oldgen;
+mod tenuring;
 pub(crate) use oldgen::finalize_dead_arena_payload;
 use oldgen::*;
 pub(crate) mod heap_generation;
@@ -258,6 +247,10 @@ mod remembered;
 use remembered::*;
 mod restore_walk;
 mod verify;
+#[cfg(test)]
+use tenuring::*;
+#[cfg(test)]
+pub(crate) use verify::*;
 // Step 3 (worker realms) is the production caller; until then the tests are.
 #[cfg(any(test, perry_check_contracts))]
 mod verify_honest;
@@ -285,7 +278,6 @@ pub use schedule::{
     gc_schedule_forced_collections, gc_schedule_safepoints, schedule_liveness_report,
     schedule_polls_paced,
 };
-pub(crate) use verify::*;
 /// Env-gated heap census (`PERRY_GC_CENSUS`); off by default.
 pub(crate) mod census;
 mod census_field_repr;
@@ -471,7 +463,7 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
         restore_minor_in_alloc(prev_in_alloc);
         return outcome;
     }
-    let mut trace = if DIAGNOSTICS {
+    let trace = if DIAGNOSTICS {
         GcCycleTrace::new(GcCollectionKind::Minor, trigger)
     } else {
         None
@@ -521,7 +513,7 @@ pub fn gen_gc_enabled() -> bool {
     })
 }
 
-// ★ There is no `PERRY_GEN_GC_EVACUATE` knob (#7611). Do not add an "escape hatch"
+// ★ No variable switches evacuation off (#7611). Do not add an "escape hatch"
 // back: a veto on `gc_force_evacuate_enabled()` lets an ambient setting silently
 // disarm the #7154 stress instrument (`PERRY_GC_SCHEDULE_SEED`), so a stress run
 // could report "clean" having moved nothing.
@@ -925,7 +917,6 @@ pub fn gc_init() {
     #[cfg(feature = "alloc-census")]
     crate::alloc_census::alloc_census_init();
     crate::arena::alloc_sample::init_from_env();
-    crate::arena::layarea::init_from_env();
     // The runtime's own mutable root scanners are one link-time table
     // (`gc/runtime_root_table.rs`, in this function's former registration
     // order). Each install makes the table present up to the next conditional
@@ -1130,7 +1121,6 @@ pub unsafe extern "C" fn js_gc_init_with_layouts(
 /// See `emit_schedule_liveness_verdict`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_gc_release_current_thread_collection_side_allocations() {
-    crate::arena::layarea::report_at_exit();
     crate::pheap::report_at_exit();
 
     // A UI host that runs `main()` on its UI thread and keeps dispatching

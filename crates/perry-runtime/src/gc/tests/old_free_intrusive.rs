@@ -149,7 +149,6 @@ fn reset_block_is_unlinked(how: Reclaim) {
         dead.push(old_string(SMALL_PAYLOAD));
     }
     live.push(old_string(SMALL_PAYLOAD));
-    let total = old_test_header_and_size(dead[0]).1;
     let (dying_idx, _) = crate::arena::old_arena_block_for_test(dead[0]).unwrap();
     let block_of = |user: usize| crate::arena::old_arena_block_for_test(user).map(|(idx, _)| idx);
     let (in_dying, surviving): (Vec<usize>, Vec<usize>) = dead
@@ -192,18 +191,5 @@ fn reset_block_is_unlinked(how: Reclaim) {
             "{how:?}: hole {user:#x} in the surviving block must stay reachable"
         );
     }
-    let mut drained = Vec::new();
-    while let Some(user) = old_free_take(total, None) {
-        assert!(
-            !in_dying.contains(&user),
-            "a recycled block's hole was handed out"
-        );
-        drained.push(user);
-    }
-    assert!(
-        surviving.iter().all(|user| drained.contains(user)),
-        "the chain must still reach every surviving hole past the unlinked ones"
-    );
-
     end();
 }

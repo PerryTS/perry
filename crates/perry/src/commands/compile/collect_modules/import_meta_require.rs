@@ -5,7 +5,9 @@
 //! Neither shape is visible to the CommonJS `require()` scanner. This pass
 //! follows immutable local aliases/path constants, authorizes the resolved
 //! binary, and replaces the load with `process.dlopen` against the sidecar's
-//! portable logical id.
+//! portable logical id. A literal request through a
+//! `createRequire(import.meta.url)` function that names an approved addon is
+//! replaced the same way.
 
 use anyhow::{Result, anyhow};
 use std::collections::{HashMap, HashSet};
@@ -17,7 +19,9 @@ use swc_ecma_transforms_base::resolver;
 use swc_ecma_visit::{Visit, VisitWith};
 
 use super::ModuleWalk;
-use super::native_addon::{collect_node_addon_request, is_other_target_package_addon};
+use super::native_addon::{
+    collect_node_addon_request, is_approved_addon, is_other_target_package_addon,
+};
 use super::static_require_transform::resolve_static_require;
 
 fn strip_transparent_expr(mut expression: &ast::Expr) -> &ast::Expr {
@@ -169,7 +173,50 @@ fn immutable_initializers(scan: &BindingScan) -> HashMap<ast::Id, &ast::Expr> {
         .collect()
 }
 
-fn recover_require_aliases(initializers: &HashMap<ast::Id, &ast::Expr>) -> HashSet<ast::Id> {
+/// The local names a module binds to `createRequire` by a named import.
+fn create_require_names(module: &ast::Module) -> HashSet<ast::Id> {
+    let mut names = HashSet::new();
+    for item in &module.body {
+        let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import)) = item else {
+            continue;
+        };
+        if !matches!(import.src.value.as_str(), Some("module" | "node:module")) {
+            continue;
+        }
+        for specifier in &import.specifiers {
+            let ast::ImportSpecifier::Named(named) = specifier else {
+                continue;
+            };
+            let imported = match &named.imported {
+                Some(ast::ModuleExportName::Ident(name)) => Some(name.sym.as_ref()),
+                Some(ast::ModuleExportName::Str(name)) => name.value.as_str(),
+                None => Some(named.local.sym.as_ref()),
+            };
+            if imported == Some("createRequire") {
+                names.insert(named.local.to_id());
+            }
+        }
+    }
+    names
+}
+
+/// `createRequire(import.meta.url)`, a `require` of this module.
+fn is_created_require(expression: &ast::Expr, create_require: &HashSet<ast::Id>) -> bool {
+    let ast::Expr::Call(call) = strip_transparent_expr(expression) else {
+        return false;
+    };
+    let ast::Callee::Expr(callee) = &call.callee else {
+        return false;
+    };
+    identifier_id(callee).is_some_and(|name| create_require.contains(&name))
+        && matches!(call.args.as_slice(), [argument] if argument.spread.is_none()
+            && is_import_meta_member(&argument.expr, "url"))
+}
+
+fn recover_require_aliases(
+    initializers: &HashMap<ast::Id, &ast::Expr>,
+    is_require: impl Fn(&ast::Expr) -> bool,
+) -> HashSet<ast::Id> {
     let mut aliases = HashSet::new();
     loop {
         let mut changed = false;
@@ -177,7 +224,7 @@ fn recover_require_aliases(initializers: &HashMap<ast::Id, &ast::Expr>) -> HashS
             if aliases.contains(name) {
                 continue;
             }
-            let is_alias = is_import_meta_member(initializer, "require")
+            let is_alias = is_require(initializer)
                 || identifier_id(initializer).is_some_and(|source| aliases.contains(&source));
             if is_alias {
                 changed |= aliases.insert(name.clone());
@@ -216,10 +263,13 @@ struct RequireCall {
     end: usize,
     specifier: Option<String>,
     direct: bool,
+    created: bool,
 }
 
 struct CallScan<'a> {
     aliases: &'a HashSet<ast::Id>,
+    create_require: &'a HashSet<ast::Id>,
+    created_aliases: &'a HashSet<ast::Id>,
     paths: &'a HashMap<ast::Id, String>,
     unresolved_ctxt: SyntaxContext,
     calls: Vec<RequireCall>,
@@ -229,9 +279,14 @@ impl Visit for CallScan<'_> {
     fn visit_call_expr(&mut self, call: &ast::CallExpr) {
         let direct = matches!(&call.callee, ast::Callee::Expr(callee)
             if is_import_meta_member(callee, "require"));
+        let created = matches!(&call.callee, ast::Callee::Expr(callee)
+            if is_created_require(callee, self.create_require)
+                || identifier_id(callee).is_some_and(|id| self.created_aliases.contains(&id)));
         let recognized = match &call.callee {
             ast::Callee::Expr(callee) => {
-                direct || identifier_id(callee).is_some_and(|id| self.aliases.contains(&id))
+                direct
+                    || created
+                    || identifier_id(callee).is_some_and(|id| self.aliases.contains(&id))
             }
             _ => false,
         };
@@ -244,6 +299,7 @@ impl Visit for CallScan<'_> {
                 end: call.span.hi.0.saturating_sub(1) as usize,
                 specifier,
                 direct,
+                created,
             });
         }
         call.visit_children_with(self);
@@ -272,7 +328,8 @@ fn unique_identifier(source: &str, prefix: &str, index: usize) -> String {
 /// context. When false the rewrite returns `source` unchanged and touches
 /// nothing, so source preparation may run ahead of the walk without it.
 pub(super) fn import_meta_require_may_apply(source: &str) -> bool {
-    source.contains("import.meta") && source.contains("require")
+    source.contains("import.meta")
+        && (source.contains("require") || source.contains("createRequire"))
 }
 
 pub(super) fn rewrite_import_meta_require_addons(
@@ -313,10 +370,18 @@ pub(super) fn rewrite_import_meta_require_addons(
     let mut bindings = BindingScan::default();
     module.visit_with(&mut bindings);
     let initializers = immutable_initializers(&bindings);
-    let aliases = recover_require_aliases(&initializers);
+    let aliases = recover_require_aliases(&initializers, |initializer| {
+        is_import_meta_member(initializer, "require")
+    });
+    let create_require = create_require_names(&module);
+    let created_aliases = recover_require_aliases(&initializers, |initializer| {
+        is_created_require(initializer, &create_require)
+    });
     let paths = recover_path_bindings(&initializers, unresolved_ctxt);
     let mut calls = CallScan {
         aliases: &aliases,
+        create_require: &create_require,
+        created_aliases: &created_aliases,
         paths: &paths,
         unresolved_ctxt,
         calls: Vec::new(),
@@ -331,7 +396,7 @@ pub(super) fn rewrite_import_meta_require_addons(
             // synchronous-require resolver handle their bounded candidate set
             // and runtime fallback; an unknown path is not proof of an addon.
             // Aliased addon loading keeps its existing declaration diagnostic.
-            if call.direct {
+            if call.direct || call.created {
                 continue;
             }
             anyhow::bail!(
@@ -345,7 +410,7 @@ pub(super) fn rewrite_import_meta_require_addons(
             ctx.config.bunfs_root,
         );
         let Some(target) = target else {
-            if looks_like_node_addon(&specifier) {
+            if looks_like_node_addon(&specifier) && !call.created {
                 anyhow::bail!(
                     "statically declared Node-API addon `{specifier}` from {} could not be resolved. Project-owned addons must be listed by exact path in `perry.nativeAddonPaths`.",
                     module_path.display()
@@ -355,6 +420,8 @@ pub(super) fn rewrite_import_meta_require_addons(
         };
         if target.extension().and_then(|extension| extension.to_str()) != Some("node")
             || is_other_target_package_addon(ctx, &target, compile_target)
+            // The runtime function answers for every other request.
+            || (call.created && !is_approved_addon(ctx, &target))
         {
             continue;
         }
@@ -451,6 +518,27 @@ const d = import.meta.require(new URL("./native/addon.node", import.meta.url).pa
         );
         assert_eq!(ctx.native_addons.len(), 1);
         assert!(!ctx.native_addons["$project/native/addon.node"].ship_package_payload);
+    }
+
+    #[test]
+    fn a_created_require_loads_approved_addons_and_leaves_the_rest() {
+        let (dir, relative_entry, mut ctx) = fixture();
+        let entry = dir.path().join(relative_entry);
+        std::fs::write(dir.path().join("native/other.node"), []).unwrap();
+        let source = r#"
+import { createRequire as make } from "node:module";
+const load = make(import.meta.url);
+load("./native/addon.node");
+make(import.meta.url)("./native/addon.node");
+load("./native/other.node");
+load("./native/missing.node");
+load(process.argv[2]);
+make("/elsewhere/index.js")("./native/addon.node");
+function own(load) { return load("./native/addon.node"); }
+"#;
+        let rewritten = rewrite_import_meta_require_addons(source, &entry, &mut ctx, None).unwrap();
+        assert_eq!(rewritten.matches(".dlopen(").count(), 2, "{rewritten}");
+        assert_eq!(ctx.native_addons.len(), 1);
     }
 
     #[test]

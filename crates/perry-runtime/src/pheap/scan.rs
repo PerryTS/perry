@@ -115,9 +115,6 @@ impl Drop for OriginGuard {
     fn drop(&mut self) {
         if self.0 {
             ORIGIN.set(self.1);
-            if self.1.is_null() {
-                wipe_below();
-            }
         }
     }
 }
@@ -250,20 +247,6 @@ const PRECISE: u8 = 1;
 const COMPARE: u8 = 2;
 const SCAN: u8 = 3;
 
-/// `PHEAP_KEEPS` words (diagnostics, read with the mode).
-/// `class`: in compare mode, what only the scan names is seeded one group at
-/// a time by where the word was (register, compiled frame, runtime frame) and
-/// each group's reach is counted; `rev`: the same in the opposite order;
-/// `form`: grouped by form; `live`: one `[live]` line after every collection.
-pub const KEEPS_CLASS: u8 = 1;
-pub const KEEPS_REV: u8 = 2;
-pub const KEEPS_FORM: u8 = 4;
-pub const KEEPS_LIVE: u8 = 8;
-/// `who` (scan mode): the stack scan's cells are seeded after the trace of
-/// the other roots, one group per (owning frame, form), outer frames first,
-/// and each group's reach is counted (`[keeps] class=form_* detail=<pc>`).
-pub const KEEPS_WHO: u8 = 32;
-
 /// `PHEAP_SABOTAGE` words of the scan (each must be caught by a test).
 pub const NOREGS: u16 = 1;
 pub const HALFSTACK: u16 = 2;
@@ -279,6 +262,10 @@ pub const NOGPREG: u16 = 512;
 /// The collection does not visit the runtime handle stack / the shadow slots.
 pub const NOHANDLES: u16 = 1024;
 pub const NOSHADOW: u16 = 2048;
+/// Not a fault: `gc::testing::rooted_only` leaves the stack out and names the
+/// live handles instead (`test_visits_handles`).
+#[cfg(any(test, feature = "gc-test-hooks"))]
+pub const LIVE_HANDLES: u16 = 4096;
 
 /// Every `PHEAP_SABOTAGE` word. The scan, the cycle and the heap each decode their own words from it.
 pub const SABOTAGE_WORDS: [&str; 22] = [
@@ -348,12 +335,6 @@ pub fn half_mark() -> usize {
 static MODE: Tls<u8> = Tls::new(0);
 #[thread_local]
 static SABOTAGE: Tls<u16> = Tls::new(0);
-#[thread_local]
-static KEEPS: Tls<u8> = Tls::new(0);
-// `PHEAP_WIPE=<bytes>` (diagnostic): bytes of dead stack zeroed below a collection entry when it returns.
-#[thread_local]
-static WIPE: Tls<usize> = Tls::new(0);
-
 #[cold]
 #[inline(never)]
 fn read_env() -> u8 {
@@ -404,27 +385,6 @@ fn read_env() -> u8 {
         };
     }
     SABOTAGE.set(sabotage);
-    let mut keeps = 0u8;
-    if let Ok(words) = std::env::var("PHEAP_KEEPS") {
-        for word in words.split(',') {
-            keeps |= match word {
-                "class" => KEEPS_CLASS,
-                "rev" => KEEPS_CLASS | KEEPS_REV,
-                "form" => KEEPS_FORM,
-                "live" => KEEPS_LIVE,
-                "who" => KEEPS_WHO,
-                _ => 0,
-            };
-        }
-    }
-    KEEPS.set(keeps);
-    WIPE.set(
-        std::env::var("PHEAP_WIPE")
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(0)
-            & !7,
-    );
     MODE.set(mode);
     mode
 }
@@ -459,14 +419,15 @@ pub fn any_point() -> bool {
     crate::gc::conservative_scan_is_effective() && scanning()
 }
 
-/// `PHEAP_KEEPS=who` in scan mode.
+/// Is the first stack scan of a collection left to `gc::noroots::after_trace`?
+/// Only in an audit build at the early moment (`pheap::audit`).
 #[inline]
-pub fn who() -> bool {
+pub fn deferred() -> bool {
     #[cfg(feature = "pheap-audit")]
     if super::audit::early() {
         return scanning();
     }
-    scanning() && KEEPS.get() & KEEPS_WHO != 0
+    false
 }
 
 /// Whether `PHEAP_SABOTAGE=nohandles` drops the buffers of handles.
@@ -477,11 +438,13 @@ pub(crate) fn handles_dropped() -> bool {
 }
 
 /// Unit tests: this thread's collections read no stack word because the test
-/// chose no mode. The runtime-handle scanner then visits the live handles,
-/// which are stack words on this target.
-#[cfg(all(test, not(target_arch = "wasm32")))]
+/// chose no mode, or because it runs inside `gc::testing::rooted_only`. The
+/// runtime-handle scanner then visits the live handles, which are stack words
+/// on this target.
+#[cfg(all(any(test, feature = "gc-test-hooks"), not(target_arch = "wasm32")))]
 pub fn test_visits_handles() -> bool {
-    mode() == PRECISE && SABOTAGE.get() & NOSTACK == 0
+    let precise = cfg!(test) && mode() == PRECISE && SABOTAGE.get() & NOSTACK == 0;
+    precise || SABOTAGE.get() & LIVE_HANDLES != 0
 }
 
 /// Unit tests: this thread runs in scan mode, as every compiled program does.
@@ -536,135 +499,6 @@ pub fn test_blind_scan() {
     mode();
     // A fault planted by the environment stays planted.
     SABOTAGE.set(SABOTAGE.get() | NOSTACK | NOREGS);
-}
-
-#[inline]
-pub fn keeps() -> u8 {
-    mode();
-    KEEPS.get()
-}
-
-/// `PHEAP_WIPE`: zero `len` bytes of dead stack below this point (the frames
-/// the collection that just ended used). Inline asm in the caller's frame: a
-/// callee's own frame would lie in the range.
-#[inline(always)]
-fn wipe_below() {
-    mode();
-    let len = WIPE.get();
-    if len == 0 {
-        return;
-    }
-    #[cfg(target_arch = "x86_64")]
-    unsafe {
-        core::arch::asm!(
-            "lea rdi, [rsp - 256]",
-            "sub rdi, rcx",
-            "shr rcx, 3",
-            "xor eax, eax",
-            "rep stosq",
-            inout("rcx") len => _,
-            out("rdi") _,
-            out("rax") _,
-            options(nostack),
-        );
-    }
-    #[cfg(target_arch = "aarch64")]
-    unsafe {
-        core::arch::asm!(
-            "sub x9, sp, #256",
-            "sub x9, x9, {len}",
-            "2:",
-            "cbz {len}, 3f",
-            "str xzr, [x9], #{word}",
-            "sub {len}, {len}, #{word}",
-            "b 2b",
-            "3:",
-            len = inout(reg) len => _,
-            word = const core::mem::size_of::<u64>(),
-            out("x9") _,
-            options(nostack, preserves_flags),
-        );
-    }
-}
-
-/// One row of the `PHEAP_KEEPS=class|rev|form` table: what the cells only the
-/// scan names keep, by where the naming word was.
-#[derive(Clone, Copy, Default)]
-pub struct KeepRow {
-    pub class: u8,
-    pub detail: usize,
-    /// Words of this group that name a cell (marked or not).
-    pub words: u64,
-    /// Cells of this group that were seeded (not marked before its round).
-    pub roots: u64,
-    pub young_cells: u64,
-    pub young_bytes: u64,
-    pub old_cells: u64,
-    pub old_bytes: u64,
-}
-
-pub const CLASS_NAMES: [&str; 14] = [
-    "reg",
-    "js_live_slot",
-    "js_dead_spill",
-    "js_other",
-    "rt_inner",
-    "rt_outer",
-    "collector",
-    "unwalked",
-    "form_boxed",
-    "form_start",
-    "form_header",
-    "form_interior",
-    "form_end",
-    "form_bias",
-];
-
-struct RowsCell(UnsafeCell<Vec<KeepRow>>);
-unsafe impl Sync for RowsCell {}
-
-#[thread_local]
-static ROWS: RowsCell = RowsCell(UnsafeCell::new(Vec::new()));
-
-pub fn keep_row(class: u8, detail: usize) -> &'static mut KeepRow {
-    let rows = unsafe { &mut *ROWS.0.get() };
-    let at = match rows
-        .iter()
-        .position(|r| r.class == class && r.detail == detail)
-    {
-        Some(at) => at,
-        None => {
-            rows.push(KeepRow {
-                class,
-                detail,
-                ..KeepRow::default()
-            });
-            rows.len() - 1
-        }
-    };
-    &mut rows[at]
-}
-
-fn report_keeps() {
-    let rows = unsafe { &*ROWS.0.get() };
-    if rows.is_empty() {
-        return;
-    }
-    // The address of a named function, to turn the frame pcs below into symbols offline.
-    eprintln!("[keeps-anchor] pheap::scan::fatal=0x{:x}", fatal as usize);
-    for r in rows {
-        eprintln!(
-            "[keeps] class={} detail=0x{:x} words={} roots={} young_cells={} young_bytes={} old_cells={} old_bytes={}",
-            CLASS_NAMES[r.class as usize],
-            r.detail,
-            r.words,
-            r.roots,
-            r.young_cells,
-            r.young_bytes,
-            r.old_cells,
-            r.old_bytes
-        );
-    }
 }
 
 #[inline]
@@ -1026,7 +860,7 @@ pub fn report() {
     if !comparing() && !scanning() {
         return;
     }
-    report_keeps();
+
     let s = stats();
     let r = s.extra_roots;
     eprintln!(

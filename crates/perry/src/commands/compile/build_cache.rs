@@ -725,7 +725,7 @@ fn eligibility(args: &CompileArgs, project_root: &Path) -> Result<(), String> {
     }
     // #6952: a cached build reuses the finished binary and never runs codegen,
     // so the report would be empty. Same reasoning as explain-lowering above.
-    if args.opt_report.is_some() || std::env::var("PERRY_OPT_REPORT").is_ok() {
+    if args.opt_report.is_some() {
         return Err("opt-report".to_string());
     }
     if std::env::var("PERRY_OUTLINE_ENTRY_REPORT").is_ok() {
@@ -918,7 +918,12 @@ fn args_key(args: &CompileArgs, output_path: &Path, project_root: &Path) -> Stri
 
 fn default_output_path(args: &CompileArgs) -> PathBuf {
     if let Some(output) = &args.output {
-        return output.clone();
+        return super::output_path::requested_output_path(
+            output.clone(),
+            args.output_type == "dylib",
+            args.output_type == "staticlib",
+            args.target.as_deref(),
+        );
     }
     let raw_stem = args
         .input

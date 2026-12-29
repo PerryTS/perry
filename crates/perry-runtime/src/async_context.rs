@@ -77,22 +77,6 @@ pub(crate) fn alloc_snapshot_holder_in<const OLD: bool>(
     cell
 }
 
-/// Move hook: the copy owns the native vector now; the abandoned original is
-/// left empty so no later sweep or exit walk releases it a second time. The
-/// forwarding word covers payload bytes 0..8 only (the reserved receiver word).
-pub(crate) unsafe fn snapshot_holder_moved_for_gc(old_user: usize, new_user: usize) {
-    if old_user == new_user {
-        return;
-    }
-    let old = old_user as *mut AsyncSnapshotHolder;
-    // GC_STORE_AUDIT(POINTER_FREE): Move hook replaces abandoned old.snapshot with AsyncContextSnapshot::default (empty Vec), removing ownership/edges after copy. It introduces no managed pointer; note_owned_store_copied records the new owner.
-    std::ptr::write(
-        std::ptr::addr_of_mut!((*old).snapshot),
-        AsyncContextSnapshot::default(),
-    );
-    crate::arena::note_owned_store_copied(new_user);
-}
-
 /// Sweep and thread exit share an idempotent release: swept headers can still
 /// be encountered in the arena's existing exit walk before their reuse.
 pub(crate) unsafe fn finalize_snapshot_holder(cell: *mut AsyncSnapshotHolder) {

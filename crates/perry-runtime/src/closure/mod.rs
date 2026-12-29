@@ -47,8 +47,8 @@ pub use alloc::{
 };
 pub use alloc::{closure_capture_ref, closure_set_capture_ref};
 pub(crate) use alloc::{
-    closure_install_boxed_captures, closure_set_code_word, gc_capture_slot_range,
-    returned_capture_bits, singleton_closure_if_cached,
+    closure_install_boxed_captures, closure_set_code_word, forget_captured_singletons,
+    gc_capture_slot_range, returned_capture_bits, singleton_closure_if_cached,
 };
 pub use body_call::{JsThis, call_value, plain_call_receiver};
 pub use shape::closure_kind_probe;
@@ -128,7 +128,7 @@ pub use v8_stubs::{
     js_new_from_handle, js_new_instance, js_runtime_init, js_set_property,
 };
 
-pub use v8_stubs::{js_argon2_hash_options, js_sharp_negate, js_sharp_quality, js_sharp_to_format};
+pub use v8_stubs::{js_sharp_negate, js_sharp_quality, js_sharp_to_format};
 
 #[cfg(test)]
 pub(crate) use alloc::{

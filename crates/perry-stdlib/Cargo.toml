@@ -47,7 +47,7 @@ bundled-events = []
 # with v0.5.571's `--features http-client` callers (which got
 # `pub mod streams` transitively). The well-known flip strips
 # `bundled-streams` directly, and also strips `http-client` when
-# node-fetch / http / https is imported through the well-known
+# http / https is imported through the well-known
 # table — both ends move in lockstep.
 #
 # #5174: `http-client` decomposes into `web-fetch` (the Web Fetch API).
@@ -188,9 +188,9 @@ sqlite-owner-bench = ["database-sqlite"]
 # bindings so the well-known flip (#466 Phase 4 step 2) can route them
 # to perry-ext-bcrypt / perry-ext-argon2 without taking the rest of
 # the crypto surface offline.
-crypto = ["dep:getrandom", "dep:sha2", "dep:openssl-sys", "dep:sha1", "dep:shake", "dep:sha3_010", "dep:sha3-utils", "dep:md-5", "dep:ripemd", "dep:hmac", "dep:aes", "dep:cbc", "dep:ecb", "dep:ctr", "dep:scrypt", "dep:pbkdf2", "dep:x25519-dalek", "dep:x448", "dep:ed25519-dalek", "dep:ed448-goldilocks", "dep:aes-gcm", "dep:chacha20poly1305", "dep:chacha20", "dep:poly1305", "dep:ghash", "dep:aes-kw", "dep:hkdf", "dep:p256", "dep:p384", "dep:p521", "dep:k256", "dep:rsa", "dep:pkcs1", "dep:pkcs8", "dep:num-bigint", "dep:x509-cert", "dep:ml-kem", "dep:ml-dsa", "dep:zeroize", "async-bridge", "bundled-bcrypt", "bundled-argon2"]
+crypto = ["dep:getrandom", "dep:sha2", "dep:openssl-sys", "dep:sha1", "dep:shake", "dep:sha3_010", "dep:sha3-utils", "dep:md-5", "dep:ripemd", "dep:hmac", "dep:aes", "dep:cbc", "dep:ecb", "dep:ctr", "dep:scrypt", "dep:pbkdf2", "dep:x25519-dalek", "dep:x448", "dep:ed25519-dalek", "dep:ed448-goldilocks", "dep:aes-gcm", "dep:chacha20poly1305", "dep:chacha20", "dep:poly1305", "dep:ghash", "dep:aes-kw", "dep:hkdf", "dep:p256", "dep:p384", "dep:p521", "dep:k256", "dep:rsa", "dep:pkcs1", "dep:pkcs8", "dep:num-bigint", "dep:x509-cert", "dep:ml-kem", "dep:ml-dsa", "dep:zeroize", "dep:argon2", "async-bridge", "bundled-bcrypt", "bundled-argon2"]
 bundled-bcrypt = ["dep:perry-ext-bcrypt", "async-bridge"]
-bundled-argon2 = ["dep:argon2", "async-bridge"]
+bundled-argon2 = ["dep:perry-ext-argon2", "async-bridge"]
 
 # Compression features select the sole ext-zlib provider in default and
 # optimized builds. Codec feature detection retains the existing public
@@ -229,6 +229,7 @@ async-bridge = []
 container = ["dep:perry-container-compose", "async-bridge"]
 
 [dependencies]
+perry-ext-argon2 = { workspace = true, optional = true }
 perry-ext-bcrypt = { workspace = true, optional = true }
 # The server TLS configuration `tls` shares with `https` and `http2`.
 perry-ext-net = { workspace = true, optional = true }
@@ -380,7 +381,7 @@ windows-sys = { version = "0.61", features = [
 [dev-dependencies]
 # Test-only runtime layout definitions (DESIGN 3.2 item 10): these tests
 # link the runtime without a compiled program.
-# gc-test-hooks: the streams collection points poison the from-space they retire.
+# gc-test-hooks: collections that count registered roots and live handles only.
 perry-runtime = { workspace = true, features = ["test-layout-descriptors", "declaration-guard", "gc-test-hooks"] }
 # Property tests for the container FFI bridge (gated behind `container` feature
 # at the test-file level via `#[cfg(feature = "container")]`).

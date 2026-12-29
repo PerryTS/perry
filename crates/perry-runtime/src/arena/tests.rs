@@ -410,7 +410,7 @@ fn old_arena_block_reuse_does_not_repoint_eden_inline_state() {
         // with a real allocation first.
         OLD_ARENA.with(|a| unsafe {
             let arena = &mut *a.get();
-            let _ = arena.alloc(64, 8); // materialize block 0
+            let _ = arena_cell_alloc(arena, 64, 8); // materialize block 0
             assert_eq!(arena.current, 0, "first old alloc should fill slot 0");
             arena.install_fresh_block(BLOCK_SIZE); // >=2 blocks, current = newest
             let cur = arena.current;
@@ -427,7 +427,7 @@ fn old_arena_block_reuse_does_not_repoint_eden_inline_state() {
             let arena = &mut *a.get();
             // Current full → forward-scan reuses block 0 → current = 0 →
             // resync_inline_to_current(OLD_ARENA).
-            let _ = arena.alloc(64, 8);
+            let _ = arena_cell_alloc(arena, 64, 8);
             assert_eq!(arena.current, 0, "forward-scan should have reused block 0");
         });
 
@@ -460,8 +460,7 @@ fn old_arena_block_reuse_does_not_repoint_eden_inline_state() {
 // entitled to have cached `blocks.ptr`/`len` across the call.
 //
 // The two tests below pin the split that removes the hazard: the trigger lives
-// in `arena_cell_alloc` (raw pointer, borrows re-derived per statement) and NOT
-// in `Arena::alloc` (`&mut self`).
+// in `arena_cell_alloc` (raw pointer, borrows re-derived per statement).
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -482,20 +481,6 @@ fn allocation_point_gc_trigger_runs_with_no_live_arena_borrow() {
         "gc_check_trigger() ran while an `&mut Arena` borrow was live — the \
          collector allocates into this same arena and may reallocate its \
          `blocks` Vec underneath the borrow (#7022)"
-    );
-}
-
-#[test]
-fn raw_arena_alloc_method_never_reaches_the_gc_trigger() {
-    reset_gc_trigger_arena_probe();
-    let ptr = OLD_ARENA.with(|a| unsafe { (*a.get()).alloc(BLOCK_SIZE + 1, 8) });
-    assert!(!ptr.is_null(), "forced slow-path old-gen allocation failed");
-    assert_eq!(
-        gc_trigger_arena_calls(),
-        0,
-        "`Arena::alloc(&mut self, ..)` must stay collection-free: it is called \
-         with a live borrow, so a GC trigger inside it re-enters the arena \
-         (#7022). The trigger belongs in `arena_cell_alloc`."
     );
 }
 
@@ -761,8 +746,7 @@ fn deferred_registration_flush_sites() {
         ),
         (
             "register_old_object_pages",
-            "the eager path itself; the flush calls its logic, and \
-             arena_alloc_gc_old_excluding_pages still calls it directly",
+            "the eager path itself; the flush calls its logic",
         ),
         (
             "old_page_account_swept_object",
@@ -781,31 +765,12 @@ fn deferred_registration_flush_sites() {
             "DISCARDS the buffer instead: a caller asking for an empty index \
              must not get a repopulated one",
         ),
-        ("defer_old_object_page_registration", "the producer"),
-        (
-            "register_promoted_page_run",
-            "#7742: called once per PAGE from `finish_in_place_promotion`'s \
-             single linear walk of a promoted block, which flushes once before \
-             the whole walk. Flushing per call would be the same flush repeated \
-             256 times per 1 MiB block — and cannot be needed, because nothing \
-             between the walk's start and its end allocates into old-gen",
-        ),
-        (
-            "register_promoted_page_headers",
-            "the TRACED promotion's eager arm, split out of \
-             register_promoted_page_run. Same argument: one call per PAGE from \
-             `finish_in_place_promotion`'s single linear walk, which flushes \
-             once before the whole walk, and nothing between the walk's start \
-             and its end allocates into old-gen",
-        ),
         (
             "expand_promoted_run",
             "expands a DESCRIBED promoted page into the object list. Every \
              caller has already flushed: the four readers/removers do so as \
              their #7624 obligation, `materialize_promoted_page_runs_for_object` \
-             flushes before it expands (#10182), and \
-             `register_promoted_page_run` is inside the promotion walk covered \
-             by the entry above",
+             flushes before it expands (#10182)",
         ),
         (
             "flush_deferred_old_page_registrations",
@@ -892,8 +857,7 @@ fn deferred_registration_flush_sites() {
             !touching.contains(*n)
                 && !matches!(
                     *n,
-                    "defer_old_object_page_registration"
-                        | "flush_deferred_old_page_registrations"
+                    "flush_deferred_old_page_registrations"
                         | "flush_deferred_old_page_registrations_batch"
                         | "deferred_old_page_registrations_len"
                         | "old_arena_page_index_clear_for_tests"
@@ -956,209 +920,6 @@ fn every_cycle_constructor_routes_through_the_flush_point() {
              survive into the cycle unflushed (#7624)"
         );
     }
-}
-
-#[cfg(target_pointer_width = "64")]
-#[test]
-fn deferral_buffer_flushes_at_its_size_cap() {
-    run_with_fresh_arenas(|| {
-        let headers = synthetic_old_headers(DEFERRED_OLD_PAGE_REGISTRATION_CAP);
-        for &header in &headers {
-            defer_old_object_page_registration(header, 64);
-        }
-        assert_eq!(
-            deferred_old_page_registrations_len(),
-            0,
-            "the buffer must self-flush at DEFERRED_OLD_PAGE_REGISTRATION_CAP \
-             so it cannot grow without bound between collections"
-        );
-        // And the cap flush is a real registration, not a discard.
-        assert!(page_object_count(generation_page_for_addr(headers[0])) > 0);
-    });
-}
-
-#[cfg(target_pointer_width = "64")]
-/// Each reader of the two tables, one obligation per assertion. Delete any one
-/// `flush_deferred_old_page_registrations()` in `page_meta.rs` and exactly one
-/// of these goes red.
-#[test]
-fn every_index_reader_flushes_before_reading() {
-    run_with_fresh_arenas(|| {
-        let headers = synthetic_old_headers(4);
-        let page = generation_page_for_addr(headers[0]);
-        let mut pages = crate::fast_hash::new_ptr_hash_set();
-        pages.insert(page);
-
-        // 1. old_arena_walk_objects_on_pages
-        defer_old_object_page_registration(headers[0], 64);
-        let mut visited = Vec::new();
-        old_arena_walk_objects_on_pages(&pages, |h| visited.push(h as usize));
-        assert_seen_headers("old_arena_walk_objects_on_pages", &visited, &[headers[0]]);
-        assert_eq!(deferred_old_page_registrations_len(), 0);
-
-        // 2. old_page_summary (OLD_GEN_PAGE_META)
-        let before = old_page_summary().object_count;
-        defer_old_object_page_registration(headers[2], 64);
-        assert_eq!(
-            old_page_summary().object_count,
-            before + 1,
-            "old_page_summary must flush; a mid-cycle promotion burst would \
-             otherwise be missing from allocated_bytes/object_count"
-        );
-
-        // 3. old_page_meta_snapshot — drives defrag page selection.
-        defer_old_object_page_registration(headers[3], 64);
-        let snapshot = old_page_meta_snapshot();
-        assert_eq!(deferred_old_page_registrations_len(), 0);
-        let page_base = generation_page_base(page);
-        let meta = snapshot
-            .iter()
-            .find(|m| m.page_base == page_base)
-            .expect("snapshot should carry the page");
-        // headers[1] is never registered (the incremental cursor reader is gone).
-        assert_eq!(meta.object_count, 3);
-    });
-}
-
-#[cfg(target_pointer_width = "64")]
-/// The remover obligation, and the one that is easiest to get wrong: a removal
-/// that runs while the object is still only DEFERRED is a no-op, and the later
-/// flush then puts the dead object back. Registration ORDER, not just eventual
-/// visibility, is what the flush-before-remove rule buys.
-#[test]
-fn removing_a_deferred_object_does_not_resurrect_it() {
-    run_with_fresh_arenas(|| {
-        let headers = synthetic_old_headers(4);
-        let mut pages = crate::fast_hash::new_ptr_hash_set();
-        pages.insert(generation_page_for_addr(headers[0]));
-
-        let visited_now = |pages: &crate::fast_hash::PtrHashSet<usize>| {
-            let mut visited = Vec::new();
-            old_arena_walk_objects_on_pages(pages, |h| visited.push(h as usize));
-            visited
-        };
-
-        // 1. unregister_old_object_pages
-        defer_old_object_page_registration(headers[0], 64);
-        unregister_old_object_pages(headers[0], 64);
-        assert!(
-            !visited_now(&pages).contains(&headers[0]),
-            "a deferred entry removed before its flush was resurrected by the \
-             flush — unregister_old_object_pages must flush first (#7624)"
-        );
-
-        // 2. old_arena_page_index_remove_object
-        defer_old_object_page_registration(headers[1], 64);
-        old_arena_page_index_remove_object(headers[1], 64);
-        assert!(
-            !visited_now(&pages).contains(&headers[1]),
-            "old_arena_page_index_remove_object must flush first (#7624)"
-        );
-
-        // 3. unregister_old_block_pages — the whole page goes away, and a
-        //    later flush must not recreate it pointing into a recycled block.
-        defer_old_object_page_registration(headers[2], 64);
-        unregister_old_block_pages(&[generation_page_for_addr(headers[2])]);
-        assert!(
-            !visited_now(&pages).contains(&headers[2]),
-            "unregister_old_block_pages must flush first (#7624)"
-        );
-        // 4. The contiguous block-span remover has the same flush obligation.
-        defer_old_object_page_registration(headers[3], 64);
-        let page = generation_page_for_addr(headers[3]);
-        unregister_old_block_range(page, page);
-        assert!(
-            !visited_now(&pages).contains(&headers[3]),
-            "unregister_old_block_range must flush before retirement"
-        );
-    });
-}
-
-#[cfg(target_pointer_width = "64")]
-/// A copying minor's promotion owes its pages the live (and pinned) accounting
-/// as well as the registration; both ride one deferred entry. The flush must
-/// count every promoted object live on every page it overlaps — a
-/// re-registered (hole-reused) address included, whose registration the dedup
-/// skips — and leave plain old-gen births out of the live counts.
-#[test]
-fn promoted_deferral_applies_live_and_pinned_page_accounting() {
-    run_with_fresh_arenas(|| {
-        let headers = synthetic_old_headers(64);
-        let page = generation_page_for_addr(headers[0]);
-        register_old_object_pages(headers[0], 64);
-
-        defer_promoted_old_object_page_registration(headers[0], 64, false);
-        defer_promoted_old_object_page_registration(headers[1], 64, true);
-        defer_promoted_old_object_page_registration(headers[2], 64, false);
-        defer_old_object_page_registration(headers[3], 64);
-        let meta = old_page_meta_for_tests(page).expect("page registered");
-        assert_eq!(
-            meta.object_count, 4,
-            "registration is unchanged by the marks"
-        );
-        assert_eq!(meta.allocated_bytes, 4 * 64);
-        assert_eq!(
-            (meta.live_object_count, meta.live_bytes),
-            (3, 3 * 64),
-            "every promoted entry, the re-registered one included, counts live; \
-             the plain birth does not"
-        );
-        assert_eq!((meta.pinned_object_count, meta.pinned_bytes), (1, 64));
-
-        // An object spanning a page boundary counts live on both pages.
-        let last = *headers.last().unwrap();
-        let next_page_start =
-            generation_page_base(generation_page_for_addr(last)) + GENERATION_PAGE_SIZE;
-        let straddler = next_page_start - 32;
-        defer_promoted_old_object_page_registration(straddler, 64, false);
-        let lower = old_page_meta_for_tests(generation_page_for_addr(straddler)).unwrap();
-        let upper = old_page_meta_for_tests(generation_page_for_addr(next_page_start));
-        assert!(lower.live_bytes >= 32);
-        assert_eq!(
-            upper.map(|m| (m.live_object_count, m.live_bytes)),
-            Some((1, 32))
-        );
-    });
-}
-
-#[cfg(target_pointer_width = "64")]
-/// The batched flush skips the dedup scan over entries added within the same
-/// batch. That is only sound if it still catches the case the dedup exists for:
-/// hole reuse handing back an address registered BEFORE the batch.
-#[test]
-fn batched_flush_matches_eager_registration() {
-    run_with_fresh_arenas(|| {
-        let headers = synthetic_old_headers(64);
-        let page = generation_page_for_addr(headers[0]);
-
-        // A pre-existing (pre-batch) registration, as hole reuse would leave.
-        register_old_object_pages(headers[0], 64);
-        assert_eq!(page_object_count(page), 1);
-
-        // Now defer the whole set INCLUDING the already-registered address.
-        for &header in &headers {
-            defer_old_object_page_registration(header, 64);
-        }
-        let mut pages = crate::fast_hash::new_ptr_hash_set();
-        pages.insert(page);
-        let mut visited = Vec::new();
-        old_arena_walk_objects_on_pages(&pages, |h| visited.push(h as usize));
-
-        visited.sort_unstable();
-        let mut expected = headers.clone();
-        expected.sort_unstable();
-        assert_eq!(
-            visited, expected,
-            "batched flush must produce exactly the eager index — no duplicate \
-             for the re-registered address, no dropped entry"
-        );
-        assert_eq!(
-            page_object_count(page),
-            headers.len(),
-            "page object_count must match the eager path's, counting the \
-             re-registered address exactly once"
-        );
-    });
 }
 
 // ---------------------------------------------------------------------------

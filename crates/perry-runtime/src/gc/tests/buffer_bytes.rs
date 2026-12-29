@@ -158,8 +158,6 @@ fn every_current_byte_placement_and_view_resolves_the_canonical_window() {
     let value = f64::from_bits(ptr_bits(inline_ta as usize));
     bytes::no_gc(|scope| assert_eq!(bytes::bytes(value, scope).unwrap().len(), 6));
     let pin = bytes::pin(value).unwrap();
-    let header = unsafe { (inline_ta as *const u8).sub(GC_HEADER_SIZE) as *mut GcHeader };
-    assert!(!unsafe { crate::gc::pin::pin_constrains_copying_minor_for_tests(header) });
     assert_eq!(pin.len(), 6);
 }
 

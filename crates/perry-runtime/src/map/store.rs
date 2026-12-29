@@ -134,23 +134,6 @@ pub(super) unsafe fn alloc_store_in<const OLD: bool>(capacity: usize) -> *mut Ma
     store
 }
 
-/// Move hook: the copy owns the native indexes now. Its entries alias points
-/// at its own inline payload, and the abandoned original holds no buffer a
-/// later sweep or exit walk could release a second time. The forwarding word
-/// covers payload bytes 0..8 only (the reserved receiver word).
-pub(crate) unsafe fn owned_store_moved_for_gc(old_user: usize, new_user: usize) {
-    if old_user == new_user {
-        return;
-    }
-    let new = new_user as *mut MapStore;
-    if !(*new).entries.is_null() {
-        (*new).entries = (new_user + std::mem::size_of::<MapStore>()) as *mut f64;
-    }
-    // GC_STORE_AUDIT(POINTER_FREE): ownership moved to the copy.
-    (*(old_user as *mut MapStore)).entries = ptr::null_mut();
-    crate::arena::note_owned_store_copied(new_user);
-}
-
 /// The header's entries alias names its store's inline payload; refreshed by
 /// the Map's rewrite hook after a pass rewrote the `store` edge.
 pub(crate) unsafe fn refresh_entries_alias(map: *mut MapHeader) {
@@ -214,28 +197,6 @@ pub(crate) unsafe fn finalize_map_side_allocation_for_gc(map: *mut MapHeader) {
     (*map).capacity = 0;
     (*map).size = 0;
     (*map).used = 0;
-}
-
-pub(crate) fn map_header_moved_for_gc(old_addr: usize, new_addr: usize) {
-    if old_addr == 0 || new_addr == 0 || old_addr == new_addr {
-        return;
-    }
-    // The store is its own GC allocation: only the live header's ordinary
-    // edge owns it. Clearing these aliases on the forwarding source avoids
-    // stale fixture reads; no header is responsible for freeing the store.
-    unsafe {
-        let old = old_addr as *mut MapHeader;
-        // GC_STORE_AUDIT(POINTER_FREE): retired forwarding source aliases.
-        (*old).store = ptr::null_mut();
-        (*old).entries = ptr::null_mut();
-    }
-    MAP_FOREACH_STACK.with(|stack| {
-        for addr in stack.borrow_mut().iter_mut() {
-            if *addr == old_addr {
-                *addr = new_addr;
-            }
-        }
-    });
 }
 
 #[cfg(test)]

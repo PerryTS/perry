@@ -4,8 +4,12 @@
 // position. A length past the buffer throws ERR_OUT_OF_RANGE instead of being
 // clamped.
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const path = "/tmp/perry_gap_fs_readsync_range_validation.txt";
+const tempDir = fs.mkdtempSync(join(tmpdir(), "perry_readsync_range-"));
+process.on("exit", () => fs.rmSync(tempDir, { recursive: true, force: true }));
+const path = tempDir + "/file.txt";
 fs.writeFileSync(path, "0123456789abcdefghij");
 const fd = fs.openSync(path, "r");
 const buf = Buffer.alloc(16);

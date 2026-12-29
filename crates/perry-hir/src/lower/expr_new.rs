@@ -249,16 +249,17 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
         // bun:ffi's explicit-return constructors below, a named import must
         // call the native export directly instead of falling through to the
         // generic class path, which would manufacture an empty instance.
-        if matches!(
-            ctx.lookup_native_module(callee_ident.sym.as_ref()),
-            Some(("bun", Some("Terminal")))
-        ) {
+        // Transpiler too: a class of the program may have its name.
+        if let Some(("bun", Some(export @ ("Terminal" | "Transpiler")))) =
+            ctx.lookup_native_module(callee_ident.sym.as_ref())
+        {
+            let method = export.to_string();
             return Ok(Expr::NativeMethodCall {
                 byte_offset: new_expr.span.lo.0,
                 module: "bun".to_string(),
                 class_name: None,
                 object: None,
-                method: "Terminal".to_string(),
+                method,
                 args: lower_optional_args(ctx, new_expr.args.as_deref())?,
             });
         }

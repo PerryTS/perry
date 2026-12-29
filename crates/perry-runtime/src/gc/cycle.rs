@@ -344,11 +344,17 @@ struct RootScanCycleState {
     /// minor needs the remembered set marked as roots; see the
     /// `RememberedSet` subphase.
     minor_only: bool,
+    /// The stack scan of this cycle runs after the trace of the other roots
+    /// (`GcCycleState::life_split`).
+    #[cfg(perry_gc_instruments)]
+    stack_after_trace: bool,
 }
 
 impl RootScanCycleState {
     fn new(minor_only: bool) -> Self {
         Self {
+            #[cfg(perry_gc_instruments)]
+            stack_after_trace: false,
             subphase: RootScanSubphase::ConservativeStack,
             mutable_slot_cursor: MutableRootSlotScanCursor::default(),
             mutable_registered: None,
@@ -396,7 +402,11 @@ impl RootScanCycleState {
                     super::noroots::scan_decision(conservative_stack_scan_decision());
                 // `PHEAP_ROOTS=scan`: the scan is the stack root
                 // source of every collection.
-                if crate::pheap::scan::scanning() {
+                #[cfg(perry_gc_instruments)]
+                let scan_now = !self.stack_after_trace;
+                #[cfg(not(perry_gc_instruments))]
+                let scan_now = true;
+                if scan_now && crate::pheap::scan::scanning() {
                     super::noroots::scan_roots(valid_ptrs);
                 }
                 // #5029: minors retain old-gen conservative discoveries
@@ -628,6 +638,12 @@ pub(super) struct GcCycleState {
     valid_ptrs: Option<ValidPointerSet>,
     root_scan: Option<RootScanCycleState>,
     trace_worklist: Option<TraceWorklistCycleState>,
+    /// A lifetime check is armed (`wpfacts_check/life.rs`) and this cycle runs
+    /// in one pause: the root scan leaves the native stack out, and the end of
+    /// the trace shows the check the marks, scans the stack and traces again.
+    /// What is marked at the end is what the usual order marks.
+    #[cfg(perry_gc_instruments)]
+    life_split: bool,
     ephemerons: super::ephemeron::Ephemerons,
     block_persist: Option<BlockPersistCycleState>,
     atomic_finalize: Option<AtomicFinalizeCycleState>,
@@ -691,6 +707,7 @@ impl GcCycleState {
     pub(super) fn new_full(trigger: GcTriggerSnapshot) -> Self {
         crate::snap_funnel!(Gc);
         super::allocation_pacing::begin_full();
+        crate::closure::forget_captured_singletons();
         // R-BASELINE-MARKED: old bit-births are counted from this snapshot on.
         let _ = super::barrier::take_cycle_old_bit_birth_bytes();
         // Build the lazy stack-map index HERE, not only at the entry points.
@@ -751,6 +768,8 @@ impl GcCycleState {
             valid_ptrs: None,
             root_scan: None,
             trace_worklist: None,
+            #[cfg(perry_gc_instruments)]
+            life_split: false,
             ephemerons: super::ephemeron::Ephemerons::default(),
             block_persist: None,
             atomic_finalize: None,
@@ -807,6 +826,8 @@ impl GcCycleState {
             valid_ptrs: None,
             root_scan: None,
             trace_worklist: None,
+            #[cfg(perry_gc_instruments)]
+            life_split: false,
             ephemerons: super::ephemeron::Ephemerons::default(),
             block_persist: None,
             atomic_finalize: None,
@@ -944,13 +965,6 @@ impl GcCycleState {
             return full_trace && !self.progress_kind.is_budgeted();
         }
         full_trace && !self.progress_kind.is_budgeted() && !self.mutator_window_after_snapshot
-    }
-
-    /// The promoted-cohort survival probe reads marks only: any full trace
-    /// that completed with no return to the mutator has final marks, also a
-    /// budgeted full drained in the pause that opened it (R-LIMIT-ASKED).
-    fn trace_marks_final_without_window(&self, full_trace: bool) -> bool {
-        full_trace && !self.mutator_window_after_snapshot
     }
 
     /// Whether a return to the mutator happened with the snapshot open.
@@ -1178,8 +1192,27 @@ impl GcCycleState {
         let valid_ptrs = self.valid_ptrs.as_ref().expect("valid pointer set built");
 
         let minor_only = matches!(self.collection_kind, GcCollectionKind::Minor);
-        self.root_scan
+        #[cfg(perry_gc_instruments)]
+        if self.root_scan.is_none() {
+            // Decided once, before the first root. A cycle that returns to the
+            // program before its marks are final keeps the usual order.
+            self.life_split = super::diagnostic_hooks::life_armed()
+                && budget.work_units == usize::MAX
+                && !self.progress_kind.is_budgeted()
+                && !self.mutator_window_after_snapshot
+                && crate::pheap::collecting()
+                && !crate::pheap::scan::comparing()
+                && !crate::pheap::scan::deferred();
+        }
+        #[cfg(perry_gc_instruments)]
+        let stack_after_trace = self.life_split;
+        let _root_scan = self
+            .root_scan
             .get_or_insert_with(|| RootScanCycleState::new(minor_only));
+        #[cfg(perry_gc_instruments)]
+        {
+            _root_scan.stack_after_trace = stack_after_trace;
+        }
         // Phase 4 (incremental old-gen, gated): allow the initial root-scan step
         // of a budgeted cycle to run unbudgeted scanners synchronously (a
         // bounded initial-mark pause), so the stepper can start on programs that
@@ -1246,8 +1279,17 @@ impl GcCycleState {
         );
         // `PHEAP_ROOTS=compare`: the precise trace is complete;
         // scan, compare, and trace once more what only the scan names.
-        if traced && (crate::pheap::scan::comparing() || crate::pheap::scan::who()) {
+        if traced && (crate::pheap::scan::comparing() || crate::pheap::scan::deferred()) {
             traced = super::noroots::after_trace(valid_ptrs);
+        }
+        #[cfg(perry_gc_instruments)]
+        if traced && std::mem::take(&mut self.life_split) {
+            super::diagnostic_hooks::life_roots_marked(self.minor.is_some());
+            if crate::pheap::scan::scanning() {
+                super::life_why::phase("conservative_stack");
+                super::noroots::scan_roots(valid_ptrs);
+                traced = false;
+            }
         }
         if traced {
             // GCCOUNT1: the drain advances its cursor once per object it

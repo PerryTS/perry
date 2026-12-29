@@ -253,7 +253,6 @@ impl GcCycleState {
     }
 
     pub(super) fn atomic_finalize_minor_prelude<const DIAGNOSTICS: bool>(&mut self) {
-        let valid_ptrs = self.valid_ptrs.as_ref().expect("valid pointer set built");
         if DIAGNOSTICS && crate::gc::gc_verify_evacuation_enabled() {
             let phase_start = if DIAGNOSTICS {
                 crate::gc::telemetry::trace_phase_start(&self.trace)

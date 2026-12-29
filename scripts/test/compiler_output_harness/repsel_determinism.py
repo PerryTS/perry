@@ -23,7 +23,7 @@ re-derive which names matter (aarch64 Debian clang 19.1.7, no `-g`):
 
 * the `.ll` **source basename** IS recorded — `STT_FILE`, `.strtab`;
 * its **directory** and the process **CWD** are NOT (that needs DWARF, i.e.
-  `-g`, which Perry only passes under `PERRY_DEBUG_SYMBOLS`);
+  `-g`, which Perry only passes under `--debug-symbols`);
 * the `-o` **output** path is NOT recorded anywhere;
 * `ld -r` (the multi-codegen-unit merge, #5391) records neither its input nor
   its output paths.

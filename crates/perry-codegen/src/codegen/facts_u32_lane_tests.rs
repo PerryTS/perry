@@ -240,3 +240,21 @@ fn a_mixed_scalar_stays_a_double(target: &str) {
         .expect("f");
     assert!(body.contains("store double 0.0, ptr"), "{body}");
 }
+
+/// A counter up to an array length is `I64` by its facts. The packed copy of
+/// its loop counts in an i32, and every way out of the copy gives the i64
+/// slot the counter's value.
+#[test]
+fn a_packed_copy_takes_an_i64_counter() {
+    let ir = ir(
+        "function f(arr: number[]): void {\n\
+           for (let i = 0; i < arr.length; i++) arr[i] = arr[i] + 1;\n\
+         }\n\
+         console.log(f([1, 2, 3]));\n",
+        &[("i", U32)],
+    );
+    let copy = blocks(&ir, "packed_f64.loop.fast");
+    assert!(!copy.is_empty(), "no packed copy:\n{ir}");
+    let slow = blocks(&ir, "packed_f64.loop.slow.preheader");
+    assert!(slow.contains("load i32"), "stale counter:\n{slow}");
+}

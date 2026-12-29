@@ -40,6 +40,8 @@ mod atomics_inline_tests;
 pub(crate) mod birth_lanes;
 #[cfg(test)]
 mod birth_lanes_tests;
+#[cfg(test)]
+mod birth_target_tests;
 pub(crate) mod buffer_intrinsic;
 mod buffer_numeric;
 #[cfg(test)]
@@ -228,7 +230,8 @@ pub(crate) use new_ctor_args::{
 pub(crate) use new_helpers::{
     check_derived_completion, check_stored_this, ctor_body_calls_super,
     ctor_body_closure_calls_super, ctor_body_has_value_return, ctor_body_lexically_contains_arrow,
-    ctor_chain_can_replace_this, ctor_chain_has_value_return, default_ctor_dynamic_parent_owner,
+    ctor_body_uses_new_target, ctor_chain_can_replace_this, ctor_chain_has_value_return,
+    default_ctor_dynamic_parent_owner,
 };
 // #6325 / #6326: the class-chain walk to a native base whose surface perry
 // stamps onto the instance, plus its init emitter. Shared by the implicit

@@ -34,10 +34,29 @@ impl Hidden {
     }
 }
 
-/// An unreachable id whose only native trace is the masked copy returned.
+/// How many ids [`garbage`] leaves behind.
+const GARBAGE: usize = 8;
+
+/// Unreachable blob ids whose only native traces are the masked copies
+/// returned. Several, because the stack scan is conservative: a slot nobody
+/// wrote in a live frame may keep one of them, and no test may require that a
+/// chosen one dies.
 #[inline(never)]
-fn garbage(alloc: fn() -> usize) -> Hidden {
-    Hidden::new(std::hint::black_box(alloc()))
+fn garbage() -> Vec<Hidden> {
+    (0..GARBAGE)
+        .map(|_| Hidden::new(alloc_blob(BlobData::blob(vec![2], String::new()))))
+        .collect()
+}
+
+/// The full trace inside the reader released ids of the reader's own kind.
+/// Most of them: were the scan to keep whatever once lay in the stack, it
+/// would keep all of them.
+#[track_caller]
+fn assert_released(garbage: &[Hidden]) {
+    let blobs = BLOB_REGISTRY.lock().unwrap();
+    let kept = garbage.iter().filter(|id| blobs.contains_key(&id.id()));
+    let kept = kept.count();
+    assert!(2 * kept < garbage.len(), "{kept} of {} kept", garbage.len());
 }
 
 /// Words of dead stack [`scrub_dead_stack`] zeroes: 64 KiB, deeper than the
@@ -63,11 +82,14 @@ fn scrub_dead_stack() {
     std::hint::black_box(&mut words);
 }
 
-/// Fill the dead stack below the caller's frame with `id`, the way a
-/// returned call chain that handled the id leaves it.
+/// Fill the dead stack below the caller's frame with `ids`, the way a
+/// returned call chain that handled them leaves it.
 #[inline(never)]
-fn plant_in_dead_stack(id: &Hidden) {
-    let mut words = [id.id() as u64; SCRUB_WORDS];
+fn plant_in_dead_stack(ids: &[Hidden]) {
+    let mut words = [0u64; SCRUB_WORDS];
+    for (word, id) in words.iter_mut().zip(ids.iter().cycle()) {
+        *word = id.id() as u64;
+    }
     std::hint::black_box(&mut words);
 }
 
@@ -159,7 +181,7 @@ fn response_string_readers_survive_a_full_trace_in_their_allocation() {
 }
 
 /// `release()` locks BLOB_REGISTRY only when some id died, so the case leaves
-/// one old, unreachable id of the right kind behind.
+/// old, unreachable ids of the right kind behind.
 #[test]
 fn readers_survive_a_full_trace_that_releases_ids_of_their_own_kind() {
     let _band = crate::fetch::handle_band_test_lock();
@@ -167,7 +189,7 @@ fn readers_survive_a_full_trace_that_releases_ids_of_their_own_kind() {
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
         let blob = alloc_blob(BlobData::blob(vec![1], big('b')));
         let _root = scope.root_nanbox_f64(handle_to_f64(blob));
-        let garbage = garbage(|| alloc_blob(BlobData::blob(vec![2], String::new())));
+        let garbage = garbage();
         let before = arm_full_trace();
         scrub_dead_stack();
         dispatch::dispatch_blob_property(blob, "type").unwrap();
@@ -175,7 +197,7 @@ fn readers_survive_a_full_trace_that_releases_ids_of_their_own_kind() {
             full_traces() > before,
             "no full trace ran inside the reader"
         );
-        assert!(!BLOB_REGISTRY.lock().unwrap().contains_key(&garbage.id()));
+        assert_released(&garbage);
     });
 }
 
@@ -189,7 +211,7 @@ fn a_stale_dead_stack_copy_of_the_id_is_scrubbed_before_the_reader() {
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
         let blob = alloc_blob(BlobData::blob(vec![1], big('b')));
         let _root = scope.root_nanbox_f64(handle_to_f64(blob));
-        let garbage = garbage(|| alloc_blob(BlobData::blob(vec![2], String::new())));
+        let garbage = garbage();
         let before = arm_full_trace();
         plant_in_dead_stack(&garbage);
         scrub_dead_stack();
@@ -198,7 +220,7 @@ fn a_stale_dead_stack_copy_of_the_id_is_scrubbed_before_the_reader() {
             full_traces() > before,
             "no full trace ran inside the reader"
         );
-        assert!(!BLOB_REGISTRY.lock().unwrap().contains_key(&garbage.id()));
+        assert_released(&garbage);
     });
 }
 

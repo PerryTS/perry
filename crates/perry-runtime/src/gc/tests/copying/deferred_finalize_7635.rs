@@ -293,30 +293,3 @@ fn qstypeof3_callable_class_keeps_heap_fields_across_evacuation() {
     }
     js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
 }
-
-// Every reachable young age has the same promotion decision with two bits.
-// Higher ages are TENURED, whose decoder returns the promotion age directly.
-#[test]
-fn qstypeof3b_two_age_bits_preserve_promotion_and_other_header_facts() {
-    for callable in [0, GC_OBJECT_CALLABLE] {
-        let other = callable | OBJ_FLAG_HAS_DESCRIPTORS | GC_LAYOUT_POINTER_FREE;
-        for age in 0..GC_COPY_PROMOTION_SURVIVALS {
-            let encoded = reserved_with_copied_survival_age(other, age);
-            assert_eq!(encoded & !GC_COPY_SURVIVAL_AGE_MASK, other);
-            let flags = if age == 0 { 0 } else { GC_FLAG_HAS_SURVIVED };
-            assert_eq!(copied_survival_age(encoded, flags), age);
-            for threshold in 1..=GC_COPY_PROMOTION_SURVIVALS {
-                assert_eq!(
-                    copied_survival_age(encoded, flags) + 1 >= threshold,
-                    age + 1 >= threshold
-                );
-            }
-        }
-        let promoted = reserved_with_copied_survival_age(other, GC_COPY_PROMOTION_SURVIVALS);
-        assert_eq!(promoted & !GC_COPY_SURVIVAL_AGE_MASK, other);
-        assert_eq!(
-            copied_survival_age(promoted, GC_FLAG_TENURED),
-            GC_COPY_PROMOTION_SURVIVALS
-        );
-    }
-}

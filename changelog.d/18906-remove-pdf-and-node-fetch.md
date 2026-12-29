@@ -1,0 +1,1 @@
+Perry no longer carries its own `@perryts/pdf` or its own version of `node-fetch`. A program that imports `@perryts/pdf` gets a build error that names the npm packages `pdf-lib` and `pdfkit`. `node-fetch` is now compiled from npm like any other package, so it has to be installed, and allowed if `perry.compilePackages` is a list.

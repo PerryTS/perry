@@ -385,7 +385,7 @@ fn emit_copy(
         );
     }
     publish_copy(ctx);
-    let state = crate::expr::load_inline_arena_state(ctx);
+    let states = crate::expr::pheap_states(ctx);
     let table = crate::expr::agent_ptr::emit_agent_ptr_or(
         ctx,
         crate::runtime_abi::AGENT_PTR_SPREADS,
@@ -414,7 +414,7 @@ fn emit_copy(
                 &bits,
                 before,
                 (&table, &literal, &literal_row),
-                &state,
+                &states,
                 (&ready_label, &foreign_label),
             ));
             let other = std::mem::replace(&mut ctx.current_block, foreign);
@@ -433,7 +433,7 @@ fn emit_copy(
             (I32, &layout),
             (PTR, &first),
             (PTR, &table),
-            (PTR, &state),
+            (PTR, &states),
             (PTR, &slots),
             (PTR, &literal),
             (I64, &literal_row),
@@ -489,7 +489,7 @@ fn emit_known(
     source: &str,
     before: &[String],
     (table, literal, literal_row): (&str, &str, &str),
-    state: &str,
+    states: &str,
     (ready, foreign): (&str, &str),
 ) -> (String, String, String) {
     let other = ctx.new_block("spread.other");
@@ -537,11 +537,15 @@ fn emit_known(
     check(ctx, &same, "spread.known", &other_label);
     let packed = field(ctx, row, spread_table::HEADER as i64);
     let packed = ctx.block().load(I64, &packed);
-    let size = ctx.block().lshr(I64, &packed, "32");
+    let birth = field(ctx, row, spread_table::BIRTH as i64);
+    let birth = ctx.block().load(I64, &birth);
+    let state = ctx.block().and(I64, &birth, &u32::MAX.to_string());
+    let state = &ctx.block().gep(I8, states, &[(I64, &state)]);
+    let cell_bytes = ctx.block().lshr(I64, &birth, "32");
     let arena = inline_arena_layout(ctx.target_triple);
     let (cursor_at, cursor) =
         super::inline_birth::arena_load(ctx.block(), &arena, state, arena.offset);
-    let next = ctx.block().add(I64, &cursor, &size);
+    let next = ctx.block().add(I64, &cursor, &cell_bytes);
     let (_, limit) = super::inline_birth::arena_load(ctx.block(), &arena, state, arena.limit);
     let fits = ctx.block().icmp_ule(I64, &next, &limit);
     check(ctx, &fits, "spread.birth", &other_label);
@@ -611,8 +615,8 @@ fn literal_global(ctx: &mut FnCtx<'_>, names: &str, counts: u64) -> String {
     name
 }
 
-/// Can [`COPY`] run? It writes the 64-bit header words and the nursery cursor
-/// that a literal's emitted birth writes.
+/// Can [`COPY`] run? It writes the 64-bit header words that a literal's
+/// emitted birth writes.
 fn in_place(target: &str) -> bool {
     super::inline_birth::eligible(target, 0) && !crate::target_layout::target_is_ilp32(target)
 }
@@ -636,7 +640,7 @@ fn publish_copy(ctx: &mut FnCtx<'_>) {
             (I32, "%prefix_layout".into()),
             (PTR, "%prefix".into()),
             (PTR, "%table".into()),
-            (PTR, "%state".into()),
+            (PTR, "%states".into()),
             (PTR, "%slots".into()),
             (PTR, "%literal".into()),
             (I64, "%literal_row".into()),
@@ -733,10 +737,14 @@ present_next:
 room:
   %packed_at = getelementptr i8, ptr %way, i64 {packed_at}
   %packed = load i64, ptr %packed_at
-  %size = lshr i64 %packed, 32
+  %birth_word_at = getelementptr i8, ptr %way, i64 {birth_at}
+  %birth_word = load i64, ptr %birth_word_at
+  %state_offset = and i64 %birth_word, 4294967295
+  %state = getelementptr i8, ptr %states, i64 %state_offset
+  %cell_bytes = lshr i64 %birth_word, 32
   %cursor_at = getelementptr i8, ptr %state, i64 {cursor_at}
   %cursor = load i64, ptr %cursor_at
-  %cursor_next = add i64 %cursor, %size
+  %cursor_next = add i64 %cursor, %cell_bytes
   %limit_at = getelementptr i8, ptr %state, i64 {limit_at}
   %limit = load i64, ptr %limit_at
   %fits = icmp ule i64 %cursor_next, %limit
@@ -847,6 +855,7 @@ miss:
         literal_at = spread_table::LITERAL,
         plain_mask = !(spread_table::NOT_PLAIN as i64),
         packed_at = spread_table::HEADER,
+        birth_at = spread_table::BIRTH,
         layout_word_at = spread_table::LAYOUT,
         facts_at = spread_table::FACTS,
         base_shift = spread_table::BASE,

@@ -34,15 +34,12 @@ pub(crate) fn fill_one_young_block() {
 }
 mod young_large;
 pub(crate) use young_large::{
-    copying_capacity_bytes, exact_young_leaf_header, finish_copied_young_large,
-    finish_swept_young_large, for_each_young_small_header, is_large_storage, is_young_large_owner,
-    moving_from_space_in_use_bytes, young_large_containers_exist, young_large_in_use_bytes,
-    young_leaf_headers,
+    copying_capacity_bytes, finish_swept_young_large, is_young_large_owner,
+    moving_from_space_in_use_bytes, young_large_in_use_bytes,
 };
 mod region;
 pub(crate) use construction::ConstructionBatch;
 mod inline;
-pub(crate) mod layarea;
 mod page_meta;
 pub(crate) use page_meta::GENERATION_PAGE_SIZE;
 mod pinned;
@@ -58,10 +55,7 @@ pub(crate) use old_sweep_quarantine::{OldSweepProtectionGuard, old_sweep_quarant
 pub(crate) use old_sweep_quarantine::{
     RetiredKind, note_sweep_started, old_sweep_quarantine_enabled, retire_swept_object,
 };
-pub(crate) use owned_stores::{
-    finalize_dead_copied_minor_from_space_owned_stores, note_owned_store_copied,
-    note_young_owned_store, young_owned_stores_may_exist,
-};
+pub(crate) use owned_stores::note_young_owned_store;
 mod remembered_slots;
 pub(crate) use remembered_slots::*;
 mod mark_bits;
@@ -86,42 +80,34 @@ mod tests_inline_state;
 mod tests_page_meta_audit;
 #[cfg(test)]
 mod tests_page_walk;
-#[cfg(test)]
-mod tests_promoted_runs;
 
 // Cross-sibling shared types/thread-locals (used by sibling modules via
 // `use super::*;`). These are not part of the crate-public surface
 // individually; the public re-exports below are explicit and named.
-pub(crate) use allocators::{
-    inactive_survivor_index, with_survivor_arena, with_survivor_arena_mut,
-};
+pub(crate) use allocators::{with_survivor_arena, with_survivor_arena_mut};
 pub(crate) use block::{
     ACTIVE_SURVIVOR, ARENA, ARENA_TOTAL_BYTES, Arena, ArenaBlock, ArenaBlockRelease, BLOCK_SIZE,
     FRESH_GENERAL_BLOCK_MIN_USED_BYTES, INLINE_STATE, LONGLIVED_ARENA, OBJECT_START_SHIFT,
     OLD_ARENA, OLD_GEN_IN_USE_BYTES, SURVIVOR_ARENA_0, SURVIVOR_ARENA_1,
-    advance_block_pool_reuse_window, arena_cell_alloc, arena_cell_try_alloc_current, bump_end_for,
-    drain_block_pool_if_requested, new_object_start_bitmap, old_gen_in_use_bytes_sub,
-    release_arena_block, request_block_pool_drain,
+    advance_block_pool_reuse_window, bump_end_for, drain_block_pool_if_requested,
+    old_gen_in_use_bytes_sub, release_arena_block, request_block_pool_drain,
+};
+#[cfg(test)]
+pub(crate) use block::{
+    arena_cell_alloc, block_pool_bytes_for_test, block_pool_explicit_drained_bytes_for_test,
+    block_pool_put, force_next_block_alloc_failure, gc_trigger_arena_borrow_depth,
+    gc_trigger_arena_calls, reset_gc_trigger_arena_probe,
 };
 /// #7469 hot-TLS plumbing — see `crate::tls_hot`. The `*_hot_addr` half is
 /// consumed by `tls_hot::fill`; the `hot_*` half is the cached accessor the
 /// allocation path uses instead of a per-access `_tlv_get_addr`.
 pub(crate) use block::{arena_hot_addr, hot_arena, hot_inline_state, inline_state_hot_addr};
 #[cfg(test)]
-#[cfg(test)]
-pub(crate) use block::{
-    block_pool_bytes_for_test, block_pool_explicit_drained_bytes_for_test, block_pool_put,
-    force_next_block_alloc_failure, gc_trigger_arena_borrow_depth, gc_trigger_arena_calls,
-    reset_gc_trigger_arena_probe,
-};
-#[cfg(test)]
 pub(crate) use page_meta::unregister_old_block_pages;
 pub(crate) use page_meta::{
     OLD_GEN_RECLAIM_POOLED_BYTES, OLD_GEN_RECLAIM_RETURNED_BYTES, OLD_GEN_RECLAIM_REUSABLE_BYTES,
-    address_span_overlaps_pages, defer_old_object_page_registration,
-    defer_promoted_old_object_page_registration, page_class_table_report,
-    register_block_space_with_object_starts, register_old_object_pages, shrink_page_tables,
-    unregister_block_generation, unregister_old_block_range,
+    register_block_space_with_object_starts, shrink_page_tables, unregister_block_generation,
+    unregister_old_block_range,
 };
 pub(crate) use page_meta::{page_generation_cache_hot_addr, page_generations_hot_addr};
 // `PERRY_GC_CENSUS` accessors (gc/census.rs).
@@ -150,8 +136,7 @@ pub use allocators::{
 pub(crate) use allocators::{
     arena_alloc_gc_collecting_holder, arena_alloc_gc_large_young_no_collect,
     arena_alloc_gc_no_collect, arena_alloc_gc_object_word_offering,
-    arena_alloc_gc_old_born_tenured, arena_alloc_gc_old_excluding_pages, arena_alloc_gc_promoted,
-    arena_alloc_gc_realmless, arena_alloc_gc_survivor, arena_alloc_gc_young_owing,
+    arena_alloc_gc_old_born_tenured, arena_alloc_gc_realmless, arena_alloc_gc_young_owing,
     try_bump_young_object,
 };
 
@@ -163,12 +148,10 @@ pub(crate) use walk::ArenaRegionTelemetry;
 #[cfg(test)]
 pub(crate) use walk::LARGE_EXTENT_HOLES_SABOTAGED;
 pub(crate) use walk::{
-    ArenaBlockSnapshot, ArenaIndexBases, ArenaObjectCursor, ArenaObjectCursorBuilder,
-    ArenaTelemetrySnapshot, ArenaWalkOrder, arena_block_snapshots, arena_index_bases,
-    arena_telemetry_snapshot, clear_cycle_tams, for_each_header_born_after,
-    for_each_young_region_header, general_block_in_recent_window, general_block_sizes,
-    nursery_tenured_bytes, old_arena_walk_all_headers_listing_holes, old_bytes_above_tams,
-    young_into_minor, young_out_of_cycle, young_turned_old_live,
+    ArenaBlockSnapshot, ArenaIndexBases, ArenaObjectCursor, ArenaTelemetrySnapshot, ArenaWalkOrder,
+    arena_block_snapshots, arena_index_bases, arena_telemetry_snapshot, clear_cycle_tams,
+    for_each_header_born_after, for_each_young_region_header, general_block_in_recent_window,
+    old_arena_walk_all_headers_listing_holes, old_bytes_above_tams, young_out_of_cycle,
 };
 pub use walk::{
     ArenaResetStats, arena_block_count, arena_in_use_bytes, arena_total_bytes, arena_walk_objects,
@@ -184,10 +167,10 @@ pub(crate) use walk::{old_arena_block_for_test, old_arena_note_listed_hole_for_t
 // reset.rs
 pub(crate) use reset::{
     ArenaResetEmptyBlocksState, OldArenaReclaimDeadBlocksState,
-    SurvivorArenaReclaimDeadBlocksState, copying_active_survivor_in_use_bytes,
-    copying_from_space_in_use_bytes, discard_previously_idle_eden_pages,
-    old_arena_reclaim_dead_blocks, old_arena_reclaim_selected_dead_blocks,
-    survivor_arena_reclaim_dead_blocks, survivor_block_index_range,
+    SurvivorArenaReclaimDeadBlocksState, copying_from_space_in_use_bytes,
+    discard_previously_idle_eden_pages, old_arena_reclaim_dead_blocks,
+    old_arena_reclaim_selected_dead_blocks, survivor_arena_reclaim_dead_blocks,
+    survivor_block_index_range,
 };
 pub use reset::{arena_reset_all_blocks_to_zero, arena_reset_empty_blocks};
 
@@ -196,9 +179,9 @@ pub use reset::{arena_reset_all_blocks_to_zero, arena_reset_empty_blocks};
 // quarantine.rs (#7154 from-space protection; default-off)
 
 // stats.rs
+pub(crate) use stats::allocation_totals;
 #[cfg(perry_gc_instruments)]
 pub(crate) use stats::allocation_totals_by_arena;
-pub(crate) use stats::{active_survivor_space, allocation_totals, inactive_survivor_space};
 pub use stats::{
     arena_live_allocated_bytes, js_arena_stats, longlived_in_use_bytes, old_gen_in_use_bytes,
     pointer_in_nursery, pointer_in_old_gen,
@@ -208,33 +191,22 @@ pub(crate) use stats::{old_gen_in_use_bytes_recomputed, old_gen_in_use_bytes_res
 
 // page_meta.rs (public + pub(crate) classification/page-meta API)
 pub(crate) use page_meta::{
-    HeapGeneration, HeapSpace, OldArenaSourceBlockSelection, OldPageMeta, OldPageSummary,
-    OldPageSweepTally, RegionOwnership, arena_header_is_object_start,
-    arena_object_start_at_or_below, classify_heap_generation, classify_heap_space,
-    classify_heap_space_in_range, classify_heap_storage_in_range,
-    classify_heap_storage_in_range_by, classify_region_ownership, classify_small_block_space_by,
-    generation_page_for_addr, materialize_promoted_page_runs_for_object,
-    old_arena_block_range_index, old_arena_movable_block_ranges,
-    old_arena_page_index_remove_object, old_arena_source_blocks_for_pages,
-    old_arena_walk_objects_on_pages, old_object_page_overlaps, old_object_single_page,
+    HeapGeneration, HeapSpace, OldPageSummary, OldPageSweepTally, RegionOwnership,
+    arena_header_is_object_start, classify_heap_generation, classify_heap_space,
+    classify_heap_space_in_range, classify_heap_storage_in_range, classify_region_ownership,
+    generation_page_for_addr, materialize_promoted_page_runs_for_object, old_object_single_page,
     old_page_account_became_never_move, old_page_account_swept_object,
-    old_page_account_swept_tally, old_page_meta_snapshot, old_page_summary,
-    old_pages_begin_gc_cycle, old_pages_begin_minor_in_open_full, old_pages_reset_sweep_accounting,
-    record_arena_object_start, uniform_heap_generation, unregister_old_object_pages,
-    unregister_old_objects_batch,
+    old_page_account_swept_tally, old_page_summary, old_pages_begin_gc_cycle,
+    old_pages_reset_sweep_accounting, record_arena_object_start, uniform_heap_generation,
+    unregister_old_object_pages, unregister_old_objects_batch,
 };
 
 #[cfg(test)]
 pub(crate) use page_meta::{
-    DEFERRED_OLD_PAGE_REGISTRATION_CAP, GENERATION_CLASS_SHIFT,
-    deferred_old_page_registrations_len, generation_page_base,
-    old_arena_page_index_clear_for_tests, old_page_meta_for_tests,
-    old_page_meta_snapshot_calls_for_tests, pending_promoted_page_runs, promoted_page_run_pending,
-    register_block_space, register_promoted_page_run, reset_old_page_meta_snapshot_calls_for_tests,
+    GENERATION_CLASS_SHIFT, deferred_old_page_registrations_len, generation_page_base,
+    old_arena_page_index_clear_for_tests, old_page_meta_for_tests, pending_promoted_page_runs,
+    promoted_page_run_pending, register_block_space,
 };
-
-#[cfg(test)]
-pub(crate) use page_meta::old_arena_block_ranges;
 
 #[cfg(test)]
 pub(crate) use region::new_test_block_backing;
@@ -246,3 +218,8 @@ pub(crate) use inline::refresh_inline_allocation_limit;
 pub(crate) use region::reservation::{
     for_each_mapped as snap_reservation_regions, payload_bounds as snap_reservation_bounds,
 };
+
+#[cfg(test)]
+pub(crate) use page_meta::{OldPageMeta, old_arena_walk_objects_on_pages, old_page_meta_snapshot};
+#[cfg(test)]
+pub(crate) use young_large::is_large_storage;

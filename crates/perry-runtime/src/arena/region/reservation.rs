@@ -86,7 +86,7 @@ fn decode_space(word: u64) -> HeapSpace {
 fn kind_bits(kind: Kind) -> u64 {
     (match kind {
         Kind::NurseryBlock => 1,
-        Kind::OldBlock | Kind::CollectingHolder => 2,
+        Kind::OldBlock => 2,
         Kind::LargeObject => 3,
         #[cfg(target_os = "linux")]
         Kind::ByteStore => 4,
@@ -481,17 +481,6 @@ pub(crate) fn owned_storage_by(
             large,
         )
     })
-}
-
-/// R-EXACT-EDGE: the published space of the region of `owner`'s heap at
-/// `addr`, unless that region is a large extent. The publication word alone
-/// answers: a caller that holds an object start needs neither the base guard
-/// nor the start bits [`owned_storage_by`] hands out.
-#[inline(always)]
-pub(crate) fn owned_small_space_by(addr: usize, owner: usize) -> Option<HeapSpace> {
-    let (d, word) = owned_descriptor_by(addr, owner)?;
-    let (space, large) = resolve(d, word, addr);
-    (!large && space != HeapSpace::Unknown).then_some(space)
 }
 
 pub(crate) fn owned_uniform_generation(base: usize, end: usize) -> Option<HeapGeneration> {

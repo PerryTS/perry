@@ -524,7 +524,16 @@ fn open_listener(
     options: BindOptions,
     nodelay: bool,
 ) -> NetResult<Handle> {
-    // Windows makes an IPv6 socket that way by itself, and so does WASI.
+    // turnloop binds an IPv6 listener as the system makes it: for both families
+    // on Unix, for IPv6 alone on Windows and WASI.
+    #[cfg(windows)]
+    if addr.is_ipv6() && !options.ipv6_only && !options.reuse_port {
+        return dual_stack_socket(addr, backlog, nodelay)
+            .map_err(Error::from)
+            .and_then(turnloop::Detached::from_socket)
+            .and_then(|listener| driver.attach(listener, transport::LINK_NULL))
+            .map_err(|e| map_error(e, "listen"));
+    }
     #[cfg(unix)]
     if options.ipv6_only && addr.is_ipv6() {
         let socket = ipv6_only_listener(addr, backlog, options.reuse_port, nodelay)
@@ -559,6 +568,43 @@ fn ipv6_only_listener(
     socket.bind(&addr.into())?;
     socket.listen(backlog.min(i32::MAX as u32) as i32)?;
     Ok(socket)
+}
+
+#[cfg(windows)]
+fn dual_stack_socket(
+    addr: SocketAddr,
+    backlog: u32,
+    nodelay: bool,
+) -> std::io::Result<AdoptedSocket> {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{SO_EXCLUSIVEADDRUSE, SOL_SOCKET, setsockopt};
+
+    let socket = socket2::Socket::new(
+        socket2::Domain::IPV6,
+        socket2::Type::STREAM,
+        Some(socket2::Protocol::TCP),
+    )?;
+    // Fails only on a host without IPv4, where there is nothing to share.
+    let _ = socket.set_only_v6(false);
+    let exclusive = 1i32;
+    // SAFETY: a live socket and an initialized integer option.
+    let set = unsafe {
+        setsockopt(
+            socket.as_raw_socket() as usize,
+            SOL_SOCKET,
+            SO_EXCLUSIVEADDRUSE,
+            (&raw const exclusive).cast(),
+            size_of::<i32>() as i32,
+        )
+    };
+    if set != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // An accepted socket inherits the option from its listener.
+    socket.set_tcp_nodelay(nodelay)?;
+    socket.bind(&addr.into())?;
+    socket.listen(backlog.min(i32::MAX as u32) as i32)?;
+    Ok(socket.into())
 }
 
 /// Returns the *actual* local address, which is what `server.address()` must

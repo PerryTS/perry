@@ -377,6 +377,24 @@ fn colour_record(llmod: &mut LlModule, strings: &mut StringPool, key: &str) {
     llmod.add_used_global(&name);
 }
 
+/// The static atom global of a class family's key `key`.
+fn family_atom(
+    llmod: &mut LlModule,
+    strings: &mut StringPool,
+    emitted: &mut BTreeMap<String, String>,
+    module_prefix: &str,
+    key: &FamilyKey,
+) -> Option<String> {
+    let FamilyKey::Symbol(spelling) = key else {
+        return atom(llmod, strings, emitted, key.spelling());
+    };
+    let image = match spelling.strip_prefix("@@wk:") {
+        Some(number) => create_families::ImageKey::WellKnown(number.parse().ok()?),
+        None => create_families::ImageKey::Registered(spelling.strip_prefix("@@for:")?.into()),
+    };
+    Some(symbol_atom(llmod, strings, emitted, module_prefix, &image).0)
+}
+
 /// The static atom global of a symbol key of a carried prototype layout
 /// (emitting it once per module) and its index hash: a well-known symbol
 /// (`ATOM_KIND_WELL_KNOWN_SYMBOL`, its number) or a registered one
@@ -1430,7 +1448,7 @@ pub(crate) fn emit_module_layouts(
         }
         let mut named = Vec::with_capacity(fam.keys.len());
         for (k, slot) in &fam.keys {
-            match atom(llmod, strings, &mut atoms, k.spelling()) {
+            match family_atom(llmod, strings, &mut atoms, module_prefix, k) {
                 Some(a) => named.push((k.clone(), a, *slot)),
                 None => continue 'class,
             }
@@ -1450,7 +1468,7 @@ pub(crate) fn emit_module_layouts(
         for v in &fam.variants {
             let mut vnamed = Vec::with_capacity(v.keys.len());
             for (k, slot) in &v.keys {
-                match atom(llmod, strings, &mut atoms, k.spelling()) {
+                match family_atom(llmod, strings, &mut atoms, module_prefix, k) {
                     Some(a) => vnamed.push((k.clone(), a, *slot)),
                     None => break,
                 }

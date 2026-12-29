@@ -28,7 +28,7 @@ A comment earns its lines only by saying what the code cannot: the invariant, th
 ## Building and testing
 
 ```bash
-scripts/dev_build.sh   # macOS and Linux: the next two lines, skipping what did not change
+scripts/dev_build.sh   # the next two lines, skipping what did not change; deletes old variants first
 cargo build -p perry -p perry-runtime-static -p perry-stdlib-static
 scripts/gc_call_effects/sidecars.sh target/perry-dev   # perry refuses to link without them
 ./scripts/test_affected_crates.sh --base origin/main   # stage new files first

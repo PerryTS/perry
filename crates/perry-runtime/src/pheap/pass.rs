@@ -124,6 +124,18 @@ impl EdgeFacts {
         }
     }
 
+    /// Is a full collection running?
+    #[inline(always)]
+    pub fn full(&self) -> bool {
+        unsafe { (*self.heap).mode == Mode::Full }
+    }
+
+    /// Is a young collection running?
+    #[inline(always)]
+    pub fn young(&self) -> bool {
+        unsafe { (*self.heap).mode == Mode::Young }
+    }
+
     /// The trace read `n` slots (`note_traced_slot`, once per object).
     #[inline(always)]
     pub fn note_traced_slots(&self, n: usize) {

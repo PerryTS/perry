@@ -38,7 +38,8 @@ use std::cell::UnsafeCell;
 use crate::gc::{GC_FLAG_ARENA, GC_FLAG_HAS_SURVIVED, GC_FLAG_TENURED};
 
 pub use alloc::{
-    alloc_old, alloc_small, refill, refill_quiet, retire_all, state_of, try_alloc_small,
+    alloc_old, alloc_small, next_run_of_page, refill, refill_quiet, retire_all, state_of,
+    try_alloc_small,
 };
 pub use classes::{CLASS_WORDS, MAX_SMALL_BYTES, PAGE, SMALL_CLASSES, cell_bytes, class_of};
 pub use large::alloc_large;
@@ -100,7 +101,9 @@ const EMPTY: ClassState = ClassState {
 pub struct States(UnsafeCell<[ClassState; STATES]>);
 unsafe impl Sync for States {}
 
-#[unsafe(no_mangle)]
+// No stable name on Windows: a `no_mangle` thread-local does not build there
+// (`agent_ptrs::PERRY_AGENT_PTRS`), and compiled code asks `js_pheap_states`.
+#[cfg_attr(not(windows), unsafe(no_mangle))]
 #[thread_local]
 pub static PERRY_PHEAP_STATES: States = States(UnsafeCell::new([EMPTY; STATES]));
 
@@ -134,7 +137,7 @@ struct Heap {
     large_after_full: usize,
     young_budget: usize,
     /// A state was refilled by an entry that never
-    /// collects (`js_layarea_refill`); the next collecting entry asks the
+    /// collects (`alloc::refill`); the next collecting entry asks the
     /// trigger (`needs_refill`).
     trigger_owed: bool,
     old_bytes: usize,
@@ -159,7 +162,7 @@ struct Heap {
     old_at_begin: usize,
     /// Cells born while a collection ran; the sabotage switch of the
     /// birth rule (`PHEAP_SABOTAGE=births`); `madvise` calls and bytes of
-    /// `return_empty`, and its off switch (`PHEAP_NO_MADVISE`).
+    /// `return_surplus`.
     births_in_gc: u64,
     sabotage_births: bool,
     /// `PHEAP_SABOTAGE=dirtybit`: a store into a large run lists the run and
@@ -171,7 +174,6 @@ struct Heap {
     sabotage_edge: bool,
     madvise_calls: u64,
     madvise_bytes: u64,
-    madvise_off: bool,
     /// Which rule sizes the young window (`PHEAP_YOUNG`), and the rule's two state words:
     /// `new_live_cells` of the last young collection and of the one before it.
     young_rule: YoungRule,
@@ -190,12 +192,8 @@ struct Heap {
     sabotage_heldbound: bool,
     sabotage_committed: bool,
     /// Pages claimed from the pool (small pages and large runs)
-    /// since the last collection; test variants of `return_surplus`
-    /// (`PHEAP_RETURN=all`: every wholly free region; `lazy`:
-    /// `MADV_FREE`).
+    /// since the last collection.
     pool_taken: usize,
-    return_all: bool,
-    return_lazy: bool,
     /// `PHEAP_POISON`: freed cells are overwritten or made inaccessible and never
     /// handed out again (pheap/poison.rs); the zombie runs; counters for the exit line.
     poison: bool,
@@ -458,6 +456,7 @@ pub(crate) fn test_collections() -> (u64, u64) {
 }
 
 /// The two readings the rule holds (trace line).
+#[cfg(test)]
 pub fn young_reads() -> [usize; 2] {
     heap().young_reads
 }
@@ -525,7 +524,6 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     sabotage_edge: false,
     madvise_calls: 0,
     madvise_bytes: 0,
-    madvise_off: false,
     young_rule: if cfg!(test) {
         YoungRule::Inherited
     } else {
@@ -540,8 +538,6 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     sabotage_heldbound: false,
     sabotage_committed: false,
     pool_taken: 0,
-    return_all: false,
-    return_lazy: false,
     poison: false,
     stress_every_slow: false,
     stress_every_alloc: false,
@@ -571,11 +567,31 @@ pub(crate) fn states_hot_addr() -> *mut u8 {
     std::ptr::addr_of!(PERRY_PHEAP_STATES) as *mut u8
 }
 
+/// This thread's [`PERRY_PHEAP_STATES`], for compiled code whose image has no
+/// fixed offset to it (every target but an ELF executable). The address holds
+/// for the thread's life; the caller keeps it for one activation. A leaf.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_pheap_states() -> *mut u8 {
+    #[cfg(feature = "external-gc")]
+    assert!(
+        !crate::gc::host_active(),
+        "standalone arena operation under external GC"
+    );
+    state(0) as *mut u8
+}
+
 #[inline]
 fn state(id: usize) -> *mut ClassState {
     let states = crate::native_tls_addr!(PERRY_PHEAP_STATES, States, |hot| hot.pheap_states);
     // SAFETY: as in `heap`; callers pass `id < STATES`.
     unsafe { ((*states).0.get() as *mut ClassState).add(id) }
+}
+
+/// The bump state generated code uses for `class`, for tests that place births
+/// the way it does.
+#[cfg(test)]
+pub(crate) fn class_state(class: u8) -> *mut ClassState {
+    state(class as usize)
 }
 
 #[inline]
@@ -587,7 +603,6 @@ impl Heap {
     fn read_env(&mut self) {
         if !self.env_read {
             self.env_read = true;
-            self.gaps_first |= crate::gc::env_flag_enabled("PHEAP_GAPS_FIRST");
             self.verify |= crate::gc::env_flag_enabled("PHEAP_VERIFY");
             let sabotage = scan::sabotage_words();
             self.sabotage_births |= sabotage.contains(&"births");
@@ -597,7 +612,6 @@ impl Heap {
             self.sabotage_fullread |= sabotage.contains(&"fullread");
             self.sabotage_heldbound |= sabotage.contains(&"heldbound");
             self.sabotage_committed |= sabotage.contains(&"committed");
-            self.madvise_off |= crate::gc::env_flag_enabled("PHEAP_NO_MADVISE");
             if let Ok(v) = std::env::var("PHEAP_YOUNG") {
                 self.young_rule = match (v.as_str(), v.parse::<usize>()) {
                     ("trace", _) => YoungRule::Trace,
@@ -614,10 +628,6 @@ impl Heap {
                 let every_alloc = word == "everyalloc" && cfg!(not(feature = "pheap-audit"));
                 self.stress_every_alloc |= every_alloc;
                 self.stress_every_slow |= word == "everyslow";
-            }
-            if let Ok(v) = std::env::var("PHEAP_RETURN") {
-                self.return_all |= v.split(',').any(|n| n == "all");
-                self.return_lazy |= v.split(',').any(|n| n == "lazy");
             }
         }
     }
@@ -975,15 +985,41 @@ fn large_run_of(header: *mut u8) -> Option<usize> {
     (candidate && contains(a)).then(|| a - LARGE_HDR)
 }
 
+/// Is the cell with this header a large run?
+#[inline]
+pub fn is_large_cell(header: *mut u8) -> bool {
+    large_run_of(header).is_some()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test sabotage: [`for_each_finalize_cell`] passes over one page.
+    pub(crate) static SKIP_FINALIZE_PAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Call `f` for every allocated cell. Closes the open runs first. `f` must
 /// not allocate or collect.
 pub fn for_each_cell(f: &mut dyn FnMut(Cell)) {
+    walk_cells::<false>(f);
+}
+
+/// [`for_each_cell`] for the cells whose kind has a finalize hook. Such a kind
+/// is born only on FINALIZE pages and in runs with `L_FINALIZE`; no other page
+/// is read.
+pub fn for_each_finalize_cell(f: &mut dyn FnMut(Cell)) {
+    walk_cells::<true>(f);
+}
+
+fn walk_cells<const FINALIZE: bool>(f: &mut dyn FnMut(Cell)) {
+    #[cfg(test)]
+    let mut skip = FINALIZE && SKIP_FINALIZE_PAGE.get();
     retire_all();
     let spans = heap().regions.clone();
     for s in spans {
         let r = Region(s.base);
         if s.n > 1 {
-            if unsafe { *run_state(s.base + PAGE) } & poison::L_ZOMBIE == 0 {
+            let state = unsafe { *run_state(s.base + PAGE) };
+            if state & poison::L_ZOMBIE == 0 && (!FINALIZE || state & L_FINALIZE != 0) {
                 f(large_cell(s.base + PAGE));
             }
             continue;
@@ -991,7 +1027,12 @@ pub fn for_each_cell(f: &mut dyn FnMut(Cell)) {
         let mut p = 1;
         while p < PAGES {
             match r.kind(p) {
-                K_SMALL => {
+                K_SMALL if !FINALIZE || r.test(region::FINALIZE, p) => {
+                    #[cfg(test)]
+                    if std::mem::take(&mut skip) {
+                        p += 1;
+                        continue;
+                    }
                     let pg = Page(r.page_addr(p));
                     let g = pg.geom();
                     for w in 0..g.bw as usize {
@@ -1012,7 +1053,9 @@ pub fn for_each_cell(f: &mut dyn FnMut(Cell)) {
                 }
                 K_LHEAD => {
                     let run = r.page_addr(p);
-                    f(large_cell(run));
+                    if !FINALIZE || unsafe { *run_state(run) } & L_FINALIZE != 0 {
+                        f(large_cell(run));
+                    }
                     p += run_pages(run) - 1;
                 }
                 _ => {}
@@ -1112,6 +1155,13 @@ pub fn collecting() -> bool {
     heap().mode != Mode::Idle
 }
 
+/// Would the next birth of `class` need new memory: a refill that its open
+/// page cannot give?
+#[inline(always)]
+pub fn needs_page(class: u8, finalize: bool) -> bool {
+    needs_refill(class, finalize) && !next_run_of_page(alloc::state_id(class, finalize))
+}
+
 /// Would the next birth of `class` need a refill? The runtime's collecting
 /// entries run their trigger first when it would.
 #[inline(always)]
@@ -1198,7 +1248,8 @@ pub fn young_due() -> bool {
 }
 
 /// Refill order: free runs inside used pages before whole free pages
-/// (default: whole free pages first). Also set by `PHEAP_GAPS_FIRST`.
+/// (default: whole free pages first). A switch of the tests.
+#[cfg(test)]
 pub fn set_gaps_first(on: bool) {
     heap().gaps_first = on;
 }

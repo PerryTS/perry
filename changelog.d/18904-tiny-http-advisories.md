@@ -1,0 +1,1 @@
+The HTTP server of the UI fuzzer (`perry-ui-geisterhand`) uses tiny_http 0.12.2, which fixes RUSTSEC-2026-0729 and RUSTSEC-2026-0730 (owner-approved soak override: published 2026-12-28, removable 2027-01-04).

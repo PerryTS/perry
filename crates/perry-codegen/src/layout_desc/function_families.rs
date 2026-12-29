@@ -544,6 +544,8 @@ pub(crate) fn run_arm(
     };
     ctx.fn_ctor_run = Some(FamilyRun {
         ok: ok.clone(),
+        // A function constructor has no class: its check is of its own layout.
+        class_id: 0,
         last_pos: pos,
         from_birth: false,
     });

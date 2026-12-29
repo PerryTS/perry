@@ -373,7 +373,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -388,7 +387,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -403,7 +401,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: true,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -418,7 +415,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::MallocTracked,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -434,7 +430,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             large_object_policy: GcLargeObjectPolicy::MallocTracked,
             pointer_free: false,
             // #5142: rekey address-keyed promise expandos on GC move.
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::PromiseCleanup,
         },
@@ -449,7 +444,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: true,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -464,7 +458,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             external_byte_policy: GcExternalBytePolicy::None,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -479,7 +472,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             external_byte_policy: GcExternalBytePolicy::None,
             large_object_policy: GcLargeObjectPolicy::NotApplicable,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::MapForeachStack,
             // #6084: object/bigint keys are indexed by pointer bits/content,
             // so an evacuation that rewrites this Map's entry slots must
             // refresh the owned pointer-key index (mirrors "set" below).
@@ -493,13 +485,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             arena_walkable: true,
             rewrite_descriptor_kind: GcRewriteDescriptorKind::LazyArray,
             layout_slot_kind: GcLayoutSlotKind::None,
-            // Movable since the tape registration follows its owner
-            // (`GcMoveHookKind::LazyArrayTape`) and a header dying in a
-            // copying minor's from-space gives its tape back
-            // (`finalize_dead_copied_minor_from_space_lazy_tapes`). Those two
-            // were the whole reason for `false`; pinning cost a dead cluster's
-            // entire element graph, held live through the remembered set until
-            // a full collection.
             movable: true,
             // #7539: the tape is a `json_tape_store` side allocation, not
             // inline payload. Inline, it made the header as large as the tape
@@ -509,7 +494,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             external_byte_policy: GcExternalBytePolicy::SideAllocation,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::LazyArrayTape,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::LazyArrayTape,
         },
@@ -524,7 +508,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::ByteStore,
         },
@@ -539,7 +522,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::ByteStore,
         },
@@ -554,7 +536,6 @@ fn test_gc_type_metadata_covers_all_declared_types() {
             external_byte_policy: GcExternalBytePolicy::None,
             large_object_policy: GcLargeObjectPolicy::NotApplicable,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::SetForeachStack,
             rewrite_hook_kind: GcRewriteHookKind::OwnedSetElements,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },

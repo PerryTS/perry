@@ -435,7 +435,7 @@ pub(super) fn compile_method(
     let _ = lf.create_block("entry");
     let _verify_body = crate::verify_facts::body_scope(&lf.name);
     crate::verify_facts::raw_body_entry(lf, method.id);
-    let _cold = crate::verify_facts::cold_body(method.id);
+    let _cold = crate::verify_facts::cold_body(lf, method.id);
 
     let current_closure_slot = if generator_owner {
         lf.reserve_shadow_slot().map(|idx| {
@@ -1852,6 +1852,7 @@ pub(super) fn compile_method(
                 || class.native_extends.is_some()
                 || class.extends_expr.is_some(),
             family_run: None,
+            this_replaced: false,
             bind_watch: None,
         };
         ctx.inline_ctor_return.push(target.clone());

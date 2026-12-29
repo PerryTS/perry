@@ -1967,6 +1967,8 @@ POLL_CAPABLE_RUNTIME = {
     #       ToString of the url and of each protocol runs a user toString, and a
     #       protocols iterable runs its iterator)
     "js_web_socket_new",
+    # Runs the body of the module that an `import()` names.
+    "js_module_dynamic_import_evaluate",
 }
 
 

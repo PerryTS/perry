@@ -650,8 +650,10 @@ fn n9_localhost_retry_and_pending_resolve_reopen_keep_identity_and_preconnect_wr
         ) as i64);
         socket::once(owner.get(), "data", p::boxed_addr(callback.get()));
         socket::end(owner.get(), message.get(), p::undefined(), p::undefined());
+        let header = cell.raw() as *const perry_runtime::native_handle::NativeHandleHeader;
+        // The answer of the old resolve can arrive after both closes.
         let limit = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while CLOSES.with(Cell::get) < 2 {
+        while CLOSES.with(Cell::get) < 2 || unsafe { (*header).refs } != 0 {
             assert!(
                 std::time::Instant::now() < limit,
                 "N9 DNS retry or close stalled"
@@ -667,7 +669,6 @@ fn n9_localhost_retry_and_pending_resolve_reopen_keep_identity_and_preconnect_wr
             "N9 the stale address must never get a connection"
         );
         assert_eq!(socket::link(owner.get()), cell);
-        let header = cell.raw() as *const perry_runtime::native_handle::NativeHandleHeader;
         assert_eq!(
             unsafe { (*header).refs },
             0,

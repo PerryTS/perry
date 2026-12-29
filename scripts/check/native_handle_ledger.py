@@ -80,7 +80,6 @@ NON_HANDLE_TABLES = {
     ("crates/perry-runtime/src/gc/image_cells.rs", "IMAGE_REMEMBERED"),
     ("crates/perry-runtime/src/gc/diag_sites.rs", "CHARGES"),
     # Code address of a compiled function to its root locations (diagnostic).
-    ("crates/perry-runtime/src/gc/noroots.rs", "FUNCTION_SLOTS"),
     # LIFE I3d's mark-parent record (PERRY_LIFE_REGIONS_WHY, instrumented
     # runtime only: the module is #[cfg(perry_gc_instruments)]): header address
     # -> the parent that marked it during the one armed full, cleared on arm.
@@ -156,7 +155,6 @@ PRODUCER_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     # Proxy.revocable is a second producer surface which delegates to new.
     ("crates/perry-runtime/src/proxy.rs", re.compile(r"(?m)^\s*let proxy = js_proxy_new\s*\(")),
     ("crates/perry-stdlib/src/container/types.rs", re.compile(r"NEXT_HANDLE_ID\.fetch_add\s*\(")),
-    ("crates/perry-ext-pdf/src/lib.rs", re.compile(r"\bnext_handle\s*\(")),
     ("crates/perry-ext-parcel-watcher/src/lib.rs", re.compile(r"NEXT_ID\.fetch_add\s*\(")),
     ("crates/perry-runtime/src/media_playback.rs", re.compile(r"HANDLE_SEQ\.fetch_add\s*\(")),
 )

@@ -68,11 +68,6 @@ CLASSIFIED_FLOOR = 59
 
 # name -> issue that blocks converting it. An entry matching nothing FAILS.
 ALLOWLIST = {
-    # #7645 made this latch deliberately process-wide and monotone: one earlier
-    # pinning test must leave every later copying test on the same side of the
-    # preflight, or the skip path is masked entirely. It has no reader outside
-    # the guard, so it cannot damage another test's assertion.
-    "YOUNG_PIN_EVER": "#7645",
     # `plugin::REGISTRY` is the one table already defended the sound way, and
     # the survey behind #7672 called it the model: the guard takes
     # `PLUGIN_REGISTRY_TEST_LOCK` (support.rs) and every plugin test takes the
