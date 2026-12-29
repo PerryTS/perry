@@ -5,6 +5,7 @@
 
 use super::super::*;
 use super::support::*;
+use crate::arena::sabotage;
 use crate::gc::mark::leaf_object_sabotage as leaf;
 use crate::object::shapes;
 
@@ -193,5 +194,59 @@ fn an_abandoned_full_trace_leaves_no_carried_note() {
         assert!(record.carried_in_full_trace());
         full_trace::abort_full_trace();
         assert!(!record.carried_in_full_trace());
+    });
+}
+
+/// `(slot recorded, string survives the young collection)`.
+fn stored_string(slots: u32, index: usize, sabotaged: bool) -> (bool, bool) {
+    isolated(move || unsafe {
+        let (parent, elements) = alloc_old_test_array(slots);
+        let mut root = ptr_bits(parent as usize);
+        js_gc_register_global_root(&mut root as *mut u64 as i64);
+        let header = header_from_user_ptr(parent as *const u8) as *mut u8;
+        let _off = sabotaged.then(|| sabotage::Guard::arm(sabotage::BARRIER));
+        let old = crate::arena::arena_alloc_gc_old_born_tenured(24, 8, GC_TYPE_STRING) as usize;
+        let slot = elements.add(index);
+        store(parent as usize, slot, string_bits(old));
+        assert_eq!(crate::pheap::remset_len(), 0, "an old child owes nothing");
+        let text = crate::arena::arena_alloc_gc(24, 8, GC_TYPE_STRING) as usize;
+        store(parent as usize, slot, string_bits(text));
+        store(parent as usize, slot, string_bits(text));
+        assert!(crate::pheap::remset_len() <= 1, "one entry per parent");
+        let recorded = crate::pheap::reads_slot(header, slot as usize);
+        young();
+        (recorded, alive(text))
+    })
+}
+
+#[test]
+fn a_store_into_an_old_cell_records_the_parent() {
+    assert_eq!(stored_string(8, 3, false), (true, true));
+    assert_eq!(stored_string(4096, 3000, false), (true, true));
+    assert_eq!(stored_string(8, 3, true), (false, false));
+    assert_eq!(stored_string(4096, 3000, true), (false, false));
+}
+
+/// Two stores into two pages of one large run: the parent is listed once and
+/// both pages are dirty.
+#[test]
+fn a_listed_large_parent_still_records_another_page() {
+    isolated(|| unsafe {
+        let (parent, elements) = alloc_old_test_array(4096);
+        let header = header_from_user_ptr(parent as *const u8) as *mut u8;
+        let text = crate::arena::arena_alloc_gc(24, 8, GC_TYPE_STRING) as usize;
+        for index in [10usize, 3000] {
+            store(parent as usize, elements.add(index), string_bits(text));
+        }
+        assert_eq!(crate::pheap::remset_len(), 1);
+        assert!(crate::pheap::reads_slot(header, elements.add(10) as usize));
+        assert!(crate::pheap::reads_slot(
+            header,
+            elements.add(3000) as usize
+        ));
+        assert!(!crate::pheap::reads_slot(
+            header,
+            elements.add(1500) as usize
+        ));
     });
 }

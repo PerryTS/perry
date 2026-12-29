@@ -1260,6 +1260,51 @@ fn old_arena_slot_unrecorded_general(
     }
 }
 
+/// The store of `child_addr` into the slot `slot_addr` of a page-heap parent,
+/// answered from the two headers: only an old parent owes a record, only for a
+/// young child, and once per parent (large run: once per page). False: the
+/// parent or the child lies outside this thread's page heap, or the store is
+/// one the general path counts, and nothing was done.
+///
+/// A header with TENURED is old now or after the running collection
+/// (`pheap::set_mark`). A child address that is no cell start names no edge,
+/// so either answer serves it.
+#[inline(always)]
+pub(in crate::gc) fn paged_parent_store(
+    parent_addr: usize,
+    slot_addr: usize,
+    child_addr: usize,
+) -> bool {
+    let probe = crate::arena::PagedProbe::read();
+    let parent = parent_addr.wrapping_sub(GC_HEADER_SIZE);
+    if probe.paged_base(parent).is_none() || slot_addr == 0 || !super::policy::gc_trace_known_off()
+    {
+        return false;
+    }
+    #[cfg(test)]
+    if crate::arena::sabotage::skipping(crate::arena::sabotage::BARRIER) {
+        return false;
+    }
+    crate::pheap::check_barrier_parent(parent);
+    let flags = unsafe { (*(parent as *const GcHeader)).gc_flags };
+    if flags & GC_FLAG_ARENA == 0 {
+        return false;
+    }
+    if flags & GC_FLAG_TENURED == 0 || crate::pheap::reads_slot(parent as *mut u8, slot_addr) {
+        return true;
+    }
+    let child = child_addr.wrapping_sub(GC_HEADER_SIZE);
+    if probe.paged_base(child).is_none() {
+        return false;
+    }
+    if unsafe { (*(child as *const GcHeader)).gc_flags } & GC_FLAG_TENURED == 0
+        && !crate::pheap::collection_off()
+    {
+        crate::pheap::remember(parent as *mut u8, slot_addr);
+    }
+    true
+}
+
 /// The remembered-set half of the barrier, entered with the parent address
 /// **already decoded**.
 ///
@@ -1294,6 +1339,9 @@ pub(super) fn write_barrier_decoded_parent(
     // whose bit is already set (a repeated store into one old slot) answers
     // from the bit alone, before the child's classification.
     if !external_slot {
+        if paged_parent_store(parent_addr, slot_addr, child_addr) {
+            return;
+        }
         if let Some(bits) = crate::arena::remembered_bits_for_old(parent_addr) {
             old_arena_parent_store(bits, parent_addr, slot_addr, child_addr);
             return;

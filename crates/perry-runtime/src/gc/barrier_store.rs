@@ -175,6 +175,9 @@ pub(crate) fn runtime_write_barrier_gc_slot(parent_addr: usize, slot_addr: usize
     // again for its bitmap.
     let pointer_field = super::barrier::child_may_name_pointer_field(child_bits);
     if !pointer_field {
+        if super::barrier::paged_parent_store(parent_addr, slot_addr, child_addr) {
+            return;
+        }
         if let Some(bits) = crate::arena::remembered_bits_for_old(parent_addr) {
             super::barrier::old_arena_parent_store(bits, parent_addr, slot_addr, child_addr);
             return;
