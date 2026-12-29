@@ -698,6 +698,9 @@ pub(crate) mod sabotage {
     /// grey list after every slot instead of once after the walk
     /// (R-WALK-ONE-DRAIN, `gc::copying::run_copied_minor_attempt`).
     pub(crate) const WALK_DRAIN: u8 = 32;
+    /// Not a bit producer: a birth that cannot collect takes new memory even
+    /// when a collection may be owed (`arena::allocators::no_collect_declines`).
+    pub(crate) const NO_COLLECT_DECLINES: u8 = 64;
     thread_local! {
         static OFF: Cell<u8> = const { Cell::new(0) };
     }

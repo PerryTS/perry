@@ -146,10 +146,10 @@ pub(crate) fn arena_alloc_gc_no_collect(size: usize, align: usize, obj_type: u8)
         return std::ptr::null_mut();
     }
     let finalize = hook_kind(obj_type);
-    // Null only where a collection is owed first (the nursery budget).
+    // Null only where a collection may be owed first.
     let raw = if total <= crate::pheap::MAX_SMALL_BYTES {
-        crate::pheap::try_alloc_small(crate::pheap::state_of(total, finalize))
-    } else if crate::pheap::young_due() {
+        small_no_collect(crate::pheap::state_of(total, finalize))
+    } else if no_collect_declines() {
         std::ptr::null_mut()
     } else {
         crate::pheap::alloc_large(total, false, finalize)
@@ -566,7 +566,7 @@ pub(crate) fn arena_alloc_gc_large_young_no_collect(
         return std::ptr::null_mut();
     }
     super::alloc_sample::note(total, obj_type);
-    if crate::pheap::young_due() {
+    if no_collect_declines() {
         return std::ptr::null_mut();
     }
     let raw = paged_young(total, hook_kind(obj_type));
@@ -650,8 +650,7 @@ pub(crate) unsafe fn try_bump_young_object(image: u64) -> *mut u8 {
     if total > crate::pheap::MAX_SMALL_BYTES {
         return std::ptr::null_mut();
     }
-    let raw =
-        crate::pheap::try_alloc_small(crate::pheap::state_of(total, hook_kind(GC_TYPE_OBJECT)));
+    let raw = small_no_collect(crate::pheap::state_of(total, hook_kind(GC_TYPE_OBJECT)));
     if raw.is_null() {
         return raw;
     }
@@ -765,6 +764,30 @@ pub(super) fn small_collecting(id: usize) -> *mut u8 {
         refill_trigger();
     }
     crate::pheap::alloc_small(id)
+}
+
+/// THE BIRTH THAT CANNOT COLLECT: served from the open run. New memory it
+/// takes only while the trigger's published "nothing is due" holds; else it
+/// declines (null) and the caller's collecting path asks the ladder
+/// ([`small_collecting`]). A program loop whose only births come through here
+/// (`new WeakMap()`, `new RegExp(s)`) would otherwise never collect.
+#[inline(always)]
+fn small_no_collect(id: usize) -> *mut u8 {
+    if crate::pheap::needs_refill(id) && no_collect_declines() {
+        return std::ptr::null_mut();
+    }
+    crate::pheap::try_alloc_small(id)
+}
+
+/// Must a birth that cannot collect leave new memory to one that can?
+#[cold]
+#[inline(never)]
+fn no_collect_declines() -> bool {
+    #[cfg(test)]
+    if super::sabotage::skipping(super::sabotage::NO_COLLECT_DECLINES) {
+        return false;
+    }
+    crate::pheap::young_due() || !crate::gc::birth_trigger_quiet()
 }
 
 #[cold]

@@ -3,6 +3,7 @@
 
 use super::super::*;
 use super::support::*;
+use crate::arena::sabotage;
 
 /// Collections run by `births` with a full owed from the start.
 fn collections_with_a_full_owed(births: impl FnOnce()) -> u64 {
@@ -50,4 +51,27 @@ fn a_loop_of_small_byte_arrays_reaches_an_allocation_point() {
     assert_eq!(collections_with_a_full_owed(births), 0);
     test_sabotage_scan_service(false);
     assert!(collections_with_a_full_owed(births) > 0);
+}
+
+/// `new WeakMap()` is born through the allocation that cannot collect. It must
+/// decline new memory while a collection may be owed.
+#[test]
+fn a_loop_of_no_collect_births_reaches_its_collecting_path() {
+    let _guard = GcTestIsolationGuard::new();
+    crate::pheap::scan::test_force_scan();
+    let births = || {
+        for _ in 0..4096 {
+            std::hint::black_box(crate::weakref::js_weakmap_new());
+        }
+    };
+    // The first one builds the realm, whose births do collect.
+    std::hint::black_box(crate::weakref::js_weakmap_new());
+    {
+        let _off = sabotage::Guard::arm(sabotage::NO_COLLECT_DECLINES);
+        assert_eq!(collections_with_a_full_owed(births), 0);
+    }
+    assert!(
+        collections_with_a_full_owed(births) > 0,
+        "4096 births opened new runs without asking the trigger"
+    );
 }
