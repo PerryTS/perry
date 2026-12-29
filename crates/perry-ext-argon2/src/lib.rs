@@ -425,7 +425,7 @@ mod tests {
     }
 
     fn message(job: &Job) -> String {
-        job.run().err().expect("the job must be refused").message
+        job.run().expect_err("the job must be refused").message
     }
 
     /// The crate takes less associated data than the reference library, and
