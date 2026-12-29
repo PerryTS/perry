@@ -109,7 +109,8 @@ pub(super) fn format_described(value: f64, depth: usize, native: NativeInspect) 
     };
 
     // A heap object can hold itself in a field that the program defined.
-    let is_heap_object = crate::value::JSValue::from_bits(value.to_bits()).is_pointer();
+    let kind = crate::value::JSValue::from_bits(value.to_bits());
+    let is_heap_object = kind.is_reference() && !kind.is_handle();
     if is_heap_object
         && let Err(back_edge) =
             super::circular::enter(crate::value::js_nanbox_get_pointer(value) as usize)
