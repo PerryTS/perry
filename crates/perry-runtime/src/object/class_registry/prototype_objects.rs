@@ -548,6 +548,8 @@ unsafe fn relinked_decl_prototype_field(
     let link = f64::from_bits(bits);
     if crate::proxy_hooks::proxy_is_proxy(link) != 0 {
         let key_val = f64::from_bits(crate::value::js_nanbox_string(key as i64).to_bits());
+        // The handler's getter and the trap are entered with no receiver armed.
+        let receiver = super::super::field_get_set::accessor_receiver_or(receiver);
         let v = crate::proxy_hooks::proxy_get_with_receiver(link, key_val, receiver);
         return RelinkedRead::Answered(JSValue::from_bits(v.to_bits()));
     }
@@ -635,7 +637,7 @@ unsafe fn resolve_proto_chain_field_inner(
                     // that ancestor: its own members come first, on the
                     // declared prototype, whose link names the evaluation.
                     let own = super::super::class_generic_origin(class_id).unwrap_or(class_id);
-                    let proto_value = if js_object_get_class_id(pin_obj) == own {
+                    let proto_value = if crate::object::object_member_class_id(pin_obj) == own {
                         super::super::field_get_set::class_object_prototype_value(pin_obj)
                     } else {
                         JSValue::from_bits(super::class_decl_prototype_value(class_id).to_bits())
@@ -741,7 +743,7 @@ unsafe fn resolve_proto_chain_field_inner(
                                     let brand_obj = crate::value::JSValue::from_bits(brand.to_bits())
                                         .as_pointer::<ObjectHeader>();
                                     if !brand_obj.is_null()
-                                        && js_object_get_class_id(brand_obj) == cid
+                                        && crate::object::object_member_class_id(brand_obj) == cid
                                     {
                                         let method = super::super::native_module::class_evaluation_method_value_for_name(
                                             cid, &name, brand,
@@ -938,7 +940,7 @@ pub(crate) unsafe fn object_proto_chain_symbol_slot(
     obj: *const ObjectHeader,
     sym_f64: f64,
 ) -> Option<crate::symbol::OwnSymbolSlot> {
-    let class_id = crate::object::js_object_get_class_id(obj);
+    let class_id = crate::object::object_member_class_id(obj);
     if class_id == 0 {
         return None;
     }
@@ -985,7 +987,7 @@ unsafe fn proto_chain_symbol_slot_inner(
             // Prefer the `Object.create` prototype link: the next chain node
             // is the proto object's own class id (which maps to ITS proto in
             // CLASS_PROTOTYPE_OBJECTS). Falls back to `parent_class_id` below.
-            next_cid = crate::object::js_object_get_class_id(proto_obj as *const ObjectHeader);
+            next_cid = crate::object::object_member_class_id(proto_obj as *const ObjectHeader);
         }
         if next_cid != 0 && next_cid != cid {
             cid = next_cid;

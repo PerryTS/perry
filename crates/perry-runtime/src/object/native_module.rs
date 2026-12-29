@@ -1958,7 +1958,7 @@ fn class_id_from_method_receiver_known(instance: f64, class_ref: Option<u32>) ->
             // headers (which have no `GcHeader` to probe), and — the part that
             // matters here — any allocation whose `GcHeader.obj_type` is not
             // `GC_TYPE_OBJECT`. Reading the field directly bypassed all three.
-            let cid = crate::object::js_object_get_class_id(obj);
+            let cid = crate::object::object_member_class_id(obj);
             if cid != 0 {
                 return Some(cid);
             }

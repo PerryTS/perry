@@ -961,7 +961,7 @@ pub(crate) fn get_field_by_name_object_tail(
             // resolve inherited props/methods. Pre-fix this returned undefined
             // here — BEFORE the `class_id` prototype-walk below — so
             // `Object.create(P).m()` threw `TypeError: m is not a function`.
-            let class_id = (*obj).class_id;
+            let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
             let mut proto_read_miss = 0u64;
             if class_id != 0 {
                 // #11391: not when the recorded chain replaced this walk's.
@@ -1311,7 +1311,7 @@ pub(crate) fn get_field_by_name_object_tail(
 
         // An own-key miss resolves a class accessor from the prototype
         // holder's shape and calls its pair with the original receiver.
-        let class_id = (*obj).class_id;
+        let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
         if class_id != 0 {
             // Class accessors (a base class's included) are accessor
             // properties of the class prototype chain (charter step 3).

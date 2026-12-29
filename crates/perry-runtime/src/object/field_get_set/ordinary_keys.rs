@@ -535,7 +535,7 @@ impl PositionalKeep {
 /// `obj` is a live `GC_TYPE_OBJECT` cell.
 #[inline(always)]
 unsafe fn class_refuses_keys(obj: *const ObjectHeader) -> bool {
-    let class_id = (*obj).class_id;
+    let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
     class_id != 0
         && (class_id >= crate::object::class_registry::prototype_objects::SYNTHETIC_CLASS_ID_BASE
             || crate::array::subclass_elements::backed_raw(obj as usize).is_some())
@@ -552,7 +552,7 @@ unsafe fn class_refuses_keys_in(
     obj: *const ObjectHeader,
     meta: *const crate::object::ObjectMeta,
 ) -> bool {
-    let class_id = (*obj).class_id;
+    let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
     class_id != 0
         && (class_id >= crate::object::class_registry::prototype_objects::SYNTHETIC_CLASS_ID_BASE
             || !crate::array::subclass_elements::elements_in_meta(meta).is_null())
@@ -852,7 +852,7 @@ unsafe fn keys_of_record(
     {
         return None;
     }
-    let class_id = (*obj).class_id;
+    let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
     if class_id != 0
         && (class_id >= crate::object::class_registry::prototype_objects::SYNTHETIC_CLASS_ID_BASE
             || summary & ka::SUMMARY_NON_ENUMERABLE != 0

@@ -1308,7 +1308,7 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
         let p = (parent_val.to_bits() & crate::value::POINTER_MASK) as usize;
         if super::super::class_registry::is_class_object_ptr(p as *const u8) {
             let parent_cid =
-                crate::object::js_object_get_class_id(p as *const crate::object::ObjectHeader);
+                crate::object::object_member_class_id(p as *const crate::object::ObjectHeader);
             if parent_cid != 0 {
                 if let Some(obj) = subclass_this_object_ptr(this_box) {
                     // A fresh class object's constructor environment
@@ -1339,7 +1339,7 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
             let obj = subclass_this_object_ptr(this_box)?;
             super::super::native_module::bound_native_parent(
                 crate::object::class_registry::js_get_dynamic_parent_value(
-                    crate::object::js_object_get_class_id(obj),
+                    crate::object::object_member_class_id(obj),
                 ),
             )
         });
@@ -1631,7 +1631,7 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
             subclass_this_object_ptr(this_box)
                 .map(|obj| {
                     crate::object::class_registry::js_get_dynamic_parent_value(
-                        crate::object::js_object_get_class_id(obj),
+                        crate::object::object_member_class_id(obj),
                     )
                 })
                 .unwrap_or(parent_val)
@@ -1658,7 +1658,7 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
             subclass_this_object_ptr(this_box)
                 .map(|obj| {
                     crate::object::class_registry::js_get_dynamic_parent_value(
-                        crate::object::js_object_get_class_id(obj),
+                        crate::object::object_member_class_id(obj),
                     )
                 })
                 .unwrap_or(parent_val)
@@ -1689,7 +1689,7 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
                 return None;
             }
             let obj = subclass_this_object_ptr(this_box)?;
-            let cid = crate::object::js_object_get_class_id(obj);
+            let cid = crate::object::object_member_class_id(obj);
             let stash = crate::object::class_registry::js_get_dynamic_parent_value(cid);
             super::super::class_registry::identify_global_builtin_constructor(stash)
         });
@@ -1752,7 +1752,7 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
             }
             let obj = subclass_this_object_ptr(this_box)?;
             match super::super::class_registry::fetch_parent_kind_in_chain(
-                crate::object::js_object_get_class_id(obj),
+                crate::object::object_member_class_id(obj),
             ) {
                 Some(1) => Some("Request"),
                 Some(2) => Some("Response"),
@@ -1839,7 +1839,7 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
             let Some(obj) = subclass_this_object_ptr(this_box) else {
                 return undef;
             };
-            let cid = crate::object::js_object_get_class_id(obj);
+            let cid = crate::object::object_member_class_id(obj);
             if cid == 0 {
                 return undef;
             }
@@ -1896,7 +1896,7 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
             let usable = crate::closure::is_closure_bits(bits);
             if !usable && parent_missing {
                 if let Some(obj) = subclass_this_object_ptr(this_box) {
-                    let cid = crate::object::js_object_get_class_id(obj);
+                    let cid = crate::object::object_member_class_id(obj);
                     if let Some(addr) = super::super::class_registry::parent_closure_in_chain(cid) {
                         callee = f64::from_bits(POINTER_TAG | addr as u64);
                     } else if let Some(parent_cid) = crate::object::get_parent_class_id(cid) {

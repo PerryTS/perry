@@ -227,7 +227,7 @@ pub(super) fn subclass_instance_evaluation(receiver: f64, cid: u32) -> Option<u6
     if object.is_null() || !crate::value::addr_class::is_plausible_heap_addr(object as usize) {
         return None;
     }
-    let own_cid = super::js_object_get_class_id(object);
+    let own_cid = crate::object::object_member_class_id(object);
     if own_cid == 0 || own_cid == cid {
         return None;
     }
@@ -333,10 +333,10 @@ pub unsafe extern "C" fn js_class_env_stamp(instance: f64, cid: u32, evaluation:
     let previous = super::shapes::object_evaluation_brand(object);
     let same_template = previous != 0
         && super::class_registry::is_class_object_value(f64::from_bits(previous))
-        && super::js_object_get_class_id(
+        && crate::object::object_member_class_id(
             crate::value::JSValue::from_bits(previous).as_pointer::<super::ObjectHeader>(),
         ) == cid;
-    if super::js_object_get_class_id(object) == cid && !same_template {
+    if crate::object::object_member_class_id(object) == cid && !same_template {
         super::field_get_set::stamp_private_birth_evaluation_brand(
             object,
             evaluation.get_nanbox_f64(),
