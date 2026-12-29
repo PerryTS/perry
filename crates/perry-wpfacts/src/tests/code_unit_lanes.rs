@@ -14,11 +14,15 @@ fn rep_lines(src: &str) -> Vec<String> {
             ..Default::default()
         },
     );
-    pf.rep_probe
+    let ls: Vec<String> = pf
+        .rep_probe
         .iter()
         .filter(|l| l.starts_with("# rep "))
         .cloned()
-        .collect()
+        .collect();
+    // A solve that gave up holds no code unit either.
+    assert!(!ls.is_empty(), "no rep lines for\n{src}");
+    ls
 }
 
 fn code_unit_program(guard: &str, key: &str) -> String {
