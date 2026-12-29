@@ -124,6 +124,9 @@ build-std = ["std", "panic_abort"]
 build-std-features = []
 panic-abort-tests = true
 profile-rustflags = true
+# Cargo touches the fingerprint of each unit a build uses; scripts/build/dev_prune.py
+# reads the time.
+mtime-on-use = true
 
 # Standalone fixture workspaces inherit this config, but not the root
 # Cargo.toml's profiles. Keep their panic strategy paired with the std build
