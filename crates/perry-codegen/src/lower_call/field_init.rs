@@ -607,9 +607,11 @@ pub(crate) fn ctor_super_reruns_parent_ctor(ctx: &FnCtx<'_>, class_name: &str) -
                 // same form of `B`, whose parent has fields, no constructor and
                 // a builtin or dynamic parent. That `super()` runs the parent's
                 // whole constructor, the root's fields included.
-                if ctx.classes.get(&ancestor).is_some_and(|body| {
-                    crate::expr::super_constructor::requires_live(ctx, body)
-                }) {
+                if ctx
+                    .classes
+                    .get(&ancestor)
+                    .is_some_and(|body| crate::expr::super_constructor::requires_live(ctx, body))
+                {
                     return true;
                 }
                 current = ancestor;
