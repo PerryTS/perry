@@ -24,7 +24,7 @@
 //! (`PROT_READ`) are protected. A read of a `W_D` word (rule 2) or a write of a
 //! `W_D`/`R_D` word (rule 3) makes that init a member from then on; the next
 //! pass records it from its start. Passes repeat until D stops growing.
-//! Rule 4 (relaxed, `PERRY_SNAP_RULE4=1`): when the first dynamically
+//! Rule 4 (relaxed, off with `PERRY_SNAP_Q7=0`): when the first dynamically
 //! imported evaluation starts, every word that exists then is watched for
 //! writes; an init of the dynamic subgraph that writes one joins D.
 //!

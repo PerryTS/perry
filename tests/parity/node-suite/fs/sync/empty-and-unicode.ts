@@ -1,8 +1,9 @@
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_empty_unicode";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
-fs.mkdirSync(ROOT);
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_empty_unicode-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 const empty = ROOT + "/empty.txt";
 const unicode = ROOT + "/mañana-☕.txt";
 fs.writeFileSync(empty, "");

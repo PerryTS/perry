@@ -6,6 +6,7 @@ crates/perry-runtime/src/tools_mcp.rs|Box::new(std::io::stdout())|The executable
 crates/perry-runtime/src/tools_mcp.rs|for line in std::io::stdin().lock().lines()|The --mcp-server reader thread receives the executable's JSON-RPC requests.
 crates/perry-runtime/src/os_process_stream_write.rs|let stdout = std::io::stdout();|stock fallback after the agent branch above it
 crates/perry-runtime/src/os_process_stream_write.rs|let stderr = std::io::stderr();|stock fallback after the agent branch above it
+crates/perry-runtime/src/fs/mod.rs|let (stdin, stdout, stderr) = (std::io::stdin(), std::io::stdout(), std::io::stderr());|stock fallback after the agent branch above it
 crates/perry-runtime/src/os_process_streams.rs|match std::io::stdin().lock().read(&mut buf) {|wasm32-wasip1 only (no embedded agents there)
 crates/perry-runtime/src/pty/native.rs|io::stderr().lock(),|#[cfg(test)] diagnostic inside a macro
 crates/perry-runtime/src/fs/dir_glob_watch/watch_backend.rs|std::env::var_os(FORCE_POLL_ENV)|PERRY_FS_WATCH_POLL tuning switch (const name)

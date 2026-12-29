@@ -1,7 +1,6 @@
-//! HTTP Fetch module (node-fetch compatible)
+//! HTTP Fetch module (the Web Fetch API)
 //!
-//! Native implementation of the 'node-fetch' npm package on the turnloop
-//! client engine (`crate::turnloop_client`).
+//! Runs on the turnloop client engine (`crate::turnloop_client`).
 //! Provides fetch() function for making HTTP requests.
 
 use perry_runtime::{JSValue, StringHeader, js_string_from_bytes};

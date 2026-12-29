@@ -228,7 +228,7 @@ pub(super) unsafe fn flush_headers(handle: i64, args: &[f64]) -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }
 
-pub(super) unsafe fn write_head(handle: i64, args: &[f64]) -> f64 {
+pub(crate) unsafe fn write_head(handle: i64, args: &[f64]) -> f64 {
     unsafe {
         if let Some(answer) = closed_response(handle, "writeHead", args) {
             return answer;
@@ -282,7 +282,7 @@ pub(super) unsafe fn write(handle: i64, args: &[f64]) -> f64 {
     bool_value(below_hwm)
 }
 
-pub(super) unsafe fn end(handle: i64, args: &[f64]) -> f64 {
+pub(crate) unsafe fn end(handle: i64, args: &[f64]) -> f64 {
     unsafe {
         let response_scope = TransientRootScope::enter();
         let response_root = response_scope.root_addr(handle);
@@ -310,6 +310,9 @@ pub(super) unsafe fn end(handle: i64, args: &[f64]) -> f64 {
             return answer;
         }
         let encoding = args.get(1).copied().unwrap_or(undef);
+        if crate::server::response_lean::end(response_root.get(), chunk, encoding, cb.get()) {
+            return handle_to_pointer_f64(response_root.get());
+        }
         let chunk = checked_chunk(response_root.get(), chunk, encoding, true);
         crate::server::response_end::js_node_http_res_end_with_cb(
             response_root.get(),

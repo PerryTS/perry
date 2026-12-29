@@ -163,7 +163,7 @@ pub(crate) fn pn151_note(arm: &str, n: &str) {
     }
 }
 
-/// PN151 what-if Rule B (env PERRY_PN151_RULEB=1): a node module object or
+/// PN151 Rule B: a node module object or
 /// `process` is described by its realm declaration (realm-v1.json, dumped
 /// from the runtime; its shape lists own and inherited keys). A named key
 /// the declaration lacks is absent: `undefined`, or what a write of the key

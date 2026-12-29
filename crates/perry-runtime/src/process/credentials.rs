@@ -1,16 +1,31 @@
 //! POSIX credential accessors/setters for the `process` module
 //! (`getuid`/`geteuid`/`getgid`/`getegid`, `setuid`/`seteuid`/`setgid`/
 //! `setegid`, `setgroups`/`initgroups`/`getgroups`). Extracted from
-//! `process.rs` to keep that file under the file-size limit. On non-unix
-//! targets the accessors return 0 and the setters are no-ops.
+//! `process.rs` to keep that file under the file-size limit. A call throws on
+//! Windows, where `process` has none of them.
 
 #[cfg(unix)]
 use crate::string::StringHeader;
 use crate::value::JSValue;
 
-/// POSIX credential accessors (#1408). On non-unix targets each returns 0.
+/// A direct call `process.<name>()` compiles to the runtime function without
+/// reading the property, so the function itself reports that it is missing.
+fn ensure_posix_identity(name: &str) {
+    if crate::process::is_undefined_posix_identity(name) {
+        let callee = format!("process.{name}");
+        crate::error::js_throw_type_error_not_a_function(
+            std::ptr::null(),
+            0,
+            callee.as_ptr(),
+            callee.len(),
+        );
+    }
+}
+
+/// POSIX credential accessors (#1408).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_getuid() -> f64 {
+    ensure_posix_identity("getuid");
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     {
         return crate::snap_census::input_call("ids.uid", &format!("{:?}", ()), || {
@@ -43,6 +58,7 @@ pub extern "C" fn js_process_getuid() -> f64 {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_geteuid() -> f64 {
+    ensure_posix_identity("geteuid");
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     {
         return crate::snap_census::input_call("ids.euid", &format!("{:?}", ()), || {
@@ -75,6 +91,7 @@ pub extern "C" fn js_process_geteuid() -> f64 {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_getgid() -> f64 {
+    ensure_posix_identity("getgid");
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     {
         return crate::snap_census::input_call("ids.gid", &format!("{:?}", ()), || {
@@ -107,6 +124,7 @@ pub extern "C" fn js_process_getgid() -> f64 {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_getegid() -> f64 {
+    ensure_posix_identity("getegid");
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     {
         return crate::snap_census::input_call("ids.egid", &format!("{:?}", ()), || {
@@ -141,8 +159,7 @@ pub extern "C" fn js_process_getegid() -> f64 {
 /// POSIX credential setters (#2135). Each wraps the matching `libc::set*id`
 /// call; non-numeric arguments and errors are silently dropped (the call
 /// returns undefined), matching the "no-op stub" shape Perry uses for the
-/// other unimplemented privileged process methods. On non-unix targets the
-/// setters are unconditional no-ops. The runtime ignores ID-by-username
+/// other unimplemented privileged process methods. The runtime ignores ID-by-username
 /// forms (Node accepts `process.setuid("alice")` and resolves via NSS);
 /// passing a string here is a no-op — supporting the username form needs
 /// `getpwnam_r` plumbing that's out of scope for the surface-level fix.
@@ -209,6 +226,7 @@ fn validate_credential_id(value: f64) -> Option<u32> {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_setuid(uid: f64) {
+    ensure_posix_identity("setuid");
     crate::process::worker_restrictions::ensure_worker_operation_allowed("setuid");
     let id = validate_credential_id(uid);
     #[cfg(unix)]
@@ -227,6 +245,7 @@ pub extern "C" fn js_process_setuid(uid: f64) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_seteuid(uid: f64) {
+    ensure_posix_identity("seteuid");
     crate::process::worker_restrictions::ensure_worker_operation_allowed("seteuid");
     let id = validate_credential_id(uid);
     #[cfg(unix)]
@@ -245,6 +264,7 @@ pub extern "C" fn js_process_seteuid(uid: f64) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_setgid(gid: f64) {
+    ensure_posix_identity("setgid");
     crate::process::worker_restrictions::ensure_worker_operation_allowed("setgid");
     let id = validate_credential_id(gid);
     #[cfg(unix)]
@@ -263,6 +283,7 @@ pub extern "C" fn js_process_setgid(gid: f64) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_setegid(gid: f64) {
+    ensure_posix_identity("setegid");
     crate::process::worker_restrictions::ensure_worker_operation_allowed("setegid");
     let id = validate_credential_id(gid);
     #[cfg(unix)]
@@ -281,10 +302,10 @@ pub extern "C" fn js_process_setegid(gid: f64) {
 
 /// `process.setgroups(groups)` — replace the calling process's
 /// supplementary GID list with the IDs from a JS number array. Each non-
-/// finite / out-of-range / non-numeric entry is silently skipped. On
-/// non-unix targets this is a no-op (#2135).
+/// finite / out-of-range / non-numeric entry is silently skipped (#2135).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_setgroups(groups: f64) {
+    ensure_posix_identity("setgroups");
     crate::process::worker_restrictions::ensure_worker_operation_allowed("setgroups");
     let arr_jsval = JSValue::from_bits(groups.to_bits());
     if !arr_jsval.is_pointer() {
@@ -321,10 +342,10 @@ pub extern "C" fn js_process_setgroups(groups: f64) {
 /// argument is a username string (or numeric UID); the second is an
 /// extra group ID to include. Perry today only accepts the username-as-
 /// string + numeric extra_gid form via `libc::initgroups`; numeric user
-/// or non-string first argument silently no-ops. Non-unix targets no-op
-/// entirely (#2135).
+/// or non-string first argument silently no-ops (#2135).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_initgroups(user: f64, extra_gid: f64) {
+    ensure_posix_identity("initgroups");
     crate::process::worker_restrictions::ensure_worker_operation_allowed("initgroups");
     #[cfg(unix)]
     {
@@ -360,12 +381,10 @@ pub extern "C" fn js_process_initgroups(user: f64, extra_gid: f64) {
 }
 
 /// `process.getgroups()` — supplementary group IDs the process is a member
-/// of, as a JS array of numbers. Wraps `libc::getgroups(2)`; on non-unix
-/// targets returns an empty array (Node throws there, but Perry's existing
-/// `getuid`/etc. family already returns `0` rather than throwing on
-/// Windows, so matching that shape keeps the surface consistent). #2135.
+/// of, as a JS array of numbers. Wraps `libc::getgroups(2)`. #2135.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_getgroups() -> f64 {
+    ensure_posix_identity("getgroups");
     #[cfg(unix)]
     let gids: Vec<u32> = unsafe {
         let count = libc::getgroups(0, std::ptr::null_mut());

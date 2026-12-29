@@ -22,7 +22,7 @@ ALLOWLIST=$(cat <<'EOF'
 # Representation-aware HIR fact collection; further decomposition is tracked in #1435.
 crates/perry-codegen/src/collectors/hir_facts.rs	2666
 # Representation-aware expression dispatch; further decomposition is tracked in #1435.
-crates/perry-codegen/src/expr/mod.rs	3306
+crates/perry-codegen/src/expr/mod.rs	3300
 # Representation-aware map core; further decomposition is tracked in #1435.
 crates/perry-runtime/src/map.rs	2959
 # Representation-aware set core; further decomposition is tracked in #1435.

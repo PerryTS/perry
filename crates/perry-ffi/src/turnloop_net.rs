@@ -1251,6 +1251,8 @@ unsafe extern "C" {
     fn js_perry_net_link_write(
         core: *mut std::ffi::c_void,
         link: usize,
+        head: *const u8,
+        head_len: usize,
         bytes: *const u8,
         len: usize,
         user: u64,
@@ -1756,10 +1758,12 @@ pub fn link_read_stop(core: &mut TransportCore, link: OwnerLink) -> Result<(), N
     )
 }
 
-/// Queue bytes (copied); returns the socket's total queued bytes.
+/// Write `head` and `bytes` behind it as one write; what the kernel does not
+/// take at once is copied. Returns the socket's total queued bytes.
 pub fn link_write(
     core: &mut TransportCore,
     link: OwnerLink,
+    head: &[u8],
     bytes: &[u8],
     user: u64,
 ) -> Result<usize, NetError> {
@@ -1770,6 +1774,8 @@ pub fn link_write(
                 js_perry_net_link_write(
                     core.raw(),
                     link.raw(),
+                    head.as_ptr(),
+                    head.len(),
                     bytes.as_ptr(),
                     bytes.len(),
                     user,
@@ -1780,7 +1786,7 @@ pub fn link_write(
             .map(|()| queued)
         },
         {
-            let _ = (core, link, bytes, user);
+            let _ = (core, link, head, bytes, user);
             Err(unavailable())
         }
     )

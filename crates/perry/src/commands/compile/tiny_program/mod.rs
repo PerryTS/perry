@@ -356,8 +356,6 @@ fn build_eligibility(
     // Merely retaining symbols (PERRY_KEEP_SYMBOLS) is safe and remains useful
     // for checking that the specialized link truly omits the runtime.
     for name in [
-        "PERRY_DEBUG_SYMBOLS",
-        "PERRY_OPT_REPORT",
         "PERRY_SAVE_LL",
         "PERRY_LLVM_KEEP_IR",
         "PERRY_NATIVEINST_DIAG",
@@ -455,12 +453,7 @@ mod tests {
             assert!(build_eligibility(&args, &ctx, |_| false).is_err());
         }
         let (args, ctx) = defaults();
-        for env in [
-            "PERRY_NO_AUTO_OPTIMIZE",
-            "PERRY_DEBUG_SYMBOLS",
-            "PERRY_SAVE_LL",
-            "PERRY_OPT_REPORT",
-        ] {
+        for env in ["PERRY_NO_AUTO_OPTIMIZE", "PERRY_SAVE_LL"] {
             assert!(
                 build_eligibility(&args, &ctx, |name| name == env).is_err(),
                 "{env}"

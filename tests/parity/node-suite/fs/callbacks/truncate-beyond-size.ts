@@ -1,10 +1,11 @@
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // Truncating beyond the current file size must zero-extend the file
 // (matching POSIX `ftruncate` semantics that Node exposes).
-const ROOT = "/tmp/perry_node_suite_fs_truncate_beyond";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
-fs.mkdirSync(ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_truncate_beyond-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 const path = ROOT + "/file.bin";
 fs.writeFileSync(path, "abc");
 

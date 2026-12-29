@@ -1,4 +1,4 @@
-// parity-node-argv: --experimental-webstorage --localstorage-file=/tmp/perry_web_storage_parity.sqlite
+// parity-node-argv: --experimental-webstorage --localstorage-file=$TMPDIR/web_storage.sqlite
 
 const g: any = globalThis;
 

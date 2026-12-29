@@ -1187,6 +1187,7 @@ fn lower_module(
                         has_instance_fields: ic.has_instance_fields,
                         has_rest: ic.constructor_has_rest,
                         has_synthetic_arguments: ic.constructor_has_synthetic_arguments,
+                        reads_new_target: ic.constructor_reads_new_target,
                     },
                 )
             })

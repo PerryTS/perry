@@ -16,8 +16,6 @@
 #   scripts/release/release_sweep.sh --tier=3                     # just tier 3
 #   scripts/release/release_sweep.sh --tier=3,7,12                # subset
 #   scripts/release/release_sweep.sh --skip=10                    # everything except tier 10
-#   scripts/release/release_sweep.sh --quick                      # short-circuit env: each tier
-#                                                          # may shorten its workload
 #   scripts/release/release_sweep.sh --gate-0.6.0                 # exit non-zero unless every
 #                                                          # tier passes (no SKIP without
 #                                                          # --allow-skip, no NOT_IMPLEMENTED)
@@ -70,7 +68,6 @@ TIER_REGISTRY=(
 
 opt_only_tiers=""
 opt_skip_tiers=""
-opt_quick=0
 opt_gate=0
 opt_allow_skip=""
 opt_output=""
@@ -82,7 +79,6 @@ Usage: $(basename "$0") [options]
 Options:
   --tier=<id[,id...]>     run only the listed tiers (zero-padded or bare ids)
   --skip=<id[,id...]>     run everything except the listed tiers
-  --quick                 set PERRY_RELEASE_SWEEP_QUICK=1 for tier scripts
   --gate-0.6.0            exit non-zero unless every applicable tier passed
   --allow-skip=<id[,...]> tiers permitted to SKIP under --gate-0.6.0
   --output=<dir>          override target/release-sweep/<timestamp>
@@ -101,7 +97,6 @@ for arg in "$@"; do
     case "$arg" in
         --tier=*)        opt_only_tiers="${arg#--tier=}" ;;
         --skip=*)        opt_skip_tiers="${arg#--skip=}" ;;
-        --quick)         opt_quick=1 ;;
         --gate-0.6.0)    opt_gate=1 ;;
         --allow-skip=*)  opt_allow_skip="${arg#--allow-skip=}" ;;
         --output=*)      opt_output="${arg#--output=}" ;;
@@ -150,8 +145,6 @@ sweep_record_versions "$output_dir"
 
 # Export shared env every tier can read
 export PERRY_RELEASE_SWEEP_OUTPUT="$output_dir"
-export PERRY_RELEASE_SWEEP_QUICK="$opt_quick"
-export PERRY_RELEASE_SWEEP_HOST="$(sweep_host_detect)"
 
 # ---------------------------------------------------------------------------
 # Tier loop

@@ -74,7 +74,7 @@ pub fn native_units_mode() -> NativeMode {
         // pass over module TEXT (`crate::debug_info`), which native
         // construction never materializes — keep debug builds on the text
         // transport.
-        Err(_) if std::env::var_os("PERRY_DEBUG_SYMBOLS").is_some() => NativeMode::Off,
+        Err(_) if perry_hir::compile_settings::get().debug_symbols => NativeMode::Off,
         Err(_) => NativeMode::Native,
         Ok(_) => NativeMode::Off,
     }

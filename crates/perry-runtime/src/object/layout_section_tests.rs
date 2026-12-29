@@ -80,10 +80,12 @@ fn runtime_atom_list_is_the_section() {
         "an atom is listed twice"
     );
     let section: std::collections::BTreeSet<_> = image_atoms().map(|a| a.cast_const()).collect();
-    assert!(
-        listed.is_subset(&section),
-        "a listed atom is not in the section"
-    );
+    let outside: Vec<_> = listed
+        .difference(&section)
+        .map(|&atom| unsafe { crate::object::layout_desc::atom_bytes(atom) })
+        .map(|text| String::from_utf8_lossy(text.unwrap_or(b"(symbol)")).into_owned())
+        .collect();
+    assert!(outside.is_empty(), "not in the section: {outside:?}");
     let missing: Vec<_> = section
         .difference(&listed)
         .filter(|&&atom| atom != std::ptr::addr_of!(WRITABLE_ATOM))

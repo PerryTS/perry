@@ -299,15 +299,15 @@ pub(crate) fn in_cold_body() -> bool {
     COLD.with(Cell::get)
 }
 
-/// Lowers what follows, until dropped, as the body `id`: small if it never
-/// runs.
+/// Lowers what follows, until dropped, as the body `id` of `lf`: small if it
+/// never runs, and marked for `inprocess/never_runs.rs`.
 #[must_use]
 pub(crate) struct ColdBody {
     cold: bool,
     outline: bool,
 }
 
-pub(crate) fn cold_body(id: u32) -> ColdBody {
+pub(crate) fn cold_body(lf: &mut crate::function::LlFunction, id: u32) -> ColdBody {
     let before = ColdBody {
         cold: in_cold_body(),
         outline: crate::codegen::full_outline_ic_enabled(),
@@ -316,6 +316,7 @@ pub(crate) fn cold_body(id: u32) -> ColdBody {
         COLD.with(|c| c.set(true));
         crate::codegen::set_full_outline_ic(true);
     }
+    lf.never_runs = in_cold_body();
     before
 }
 

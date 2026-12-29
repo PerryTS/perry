@@ -547,6 +547,7 @@ fn imported_constructor_ir(
         has_own_constructor: true,
         constructor_has_rest: has_rest,
         constructor_has_synthetic_arguments: has_arguments,
+        constructor_reads_new_target: true,
         has_instance_fields: true,
         method_names: Vec::new(),
         proven_this_method_names: Vec::new(),

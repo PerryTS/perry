@@ -267,7 +267,7 @@ pub(crate) fn lower_module_decl(
                                 );
                                 continue;
                             }
-                            // `import { fetchText } from "node-fetch"`: a name the
+                            // `import { derive } from "argon2"`: a name the
                             // shim's manifest lacks binds nothing either.
                             if !is_node_core
                                 && imported != "default"
@@ -283,6 +283,12 @@ pub(crate) fn lower_module_decl(
                                 && !(source == "perry/ui"
                                     && perry_dispatch::ui_model::const_enum_members(&imported).is_some())
                             {
+                                if source == "perry/ui" && imported == "AdBanner" {
+                                    crate::lower_bail!(
+                                        named.span,
+                                        "`AdBanner` of `perry/ui` was removed because it never showed ads."
+                                    );
+                                }
                                 ctx.deferred_unknown_native_imports.insert(
                                     local.clone(),
                                     super::DeferredNamedImport::Unimplemented {

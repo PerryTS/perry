@@ -1,10 +1,11 @@
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // access() with each of F_OK/R_OK/W_OK/X_OK on a regular file. The
 // chmod ensures predictable bits across machines.
-const ROOT = "/tmp/perry_node_suite_fs_access_mode_flags";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
-fs.mkdirSync(ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_access_mode_flags-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 const path = ROOT + "/file.txt";
 fs.writeFileSync(path, "abc");
 fs.chmodSync(path, 0o644);

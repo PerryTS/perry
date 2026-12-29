@@ -1,11 +1,12 @@
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_callbacks_typed_error_results";
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_callbacks_typed_error_results-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 const MISSING_PARENT = ROOT + "/missing-parent";
 const BAD_FD = 987654321;
 
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
-fs.mkdirSync(ROOT, { recursive: true });
 
 type Expected = {
   code: string;

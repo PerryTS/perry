@@ -612,6 +612,12 @@ pub fn try_leave_resource_scope(async_id: u64) -> Result<(), crate::exception::C
         .map_or(Ok(()), |f| f(async_id))
 }
 
+static ENTER_ID_ZERO: Hook<fn(f64)> = Hook::empty();
+#[inline]
+pub fn enter_id_zero(resource: f64) {
+    ENTER_ID_ZERO.get().map_or((), |f| f(resource))
+}
+
 static UNWIND_EXECUTION_SCOPE: Hook<fn()> = Hook::empty();
 #[inline]
 pub fn unwind_execution_scope() {
@@ -809,6 +815,7 @@ pub(crate) fn install() {
         SCAN_ASYNC_HOOKS_ROOTS_MUT.set(crate::async_hooks::scan_async_hooks_roots_mut);
         TRY_ENTER_RESOURCE_SCOPE_AT.set(crate::async_hooks::scopes::try_enter_resource_scope_at);
         TRY_LEAVE_RESOURCE_SCOPE.set(crate::async_hooks::try_leave_resource_scope);
+        ENTER_ID_ZERO.set(crate::async_hooks::enter_id_zero);
         UNWIND_EXECUTION_SCOPE.set(crate::async_hooks::unwind_execution_scope);
         OWNED_PROVIDER_SCOPE.set(crate::async_hooks::slots_bridge::owned_provider_scope);
         OWNED_PROVIDER_SCOPE_ROOTED

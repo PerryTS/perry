@@ -42,12 +42,12 @@ pub unsafe extern "C" fn js_node_http_res_end_full(handle: i64, chunk: f64, arg2
         };
         let callback = response_scope.root_addr(callback);
         let encoding = f64::from_bits(arg2 as u64);
+        if super::response_lean::end(response_root.get(), real_chunk, encoding, callback.get()) {
+            return;
+        }
         let real_chunk = checked_chunk(response_root.get(), real_chunk, encoding, true);
         let callback = callback.get();
 
-        if super::response_lean::end(response_root.get(), real_chunk, callback) {
-            return;
-        }
         let is_standalone = super::response::response_state(response_root.get())
             .map(|sr| sr.standalone)
             .unwrap_or(false);
@@ -91,7 +91,7 @@ pub unsafe extern "C" fn js_node_http_res_end_full(handle: i64, chunk: f64, arg2
 /// connection's encoder + fire `'finish'` and `'close'` listeners.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_end(handle: i64, chunk: f64) {
-    if super::response_lean::end(handle, chunk, 0) {
+    if super::response_lean::end(handle, chunk, f64::from_bits(TAG_UNDEFINED), 0) {
         return;
     }
     let response_scope = perry_ffi::TransientRootScope::enter();
@@ -126,7 +126,7 @@ pub extern "C" fn js_node_http_res_end(handle: i64, chunk: f64) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_end_with_cb(handle: i64, chunk: f64, callback: i64) {
     unsafe {
-        if super::response_lean::end(handle, chunk, callback) {
+        if super::response_lean::end(handle, chunk, f64::from_bits(TAG_UNDEFINED), callback) {
             return;
         }
         let callback_scope = perry_ffi::TransientRootScope::enter();

@@ -129,6 +129,15 @@ pub(crate) struct CpExit {
     pub(crate) signal: Option<i32>,
 }
 
+/// An exit code of Windows is a DWORD, so `process.exit(-1)` reads 4294967295.
+pub(crate) fn cp_exit_code_number(code: i32) -> f64 {
+    if cfg!(windows) {
+        code as u32 as f64
+    } else {
+        code as f64
+    }
+}
+
 pub(crate) fn cp_decode_status(status: &std::process::ExitStatus) -> CpExit {
     #[cfg(unix)]
     let signal = {
@@ -342,7 +351,7 @@ pub(crate) fn cp_exec_callback_error(run: &CpRun, killed: bool, exceeded: &str, 
     }
     let (code, signal) = match (run.code, run.signal) {
         (_, Some(signal)) => (TAG_NULL_F64, Str(cp_signal_name(signal))),
-        (Some(code), None) => (code as f64, Value(TAG_NULL_F64)),
+        (Some(code), None) => (cp_exit_code_number(code), Value(TAG_NULL_F64)),
         (None, None) => (TAG_NULL_F64, Value(TAG_NULL_F64)),
     };
     // Node's message is `Command failed: <cmd>\n<stderr>`.
@@ -375,7 +384,7 @@ pub(crate) fn cp_sync_error(run: &CpRun, cmd: &str, stdout: f64, stderr: f64) ->
     let stdout = scope.root_nanbox_f64(stdout);
     let stderr = scope.root_nanbox_f64(stderr);
     let status = match run.code {
-        Some(c) => c as f64,
+        Some(c) => cp_exit_code_number(c),
         None => TAG_NULL_F64,
     };
     let signal = match run.signal {

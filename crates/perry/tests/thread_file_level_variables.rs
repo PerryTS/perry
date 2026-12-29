@@ -449,7 +449,128 @@ function go() {
 }
 go();",
         None,
-        &["rejected true", "main 3"],
+        &[
+            "rejected true perry/thread: a worker cannot read a variable that a class captured",
+            "The class was evaluated more than once",
+            "main 3",
+        ],
+    );
+}
+
+#[test]
+fn a_class_of_a_function_keeps_its_static_members() {
+    runs(
+        "async function main(n = 4) {
+  class B { static b = n; static hi() { return 'hi' + n; } }
+  class S extends B { static #p = n + 1; static o = { a: [1] }; static name = 'own';
+    static get g() { return S.#p; } static #q() { return this.#p; } static q() { return this.#q(); }
+    static s() { return super.hi(); } v = n; m() { return this.v + 1; } }
+  await 0;
+  run(() => spawn(() => { const i = new S();
+    return [S.g, S.q(), S.o.a, S.b, S.hi(), S.s(), S.name, i.m(), i instanceof B, i.constructor === S].join(); }), () => S.g);
+  const made = [1, 2].map((v) => { class K { static v = v; static k() { return this.v; } } return K; });
+  run(() => spawn(() => made.map((K) => K.v + K.k()).join()), () => made.length);
+  run(() => spawn(() => S), () => 0);
+}
+main();",
+        None,
+        &[
+            "resolved 5,5,1,4,hi4,hi4,own,5,true,true",
+            "resolved 2,4",
+            "rejected true Cannot transfer a class that a function declares",
+        ],
+    );
+}
+
+#[test]
+fn a_static_field_is_read_by_name() {
+    runs(
+        "class T { static z = 1; static s = 'text'; static o: any = { n: 1 }; static m() { return 2; } }
+class U extends T {}
+class V { static first = 1; static second = 2; static alpha = 3; }
+function go() {
+  const C: any = T, D: any = V;
+  run(() => spawn(() => [C.z, C.s, C.m(), (U as any).z, Object.keys(D)].join()), () => T.z);
+  run(() => spawn(() => { C.z = 5; return C.z; }), () => T.z);
+  run(() => spawn(() => C), () => 0);
+  run(() => spawn(() => C.o.n), () => T.o.n);
+  console.log('ends');
+}
+go();",
+        None,
+        &[
+            "resolved 1,text,2,1,first,second,alpha",
+            "resolved 5",
+            "held by static field 'T.o'",
+            "ends",
+        ],
+    );
+}
+
+#[test]
+fn a_class_with_a_computed_member_of_a_function_is_refused() {
+    runs(
+        "function make(k: string) { return class { static z = 1; [k]() { return 1; } }; }
+function go() { const A = make('a'), B = make('b');
+  try { spawn(() => [A.z, B.z]); console.log('ran'); } catch (e: any) { console.log(e.message); } }
+go();",
+        None,
+        &["Cannot transfer a class with a computed member name"],
+    );
+}
+
+/// Never the member that the program replaced or deleted.
+#[test]
+fn a_class_of_a_function_that_was_changed_is_refused() {
+    runs(
+        "async function main(n = 4) {
+  await 0;
+  const make = () => { class K { static b = n; static a = 1; static m() { return 'old'; }
+    static get g() { return 'old'; } p() { return 'old'; } get q() { return 'old'; } } return K as any; };
+  const all = (K: any) => [K.m(), K.g, new K().p(), new K().q, Object.keys(K)].join();
+  const first = make(); all(first);
+  run(() => spawn(() => all(first) + ' first'), () => 0);
+  const kept = make(); all(kept); kept.c = 2;
+  run(() => spawn(() => all(kept)), () => 0);
+  const changes: ((K: any) => void)[] = [
+    (K) => { K.m = () => 'new'; }, (K) => { delete K.m; },
+    (K) => { Object.defineProperty(K, 'g', { get: () => 'new' }); },
+    (K) => { Object.defineProperty(K, 'hidden', { value: 1 }); },
+    (K) => { K.prototype.p = () => 'new'; }, (K) => { K.prototype.more = 1; }, (K) => { delete K.prototype.p; },
+    (K) => { Object.defineProperty(K.prototype, 'q', { get: () => 'new' }); },
+    (K) => { K.prototype[Symbol.for('s')] = 1; }, (K) => { K[Symbol.iterator] = () => 'new'; },
+    (K) => { K.prototype.p = make().prototype.q; },
+  ];
+  const key = 'k' + n, unique = Symbol('u');
+  class Computed { [key]() { return 2; } plain() { return 3; } get [key + 'g']() { return 4; } [unique]() { return 5; } }
+  run(() => spawn(() => { const c = new Computed() as any; return [c.plain(), c[key](), c[key + 'g']].join(); }), () => 0);
+  class Changed { [key]() { return 2; } } (Changed.prototype as any)[key] = () => 9;
+  class Added { [unique]() { return 2; } } (Added.prototype as any).more = () => 9;
+  class Static { static [key]() { return 2; } }
+  const it = Symbol.iterator, tag = Symbol.toStringTag;
+  class Known { [Symbol.iterator]() { return ['it'][Symbol.iterator](); } get [Symbol.toStringTag]() { return 'tag'; } }
+  run(() => spawn(() => [...new Known() as any, (new Known() as any)[Symbol.toStringTag]].join()), () => 0);
+  class Method { [Symbol.iterator]() { return ['it'][it](); } } (Method.prototype as any)[it] = () => [99][it]();
+  class Gone { [Symbol.iterator]() { return ['it'][it](); } } delete (Gone.prototype as any)[it];
+  class Getter { get [Symbol.toStringTag]() { return 'tag'; } } Object.defineProperty(Getter.prototype, tag, { get: () => 'new' });
+  let refused = 0;
+  for (const change of [...changes, Changed, Added, Static, Method, Gone, Getter]) {
+    const K = changes.includes(change as any) ? make() : change;
+    if (K !== change) (change as any)(K);
+    try { spawn(() => all(K)); console.log('ran ' + change); }
+    catch (e: any) { if (e.message.includes('whose members were changed')) refused++; else console.log(e.message); }
+  }
+  console.log('refused ' + refused);
+}
+main();",
+        None,
+        &[
+            "refused 17",
+            "resolved 3,2,4",
+            "resolved it,tag",
+            "resolved old,old,old,old,b,a first",
+            "resolved old,old,old,old,b,a,c",
+        ],
     );
 }
 

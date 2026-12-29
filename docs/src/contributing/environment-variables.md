@@ -474,7 +474,7 @@ row: the test that reads one says what it does.
 | `PERRY_FACTS_ARRAY_STORE` | `0` | Writes into a proven array directly. |
 | `PERRY_FACTS_ARRAY_TIER` | `0` | Reads from a proven array directly. |
 | `PERRY_FACTS_BOUNDED_LOOPS` | `0` | Leaves out the collector check in a short loop without calls. |
-| `PERRY_FACTS_COLD` | `0` | Compiles functions that seem never to run for size. |
+| `PERRY_FACTS_COLD` | `0` | Compiles functions that seem never to run for size, and does not optimize them. |
 | `PERRY_FACTS_CONST_LENGTH` | `0` | Replaces the length of an array that never changes with a number. |
 | `PERRY_FACTS_DIRECT_NUMBER_CALLS` | `0` | Knows that a direct call returns a number. |
 | `PERRY_FACTS_FN_BASES` | `0` | Keeps the address of an array in a field over a whole method. |

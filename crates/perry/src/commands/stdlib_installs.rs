@@ -731,7 +731,6 @@ mod tests {
             "net",
             "tls",
             "perry/websocket",
-            "node-fetch",
             "zlib",
             "events",
             "crypto",

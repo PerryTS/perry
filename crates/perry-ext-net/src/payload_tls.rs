@@ -139,7 +139,7 @@ fn transmit(
         let written = if output.is_empty() {
             Ok(())
         } else {
-            tl::link_write(&mut *core, link, output, 0).map(drop)
+            tl::link_write(&mut *core, link, &[], output, 0).map(drop)
         };
         written.and_then(|()| match end {
             Some(user) => tl::link_shutdown(&mut *core, link, user).map(drop),
@@ -425,16 +425,18 @@ pub(crate) fn write(owner: f64, bytes: &[u8], user: u64) -> Result<usize, tl::Ne
     let window = unsafe { super::native_transport::transport_window(owner.get()) }
         .map_err(|_| bad_fd("write"))?;
     let _account = p::AccountSocket(window.link);
-    unsafe { write_proven(owner.get(), window, bytes, user) }
+    unsafe { write_proven(owner.get(), window, &[], bytes, user) }
 }
 
-/// Submit through the caller's proven payload. `owner` is rooted and the
+/// Submit `head` and `bytes` behind it as one write, through the caller's
+/// proven payload. A TLS socket takes no `head`. `owner` is rooted and the
 /// window is current; the caller accounts retained bytes after submission.
 /// No JS may run before the native borrow ends. TLS drive
 /// runs only after that borrow, and may close or reopen the owner.
 pub(crate) unsafe fn write_proven(
     owner: f64,
     window: perry_ffi::native_payload::PayloadWindow<p::SocketPayload>,
+    head: &[u8],
     bytes: &[u8],
     user: u64,
 ) -> Result<usize, tl::NetError> {
@@ -444,6 +446,7 @@ pub(crate) unsafe fn write_proven(
             let payload = &mut *window.payload;
             let fields = &mut payload.ext;
             if let Some(layer) = fields.tls.as_mut() {
+                debug_assert!(head.is_empty());
                 layer.session.write(bytes);
                 fields.submitted = fields.submitted.saturating_add(bytes.len() as u64);
                 layer.pending.push_back(TlsWrite {
@@ -454,15 +457,16 @@ pub(crate) unsafe fn write_proven(
                 });
                 layer.drive
             } else if fields.direct_tls.is_some() {
-                fields.held_tls_writes.push((bytes.to_vec(), user));
+                fields.held_tls_writes.push(([head, bytes].concat(), user));
                 return Ok(fields
                     .held_tls_writes
                     .iter()
                     .map(|write| write.0.len())
                     .sum());
             } else {
-                let queued = tl::link_write(&mut payload.core, link, bytes, user)?;
-                fields.submitted = fields.submitted.saturating_add(bytes.len() as u64);
+                let queued = tl::link_write(&mut payload.core, link, head, bytes, user)?;
+                let len = head.len() + bytes.len();
+                fields.submitted = fields.submitted.saturating_add(len as u64);
                 return Ok(queued);
             }
         };

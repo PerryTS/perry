@@ -37,7 +37,7 @@ pub enum JavaScriptPlatform {
 pub enum FactsMode {
     // Past the `--facts-budget` the build finishes without whole-program optimization.
     Production,
-    // No whole-program analysis (`PERRY_PROGRAM_FACTS=0`).
+    // No whole-program analysis.
     Off,
     // No budget: the analysis stops at the first value it cannot know, or lists
     // every one with `--facts-list-unknown`.
@@ -773,8 +773,8 @@ pub struct CompilationContext {
     /// capture stage and re-installed on the lowering thread per module.
     pub precompile_results: HashMap<(String, u32), String>,
     /// Resolved `--fast-math` setting for this build. Default false.
-    /// Sources, last wins: `perry.fastMath` in package.json → env var
-    /// `PERRY_FAST_MATH=1` → CLI `--fast-math`. Drives the per-instruction
+    /// Sources, last wins: `perry.fastMath` in package.json → CLI
+    /// `--fast-math`. Drives the per-instruction
     /// LLVM `reassoc` FMF emission in `perry-codegen` and is hashed into
     /// the per-module object cache key so toggling it invalidates cached
     /// `.o` bytes.
