@@ -18,6 +18,11 @@ collections must have them in at least MIN_SHARE of its programs, and an arm tha
 must have full collections and no young one. `--shard N/M` runs one slice and leaves these corpus
 rules to `--merge`, which refuses missing, doubled and incomplete shards.
 
+A compiled program is deleted as soon as the last arm that runs it is done. The work folder is
+removed at the end, on an error and on SIGTERM, SIGINT or SIGHUP; a signal also stops every process
+the matrix started and leaves an incomplete report. The run refuses to compile with less than
+MIN_FREE free in the temporary folder.
+
   gc_repsel_matrix.py [--perry BIN] [--arms pr|all|a,b] [--filter TEXT] [--shard N/M] [--json OUT]
   gc_repsel_matrix.py --merge --expect M --arms pr|all [--json OUT] REPORT...
   gc_repsel_matrix.py --list-arms | --self-test
@@ -31,9 +36,13 @@ import argparse
 import json
 import os
 import re
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -44,6 +53,12 @@ import gc_corpus_sources  # noqa: E402
 RUN_TIMEOUT = 300
 COMPILE_TIMEOUT = 900
 MIN_SHARE = 0.25
+MIN_FREE = 3 * 1024 ** 3
+
+# The processes in flight, each the leader of its own process group. STOPPING ends new starts.
+LIVE: set = set()
+LOCK = threading.Lock()
+STOPPING = threading.Event()
 
 CHECKERS = {"PHEAP_VERIFY": "1", "PHEAP_POISON": "1"}
 # The smallest heap limit and the smallest young window (one region): collect often.
@@ -173,14 +188,75 @@ def finish(cells: list[dict], arms: list[str], shard: bool) -> int:
     return 1 if problems else 0
 
 
+def kill_group(process: subprocess.Popen) -> None:
+    try:
+        if hasattr(os, "killpg"):
+            os.killpg(process.pid, signal.SIGKILL)
+        else:
+            process.kill()
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
 def run(cmd: list[str], env: dict, timeout: int, out: Path, err: Path) -> int:
     with out.open("wb") as o, err.open("wb") as e:
+        with LOCK:
+            if STOPPING.is_set():
+                raise SystemExit("interrupted")
+            process = subprocess.Popen(cmd, stdout=o, stderr=e, stdin=subprocess.DEVNULL,
+                                       env={**os.environ, **env}, cwd=ROOT, start_new_session=True)
+            LIVE.add(process)
         try:
-            rc = subprocess.run(cmd, stdout=o, stderr=e, stdin=subprocess.DEVNULL,
-                                env={**os.environ, **env}, timeout=timeout, cwd=ROOT).returncode
+            return process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             return 124
-    return rc
+        finally:
+            if process.returncode is None:
+                kill_group(process)
+                process.wait()
+            with LOCK:
+                LIVE.discard(process)
+
+
+def folder_bytes(folder: Path) -> int:
+    total = 0
+    for base, _, names in os.walk(folder):
+        for name in names:
+            try:
+                total += os.lstat(os.path.join(base, name)).st_size
+            except FileNotFoundError:
+                pass
+    return total
+
+
+def require_space(folder: Path) -> None:
+    free = shutil.disk_usage(folder).free
+    if free < MIN_FREE:
+        raise SystemExit(f"only {free / 1024 ** 3:.1f} GB free in {folder}; the matrix needs "
+                         f"{MIN_FREE / 1024 ** 3:.0f} GB (set TMPDIR to a larger disk)")
+
+
+def clean_up_on_signal(work: Path, interrupted) -> None:
+    """On SIGTERM, SIGINT and SIGHUP: stop every child, remove `work`, then exit."""
+    def stop(number, _frame) -> None:
+        STOPPING.set()
+        # Only worker threads start processes, so this thread never holds LOCK here.
+        with LOCK:
+            running = list(LIVE)
+        for process in running:
+            kill_group(process)
+        interrupted()
+        for _ in range(50):
+            shutil.rmtree(work, ignore_errors=True)
+            if not work.exists():
+                break
+            time.sleep(0.1)
+        print(f"gc representation matrix: stopped by signal {number}, work folder removed", flush=True)
+        os._exit(128 + number)
+
+    for name in ("SIGTERM", "SIGINT", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), stop)
 
 
 def reference(source: Path, out: Path) -> bool:
@@ -222,56 +298,84 @@ def matrix(args: argparse.Namespace) -> int:
         raise SystemExit("no program selected")
     print(f"{len(corpus)} of {total} programs, {len(arms)} arms, {perry}", flush=True)
 
-    cells: list[dict] = []
+    done: dict[tuple[str, int], dict] = {}
+    peak = [0]
+    shard = {"index": index, "count": count, "corpus_total": total}
+
+    def interrupted() -> None:
+        if args.json:
+            Path(args.json).write_text(json.dumps({"complete": False, "node": node, "arms": arms,
+                "shard": shard, "cells": list(done.copy().values())}))
+
     with tempfile.TemporaryDirectory(prefix="perry-gcmatrix-") as tmp:
         work = Path(tmp)
+        clean_up_on_signal(work, interrupted)
+        require_space(work)
+        groups = [dict(t) for t in dict.fromkeys(tuple(ARMS[a][0].items()) for a in arms)]
+
+        def measure() -> None:
+            size = folder_bytes(work)
+            with LOCK:
+                peak[0] = max(peak[0], size)
 
         def refer(i: int) -> bool:
             return reference(corpus[i][1], work / f"{i}.ref")
 
-        def compile_one(job: tuple[int, int]) -> str:
-            g, i = job
+        def compile_one(g: int, i: int) -> str:
+            require_space(work)
             log = work / f"{i}.{g}.log"
             rc = run([str(perry), "compile", str(corpus[i][1]), "-o", str(work / f"{i}.{g}.bin")],
                      groups[g], COMPILE_TIMEOUT, log, work / f"{i}.{g}.cerr")
+            measure()
             if rc == 0:
                 return ""
             text = log.read_text(errors="replace") + (work / f"{i}.{g}.cerr").read_text(errors="replace")
             lines = [l for l in text.splitlines() if "error" in l.lower()] or ["no error line"]
             return f"does not compile (status {rc}): {lines[0][:200]}"
 
-        def cell(job: tuple[str, int]) -> dict:
-            arm, i = job
+        def cell(arm: str, i: int, g: int, failed: str) -> dict:
             cenv, _, needs, _ = ARMS[arm]
             renv = run_env(arm, corpus[i][0])
-            g = groups.index(cenv)
             base = {"test": corpus[i][0], "arm": arm, "compile_env": cenv, "run_env": renv}
-            if compiled[g, i]:
-                return {**base, "result": "FAIL", "why": compiled[g, i], "youngs": 0, "fulls": 0}
+            if failed:
+                return {**base, "result": "FAIL", "why": failed, "youngs": 0, "fulls": 0}
             out, err = work / f"{i}.{arm}.out", work / f"{i}.{arm}.err"
             rc = run([str(work / f"{i}.{g}.bin")], renv, RUN_TIMEOUT, out, err)
+            measure()
             verdict = judge(needs, rc, out.read_bytes() == (work / f"{i}.ref").read_bytes(),
                             err.read_text(errors="replace"))
             out.unlink()
             err.unlink()
             return {**base, **verdict}
 
+        def unit(job: tuple[int, int]) -> None:
+            """One compiled program: compile, run every arm that uses it, delete it."""
+            g, i = job
+            failed = compile_one(g, i)
+            for arm in arms:
+                if ARMS[arm][0] == groups[g]:
+                    done[arm, i] = cell(arm, i, g, failed)
+            for path in work.glob(f"{i}.{g}.*"):
+                if path.is_dir():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink()
+
         with ThreadPoolExecutor(args.jobs) as pool:
             bad = [corpus[i][0] for i, ok in enumerate(pool.map(refer, range(len(corpus)))) if not ok]
             if bad:
                 raise SystemExit(f"node cannot run {bad}: they would drop out of the matrix")
-            groups = [dict(t) for t in dict.fromkeys(tuple(ARMS[a][0].items()) for a in arms)]
-            compiled: dict[tuple[int, int], str] = {}
-            # The first compile alone builds the shared runtime archive.
             jobs = [(g, i) for g in range(len(groups)) for i in range(len(corpus))]
-            compiled[jobs[0]] = compile_one(jobs[0])
-            compiled.update(zip(jobs[1:], pool.map(compile_one, jobs[1:])))
-            print(f"compiled {len(jobs)} programs in {len(groups)} compile environments", flush=True)
-            cells = list(pool.map(cell, [(a, i) for a in arms for i in range(len(corpus))]))
+            # The first compile alone builds the shared runtime archive.
+            pool.submit(unit, jobs[0]).result()
+            list(pool.map(unit, jobs[1:]))
+        print(f"ran {len(jobs)} programs in {len(groups)} compile environments; "
+              f"peak work folder size {peak[0] / 1024 ** 3:.2f} GB", flush=True)
+        cells = [done[a, i] for a in arms for i in range(len(corpus))]
 
     if args.json:
         Path(args.json).write_text(json.dumps({"complete": True, "node": node, "arms": arms,
-            "shard": {"index": index, "count": count, "corpus_total": total}, "cells": cells}))
+            "shard": shard, "cells": cells}))
     return finish(cells, arms, count > 1)
 
 
