@@ -9,13 +9,13 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// How many classes' layouts the module of `Base` names, with `count`
-/// subclasses of it in another module.
-fn layouts_named(count: usize) -> usize {
+/// subclasses of it in another module and `local` after it in its own.
+fn layouts_named(count: usize, local: &str) -> usize {
     let dir = tempfile::tempdir().expect("tempdir");
     let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
     write(
         "base.ts",
-        "export class Base { a: any; constructor(x: any) { this.a = x; } }\n",
+        &format!("export class Base {{ a: any; constructor(x: any) {{ this.a = x; }} }}\n{local}"),
     );
     let mut below = String::from("import { Base } from './base.ts';\n");
     let mut names = Vec::new();
@@ -50,6 +50,12 @@ fn layouts_named(count: usize) -> usize {
         String::from_utf8_lossy(&compile.stderr)
     );
     let run = Command::new(dir.path().join("main_bin")).output().unwrap();
+    assert!(
+        run.status.success(),
+        "{}: {}",
+        run.status,
+        String::from_utf8_lossy(&run.stderr)
+    );
     assert_eq!(
         String::from_utf8_lossy(&run.stdout),
         format!("{}\n", 45 * count)
@@ -65,10 +71,20 @@ fn layouts_named(count: usize) -> usize {
 
 #[test]
 fn the_base_knows_the_layouts_of_subclasses_in_other_modules() {
-    assert_eq!(layouts_named(3), 4);
+    assert_eq!(layouts_named(3, ""), 4);
 }
 
 #[test]
 fn a_base_with_many_subclasses_elsewhere_names_only_its_own() {
-    assert_eq!(layouts_named(9), 1);
+    assert_eq!(layouts_named(9, ""), 1);
+}
+
+/// A subclass in the module of the base is none of the eight, also when its
+/// prototype has no static layout.
+#[test]
+fn a_subclass_beside_the_base_does_not_count() {
+    let local = "const name: any = ['m', 1].join('');\n\
+        export class Own extends Base { [name]() { return 1; } }\n\
+        if (new Own(1).a !== 1) throw new Error('Own');\n";
+    assert!(layouts_named(8, local) >= 9);
 }

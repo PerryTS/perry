@@ -994,6 +994,7 @@ fn compile_target(
     // final HIR. Measurement dump only (`PERRY_FNINFER_DUMP=<path>`).
     super::fn_infer::dump(&ctx.native_modules);
     let static_shape_ids_by_module = static_shapes::by_module(
+        &ctx,
         &module_options,
         module_births,
         &static_shape_ids,

@@ -8,6 +8,7 @@ use super::*;
 /// completed with the object-literal shapes it imports and the prototypes of
 /// the subclasses other modules declare of its classes.
 pub(super) fn by_module(
+    ctx: &CompilationContext,
     options: &module_options::PreparedOptions,
     module_births: Vec<(&PathBuf, Vec<perry_codegen::ModuleBirth>)>,
     static_shape_ids: &HashMap<perry_codegen::BirthShape, u32>,
@@ -31,26 +32,41 @@ pub(super) fn by_module(
         (Vec<(perry_codegen::BirthShape, u32)>, BTreeSet<u32>),
     > = module_births
         .into_iter()
-        .map(|(path, births)| {
+        .map(|(path, births)| -> Result<_> {
             let class_ids: BTreeSet<u32> = births.iter().map(|b| b.class_id).collect();
             let mut ids: Vec<(perry_codegen::BirthShape, u32)> = births
                 .into_iter()
                 .filter_map(|b| static_shape_ids.get(&b.shape).map(|&id| (b.shape, id)))
                 .collect();
-            let declared: BTreeSet<u32> = ids.iter().filter_map(prototype_class).collect();
-            for class in &declared {
-                let below = below.get(class).into_iter().flatten();
-                let other: Vec<u32> = below.filter(|c| !declared.contains(c)).copied().collect();
-                if other.len() <= perry_codegen::MAX_OTHER_MODULE_CLASSES {
-                    let found = other.iter().filter_map(|class| prototypes.get(class));
-                    ids.extend(found.map(|(shape, id)| ((*shape).clone(), *id)));
+            // Codegen counts neither a class the module declares, also one
+            // whose prototype has no static layout, nor one it imports.
+            let local: BTreeSet<u32> = ctx.native_modules[path]
+                .classes
+                .iter()
+                .map(|class| class.id)
+                .collect();
+            let imported = options.imported_classes(path);
+            let imported = imported.map_err(|error| anyhow!(error))?;
+            let imported: BTreeSet<u32> =
+                imported.iter().filter_map(|c| c.source_class_id).collect();
+            let declared: Vec<u32> = ids.iter().filter_map(prototype_class).collect();
+            for class in declared {
+                let below = below.get(&class).into_iter().flatten().copied();
+                let (imported, other): (Vec<u32>, Vec<u32>) = below
+                    .filter(|class| !local.contains(class))
+                    .partition(|class| imported.contains(class));
+                for classes in [imported, other] {
+                    if classes.len() <= perry_codegen::MAX_OTHER_MODULE_CLASSES {
+                        let found = classes.iter().filter_map(|class| prototypes.get(class));
+                        ids.extend(found.map(|(shape, id)| ((*shape).clone(), *id)));
+                    }
                 }
             }
             ids.sort();
             ids.dedup();
-            (path.clone(), (ids, class_ids))
+            Ok((path.clone(), (ids, class_ids)))
         })
-        .collect();
+        .collect::<Result<_>>()?;
     let static_shape_ids_by_module = {
         let mut module_seeds = static_shape_ids_by_module;
         // Complete seed inputs before options are frozen and import inputs released.
