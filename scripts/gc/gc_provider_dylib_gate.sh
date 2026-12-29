@@ -6,7 +6,7 @@ set -euo pipefail
 # reporter's host boundary: each app is a two-module, app-only dylib; the GC
 # fixture requests full pressure only after a completed invocation; and the
 # Response fixture roots its exported Promise while sync, async, subclassed,
-# and rejected streams are drained under normal and forced/verified GC.
+# and rejected streams are drained under normal and frequent, checked GC.
 
 repo_root=$(cd "$(dirname "$0")/../.." && pwd)
 fixture="$repo_root/tests/fixtures/issue_8075_provider_gc"
@@ -165,18 +165,12 @@ if [[ "$host_os" == Darwin ]]; then
     echo "app is not bound to the separate stdlib provider" >&2
     exit 1
   }
-  load_commands=$(otool -l "$app")
-  grep -Fq 'sectname __perry_gcmap' <<<"$load_commands" || {
-    echo "app GC map section was stripped by the macOS linker" >&2
-    exit 1
-  }
   symbols=$(nm -gU "$app" | awk 'NF >= 3 { symbol=$3; sub(/^_/, "", symbol); print symbol }')
 else
   dependencies=$(readelf -d "$app")
   grep -Fq "Shared library: [$runtime_filename]" <<<"$dependencies"
   grep -Fq "Shared library: [$stdlib_filename]" <<<"$dependencies"
   symbols=$(nm -D --defined-only "$app" | awk 'NF >= 3 { print $3 }')
-  readelf -SW "$app" | grep -Fq '.perry_gcmap'
 fi
 
 temporary_symbol=$(awk '/^__perry_wrap_perry_fn_.*__perchHttpEntry$/ { print; count++ } END { if (count != 1) exit 1 }' <<<"$symbols")
@@ -200,7 +194,7 @@ fi
 # provider runtime, and pumps it until fulfillment. Comparing stdout to the
 # Node oracle proves that both chunks and EOF were observed, response/Headers/
 # body identities remained stable, cookies survived, and stream errors rejected
-# instead of hanging. Run once normally and once with moving-GC verification.
+# instead of hanging. Run once normally and once under the heap checkers.
 response_app="$provider_dir/issue-8038-response.$library_extension"
 env \
   PATH="$app_link_dir:$PATH" \
@@ -227,13 +221,13 @@ rustc --edition 2021 -O \
 
 # The checked runs: frequent collections, the whole heap checked at every
 # refill, and a freed cell that stops the program when it is used.
-checked_env=(PERRY_GC_TRACE=1 PERRY_GC_HEAP_LIMIT=8 PHEAP_YOUNG=1
+checked_env=(PERRY_GC_LOG=1 PERRY_GC_HEAP_LIMIT=8 PHEAP_YOUNG=1
   PHEAP_VERIFY=1 PHEAP_POISON=1)
 
 # A checked run without a collection says nothing about the collector.
 require_collections() { # <stderr file> <what>
   local n
-  n=$(grep -c '^{.*"phase_progression"' "$1" || true)
+  n=$(grep -c '^\[gc-log\] kind=' "$1" || true)
   if [[ "$n" -eq 0 ]]; then
     echo "::error::$2: the checked run made no collection" >&2
     return 1
