@@ -2,8 +2,8 @@
 //! (lib/internal/util/inspect.js `formatValue`, `getUserOptions`).
 
 use super::settings::{
-    Getters, InspectSettings, InspectSettingsGuard, Sorted, break_length, break_length_option,
-    inspect_settings, max_array_length, max_array_length_option, user_options,
+    Getters, InspectSettingsGuard, Sorted, break_length, break_length_option, inspect_settings,
+    max_array_length, max_array_length_option, user_options,
 };
 use crate::closure::{ClosureHeader, JsThis, js_closure_alloc, js_closure_get_capture_ptr};
 use crate::gc::RuntimeHandleScope;
