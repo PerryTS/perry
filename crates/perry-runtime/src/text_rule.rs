@@ -89,7 +89,7 @@ fn strings(texts: f64) -> Option<Vec<String>> {
     values
         .iter()
         .all(all)
-        .then(|| values.into_iter().map(|value| string(value)).collect())?
+        .then(|| values.into_iter().map(string).collect())?
 }
 
 /// What a call of `eval` or `Function` through its value may run. Taken before
