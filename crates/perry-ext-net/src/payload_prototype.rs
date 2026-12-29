@@ -44,10 +44,8 @@ unsafe extern "C" {
 
 macro_rules! method0 {
     ($name:ident, $body:expr_2021) => {
-        // `$body` is an unsafe fn in some expansions and a safe closure in others.
-        #[allow(unused_unsafe)]
         unsafe extern "C" fn $name(_: *const RawClosureHeader, this: JsThis) -> f64 {
-            unsafe { $body(this.as_f64()) }
+            $body(this.as_f64())
         }
     };
 }

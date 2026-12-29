@@ -156,7 +156,8 @@ pub(crate) fn emit_client_keylog(request: Handle, socket: &perry_ffi::TransientR
     let agent = scope.root_nanbox(agent);
     let event = scope.root_nanbox(string_value("keylog"));
     let listeners = unsafe { connect::call_method(agent.get(), "listenerCount", &[event.get()]) };
-    if !(pool::number(listeners) > 0.0) {
+    let count = pool::number(listeners);
+    if count <= 0.0 || count.is_nan() {
         return;
     }
     for index in 0..10 {
