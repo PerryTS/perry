@@ -1952,8 +1952,10 @@ pub(crate) unsafe fn nm_get_own_descriptor(
         ));
     };
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
-    let enumerable =
-        super::get_property_attrs(obj as usize, key_name).is_none_or(|a| a.enumerable());
+    // What the program's definition of the member left of its attributes.
+    let defined = super::get_property_attrs(obj as usize, key_name)
+        .unwrap_or(PropertyAttrs::new(true, true, true));
+    let enumerable = defined.enumerable();
     Some(match member {
         NmMember::FsAccessor => {
             let get = super::native_module::fs_namespace_descriptor_getter_value(key_name);
@@ -1962,7 +1964,7 @@ pub(crate) unsafe fn nm_get_own_descriptor(
             } else {
                 super::native_module::fs_namespace_descriptor_setter_value(key_name)
             };
-            build_accessor_descriptor(get, set, enumerable, true)
+            build_accessor_descriptor(get, set, enumerable, defined.configurable())
         }
         // Through the `process` constant registry: a descriptor read needs the
         // `process` value, whose every source installs that registry row.
@@ -1978,9 +1980,12 @@ pub(crate) unsafe fn nm_get_own_descriptor(
                 NmMember::ReadonlyConstant { enumerable } => {
                     build_data_descriptor(value, false, enumerable, false)
                 }
-                NmMember::Data { configurable } => {
-                    build_data_descriptor(value, true, enumerable, configurable)
-                }
+                NmMember::Data { configurable } => build_data_descriptor(
+                    value,
+                    true,
+                    enumerable,
+                    configurable && defined.configurable(),
+                ),
                 _ => build_data_descriptor(value, false, true, false),
             }
         }
