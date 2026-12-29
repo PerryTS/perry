@@ -1327,70 +1327,52 @@ fn arm_owns(owes: Owes, goal_from_band: bool) -> ArmOwns {
 /// Headroom of the fixture arm that opens ahead.
 const AHEAD: usize = 8 * 1024 * 1024;
 
-// ---- R-AT-THRESHOLD-IS-SYNC (PR1): an arm at its threshold runs main's sync full ----
+// ---- R-AT-THRESHOLD-IS-SYNC: an arm at its threshold runs the synchronous full ----
 
-#[derive(Debug)]
-struct AtThreshold {
-    /// The safepoint handled the old reclaim.
-    handled: bool,
-    /// A budgeted cycle was open after the safepoint.
-    active: bool,
-    /// `by=limit` drains at the safepoint (an H = 0 open drains at its open).
-    limit_drains: u64,
-    /// Wholly dead old blocks reclaimed without visiting their objects: only
-    /// a synchronous full does that (`synchronous_full_trace`).
-    dead_blocks: u64,
-    /// Bytes freed at the safepoint, and the unreachable old bytes planted.
-    freed: u64,
-    planted: u64,
-}
-
-/// Unreachable 64-byte old cells over several blocks (the interior ones wholly
-/// dead), then the precise safepoint with the old reclaim owed at its
-/// threshold (pending: H = 0).
-fn at_threshold(sabotaged: bool) -> AtThreshold {
-    std::thread::spawn(move || unsafe {
-        let _copying = CopyingNurseryTestGuard::new(1);
-        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _scan = ConservativeScanDisabledGuard::new();
-        reset_global_roots();
-        let _roots = ShadowAndGlobalRootResetGuard;
-        promote_young_space_for_tests();
-        let mut planted = 0u64;
-        for _ in 0..(4 * 2 * MIB / 64) {
-            let user = crate::arena::arena_alloc_gc_old(56, 8, GC_TYPE_STRING) as usize;
-            planted += u64::from((*header_from_user_ptr(user as *const u8)).size);
-        }
-        use policy::budgeted_test as sw;
-        sw::AT_THRESHOLD_SYNC_SABOTAGED.with(|s| s.set(sabotaged));
-        let step = policy::GC_STEP_BYTES.with(|c| c.replace(usize::MAX / 4));
-        policy::GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
-        let drains = limit_drains();
-        let dead_before = crate::gc::oldgen::dead_blocks::dead_blocks_reclaimed();
-        let freed_before = GC_STATS.with(|stats| stats.borrow().total_freed_bytes);
-        let handled =
-            policy::test_safepoint_moving_minor_with(Some(policy::BudgetedGcTrigger::OldReclaim));
-        let active = gc_budgeted_cycle_active();
-        let out = AtThreshold {
-            handled,
-            active,
-            limit_drains: limit_drains() - drains,
-            dead_blocks: crate::gc::oldgen::dead_blocks::dead_blocks_reclaimed() - dead_before,
-            freed: GC_STATS.with(|stats| stats.borrow().total_freed_bytes) - freed_before,
-            planted,
-        };
-        for _ in 0..1_000_000 {
-            if !gc_budgeted_cycle_active() {
-                break;
+/// An old reclaim that is owed (`pending`), or due because the old bytes grew
+/// by the whole band, runs to its end inside the precise safepoint that finds
+/// it. Red control: return true from the `OldReclaim` arm of
+/// `gc_safepoint_moving_minor_collect` without the collection.
+#[test]
+fn an_arm_at_its_threshold_runs_the_synchronous_full_at_the_safepoint() {
+    for pending in [true, false] {
+        std::thread::spawn(move || {
+            let _copying = CopyingNurseryTestGuard::new(1);
+            let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+            let _pacing = policy::force_moving_gc_pacing();
+            let _scan = ConservativeScanDisabledGuard::new();
+            reset_global_roots();
+            let _roots = ShadowAndGlobalRootResetGuard;
+            let baseline = policy::old_gen_reclaimable_pressure_bytes();
+            let band = policy::old_reclaim_open_bytes(baseline);
+            assert!(
+                band < 128 * MIB,
+                "premise: below the byte-pacing arm ({band})"
+            );
+            // Not due while the cells are planted.
+            policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|c| c.set(usize::MAX / 4));
+            let mut planted = Vec::new();
+            for _ in 0..(band / (32 * 1024) + 1) {
+                planted
+                    .push(crate::arena::arena_alloc_gc_old(32 * 1024, 8, GC_TYPE_STRING) as usize);
             }
-            budgeted_step();
-        }
-        sw::AT_THRESHOLD_SYNC_SABOTAGED.with(|s| s.set(false));
-        policy::GC_STEP_BYTES.with(|c| c.set(step));
-        out
-    })
-    .join()
-    .expect("at-threshold fixture thread must not panic")
+            policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES
+                .with(|c| c.set(if pending { usize::MAX / 4 } else { baseline }));
+            policy::GC_OLD_RECLAIM_PENDING.with(|c| c.set(pending));
+
+            let before = gc_collection_count();
+            assert!(gc_safepoint_moving_minor());
+            assert_eq!(gc_collection_count(), before + 1, "pending: {pending}");
+            assert!(!gc_budgeted_cycle_active());
+            assert!(!policy::GC_OLD_RECLAIM_PENDING.with(|c| c.get()));
+            assert!(
+                planted.iter().all(|&cell| cell_generation(cell).is_none()),
+                "pending: {pending}: a full frees dead old cells"
+            );
+        })
+        .join()
+        .expect("at-threshold fixture thread must not panic");
+    }
 }
 
 // ---- R-ESCALATION-IS-SYNC: a minor whose arena-growth arm is due runs the sync full ----
