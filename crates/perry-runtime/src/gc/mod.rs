@@ -378,6 +378,11 @@ fn gc_collect_minor_with_trigger_inner(
     // (no old-to-malloc record exists; the page heap's list names parents of
     // young CELLS); and a request whose expected survivors make a full due
     // (R-ONE-TRACE, `full_replaces_young`).
+    #[cfg(feature = "pheap-audit")]
+    if crate::pheap::audit::every_alloc() {
+        // An old object is lost only in a full collection.
+        return gc_collect_full_mark_sweep_with_trigger(trigger);
+    }
     if !crate::pheap::young_enabled()
         || oldgen::copied_minor_malloc_sweep_due(trigger.kind)
         || full_replaces_young(escalation)

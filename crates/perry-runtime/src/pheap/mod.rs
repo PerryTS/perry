@@ -16,6 +16,8 @@
 //! `GcHeader`, which is the cell start.
 
 mod alloc;
+#[cfg(feature = "pheap-audit")]
+pub mod audit;
 mod classes;
 mod large;
 pub(crate) mod os;
@@ -340,6 +342,11 @@ pub fn trace3_window_bytes(reads: [usize; 2], held_bytes: usize) -> usize {
 pub fn young_window_bytes() -> Option<usize> {
     let h = heap();
     h.read_env();
+    #[cfg(feature = "pheap-audit")]
+    if audit::every_alloc() {
+        // Due now, or asked again at the next birth.
+        return Some(if audit::due() { 1 } else { h.young_bytes + 1 });
+    }
     if h.stress_every_slow {
         // `PHEAP_STRESS=everyslow`: `young_due` sends every slow path to the trigger, and the
         // trigger finds the window spent as soon as anything young was handed out.
@@ -1089,6 +1096,10 @@ pub(crate) fn note_peak() {
 #[inline]
 pub fn young_due() -> bool {
     let h = heap();
+    #[cfg(feature = "pheap-audit")]
+    if h.young_bytes > 0 && audit::due() {
+        return true;
+    }
     h.young_bytes >= h.young_budget || (h.stress_every_slow && h.young_bytes > 0)
 }
 
@@ -1133,6 +1144,8 @@ pub fn mapped_ranges() -> Vec<(usize, usize)> {
 /// contract of every cell (`ARENA` on every cell, `TENURED` exactly
 /// on old cells, the object no larger than its cell), and print one line.
 pub fn report_at_exit() {
+    #[cfg(feature = "pheap-audit")]
+    audit::end();
     let h = heap();
     h.read_env();
     poison::report();
