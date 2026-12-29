@@ -3951,10 +3951,6 @@
       "why": "RefCell<Option<(u32, String)>>: a declaring class_id plus an OWNED Rust String naming the private method. Neither field is, or is derived from, a heap address, so a copying collection cannot invalidate it and there is nothing for a scanner to visit."
     },
     {
-      "file": "crates/perry-runtime/src/object/instanceof.rs",
-      "name": "SUPPRESS_INSTANCEOF_RHS_THROW"
-    },
-    {
       "file": "crates/perry-runtime/src/object/iterator_prototypes.rs",
       "name": "ARRAY_ITERATOR_PROTOTYPE_PTR_SLOT",
       "scanner": "scan_object_cache_roots_mut"
