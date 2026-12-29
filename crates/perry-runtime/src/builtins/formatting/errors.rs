@@ -109,12 +109,14 @@ pub(super) unsafe fn format_error_value(
 
 /// Whether the program neither wrote, defined nor deleted the Error's `stack`.
 unsafe fn has_captured_stack(error_ptr: *const crate::error::ErrorHeader) -> bool {
-    if !crate::error::js_error_has_builtin_own_property(error_ptr.cast_mut(), "stack") {
-        return false;
-    }
+    let has_slot = crate::error::js_error_has_builtin_own_property(error_ptr.cast_mut(), "stack");
     // Every own property and descriptor of the program's is in that bag.
     if crate::object::cell_expando_get(error_ptr as usize).is_none() {
-        return true;
+        return has_slot;
+    }
+    if !has_slot {
+        // Deleted, and perhaps captured again.
+        return crate::error::has_captured_subclass_stack(error_ptr as usize);
     }
     let key = f64::from_bits(JSValue::string_ptr(crate::string::static_key_atom(b"stack")).bits());
     crate::object::is_builtin_error_stack(crate::value::js_nanbox_pointer(error_ptr as i64), key)
@@ -154,7 +156,8 @@ unsafe fn format_written_stack(error: &crate::gc::RuntimeHandle<'_>, depth: usiz
             error.get_nanbox_f64(),
             name.get_nanbox_f64(),
         );
-        let is_wrapped = !is_enumerable && WRAPPED.contains(&key.as_str());
+        let is_wrapped =
+            !is_enumerable && !stack.is_tag_only && super::error_stack::is_wrapped(error, key);
         if !is_enumerable && !is_wrapped && !show_hidden {
             continue;
         }
@@ -168,7 +171,7 @@ unsafe fn format_written_stack(error: &crate::gc::RuntimeHandle<'_>, depth: usiz
     parts.extend(super::symbol_entries(error, depth));
     parts.append(&mut wrapped);
     for key in WRAPPED {
-        if props.iter().any(|(listed, _)| listed == key) {
+        if stack.is_tag_only || props.iter().any(|(listed, _)| listed == key) {
             continue;
         }
         if let Some(value) = crate::error::builtin_slot_value(ptr().cast_mut(), key) {

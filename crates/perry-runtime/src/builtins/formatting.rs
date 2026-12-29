@@ -1596,7 +1596,11 @@ unsafe fn format_object_as_json(
             true
         };
         if !is_enumerable && !show_hidden {
-            if written_stack.is_some() && errors::WRAPPED.contains(&key_str.as_str()) {
+            if written_stack
+                .as_ref()
+                .is_some_and(|stack| !stack.is_tag_only)
+                && errors::WRAPPED.contains(&key_str.as_str())
+            {
                 wrapped_keys.push((i as u32, key_str));
             }
             continue;
@@ -1695,10 +1699,17 @@ unsafe fn format_object_as_json(
     parts.extend(symbol_entries(&obj, depth));
     parts.extend(proto_parts);
     for (position, key) in wrapped_keys {
-        if let Some(value) = own_key_value(addr() as *const _, position, &key) {
-            let shown = format_jsvalue_for_json(value, depth + 1);
-            parts.push(property_entry(&key, false, &shown));
+        if !error_stack::is_wrapped(&obj, &key) {
+            continue;
         }
+        let shown = match crate::object::get_accessor_descriptor(addr(), &key) {
+            Some(accessor) => format_accessor_property(accessor, obj.get_nanbox_f64(), depth),
+            None => match own_key_value(addr() as *const _, position, &key) {
+                Some(value) => format_jsvalue_for_json(value, depth + 1),
+                None => continue,
+            },
+        };
+        parts.push(property_entry(&key, false, &shown));
     }
 
     if parts.is_empty() {

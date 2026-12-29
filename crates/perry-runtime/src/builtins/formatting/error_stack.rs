@@ -12,16 +12,31 @@ pub(super) struct WrittenStack {
     /// `message` and `name` print as properties too: the text does not hold them.
     pub(super) shows_message: bool,
     pub(super) shows_name: bool,
+    /// Only the tag of the Error could be read: Node lists no more than the
+    /// properties of any object.
+    pub(super) is_tag_only: bool,
 }
 
 impl WrittenStack {
     pub(super) fn hides(&self, key: &str) -> bool {
         match key {
-            "stack" => true,
+            "stack" => !self.is_tag_only,
             "message" => !self.shows_message,
             "name" => !self.shows_name,
             _ => false,
         }
+    }
+}
+
+/// Whether Node lists `error[key]` also when it is not enumerable: a `cause`,
+/// and the `errors` that are an Array. A getter of `errors` runs.
+pub(super) fn is_wrapped(error: &RuntimeHandle<'_>, key: &str) -> bool {
+    match key {
+        "cause" => true,
+        "errors" => read(error, key).is_some_and(|errors| {
+            crate::value::js_is_truthy(crate::array::js_array_is_array(errors)) != 0
+        }),
+        _ => false,
     }
 }
 
@@ -116,9 +131,22 @@ pub(super) fn written_stack(
 ) -> WrittenStack {
     let scope = RuntimeHandleScope::new();
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
-    let root = |key| scope.root_nanbox_f64(read(error, key).unwrap_or(undefined));
-    let (stack, message, name) = (root("stack"), root("message"), root("name"));
-    let headline = || error_to_text(name.get_nanbox_f64(), message.get_nanbox_f64());
+    let root = |key| {
+        let value = read(error, key);
+        (
+            scope.root_nanbox_f64(value.unwrap_or(undefined)),
+            value.is_none(),
+        )
+    };
+    let (stack, _) = root("stack");
+    let (message, message_throws) = root("message");
+    let (name, name_throws) = root("name");
+    let headline = || {
+        if message_throws || name_throws {
+            return None;
+        }
+        error_to_text(name.get_nanbox_f64(), message.get_nanbox_f64())
+    };
     let text = if crate::value::js_is_truthy(stack.get_nanbox_f64()) == 0 {
         headline()
     } else if let Some(text) = jsvalue_string_content(stack.get_nanbox_f64()) {
@@ -132,12 +160,14 @@ pub(super) fn written_stack(
             text: "[object Error]".to_string(),
             shows_message: true,
             shows_name: true,
+            is_tag_only: true,
         };
     };
     let message = jsvalue_string_content(message.get_nanbox_f64());
     let name_text = jsvalue_string_content(name.get_nanbox_f64());
     let missing = |text: &Option<String>| text.as_ref().is_some_and(|text| !stack.contains(text));
-    let (shows_message, shows_name) = (missing(&message), missing(&name_text));
+    let shows_message = message_throws || missing(&message);
+    let shows_name = name_throws || missing(&name_text);
 
     let tag = shown_tag(error);
     let prefix = match &tag {
@@ -168,6 +198,7 @@ pub(super) fn written_stack(
         },
         shows_message,
         shows_name,
+        is_tag_only: false,
     }
 }
 

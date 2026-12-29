@@ -96,7 +96,10 @@ pub(super) fn open_count() -> usize {
 
 /// A throw was caught where `count` containers were open: it left the others.
 pub(super) fn abandon_above(count: usize) {
-    with_run(|run| run.open.truncate(count));
+    with_run(|run| {
+        run.open.truncate(count);
+        run.is_bare = false;
+    });
 }
 
 /// The container about to [`finish`] is an Error without a listed property or
@@ -195,6 +198,22 @@ mod tests {
         assert!(enter(left).is_ok());
         assert_eq!(finish("left".to_string()), "left");
         assert_eq!(finish("root".to_string()), "root");
+    }
+
+    /// A throw between the mark of an Error without properties and its finish
+    /// takes the mark along.
+    #[test]
+    fn a_caught_throw_leaves_no_mark_for_the_next_finish() {
+        let object = || crate::object::js_object_alloc(0, 0) as usize;
+        let (outer, left) = (object(), object());
+        let _run = InspectRun::begin(crate::value::js_nanbox_pointer(outer as i64));
+        assert!(enter(outer).is_ok());
+        let open = open_count();
+        assert!(enter(left).is_ok());
+        finish_without_reference();
+        abandon_above(open);
+        assert_eq!(enter(outer), Err("[Circular *1]".to_string()));
+        assert_eq!(finish("outer".to_string()), "<ref *1> outer");
     }
 
     /// A caught throw closes the inspection it left, and only that one.

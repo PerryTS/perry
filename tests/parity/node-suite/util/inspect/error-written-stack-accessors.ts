@@ -1,0 +1,51 @@
+import { inspect } from "node:util";
+
+class Failure extends Error {}
+const thrower = () => {
+  throw new Error("no");
+};
+const descriptors: PropertyDescriptor[] = [
+  { get: () => 42 },
+  { get: () => [1] },
+  { get: thrower },
+  { value: 1 },
+  { value: [1] },
+  { value: undefined },
+];
+
+for (const make of [() => new Error("boom") as any, () => new Failure("boom") as any]) {
+  // `cause` prints without being enumerable, `errors` when it is an Array.
+  for (const key of ["cause", "errors"]) {
+    for (const descriptor of descriptors) {
+      const error = make();
+      error.stack = "written";
+      Object.defineProperty(error, key, descriptor);
+      console.log(key, error);
+    }
+    const shown = make();
+    shown.stack = "written";
+    Object.defineProperty(shown, key, { get: () => [1] });
+    console.log(inspect(shown, { getters: true }));
+  }
+
+  // A getter that throws stays a property, and leaves no headline.
+  for (const key of ["message", "name"]) {
+    for (const stack of ["written", "", 1]) {
+      const error = make();
+      error.stack = stack;
+      Object.defineProperty(error, "cause", { value: "hidden", configurable: true });
+      Object.defineProperty(error, key, { enumerable: true, get: thrower });
+      console.log(key, stack, error);
+    }
+  }
+
+  // A stack captured again after a delete.
+  const again = make();
+  delete again.stack;
+  again.message = "later";
+  again.code = 1;
+  console.log(again);
+  Error.captureStackTrace(again);
+  const text = inspect(again);
+  console.log(text.split("\n")[0], /stack: /.test(text), text.includes("code: 1"));
+}
