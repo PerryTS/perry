@@ -100,7 +100,7 @@ pub(super) unsafe fn is_own_class(object: &mut *const ObjectHeader, tag: &str) -
     let holder = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(*object as i64));
     let is_instance = if let Some(kind) = tag.strip_prefix("Intl.") {
         // `Intl` holds its classes itself.
-        crate::intl::hooked::has_intl_kind(holder.get_nanbox_f64(), kind)
+        crate::intl::hooked::is_intl_instance(holder.get_nanbox_f64(), kind)
     } else if crate::object::is_global_this_builtin_constructor_name(tag) {
         let constructor = crate::object::builtin_constructor_value(tag);
         crate::object::instanceof::ordinary_has_instance_prototype_walk(

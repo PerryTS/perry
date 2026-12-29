@@ -15,7 +15,7 @@ use crate::object::ObjectHeader;
 use crate::string::StringHeader;
 
 static INSTANCEOF: Hook<fn(f64, f64) -> Option<bool>> = Hook::empty();
-static HAS_KIND: Hook<fn(f64, &str) -> bool> = Hook::empty();
+static IS_INSTANCE: Hook<fn(f64, &str) -> bool> = Hook::empty();
 static IS_CONSTRUCTOR_VALUE: Hook<fn(f64) -> bool> = Hook::empty();
 static SUBCLASS_SUPER: Hook<unsafe fn(f64, f64, *const f64, usize) -> bool> = Hook::empty();
 static NUMBER_TO_LOCALE_STRING: Hook<fn(f64, f64, f64) -> *mut StringHeader> = Hook::empty();
@@ -45,8 +45,8 @@ pub(crate) fn intl_instanceof(value: f64, type_ref: f64) -> Option<bool> {
 }
 
 /// Whether `value` is an object that `Intl.<kind>` made.
-pub(crate) fn has_intl_kind(value: f64, kind: &str) -> bool {
-    HAS_KIND.get().is_some_and(|f| f(value, kind))
+pub(crate) fn is_intl_instance(value: f64, kind: &str) -> bool {
+    IS_INSTANCE.get().is_some_and(|f| f(value, kind))
 }
 
 pub(crate) fn is_intl_constructor_value(value: f64) -> bool {
@@ -93,7 +93,7 @@ pub(crate) fn bigint_to_locale_string(
 pub(crate) fn install_intl_namespace_feature() {
     INTL_NAMESPACE_MEMBERS.set(super::install_intl_namespace_members);
     INSTANCEOF.set(super::intl_instanceof);
-    HAS_KIND.set(super::has_intl_kind);
+    IS_INSTANCE.set(super::is_intl_instance);
     IS_CONSTRUCTOR_VALUE.set(super::is_intl_constructor_value);
     SUBCLASS_SUPER.set(super::intl_subclass_super);
     NUMBER_TO_LOCALE_STRING.set(super::number_to_locale_string);

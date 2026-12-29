@@ -180,11 +180,17 @@ pub(crate) unsafe fn intl_subclass_super(
     true
 }
 
-/// Whether `value` carries the brand `kind` of an `Intl.*` instance.
-pub(crate) fn has_intl_kind(value: f64, kind: &str) -> bool {
-    object_ptr_from_value(value).is_some_and(|obj| {
-        get_string_field(super::slot_holder(obj), KEY_KIND).as_deref() == Some(kind)
-    })
+/// Whether an `Intl.*` constructor made `value` as a `kind`. Runs no program
+/// code: a property of the program's under the name of the brand is none.
+pub(crate) fn is_intl_instance(value: f64, kind: &str) -> bool {
+    let Some(obj) = object_ptr_from_value(value) else {
+        return false;
+    };
+    let holder = super::slot_record(obj).unwrap_or(obj);
+    let is_slot = crate::object::get_accessor_descriptor(holder as usize, KEY_KIND).is_none()
+        && crate::object::get_property_attrs(holder as usize, KEY_KIND)
+            .is_some_and(|attrs| !attrs.enumerable());
+    is_slot && get_string_field(holder, KEY_KIND).as_deref() == Some(kind)
 }
 
 /// `value instanceof Intl.<Ctor>` (OrdinaryHasInstance) when the right operand
@@ -228,7 +234,9 @@ pub(crate) fn intl_instanceof(value: f64, type_ref: f64) -> Option<bool> {
         }
     }
     // Brand arm: subclass instances re-homed by `intl_subclass_super`.
-    if has_intl_kind(value, expected_kind) {
+    if let Some(obj) = object_ptr_from_value(value)
+        && get_string_field(super::slot_holder(obj), KEY_KIND).as_deref() == Some(expected_kind)
+    {
         return Some(true);
     }
     // Prototype-walk arm: direct instances (and any fully-linked subclass).

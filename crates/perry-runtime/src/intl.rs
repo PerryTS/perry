@@ -65,7 +65,7 @@ mod slot_record;
 use slot_record::{attach_slot_record, slot_holder, slot_record};
 mod subclass;
 pub(crate) use subclass::{
-    has_intl_kind, intl_instanceof, intl_subclass_super, is_intl_constructor_value,
+    intl_instanceof, intl_subclass_super, is_intl_constructor_value, is_intl_instance,
 };
 use subclass::{locale_instance_tag, push_locale_element};
 mod list_relative_plural;
