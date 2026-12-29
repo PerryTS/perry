@@ -48,16 +48,41 @@ pub fn install_root(program_addr: *const u8) -> &'static str {
             .and_then(|p| p.parent())
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/"));
-        let text = dir.to_string_lossy().replace('\\', "/");
-        text.trim_end_matches('/').to_string()
+        root_text(&dir.to_string_lossy())
     })
+}
+
+/// `dir` the way baked paths are spelled: `/` between components, none at the
+/// end, and without the verbatim prefix a canonical Windows path has, which
+/// Node never shows.
+fn root_text(dir: &str) -> String {
+    let text = dir.replace('\\', "/");
+    let text = match text.strip_prefix("//?/UNC/") {
+        Some(share) => format!("//{share}"),
+        None => text.strip_prefix("//?/").unwrap_or(&text).to_string(),
+    };
+    text.trim_end_matches('/').to_string()
+}
+
+/// `text` with `file://` + mark replaced by the URL of `root` (a drive path
+/// needs a third slash, a share is the host), and every other mark by `root`.
+fn replace_marks(text: &str, root: &str) -> String {
+    let url = if root.starts_with("//") {
+        format!("file:{root}")
+    } else if root.as_bytes().get(1) == Some(&b':') {
+        format!("file:///{root}")
+    } else {
+        format!("file://{root}")
+    };
+    text.replace(&format!("file://{INSTALL_ROOT_MARK}"), &url)
+        .replace(INSTALL_ROOT_MARK, root)
 }
 
 /// `text` with every install-root mark replaced by the install root of the
 /// program whose image holds `program_addr`.
 pub fn resolve(text: &str, program_addr: *const u8) -> Cow<'_, str> {
     if text.contains(INSTALL_ROOT_MARK) {
-        Cow::Owned(text.replace(INSTALL_ROOT_MARK, install_root(program_addr)))
+        Cow::Owned(replace_marks(text, install_root(program_addr)))
     } else {
         Cow::Borrowed(text)
     }
@@ -81,7 +106,7 @@ pub fn resolve_frame_label(label: &str, program_addr: *const u8) -> Cow<'_, str>
             root.push(char::from(byte));
         }
     }
-    Cow::Owned(label.replace(INSTALL_ROOT_MARK, &root))
+    Cow::Owned(replace_marks(label, &root))
 }
 
 /// [`resolve`] for a codegen byte constant.
@@ -183,17 +208,30 @@ mod tests {
 
     #[test]
     fn every_mark_becomes_the_directory_of_this_image() {
-        let exe_dir = std::fs::canonicalize(std::env::current_exe().unwrap().parent().unwrap())
-            .unwrap()
-            .to_string_lossy()
-            .replace('\\', "/");
+        let exe_dir = std::fs::canonicalize(std::env::current_exe().unwrap().parent().unwrap());
+        let exe_dir = root_text(&exe_dir.unwrap().to_string_lossy());
         let here = every_mark_becomes_the_directory_of_this_image as *const u8;
         assert_eq!(install_root(here), exe_dir);
         let baked = format!("file://{INSTALL_ROOT_MARK}/app/main.js {INSTALL_ROOT_MARK}");
         assert_eq!(
             resolve(&baked, here),
-            format!("file://{exe_dir}/app/main.js {exe_dir}")
+            replace_marks(&baked, &exe_dir)
         );
+    }
+
+    #[test]
+    fn a_root_and_its_url_read_as_node_spells_them() {
+        let baked = format!("file://{INSTALL_ROOT_MARK}/a.mjs {INSTALL_ROOT_MARK}/a.mjs");
+        for (dir, expected) in [
+            ("/srv/app/", "file:///srv/app/a.mjs /srv/app/a.mjs"),
+            (r"\\?\C:\app", "file:///C:/app/a.mjs C:/app/a.mjs"),
+            (
+                r"\\?\UNC\host\share",
+                "file://host/share/a.mjs //host/share/a.mjs",
+            ),
+        ] {
+            assert_eq!(replace_marks(&baked, &root_text(dir)), expected);
+        }
     }
 
     #[test]
@@ -203,7 +241,7 @@ mod tests {
         let label = format!("file://{INSTALL_ROOT_MARK}/lib/a%20b.mjs");
         assert_eq!(
             resolve_frame_label(&label, here),
-            format!("file://{root}/lib/a%20b.mjs")
+            replace_marks(&format!("file://{INSTALL_ROOT_MARK}/lib/a%20b.mjs"), &root)
         );
         assert_eq!(resolve_frame_label("main", here), "main");
     }

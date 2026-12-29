@@ -573,7 +573,8 @@ class Workspace:
                 if module_path is not None:
                     file = Path(os.path.normpath(Path(path).parent / module_path))
                 module = file.parent if file.stem == "mod" else file.with_suffix("")
-                excluded.update(p for p in sources if p == str(file) or p.startswith(f"{module}/"))
+                excluded.update(p for p in sources
+                                if p == file.as_posix() or p.startswith(f"{module.as_posix()}/"))
         out = defaultdict(set)
         for path, ts in parsed.items():
             if path not in excluded:

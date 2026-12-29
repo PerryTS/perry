@@ -35,7 +35,7 @@ fn cjs_bare_require_uses_package_require_export_condition() {
     )
     .expect("write CJS entry");
 
-    let entry = dir.path().join("entry.js");
+    let entry = dir.path().canonicalize().unwrap().join("entry.js");
     let compile_packages = HashSet::from(["dual-entry".to_string()]);
     let wrapped = wrap_commonjs_for_target(
         "const WebSocket = require('dual-entry');\nmodule.exports = WebSocket;\n",
@@ -199,7 +199,7 @@ fn a_package_with_an_es_source_beside_its_commonjs_entry_is_no_static_edge() {
     )
     .unwrap();
     fs::write(package.join("index.js"), "exports.a = 1;\n").unwrap();
-    let entry = dir.path().join("entry.cjs");
+    let entry = dir.path().canonicalize().unwrap().join("entry.cjs");
     let packages = HashSet::from(["side".to_string()]);
     let source = "exports.a = require('side').a;\n";
     let wrap = || wrap_commonjs_for_target(source, &entry, None, false, Some(&packages));

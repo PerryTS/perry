@@ -437,7 +437,8 @@ fn a_child_process_starts_in_the_agent_directory_with_the_agent_environment() {
     let mut lines = out.lines();
     assert_eq!(
         lines.next().map(|l| l.trim().to_lowercase()),
-        Some(base.to_string_lossy().to_lowercase())
+        // A child started in a verbatim directory reports the plain one.
+        Some(base.to_string_lossy().trim_start_matches(r"\\?\").to_lowercase())
     );
     assert_eq!(lines.next().map(str::trim), Some("agent-env"));
     let _ = std::fs::remove_dir_all(&base);

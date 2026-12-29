@@ -661,6 +661,20 @@ mod import_meta_path_tests {
     }
 
     #[test]
+    fn the_commonjs_names_are_the_import_meta_paths() {
+        let mut ctx = LoweringContext::new(r"\\?\C:\project\bundle.cjs");
+        let mut value = |name: &str| {
+            let ident = swc_ecma_ast::Ident::new_no_ctxt(name.into(), Default::default());
+            match super::lower_expr(&mut ctx, &ident.into()).unwrap() {
+                super::Expr::String(value) => value,
+                other => panic!("{name}: {other:?}"),
+            }
+        };
+        assert_eq!(value("__dirname"), "C:/project");
+        assert_eq!(value("__filename"), "C:/project/bundle.cjs");
+    }
+
+    #[test]
     fn windows_verbatim_unc_path_becomes_unc_file_url() {
         let ctx = LoweringContext::new(r"\\?\UNC\server\share\bundle.mjs");
         let (url, dirname, filename) = import_meta_paths(&ctx);

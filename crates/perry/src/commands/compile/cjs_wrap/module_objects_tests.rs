@@ -459,7 +459,7 @@ fn cache_reads(dir: &tempfile::TempDir, pf: &ProgramFacts) -> Vec<(String, bool)
         .iter()
         .filter(|s| s.module != support && s.key.starts_with(&root) && !s.access.is_store())
         .map(|s| {
-            let name = s.key.rsplit('/').next().unwrap_or_default().to_string();
+            let name = s.key.rsplit(['/', '\\']).next().unwrap_or_default().to_string();
             (name, proven(&s.verdict))
         })
         .collect()

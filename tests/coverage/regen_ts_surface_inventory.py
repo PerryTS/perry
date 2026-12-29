@@ -199,7 +199,7 @@ def main() -> None:
 
     for group, (filename, title) in OUTPUTS.items():
         path = TEST_FILES / filename
-        path.write_text(render_fixture(filename, title, grouped_by_output[group], name_counts))
+        path.write_text(render_fixture(filename, title, grouped_by_output[group], name_counts), newline="\n")
         unique = {name for names in grouped_by_output[group].values() for name in names}
         print(f"wrote {path.relative_to(ROOT).as_posix()} ({len(unique)} names)")
 

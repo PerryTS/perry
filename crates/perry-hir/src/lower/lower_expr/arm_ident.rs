@@ -263,19 +263,13 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
         // Issue #667: CJS-style module locals. Without this fold,
         // the bare reference falls through to GlobalGet(0) -> 0,
         // which silently corrupts any path computation built on
-        // path.join(__dirname, ...). Mirrors the import.meta arm
-        // (expr_misc::import_meta_paths) so both surfaces agree.
-        let path = ctx.baked_source_path().replace('\\', "/");
-        let value = if name == "__filename" {
-            path.clone()
+        // path.join(__dirname, ...). The same paths as `import.meta`.
+        let (_, dirname, filename) = crate::lower::expr_misc::import_meta_paths(ctx);
+        Ok(Expr::String(if name == "__filename" {
+            filename
         } else {
-            match path.rfind('/') {
-                Some(i) if i > 0 => path[..i].to_string(),
-                Some(_) => "/".to_string(),
-                None => String::new(),
-            }
-        };
-        Ok(Expr::String(value))
+            dirname
+        }))
     } else if matches!(name.as_str(), "Math" | "JSON" | "Reflect" | "Intl") {
         // #4139: the built-in namespace objects used as VALUES (passed
         // to `Object.getOwnPropertyDescriptor(Math, …)`, stored in a

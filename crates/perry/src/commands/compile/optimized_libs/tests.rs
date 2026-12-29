@@ -25,21 +25,25 @@ fn missing_ext_archive_names_emitted_symbols_and_their_providers() {
         "js_ext_http_nm_install".to_string(),
         "js_parcel_watcher_subscribe".to_string(),
     ]);
+    let archive = |name: &str| {
+        let triple = rust_target_triple(None);
+        super::super::well_known::ext_staticlib_filename(name, triple)
+    };
     let definitions = HashSet::new();
     let missing = missing_ext_archive_diagnostics(&emitted, &definitions, &[], None);
     assert_eq!(missing.len(), 2);
     assert!(missing.iter().any(|line| {
         line.contains("js_bun_tcp_nm_install")
-            && line.contains("libperry_stdlib.a")
+            && line.contains(&archive("perry_stdlib"))
             && line.contains("cargo build --release -p perry-stdlib-static")
     }));
     assert!(missing.iter().any(|line| {
         line.contains("js_parcel_watcher_subscribe")
-            && line.contains("libperry_ext_parcel_watcher.a")
+            && line.contains(&archive("perry_ext_parcel_watcher"))
             && line.contains("cargo build --release -p perry-ext-parcel-watcher")
     }));
 
-    let resolved = [PathBuf::from("/archive/libperry_ext_parcel_watcher.a")];
+    let resolved = [Path::new("/archive").join(archive("perry_ext_parcel_watcher"))];
     let definitions = HashSet::from([
         "js_bun_tcp_nm_install".to_string(),
         "js_ext_http_nm_install".to_string(),
