@@ -147,8 +147,8 @@ fn a_full_collection_keeps_rooted_small_and_oversized_objects() {
             assert!(crate::arena::pointer_in_old_gen(user));
         }
         assert_eq!(
-            unsafe { (*header_from_user_ptr(planted[4322] as *const u8)).obj_type },
-            0,
+            crate::pheap::cell_of(planted[4322]).map(|cell| cell.generation),
+            None,
             "the unrooted neighbour of the rooted small object is swept"
         );
     });

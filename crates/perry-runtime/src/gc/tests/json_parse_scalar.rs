@@ -19,11 +19,10 @@ fn json_inline_object_parse_allocates_only_fresh_output_without_suppression() {
         crate::json::test_json_parse_direct(input);
     }
     let _state = ParseStateGuard::new();
-    let before = crate::arena::arena_in_use_bytes();
+    let before = crate::gc::tests::support::count_cells(|_, _| true);
     let roots = RuntimeHandleScope::active_len_for_tests();
     let collections = gc_collection_count();
     let mut previous = 0usize;
-    let mut allocated = 0usize;
     for i in 0..1000 {
         let value = unsafe {
             if i % 2 == 0 {
@@ -37,7 +36,6 @@ fn json_inline_object_parse_allocates_only_fresh_output_without_suppression() {
         previous = object as usize;
         unsafe {
             let header = (object as *const u8).sub(GC_HEADER_SIZE) as *const GcHeader;
-            allocated += (*header).size as usize;
             assert_eq!((*header).obj_type, GC_TYPE_OBJECT);
             assert_ne!((*header)._reserved & OBJ_FLAG_PLAIN_ORDINARY, 0);
             assert_eq!(crate::object::object_live_slot_count(object), 3);
@@ -50,7 +48,11 @@ fn json_inline_object_parse_allocates_only_fresh_output_without_suppression() {
             assert!((*fields.add(2)).is_short_string());
         }
     }
-    assert_eq!(crate::arena::arena_in_use_bytes() - before, allocated);
+    assert_eq!(
+        crate::gc::tests::support::count_cells(|_, _| true) - before,
+        1000,
+        "one new cell per parse: the output object and nothing else"
+    );
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
     assert_eq!(gc_collection_count(), collections);
     assert_eq!(GC_PRE_SUPPRESS_BYTES.with(|c| c.get()), 123);
@@ -512,11 +514,10 @@ fn json_empty_parse_allocates_only_fresh_output_without_suppression() {
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _state = ParseStateGuard::new();
     let input = crate::js_string_from_bytes(b"{}".as_ptr(), 2);
-    let before = crate::arena::arena_in_use_bytes();
+    let before = crate::gc::tests::support::count_cells(|_, _| true);
     let roots = RuntimeHandleScope::active_len_for_tests();
     let collections = gc_collection_count();
     let mut previous = 0;
-    let mut allocated = 0;
     for i in 0..1000 {
         let value = unsafe {
             if i % 2 == 0 {
@@ -531,7 +532,6 @@ fn json_empty_parse_allocates_only_fresh_output_without_suppression() {
         previous = object as usize;
         unsafe {
             let header = (object as *const u8).sub(GC_HEADER_SIZE) as *const GcHeader;
-            allocated += (*header).size as usize;
             assert_eq!((*header).obj_type, GC_TYPE_OBJECT);
             assert_ne!((*header)._reserved & OBJ_FLAG_PLAIN_ORDINARY, 0);
             assert_eq!((*object).class_id, 0);
@@ -540,7 +540,11 @@ fn json_empty_parse_allocates_only_fresh_output_without_suppression() {
             assert_eq!(crate::object::object_live_slot_count(object), 0);
         }
     }
-    assert_eq!(crate::arena::arena_in_use_bytes() - before, allocated);
+    assert_eq!(
+        crate::gc::tests::support::count_cells(|_, _| true) - before,
+        1000,
+        "one new cell per parse: the output object and nothing else"
+    );
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
     assert_eq!(gc_collection_count(), collections);
     assert_eq!(GC_PRE_SUPPRESS_BYTES.with(|c| c.get()), 123);

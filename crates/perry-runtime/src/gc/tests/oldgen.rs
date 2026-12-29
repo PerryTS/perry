@@ -355,14 +355,10 @@ fn test_minor_sweep_keeps_unmarked_old_array_kind() {
 /// being widened into "never reclaim the old generation".
 #[test]
 fn test_full_sweep_still_finalizes_unmarked_old_object() {
-    let _heap_change = crate::gc::heap_generation::HeapChange::begin(
-        crate::gc::heap_generation::HeapChangeKind::Sweep,
-    );
     let _isolation = copying_nursery_isolation_lock();
     reset_remembered_set();
     clear_marks();
     clear_mark_seeds();
-    crate::arena::old_pages_begin_gc_cycle();
 
     let (old_array, slots) = unsafe { alloc_old_test_array(8) };
     let old_obj = old_array as usize;
@@ -373,15 +369,14 @@ fn test_full_sweep_still_finalizes_unmarked_old_object() {
     layout_note_slot(old_obj, 0, string_bits(child));
     assert_eq!(test_heap_child_slot_count(old_obj as *mut u8), 8);
 
-    // Full trace (`minor_sweep = false`): unmarked is provably dead.
-    let mut sweep = IncrementalSweepState::new(false, true, None, false, false);
-    let _ = sweep.finish_unbounded();
+    full_collection_precise();
 
     assert_eq!(
-        unsafe { (*header_from_user_ptr(old_obj as *const u8)).obj_type },
-        0,
-        "a full sweep must still finalize genuinely dead old-gen objects"
+        cell_generation(old_obj),
+        None,
+        "a full must still reclaim genuinely dead old objects"
     );
+    assert_eq!(cell_generation(child), None, "and what only they named");
 
     clear_marks();
     remembered_set_clear();
