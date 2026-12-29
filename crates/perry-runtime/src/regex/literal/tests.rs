@@ -126,6 +126,69 @@ fn literal_worker_never_reads_or_publishes_the_primary_site_word() {
     .unwrap();
 }
 
+/// A worker evaluates a site it has seen from its own matcher data: no
+/// operand is read again, no compile cache is asked, and a collection keeps
+/// the data although no RegExp of the site is left. Another worker gets data
+/// of its own, and the primary agent's word stays empty.
+#[test]
+fn each_worker_keeps_its_own_data_for_a_site() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let text = |bytes: &'static [u8]| {
+        &*Box::leak(Box::new(StaticDispatchString {
+            byte_len: bytes.len() as u32,
+            flags: 0,
+            hash: 0,
+            bytes: bytes.as_ptr(),
+        })) as *const StaticDispatchString
+    };
+    let site = Box::leak(Box::new(LiteralSite {
+        pattern: std::ptr::null(),
+        flags: std::ptr::null(),
+        data: 0,
+        number: AtomicU64::new(0),
+    })) as *mut LiteralSite;
+    let mut numbers = Vec::new();
+    for _ in 0..2 {
+        unsafe {
+            (*site).pattern = text(b"per-worker");
+            (*site).flags = text(b"g");
+        }
+        let address = site as usize;
+        let number = std::thread::spawn(move || {
+            let agent = crate::agent::enter_worker_agent();
+            let site = address as *mut LiteralSite;
+            let number = {
+                let scope = RuntimeHandleScope::new();
+                let first = scope.root_raw_mut_ptr(js_regexp_literal(address as i64));
+                let number = unsafe { (*site).number.load(Ordering::Relaxed) };
+                assert_eq!(agent_data(number) as usize, data(&first));
+                number
+            };
+            // Unusable as source input: an evaluation that asks for them
+            // again fails.
+            unsafe {
+                (*site).pattern = std::ptr::null();
+                (*site).flags = std::ptr::null();
+            }
+            crate::regex::perex_cache::clear_for_tests();
+            crate::gc::js_gc_collect();
+            let scope = RuntimeHandleScope::new();
+            let again = scope.root_raw_mut_ptr(js_regexp_literal(address as i64));
+            assert_eq!(agent_data(number) as usize, data(&again));
+            let source = again.with_const_ptr(|p| super::super::js_regexp_get_source(p));
+            assert_eq!(super::super::string_as_str(source), "per-worker");
+            crate::agent::retire_agent(agent);
+            number
+        })
+        .join()
+        .unwrap();
+        numbers.push(number);
+        assert_eq!(unsafe { (*site).data }, 0, "the primary agent's word");
+    }
+    assert_ne!(numbers[0], 0);
+    assert_eq!(numbers[0], numbers[1], "a site keeps its number");
+}
+
 #[test]
 fn two_literal_sites_with_equal_length_patterns_keep_their_own_data() {
     let _lock = crate::gc::global_side_table_test_lock();
