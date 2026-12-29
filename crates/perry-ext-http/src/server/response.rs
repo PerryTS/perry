@@ -1275,7 +1275,7 @@ fn encoded_chunk(handle: i64, chunk: f64, encoding: f64, ends: bool) -> f64 {
 
 /// Whether a string written with `encoding` joins its head: Node compares the
 /// name, so `'utf-8'` does not.
-fn is_utf8(encoding: f64) -> bool {
+pub(crate) fn is_utf8(encoding: f64) -> bool {
     !crate::is_string_value(encoding)
         || crate::extract_string_value(encoding)
             .is_none_or(|name| name.is_empty() || name == "utf8")
