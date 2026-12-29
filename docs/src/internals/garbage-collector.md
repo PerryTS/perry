@@ -115,8 +115,7 @@ can live longer than strictly needed.
 
 ### The shadow stack, on other targets {#shadow-stack}
 
-On wasm and the remaining targets (Android, OpenHarmony, ARM64 Windows,
-32-bit), compiled code publishes its references in shadow frames. See the
+On wasm and 32-bit targets, compiled code publishes its references in shadow frames. See the
 [rooting invariant](gc-rooting-invariant.md). For 32-bit watchOS (`arm64_32`)
 the compiler refuses to emit code. The target decides; no setting changes it.
 
