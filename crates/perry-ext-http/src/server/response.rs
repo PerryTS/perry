@@ -1409,12 +1409,12 @@ pub(crate) fn finalize_buffered_end(
 
     // A streamed response has its head already: its values are not read again.
     let streamed = response_state(response_root.get()).is_some_and(|sr| sr.turnloop_streaming);
-    let original_headers = if streamed {
-        Vec::new()
+    let mut fields = if streamed {
+        header_values::Snapshot::default()
     } else {
-        header_values::snapshot(response_root.get())
+        header_values::dated_snapshot(response_root.get())
     };
-    let has_explicit_length = original_headers.iter().any(|(n, _)| {
+    let has_explicit_length = fields.headers.iter().any(|(n, _)| {
         n.eq_ignore_ascii_case("content-length") || n.eq_ignore_ascii_case("transfer-encoding")
     });
     let socket = response_socket(response_root.get());
@@ -1489,13 +1489,13 @@ pub(crate) fn finalize_buffered_end(
     let auto_content_length = !has_explicit_length && sr.ensure_content_length();
     let body = std::mem::take(&mut sr.buffered_body);
     let has_data = !body.is_empty();
-    let mut headers = original_headers;
     let length = auto_content_length.then(|| body.len().to_string());
     let head_text = if heap::is_response(response_root.get()) {
-        header_values::header_text(sr, &mut headers, length.as_deref())
+        header_values::header_text(sr, &mut fields, length.as_deref())
     } else {
         None
     };
+    let mut headers = fields.headers;
     if let Some(length) = length {
         headers.push(("Content-Length".into(), length));
     }
@@ -1603,7 +1603,7 @@ pub(crate) fn begin_streaming_head(handle: i64, defer_head: bool) -> bool {
         // The streamed head is the object's committed head, as in `end`.
         heap_implicit_head(response_root.get());
     }
-    let mut headers = header_values::snapshot(response_root.get());
+    let mut fields = header_values::dated_snapshot(response_root.get());
     let Some(sr) = response_state_mut(response_root.get()) else {
         return false;
     };
@@ -1620,14 +1620,14 @@ pub(crate) fn begin_streaming_head(handle: i64, defer_head: bool) -> bool {
         return false;
     };
     let head_text = if heap_head {
-        header_values::header_text(sr, &mut headers, None)
+        header_values::header_text(sr, &mut fields, None)
     } else {
         None
     };
     let shape = ResponseShape {
         status: sr.status_code,
         status_message: sr.status_message.clone(),
-        headers,
+        headers: fields.headers,
         trailers: Vec::new(),
         body: Vec::new(),
         auto_content_length: false,

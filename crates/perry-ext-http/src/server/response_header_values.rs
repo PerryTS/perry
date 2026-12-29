@@ -537,6 +537,14 @@ pub(crate) fn take_wire_headers(handle: i64) -> Vec<(String, String)> {
     }
 }
 
+/// The fields of a head that is committed.
+#[derive(Default)]
+pub(crate) struct Snapshot {
+    pub(crate) headers: Vec<(String, String)>,
+    /// The last field is a `Date` that the response added itself.
+    pub(crate) dated: bool,
+}
+
 /// The text of a value that needs no program code and no collected memory.
 fn plain_text(value: f64) -> Option<String> {
     let v = JsValue::from_bits(value.to_bits());
@@ -550,7 +558,7 @@ fn plain_text(value: f64) -> Option<String> {
 /// [`snapshot`] of a response whose headers are all plain: read in place, as
 /// nothing here allocates collected memory or calls the program. `None` for
 /// any other, before anything was observed.
-fn plain_snapshot(handle: i64) -> Option<Vec<(String, String)>> {
+fn plain_snapshot(handle: i64) -> Option<Snapshot> {
     let state = response_state(handle)?;
     let fields = state.header_fields.as_ref()?;
     if !state.native_headers.is_empty() || fields.names.is_empty() {
@@ -566,19 +574,23 @@ fn plain_snapshot(handle: i64) -> Option<Vec<(String, String)>> {
         let value = plain_text(array_get(values, start + i as u32))?;
         result.push((name.clone(), value));
     }
-    if state.send_date && fields.position("date").is_none() {
+    let dated = state.send_date && fields.position("date").is_none();
+    if dated {
         let now = httpdate::fmt_http_date(std::time::SystemTime::now());
         result.push(("Date".to_string(), now));
     }
-    Some(result)
+    Some(Snapshot {
+        headers: result,
+        dated,
+    })
 }
 
-/// The `_header` text of a head whose wire fields are `headers`, before a
+/// The `_header` text of a head whose wire fields are `fields`, before a
 /// synthesized `Content-Length` (`length`) is appended to them. `None` when
 /// it has to be rendered from the response again.
 pub(crate) fn header_text(
     state: &ResponseState,
-    headers: &mut Vec<(String, String)>,
+    fields: &mut Snapshot,
     length: Option<&str>,
 ) -> Option<Vec<u8>> {
     // `native_headers` holds at most the synthesized length itself.
@@ -588,17 +600,12 @@ pub(crate) fn header_text(
     {
         return None;
     }
+    let headers = &mut fields.headers;
     let Some(length) = length else {
         return super::super::response_end::render_fields(state, headers);
     };
-    // In `_header` the length stands before the synthesized date. A value's
-    // program code may have changed `sendDate` since the snapshot.
-    let dated = state.send_date
-        && state
-            .header_fields
-            .as_ref()
-            .is_none_or(|f| f.position("date").is_none());
-    let at = headers.len().saturating_sub(usize::from(dated));
+    // In `_header` the length stands before the synthesized date.
+    let at = headers.len() - usize::from(fields.dated);
     headers.insert(at, ("Content-Length".into(), length.into()));
     let text = super::super::response_end::render_fields(state, headers);
     headers.remove(at);
@@ -608,23 +615,36 @@ pub(crate) fn header_text(
 /// Render originals only when committing a head. No stringify/parse roundtrip:
 /// array identity and changes made before writeHead are therefore observable.
 pub(crate) fn snapshot(handle: i64) -> Vec<(String, String)> {
+    dated_snapshot(handle).headers
+}
+
+pub(crate) fn dated_snapshot(handle: i64) -> Snapshot {
     if let Some(headers) = response_state(handle).and_then(|s| s.committed_headers.as_ref()) {
-        return headers.clone();
+        return Snapshot {
+            headers: headers.clone(),
+            dated: false,
+        };
     }
-    if let Some(headers) = plain_snapshot(handle) {
-        return headers;
+    if let Some(snapshot) = plain_snapshot(handle) {
+        return snapshot;
     }
     let scope = TransientRootScope::enter();
     let owner = scope.root_addr(handle);
-    let mut native = response_state(owner.get())
-        .map(|s| s.snapshot_headers())
+    let (mut native, mut dated) = response_state(owner.get())
+        .map(|s| {
+            let dated = s.send_date && !s.native_headers.contains_key("date");
+            (s.snapshot_headers(), dated)
+        })
         .unwrap_or_default();
     let entries = response_state(owner.get())
         .and_then(|s| s.header_fields.as_ref())
         .map(|f| f.names.clone())
         .unwrap_or_default();
     if entries.is_empty() {
-        return native;
+        return Snapshot {
+            headers: native,
+            dated,
+        };
     }
     let values = scope.root_nanbox(records(owner.get()));
     let mut order: Vec<_> = entries.into_iter().enumerate().collect();
@@ -637,11 +657,15 @@ pub(crate) fn snapshot(handle: i64) -> Vec<(String, String)> {
     let mut result = Vec::new();
     for (index, name) in order {
         native.retain(|(n, _)| !n.eq_ignore_ascii_case(&name));
+        dated &= !name.eq_ignore_ascii_case("date");
         let value = scope.root_nanbox(array_get(values.get(), offset(owner.get()) + index as u32));
         render_value(&name, value.get(), &mut result);
     }
     result.extend(native);
-    result
+    Snapshot {
+        headers: result,
+        dated,
+    }
 }
 /// The program's form of a list of header fields.
 pub(crate) enum Fields {
