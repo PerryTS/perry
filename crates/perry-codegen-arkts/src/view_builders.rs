@@ -98,8 +98,6 @@ pub(crate) fn collect_view_builders(module: &Module, next_group_id: &mut u32) ->
         *next_group_id += 1;
         builders.push(ViewBuilder {
             func_id,
-            func_name: func_name.clone(),
-            target_id,
             target_synth,
             view_id,
             group_id,
@@ -217,7 +215,7 @@ pub(crate) fn scan_module_level_addchild_in_expr(
 /// untouched so non-UI side effects (state assignments to module locals,
 /// etc.) continue to fire. Widget construction inside the function is
 /// no-op stubs on harmonyos so doesn't need stripping.
-pub(crate) fn rewrite_view_builder_calls_in_stmts(stmts: &mut Vec<Stmt>, builders: &[ViewBuilder]) {
+pub(crate) fn rewrite_view_builder_calls_in_stmts(stmts: &mut [Stmt], builders: &[ViewBuilder]) {
     if builders.is_empty() {
         return;
     }
@@ -227,7 +225,7 @@ pub(crate) fn rewrite_view_builder_calls_in_stmts(stmts: &mut Vec<Stmt>, builder
 }
 
 pub(crate) fn rewrite_view_builder_calls_in_stmts_with_lookup(
-    stmts: &mut Vec<Stmt>,
+    stmts: &mut [Stmt],
     lookup: &HashMap<perry_hir::types::FuncId, &ViewBuilder>,
 ) {
     let mut i = 0;

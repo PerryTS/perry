@@ -1300,9 +1300,7 @@ fn reapply_solo_state() {
         let mut buses = b.borrow_mut();
         for i in 0..buses.len() {
             if let Some(Some(entry)) = buses.get_mut(i) {
-                let effective: f32 = if entry.muted {
-                    0.0
-                } else if any_solo && !audible.contains(&i) {
+                let effective: f32 = if entry.muted || (any_solo && !audible.contains(&i)) {
                     0.0
                 } else {
                     entry.volume

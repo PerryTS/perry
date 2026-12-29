@@ -522,7 +522,7 @@ const API_MANIFEST_LEN: usize = API_MANIFEST_PART_1.len()
     + API_MANIFEST_PART_3.len()
     + API_MANIFEST_PART_4.len();
 
-const fn build_api_manifest() -> [ApiEntry; API_MANIFEST_LEN] {
+static API_MANIFEST_ARR: [ApiEntry; API_MANIFEST_LEN] = {
     // ApiEntry is Copy; seed with the first entry then overwrite every slot.
     let mut out = [API_MANIFEST_PART_1[0]; API_MANIFEST_LEN];
     let mut i = 0;
@@ -544,9 +544,7 @@ const fn build_api_manifest() -> [ApiEntry; API_MANIFEST_LEN] {
         p += 1;
     }
     out
-}
-
-static API_MANIFEST_ARR: [ApiEntry; API_MANIFEST_LEN] = build_api_manifest();
+};
 
 /// Source-of-truth manifest. See module-level docs for what feeds it. The
 /// entry data is split across `entries/part_{1..4}.rs` to keep each file under

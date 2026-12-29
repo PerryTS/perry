@@ -299,8 +299,8 @@ pub fn body_nodes(g: &Graph, natives: &[Body]) -> Vec<Option<Vec<usize>>> {
         .flat_map(|s| by_name.get(s).into_iter().flatten().map(move |&i| (i, s)))
         .collect();
     let mut taken_from: HashMap<&str, Vec<usize>> = HashMap::new();
-    for t in 0..nn {
-        for c in &g.taken_by[t] {
+    for (t, takers) in g.taken_by.iter().enumerate() {
+        for c in takers {
             if let Some(getter) = getters.get(c) {
                 taken_from.entry(getter).or_default().push(t);
             }

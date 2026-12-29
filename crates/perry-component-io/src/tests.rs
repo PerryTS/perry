@@ -7,6 +7,11 @@ use std::time::Duration;
 
 const WATCHDOG: Duration = Duration::from_secs(10);
 
+/// A factory whose future never comes to exist.
+fn never_built(message: &str) -> std::future::Ready<()> {
+    panic!("{message}")
+}
+
 #[test]
 fn blocking_work_keeps_timers_live_and_preserves_typed_results() {
     bounded(|| {
@@ -224,11 +229,7 @@ fn capacity_rejects_without_invoking_factory_and_recovers_after_cancel() {
             .unwrap();
         assert_eq!(driver.outstanding(), 1);
         assert!(matches!(
-            driver.submit(|_| {
-                panic!("rejected factory executed");
-                #[allow(unreachable_code)]
-                async {}
-            }),
+            driver.submit(|_| never_built("rejected factory executed")),
             Err(Error::Capacity)
         ));
         request.cancel();
@@ -299,11 +300,7 @@ fn cancelling_before_first_poll_does_not_invoke_factory() {
             .unwrap();
         start.recv_timeout(WATCHDOG).unwrap();
         let cancelled = driver
-            .submit(|_| {
-                panic!("a cancelled factory must not execute");
-                #[allow(unreachable_code)]
-                async {}
-            })
+            .submit(|_| never_built("a cancelled factory must not execute"))
             .unwrap();
         cancelled.cancel();
         release.send(()).unwrap();
@@ -338,13 +335,7 @@ fn independent_drivers_do_not_share_shutdown_or_capacity() {
 fn factory_and_future_panics_do_not_poison_driver() {
     bounded(|| {
         let driver = Driver::new(1).unwrap();
-        let factory = driver
-            .submit(|_| {
-                panic!("factory panic");
-                #[allow(unreachable_code)]
-                async {}
-            })
-            .unwrap();
+        let factory = driver.submit(|_| never_built("factory panic")).unwrap();
         assert_eq!(block_on(factory), Err(Error::Panicked));
         let future = driver.submit(|_| async { panic!("future panic") }).unwrap();
         assert_eq!(block_on(future), Err(Error::Panicked));

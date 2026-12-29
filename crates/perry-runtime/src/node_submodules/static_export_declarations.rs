@@ -28,7 +28,7 @@ macro_rules! declarations {
         })*)*
     };
 }
-perry_dispatch::native_submodule_exports!(declarations);
+native_submodule_exports!(declarations);
 
 #[inline(always)]
 fn selected_export(slot: ExportSlot, export: &'static ExportSpec) -> f64 {

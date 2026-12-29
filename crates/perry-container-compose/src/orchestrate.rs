@@ -70,10 +70,12 @@ mod tests {
 
     fn svc_with_build(context: &str) -> ComposeService {
         ComposeService {
-            build: Some(crate::types::BuildSpec::Config(ComposeServiceBuild {
-                context: Some(context.to_string()),
-                ..Default::default()
-            })),
+            build: Some(crate::types::BuildSpec::Config(Box::new(
+                ComposeServiceBuild {
+                    context: Some(context.to_string()),
+                    ..Default::default()
+                },
+            ))),
             ..Default::default()
         }
     }

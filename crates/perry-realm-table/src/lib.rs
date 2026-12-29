@@ -7,7 +7,7 @@
 
 #![forbid(unsafe_code)]
 
-use perry_hir::realm_manifest;
+use perry_runtime_manifest::realm as realm_manifest;
 
 include!(concat!(env!("OUT_DIR"), "/realm_table.rs"));
 

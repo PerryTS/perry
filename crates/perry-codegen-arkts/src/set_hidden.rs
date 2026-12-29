@@ -8,7 +8,7 @@ use crate::*;
 /// this shape and lowers to the runtime FFI `perry_arkts_set_visibility`,
 /// which pushes the (id, hidden) tuple to a NAPI drain queue.
 pub(crate) fn rewrite_set_hidden_calls_in_stmts(
-    stmts: &mut Vec<Stmt>,
+    stmts: &mut [Stmt],
     bindings: &HashMap<LocalId, VisibilityBinding>,
 ) {
     for stmt in stmts.iter_mut() {
@@ -172,7 +172,7 @@ pub(crate) fn rewrite_set_hidden_in_expr(
 /// preserved (their initial value is captured statically by
 /// `collect_visibility_bindings` Pass 2).
 pub(crate) fn rewrite_set_hidden_in_closures_in_stmts(
-    stmts: &mut Vec<Stmt>,
+    stmts: &mut [Stmt],
     bindings: &HashMap<LocalId, VisibilityBinding>,
 ) {
     for stmt in stmts.iter_mut() {

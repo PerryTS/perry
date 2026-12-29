@@ -1295,7 +1295,7 @@ fn handle_constructor(handle: i64, fallback_name: &str) -> f64 {
 /// the corpus outgoing-message tests expect (#4909).
 fn constructor_object(name: &str) -> f64 {
     let record_roots = perry_ffi::TransientRootScope::enter();
-    let obj = perry_ffi::runtime_layouts::RECORD_F13_0::rooted_record(&record_roots);
+    let obj = perry_ffi::runtime_layouts::RECORD_F13_0.rooted_record(&record_roots);
     if (obj.get() as *mut perry_ffi::ObjectHeader).is_null() {
         return f64::from_bits(TAG_UNDEFINED);
     }
