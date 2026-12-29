@@ -17,10 +17,10 @@ fn object<const N: usize>(values: [(&str, Value); N]) -> Value {
 }
 
 pub(super) fn path(ts: &[Token<'_>]) -> Result<String, String> {
-    if ts.len() == 1 {
-        if let Some(value) = &ts[0].string {
-            return Ok(value.clone());
-        }
+    if ts.len() == 1
+        && let Some(value) = &ts[0].string
+    {
+        return Ok(value.clone());
     }
     let value = info::text(ts);
     if value.is_empty() {
@@ -28,10 +28,10 @@ pub(super) fn path(ts: &[Token<'_>]) -> Result<String, String> {
     }
     // The source uses Rust-shaped well-known-symbol keys; the v1 wire format
     // retains its established spelling.
-    if let Some((owner, tail)) = value.split_once("[Symbol.") {
-        if let Some((symbol, rest)) = tail.split_once(']') {
-            return Ok(format!("{owner}[\"@@{symbol}\"]{rest}"));
-        }
+    if let Some((owner, tail)) = value.split_once("[Symbol.")
+        && let Some((symbol, rest)) = tail.split_once(']')
+    {
+        return Ok(format!("{owner}[\"@@{symbol}\"]{rest}"));
     }
     Ok(value)
 }
@@ -469,13 +469,13 @@ pub(super) fn constant(ts: &[Token<'_>]) -> Result<Value, String> {
             ("value", string(value)),
         ]));
     }
-    if ts.len() == 1 {
-        if let Some(value) = &ts[0].string {
-            return Ok(object([
-                ("kind", string("string")),
-                ("value", string(value.clone())),
-            ]));
-        }
+    if ts.len() == 1
+        && let Some(value) = &ts[0].string
+    {
+        return Ok(object([
+            ("kind", string("string")),
+            ("value", string(value.clone())),
+        ]));
     }
     if ts.first().is_some_and(|t| t.text == "Symbol") {
         let identity = if ts.len() == 3 && ts[1].text == "." {

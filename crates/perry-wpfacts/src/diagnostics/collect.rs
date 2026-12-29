@@ -80,7 +80,7 @@ pub(crate) fn collect(g: &Gen) -> Vec<String> {
             ("callee", s.callee),
         ]);
         out.push(format!("{{\"record\":\"site\",\"file\":{},\"function\":{},\"start\":{},\"end\":{},\"kind\":{},\"key\":{},\"origin\":{},\"causes\":{causes},\"receiver\":{},\"index\":{},\"callee\":{},\"result\":{},\"call\":{},\"raw\":{},\"builtins\":{},\"args\":{},\"spread\":{}}}",
-            quote(&g.modules[s.module as usize].0),s.function,s.start,s.end,quote(s.kind),quote(&s.key),quote(s.origin),
+            quote(g.modules[s.module as usize].0),s.function,s.start,s.end,quote(s.kind),quote(&s.key),quote(s.origin),
             opt(s.receiver),opt(s.index),opt(s.callee),s.result,opt(s.call),
             nums(raw.into_iter().flatten()),strings(bi.into_iter().flatten().cloned()),
             nums(call.into_iter().flat_map(|c|c.args.iter())),nums(call.into_iter().flat_map(|c|c.spread.iter()))));

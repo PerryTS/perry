@@ -2,11 +2,11 @@ use super::*;
 
 impl<'a> Gen<'a> {
     fn imported_value(&mut self, imp: &Import, name: &str) -> NodeId {
-        if imp.resolved_path.is_none() {
-            if let Some(ns) = self.builtin_module_value(&imp.source) {
-                let key = self.m.atom(name);
-                return self.load(ns, Key::Named(key));
-            }
+        if imp.resolved_path.is_none()
+            && let Some(ns) = self.builtin_module_value(&imp.source)
+        {
+            let key = self.m.atom(name);
+            return self.load(ns, Key::Named(key));
         }
         self.m.top_val(&format!(
             "import from native/unresolved module {}",

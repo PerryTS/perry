@@ -120,34 +120,32 @@ pub(in crate::builtins) fn member_native(
     name: &str,
 ) -> Option<Native> {
     // A Buffer's own prototype first: past it the chain is a typed array's.
-    if what == Some("Buffer") {
-        if let Some(p) = m
+    if what == Some("Buffer")
+        && let Some(p) = m
             .declarations
             .named("Buffer.prototype", m)
             .and_then(|h| m.declarations.property(h, name, m))
-        {
-            return p.native.map(|identity| Native::Member {
-                identity,
-                holder: None,
-            });
-        }
+    {
+        return p.native.map(|identity| Native::Member {
+            identity,
+            holder: None,
+        });
     }
     // A typed array's chain starts at its kind's prototype
     // (`loads::view_chain`): a method only `Uint8Array.prototype` holds
     // (`toHex`, `toBase64`, `setFromHex`, `setFromBase64`; 23.3.2) is that
     // native (on another kind `undefined`: `loads::family_load`).
-    if matches!(what, Some("TypedArray" | "Buffer")) {
-        if let Some(identity) = m
+    if matches!(what, Some("TypedArray" | "Buffer"))
+        && let Some(identity) = m
             .declarations
             .named("Uint8Array.prototype", m)
             .and_then(|h| m.declarations.property(h, name, m))
             .and_then(|p| p.native)
-        {
-            return Some(Native::Member {
-                identity,
-                holder: None,
-            });
-        }
+    {
+        return Some(Native::Member {
+            identity,
+            holder: None,
+        });
     }
     // The prototype of an object a declaration made
     // (`AbortController.prototype`): a method whose effects it declares
@@ -235,17 +233,16 @@ pub(crate) fn native_model(
 /// namespace tokens. Intern every path to those objects under those tokens.
 pub(crate) fn canonical_native(k: TokKind, whole: bool) -> TokKind {
     if let TokKind::BuiltinFn(Native::Member { identity, .. }) = k {
-        if whole {
-            if let Some(ns) = ns_by_name(identity) {
-                if members::ns_chain(ns) == Family::Function {
-                    return TokKind::Builtin(ns);
-                }
-            }
+        if whole
+            && let Some(ns) = ns_by_name(identity)
+            && members::ns_chain(ns) == Family::Function
+        {
+            return TokKind::Builtin(ns);
         }
-        if let Some(key) = identity.strip_prefix("Object.prototype.") {
-            if let Some(own) = ProtoOwn::of_name(key) {
-                return TokKind::Builtin(BuiltinNs::ObjectProtoOwn(own));
-            }
+        if let Some(key) = identity.strip_prefix("Object.prototype.")
+            && let Some(own) = ProtoOwn::of_name(key)
+        {
+            return TokKind::Builtin(BuiltinNs::ObjectProtoOwn(own));
         }
     }
     k

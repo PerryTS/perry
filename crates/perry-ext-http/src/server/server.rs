@@ -427,7 +427,7 @@ pub(crate) fn with_base_server<R>(handle: i64, f: impl FnOnce(&HttpServer) -> R)
         return Some(f(unsafe { &*server }));
     }
     if let Some(server) = get_handle::<HttpServer>(handle) {
-        return Some(f(&server));
+        return Some(f(server));
     }
     get_handle::<crate::server::http2_server::Http2SecureServer>(handle)
         .map(|server| f(&server.base))
@@ -1258,11 +1258,11 @@ pub unsafe extern "C" fn js_node_http_server_remove_listener(
         };
         if !removed {
             let mut removed_once = false;
-            if let Some(callbacks) = s.once_listeners.get_mut(&event) {
-                if let Some(position) = callbacks.iter().rposition(|entry| *entry == callback) {
-                    callbacks.remove(position);
-                    removed_once = true;
-                }
+            if let Some(callbacks) = s.once_listeners.get_mut(&event)
+                && let Some(position) = callbacks.iter().rposition(|entry| *entry == callback)
+            {
+                callbacks.remove(position);
+                removed_once = true;
             }
             if !removed_once && event == "request" && s.handler == callback {
                 s.handler = 0;
@@ -1790,50 +1790,50 @@ fn process_pending(mut pending: HttpPendingRequest) {
 pub(crate) fn synthesize_default_response_if_needed(response_handle: i64) {
     let roots = perry_ffi::TransientRootScope::enter();
     let response = roots.root_addr(response_handle);
-    if let Some(sr) = crate::server::response::response_state_mut(response_handle) {
-        if !sr.writable_ended {
-            sr.writable_ended = true;
-            sr.headers_sent = true;
-            sr.writable_finished = true;
-            // P5 streaming: the head is on the wire; close the body framing.
-            if sr.turnloop_streaming {
-                let (conn, seq) = sr.turnloop.expect("streaming implies a turnloop target");
-                let conn = conn.root(crate::server::response::response_socket(response_handle));
-                let trailers = sr.snapshot_trailers();
-                sr.needs_drain = false;
-                let buffered = std::mem::take(&mut sr.chunked_buffer);
-                sr.corked = 0;
-                if !buffered.is_empty() {
-                    let _ = crate::server::turnloop_route::send_body(&conn, seq, &buffered);
-                }
-                crate::server::turnloop_route::finish_body(&conn, seq, &trailers);
-                return;
+    if let Some(sr) = crate::server::response::response_state_mut(response_handle)
+        && !sr.writable_ended
+    {
+        sr.writable_ended = true;
+        sr.headers_sent = true;
+        sr.writable_finished = true;
+        // P5 streaming: the head is on the wire; close the body framing.
+        if sr.turnloop_streaming {
+            let (conn, seq) = sr.turnloop.expect("streaming implies a turnloop target");
+            let conn = conn.root(crate::server::response::response_socket(response_handle));
+            let trailers = sr.snapshot_trailers();
+            sr.needs_drain = false;
+            let buffered = std::mem::take(&mut sr.chunked_buffer);
+            sr.corked = 0;
+            if !buffered.is_empty() {
+                let _ = crate::server::turnloop_route::send_body(&conn, seq, &buffered);
             }
-            let auto_content_length = sr.ensure_content_length();
-            let body = std::mem::take(&mut sr.buffered_body);
-            // `snapshot_headers` expands array-valued headers (e.g.
-            // Set-Cookie) into one entry per element so they emit a separate
-            // wire line each (#4826).
-            let headers = sr.snapshot_headers();
-            let shape = ResponseShape {
-                status: sr.status_code,
-                status_message: sr.status_message.clone(),
-                headers,
-                trailers: Vec::new(),
-                body,
-                auto_content_length,
-                removed: sr.removed,
-                first: FirstChunk::Other,
-            };
-            if let Some((conn, seq)) = sr.turnloop {
-                let conn = conn.root(crate::server::response::response_socket(response_handle));
-                crate::server::turnloop_route::send_response(&conn, seq, shape);
-            }
-            // The exchange is over: with `'close'` latched it leaves the
-            // server's in-flight list now, not when its connection closes.
-            // The program never sees this response, so nothing listens.
-            crate::server::response_payload::mark_closed(response.get());
+            crate::server::turnloop_route::finish_body(&conn, seq, &trailers);
+            return;
         }
+        let auto_content_length = sr.ensure_content_length();
+        let body = std::mem::take(&mut sr.buffered_body);
+        // `snapshot_headers` expands array-valued headers (e.g.
+        // Set-Cookie) into one entry per element so they emit a separate
+        // wire line each (#4826).
+        let headers = sr.snapshot_headers();
+        let shape = ResponseShape {
+            status: sr.status_code,
+            status_message: sr.status_message.clone(),
+            headers,
+            trailers: Vec::new(),
+            body,
+            auto_content_length,
+            removed: sr.removed,
+            first: FirstChunk::Other,
+        };
+        if let Some((conn, seq)) = sr.turnloop {
+            let conn = conn.root(crate::server::response::response_socket(response_handle));
+            crate::server::turnloop_route::send_response(&conn, seq, shape);
+        }
+        // The exchange is over: with `'close'` latched it leaves the
+        // server's in-flight list now, not when its connection closes.
+        // The program never sees this response, so nothing listens.
+        crate::server::response_payload::mark_closed(response.get());
     }
 }
 

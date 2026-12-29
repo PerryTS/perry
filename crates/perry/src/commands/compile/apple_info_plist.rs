@@ -250,17 +250,17 @@ pub(super) fn inject_ads_info_plist(
     // ATT purpose string is free-form user text — escape XML specials.
     // Skip it if the app already declared NSUserTrackingUsageDescription
     // (e.g. via [ios.info_plist]) so we don't emit a duplicate key.
-    if let Some(desc) = ads.get("att_usage_description").and_then(|v| v.as_str()) {
-        if !info_plist.contains("NSUserTrackingUsageDescription") {
-            let escaped = desc
-                .replace('&', "&amp;")
-                .replace('<', "&lt;")
-                .replace('>', "&gt;");
-            entries.push_str(&format!(
-                "    <key>NSUserTrackingUsageDescription</key>\n    <string>{}</string>\n",
-                escaped
-            ));
-        }
+    if let Some(desc) = ads.get("att_usage_description").and_then(|v| v.as_str())
+        && !info_plist.contains("NSUserTrackingUsageDescription")
+    {
+        let escaped = desc
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        entries.push_str(&format!(
+            "    <key>NSUserTrackingUsageDescription</key>\n    <string>{}</string>\n",
+            escaped
+        ));
     }
 
     if let OutputFormat::Text = format {

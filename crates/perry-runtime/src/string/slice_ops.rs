@@ -441,11 +441,9 @@ fn case_convert(s: *const StringHeader, upper: bool) -> *mut StringHeader {
         return js_string_from_ascii_bytes(out.as_ptr(), len);
     }
 
-    if !upper {
-        if let Some(text) = unsafe { header_str_checked(s) } {
-            let out = text.to_lowercase();
-            return js_string_from_str(&out);
-        }
+    if !upper && let Some(text) = unsafe { header_str_checked(s) } {
+        let out = text.to_lowercase();
+        return js_string_from_str(&out);
     }
 
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());

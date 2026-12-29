@@ -562,10 +562,10 @@ extern "C" fn promise_resolve_thenable_job(
             };
         }
     });
-    if let Err(reason) = result {
-        if thenable_job_take_guard(live_guard()) {
-            js_promise_reject(live_promise() as *mut Promise, reason);
-        }
+    if let Err(reason) = result
+        && thenable_job_take_guard(live_guard())
+    {
+        js_promise_reject(live_promise() as *mut Promise, reason);
     }
     0.0
 }

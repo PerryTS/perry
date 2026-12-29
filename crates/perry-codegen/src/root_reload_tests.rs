@@ -91,7 +91,8 @@ fn dispatch_probes_do_not_open_a_reload_window() {
     // `js_object_get_own_field_or_undef` was the second probe here. The
     // linked archive's table decides it, not the hand list (#11522); see
     // `own_field_probe_reaching_js_opens_a_reload_window` below.
-    for helper in ["js_object_get_class_id"] {
+    {
+        let helper = "js_object_get_class_id";
         assert!(
             NON_COLLECTING.contains(&helper),
             "{helper} is missing from root_reload's leaf authority"
@@ -802,14 +803,14 @@ fn both_stale_operands_of_one_instruction_are_reloaded() {
         .position(|l| l.contains("@js_object_alloc"))
         .expect("the collecting call survived");
     for l in &lines[..call_idx] {
-        if let Some(dst) = l.split_whitespace().next() {
-            if l.contains("= load double, ptr %r") {
-                assert!(
-                    !consumer.contains(&format!("double {dst},"))
-                        && !consumer.contains(&format!("double {dst})")),
-                    "stale operand {dst} survived in {consumer:?}\n{ir}"
-                );
-            }
+        if let Some(dst) = l.split_whitespace().next()
+            && l.contains("= load double, ptr %r")
+        {
+            assert!(
+                !consumer.contains(&format!("double {dst},"))
+                    && !consumer.contains(&format!("double {dst})")),
+                "stale operand {dst} survived in {consumer:?}\n{ir}"
+            );
         }
     }
 }
@@ -1366,11 +1367,11 @@ fn collect_rust_sources(dir: &std::path::Path, out: &mut String) {
         let path = entry.path();
         if path.is_dir() {
             collect_rust_sources(&path, out);
-        } else if path.extension().is_some_and(|e| e == "rs") {
-            if let Ok(text) = std::fs::read_to_string(&path) {
-                out.push_str(&text);
-                out.push('\n');
-            }
+        } else if path.extension().is_some_and(|e| e == "rs")
+            && let Ok(text) = std::fs::read_to_string(&path)
+        {
+            out.push_str(&text);
+            out.push('\n');
         }
     }
 }

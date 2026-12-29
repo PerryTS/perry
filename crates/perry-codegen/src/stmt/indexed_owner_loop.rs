@@ -664,11 +664,10 @@ pub(super) fn indexes_proven_owner(ctx: &FnCtx<'_>, body: &[Stmt]) -> bool {
             element_offset,
             ..
         } = e
+            && let Expr::LocalGet(id) = object.as_ref()
         {
-            if let Expr::LocalGet(id) = object.as_ref() {
-                found |= proven_kind(ctx, *id).is_some()
-                    || crate::expr::typed_element::site_kind(ctx, *element_offset).is_some();
-            }
+            found |= proven_kind(ctx, *id).is_some()
+                || crate::expr::typed_element::site_kind(ctx, *element_offset).is_some();
         }
     });
     found
@@ -685,24 +684,23 @@ pub(super) fn indexes_declared_typed(ctx: &FnCtx<'_>, body: &[Stmt]) -> bool {
     let mut found = false;
     perry_hir::tdz_check::for_each_stmts_expr(body, &mut |e| {
         let atomic = crate::lower_call::atomics_inline::region_load(ctx, e).map(|(r, _)| r);
-        if let Some(object) = atomic {
-            if let Expr::LocalGet(id) = object {
-                found |= ctx
-                    .local_type_hint(id)
-                    .and_then(crate::expr::typed_element::type_kind)
-                    .is_some_and(crate::lower_call::atomics_inline::atomic_kind);
-            }
+        if let Some(object) = atomic
+            && let Expr::LocalGet(id) = object
+        {
+            found |= ctx
+                .local_type_hint(id)
+                .and_then(crate::expr::typed_element::type_kind)
+                .is_some_and(crate::lower_call::atomics_inline::atomic_kind);
         }
         if let Expr::IndexGet { object, .. }
         | Expr::IndexSet { object, .. }
         | Expr::PutValueSet { target: object, .. } = e
+            && let Expr::LocalGet(id) = object.as_ref()
         {
-            if let Expr::LocalGet(id) = object.as_ref() {
-                found |= ctx
-                    .local_type_hint(id)
-                    .and_then(crate::expr::typed_element::type_kind)
-                    .is_some_and(|k| !matches!(k, 9 | 10));
-            }
+            found |= ctx
+                .local_type_hint(id)
+                .and_then(crate::expr::typed_element::type_kind)
+                .is_some_and(|k| !matches!(k, 9 | 10));
         }
     });
     found
@@ -800,10 +798,11 @@ fn static_interval(ctx: &FnCtx<'_>, p: &Plan, e: &Expr, bound: i64) -> Option<(i
             .compile_time_constants
             .get(id)
             .or_else(|| ctx.const_number_locals.get(id))
+            && *n >= 0.0
+            && *n <= i32::MAX as f64
+            && n.fract() == 0.0
         {
-            if *n >= 0.0 && *n <= i32::MAX as f64 && n.fract() == 0.0 {
-                return Some((*n as i64, *n as i64));
-            }
+            return Some((*n as i64, *n as i64));
         }
     }
     if let Expr::Binary {
@@ -992,10 +991,10 @@ fn compare(
                 if let Some(bit) = Number::compare_invariant(ctx, *op, &l, &r) {
                     return bit;
                 }
-            } else if p.invariant(left) {
-                if let Some(bit) = Number::compare_invariant(ctx, number::flip(*op), &r, &l) {
-                    return bit;
-                }
+            } else if p.invariant(left)
+                && let Some(bit) = Number::compare_invariant(ctx, number::flip(*op), &r, &l)
+            {
+                return bit;
             }
             Number::compare(ctx, *op, &l, &r)
         }
@@ -1548,10 +1547,10 @@ fn emit_body(
             Stmt::Let { .. } => {}
             Stmt::Expr(e) => {
                 expression(ctx, p, e, values, storage);
-                if let Expr::LocalSet(id, _) | Expr::Update { id, .. } = e {
-                    if let Some((slot, lane)) = slots.get(id) {
-                        lane.store(ctx, &values[id], slot);
-                    }
+                if let Expr::LocalSet(id, _) | Expr::Update { id, .. } = e
+                    && let Some((slot, lane)) = slots.get(id)
+                {
+                    lane.store(ctx, &values[id], slot);
                 }
             }
             Stmt::If {

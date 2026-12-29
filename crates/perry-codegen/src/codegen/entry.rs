@@ -300,7 +300,7 @@ pub(super) fn compile_module_entry(
         }
 
         if trapped_entry {
-            let evaluate = llmod.define_function(&entry_evaluate_name(module_prefix), VOID, vec![]);
+            let evaluate = llmod.define_function(entry_evaluate_name(module_prefix), VOID, vec![]);
             evaluate.startup = true;
             let blk = evaluate.create_block("entry");
             for prefix in non_entry_module_prefixes {

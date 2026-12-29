@@ -450,11 +450,11 @@ pub(crate) fn set_ref(id: u64, referenced: bool) {
     let _ = with_driver(|driver| {
         PROC.with(|state| {
             let mut state = state.borrow_mut();
-            if let Some(entry) = state.entries.get_mut(&id) {
-                if entry.referenced != referenced {
-                    entry.referenced = referenced;
-                    let _ = driver.set_ref(entry.handle, referenced);
-                }
+            if let Some(entry) = state.entries.get_mut(&id)
+                && entry.referenced != referenced
+            {
+                entry.referenced = referenced;
+                let _ = driver.set_ref(entry.handle, referenced);
             }
         })
     });

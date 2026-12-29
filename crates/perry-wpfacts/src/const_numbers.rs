@@ -61,7 +61,7 @@ pub(crate) fn collect(g: &Gen<'_>, bindings: &mut [ModuleBindings]) {
         let mut out: Vec<(u32, i64)> = Vec::new();
         // A wrap exports none of its top-level bindings (module docs).
         let wrap = g.modules[mi].1.is_commonjs_wrap();
-        for s in g.init_of(mi).into_iter().filter(|_| !wrap) {
+        for s in g.init_of(mi).iter().filter(|_| !wrap) {
             // `mutable: false` is a `const`: the HIR does not tell a `let`
             // from a `var`, and a `var` read before its initializer runs
             // yields `undefined`, which the binding's node does not hold.

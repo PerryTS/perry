@@ -55,7 +55,7 @@ fn is_elf_object(obj: &[u8]) -> bool {
 fn ndk_home_from_env() -> Option<PathBuf> {
     ["ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "ANDROID_NDK"]
         .iter()
-        .filter_map(|k| env::var_os(k))
+        .filter_map(env::var_os)
         .find(|v| !v.is_empty())
         .map(PathBuf::from)
 }

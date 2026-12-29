@@ -26,12 +26,11 @@ pub(crate) fn date_time_range_clip(method: &str, start: f64, end: f64) -> (f64, 
     if let (Some(cs), Some(ce)) = (
         crate::temporal::temporal_calendar_id(start),
         crate::temporal::temporal_calendar_id(end),
-    ) {
-        if cs != ce {
-            throw_range_error(&format!(
-                "Intl.DateTimeFormat.prototype.{method}: both values must use the same calendar"
-            ));
-        }
+    ) && cs != ce
+    {
+        throw_range_error(&format!(
+            "Intl.DateTimeFormat.prototype.{method}: both values must use the same calendar"
+        ));
     }
     (date_arg_to_clipped_ms(start), date_arg_to_clipped_ms(end))
 }

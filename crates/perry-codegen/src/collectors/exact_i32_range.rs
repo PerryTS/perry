@@ -225,8 +225,8 @@ fn collect_counter_ceilings(
                 body,
                 ..
             } => {
-                if let (Some(Stmt::Let { id, .. }), Some(cond)) = (init.as_deref(), condition) {
-                    if let (
+                if let (Some(Stmt::Let { id, .. }), Some(cond)) = (init.as_deref(), condition)
+                    && let (
                         true,
                         Expr::Compare {
                             op: op @ (CompareOp::Lt | CompareOp::Le),
@@ -235,25 +235,23 @@ fn collect_counter_ceilings(
                             ..
                         },
                     ) = (floors.get(id).is_some_and(|f| *f >= 0), cond)
-                    {
-                        let squared = matches!(left.as_ref(), Expr::Binary { op: BinaryOp::Mul, left: l, right: r, .. }
+                {
+                    let squared = matches!(left.as_ref(), Expr::Binary { op: BinaryOp::Mul, left: l, right: r, .. }
                             if matches!((l.as_ref(), r.as_ref()), (Expr::LocalGet(a), Expr::LocalGet(b)) if a == id && b == id));
-                        let bound = match right.as_ref() {
-                            Expr::Integer(n) => Some(*n),
-                            Expr::LocalGet(b) if b != id => constants.get(b).copied(),
-                            _ => None,
-                        };
-                        let mut written = HashSet::new();
-                        super::loop_bounded_i32::collect_written_locals(body, &mut written);
-                        if let (true, Some(b), false) = (
-                            squared,
-                            bound.filter(|b| (I32_MIN..=I32_MAX).contains(b)),
-                            written.contains(id),
-                        ) {
-                            if let Some(root) = max_root(b, matches!(op, CompareOp::Lt)) {
-                                out.insert(*id, root);
-                            }
-                        }
+                    let bound = match right.as_ref() {
+                        Expr::Integer(n) => Some(*n),
+                        Expr::LocalGet(b) if b != id => constants.get(b).copied(),
+                        _ => None,
+                    };
+                    let mut written = HashSet::new();
+                    super::loop_bounded_i32::collect_written_locals(body, &mut written);
+                    if let (true, Some(b), false) = (
+                        squared,
+                        bound.filter(|b| (I32_MIN..=I32_MAX).contains(b)),
+                        written.contains(id),
+                    ) && let Some(root) = max_root(b, matches!(op, CompareOp::Lt))
+                    {
+                        out.insert(*id, root);
                     }
                 }
                 collect_counter_ceilings(body, constants, floors, out);

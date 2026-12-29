@@ -57,24 +57,23 @@ pub(crate) fn get_fetch_module(
     ctx: &crate::lower::LoweringContext,
     expr: &ast::Expr,
 ) -> Option<&'static str> {
-    if let ast::Expr::Call(call_expr) = expr {
-        if let ast::Callee::Expr(callee_expr) = &call_expr.callee {
-            if let ast::Expr::Ident(ident) = callee_expr.as_ref() {
-                return match ident.sym.as_ref() {
-                    // A lexical `fetch` binding shadows the Web Fetch global.
-                    // In particular, node-fetch's default export is routinely
-                    // imported under this name; tagging its Promise result as
-                    // a native Response reroutes `response.text()` into the
-                    // native handle FFI and rejects with "Invalid response
-                    // handle". The named helper conventions below are Perry's
-                    // explicit wrappers and intentionally retain their native
-                    // result contract.
-                    "fetch" if !ctx.shadows_unqualified_global("fetch") => Some("fetch"),
-                    "fetchWithAuth" | "fetchPostWithAuth" => Some("fetch"),
-                    _ => None,
-                };
-            }
-        }
+    if let ast::Expr::Call(call_expr) = expr
+        && let ast::Callee::Expr(callee_expr) = &call_expr.callee
+        && let ast::Expr::Ident(ident) = callee_expr.as_ref()
+    {
+        return match ident.sym.as_ref() {
+            // A lexical `fetch` binding shadows the Web Fetch global.
+            // In particular, node-fetch's default export is routinely
+            // imported under this name; tagging its Promise result as
+            // a native Response reroutes `response.text()` into the
+            // native handle FFI and rejects with "Invalid response
+            // handle". The named helper conventions below are Perry's
+            // explicit wrappers and intentionally retain their native
+            // result contract.
+            "fetch" if !ctx.shadows_unqualified_global("fetch") => Some("fetch"),
+            "fetchWithAuth" | "fetchPostWithAuth" => Some("fetch"),
+            _ => None,
+        };
     }
     None
 }
@@ -94,12 +93,11 @@ pub(crate) fn is_member_fetch_call(expr: &ast::Expr) -> bool {
         ast::Expr::Call(c) => c,
         _ => return false,
     };
-    if let ast::Callee::Expr(callee) = &call.callee {
-        if let ast::Expr::Member(member) = callee.as_ref() {
-            if let ast::MemberProp::Ident(prop) = &member.prop {
-                return prop.sym.as_ref() == "fetch";
-            }
-        }
+    if let ast::Callee::Expr(callee) = &call.callee
+        && let ast::Expr::Member(member) = callee.as_ref()
+        && let ast::MemberProp::Ident(prop) = &member.prop
+    {
+        return prop.sym.as_ref() == "fetch";
     }
     false
 }

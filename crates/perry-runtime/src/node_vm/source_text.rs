@@ -156,10 +156,10 @@ pub(super) fn parse_source(source: &str) -> ParsedSource {
                     requests.push(specifier.clone());
                 }
                 imports.extend(parse_import_clause(&stmt, &specifier));
-            } else if let Some(specifier) = extract_quoted(&stmt) {
-                if !requests.iter().any(|existing| existing == &specifier) {
-                    requests.push(specifier);
-                }
+            } else if let Some(specifier) = extract_quoted(&stmt)
+                && !requests.iter().any(|existing| existing == &specifier)
+            {
+                requests.push(specifier);
             }
         } else if let Some(export) = parse_export_const(&stmt) {
             exports.push(export);

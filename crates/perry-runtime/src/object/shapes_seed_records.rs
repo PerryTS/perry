@@ -181,12 +181,12 @@ unsafe fn birth_keyless_class_row(seed: &PerryStaticSeedV1, entry: &PerrySeedIma
         return false;
     }
     index_keyless_class_row(seed, entry);
-    if crate::object::canonical_keys::seed_image_verifies() {
-        if let Some(what) = seed_record_mint_differs(seed, word) {
-            crate::object::canonical_keys::broken_seed_image(&format!(
-                "a keyless class record differs: {what}"
-            ));
-        }
+    if crate::object::canonical_keys::seed_image_verifies()
+        && let Some(what) = seed_record_mint_differs(seed, word)
+    {
+        crate::object::canonical_keys::broken_seed_image(&format!(
+            "a keyless class record differs: {what}"
+        ));
     }
     true
 }
@@ -221,13 +221,11 @@ pub(crate) unsafe fn birth_seed_records(
     let rows = rows.filter(|_| adopted && driver_colours);
     let mut placed = 0;
     if let Some(rows) = rows {
-        if verify {
-            if let Some(what) = table.slab().static_rows_refused(rows.first, rows.rows) {
-                eprintln!(
-                    "Perry internal error: an adopted band's image rows cannot be copied: {what}"
-                );
-                ck::broken_seed_image("the adopted band's image rows cannot be copied");
-            }
+        if verify && let Some(what) = table.slab().static_rows_refused(rows.first, rows.rows) {
+            eprintln!(
+                "Perry internal error: an adopted band's image rows cannot be copied: {what}"
+            );
+            ck::broken_seed_image("the adopted band's image rows cannot be copied");
         }
         placed = match table.slab_mut().copy_static_rows(rows.first, rows.rows) {
             Ok(placed) => placed,
@@ -430,27 +428,28 @@ pub(crate) unsafe fn birth_seed_records(
         if !infos.is_empty() {
             constfn_count += 1;
         }
-        if verify && (!adopted || !infos.is_empty()) {
-            if let Some(what) = born_record_differs(seed, entry, word, &infos) {
-                eprintln!(
-                    "Perry internal error: a born seed record differs from the computed one: {what} (word {:#x})",
-                    word.0
-                );
-                ck::broken_seed_image("a born seed record differs");
-            }
+        if verify
+            && (!adopted || !infos.is_empty())
+            && let Some(what) = born_record_differs(seed, entry, word, &infos)
+        {
+            eprintln!(
+                "Perry internal error: a born seed record differs from the computed one: {what} (word {:#x})",
+                word.0
+            );
+            ck::broken_seed_image("a born seed record differs");
         }
         born[i / 64] |= 1 << (i % 64);
         count += 1;
     }
-    if adopted && verify {
-        if let Some(what) =
+    if adopted
+        && verify
+        && let Some(what) =
             adopted_band_index_differs(seeds, entries, &expected_facts, &expected_families)
-        {
-            eprintln!(
-                "Perry internal error: the adopted static band differs from the computed records: {what}"
-            );
-            ck::broken_seed_image("the adopted band's facts or families differ");
-        }
+    {
+        eprintln!(
+            "Perry internal error: the adopted static band differs from the computed records: {what}"
+        );
+        ck::broken_seed_image("the adopted band's facts or families differ");
     }
     if rows.is_some() && count != placed {
         eprintln!("Perry internal error: {placed} image rows copied, {count} banded seeds");
@@ -639,14 +638,14 @@ pub(crate) unsafe fn birth_unbanded_row(
         }
         inner.family_append_fresh(node, seed.list as u64, word);
     }
-    if ck::seed_image_verifies() {
-        if let Some(what) = born_record_differs(seed, entry, word, &infos) {
-            eprintln!(
-                "Perry internal error: a born unbanded seed record differs from the computed one: {what} (word {:#x})",
-                word.0
-            );
-            ck::broken_seed_image("a born unbanded seed record differs");
-        }
+    if ck::seed_image_verifies()
+        && let Some(what) = born_record_differs(seed, entry, word, &infos)
+    {
+        eprintln!(
+            "Perry internal error: a born unbanded seed record differs from the computed one: {what} (word {:#x})",
+            word.0
+        );
+        ck::broken_seed_image("a born unbanded seed record differs");
     }
     true
 }

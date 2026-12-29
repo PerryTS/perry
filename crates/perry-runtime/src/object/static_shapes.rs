@@ -237,16 +237,15 @@ pub(crate) fn finalize_constfn_static(
         finalized_constfn_facts(
             obj, packed, count, live, class_id, rep, infos, rebuilt, None,
         )
-    } {
-        if let Ok(id) = minted {
-            // Still check the complete record here, including learned
-            // deprecation, before publication.
-            if shapes::shape_descriptor_for_word(id)
-                .is_some_and(|d| final_record_names_receiver(&d, &current, count, live, rep, infos))
-            {
-                unsafe { shapes::stamp_object_shape_id_with_carrier_note(obj, id) };
-                note_static_request("finalized-constfn", requested.unwrap_or(0), id.0);
-            }
+    } && let Ok(id) = minted
+    {
+        // Still check the complete record here, including learned
+        // deprecation, before publication.
+        if shapes::shape_descriptor_for_word(id)
+            .is_some_and(|d| final_record_names_receiver(&d, &current, count, live, rep, infos))
+        {
+            unsafe { shapes::stamp_object_shape_id_with_carrier_note(obj, id) };
+            note_static_request("finalized-constfn", requested.unwrap_or(0), id.0);
         }
     }
     obj as usize as u64
@@ -706,12 +705,12 @@ fn install_image_seeds(
                         shapes.band_facts_adoptable(band)
                             && super::canonical_keys::band::adopt_static_band(band, nodes.len())
                     });
-                    if let (true, Some(band)) = (adopted, band) {
-                        if !shapes.adopt_band_facts(band) {
-                            super::canonical_keys::broken_seed_image(
-                                "the band's exact-facts index was refused after its trie was adopted",
-                            );
-                        }
+                    if let (true, Some(band)) = (adopted, band)
+                        && !shapes.adopt_band_facts(band)
+                    {
+                        super::canonical_keys::broken_seed_image(
+                            "the band's exact-facts index was refused after its trie was adopted",
+                        );
                     }
                     if adopted && verify {
                         if let Some(what) =
@@ -1260,12 +1259,11 @@ pub(crate) unsafe fn function_family_keys(constructing: bool) -> Option<super::O
     // R-STATIC-BAND S3 (R-FAMILY-CELLS): the program's image cell of this
     // list, linked without allocating; a program without one (or a cell the
     // link refuses) builds the list.
-    if let Some(cell) = program_family_list(constructing) {
-        if let Some(linked) =
+    if let Some(cell) = program_family_list(constructing)
+        && let Some(linked) =
             super::canonical_keys::static_seed::link_image_list(&shared, keys, cell)
-        {
-            return Some(linked.view());
-        }
+    {
+        return Some(linked.view());
     }
     super::canonical_keys::static_seed::from_static_layout(&shared, keys, false).map(|c| c.view())
 }

@@ -56,10 +56,10 @@ pub extern "C" fn js_packed_arraylike_index_get(receiver: f64, index: f64) -> f6
                 }
                 // #10515: an admitted owning byte view answers from the
                 // inline-access cache before the dispatcher's registry probes.
-                if crate::gc::is_buffer_family_type(header.obj_type) {
-                    if let Some(byte) = cached_u8_packed_get(raw as usize, index_u32) {
-                        return byte;
-                    }
+                if crate::gc::is_buffer_family_type(header.obj_type)
+                    && let Some(byte) = cached_u8_packed_get(raw as usize, index_u32)
+                {
+                    return byte;
                 }
                 if crate::gc_type_is_array!(header.obj_type)
                     && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
@@ -110,10 +110,10 @@ pub extern "C" fn js_packed_arraylike_index_get(receiver: f64, index: f64) -> f6
                         {
                             return value;
                         }
-                    } else if let Some(layout) = dense_layout_for_validated_object(obj) {
-                        if let Some(value) = dense_index_get_with_layout(obj, layout, index_u32) {
-                            return value;
-                        }
+                    } else if let Some(layout) = dense_layout_for_validated_object(obj)
+                        && let Some(value) = dense_index_get_with_layout(obj, layout, index_u32)
+                    {
+                        return value;
                     }
                 }
             }

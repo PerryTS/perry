@@ -65,10 +65,10 @@ pub(crate) fn populate_messaging_prototype(
     builtin_name: &str,
     proto: *mut ObjectHeader,
     ctor: f64,
-) -> () {
+) {
     POPULATE_MESSAGING_PROTOTYPE
         .get()
-        .map_or_else(|| (), |run| run(builtin_name, proto, ctor))
+        .map_or((), |run| run(builtin_name, proto, ctor))
 }
 static MESSAGE_LISTENERS_CHANGED: Hook<fn(*mut ObjectHeader)> = Hook::empty();
 /// An EventTarget's `message` listener list changed (a MessagePort refs/starts).

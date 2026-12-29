@@ -48,23 +48,21 @@ impl Visit for Census {
         d.visit_children_with(self);
     }
     fn visit_call_expr(&mut self, c: &ast::CallExpr) {
-        if let ast::Callee::Expr(e) = &c.callee {
-            if let ast::Expr::Ident(i) = e.as_ref() {
-                if let Some(args) = c
-                    .args
-                    .iter()
-                    .map(|a| {
-                        if a.spread.is_none() {
-                            crate::eval_classifier::const_string_of(&a.expr)
-                        } else {
-                            None
-                        }
-                    })
-                    .collect::<Option<Vec<_>>>()
-                {
-                    self.calls.entry(i.sym.to_string()).or_default().push(args);
-                }
-            }
+        if let ast::Callee::Expr(e) = &c.callee
+            && let ast::Expr::Ident(i) = e.as_ref()
+            && let Some(args) = c
+                .args
+                .iter()
+                .map(|a| {
+                    if a.spread.is_none() {
+                        crate::eval_classifier::const_string_of(&a.expr)
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Option<Vec<_>>>()
+        {
+            self.calls.entry(i.sym.to_string()).or_default().push(args);
         }
         c.visit_children_with(self);
     }
@@ -72,15 +70,15 @@ impl Visit for Census {
 struct Substitute<'a>(&'a BTreeMap<String, String>);
 impl VisitMut for Substitute<'_> {
     fn visit_mut_expr(&mut self, e: &mut ast::Expr) {
-        if let ast::Expr::Ident(i) = e {
-            if let Some(s) = self.0.get(i.sym.as_ref()) {
-                *e = ast::Expr::Lit(ast::Lit::Str(ast::Str {
-                    span: i.span,
-                    value: s.clone().into(),
-                    raw: None,
-                }));
-                return;
-            }
+        if let ast::Expr::Ident(i) = e
+            && let Some(s) = self.0.get(i.sym.as_ref())
+        {
+            *e = ast::Expr::Lit(ast::Lit::Str(ast::Str {
+                span: i.span,
+                value: s.clone().into(),
+                raw: None,
+            }));
+            return;
         }
         e.visit_mut_children_with(self);
     }
@@ -138,21 +136,20 @@ impl Visit for Dominance {
         self.available = saved;
     }
     fn visit_var_declarator(&mut self, d: &ast::VarDeclarator) {
-        if let (ast::Pat::Ident(i), Some(e)) = (&d.name, &d.init) {
-            if matches!(e.as_ref(), ast::Expr::Fn(_)) {
-                self.aliases_at_definition
-                    .insert(i.id.sym.to_string(), self.available.clone());
-            }
+        if let (ast::Pat::Ident(i), Some(e)) = (&d.name, &d.init)
+            && matches!(e.as_ref(), ast::Expr::Fn(_))
+        {
+            self.aliases_at_definition
+                .insert(i.id.sym.to_string(), self.available.clone());
         }
         d.visit_children_with(self);
     }
     fn visit_call_expr(&mut self, c: &ast::CallExpr) {
-        if let ast::Callee::Expr(e) = &c.callee {
-            if let ast::Expr::Ident(i) = e.as_ref() {
-                if !self.available.contains(i.sym.as_ref()) {
-                    self.bad_calls.insert(i.sym.to_string());
-                }
-            }
+        if let ast::Callee::Expr(e) = &c.callee
+            && let ast::Expr::Ident(i) = e.as_ref()
+            && !self.available.contains(i.sym.as_ref())
+        {
+            self.bad_calls.insert(i.sym.to_string());
         }
         c.visit_children_with(self);
     }
@@ -193,11 +190,10 @@ pub fn specialize(module: &ast::Module) -> Option<ast::Module> {
                 struct Source<'a> { found: bool, aliases: &'a BTreeSet<String> }
                 impl Visit for Source<'_> {
                     fn visit_call_expr(&mut self, call: &ast::CallExpr) {
-                        if let ast::Callee::Expr(e) = &call.callee {
-                            if matches!(e.as_ref(), ast::Expr::Ident(i) if i.sym.as_ref() == "Function" || self.aliases.contains(i.sym.as_ref())) {
+                        if let ast::Callee::Expr(e) = &call.callee
+                            && matches!(e.as_ref(), ast::Expr::Ident(i) if i.sym.as_ref() == "Function" || self.aliases.contains(i.sym.as_ref())) {
                                 self.found = true;
                             }
-                        }
                         call.visit_children_with(self);
                     }
                     fn visit_new_expr(&mut self, n: &ast::NewExpr) {
@@ -231,47 +227,45 @@ pub fn specialize(module: &ast::Module) -> Option<ast::Module> {
             d.visit_mut_children_with(self);
         }
         fn visit_mut_call_expr(&mut self, call: &mut ast::CallExpr) {
-            if let ast::Callee::Expr(e) = &mut call.callee {
-                if let ast::Expr::Ident(i) = e.as_mut() {
-                    if let Some(f) = self.helpers.get(i.sym.as_ref()) {
-                        let values: BTreeMap<_, _> = f
-                            .function
-                            .params
-                            .iter()
-                            .zip(&call.args)
-                            .filter_map(|(p, a)| {
-                                let ast::Pat::Ident(i) = &p.pat else {
-                                    return None;
-                                };
-                                Some((
-                                    i.id.sym.to_string(),
-                                    crate::eval_classifier::const_string_of(&a.expr)?,
-                                ))
-                            })
-                            .collect();
-                        let mut f = f.clone();
-                        // Retain params so ordinary function lowering preserves
-                        // call/return/try semantics. Only pure literal uses fold.
-                        f.function.body.visit_mut_with(&mut Substitute(&values));
-                        struct AliasCalls<'a>(&'a BTreeSet<String>);
-                        impl VisitMut for AliasCalls<'_> {
-                            fn visit_mut_call_expr(&mut self, c: &mut ast::CallExpr) {
-                                if let ast::Callee::Expr(e) = &mut c.callee {
-                                    if let ast::Expr::Ident(i) = e.as_mut() {
-                                        if self.0.contains(i.sym.as_ref()) {
-                                            i.sym = "Function".into();
-                                        }
-                                    }
-                                }
-                                c.visit_mut_children_with(self);
-                            }
+            if let ast::Callee::Expr(e) = &mut call.callee
+                && let ast::Expr::Ident(i) = e.as_mut()
+                && let Some(f) = self.helpers.get(i.sym.as_ref())
+            {
+                let values: BTreeMap<_, _> = f
+                    .function
+                    .params
+                    .iter()
+                    .zip(&call.args)
+                    .filter_map(|(p, a)| {
+                        let ast::Pat::Ident(i) = &p.pat else {
+                            return None;
+                        };
+                        Some((
+                            i.id.sym.to_string(),
+                            crate::eval_classifier::const_string_of(&a.expr)?,
+                        ))
+                    })
+                    .collect();
+                let mut f = f.clone();
+                // Retain params so ordinary function lowering preserves
+                // call/return/try semantics. Only pure literal uses fold.
+                f.function.body.visit_mut_with(&mut Substitute(&values));
+                struct AliasCalls<'a>(&'a BTreeSet<String>);
+                impl VisitMut for AliasCalls<'_> {
+                    fn visit_mut_call_expr(&mut self, c: &mut ast::CallExpr) {
+                        if let ast::Callee::Expr(e) = &mut c.callee
+                            && let ast::Expr::Ident(i) = e.as_mut()
+                            && self.0.contains(i.sym.as_ref())
+                        {
+                            i.sym = "Function".into();
                         }
-                        f.function
-                            .body
-                            .visit_mut_with(&mut AliasCalls(&self.aliases));
-                        *e = Box::new(ast::Expr::Fn(f));
+                        c.visit_mut_children_with(self);
                     }
                 }
+                f.function
+                    .body
+                    .visit_mut_with(&mut AliasCalls(&self.aliases));
+                **e = ast::Expr::Fn(f);
             }
             call.visit_mut_children_with(self);
         }

@@ -104,7 +104,7 @@ pub(crate) fn classify(exe: &Path, dpkg_owns: bool) -> InstallChannel {
     // semantics, so a uniform split is both simpler and testable everywhere.
     let text = exe.to_string_lossy().replace('\\', "/");
     let components: Vec<&str> = text.split('/').filter(|c| !c.is_empty()).collect();
-    let has = |name: &str| components.iter().any(|c| *c == name);
+    let has = |name: &str| components.contains(&name);
 
     // Homebrew: everything lives under a Cellar, whatever the prefix is
     // (`/opt/homebrew` on Apple silicon, `/usr/local` on Intel,

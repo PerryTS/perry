@@ -520,7 +520,7 @@ fn buffered_readable<'s>(
         let _ = push_chunk(stream.get_nanbox_f64(), value);
     }
     let buffered = readable_hidden_chunks(stream.get_nanbox_f64()).expect("buffered chunks");
-    let copy = rooted_values(&scope, &[]);
+    let copy = rooted_values(scope, &[]);
     for value in array_values(buffered) {
         rooted_array_push_for_tests(&copy, f64::from_bits(value));
     }

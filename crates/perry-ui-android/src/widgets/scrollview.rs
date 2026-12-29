@@ -75,8 +75,8 @@ pub fn create() -> i64 {
                             b"create: JNI exception pending, describing:\0".as_ptr(),
                         );
                     }
-                    let _ = env.exception_describe();
-                    let _ = env.exception_clear();
+                    env.exception_describe();
+                    env.exception_clear();
                 }
                 panic!("Failed to create ScrollView: {:?}", e);
             }

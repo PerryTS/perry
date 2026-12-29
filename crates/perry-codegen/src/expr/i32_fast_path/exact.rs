@@ -273,21 +273,20 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, e: &Expr, width: Width) -> Result<Strin
     if let Expr::Binary {
         op, left, right, ..
     } = e
+        && chain_bits(ctx, e).is_some()
     {
-        if chain_bits(ctx, e).is_some() {
-            let l = lower(ctx, left, width)?;
-            let r = lower(ctx, right, width)?;
-            crate::verify_facts::zero_sign::absorb_int(ctx, e, ty, &l, &r);
-            let name = match op {
-                BinaryOp::Add => "add",
-                BinaryOp::Sub => "sub",
-                _ => "mul",
-            };
-            let blk = ctx.block();
-            let dst = blk.fresh_reg();
-            blk.emit_raw(format!("{dst} = {name} nsw {ty} {l}, {r}"));
-            return Ok(dst);
-        }
+        let l = lower(ctx, left, width)?;
+        let r = lower(ctx, right, width)?;
+        crate::verify_facts::zero_sign::absorb_int(ctx, e, ty, &l, &r);
+        let name = match op {
+            BinaryOp::Add => "add",
+            BinaryOp::Sub => "sub",
+            _ => "mul",
+        };
+        let blk = ctx.block();
+        let dst = blk.fresh_reg();
+        blk.emit_raw(format!("{dst} = {name} nsw {ty} {l}, {r}"));
+        return Ok(dst);
     }
     let Some((kind, _)) = leaf(ctx, e) else {
         anyhow::bail!("exact_sum: not an exact leaf");
@@ -417,26 +416,25 @@ fn lower_pair(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<(String, String)> {
     if let Expr::Binary {
         op, left, right, ..
     } = e
+        && chain_bits(ctx, e).is_some()
     {
-        if chain_bits(ctx, e).is_some() {
-            let (lk, ld) = lower_pair(ctx, left)?;
-            let (rk, rd) = lower_pair(ctx, right)?;
-            crate::verify_facts::zero_sign::absorb_int(ctx, e, I64, &lk, &rk);
-            let name = match op {
-                BinaryOp::Add => "add",
-                BinaryOp::Sub => "sub",
-                _ => "mul",
-            };
-            let blk = ctx.block();
-            let k = blk.fresh_reg();
-            blk.emit_raw(format!("{k} = {name} nsw i64 {lk}, {rk}"));
-            let d = match op {
-                BinaryOp::Add => blk.fadd(&ld, &rd),
-                BinaryOp::Sub => blk.fsub(&ld, &rd),
-                _ => blk.fmul(&ld, &rd),
-            };
-            return Ok((k, d));
-        }
+        let (lk, ld) = lower_pair(ctx, left)?;
+        let (rk, rd) = lower_pair(ctx, right)?;
+        crate::verify_facts::zero_sign::absorb_int(ctx, e, I64, &lk, &rk);
+        let name = match op {
+            BinaryOp::Add => "add",
+            BinaryOp::Sub => "sub",
+            _ => "mul",
+        };
+        let blk = ctx.block();
+        let k = blk.fresh_reg();
+        blk.emit_raw(format!("{k} = {name} nsw i64 {lk}, {rk}"));
+        let d = match op {
+            BinaryOp::Add => blk.fadd(&ld, &rd),
+            BinaryOp::Sub => blk.fsub(&ld, &rd),
+            _ => blk.fmul(&ld, &rd),
+        };
+        return Ok((k, d));
     }
     let Some((kind, _)) = leaf(ctx, e) else {
         anyhow::bail!("exact_sum: not an exact leaf");

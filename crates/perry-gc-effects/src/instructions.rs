@@ -420,10 +420,10 @@ impl<'a> Cfg<'a> {
             if [Flow::None, Flow::Call, Flow::Cond].contains(&kind) && b + 1 < starts.len() {
                 pred[b + 1].insert(b);
             }
-            if [Flow::Cond, Flow::Jump].contains(&kind) {
-                if let Some(t) = tgt.and_then(|t| addr_ix.get(&t)) {
-                    pred[block_of[*t]].insert(b);
-                }
+            if [Flow::Cond, Flow::Jump].contains(&kind)
+                && let Some(t) = tgt.and_then(|t| addr_ix.get(&t))
+            {
+                pred[block_of[*t]].insert(b);
             }
         }
         for p in &mut pred {
@@ -649,14 +649,13 @@ fn idiom(insns: &[Insn], i: usize, arch: Arch, fmt: Format) -> Option<&'static s
             if !["ldur", "ldr"].contains(&w.mn.as_str()) {
                 continue;
             }
-            if let Some(c) = rx!(r"^(x\d+), \[(x\d+), #0x17\]$").captures(&w.ops) {
-                if &c[1] == reg
-                    && near
-                        .iter()
-                        .any(|v| v.mn == "sub" && v.ops.ends_with(&format!(", {}, #0x1", &c[2])))
-                {
-                    return Some("io_error_drop");
-                }
+            if let Some(c) = rx!(r"^(x\d+), \[(x\d+), #0x17\]$").captures(&w.ops)
+                && &c[1] == reg
+                && near
+                    .iter()
+                    .any(|v| v.mn == "sub" && v.ops.ends_with(&format!(", {}, #0x1", &c[2])))
+            {
+                return Some("io_error_drop");
             }
         }
         if ins.mn.starts_with("bl")

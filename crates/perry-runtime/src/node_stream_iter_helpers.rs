@@ -162,10 +162,10 @@ pub(super) extern "C" fn ns_iter_to_array(
         return rejected_promise(err);
     }
     // An already-aborted signal rejects before consuming anything.
-    if let Some(sig) = effective_signal(this, opts) {
-        if signal_is_aborted(sig) {
-            return rejected_promise(abort_error());
-        }
+    if let Some(sig) = effective_signal(this, opts)
+        && signal_is_aborted(sig)
+    {
+        return rejected_promise(abort_error());
     }
     // Consume the stream TRULY ASYNCHRONOUSLY through its `[Symbol.asyncIterator]`
     // (the same pending-promise iterator `for await` uses): `js_array_from_async`
@@ -532,10 +532,10 @@ fn consume_stream(stream: f64, callback: f64, op: f64, initial: f64, opts: f64) 
     if let Some(err) = readable_hidden_error(stream) {
         return rejected_promise(err);
     }
-    if let Some(sig) = effective_signal(stream, opts) {
-        if signal_is_aborted(sig) {
-            return rejected_promise(abort_error());
-        }
+    if let Some(sig) = effective_signal(stream, opts)
+        && signal_is_aborted(sig)
+    {
+        return rejected_promise(abort_error());
     }
 
     let has_initial = op == CONSUME_OP_REDUCE && initial.to_bits() != TAG_UNDEFINED;

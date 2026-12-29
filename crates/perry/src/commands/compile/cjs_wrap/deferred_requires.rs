@@ -288,22 +288,20 @@ impl Visit for Requires {
                         || !matches!(arg.expr.as_ref(), ast::Expr::Lit(ast::Lit::Str(_)))
                 });
             }
-            if matches!(callee.as_ref(), ast::Expr::Ident(name) if name.sym == *"require") {
-                if let [arg] = call.args.as_slice() {
-                    if arg.spread.is_none() {
-                        if let ast::Expr::Lit(ast::Lit::Str(specifier)) = arg.expr.as_ref() {
-                            self.calls.push((
-                                call.span.lo.0,
-                                call.span.hi.0,
-                                specifier.value.to_string_lossy().into_owned(),
-                            ));
-                            self.sites
-                                .entry(specifier.value.to_string_lossy().into_owned())
-                                .and_modify(|deferred| *deferred &= self.deferred)
-                                .or_insert(self.deferred);
-                        }
-                    }
-                }
+            if matches!(callee.as_ref(), ast::Expr::Ident(name) if name.sym == *"require")
+                && let [arg] = call.args.as_slice()
+                && arg.spread.is_none()
+                && let ast::Expr::Lit(ast::Lit::Str(specifier)) = arg.expr.as_ref()
+            {
+                self.calls.push((
+                    call.span.lo.0,
+                    call.span.hi.0,
+                    specifier.value.to_string_lossy().into_owned(),
+                ));
+                self.sites
+                    .entry(specifier.value.to_string_lossy().into_owned())
+                    .and_modify(|deferred| *deferred &= self.deferred)
+                    .or_insert(self.deferred);
             }
         }
         call.visit_children_with(self);
@@ -345,11 +343,11 @@ impl Visit for Requires {
     }
 
     fn visit_var_declarator(&mut self, d: &ast::VarDeclarator) {
-        if !matches!(d.name, ast::Pat::Ident(_)) {
-            if let Some(ast::Expr::Call(call)) = d.init.as_deref() {
-                self.destructured_calls
-                    .push((call.span.lo.0, call.span.hi.0));
-            }
+        if !matches!(d.name, ast::Pat::Ident(_))
+            && let Some(ast::Expr::Call(call)) = d.init.as_deref()
+        {
+            self.destructured_calls
+                .push((call.span.lo.0, call.span.hi.0));
         }
         d.visit_children_with(self);
     }

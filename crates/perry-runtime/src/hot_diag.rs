@@ -815,10 +815,10 @@ pub(crate) fn recv_routes_armed() -> bool {
 /// [`RECV_ROUTES_ARMED`]); nothing otherwise.
 #[inline]
 pub(crate) fn recv_route_note_runtime(route: u32) {
-    if RECV_ROUTES_ARMED.load(Ordering::Relaxed) {
-        if let Some(counter) = RECV_ROUTES.get(route as usize) {
-            counter.fetch_add(1, Ordering::Relaxed);
-        }
+    if RECV_ROUTES_ARMED.load(Ordering::Relaxed)
+        && let Some(counter) = RECV_ROUTES.get(route as usize)
+    {
+        counter.fetch_add(1, Ordering::Relaxed);
     }
 }
 

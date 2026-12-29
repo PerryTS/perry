@@ -21,9 +21,8 @@ pub(super) unsafe fn finish_native_object(
             );
         });
     }
-    return object.with_const_ptr::<ObjectHeader, _>(|object| {
-        crate::value::js_nanbox_pointer(object as i64)
-    });
+    object
+        .with_const_ptr::<ObjectHeader, _>(|object| crate::value::js_nanbox_pointer(object as i64))
 }
 
 pub(super) unsafe fn apply_prototype(result: f64, proto: Option<crate::gc::RuntimeHandle<'_>>) {

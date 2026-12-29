@@ -205,15 +205,15 @@ pub(super) fn global_member_constructor_name(
         };
     }
 
-    if let Some(module_name) = ctx.lookup_builtin_module_alias(obj_name) {
-        if let Some(name) = module_constructor_name(module_name, Some(prop_name)) {
-            return Some(name);
-        }
+    if let Some(module_name) = ctx.lookup_builtin_module_alias(obj_name)
+        && let Some(name) = module_constructor_name(module_name, Some(prop_name))
+    {
+        return Some(name);
     }
-    if let Some((module_name, None)) = ctx.lookup_native_module(obj_name) {
-        if let Some(name) = module_constructor_name(module_name, Some(prop_name)) {
-            return Some(name);
-        }
+    if let Some((module_name, None)) = ctx.lookup_native_module(obj_name)
+        && let Some(name) = module_constructor_name(module_name, Some(prop_name))
+    {
+        return Some(name);
     }
     None
 }

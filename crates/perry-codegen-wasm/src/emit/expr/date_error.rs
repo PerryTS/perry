@@ -234,20 +234,13 @@ impl<'a> FuncEmitCtx<'a> {
                 self.emit_store_arg(func, 0, err);
                 self.emit_memcall(func, "error_message", 1);
             }
-            Expr::ErrorNewWithCause {
-                message, cause: _, ..
-            } => {
+            Expr::ErrorNewWithCause { message, .. } => {
                 // WASM stub: ignores cause, falls back to plain Error
                 self.emit_frame_begin(func, 1);
                 self.emit_store_arg(func, 0, message);
                 self.emit_memcall(func, "error_new", 1);
             }
-            Expr::ErrorNewWithOptions {
-                kind,
-                message,
-                options: _,
-                ..
-            } => {
+            Expr::ErrorNewWithOptions { kind, message, .. } => {
                 // WASM stub: ignores options/cause
                 self.emit_error_new_kind(func, *kind, message);
             }
@@ -256,10 +249,7 @@ impl<'a> FuncEmitCtx<'a> {
             Expr::ReferenceErrorNew(msg, _) => self.emit_error_new_kind(func, 3, msg),
             Expr::SyntaxErrorNew(msg, _) => self.emit_error_new_kind(func, 4, msg),
             Expr::AggregateErrorNew {
-                errors: _,
-                message,
-                options: _,
-                ..
+                errors: _, message, ..
             } => {
                 // WASM stub: alias to error_new (drops errors array)
                 self.emit_frame_begin(func, 1);

@@ -238,14 +238,13 @@ fn move_check_to_call_sites(ctx: &mut FnCtx<'_>, site: &GuardSite, safe: &dyn Fn
         let from = if b == site.block { site.inst } else { 0 };
         let mut calls = false;
         for inst in &blk.insts()[from.min(blk.insts().len())..] {
-            if let crate::inst::LlInst::Raw(text) = inst {
-                if text.contains("invoke")
+            if let crate::inst::LlInst::Raw(text) = inst
+                && (text.contains("invoke")
                     || text.contains("landingpad")
                     || text.contains("catchswitch")
-                    || text.contains("cleanuppad")
-                {
-                    return;
-                }
+                    || text.contains("cleanuppad"))
+            {
+                return;
             }
             calls |= inst_may_reenter(inst, safe);
         }
@@ -543,10 +542,11 @@ fn inst_may_reenter(inst: &crate::inst::LlInst, safe: &dyn Fn(&str) -> bool) -> 
 /// The check before a direct call from one `preserve_nonecc` recursion clone
 /// to another (`callee`), standing in for the entry check the callee skips.
 pub(crate) fn emit_stack_guard_before_clone_call(ctx: &mut FnCtx<'_>, callee: &str) {
-    if ctx.func.is_preserve_none() && ctx.func.reg_counter().callee_preserve_none(callee) {
-        if emit_check(ctx, Arm::RejoinsTheCall).is_some() {
-            keep_frames(ctx);
-        }
+    if ctx.func.is_preserve_none()
+        && ctx.func.reg_counter().callee_preserve_none(callee)
+        && emit_check(ctx, Arm::RejoinsTheCall).is_some()
+    {
+        keep_frames(ctx);
     }
 }
 

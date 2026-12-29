@@ -18,7 +18,7 @@ impl<'a> Gen<'a> {
     pub(super) fn walk_fields_body(&mut self, mi: u32, c: &'a Class) {
         // Field initializers run inside the constructor call: the shared
         // cell, which every catch reads.
-        let region = std::mem::replace(&mut self.m.gen_region, Some(self.thrown));
+        let region = self.m.gen_region.replace(self.thrown);
         self.walk_fields_body_region(mi, c);
         self.m.gen_region = region;
     }
@@ -327,5 +327,16 @@ impl<'a> Gen<'a> {
         let definite: Vec<Atom> = ph.definite.iter().map(|k| self.m.atom(k)).collect();
         self.m.fn_birth.insert(f, (birth, definite));
         self.fn_phase.insert(f, ph);
+    }
+
+    /// Rule FN-OWN (`ctor_phase::own_keys`).
+    pub(crate) fn note_fn_own(&mut self, f: FnIdx, params: &[perry_hir::Param], body: &[Stmt]) {
+        let (keys, reads) = crate::ctor_phase::own_keys(params, body, self.m.ns_pairs);
+        if keys.is_empty() {
+            return;
+        }
+        let mut atoms = |ks: Vec<String>| ks.iter().map(|k| self.m.atom(k)).collect();
+        let own = (atoms(keys), atoms(reads));
+        self.m.fn_own.insert(f, own);
     }
 }

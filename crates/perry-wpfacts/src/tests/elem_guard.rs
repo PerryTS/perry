@@ -30,8 +30,7 @@ fn hit(pf: &ProgramFacts) -> (Vec<String>, u16) {
     let s = pf
         .sites
         .iter()
-        .filter(|s| s.key == "hit" && s.is_call)
-        .last()
+        .rfind(|s| s.key == "hit" && s.is_call)
         .expect("the hit call");
     let mut r: Vec<String> = s
         .receivers
@@ -332,8 +331,7 @@ fn the_guard_keeps_nodes_out_of_the_for_in_rewrite() {
         let s = pf
             .sites
             .iter()
-            .filter(|s| s.key == key && s.is_call)
-            .last()
+            .rfind(|s| s.key == key && s.is_call)
             .expect("the call");
         assert_eq!(s.targets.len(), 1, "{key}: {:?}", s.targets);
         assert!(!s.top, "{key}");

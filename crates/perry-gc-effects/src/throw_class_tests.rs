@@ -96,7 +96,7 @@ fn own_operands_do_not_cross_calls_but_stored_operands_do() {
     let run = |ds: &[_]| {
         crate::throw_class::solve(&g, &vec![vec![]; 3], &[false; 3], &vec![None; 3], ds).unwrap()
     };
-    let r = run(&[own.clone()]);
+    let r = run(std::slice::from_ref(&own));
     assert_eq!(r.class[0], ThrowClass::Open);
     assert_eq!(r.own_unmapped[0].len(), 1);
     assert_eq!(r.class[1], ThrowClass::Passes);

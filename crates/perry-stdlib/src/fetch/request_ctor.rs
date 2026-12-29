@@ -90,10 +90,10 @@ pub unsafe extern "C" fn js_request_new(
         non_stream_body
     };
     let mut headers = headers::headers_store_of(headers_handle).unwrap_or_default();
-    if let Some(content_type) = form_data_content_type {
-        if !headers.has("content-type") {
-            headers.set("content-type", &content_type);
-        }
+    if let Some(content_type) = form_data_content_type
+        && !headers.has("content-type")
+    {
+        headers.set("content-type", &content_type);
     }
     // `signal` is a heap value the registry keeps (and the GC scanner in
     // `super::gc` roots), and defaulting it ALLOCATES an `AbortController` —

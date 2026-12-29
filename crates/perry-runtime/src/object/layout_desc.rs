@@ -2436,7 +2436,7 @@ fn descriptor_index(desc: *const PerryLayoutDesc) -> Option<u32> {
     let (start, end) = layout_bounds();
     let at = desc as usize;
     let size = std::mem::size_of::<PerryLayoutDesc>();
-    if at >= start && at < end && (at - start) % size == 0 {
+    if at >= start && at < end && (at - start).is_multiple_of(size) {
         Some(((at - start) / size) as u32)
     } else {
         literal_birth::literal_index(desc)

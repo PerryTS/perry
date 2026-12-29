@@ -208,12 +208,11 @@ pub(super) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> anyhow::Result<Opti
     // a literal whose layout has a slot for an added key stores into that
     // slot (`expr/family_slot.rs`), so the literal itself is born on the
     // layout; the records inside it keep the table.
-    if let Expr::New { class_name, .. } = expr {
-        if crate::layout_desc::family_add_of(class_name)
+    if let Expr::New { class_name, .. } = expr
+        && crate::layout_desc::family_add_of(class_name)
             .is_some_and(|add| matches!(add.presence, crate::layout_desc::AddPresence::Hole { .. }))
-        {
-            return Ok(None);
-        }
+    {
+        return Ok(None);
     }
     let mut descriptor = Descriptor::default();
     if descriptor.value(ctx, expr, 0).is_none() {

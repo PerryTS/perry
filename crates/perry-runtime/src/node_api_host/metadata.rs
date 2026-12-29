@@ -136,10 +136,10 @@ pub(crate) fn is_external_owner(owner: usize) -> bool {
 
 fn enqueue_metadata_finalizers(mut metadata: ObjectMetadata) {
     let mut callbacks = Vec::new();
-    if let Some(wrap) = metadata.wrap.take() {
-        if let Some(finalizer) = wrap.finalizer {
-            callbacks.push(finalizer);
-        }
+    if let Some(wrap) = metadata.wrap.take()
+        && let Some(finalizer) = wrap.finalizer
+    {
+        callbacks.push(finalizer);
     }
     if let Some(finalizer) = metadata.external_finalizer.take() {
         callbacks.push(finalizer);

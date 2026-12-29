@@ -578,15 +578,13 @@ fn expression(cx: &Cx, expr: &Expr) -> bool {
             if let Expr::PropertyGet {
                 object, property, ..
             } = callee.as_ref()
-            {
-                if matches!(property.as_str(), "search" | "match" | "matchAll") {
+                && matches!(property.as_str(), "search" | "match" | "matchAll") {
                     return args
                         .first()
                         .is_some_and(|pattern| coercion_needs_properties(module, pattern))
                         || expression(cx, object)
                         || args.iter().any(|e| expression(cx, e));
                 }
-            }
         }
         Expr::PropertyGet { property, .. } if producer_key(property) => return true,
         // A RegExp's flags, source and constructor are read by protocol

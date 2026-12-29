@@ -199,10 +199,10 @@ fn shallow_expr_at(e: &Expr, s: &mut Shallow, read: bool) {
             return;
         }
         Expr::IndexSet { object, index, .. } => {
-            if let (Expr::LocalGet(id), Some(len)) = (object.as_ref(), length_of(index)) {
-                if *id == len {
-                    s.appends.push(*id);
-                }
+            if let (Expr::LocalGet(id), Some(len)) = (object.as_ref(), length_of(index))
+                && *id == len
+            {
+                s.appends.push(*id);
             }
         }
         Expr::PutValueSet {
@@ -213,11 +213,11 @@ fn shallow_expr_at(e: &Expr, s: &mut Shallow, read: bool) {
         } => {
             if let (Expr::LocalGet(t), Some(len), Expr::LocalGet(r)) =
                 (target.as_ref(), length_of(key), receiver.as_ref())
+                && *t == len
+                && *r == len
             {
-                if *t == len && *r == len {
-                    s.appends.push(*t);
-                    s.appends.push(*r);
-                }
+                s.appends.push(*t);
+                s.appends.push(*r);
             }
         }
         Expr::ArrayPush { array_id, .. } => {
@@ -419,8 +419,8 @@ struct Model<'a> {
     sources: HashMap<u32, Shallow>,
 }
 
-fn record_lets_and_sources<'a>(
-    stmts: &[&'a Stmt],
+fn record_lets_and_sources(
+    stmts: &[&Stmt],
     m_lets: &mut HashMap<u32, usize>,
     sources: &mut HashMap<u32, Shallow>,
 ) {
@@ -497,12 +497,11 @@ impl<'a> Model<'a> {
                     if let Stmt::Expr(
                         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. },
                     ) = st
+                        && let Expr::FuncRef(id) = callee.as_ref()
+                        && args.is_empty()
+                        && chunks.contains_key(id)
                     {
-                        if let Expr::FuncRef(id) = callee.as_ref() {
-                            if args.is_empty() && chunks.contains_key(id) {
-                                out.insert(*id, owner);
-                            }
-                        }
+                        out.insert(*id, owner);
                     }
                 }
             };
@@ -854,19 +853,19 @@ fn initializer_kind(m: &Model<'_>, init: &Expr) -> Option<HirType> {
     if let Some(class) = crate::collectors::spec_abi_sites::typed_array_new_class(init) {
         return Some(HirType::Named(class.to_string()));
     }
-    if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = init {
-        if let Expr::Closure {
+    if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = init
+        && let Expr::Closure {
             params,
             body,
             is_async: false,
             is_generator: false,
             ..
         } = callee.as_ref()
-        {
-            if args.is_empty() && params.is_empty() && iife_returns_array(m, body) {
-                return Some(array);
-            }
-        }
+        && args.is_empty()
+        && params.is_empty()
+        && iife_returns_array(m, body)
+    {
+        return Some(array);
     }
     None
 }
@@ -1009,10 +1008,10 @@ fn order_verdict(
                 if Some(n) == body {
                     return true;
                 }
-                if let Some(owner) = m.chunk_owner.get(&n) {
-                    if *owner == body {
-                        return true;
-                    }
+                if let Some(owner) = m.chunk_owner.get(&n)
+                    && *owner == body
+                {
+                    return true;
                 }
                 match m.nodes.get(&n).and_then(|node| node.parent) {
                     Some(p) => n = p,
@@ -1179,13 +1178,12 @@ pub(crate) fn collect(hir: &Module) -> DefiniteInit {
                             init,
                             ..
                         } = s2
+                            && lid == id
                         {
-                            if lid == id {
-                                if i < k && is_seed(init) {
-                                    seed_name = Some(name);
-                                } else {
-                                    seeds_only = false;
-                                }
+                            if i < k && is_seed(init) {
+                                seed_name = Some(name);
+                            } else {
+                                seeds_only = false;
                             }
                         }
                     }
@@ -1242,20 +1240,20 @@ pub(crate) fn collect(hir: &Module) -> DefiniteInit {
                     module_uses(&m, v)
                 );
             }
-            if verdict == Verdict::Proven {
-                if let Some(kind) = kind {
-                    out.kinds.insert(v, kind);
-                    let mut declaring: HashSet<Option<u32>> = HashSet::new();
-                    declaring.insert(body);
-                    for (chunk, owner) in &m.chunk_owner {
-                        if *owner == body {
-                            declaring.insert(Some(*chunk));
-                        }
+            if verdict == Verdict::Proven
+                && let Some(kind) = kind
+            {
+                out.kinds.insert(v, kind);
+                let mut declaring: HashSet<Option<u32>> = HashSet::new();
+                declaring.insert(body);
+                for (chunk, owner) in &m.chunk_owner {
+                    if *owner == body {
+                        declaring.insert(Some(*chunk));
                     }
-                    out.declaring.insert(v, declaring);
-                    if is_confined {
-                        out.confined.insert(v);
-                    }
+                }
+                out.declaring.insert(v, declaring);
+                if is_confined {
+                    out.confined.insert(v);
                 }
             }
         }

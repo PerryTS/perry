@@ -440,16 +440,16 @@ impl Census {
             }
             return;
         }
-        if let Some(pass1) = self.pass1.as_ref() {
-            if pass1.binary_search(&(header as usize)).is_err() {
-                // Marked only after mark propagation finished: retained by
-                // block persistence, unreachable from the roots.
-                self.space_late[space].add(size);
-                if t <= GC_TYPE_MAX as usize {
-                    self.type_late[t].add(size);
-                }
-                return;
+        if let Some(pass1) = self.pass1.as_ref()
+            && pass1.binary_search(&(header as usize)).is_err()
+        {
+            // Marked only after mark propagation finished: retained by
+            // block persistence, unreachable from the roots.
+            self.space_late[space].add(size);
+            if t <= GC_TYPE_MAX as usize {
+                self.type_late[t].add(size);
             }
+            return;
         }
         self.space_live[space].add(size);
         crate::snap_census::census_live(header.cast(), obj_type, size);

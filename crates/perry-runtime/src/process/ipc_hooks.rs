@@ -25,15 +25,11 @@ pub(crate) fn process_ipc_property(property: &str) -> Option<f64> {
             _ => {}
         }
     }
-    PROCESS_IPC_PROPERTY
-        .get()
-        .map_or_else(|| None, |run| run(property))
+    PROCESS_IPC_PROPERTY.get().and_then(|run| run(property))
 }
 static PROCESS_IPC_NOTE_LISTENER: Hook<fn(&str) -> ()> = Hook::empty();
-pub(crate) fn process_ipc_note_listener(event: &str) -> () {
-    PROCESS_IPC_NOTE_LISTENER
-        .get()
-        .map_or_else(|| (), |run| run(event))
+pub(crate) fn process_ipc_note_listener(event: &str) {
+    PROCESS_IPC_NOTE_LISTENER.get().map_or((), |run| run(event))
 }
 static JS_PROCESS_IPC_DRAIN: Hook<extern "C" fn() -> i32> = Hook::empty();
 #[unsafe(no_mangle)]
@@ -76,9 +72,7 @@ pub(crate) fn process_ipc_disconnect_call() -> f64 {
 }
 static PROCESS_IPC_SEND_RAW_JSON: Hook<fn(&str) -> bool> = Hook::empty();
 pub(crate) fn process_ipc_send_raw_json(json: &str) -> bool {
-    PROCESS_IPC_SEND_RAW_JSON
-        .get()
-        .map_or_else(|| false, |run| run(json))
+    PROCESS_IPC_SEND_RAW_JSON.get().is_some_and(|run| run(json))
 }
 pub(super) fn install() {
     #[cfg(unix)]

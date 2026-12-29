@@ -173,23 +173,21 @@ pub(super) fn server_options(opts: f64) -> (Http2SettingsState, bool, ResetBudge
     let mut allow_http1 = false;
     let mut resets = ResetBudget::default();
     let value = perry_ffi::JsValue::from_bits(opts.to_bits());
-    if value.is_pointer() {
-        if let Some(json) = perry_ffi::json_stringify(value) {
-            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&json) {
-                if let Some(inner) = parsed.get("settings") {
-                    settings.apply_json(inner);
-                }
-                allow_http1 = parsed
-                    .get("allowHTTP1")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-                // As in Node, one without the other has no effect.
-                let limit = |name| Some(parsed.get(name)?.as_f64()?.max(1.0) as u64);
-                if let Some((burst, rate)) = limit("streamResetBurst").zip(limit("streamResetRate"))
-                {
-                    resets = ResetBudget::new(burst, rate);
-                }
-            }
+    if value.is_pointer()
+        && let Some(json) = perry_ffi::json_stringify(value)
+        && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&json)
+    {
+        if let Some(inner) = parsed.get("settings") {
+            settings.apply_json(inner);
+        }
+        allow_http1 = parsed
+            .get("allowHTTP1")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        // As in Node, one without the other has no effect.
+        let limit = |name| Some(parsed.get(name)?.as_f64()?.max(1.0) as u64);
+        if let Some((burst, rate)) = limit("streamResetBurst").zip(limit("streamResetRate")) {
+            resets = ResetBudget::new(burst, rate);
         }
     }
     (settings, allow_http1, resets)

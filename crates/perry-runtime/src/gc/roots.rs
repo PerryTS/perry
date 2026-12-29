@@ -1100,10 +1100,10 @@ impl<'a> RuntimeRootVisitor<'a> {
 
     #[inline]
     pub(super) fn record_source_scan_bits(&mut self, bits: u64) {
-        if super::full_trace::handle_trace_active() {
-            if let RuntimeRootVisitMode::Mark { valid_ptrs } = &self.mode {
-                super::full_trace::observe_handle(bits, valid_ptrs);
-            }
+        if super::full_trace::handle_trace_active()
+            && let RuntimeRootVisitMode::Mark { valid_ptrs } = &self.mode
+        {
+            super::full_trace::observe_handle(bits, valid_ptrs);
         }
         if let Some(stats) = self.root_source_stats {
             unsafe {
@@ -1627,10 +1627,10 @@ pub(super) fn mark_mutable_root_slots_step(
 
             let bits = slot.read();
             record_mutable_slot_scan_source(slot, bits, valid_ptrs, &mut root_sources);
-            if matches!(slot.kind, MutableRootSlotKind::ShadowStack) {
-                if let Some(stats) = shadow_stats.as_mut() {
-                    stats.record_scan(bits);
-                }
+            if matches!(slot.kind, MutableRootSlotKind::ShadowStack)
+                && let Some(stats) = shadow_stats.as_mut()
+            {
+                stats.record_scan(bits);
             }
             if bits != 0 {
                 mark_mutable_slot(slot, bits, valid_ptrs);
@@ -1752,10 +1752,10 @@ pub(super) fn mark_mutable_root_slots(
     let native_stack_walk = visit_mutable_root_slots(|slot| unsafe {
         let bits = slot.read();
         record_mutable_slot_scan_source(slot, bits, valid_ptrs, &mut root_sources);
-        if matches!(slot.kind, MutableRootSlotKind::ShadowStack) {
-            if let Some(stats) = shadow_stats.as_mut() {
-                stats.record_scan(bits);
-            }
+        if matches!(slot.kind, MutableRootSlotKind::ShadowStack)
+            && let Some(stats) = shadow_stats.as_mut()
+        {
+            stats.record_scan(bits);
         }
         if bits == 0 {
             return;
@@ -1957,12 +1957,11 @@ pub(super) extern "C" fn perry_ffi_mark_root(value: f64, ctx: *mut c_void) {
     }
     if let Some(bytes) =
         mark_copy_only_scanner_bits(value.to_bits(), valid_ptrs, ctx.pin_discoveries)
+        && !ctx.legacy_stats.is_null()
     {
-        if !ctx.legacy_stats.is_null() {
-            unsafe {
-                (*ctx.legacy_stats).pinned_roots += 1;
-                (*ctx.legacy_stats).pinned_bytes += bytes;
-            }
+        unsafe {
+            (*ctx.legacy_stats).pinned_roots += 1;
+            (*ctx.legacy_stats).pinned_bytes += bytes;
         }
     }
 }

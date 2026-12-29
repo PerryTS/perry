@@ -85,13 +85,12 @@ pub(super) fn classify_eager_modules(ctx: &mut CompilationContext, entry_path: &
                 }
             }
             for src in reexport_sources {
-                if let Some((resolved_path, _)) = resolve_import_with_context(&src, path, ctx) {
-                    if ctx.native_modules.contains_key(&resolved_path)
-                        && !eager.contains(&resolved_path)
-                    {
-                        eager.insert(resolved_path);
-                        changed = true;
-                    }
+                if let Some((resolved_path, _)) = resolve_import_with_context(&src, path, ctx)
+                    && ctx.native_modules.contains_key(&resolved_path)
+                    && !eager.contains(&resolved_path)
+                {
+                    eager.insert(resolved_path);
+                    changed = true;
                 }
             }
         }
@@ -321,14 +320,12 @@ pub(super) fn topo_sort_non_entry_modules(
                 perry_hir::Export::NamespaceReExport { source, .. } => Some(source),
                 perry_hir::Export::Named { .. } => None,
             };
-            if let Some(src) = source {
-                if let Some((resolved_path, _)) = resolve_import_with_context(src, path, ctx) {
-                    if resolved_path != *entry_path
-                        && ctx.native_modules.contains_key(&resolved_path)
-                    {
-                        module_deps.push((resolved_path, src.as_str()));
-                    }
-                }
+            if let Some(src) = source
+                && let Some((resolved_path, _)) = resolve_import_with_context(src, path, ctx)
+                && resolved_path != *entry_path
+                && ctx.native_modules.contains_key(&resolved_path)
+            {
+                module_deps.push((resolved_path, src.as_str()));
             }
         }
         deps.insert(

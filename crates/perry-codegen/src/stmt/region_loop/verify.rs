@@ -136,10 +136,10 @@ pub(super) fn verify(
             }
         }
         for succ in successors(&blocks[b]) {
-            if let Some(&nb) = by_label.get(succ.as_str()) {
-                if in_f(nb) {
-                    work.push((nb, s));
-                }
+            if let Some(&nb) = by_label.get(succ.as_str())
+                && in_f(nb)
+            {
+                work.push((nb, s));
             }
         }
     }

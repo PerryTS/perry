@@ -73,41 +73,42 @@ pub(crate) fn emit_stack(
             mutations,
             None,
         )],
-        Some(_) => vec![format!(
+        Some(_) => vec![
             "// children arg wasn't an array literal — Phase 2 v1.5 limitation\n\
              Text('[non-array children]').fontSize(16).fontColor('#888888')"
-        )],
+                .to_string(),
+        ],
         None => vec![],
     };
 
     // Issue #408 — fold AddChild + ClearChildren mutations.
-    if let Some(id) = local_hint {
-        if let Some(muts) = mutations.get(&id) {
-            // ClearChildren at the unconditional level wipes the explicit
-            // children list emitted from the constructor's `Array(children)`.
-            // We approximate this by checking the mutation list for any
-            // unconditional ClearChildren — if found, drop existing children.
-            let has_unconditional_clear = muts
-                .iter()
-                .any(|e| matches!(e.mutation, Mutation::ClearChildren) && e.condition.is_none());
-            if has_unconditional_clear {
-                children.clear();
-            }
-            let extra = emit_mutation_children(
-                muts,
-                bindings,
-                depth + 1,
-                callbacks,
-                text_slots,
-                arkts_locals,
-                classes,
-                state_registry,
-                lazy_sources,
-                extras,
-                mutations,
-            );
-            children.extend(extra);
+    if let Some(id) = local_hint
+        && let Some(muts) = mutations.get(&id)
+    {
+        // ClearChildren at the unconditional level wipes the explicit
+        // children list emitted from the constructor's `Array(children)`.
+        // We approximate this by checking the mutation list for any
+        // unconditional ClearChildren — if found, drop existing children.
+        let has_unconditional_clear = muts
+            .iter()
+            .any(|e| matches!(e.mutation, Mutation::ClearChildren) && e.condition.is_none());
+        if has_unconditional_clear {
+            children.clear();
         }
+        let extra = emit_mutation_children(
+            muts,
+            bindings,
+            depth + 1,
+            callbacks,
+            text_slots,
+            arkts_locals,
+            classes,
+            state_registry,
+            lazy_sources,
+            extras,
+            mutations,
+        );
+        children.extend(extra);
     }
 
     let inner_indent = "    ".repeat(depth + 1);

@@ -109,7 +109,7 @@ pub(super) fn class_declaration_globals(
     let mut out = Vec::new();
     for &(cid, class) in local_classes {
         let method_symbol =
-            |name: &str| crate::symbol_names::method(&module_prefix, &class.name, &name);
+            |name: &str| crate::symbol_names::method(module_prefix, &class.name, name);
         let named = |name: &str| {
             strings.lookup(name).map(|e| {
                 let utf8 = std::str::from_utf8(&e.bytes).is_ok();

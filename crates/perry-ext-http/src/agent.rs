@@ -1162,7 +1162,7 @@ mod tests {
         let handle = unsafe { js_http_agent_new(f64::from_bits(TAG_UNDEFINED)) };
         let agent = get_handle_mut::<AgentHandle>(handle).expect("handle should resolve");
         assert!(agent.protocol.is_none() && !agent.secure);
-        assert_eq!(agent.keep_alive, false);
+        assert!(!agent.keep_alive);
         assert_eq!(agent.keep_alive_msecs, 1000.0);
         assert_eq!(agent.agent_keep_alive_timeout_buffer, 1000.0);
         assert!(agent.max_sockets.is_infinite());

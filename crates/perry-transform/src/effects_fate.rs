@@ -453,10 +453,10 @@ impl Fates {
             }
             bodies.extend(u.functions.iter().map(|f| (fn_key(u.unit, f.id), *f)));
             for class in &u.classes {
-                if class.is_literal_shape() {
-                    if let Some(k) = &class.constructor {
-                        literal.insert(fn_key(u.unit, k.id));
-                    }
+                if class.is_literal_shape()
+                    && let Some(k) = &class.constructor
+                {
+                    literal.insert(fn_key(u.unit, k.id));
                 }
                 if let Some(ctor) = &class.constructor {
                     bodies.push((fn_key(u.unit, ctor.id), ctor));
@@ -908,13 +908,12 @@ impl<'e> Walk<'_, 'e> {
     /// calls its `valueOf`/`toString`/`Symbol.toPrimitive`): a binding the
     /// proof says holds only Numbers drops, anything else is walked.
     fn converted(&mut self, parent: &'e Expr, e: &'e Expr) {
-        if let Expr::LocalGet(id) = e {
-            if let Some(s) = self.param(*id) {
-                if let Some(p) = self.proof.primitive(self.func, *id) {
-                    self.raise(s, Fate::Dropped, p);
-                    return;
-                }
-            }
+        if let Expr::LocalGet(id) = e
+            && let Some(s) = self.param(*id)
+            && let Some(p) = self.proof.primitive(self.func, *id)
+        {
+            self.raise(s, Fate::Dropped, p);
+            return;
         }
         self.sub(parent, e);
     }
@@ -965,10 +964,10 @@ impl<'e> Walk<'_, 'e> {
     }
 
     fn expr(&mut self, e: &'e Expr) {
-        if let Some(call) = perry_hir::folded_call::folded_call(e) {
-            if let Some((ts, p)) = self.proof.folded(self.func, &call) {
-                return self.folded_call(e, &call, &ts, p);
-            }
+        if let Some(call) = perry_hir::folded_call::folded_call(e)
+            && let Some((ts, p)) = self.proof.folded(self.func, &call)
+        {
+            return self.folded_call(e, &call, &ts, p);
         }
         match e {
             Expr::LocalGet(id) => {
@@ -1210,7 +1209,7 @@ impl<'e> Walk<'_, 'e> {
             let mut f = self.known.call_arg(ts, i);
             f.raise(Fate::Dropped, p, None);
             let why = self.known_why(ts, f.fate);
-            self.argument(e, *a, f, why);
+            self.argument(e, a, f, why);
         }
     }
 
@@ -1359,10 +1358,10 @@ fn callees(
                 }
             }
             _ => {
-                if let Some(call) = perry_hir::folded_call::folded_call(e) {
-                    if let Some((ts, _)) = proof.folded(key, &call) {
-                        ts.into_iter().for_each(&mut *out);
-                    }
+                if let Some(call) = perry_hir::folded_call::folded_call(e)
+                    && let Some((ts, _)) = proof.folded(key, &call)
+                {
+                    ts.into_iter().for_each(&mut *out);
                 }
             }
         }

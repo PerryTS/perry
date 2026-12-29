@@ -189,10 +189,10 @@ fn refresh_active_callbacks() {
     let focused = FOCUSED_WIDGET.with(|c| c.get());
 
     let pick = |map: &RefCell<HashMap<i64, f64>>, app: f64| -> f64 {
-        if focused != 0 {
-            if let Some(cb) = map.borrow().get(&focused).copied() {
-                return cb;
-            }
+        if focused != 0
+            && let Some(cb) = map.borrow().get(&focused).copied()
+        {
+            return cb;
         }
         app
     };

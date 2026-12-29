@@ -218,17 +218,16 @@ unsafe fn class_receiver_after_regular(
     // A family object: its layout's index answers, and a slot holding the
     // hole is an absent key.
     let family = crate::object::layout_desc::family_own_key_hashed(obj, method_bytes, key.hash);
-    if let Some(Some((_, slot))) = family {
-        if crate::object::field_get_set::object_field_at_with_live(
+    if let Some(Some((_, slot))) = family
+        && crate::object::field_get_set::object_field_at_with_live(
             obj,
             slot,
             descriptor.live_inline_slot_count,
         )
         .bits()
             != crate::value::TAG_HOLE
-        {
-            return None;
-        }
+    {
+        return None;
     }
     if !keys.is_null() && family.is_none() {
         let keys_ptr = keys as usize;
@@ -603,16 +602,16 @@ pub unsafe extern "C-unwind" fn js_call_late_own_value(
         && crate::closure::is_closure_ptr((v & crate::value::POINTER_MASK) as usize)
     {
         let closure = (v & crate::value::POINTER_MASK) as *const crate::closure::ClosureHeader;
-        if let Some(info) = (*closure).info.as_ref() {
-            if info.flags & crate::codegen_abi::FN_COMPILED_BODY != 0 {
-                return compiled_target::enter_compiled_body(
-                    closure,
-                    info,
-                    crate::closure::JsThis::from_f64(object),
-                    args_ptr,
-                    args_len,
-                );
-            }
+        if let Some(info) = (*closure).info.as_ref()
+            && info.flags & crate::codegen_abi::FN_COMPILED_BODY != 0
+        {
+            return compiled_target::enter_compiled_body(
+                closure,
+                info,
+                crate::closure::JsThis::from_f64(object),
+                args_ptr,
+                args_len,
+            );
         }
     }
     js_native_call_method_by_id(object, method_id, args_ptr, args_len)
@@ -963,12 +962,12 @@ pub unsafe extern "C-unwind" fn js_native_call_method_nullsafe(
     // POINTER_TAG word is never a handle.
     if args_len == 0 && !method_name_ptr.is_null() && v.is_handle() {
         let handle = crate::value::js_nanbox_get_pointer(object);
-        if crate::value::addr_class::is_handle_band(handle as usize) {
-            if let Some(dispatch) = crate::object::handle_property_dispatch() {
-                let value = dispatch(handle, method_name_ptr as *const u8, method_name_len);
-                if value.to_bits() != crate::value::TAG_UNDEFINED {
-                    return value;
-                }
+        if crate::value::addr_class::is_handle_band(handle as usize)
+            && let Some(dispatch) = crate::object::handle_property_dispatch()
+        {
+            let value = dispatch(handle, method_name_ptr as *const u8, method_name_len);
+            if value.to_bits() != crate::value::TAG_UNDEFINED {
+                return value;
             }
         }
     }
@@ -1165,24 +1164,24 @@ unsafe fn native_call_method_tower_keyed(
     // looks a method up by its string name, since no receiver but an ordinary
     // object has one under these (`disposal`).
     let mut object = object;
-    if method_name_len >= disposal::SHORTEST_NAME {
-        if let Some(name) = disposal::using_call_name(key.bytes) {
-            let scope = crate::gc::RuntimeHandleScope::new();
-            let object_handle = scope.root_nanbox_f64(object);
-            if let Some(result) =
-                disposal::try_using_call(object_handle.get_nanbox_f64(), name, args_ptr, args_len)
-            {
-                return result;
-            }
-            // The lookup can run a getter: the receiver is re-read, and the
-            // name is the static one, since a computed key's bytes can move.
-            object = object_handle.get_nanbox_f64();
-            key = class_holder::MethodKey {
-                callee_text: key.callee_text,
-                ..class_holder::MethodKey::bytes(name)
-            };
-            method_name_ptr = name.as_ptr().cast();
+    if method_name_len >= disposal::SHORTEST_NAME
+        && let Some(name) = disposal::using_call_name(key.bytes)
+    {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let object_handle = scope.root_nanbox_f64(object);
+        if let Some(result) =
+            disposal::try_using_call(object_handle.get_nanbox_f64(), name, args_ptr, args_len)
+        {
+            return result;
         }
+        // The lookup can run a getter: the receiver is re-read, and the
+        // name is the static one, since a computed key's bytes can move.
+        object = object_handle.get_nanbox_f64();
+        key = class_holder::MethodKey {
+            callee_text: key.callee_text,
+            ..class_holder::MethodKey::bytes(name)
+        };
+        method_name_ptr = name.as_ptr().cast();
     }
     // The name is validated once; the arms below ask for its text again.
     key.text = key.text();
@@ -1193,55 +1192,51 @@ unsafe fn native_call_method_tower_keyed(
     let is_cell = JSValue::from_bits(object.to_bits()).is_pointer();
     // An own member of a native namespace (`process.cwd()` on a value): one
     // read of the member, then its call. No probe below claims such a receiver.
-    if let (true, Some(name)) = (is_cell, key.text) {
-        if let Some(result) =
+    if let (true, Some(name)) = (is_cell, key.text)
+        && let Some(result) =
             super::native_module::try_namespace_member_call(object, name, args_ptr, args_len)
-        {
-            return result;
-        }
+    {
+        return result;
     }
     // A builtin method of a plain Node Buffer (`buffer_dispatch`): no probe
     // below claims such a receiver, and each costs more than the method.
-    if let (true, Some(name)) = (is_cell, key.text) {
-        if let Some(result) =
+    if let (true, Some(name)) = (is_cell, key.text)
+        && let Some(result) =
             super::buffer_dispatch::try_plain_buffer_method(object, &key, name, args_ptr, args_len)
-        {
-            return result;
-        }
+    {
+        return result;
     }
     // R-DECL-CALL: a builtin method of a typed array on its declared chain
     // (`typed_array_chain::try_declared_chain_call`): as for the plain Buffer
     // above, no probe below claims such a receiver.
-    if let (true, Some(name)) = (is_cell, key.text) {
-        if let Some(result) = super::typed_array_chain::try_declared_chain_call(
+    if let (true, Some(name)) = (is_cell, key.text)
+        && let Some(result) = super::typed_array_chain::try_declared_chain_call(
             object, &key, name, args_ptr, args_len,
-        ) {
-            return result;
-        }
+        )
+    {
+        return result;
     }
     // A name of `%Object.prototype%` on a Promise, an Error, a typed array or a
     // byte view: one lookup on the receiver's real chain, then the call. Every
     // probe below would repeat a part of that lookup.
-    if is_cell {
-        if let Some(result) = object_proto::call_object_proto_name(object, &key, args_ptr, args_len)
-        {
-            return result;
-        }
+    if is_cell
+        && let Some(result) = object_proto::call_object_proto_name(object, &key, args_ptr, args_len)
+    {
+        return result;
     }
     if !method_name_ptr.is_null() && method_name_len > 0 {
         let method_name_bytes =
             std::slice::from_raw_parts(method_name_ptr as *const u8, method_name_len);
-        if method_name_bytes.starts_with(b"#<perry:private-member:") {
-            if let Ok(storage_name) = std::str::from_utf8(method_name_bytes) {
-                if let Some(result) = super::field_get_set::private_member_call_by_name(
-                    object,
-                    storage_name,
-                    args_ptr,
-                    args_len,
-                ) {
-                    return result;
-                }
-            }
+        if method_name_bytes.starts_with(b"#<perry:private-member:")
+            && let Ok(storage_name) = std::str::from_utf8(method_name_bytes)
+            && let Some(result) = super::field_get_set::private_member_call_by_name(
+                object,
+                storage_name,
+                args_ptr,
+                args_len,
+            )
+        {
+            return result;
         }
     }
     // A function object on its base Function shape: the key's slot on the
@@ -1283,12 +1278,12 @@ unsafe fn native_call_method_tower_keyed(
     // [[Prototype]] its shape or its own link names): ONE walk of the shapes
     // from the receiver names the holder and the slot (`class_holder`), for a
     // receiver whose per-object state the tower's probes would not act on.
-    if !method_name_ptr.is_null() && method_name_len > 0 {
-        if let Some(result) =
+    if !method_name_ptr.is_null()
+        && method_name_len > 0
+        && let Some(result) =
             class_holder::try_class_holder_fast_dispatch(object, &key, args_ptr, args_len)
-        {
-            return result;
-        }
+    {
+        return result;
     }
     // #10522: `t.unref()` & co. on a pristine timer handle; the guard proves the
     // tower would resolve the family's own native method (`timer::handle_object`).
@@ -1547,16 +1542,16 @@ unsafe fn native_call_method_tower_keyed(
             let method_name = kept.as_str();
             // A method the program REPLACED on the instance (`h.record = f` on a
             // histogram) wins over the native one, as every read of it does.
-            if let Some(module) = crate::object::native_module::read_native_module_name(ns_ptr) {
-                if let Some(result) = namespace_override::call_native_namespace_override(
+            if let Some(module) = crate::object::native_module::read_native_module_name(ns_ptr)
+                && let Some(result) = namespace_override::call_native_namespace_override(
                     &root_scope,
                     object(),
                     module,
                     method_name,
                     &refreshed_args(),
-                ) {
-                    return result;
-                }
+                )
+            {
+                return result;
             }
             // Re-read: the override probe above can allocate (and so move the
             // instance).
@@ -1607,12 +1602,10 @@ unsafe fn native_call_method_tower_keyed(
     if matches!(
         method_name,
         "pop" | "shift" | "push" | "unshift" | "reverse" | "splice" | "sort" | "concat"
-    ) {
-        if let Some(result) =
-            crate::array::try_object_arraylike_mutator(object(), method_name, args_ptr, args_len)
-        {
-            return result;
-        }
+    ) && let Some(result) =
+        crate::array::try_object_arraylike_mutator(object(), method_name, args_ptr, args_len)
+    {
+        return result;
     }
     // `class X extends Array` — inherited *read* Array methods
     // (`map`/`filter`/`join`/`at`/`indexOf`/`forEach`/`reduce`/…). The mutator
@@ -1686,12 +1679,10 @@ unsafe fn native_call_method_tower_keyed(
             | "slice"
             | "sort"
             | "concat"
-    ) {
-        if let Some(result) =
-            crate::array::try_array_proto_chain_method(object(), method_name, args_ptr, args_len)
-        {
-            return result;
-        }
+    ) && let Some(result) =
+        crate::array::try_array_proto_chain_method(object(), method_name, args_ptr, args_len)
+    {
+        return result;
     }
     // #4795: dynamic dispatch for `DisposableStack` / `AsyncDisposableStack`
     // instance methods. The codegen fast path handles statically-typed stack
@@ -1710,12 +1701,10 @@ unsafe fn native_call_method_tower_keyed(
             | "disposeAsync"
             | "@@__perry_wk_dispose"
             | "@@__perry_wk_asyncDispose"
-    ) {
-        if let Some(result) =
-            try_disposable_stack_method_dispatch(object(), method_name, args_ptr, args_len)
-        {
-            return result;
-        }
+    ) && let Some(result) =
+        try_disposable_stack_method_dispatch(object(), method_name, args_ptr, args_len)
+    {
+        return result;
     }
 
     {
@@ -1881,16 +1870,16 @@ unsafe fn native_call_method_tower_keyed(
                 super::field_get_set::private_member_get_by_name(receiver.as_pointer(), key_string)
             })
             .flatten();
-        if let Some(field) = field {
-            if super::method_call::member_value_is_callable(field) {
-                let args = refreshed_args();
-                return crate::closure::native_call_value_this(
-                    field,
-                    crate::closure::JsThis::from_f64(object()),
-                    args.as_ptr(),
-                    args.len(),
-                );
-            }
+        if let Some(field) = field
+            && super::method_call::member_value_is_callable(field)
+        {
+            let args = refreshed_args();
+            return crate::closure::native_call_value_this(
+                field,
+                crate::closure::JsThis::from_f64(object()),
+                args.as_ptr(),
+                args.len(),
+            );
         }
     }
     // #4661 follow-up: a *fused* method call `proxy.method(args)` on a Proxy
@@ -1985,16 +1974,17 @@ unsafe fn native_call_method_tower_keyed(
     // chain the program has not written (`written::view_state`).
     use super::typed_array_chain::written::{ViewState, view_state};
     let view = view_state(object(), method_name);
-    if jsval().is_pointer() && view != ViewState::Declared {
-        if let Some(result) = crate::object::own_override::call_own_user_method(
+    if jsval().is_pointer()
+        && view != ViewState::Declared
+        && let Some(result) = crate::object::own_override::call_own_user_method(
             object,
             method_name,
             // SAFETY: a call site's callee text is a static NUL-terminated string.
             unsafe { key.callee_text() },
             refreshed_args,
-        ) {
-            return result;
-        }
+        )
+    {
+        return result;
     }
 
     // A typed array or Buffer whose prototype chain the program has written, or
@@ -2003,10 +1993,10 @@ unsafe fn native_call_method_tower_keyed(
     // `F.prototype` (OrdinaryCreateFromConstructor), a relinked view) does
     // not read its kind's builtins, and the kind dispatchers below answer by
     // NAME: the call is `Call(Get(recv, name), recv, args)`.
-    if view == ViewState::Ask {
-        if let Some(result) = byte_view_member_call(object(), &key, method_name, refreshed_args) {
-            return result;
-        }
+    if view == ViewState::Ask
+        && let Some(result) = byte_view_member_call(object(), &key, method_name, refreshed_args)
+    {
+        return result;
     }
 
     // (The Object.prototype names of a Promise, an Error, a typed array and a
@@ -2071,12 +2061,11 @@ unsafe fn native_call_method_tower_keyed(
         return r;
     }
 
-    if jsval().is_pointer() {
-        if let Some(r) =
+    if jsval().is_pointer()
+        && let Some(r) =
             collection_methods::call_collection_member(object(), &key, method_name, refreshed_args)
-        {
-            return r;
-        }
+    {
+        return r;
     }
 
     if let Some(r) = common_methods::dispatch_common(
@@ -2339,25 +2328,24 @@ unsafe fn native_call_method_tower_keyed(
                             obj as usize,
                         )
                     });
-            if let Some(field_val) = inherited {
-                if !field_val.is_undefined() && !field_val.is_null() {
-                    if !super::method_call::member_value_is_callable(f64::from_bits(
-                        field_val.bits(),
-                    )) {
-                        throw_member_not_a_function(&key, "", method_name);
-                    }
-                    let bound = crate::closure::clone_closure_rebind_this(
-                        field_val.bits(),
-                        f64::from_bits(jsval().bits()),
-                    );
-                    let result = crate::closure::native_call_value_this(
-                        f64::from_bits(bound),
-                        crate::closure::JsThis::from_f64(object()),
-                        args_ptr,
-                        args_len,
-                    );
-                    return result;
+            if let Some(field_val) = inherited
+                && !field_val.is_undefined()
+                && !field_val.is_null()
+            {
+                if !super::method_call::member_value_is_callable(f64::from_bits(field_val.bits())) {
+                    throw_member_not_a_function(&key, "", method_name);
                 }
+                let bound = crate::closure::clone_closure_rebind_this(
+                    field_val.bits(),
+                    f64::from_bits(jsval().bits()),
+                );
+                let result = crate::closure::native_call_value_this(
+                    f64::from_bits(bound),
+                    crate::closure::JsThis::from_f64(object()),
+                    args_ptr,
+                    args_len,
+                );
+                return result;
             }
         }
 
@@ -2446,16 +2434,16 @@ unsafe fn native_call_method_tower_keyed(
             "bigint" => Some(b"BigInt".as_slice()),
             _ => None,
         };
-        if let Some(name) = builtin_name {
-            if let Some(result) = call_primitive_builtin_prototype_method(
+        if let Some(name) = builtin_name
+            && let Some(result) = call_primitive_builtin_prototype_method(
                 object(),
                 name,
                 method_name,
                 args_ptr,
                 args_len,
-            ) {
-                return result;
-            }
+            )
+        {
+            return result;
         }
         // NOTE: a bare member READ `str.length` mis-lowered to a 0-arg method
         // call is recovered in `js_native_call_method_nullsafe` (the entrypoint
@@ -2490,30 +2478,31 @@ unsafe fn native_call_method_tower_keyed(
     // the reified thunk unwraps the backing cell and species-chains via
     // `receiver.constructor`. (Covers the `X.resolve().finally().then()` chains
     // that codegen dispatches straight through `js_native_call_method`.)
-    if jsval().is_pointer() && matches!(method_name, "then" | "catch" | "finally") {
-        if crate::promise::subclass_backing_promise(object()).is_some() {
-            #[cfg(feature = "native-host-objects")]
-            let method = if crate::gc::host_active() {
-                Some(
-                    crate::object::global_this::host_promise_intrinsics::property(
-                        object(),
-                        method_name,
-                    ),
-                )
-            } else {
-                crate::promise::promise_proto_method(method_name)
-            };
-            #[cfg(not(feature = "native-host-objects"))]
-            let method = crate::promise::promise_proto_method(method_name);
-            if let Some(m) = method {
-                let args = refreshed_args();
-                return crate::closure::native_call_value_this(
-                    m,
-                    crate::closure::JsThis::from_f64(object()),
-                    args.as_ptr(),
-                    args.len(),
-                );
-            }
+    if jsval().is_pointer()
+        && matches!(method_name, "then" | "catch" | "finally")
+        && crate::promise::subclass_backing_promise(object()).is_some()
+    {
+        #[cfg(feature = "native-host-objects")]
+        let method = if crate::gc::host_active() {
+            Some(
+                crate::object::global_this::host_promise_intrinsics::property(
+                    object(),
+                    method_name,
+                ),
+            )
+        } else {
+            crate::promise::promise_proto_method(method_name)
+        };
+        #[cfg(not(feature = "native-host-objects"))]
+        let method = crate::promise::promise_proto_method(method_name);
+        if let Some(m) = method {
+            let args = refreshed_args();
+            return crate::closure::native_call_value_this(
+                m,
+                crate::closure::JsThis::from_f64(object()),
+                args.as_ptr(),
+                args.len(),
+            );
         }
     }
 
@@ -2552,20 +2541,19 @@ unsafe fn native_call_method_tower_keyed(
     // never sees them. Look the name up there; if it is a callable, invoke it
     // with the receiver as `this` (matching the closure-field dispatch path
     // above).
-    if jsval().is_pointer() {
-        if let Some((addr, kind)) = super::exotic_expando::exotic_expando_kind_of_value(object()) {
-            if let Some(bits) = super::exotic_expando::value_lookup(kind, addr, method_name) {
-                let candidate = f64::from_bits(bits);
-                if crate::collection_iter::is_callable(candidate) {
-                    let result = crate::closure::native_call_value_this(
-                        candidate,
-                        crate::closure::JsThis::from_f64(object()),
-                        args_ptr,
-                        args_len,
-                    );
-                    return result;
-                }
-            }
+    if jsval().is_pointer()
+        && let Some((addr, kind)) = super::exotic_expando::exotic_expando_kind_of_value(object())
+        && let Some(bits) = super::exotic_expando::value_lookup(kind, addr, method_name)
+    {
+        let candidate = f64::from_bits(bits);
+        if crate::collection_iter::is_callable(candidate) {
+            let result = crate::closure::native_call_value_this(
+                candidate,
+                crate::closure::JsThis::from_f64(object()),
+                args_ptr,
+                args_len,
+            );
+            return result;
         }
     }
 

@@ -46,10 +46,10 @@ fn stub_inventory_matches_known_clusters() {
     use std::collections::BTreeMap;
     let mut by_issue: BTreeMap<String, usize> = BTreeMap::new();
     for e in iter_entries().filter(|e| e.stub) {
-        if let Some(note) = e.stub_note {
-            if let Some(tag) = issue_tag(note) {
-                *by_issue.entry(tag).or_default() += 1;
-            }
+        if let Some(note) = e.stub_note
+            && let Some(tag) = issue_tag(note)
+        {
+            *by_issue.entry(tag).or_default() += 1;
         }
     }
 

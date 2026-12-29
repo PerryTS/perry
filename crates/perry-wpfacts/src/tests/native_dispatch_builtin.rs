@@ -278,13 +278,11 @@ fn native_dispatch_math_abs_checks_the_transformed_fast_operand() {
                 else_expr,
                 ..
             }) = s
-            {
-                if let (Expr::Call { args, .. }, Expr::MathAbs(_)) =
+                && let (Expr::Call { args, .. }, Expr::MathAbs(_)) =
                     (then_expr.as_mut(), else_expr.as_ref())
-                {
-                    args[0] = Expr::Integer(7);
-                    changed = true;
-                }
+            {
+                args[0] = Expr::Integer(7);
+                changed = true;
             }
         }
         assert!(changed, "test must exercise the mismatched arms");

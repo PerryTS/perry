@@ -633,10 +633,11 @@ pub(super) fn emit_string_pool(
         let Some(generic_name) = &class.specialized_from else {
             continue;
         };
-        if let Some(&generic_cid) = class_ids.get(generic_name) {
-            if generic_cid != 0 && generic_cid != cid {
-                origin_pairs.push((cid, generic_cid));
-            }
+        if let Some(&generic_cid) = class_ids.get(generic_name)
+            && generic_cid != 0
+            && generic_cid != cid
+        {
+            origin_pairs.push((cid, generic_cid));
         }
     }
     origin_pairs.sort_unstable();
@@ -1055,7 +1056,7 @@ pub(super) fn emit_string_pool(
     for &(cid, class) in &local_classes {
         let class_name = &class.name;
         for method in &class.methods {
-            let llvm_name = crate::symbol_names::method(&module_prefix, &class_name, &method.name);
+            let llvm_name = crate::symbol_names::method(module_prefix, class_name, &method.name);
             let has_synth_args = method
                 .params
                 .last()
@@ -1178,7 +1179,7 @@ pub(super) fn emit_string_pool(
                     .map(|c| c.params.len() as u32)
                     .unwrap_or(0)
             });
-        let ctor_symbol = crate::symbol_names::constructor(&module_prefix, &class_name);
+        let ctor_symbol = crate::symbol_names::constructor(module_prefix, class_name);
         // The trailing-array layout of the emitted standalone ctor. A class with
         // no own ctor emits the `super(...args)` forwarder, which adopts the
         // nearest local ancestor ctor's params positionally and hands every slot
@@ -1659,7 +1660,7 @@ pub(super) fn emit_string_pool(
                 )
             } else {
                 let inner = format!("__get_{}", getter_fn.name);
-                crate::symbol_names::method(&module_prefix, &class_name, &inner)
+                crate::symbol_names::method(module_prefix, class_name, &inner)
             };
             getter_pairs.push((cid, prop.clone(), llvm_name, is_static, getter_fn.id));
         }
@@ -1731,7 +1732,7 @@ pub(super) fn emit_string_pool(
                 )
             } else {
                 let inner = format!("__set_{}", setter_fn.name);
-                crate::symbol_names::method(&module_prefix, &class_name, &inner)
+                crate::symbol_names::method(module_prefix, class_name, &inner)
             };
             let spec_length = expected_argument_count(&setter_fn.params);
             setter_pairs.push((

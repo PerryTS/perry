@@ -418,6 +418,74 @@ pub(super) fn source_fn_proto_kind(
         })
 }
 
+/// Whether a computed instance method's function object is born from its own
+/// `<method>__eclo` entry info: when that info carries what the bare code
+/// pointer cannot, the prototype kind (`FnProtoKind`: an async or generator
+/// method is not a `Function.prototype` function), the fixed generator state,
+/// a known-symbol member (a declared prototype key), or the home of a body that
+/// reads its evaluation.
+/// The class's member table (`class_declarations.rs`) names the entry exactly
+/// when this holds; `emit_computed_method_entries` defines it.
+pub(crate) fn computed_method_has_entry(
+    module: &perry_hir::Module,
+    m: &perry_hir::ClassComputedMember,
+    cid: u32,
+    fresh: &std::collections::HashSet<u32>,
+) -> bool {
+    !m.is_static
+        && m.kind == perry_hir::ClassComputedMemberKind::Method
+        && (cfg!(feature = "native-frontend-host")
+            && module.native_function_sources.contains_key(&m.function.id)
+            || crate::codegen::class_declarations::declared_symbol_member(m, cid, fresh).is_some()
+            || fresh.contains(&cid) && reads_home(&m.function)
+            || perry_hir::fn_proto::FnProtoKind::of_function(module, &m.function)
+                != perry_hir::fn_proto::FnProtoKind::Function
+            || crate::codegen::helpers::body_has_fixed_generator_state(&m.function.body))
+}
+
+/// Computed instance methods need a callable entry as named ones do whenever
+/// the member table names one, or the body needs its lexical owner.
+pub(super) fn emit_computed_method_entries(
+    chunker: &mut InitChunker<'_>,
+    module: &perry_hir::Module,
+    classes: &[(u32, &perry_hir::Class)],
+    fresh: &std::collections::HashSet<u32>,
+    prefix: &str,
+) {
+    for &(cid, class) in classes {
+        for m in class.computed_members.iter().filter(|m| !m.is_static) {
+            let f = &m.function;
+            let owner = crate::codegen::helpers::body_needs_explicit_method_owner(
+                &f.body,
+                fresh.contains(&cid),
+            );
+            if !owner && !computed_method_has_entry(module, m, cid, fresh) {
+                continue;
+            }
+            let llvm_name = crate::symbol_names::method(prefix, &class.name, &f.name);
+            emit_class_method_entry(
+                chunker,
+                &StaticMethodEntry {
+                    cid,
+                    llvm_name,
+                    param_count: f.params.len() as u32,
+                    spec_length: perry_hir::expected_argument_count(&f.params),
+                    has_user_rest: f
+                        .params
+                        .iter()
+                        .any(|p| p.is_rest && p.arguments_object.is_none()),
+                    has_synth_args: f.params.iter().any(|p| p.arguments_object.is_some()),
+                    home: fresh.contains(&cid),
+                    instance_captures: reads_instance_captures(f),
+                    captures_only: !reads_home_besides_captures(f),
+                    generator_owner: owner,
+                    kind: perry_hir::fn_proto::FnProtoKind::of_function(module, f),
+                },
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -535,73 +603,5 @@ mod tests {
         let ir = entry(true);
         assert!(ir.contains("call i64 @js_class_method_entry_enter_home"));
         assert!(ir.contains("call void @js_class_method_entry_leave"));
-    }
-}
-
-/// Whether a computed instance method's function object is born from its own
-/// `<method>__eclo` entry info: when that info carries what the bare code
-/// pointer cannot, the prototype kind (`FnProtoKind`: an async or generator
-/// method is not a `Function.prototype` function), the fixed generator state,
-/// a known-symbol member (a declared prototype key), or the home of a body that
-/// reads its evaluation.
-/// The class's member table (`class_declarations.rs`) names the entry exactly
-/// when this holds; `emit_computed_method_entries` defines it.
-pub(crate) fn computed_method_has_entry(
-    module: &perry_hir::Module,
-    m: &perry_hir::ClassComputedMember,
-    cid: u32,
-    fresh: &std::collections::HashSet<u32>,
-) -> bool {
-    !m.is_static
-        && m.kind == perry_hir::ClassComputedMemberKind::Method
-        && (cfg!(feature = "native-frontend-host")
-            && module.native_function_sources.contains_key(&m.function.id)
-            || crate::codegen::class_declarations::declared_symbol_member(m, cid, fresh).is_some()
-            || fresh.contains(&cid) && reads_home(&m.function)
-            || perry_hir::fn_proto::FnProtoKind::of_function(module, &m.function)
-                != perry_hir::fn_proto::FnProtoKind::Function
-            || crate::codegen::helpers::body_has_fixed_generator_state(&m.function.body))
-}
-
-/// Computed instance methods need a callable entry as named ones do whenever
-/// the member table names one, or the body needs its lexical owner.
-pub(super) fn emit_computed_method_entries(
-    chunker: &mut InitChunker<'_>,
-    module: &perry_hir::Module,
-    classes: &[(u32, &perry_hir::Class)],
-    fresh: &std::collections::HashSet<u32>,
-    prefix: &str,
-) {
-    for &(cid, class) in classes {
-        for m in class.computed_members.iter().filter(|m| !m.is_static) {
-            let f = &m.function;
-            let owner = crate::codegen::helpers::body_needs_explicit_method_owner(
-                &f.body,
-                fresh.contains(&cid),
-            );
-            if !owner && !computed_method_has_entry(module, m, cid, fresh) {
-                continue;
-            }
-            let llvm_name = crate::symbol_names::method(&prefix, &class.name, &f.name);
-            emit_class_method_entry(
-                chunker,
-                &StaticMethodEntry {
-                    cid,
-                    llvm_name,
-                    param_count: f.params.len() as u32,
-                    spec_length: perry_hir::expected_argument_count(&f.params),
-                    has_user_rest: f
-                        .params
-                        .iter()
-                        .any(|p| p.is_rest && p.arguments_object.is_none()),
-                    has_synth_args: f.params.iter().any(|p| p.arguments_object.is_some()),
-                    home: fresh.contains(&cid),
-                    instance_captures: reads_instance_captures(f),
-                    captures_only: !reads_home_besides_captures(f),
-                    generator_owner: owner,
-                    kind: perry_hir::fn_proto::FnProtoKind::of_function(module, f),
-                },
-            );
-        }
     }
 }

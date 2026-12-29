@@ -395,16 +395,15 @@ pub(crate) fn init_writable_in_place(
             hidden_write_key(),
             write.get_nanbox_f64(),
         );
-    } else if how == StreamInit::Subclass {
-        if let Some(write) = subclass_hook(t.get_nanbox_f64(), crate::runtime_state_key!(b"_write"))
-        {
-            let write = scope.root_nanbox_f64(write);
-            set_hidden_value(
-                t.get_nanbox_f64(),
-                hidden_write_key(),
-                write.get_nanbox_f64(),
-            );
-        }
+    } else if how == StreamInit::Subclass
+        && let Some(write) = subclass_hook(t.get_nanbox_f64(), crate::runtime_state_key!(b"_write"))
+    {
+        let write = scope.root_nanbox_f64(write);
+        set_hidden_value(
+            t.get_nanbox_f64(),
+            hidden_write_key(),
+            write.get_nanbox_f64(),
+        );
     }
     if let Some(writev) = writev_callback_from_options(&opts) {
         let writev = scope.root_nanbox_f64(writev);
@@ -418,17 +417,16 @@ pub(crate) fn init_writable_in_place(
             hidden_writev_key(),
             writev.get_nanbox_f64(),
         );
-    } else if how == StreamInit::Subclass {
-        if let Some(writev) =
+    } else if how == StreamInit::Subclass
+        && let Some(writev) =
             subclass_hook(t.get_nanbox_f64(), crate::runtime_state_key!(b"_writev"))
-        {
-            let writev = scope.root_nanbox_f64(writev);
-            set_hidden_value(
-                t.get_nanbox_f64(),
-                hidden_writev_key(),
-                writev.get_nanbox_f64(),
-            );
-        }
+    {
+        let writev = scope.root_nanbox_f64(writev);
+        set_hidden_value(
+            t.get_nanbox_f64(),
+            hidden_writev_key(),
+            writev.get_nanbox_f64(),
+        );
     }
     install_common_lifecycle_callbacks(&this, &opts, how);
     install_writable_lifecycle_callbacks(&this, &opts);
@@ -512,11 +510,11 @@ pub(crate) fn init_duplex_in_place(
     };
     if let Some(read) = read_callback_from_options(&scope, &opts) {
         read.install(t);
-    } else if how == StreamInit::Subclass {
-        if let Some(read) = subclass_hook(t.get_nanbox_f64(), crate::runtime_state_key!(b"_read")) {
-            let read = scope.root_nanbox_f64(read);
-            set_hidden_value(t.get_nanbox_f64(), hidden_read_key(), read.get_nanbox_f64());
-        }
+    } else if how == StreamInit::Subclass
+        && let Some(read) = subclass_hook(t.get_nanbox_f64(), crate::runtime_state_key!(b"_read"))
+    {
+        let read = scope.root_nanbox_f64(read);
+        set_hidden_value(t.get_nanbox_f64(), hidden_read_key(), read.get_nanbox_f64());
     }
     if let Some(write) = write_callback_from_options(&opts) {
         let write = scope.root_nanbox_f64(write);
@@ -531,17 +529,16 @@ pub(crate) fn init_duplex_in_place(
             write.get_nanbox_f64(),
         );
         custom_sink();
-    } else if how == StreamInit::Subclass {
-        if let Some(write) = subclass_hook(t.get_nanbox_f64(), crate::runtime_state_key!(b"_write"))
-        {
-            let write = scope.root_nanbox_f64(write);
-            set_hidden_value(
-                t.get_nanbox_f64(),
-                hidden_write_key(),
-                write.get_nanbox_f64(),
-            );
-            custom_sink();
-        }
+    } else if how == StreamInit::Subclass
+        && let Some(write) = subclass_hook(t.get_nanbox_f64(), crate::runtime_state_key!(b"_write"))
+    {
+        let write = scope.root_nanbox_f64(write);
+        set_hidden_value(
+            t.get_nanbox_f64(),
+            hidden_write_key(),
+            write.get_nanbox_f64(),
+        );
+        custom_sink();
     }
     if let Some(writev) = writev_callback_from_options(&opts) {
         let writev = scope.root_nanbox_f64(writev);
@@ -556,18 +553,17 @@ pub(crate) fn init_duplex_in_place(
             writev.get_nanbox_f64(),
         );
         custom_sink();
-    } else if how == StreamInit::Subclass {
-        if let Some(writev) =
+    } else if how == StreamInit::Subclass
+        && let Some(writev) =
             subclass_hook(t.get_nanbox_f64(), crate::runtime_state_key!(b"_writev"))
-        {
-            let writev = scope.root_nanbox_f64(writev);
-            set_hidden_value(
-                t.get_nanbox_f64(),
-                hidden_writev_key(),
-                writev.get_nanbox_f64(),
-            );
-            custom_sink();
-        }
+    {
+        let writev = scope.root_nanbox_f64(writev);
+        set_hidden_value(
+            t.get_nanbox_f64(),
+            hidden_writev_key(),
+            writev.get_nanbox_f64(),
+        );
+        custom_sink();
     }
     #[cfg(test)]
     if crate::node_stream::native_hooks::stream_sabotage("own_methods") {
@@ -725,19 +721,15 @@ fn init_transform_kind(
     }
     let subclass_transform = match how {
         StreamInit::Subclass => {
-            match subclass_hook(t.get_nanbox_f64(), crate::runtime_state_key!(b"_transform")) {
-                Some(v) => Some(scope.root_nanbox_f64(v)),
-                None => None,
-            }
+            subclass_hook(t.get_nanbox_f64(), crate::runtime_state_key!(b"_transform"))
+                .map(|v| scope.root_nanbox_f64(v))
         }
         StreamInit::Direct => None,
     };
     let subclass_flush = match how {
         StreamInit::Subclass => {
-            match subclass_hook(t.get_nanbox_f64(), crate::runtime_state_key!(b"_flush")) {
-                Some(v) => Some(scope.root_nanbox_f64(v)),
-                None => None,
-            }
+            subclass_hook(t.get_nanbox_f64(), crate::runtime_state_key!(b"_flush"))
+                .map(|v| scope.root_nanbox_f64(v))
         }
         StreamInit::Direct => None,
     };
@@ -996,10 +988,9 @@ pub(super) fn read_from(readable: f64, iterable: f64) {
         }) {
             Ok(normalized) => {
                 let chunks = scope.root_nanbox_f64(normalized.chunks);
-                let source_iterator = match normalized.source_iterator {
-                    Some(source_iterator) => Some(scope.root_nanbox_f64(source_iterator)),
-                    None => None,
-                };
+                let source_iterator = normalized
+                    .source_iterator
+                    .map(|source_iterator| scope.root_nanbox_f64(source_iterator));
                 set_hidden_value(
                     readable.get_nanbox_f64(),
                     hidden_chunks_key(),

@@ -120,8 +120,8 @@ fn a_binding_names_its_function_and_nothing_inside_it() {
     );
     let mut functions: Vec<&str> = hir
         .closure_display_names
-        .iter()
-        .map(|(_, name)| name.as_str())
+        .values()
+        .map(|name| name.as_str())
         .collect();
     functions.sort_unstable();
     assert_eq!(functions, ["a", "b", "c"]);

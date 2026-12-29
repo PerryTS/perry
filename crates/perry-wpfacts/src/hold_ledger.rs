@@ -329,11 +329,11 @@ impl HoldLedger {
     /// Returns the root to restore after it.
     pub(crate) fn enter_top(&mut self, origin: Option<(NodeId, u32)>) -> Ctx {
         let saved = self.ctx();
-        if let Some(k) = origin {
-            if let (Some(&r), Some(&i)) = (self.top_root.get(&k), self.top_ids.get(&k)) {
-                self.cur = r;
-                self.cause = v_top(i);
-            }
+        if let Some(k) = origin
+            && let (Some(&r), Some(&i)) = (self.top_root.get(&k), self.top_ids.get(&k))
+        {
+            self.cur = r;
+            self.cause = v_top(i);
         }
         saved
     }

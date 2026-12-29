@@ -380,11 +380,11 @@ impl Model {
         let mut seen: Vec<Tok> = Vec::new();
         let mut stack: Vec<Tok> = self.tmpl_toks(tm);
         for q in &chain {
-            if let Some(&p) = self.tok_index.get(&TokKind::Proto(*q)) {
-                if !seen.contains(&p) {
-                    seen.push(p);
-                    stack.push(p);
-                }
+            if let Some(&p) = self.tok_index.get(&TokKind::Proto(*q))
+                && !seen.contains(&p)
+            {
+                seen.push(p);
+                stack.push(p);
             }
         }
         while let Some(t) = stack.pop() {

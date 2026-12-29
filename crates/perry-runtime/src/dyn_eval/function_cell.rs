@@ -47,7 +47,7 @@ pub(super) fn get(value: f64) -> Option<Rc<InterpFn>> {
 /// Basic native cleanup only; no GC allocation, JS callbacks or TLS access.
 unsafe fn finalize(user: *mut u8) {
     let cell = user.cast::<FunctionCell>();
-    let function = std::mem::replace(&mut (*cell).function, std::ptr::null());
+    let function = std::mem::take(&mut (*cell).function);
     if !function.is_null() {
         drop(Rc::from_raw(function));
     }

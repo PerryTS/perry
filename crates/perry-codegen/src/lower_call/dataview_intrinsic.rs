@@ -79,10 +79,9 @@ pub(crate) const DATA_VIEW_BRAND: u8 = crate::runtime_abi::GC_TYPE_BUFFER_DATA_V
 fn classify_data_view_accessor(method: &str) -> Option<(bool, i32)> {
     let (is_set, suffix) = if let Some(s) = method.strip_prefix("get") {
         (false, s)
-    } else if let Some(s) = method.strip_prefix("set") {
-        (true, s)
     } else {
-        return None;
+        let s = method.strip_prefix("set")?;
+        (true, s)
     };
     let kind_code = match suffix {
         "Int8" => 0,

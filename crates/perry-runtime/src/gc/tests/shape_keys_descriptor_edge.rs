@@ -72,7 +72,7 @@ fn build_two_key_object(slot: u32, prefix: &[u8]) {
         slot,
         ptr_bits(crate::object::js_object_alloc(0, 2) as usize),
     );
-    for suffix in [b'a', b'b'] {
+    for suffix in *b"ab" {
         let mut name = prefix.to_vec();
         name.push(suffix);
         let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);

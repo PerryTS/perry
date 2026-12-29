@@ -140,10 +140,10 @@ pub(super) fn elide_class_sources(hir: &HirModule) -> Option<HashMap<u32, perry_
 }
 
 fn header_name(hir: &HirModule, func: &Function) -> String {
-    if let Some(display) = hir.closure_display_names.get(&func.id) {
-        if is_user_visible_name(display) {
-            return display.clone();
-        }
+    if let Some(display) = hir.closure_display_names.get(&func.id)
+        && is_user_visible_name(display)
+    {
+        return display.clone();
     }
     if is_user_visible_name(&func.name) {
         func.name.clone()
@@ -219,10 +219,10 @@ fn function_by_id(hir: &HirModule, id: FuncId) -> Option<&Function> {
         return Some(func);
     }
     for class in &hir.classes {
-        if let Some(ctor) = &class.constructor {
-            if ctor.id == id {
-                return Some(ctor);
-            }
+        if let Some(ctor) = &class.constructor
+            && ctor.id == id
+        {
+            return Some(ctor);
         }
         for func in class
             .methods

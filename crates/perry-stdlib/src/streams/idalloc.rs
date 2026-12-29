@@ -210,10 +210,10 @@ pub(super) fn retire_writable_terminal(stream_id: usize) {
             retire(writer_id);
         }
     }
-    if let Some(transform) = transform_of_writable(WsRef(stream_id)) {
-        if ts_exists(transform) {
-            retire(transform.0);
-        }
+    if let Some(transform) = transform_of_writable(WsRef(stream_id))
+        && ts_exists(transform)
+    {
+        retire(transform.0);
     }
 }
 

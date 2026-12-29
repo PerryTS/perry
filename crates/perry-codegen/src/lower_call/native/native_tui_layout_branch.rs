@@ -18,7 +18,8 @@
     // literals reach this point as `Expr::New { class_name: __AnonShape_… }`
     // — use `extract_options_fields` to pull the fields out either way.
     if module == "perry/tui" && method == "Text" && object.is_none() && args.len() >= 2 {
-        if extract_literal_options(ctx, &args[1]).is_none() && !matches!(&args[1], Expr::String(_)) {
+        if extract_literal_options(ctx, &args[1]).is_none() && !matches!(&args[1], Expr::String(_))
+        {
             return runtime_config::tui_text(ctx, &args[..2]);
         }
         if let Some(props) = extract_literal_options(ctx, &args[1]) {
@@ -99,7 +100,8 @@
     // video at the right offset. The 1-arg `Input(value)` form falls
     // through to the regular dispatch table. (#404.)
     if module == "perry/tui" && method == "Input" && object.is_none() && args.len() >= 2 {
-        let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
+        let (arg_values, arg_group) =
+            super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
         let content_ptr = super::raw_string_ptr_of(ctx, &arg_values[0]);
         let cursor = arg_values[1].clone();
         ctx.pending_declares
@@ -206,7 +208,7 @@
             operands.push(&selected_expr);
             let has_headers = headers_expr.is_some();
             let has_rows = rows_expr.is_some();
-            return crate::rooting::with_operands_rooted(ctx, &operands, |ctx, vals| {
+            crate::rooting::with_operands_rooted(ctx, &operands, |ctx, vals| {
                 let mut it = vals.iter().cloned();
                 let headers = if has_headers {
                     it.next().expect("headers operand")
@@ -244,9 +246,18 @@
                 table(
                     ctx,
                     vec![
-                        ("headers".to_string(), runtime_config::or_default(&r[0], Expr::Number(0.0))),
-                        ("rows".to_string(), runtime_config::or_default(&r[1], Expr::Number(0.0))),
-                        ("selected".to_string(), runtime_config::or_default(&r[2], Expr::Number(-1.0))),
+                        (
+                            "headers".to_string(),
+                            runtime_config::or_default(&r[0], Expr::Number(0.0)),
+                        ),
+                        (
+                            "rows".to_string(),
+                            runtime_config::or_default(&r[1], Expr::Number(0.0)),
+                        ),
+                        (
+                            "selected".to_string(),
+                            runtime_config::or_default(&r[2], Expr::Number(-1.0)),
+                        ),
                     ],
                 )
             }),
@@ -282,7 +293,7 @@
             }
             let has_tabs = tabs_expr.is_some();
             let has_body = body_expr.is_some();
-            return crate::rooting::with_operands_rooted(ctx, &operands, |ctx, vals| {
+            crate::rooting::with_operands_rooted(ctx, &operands, |ctx, vals| {
                 let mut it = vals.iter().cloned();
                 let tabs = if has_tabs {
                     it.next().expect("tabs operand")
@@ -317,9 +328,18 @@
                 tabs(
                     ctx,
                     vec![
-                        ("tabs".to_string(), runtime_config::or_default(&r[0], Expr::Number(0.0))),
-                        ("active".to_string(), runtime_config::or_default(&r[1], Expr::Number(0.0))),
-                        ("body".to_string(), runtime_config::or_default(&r[2], Expr::Number(0.0))),
+                        (
+                            "tabs".to_string(),
+                            runtime_config::or_default(&r[0], Expr::Number(0.0)),
+                        ),
+                        (
+                            "active".to_string(),
+                            runtime_config::or_default(&r[1], Expr::Number(0.0)),
+                        ),
+                        (
+                            "body".to_string(),
+                            runtime_config::or_default(&r[2], Expr::Number(0.0)),
+                        ),
                     ],
                 )
             }),
@@ -588,7 +608,11 @@
     // in dispatch table" warning and returns 0/undefined — the outer VStack
     // then tries to add_child with an invalid handle, AppKit silently fails
     // to attach the window body, and the process runs but no window shows.
-    if module == "perry/ui" && method == "ForEach" && object.is_none() && matches!(args.len(), 2 | 3) {
+    if module == "perry/ui"
+        && method == "ForEach"
+        && object.is_none()
+        && matches!(args.len(), 2 | 3)
+    {
         // The keyed form is `ForEach(items, key, render)`.
         let keyed = args.len() == 3;
         ctx.pending_declares

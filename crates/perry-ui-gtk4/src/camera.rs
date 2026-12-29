@@ -11,7 +11,7 @@ use std::sync::mpsc;
 
 thread_local! {
     static CAMERA_VIEWS: Mutex<HashMap<i64, CameraViewData>> = Mutex::new(HashMap::new());
-    static GST_INITIALIZED: RefCell<bool> = RefCell::new(false);
+    static GST_INITIALIZED: RefCell<bool> = const { RefCell::new(false) };
 }
 
 fn ensure_gst_init() -> Result<(), String> {
@@ -206,10 +206,12 @@ fn schedule_frame_processing(handle: i64) {
                 // outlives this tick and is valid for the whole deferred call.
                 if let Some(callback) = &view.frame_callback {
                     let last_frame = view.last_frame.borrow();
-                    if let Some((data, w, h)) = last_frame.as_ref() {
-                        if *w > 0 && *h > 0 && !data.is_empty() {
-                            pending_callback = Some((callback.clone(), data.clone(), *w, *h));
-                        }
+                    if let Some((data, w, h)) = last_frame.as_ref()
+                        && *w > 0
+                        && *h > 0
+                        && !data.is_empty()
+                    {
+                        pending_callback = Some((callback.clone(), data.clone(), *w, *h));
                     }
                 }
             }
@@ -407,7 +409,7 @@ fn create_pipeline(
     appsink.set_property("sync", false);
 
     pipeline
-        .add_many(&[&src, &videoconvert, &appsink])
+        .add_many([&src, &videoconvert, &appsink])
         .map_err(|e| format!("Failed to add elements to pipeline: {:?}", e))?;
 
     src.link(&videoconvert)
@@ -469,10 +471,10 @@ fn camera_device_exists() -> bool {
 
     if let Ok(entries) = fs::read_dir(dev_dir) {
         for entry in entries.flatten() {
-            if let Some(file_name) = entry.file_name().to_str() {
-                if file_name.starts_with("video") {
-                    return true;
-                }
+            if let Some(file_name) = entry.file_name().to_str()
+                && file_name.starts_with("video")
+            {
+                return true;
             }
         }
     }
@@ -518,19 +520,20 @@ pub fn sample_color(x: f64, y: f64) -> f64 {
     CAMERA_VIEWS.with(|c| {
         let views = c.lock().unwrap();
         for view in views.values() {
-            if view.is_running.load(Ordering::Relaxed) && !view.is_frozen.load(Ordering::Relaxed) {
-                if let Some((data, width, height)) = view.last_frame.borrow().as_ref() {
-                    let px = (x * *width as f64) as usize;
-                    let py = (y * *height as f64) as usize;
+            if view.is_running.load(Ordering::Relaxed)
+                && !view.is_frozen.load(Ordering::Relaxed)
+                && let Some((data, width, height)) = view.last_frame.borrow().as_ref()
+            {
+                let px = (x * *width as f64) as usize;
+                let py = (y * *height as f64) as usize;
 
-                    if px < *width && py < *height {
-                        let idx = (py * *width + px) * 3;
-                        if idx + 2 < data.len() {
-                            let r = data[idx] as f64;
-                            let g = data[idx + 1] as f64;
-                            let b = data[idx + 2] as f64;
-                            return r * 65536.0 + g * 256.0 + b;
-                        }
+                if px < *width && py < *height {
+                    let idx = (py * *width + px) * 3;
+                    if idx + 2 < data.len() {
+                        let r = data[idx] as f64;
+                        let g = data[idx + 1] as f64;
+                        let b = data[idx + 2] as f64;
+                        return r * 65536.0 + g * 256.0 + b;
                     }
                 }
             }

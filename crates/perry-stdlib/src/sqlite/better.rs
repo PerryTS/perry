@@ -127,14 +127,14 @@ pub unsafe extern "C" fn js_sqlite_exec(db_handle: Handle, sql_ptr: *const Strin
 
     require_database_open(db_handle);
 
-    if let Some(db) = get_handle::<SqliteDbHandle>(db_handle) {
-        if let Ok(conn) = db.conn.lock() {
-            return if conn.execute_batch(&sql).is_ok() {
-                1
-            } else {
-                0
-            };
-        }
+    if let Some(db) = get_handle::<SqliteDbHandle>(db_handle)
+        && let Ok(conn) = db.conn.lock()
+    {
+        return if conn.execute_batch(&sql).is_ok() {
+            1
+        } else {
+            0
+        };
     }
     0
 }
@@ -492,14 +492,14 @@ pub unsafe extern "C" fn js_sqlite_transaction(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_begin_transaction(db_handle: Handle) -> i32 {
     require_database_open(db_handle);
-    if let Some(db) = get_handle::<SqliteDbHandle>(db_handle) {
-        if let Ok(conn) = db.conn.lock() {
-            return if conn.execute("BEGIN TRANSACTION", []).is_ok() {
-                1
-            } else {
-                0
-            };
-        }
+    if let Some(db) = get_handle::<SqliteDbHandle>(db_handle)
+        && let Ok(conn) = db.conn.lock()
+    {
+        return if conn.execute("BEGIN TRANSACTION", []).is_ok() {
+            1
+        } else {
+            0
+        };
     }
     0
 }
@@ -508,14 +508,14 @@ pub unsafe extern "C" fn js_sqlite_begin_transaction(db_handle: Handle) -> i32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_commit(db_handle: Handle) -> i32 {
     require_database_open(db_handle);
-    if let Some(db) = get_handle::<SqliteDbHandle>(db_handle) {
-        if let Ok(conn) = db.conn.lock() {
-            return if conn.execute("COMMIT", []).is_ok() {
-                1
-            } else {
-                0
-            };
-        }
+    if let Some(db) = get_handle::<SqliteDbHandle>(db_handle)
+        && let Ok(conn) = db.conn.lock()
+    {
+        return if conn.execute("COMMIT", []).is_ok() {
+            1
+        } else {
+            0
+        };
     }
     0
 }
@@ -524,14 +524,14 @@ pub unsafe extern "C" fn js_sqlite_commit(db_handle: Handle) -> i32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_rollback(db_handle: Handle) -> i32 {
     require_database_open(db_handle);
-    if let Some(db) = get_handle::<SqliteDbHandle>(db_handle) {
-        if let Ok(conn) = db.conn.lock() {
-            return if conn.execute("ROLLBACK", []).is_ok() {
-                1
-            } else {
-                0
-            };
-        }
+    if let Some(db) = get_handle::<SqliteDbHandle>(db_handle)
+        && let Ok(conn) = db.conn.lock()
+    {
+        return if conn.execute("ROLLBACK", []).is_ok() {
+            1
+        } else {
+            0
+        };
     }
     0
 }
@@ -549,11 +549,11 @@ pub unsafe extern "C" fn js_sqlite_close(db_handle: Handle) -> i32 {
 /// Check if currently in a transaction.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_in_transaction(db_handle: Handle) -> i32 {
-    if let Some(db) = get_handle::<SqliteDbHandle>(db_handle) {
-        if let Ok(conn) = db.conn.lock() {
-            // SQLite's autocommit mode is off when in a transaction
-            return if !conn.is_autocommit() { 1 } else { 0 };
-        }
+    if let Some(db) = get_handle::<SqliteDbHandle>(db_handle)
+        && let Ok(conn) = db.conn.lock()
+    {
+        // SQLite's autocommit mode is off when in a transaction
+        return if !conn.is_autocommit() { 1 } else { 0 };
     }
     0
 }
@@ -608,51 +608,40 @@ pub unsafe extern "C" fn js_sqlite_stmt_columns(stmt_handle: Handle) -> *mut Arr
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let result = scope.root_raw_mut_ptr(js_array_alloc(0));
 
-    if let Some(stmt) = get_handle::<SqliteStmtHandle>(stmt_handle) {
-        if let Some(db) = get_handle::<SqliteDbHandle>(stmt.db_handle) {
-            if let Ok(conn) = db.conn.lock() {
-                if let Ok(prepared) = conn.prepare(&stmt.sql) {
-                    for col in prepared.columns() {
-                        let name = col.name().to_string();
-                        let decl_type = col.decl_type().map(|s| s.to_string());
+    if let Some(stmt) = get_handle::<SqliteStmtHandle>(stmt_handle)
+        && let Some(db) = get_handle::<SqliteDbHandle>(stmt.db_handle)
+        && let Ok(conn) = db.conn.lock()
+        && let Ok(prepared) = conn.prepare(&stmt.sql)
+    {
+        for col in prepared.columns() {
+            let name = col.name().to_string();
+            let decl_type = col.decl_type().map(|s| s.to_string());
 
-                        let obj = scope.root_raw_mut_ptr(
-                            perry_runtime::object::layout_desc::perry_alloc_layout(
-                                perry_runtime::object::runtime_layouts::SQLITE_COLUMN_METADATA::desc(),
-                            ),
-                        );
-                        // column / database / table are null for the
-                        // common computed/aliased cases; `name` is the
-                        // result label, `type` the declared column type.
-                        js_object_set_field(obj.get_raw_mut_ptr(), 0, JSValue::null());
-                        js_object_set_field(obj.get_raw_mut_ptr(), 1, JSValue::null());
-                        let name_ptr = js_string_from_bytes(name.as_ptr(), name.len() as u32);
-                        js_object_set_field(
-                            obj.get_raw_mut_ptr(),
-                            2,
-                            JSValue::string_ptr(name_ptr),
-                        );
-                        js_object_set_field(obj.get_raw_mut_ptr(), 3, JSValue::null());
-                        match decl_type {
-                            Some(t) => {
-                                let t_ptr = js_string_from_bytes(t.as_ptr(), t.len() as u32);
-                                js_object_set_field(
-                                    obj.get_raw_mut_ptr(),
-                                    4,
-                                    JSValue::string_ptr(t_ptr),
-                                );
-                            }
-                            None => js_object_set_field(obj.get_raw_mut_ptr(), 4, JSValue::null()),
-                        }
-
-                        let next = js_array_push(
-                            result.get_raw_mut_ptr(),
-                            JSValue::object_ptr(obj.get_raw_mut_ptr::<ObjectHeader>().cast()),
-                        );
-                        result.set_raw_mut_ptr(next);
-                    }
+            let obj =
+                scope.root_raw_mut_ptr(perry_runtime::object::layout_desc::perry_alloc_layout(
+                    perry_runtime::object::runtime_layouts::SQLITE_COLUMN_METADATA::desc(),
+                ));
+            // column / database / table are null for the
+            // common computed/aliased cases; `name` is the
+            // result label, `type` the declared column type.
+            js_object_set_field(obj.get_raw_mut_ptr(), 0, JSValue::null());
+            js_object_set_field(obj.get_raw_mut_ptr(), 1, JSValue::null());
+            let name_ptr = js_string_from_bytes(name.as_ptr(), name.len() as u32);
+            js_object_set_field(obj.get_raw_mut_ptr(), 2, JSValue::string_ptr(name_ptr));
+            js_object_set_field(obj.get_raw_mut_ptr(), 3, JSValue::null());
+            match decl_type {
+                Some(t) => {
+                    let t_ptr = js_string_from_bytes(t.as_ptr(), t.len() as u32);
+                    js_object_set_field(obj.get_raw_mut_ptr(), 4, JSValue::string_ptr(t_ptr));
                 }
+                None => js_object_set_field(obj.get_raw_mut_ptr(), 4, JSValue::null()),
             }
+
+            let next = js_array_push(
+                result.get_raw_mut_ptr(),
+                JSValue::object_ptr(obj.get_raw_mut_ptr::<ObjectHeader>().cast()),
+            );
+            result.set_raw_mut_ptr(next);
         }
     }
 

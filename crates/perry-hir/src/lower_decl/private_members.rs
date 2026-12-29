@@ -198,10 +198,8 @@ fn lower_private_method_in_scope(
     // generator transform replays param binding synchronously at call time
     // (spec FunctionDeclarationInstantiation order). See the matching comment
     // in `lower_class_method_with_name` (test262 class/dstr private-gen-meth-*).
-    if method.function.is_generator {
-        if prologue_len > 0 {
-            ctx.gen_param_prologue_len.insert(func_id, prologue_len);
-        }
+    if method.function.is_generator && prologue_len > 0 {
+        ctx.gen_param_prologue_len.insert(func_id, prologue_len);
     }
 
     Ok(Function {

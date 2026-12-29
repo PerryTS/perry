@@ -83,7 +83,7 @@ fn fmul_of_plain_load(body: &str) -> bool {
         };
         for operand in rest
             .split(',')
-            .map(|o| o.trim().split_whitespace().next().unwrap_or(""))
+            .map(|o| o.split_whitespace().next().unwrap_or(""))
         {
             if !operand.starts_with('%') {
                 continue;

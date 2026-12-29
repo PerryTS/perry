@@ -126,10 +126,10 @@ pub(crate) fn imul_operand_i32_lowerable_in_current_region(ctx: &FnCtx<'_>, e: &
 /// stays a clean `mul i32` with a constant operand instead of a fold-only
 /// `fptosi`; every other operand routes through the normal i32-native lowering.
 pub(crate) fn lower_imul_operand_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<String> {
-    if let Expr::Integer(n) = e {
-        if integer_is_i32_bit_representable(*n) {
-            return Ok((*n as i32).to_string());
-        }
+    if let Expr::Integer(n) = e
+        && integer_is_i32_bit_representable(*n)
+    {
+        return Ok((*n as i32).to_string());
     }
     if !can_lower_expr_as_i32_in_current_region(ctx, e) && super::exact_local::imul_operand(ctx, e)
     {
@@ -706,7 +706,7 @@ fn lower_checked_typed_array_i32_load(
         let idx_i64 = blk.zext(I32, &idx_i32, I64);
         let shift = elem_size.trailing_zeros().to_string();
         let off = blk.shl(I64, &idx_i64, &shift);
-        let addr = blk.add(I64, &data_base, &off);
+        let addr = blk.add(I64, data_base, &off);
         let ptr = blk.inttoptr(I64, &addr);
         let raw_elem =
             super::byte_cell::lane_load(blk, super::byte_cell::LaneMem::shared(), elem_ty, &ptr);
@@ -1111,39 +1111,37 @@ fn number_local_bitwise_leaf(ctx: &FnCtx<'_>, op: BinaryOp, e: &Expr) -> bool {
 /// operand path (spec ToInt32), every other operand through the chain.
 fn lower_chain_operand_i32(ctx: &mut FnCtx<'_>, op: BinaryOp, e: &Expr) -> Result<String> {
     // R-I32-NEG-CLZ: `-x` under a ToInt32 operator is `0 - ToInt32(x)`.
-    if let Some(x) = neg_under_toint32(op, e) {
-        if region_chain_operand_bits(ctx, op, x).is_some() {
-            let v = lower_chain_operand_i32(ctx, op, x)?;
-            return Ok(ctx.block().sub(I32, "0", &v));
-        }
+    if let Some(x) = neg_under_toint32(op, e)
+        && region_chain_operand_bits(ctx, op, x).is_some()
+    {
+        let v = lower_chain_operand_i32(ctx, op, x)?;
+        return Ok(ctx.block().sub(I32, "0", &v));
     }
     // R-U32-LANE: an integer-slot local ([`int_slot_operand_bits`]) is the
     // low 32 bits of its integer under every chain operator.
-    if let Expr::LocalGet(id) = e {
-        if int_slot_operand_bits(ctx, e).is_some() {
-            if let Some(v) = super::int64_local::load_low32(ctx, *id) {
-                return Ok(v);
-            }
-        }
+    if let Expr::LocalGet(id) = e
+        && int_slot_operand_bits(ctx, e).is_some()
+        && let Some(v) = super::int64_local::load_low32(ctx, *id)
+    {
+        return Ok(v);
     }
     // R-INT-OR-MISS: a local with a pair under a ToInt32 operator.
-    if is_toint32_operand_op(op) {
-        if let Some(v) = super::int_or_miss::lower_local_toint32(ctx, e)? {
-            return Ok(v);
-        }
+    if is_toint32_operand_op(op)
+        && let Some(v) = super::int_or_miss::lower_local_toint32(ctx, e)?
+    {
+        return Ok(v);
     }
     // R-TOINT32-LOCAL: a lane local under a ToInt32 operator is its lane.
-    if is_toint32_operand_op(op) {
-        if let Expr::LocalGet(id) = e {
-            if let Some(v) = super::u8_arith::lower_local_toint32(ctx, *id)? {
-                return Ok(v);
-            }
-        }
+    if is_toint32_operand_op(op)
+        && let Expr::LocalGet(id) = e
+        && let Some(v) = super::u8_arith::lower_local_toint32(ctx, *id)?
+    {
+        return Ok(v);
     }
-    if number_local_bitwise_leaf(ctx, op, e) {
-        if let Some(v) = super::lower_bitwise_operand_i32(ctx, e)? {
-            return Ok(v);
-        }
+    if number_local_bitwise_leaf(ctx, op, e)
+        && let Some(v) = super::lower_bitwise_operand_i32(ctx, e)?
+    {
+        return Ok(v);
     }
     // R-DV-LANE: the operands only a ToInt32 operator admits. A chain node
     // (a selection of chains included) keeps the chain's lowering.
@@ -1812,13 +1810,12 @@ fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
         right,
         ..
     } = e
-    {
-        if let Some(value) = crate::try_lower!(
+        && let Some(value) = crate::try_lower!(
             ctx,
             super::rest_elems::try_lower_default_i32(ctx, left, right)
-        )? {
-            return Ok(i32_lowered(value));
-        }
+        )?
+    {
+        return Ok(i32_lowered(value));
     }
     if let Some(floor) = super::rest_elems::read_floor(ctx, e) {
         let want = super::rest_elems::Want::I32;
@@ -1837,40 +1834,38 @@ fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
     if let Expr::PropertyGet {
         object, property, ..
     } = e
+        && let (Expr::LocalGet(id), "length") = (object.as_ref(), property.as_str())
+        && let Some(len) = super::dispatch::for_in_bound_slot(ctx, *id)
     {
-        if let (Expr::LocalGet(id), "length") = (object.as_ref(), property.as_str()) {
-            if let Some(len) = super::dispatch::for_in_bound_slot(ctx, *id) {
-                let n = ctx.block().load(crate::types::I64, &len);
-                return Ok(i32_lowered(ctx.block().trunc(crate::types::I64, &n, I32)));
-            }
-        }
+        let n = ctx.block().load(crate::types::I64, &len);
+        return Ok(i32_lowered(ctx.block().trunc(crate::types::I64, &n, I32)));
     }
     // R-I32-NEG-CLZ: this lowering is ToInt32 of `e` (callers that need the
     // exact value prove the chain first, and a bare `-x` is no chain node),
     // and ToInt32(-x) = 0 - ToInt32(x).
-    if let Some(x) = neg_under_toint32(BinaryOp::BitOr, e) {
-        if region_chain_operand_bits(ctx, BinaryOp::BitOr, x).is_some() {
-            let v = lower_chain_operand_i32(ctx, BinaryOp::BitOr, x)?;
-            return Ok(i32_lowered(ctx.block().sub(I32, "0", &v)));
-        }
+    if let Some(x) = neg_under_toint32(BinaryOp::BitOr, e)
+        && region_chain_operand_bits(ctx, BinaryOp::BitOr, x).is_some()
+    {
+        let v = lower_chain_operand_i32(ctx, BinaryOp::BitOr, x)?;
+        return Ok(i32_lowered(ctx.block().sub(I32, "0", &v)));
     }
-    if can_lower_expr_as_i32_in_current_region(ctx, e) {
-        if let Some(value) = crate::try_lower!(ctx, try_lower_expr_native_i32_structural(ctx, e))? {
-            let lowered = i32_lowered(value);
-            ctx.record_lowered_value(
-                native_expr_kind(e),
-                None,
-                "lower_expr_native_i32.structural",
-                &lowered,
-                None,
-                None,
-                None,
-                false,
-                false,
-                Vec::new(),
-            );
-            return Ok(lowered);
-        }
+    if can_lower_expr_as_i32_in_current_region(ctx, e)
+        && let Some(value) = crate::try_lower!(ctx, try_lower_expr_native_i32_structural(ctx, e))?
+    {
+        let lowered = i32_lowered(value);
+        ctx.record_lowered_value(
+            native_expr_kind(e),
+            None,
+            "lower_expr_native_i32.structural",
+            &lowered,
+            None,
+            None,
+            None,
+            false,
+            false,
+            Vec::new(),
+        );
+        return Ok(lowered);
     }
     if let Some(lowered) = crate::expr::lower_expr_value(ctx, e)? {
         let value = match lowered.rep {
@@ -2140,13 +2135,13 @@ fn lower_expr_native_u32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
     if let Some(lowered) = lower_packed_u32_loop_index_get(ctx, e)? {
         return Ok(lowered);
     }
-    if let Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } = e {
-        if let Some(lowered) = crate::try_lower!(
+    if let Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } = e
+        && let Some(lowered) = crate::try_lower!(
             ctx,
             super::try_lower_proven_view_checked_u32_load(ctx, object, index)
-        )? {
-            return Ok(lowered);
-        }
+        )?
+    {
+        return Ok(lowered);
     }
     if let Some(lowered) = crate::expr::lower_expr_value(ctx, e)? {
         let value = match lowered.rep {

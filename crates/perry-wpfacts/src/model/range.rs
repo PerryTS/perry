@@ -380,10 +380,12 @@ impl Iv {
     /// The interval of a numeric literal: a point for an integer that is
     /// not `-0`, ⊤ otherwise.
     pub fn literal(v: f64) -> Iv {
-        if v.is_finite() && v.fract() == 0.0 && !(v == 0.0 && v.is_sign_negative()) {
-            if v.abs() <= SAFE as f64 {
-                return Iv::int(v as i64, v as i64);
-            }
+        if v.is_finite()
+            && v.fract() == 0.0
+            && !(v == 0.0 && v.is_sign_negative())
+            && v.abs() <= SAFE as f64
+        {
+            return Iv::int(v as i64, v as i64);
         }
         Iv::TOP
     }

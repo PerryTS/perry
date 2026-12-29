@@ -175,10 +175,10 @@ pub extern "C" fn js_http_response_headers(handle: Handle) -> f64 {
     with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {
         out = build_response_headers_object(&res.headers);
     });
-    if out.to_bits() == TAG_UNDEFINED {
-        if let Some(server_out) = server_incoming_property(handle, "headers") {
-            return server_out;
-        }
+    if out.to_bits() == TAG_UNDEFINED
+        && let Some(server_out) = server_incoming_property(handle, "headers")
+    {
+        return server_out;
     }
     out
 }
@@ -193,10 +193,10 @@ pub extern "C" fn js_http_response_trailers(handle: Handle) -> f64 {
     with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {
         out = build_response_headers_object(&res.trailers);
     });
-    if out.to_bits() == TAG_UNDEFINED {
-        if let Some(server_out) = server_incoming_property(handle, "trailers") {
-            return server_out;
-        }
+    if out.to_bits() == TAG_UNDEFINED
+        && let Some(server_out) = server_incoming_property(handle, "trailers")
+    {
+        return server_out;
     }
     out
 }
@@ -256,10 +256,10 @@ pub extern "C" fn js_http_response_raw_headers(handle: Handle) -> f64 {
     with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {
         out = crate::response_headers::build_raw_headers_array(&res.headers);
     });
-    if out.to_bits() == TAG_UNDEFINED {
-        if let Some(server_out) = server_incoming_property(handle, "rawHeaders") {
-            return server_out;
-        }
+    if out.to_bits() == TAG_UNDEFINED
+        && let Some(server_out) = server_incoming_property(handle, "rawHeaders")
+    {
+        return server_out;
     }
     out
 }

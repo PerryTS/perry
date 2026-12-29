@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use crate::tree::{self};
 
 thread_local! {
-    static PENDING_BODY: RefCell<Option<i64>> = RefCell::new(None);
+    static PENDING_BODY: RefCell<Option<i64>> = const { RefCell::new(None) };
 }
 
 pub fn app_create(_title_ptr: *const u8, _width: f64, _height: f64) -> i64 {

@@ -1148,10 +1148,10 @@ pub(super) fn realm_chain_keys(start: &'static RealmEntry) -> Vec<String> {
 /// object's declaration (perry's own keys, minus those it `replaces`, plus
 /// its globals).
 pub(crate) fn realm_entry(name: &str) -> Option<&'static RealmEntry> {
-    if name == "%Global%" {
-        if let Some(e) = crate::host::current().and_then(|h| h.entry(name)) {
-            return Some(e);
-        }
+    if name == "%Global%"
+        && let Some(e) = crate::host::current().and_then(|h| h.entry(name))
+    {
+        return Some(e);
     }
     static_realm_entry(name).or_else(|| crate::host::current()?.entry(name))
 }
@@ -2419,14 +2419,14 @@ fn realm_described_statics_are_the_realm_declaration() {
         if let Some((_, keys)) = node.iter().find(|(n, _)| *n == ns) {
             assert_eq!(declared, keys.to_vec(), "{name}: node's own keys");
         }
-        if let BuiltinNs::TypedArrayKind(n) = ns {
-            if n != "Uint8Array" {
-                assert_eq!(
-                    declared,
-                    ["BYTES_PER_ELEMENT", "length", "name", "prototype"],
-                    "{n}"
-                );
-            }
+        if let BuiltinNs::TypedArrayKind(n) = ns
+            && n != "Uint8Array"
+        {
+            assert_eq!(
+                declared,
+                ["BYTES_PER_ELEMENT", "length", "name", "prototype"],
+                "{n}"
+            );
         }
         // Absent on the constructor and its chain: undefined.
         assert_eq!(ns_member(ns, "replace"), Some(None), "{name}.replace");

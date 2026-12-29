@@ -197,11 +197,11 @@ pub extern "C" fn js_proxy_own_keys(proxy_boxed: f64) -> f64 {
 
     let mut unchecked: Vec<String> = trap_keys.iter().filter_map(|&k| key_identity(k)).collect();
     let remove = |unchecked: &mut Vec<String>, key: f64| -> bool {
-        if let Some(idy) = key_identity(key) {
-            if let Some(pos) = unchecked.iter().position(|x| *x == idy) {
-                unchecked.remove(pos);
-                return true;
-            }
+        if let Some(idy) = key_identity(key)
+            && let Some(pos) = unchecked.iter().position(|x| *x == idy)
+        {
+            unchecked.remove(pos);
+            return true;
         }
         false
     };

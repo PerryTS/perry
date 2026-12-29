@@ -277,7 +277,7 @@ pub(super) fn end_exports(source: &str, path: &std::path::Path) -> Option<EndExp
 mod tests {
     use super::*;
 
-    fn text<'a>(src: &'a str, r: (usize, usize)) -> &'a str {
+    fn text(src: &str, r: (usize, usize)) -> &str {
         &src[r.0..r.1]
     }
 

@@ -37,10 +37,10 @@
                     }
                 }
             }
-            if let Some(name) = system_name_arg {
-                if let Some(sig) = perry_ui_table_lookup("ImageSymbol") {
-                    return lower_perry_ui_table_call(ctx, sig, &[name]);
-                }
+            if let Some(name) = system_name_arg
+                && let Some(sig) = perry_ui_table_lookup("ImageSymbol")
+            {
+                return lower_perry_ui_table_call(ctx, sig, &[name]);
             }
             // No `url`: the URL image of `undefined`, as a config read at
             // run time gives.
@@ -59,14 +59,17 @@
     // the positional form with no lowering at all: the call fell through and
     // produced a constant handle 1 — the first widget the program created —
     // so adding the "image" to a container silently re-parented that widget.
-    if module == "perry/ui" && method == "Image" && object.is_none() && (args.len() == 1 || args.len() == 2) {
-        if let Some(sig) = perry_ui_table_lookup("Image") {
-            let mut positional: Vec<Expr> = args.to_vec();
-            if positional.len() == 1 {
-                positional.push(Expr::String(String::new()));
-            }
-            return lower_perry_ui_table_call(ctx, sig, &positional);
+    if module == "perry/ui"
+        && method == "Image"
+        && object.is_none()
+        && (args.len() == 1 || args.len() == 2)
+        && let Some(sig) = perry_ui_table_lookup("Image")
+    {
+        let mut positional: Vec<Expr> = args.to_vec();
+        if positional.len() == 1 {
+            positional.push(Expr::String(String::new()));
         }
+        return lower_perry_ui_table_call(ctx, sig, &positional);
     }
 
     // perry/ui WebView({ url, allowedDomains?, userAgent?, ephemeral?,
@@ -213,7 +216,10 @@
             );
         }
         for (setter, root) in [
-            ("perry_ui_webview_set_on_should_navigate", on_should_navigate),
+            (
+                "perry_ui_webview_set_on_should_navigate",
+                on_should_navigate,
+            ),
             ("perry_ui_webview_set_on_loaded", on_loaded),
             ("perry_ui_webview_set_on_error", on_error),
         ] {
@@ -380,9 +386,21 @@
                 ("perry_ui_app_set_level", level, true),
                 ("perry_ui_app_set_transparent", transparent, false),
                 ("perry_ui_app_set_vibrancy", vibrancy, true),
-                ("perry_ui_app_set_activation_policy", activation_policy, true),
-                ("perry_ui_app_set_quit_on_last_window_close", quit_on_last_window_close, false),
-                ("perry_ui_app_set_frame_autosave_name", frame_autosave_name, true),
+                (
+                    "perry_ui_app_set_activation_policy",
+                    activation_policy,
+                    true,
+                ),
+                (
+                    "perry_ui_app_set_quit_on_last_window_close",
+                    quit_on_last_window_close,
+                    false,
+                ),
+                (
+                    "perry_ui_app_set_frame_autosave_name",
+                    frame_autosave_name,
+                    true,
+                ),
             ] {
                 let Some(root) = option else { continue };
                 let value = if is_string {

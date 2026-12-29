@@ -257,9 +257,8 @@ fn assert_literal_width(module: &Module, width: u32) {
             "fixture must emit a literal birth: {text}"
         );
         assert!(
-            text.lines().any(|line| {
-                line.contains(&format!("add i64 ")) && line.ends_with(&format!(", {total}"))
-            }),
+            text.lines()
+                .any(|line| { line.contains("add i64 ") && line.ends_with(&format!(", {total}")) }),
             "wrong emitted allocation width: {text}"
         );
         assert!(

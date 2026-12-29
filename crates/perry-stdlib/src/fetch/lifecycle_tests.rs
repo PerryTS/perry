@@ -396,19 +396,19 @@ fn guards_held_across_allocation(name: &str, text: &str) -> Vec<String> {
         let mut opened = false;
         for (offset, body) in lines[start..].iter().enumerate() {
             let body = code(body);
-            if let Some(binding) = &named {
-                if body.contains(&format!("drop({binding})")) {
-                    break;
-                }
+            if let Some(binding) = &named
+                && body.contains(&format!("drop({binding})"))
+            {
+                break;
             }
-            if offset > 0 {
-                if let Some(call) = ALLOCATES.iter().find(|call| body.contains(*call)) {
-                    offenders.push(format!(
-                        "{name}:{}: {table} guard from line {} is live at `{call}`",
-                        start + offset + 1,
-                        start + 1
-                    ));
-                }
+            if offset > 0
+                && let Some(call) = ALLOCATES.iter().find(|call| body.contains(*call))
+            {
+                offenders.push(format!(
+                    "{name}:{}: {table} guard from line {} is live at `{call}`",
+                    start + offset + 1,
+                    start + 1
+                ));
             }
             for ch in body.chars() {
                 match ch {

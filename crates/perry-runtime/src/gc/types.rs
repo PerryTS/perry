@@ -1273,10 +1273,10 @@ const fn byte_type_infos() -> [GcTypeInfo; MALLOC_KIND_BUCKET_COUNT] {
     let mut result = [INERT_TYPE_INFO; MALLOC_KIND_BUCKET_COUNT];
     let mut i = 0;
     while i < CORE_TYPE_INFOS.len() {
-        if let Some(info) = CORE_TYPE_INFOS[i] {
-            if !is_byte_family_type(info.type_id) {
-                result[info.type_id as usize] = info;
-            }
+        if let Some(info) = CORE_TYPE_INFOS[i]
+            && !is_byte_family_type(info.type_id)
+        {
+            result[info.type_id as usize] = info;
         }
         i += 1;
     }

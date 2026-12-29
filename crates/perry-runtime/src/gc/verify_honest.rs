@@ -55,7 +55,7 @@ pub(super) fn classify_pointer_word(bits: u64) -> Result<HonestTarget, &'static 
     if crate::value::addr_class::is_handle_band(addr) {
         return Err("id-band payload under POINTER_TAG");
     }
-    if addr % std::mem::align_of::<GcHeader>() != 0 {
+    if !addr.is_multiple_of(std::mem::align_of::<GcHeader>()) {
         return Err("misaligned payload");
     }
     let header = addr.wrapping_sub(GC_HEADER_SIZE) as *const GcHeader;

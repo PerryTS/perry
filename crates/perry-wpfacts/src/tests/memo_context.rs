@@ -68,7 +68,7 @@ fn a_memo_made_in_a_function_keeps_its_own_map() {
          const getHost = mkHost();\n",
         "memoizeOne",
     );
-    assert_eq!(whole(&src).0, true, "whole: createIdentifier must prove");
+    assert!(whole(&src).0, "whole: createIdentifier must prove");
 }
 
 /// A memo at a program site and one in a function (FAC3 acc2 without the
@@ -79,7 +79,7 @@ fn a_memo_at_a_program_site_and_one_in_a_function_have_two_maps() {
         "const getHost = memoizeOne((b: number) => external() ?? ((x: number) => x));\n",
         "memoizeOne",
     );
-    assert_eq!(whole(&src).0, true, "whole: createIdentifier must prove");
+    assert!(whole(&src).0, "whole: createIdentifier must prove");
 }
 
 /// `memoize`'s captured box, a literal born in the maker's frame: one box
@@ -105,7 +105,7 @@ fn a_memoize_box_is_per_call_site() {
         for (let i = 0; i < 10; i++) n += factory.createAllType().kind + factory.createIdentifier(\"a\").text.length;
         console.log(n, factory.flags, typeof getHost());"
     );
-    assert_eq!(whole(&src).0, true, "whole: createIdentifier must prove");
+    assert!(whole(&src).0, "whole: createIdentifier must prove");
 }
 
 /// Both memos come through ONE forwarding site (`mk` -> memoizeOne): still
@@ -118,7 +118,7 @@ fn a_forwarding_maker_keeps_two_memos_apart() {
          const getHost = mk((b: number) => external() ?? ((x: number) => x));\n",
         "mk",
     );
-    assert_eq!(whole(&src).0, true, "whole: createIdentifier must prove");
+    assert!(whole(&src).0, "whole: createIdentifier must prove");
 }
 
 /// Negative: the memo's cell is written again from ⊤ after it was made
@@ -150,7 +150,7 @@ console.log(n, factory.flags);
 "#;
     // `other` is an unseen module's global.
     let src = &super::unseen(src);
-    assert_eq!(whole(src).0, false, "whole: the reset cell stays unproven");
+    assert!(!whole(src).0, "whole: the reset cell stays unproven");
 }
 
 /// Negative: ONE memoizeOne run is both the host reader and the factory's
@@ -165,11 +165,7 @@ fn one_memo_shared_with_a_top_callback_stays_unproven() {
         {}",
         FACTORY_ONE.replace("const getPrimary = MAKE((kind: number) => () => ({ kind }));", "const getPrimary = shared;")
     );
-    assert_eq!(
-        whole(&src).0,
-        false,
-        "whole: the shared memo stays unproven"
-    );
+    assert!(!whole(&src).0, "whole: the shared memo stays unproven");
 }
 
 /// Negative: one call site inside a loop makes both memos (one run per
@@ -185,9 +181,5 @@ fn one_site_in_a_loop_merges_its_memos() {
         {}",
         FACTORY_ONE.replace("const getPrimary = MAKE((kind: number) => () => ({ kind }));", "const getPrimary = memos[1];")
     );
-    assert_eq!(
-        whole(&src).0,
-        false,
-        "whole: the merged memos stay unproven"
-    );
+    assert!(!whole(&src).0, "whole: the merged memos stay unproven");
 }

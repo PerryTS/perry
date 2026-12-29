@@ -236,10 +236,11 @@ fn extract_string_args(content: &str, prefix: &str, keys: &mut BTreeSet<String>)
     let mut start = 0;
     while let Some(idx) = content[start..].find(prefix) {
         let abs = start + idx + prefix.len();
-        if let Some(key) = find_closing_quote(&content[abs..], '"') {
-            if !key.is_empty() && !key.contains('\n') {
-                keys.insert(key);
-            }
+        if let Some(key) = find_closing_quote(&content[abs..], '"')
+            && !key.is_empty()
+            && !key.contains('\n')
+        {
+            keys.insert(key);
         }
         start = abs;
     }
@@ -250,10 +251,11 @@ fn extract_string_args_sq(content: &str, prefix: &str, keys: &mut BTreeSet<Strin
     let mut start = 0;
     while let Some(idx) = content[start..].find(prefix) {
         let abs = start + idx + prefix.len();
-        if let Some(key) = find_closing_quote(&content[abs..], '\'') {
-            if !key.is_empty() && !key.contains('\n') {
-                keys.insert(key);
-            }
+        if let Some(key) = find_closing_quote(&content[abs..], '\'')
+            && !key.is_empty()
+            && !key.contains('\n')
+        {
+            keys.insert(key);
         }
         start = abs;
     }

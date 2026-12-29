@@ -418,17 +418,15 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
         }
     };
     let key_val = JSValue::from_bits(key.to_bits());
-    if let Some(view) = crate::array::subclass_elements::own_elements_value(obj) {
-        if let Some(elements_key) =
+    if let Some(view) = crate::array::subclass_elements::own_elements_value(obj)
+        && let Some(elements_key) =
             crate::array::subclass_elements::key_of_value(key).filter(|k| view.admits(*k))
-        {
-            if unsafe { crate::array::subclass_elements::has_own_key(view, elements_key) } {
-                return nanbox_true;
-            }
-            // Absent index: not own — the ordinary walk continues to the
-            // prototype chain (the shape carries no index keys).
-        }
+        && unsafe { crate::array::subclass_elements::has_own_key(view, elements_key) }
+    {
+        return nanbox_true;
     }
+    // Absent index: not own — the ordinary walk continues to the
+    // prototype chain (the shape carries no index keys).
 
     // ── #6748 fast path: ordinary heap object + string key ────────────────
     // One GC-header read classifies the receiver. A `GC_TYPE_OBJECT` cannot
@@ -534,12 +532,11 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
     // presence-checks the method/accessor and well-known static registrations,
     // so `sym in Class` matches Node even though those members dispatch through
     // dedicated call paths. Presence-only: `in` is [[HasProperty]], never [[Get]].
-    if unsafe { crate::symbol::js_is_symbol(key) } != 0 {
-        if let Some(class_id) = crate::object::class_ref_id(obj) {
-            if unsafe { class_ref_has_symbol_member(class_id, key) } {
-                return nanbox_true;
-            }
-        }
+    if unsafe { crate::symbol::js_is_symbol(key) } != 0
+        && let Some(class_id) = crate::object::class_ref_id(obj)
+        && unsafe { class_ref_has_symbol_member(class_id, key) }
+    {
+        return nanbox_true;
     }
 
     // #1758: a SYMBOL key. The class-ref path below + the keys_array scan
@@ -694,21 +691,20 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
     // body was never parsed and every login failed with `MissingCSRF`. Only a
     // STRING key forwards (native members are string-keyed); a miss falls through
     // to the generic own-property scan below so real expandos still resolve.
-    if key_val.is_any_string() {
-        if let Some(handle_id) = unsafe { super::fetch_subclass_handle_id(obj_addr as usize) } {
-            if let Some(dispatch) = super::super::class_registry::handle_property_dispatch() {
-                unsafe {
-                    let key_ptr = crate::value::js_get_string_pointer_unified(key)
-                        as *const crate::StringHeader;
-                    if !key_ptr.is_null() {
-                        let name_ptr =
-                            (key_ptr as *const u8).add(std::mem::size_of::<crate::StringHeader>());
-                        let name_len = (*key_ptr).byte_len as usize;
-                        let result = dispatch(handle_id, name_ptr, name_len);
-                        if result.to_bits() != crate::value::TAG_UNDEFINED {
-                            return nanbox_true;
-                        }
-                    }
+    if key_val.is_any_string()
+        && let Some(handle_id) = unsafe { super::fetch_subclass_handle_id(obj_addr as usize) }
+        && let Some(dispatch) = super::super::class_registry::handle_property_dispatch()
+    {
+        unsafe {
+            let key_ptr =
+                crate::value::js_get_string_pointer_unified(key) as *const crate::StringHeader;
+            if !key_ptr.is_null() {
+                let name_ptr =
+                    (key_ptr as *const u8).add(std::mem::size_of::<crate::StringHeader>());
+                let name_len = (*key_ptr).byte_len as usize;
+                let result = dispatch(handle_id, name_ptr, name_len);
+                if result.to_bits() != crate::value::TAG_UNDEFINED {
+                    return nanbox_true;
                 }
             }
         }
@@ -916,10 +912,11 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
                     // falling through to the prototype scan below. Non-canonical
                     // forms (`"00"`, `"1e3"`, `"0x1"`) stay ordinary string keys.
                     if is_canonical_numeric_index_string(name) {
-                        if let Ok(idx) = name.parse::<u32>() {
-                            if idx.to_string() == name && idx < len as u32 {
-                                return nanbox_true;
-                            }
+                        if let Ok(idx) = name.parse::<u32>()
+                            && idx.to_string() == name
+                            && idx < len as u32
+                        {
+                            return nanbox_true;
                         }
                         return nanbox_false;
                     }
@@ -1006,10 +1003,10 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
     if unsafe { (*obj_ptr).class_id != 0 } && key_val.is_any_string() {
         let key_ptr =
             crate::value::js_get_string_pointer_unified(key) as *const crate::StringHeader;
-        if let Some(k) = unsafe { super::super::has_own_helpers::str_from_string_header(key_ptr) } {
-            if super::is_internal_runtime_key(k) {
-                return nanbox_false;
-            }
+        if let Some(k) = unsafe { super::super::has_own_helpers::str_from_string_header(key_ptr) }
+            && super::is_internal_runtime_key(k)
+        {
+            return nanbox_false;
         }
     }
 
@@ -1070,37 +1067,36 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
                 if key_val.is_any_string() {
                     let key_str = crate::value::js_get_string_pointer_unified(key)
                         as *const crate::StringHeader;
-                    if !key_str.is_null() {
-                        if let Some(key_name) =
+                    if !key_str.is_null()
+                        && let Some(key_name) =
                             super::super::has_own_helpers::str_from_string_header(key_str)
+                    {
+                        if super::super::has_own_helpers::array_own_key_present(arr, key_str) {
+                            return nanbox_true;
+                        }
+                        if let Some(idx) = super::super::canonical_array_index(key_name) {
+                            return if crate::array::array_spec_has_index(arr, idx) {
+                                nanbox_true
+                            } else {
+                                nanbox_false
+                            };
+                        } else if super::accessors::array_prototype_property_value_key(
+                            key_str,
+                            obj_ptr as usize,
+                        )
+                        .is_some()
                         {
-                            if super::super::has_own_helpers::array_own_key_present(arr, key_str) {
-                                return nanbox_true;
-                            }
-                            if let Some(idx) = super::super::canonical_array_index(key_name) {
-                                return if crate::array::array_spec_has_index(arr, idx) {
-                                    nanbox_true
-                                } else {
-                                    nanbox_false
-                                };
-                            } else if super::accessors::array_prototype_property_value_key(
-                                key_str,
-                                obj_ptr as usize,
-                            )
-                            .is_some()
+                            return nanbox_true;
+                        }
+                        if let Some(proxy) = proxy_proto {
+                            return if crate::value::js_is_truthy(crate::proxy_hooks::proxy_has(
+                                proxy, key,
+                            )) != 0
                             {
-                                return nanbox_true;
-                            }
-                            if let Some(proxy) = proxy_proto {
-                                return if crate::value::js_is_truthy(crate::proxy_hooks::proxy_has(
-                                    proxy, key,
-                                )) != 0
-                                {
-                                    nanbox_true
-                                } else {
-                                    nanbox_false
-                                };
-                            }
+                                nanbox_true
+                            } else {
+                                nanbox_false
+                            };
                         }
                     }
                 }
@@ -1151,34 +1147,31 @@ unsafe fn object_string_key_has_property(
     let nanbox_true = f64::from_bits(0x7FFC_0000_0000_0004u64); // TAG_TRUE
 
     let env_key = crate::value::js_get_string_pointer_unified(key) as *const crate::StringHeader;
-    if let Some(present) = crate::process::process_env_has_field(obj_ptr, env_key) {
-        if present {
-            return nanbox_true;
-        }
-        // An absent environment key can still be inherited from
-        // Object.prototype (`"toString" in process.env`), so only the positive
-        // OS-backed result is terminal here.
+    if let Some(present) = crate::process::process_env_has_field(obj_ptr, env_key)
+        && present
+    {
+        return nanbox_true;
     }
+    // An absent environment key can still be inherited from
+    // Object.prototype (`"toString" in process.env`), so only the positive
+    // OS-backed result is terminal here.
 
     // `class X extends Request/Response` instances forward native members
     // (`body`/`method`/…) through their stashed fetch handle. Gated: programs
     // that never construct a fetch subclass skip the per-call key alloc +
     // property read entirely.
     if crate::object::field_get_set::FETCH_SUBCLASS_EVER.load(std::sync::atomic::Ordering::Relaxed)
+        && let Some(handle_id) = super::fetch_subclass_handle_id(obj_ptr as usize)
+        && let Some(dispatch) = super::super::class_registry::handle_property_dispatch()
     {
-        if let Some(handle_id) = super::fetch_subclass_handle_id(obj_ptr as usize) {
-            if let Some(dispatch) = super::super::class_registry::handle_property_dispatch() {
-                let key_ptr =
-                    crate::value::js_get_string_pointer_unified(key) as *const crate::StringHeader;
-                if !key_ptr.is_null() {
-                    let name_ptr =
-                        (key_ptr as *const u8).add(std::mem::size_of::<crate::StringHeader>());
-                    let name_len = (*key_ptr).byte_len as usize;
-                    let result = dispatch(handle_id, name_ptr, name_len);
-                    if result.to_bits() != crate::value::TAG_UNDEFINED {
-                        return nanbox_true;
-                    }
-                }
+        let key_ptr =
+            crate::value::js_get_string_pointer_unified(key) as *const crate::StringHeader;
+        if !key_ptr.is_null() {
+            let name_ptr = (key_ptr as *const u8).add(std::mem::size_of::<crate::StringHeader>());
+            let name_len = (*key_ptr).byte_len as usize;
+            let result = dispatch(handle_id, name_ptr, name_len);
+            if result.to_bits() != crate::value::TAG_UNDEFINED {
+                return nanbox_true;
             }
         }
     }
@@ -1190,10 +1183,10 @@ unsafe fn object_string_key_has_property(
     let class_id = crate::object::class_registry::member_class_id((*obj_ptr).class_id);
     if class_id != 0 {
         let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-        if let Some(b) = crate::string::js_string_key_bytes(key_val, &mut sso) {
-            if super::is_internal_runtime_key_bytes(b) {
-                return nanbox_false;
-            }
+        if let Some(b) = crate::string::js_string_key_bytes(key_val, &mut sso)
+            && super::is_internal_runtime_key_bytes(b)
+        {
+            return nanbox_false;
         }
         // Native-module namespaces (console, fs, …) expose VIRTUAL keys —
         // dispatch tables, not keys_array entries.
@@ -1302,8 +1295,8 @@ unsafe fn ordinary_has_property(
         {
             break;
         }
-        if key_name != Some("then") {
-            if let Some(result) = super::super::deferred_namespace::with_key_target(
+        if key_name != Some("then")
+            && let Some(result) = super::super::deferred_namespace::with_key_target(
                 crate::value::js_nanbox_pointer(cur as i64),
                 crate::value::js_nanbox_string(key as i64),
                 |target, property_key| {
@@ -1313,9 +1306,9 @@ unsafe fn ordinary_has_property(
                             as *const crate::StringHeader,
                     )
                 },
-            ) {
-                return result;
-            }
+            )
+        {
+            return result;
         }
         last_valid = cur;
         // A class object made at run time (`class X extends make(..) {}`, one
@@ -1416,12 +1409,11 @@ unsafe fn ordinary_has_property(
         // Own accessor property (also mirrored into `keys_array`, but check the
         // side table directly so a get-only accessor is never missed).
         // Accessor membership comes from the holder shape.
-        if let Some(name) = key_name {
-            if crate::object::descriptor_state::object_has_descriptors(cur as usize)
-                && get_accessor_descriptor(cur as usize, name).is_some()
-            {
-                return true;
-            }
+        if let Some(name) = key_name
+            && crate::object::descriptor_state::object_has_descriptors(cur as usize)
+            && get_accessor_descriptor(cur as usize, name).is_some()
+        {
+            return true;
         }
         // Advance to the recorded `[[Prototype]]`.
         let cur_addr = cur as usize;
@@ -1527,16 +1519,16 @@ unsafe fn ordinary_has_property(
     }
     // A class's lazy holder may not have existed when the first walk started.
     // Materialize it and ask its actual shape chain for membership.
-    if super::super::prototype_chain::object_static_prototype(obj_ptr as usize).is_none() {
-        if let Some(name) = key_name {
-            let class_id =
-                unsafe { crate::object::class_registry::member_class_id((*obj_ptr).class_id) };
-            if class_id != 0
-                && crate::object::shapes::receiver_has_class_identity(obj_ptr)
-                && super::super::native_module::class_instance_has_method(class_id, name)
-            {
-                return true;
-            }
+    if super::super::prototype_chain::object_static_prototype(obj_ptr as usize).is_none()
+        && let Some(name) = key_name
+    {
+        let class_id =
+            unsafe { crate::object::class_registry::member_class_id((*obj_ptr).class_id) };
+        if class_id != 0
+            && crate::object::shapes::receiver_has_class_identity(obj_ptr)
+            && super::super::native_module::class_instance_has_method(class_id, name)
+        {
+            return true;
         }
     }
     // Inherited `Object.prototype` properties (`toString`, `hasOwnProperty`, …,

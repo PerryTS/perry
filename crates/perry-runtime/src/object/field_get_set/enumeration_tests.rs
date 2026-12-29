@@ -37,10 +37,10 @@ mod lazy_shadow_tests {
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         for i in 0..n {
             let kv = crate::array::js_array_get(arr, i);
-            if let Some(b) = unsafe { crate::string::js_string_key_bytes(kv, &mut scratch) } {
-                if let Ok(t) = std::str::from_utf8(b) {
-                    out.push(t.to_string());
-                }
+            if let Some(b) = unsafe { crate::string::js_string_key_bytes(kv, &mut scratch) }
+                && let Ok(t) = std::str::from_utf8(b)
+            {
+                out.push(t.to_string());
             }
         }
         out
@@ -140,7 +140,7 @@ mod lazy_shadow_tests {
         let leaf_v = obj_value(*chain.last().unwrap());
         let keys = keys_of(for_in_keys_with(leaf_v, false));
         assert!(
-            !keys.contains(&"marker".to_string()),
+            !keys.iter().any(|i| i == "marker"),
             "the only level owning `marker` sits past VISITED_INLINE, so \
              a rebuild that cannot see the spilled levels would leak the root's \
              enumerable `marker` — got {keys:?}"
@@ -186,7 +186,7 @@ mod lazy_shadow_tests {
 
         let keys = keys_of(for_in_keys_with(child_v, false));
         assert!(
-            !keys.contains(&"hidden".to_string()),
+            !keys.iter().any(|i| i == "hidden"),
             "a non-enumerable own `hidden` must hide the prototype's enumerable \
              `hidden` rather than letting it through — got {keys:?}"
         );
@@ -201,10 +201,10 @@ fn own_key_strings(arr: *mut ArrayHeader) -> Vec<String> {
     let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     for i in 0..n {
         let kv = crate::array::js_array_get(arr, i);
-        if let Some(b) = unsafe { crate::string::js_string_key_bytes(kv, &mut scratch) } {
-            if let Ok(t) = std::str::from_utf8(b) {
-                out.push(t.to_string());
-            }
+        if let Some(b) = unsafe { crate::string::js_string_key_bytes(kv, &mut scratch) }
+            && let Ok(t) = std::str::from_utf8(b)
+        {
+            out.push(t.to_string());
         }
     }
     out

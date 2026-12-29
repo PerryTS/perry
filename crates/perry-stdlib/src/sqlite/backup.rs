@@ -173,12 +173,13 @@ pub(crate) fn percent_decode_pathname(pathname: &str) -> String {
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            if let (Some(high), Some(low)) = (hex(bytes[index + 1]), hex(bytes[index + 2])) {
-                decoded.push((high << 4) | low);
-                index += 3;
-                continue;
-            }
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let (Some(high), Some(low)) = (hex(bytes[index + 1]), hex(bytes[index + 2]))
+        {
+            decoded.push((high << 4) | low);
+            index += 3;
+            continue;
         }
         decoded.push(bytes[index]);
         index += 1;
@@ -350,9 +351,7 @@ pub(crate) unsafe fn perform_node_sqlite_backup(
     }
 
     let finish_rc = ffi::sqlite3_backup_finish(backup);
-    if let Err(err) = result {
-        return Err(err);
-    }
+    result?;
     if finish_rc != ffi::SQLITE_OK {
         return Err(sqlite_error_from_db(destination.handle()));
     }

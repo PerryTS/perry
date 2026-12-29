@@ -565,38 +565,32 @@ fn lower_call_inner(
         Err(args) => args,
     };
 
-    if !has_spread {
-        if let ast::Callee::Expr(callee_expr) = &call.callee {
-            if let ast::Expr::Ident(ident) = unwrap_call_callee_ts_wrappers(callee_expr.as_ref()) {
-                if let Some((module_name, Some(method_name))) =
-                    ctx.lookup_native_module(ident.sym.as_ref())
-                {
-                    if crate::is_bs3_owner(module_name)
-                        && ctx.lookup_local(ident.sym.as_ref()).is_none()
-                    {
-                        return Ok(Expr::Call {
-                            byte_end: 0,
-                            byte_offset: crate::lower::call_token(call),
-                            callee: Box::new(lower_expr(ctx, callee_expr)?),
-                            args,
-                            type_args: vec![],
-                            callee_text: None,
-                        });
-                    }
-                    if module_name.strip_prefix("node:").unwrap_or(module_name) == "sqlite"
-                        && matches!(method_name, "Database" | "DatabaseSync")
-                    {
-                        return Ok(Expr::NativeMethodCall {
-                            byte_offset: crate::lower::call_token(call),
-                            module: "sqlite".to_string(),
-                            class_name: None,
-                            object: None,
-                            method: "DatabaseSync".to_string(),
-                            args,
-                        });
-                    }
-                }
-            }
+    if !has_spread
+        && let ast::Callee::Expr(callee_expr) = &call.callee
+        && let ast::Expr::Ident(ident) = unwrap_call_callee_ts_wrappers(callee_expr.as_ref())
+        && let Some((module_name, Some(method_name))) = ctx.lookup_native_module(ident.sym.as_ref())
+    {
+        if crate::is_bs3_owner(module_name) && ctx.lookup_local(ident.sym.as_ref()).is_none() {
+            return Ok(Expr::Call {
+                byte_end: 0,
+                byte_offset: crate::lower::call_token(call),
+                callee: Box::new(lower_expr(ctx, callee_expr)?),
+                args,
+                type_args: vec![],
+                callee_text: None,
+            });
+        }
+        if module_name.strip_prefix("node:").unwrap_or(module_name) == "sqlite"
+            && matches!(method_name, "Database" | "DatabaseSync")
+        {
+            return Ok(Expr::NativeMethodCall {
+                byte_offset: crate::lower::call_token(call),
+                module: "sqlite".to_string(),
+                class_name: None,
+                object: None,
+                method: "DatabaseSync".to_string(),
+                args,
+            });
         }
     }
 
@@ -616,10 +610,10 @@ fn lower_call_inner(
         while let ast::Expr::Paren(p) = callee {
             callee = p.expr.as_ref();
         }
-        if let ast::Expr::Member(callee_member) = callee {
-            if super::expr_member::stdlib_ns_subnamespace_static_access(ctx, callee_member) {
-                ctx.suppress_stdlib_dispatch_guard_once = true;
-            }
+        if let ast::Expr::Member(callee_member) = callee
+            && super::expr_member::stdlib_ns_subnamespace_static_access(ctx, callee_member)
+        {
+            ctx.suppress_stdlib_dispatch_guard_once = true;
         }
     }
 
@@ -684,23 +678,23 @@ fn lower_call_inner(
                 }
             }
             // Check for super.method() call
-            if let ast::Expr::SuperProp(super_prop) = unwrap_call_callee_ts_wrappers(expr) {
-                if let Some(home) = super_call_home(ctx, &super_prop.prop) {
-                    let args = spread_args
-                        .unwrap_or_else(|| args.into_iter().map(CallArg::Expr).collect());
-                    let at = crate::lower::call_token(call);
-                    return lower_super_member_call(ctx, super_prop, home, args, at);
-                }
+            if let ast::Expr::SuperProp(super_prop) = unwrap_call_callee_ts_wrappers(expr)
+                && let Some(home) = super_call_home(ctx, &super_prop.prop)
+            {
+                let args =
+                    spread_args.unwrap_or_else(|| args.into_iter().map(CallArg::Expr).collect());
+                let at = crate::lower::call_token(call);
+                return lower_super_member_call(ctx, super_prop, home, args, at);
             }
 
-            if let ast::Expr::Member(member) = native_module::unwrap_ts_wrappers(expr) {
-                if let Some(callee) = written_node_member_callee(ctx, member)? {
-                    return Ok(patched_builtin_call::plain_call(
-                        call,
-                        Box::new(callee),
-                        args,
-                    ));
-                }
+            if let ast::Expr::Member(member) = native_module::unwrap_ts_wrappers(expr)
+                && let Some(callee) = written_node_member_callee(ctx, member)?
+            {
+                return Ok(patched_builtin_call::plain_call(
+                    call,
+                    Box::new(callee),
+                    args,
+                ));
             }
 
             // #7720: a spread argument (`path.join(...parts)`) makes every
@@ -874,68 +868,67 @@ fn lower_call_inner(
 
             // Fill in default arguments if callee is a known function
             let mut args = args;
-            if let Expr::FuncRef(func_id) = &callee_expr {
-                if let Some((defaults, _param_ids, rest_idx, has_synth_args)) =
+            if let Expr::FuncRef(func_id) = &callee_expr
+                && let Some((defaults, _param_ids, rest_idx, has_synth_args)) =
                     ctx.lookup_func_defaults(*func_id)
-                {
-                    // Refs #653 followup to v0.5.789's #645 fix: stop the
-                    // default-fill loop BEFORE the rest param's slot. Pushing
-                    // `Expr::Undefined` for a rest param turns
-                    // `function f(name, ...args)` called as `f('a')` into
-                    // `f('a', undefined)`, which the runtime then spreads into
-                    // `args[0] = undefined`. Real semantics: trailing positional
-                    // args get bundled into the rest array at runtime; missing
-                    // ones produce an empty array, NOT a single-undefined array.
+            {
+                // Refs #653 followup to v0.5.789's #645 fix: stop the
+                // default-fill loop BEFORE the rest param's slot. Pushing
+                // `Expr::Undefined` for a rest param turns
+                // `function f(name, ...args)` called as `f('a')` into
+                // `f('a', undefined)`, which the runtime then spreads into
+                // `args[0] = undefined`. Real semantics: trailing positional
+                // args get bundled into the rest array at runtime; missing
+                // ones produce an empty array, NOT a single-undefined array.
+                //
+                // Issue #1069: synthetic-`arguments` rest param. For
+                // `function f(a, b) { arguments }`, the HIR appends a
+                // hidden `arguments`-named rest param so the body can
+                // reference it. The codegen call-site synth-args path
+                // (`crates/perry-codegen/src/lower_call.rs:974`) uses
+                // `args.len()` to size the runtime `arguments` array
+                // AND pads missing fixed-param slots with `undefined`
+                // itself, so the body's `if (param === undefined) {
+                // param = default; }` prefix applies user defaults
+                // there. If we let the loop below push Undefined into
+                // the fixed-param slots, `args.len()` inflates to the
+                // declared fixed-param count and `arguments.length`
+                // reads as the declared count regardless of the
+                // caller's actual arg count — `f()` reports
+                // `arguments.length === 2` instead of `0`. Skip the
+                // fill loop entirely for synth-args callees.
+                if has_synth_args {
+                    // Skip the default-fill loop. Codegen handles the
+                    // fixed-param padding and the body's default-fill
+                    // statements substitute user defaults.
+                } else {
+                    let num_provided = args.len();
+                    let fill_end = match rest_idx {
+                        Some(i) => i,
+                        None => defaults.len(),
+                    };
+                    // Fill missing fixed-parameter slots with `undefined`.
+                    // The callee body already starts with default-param
+                    // checks, so default expressions must execute there,
+                    // in parameter order and inside the function's abrupt
+                    // completion boundary. This matters for async
+                    // functions: `async function f(x = throws()) {}` must
+                    // return a rejected Promise, not throw while building
+                    // the call arguments.
                     //
-                    // Issue #1069: synthetic-`arguments` rest param. For
-                    // `function f(a, b) { arguments }`, the HIR appends a
-                    // hidden `arguments`-named rest param so the body can
-                    // reference it. The codegen call-site synth-args path
-                    // (`crates/perry-codegen/src/lower_call.rs:974`) uses
-                    // `args.len()` to size the runtime `arguments` array
-                    // AND pads missing fixed-param slots with `undefined`
-                    // itself, so the body's `if (param === undefined) {
-                    // param = default; }` prefix applies user defaults
-                    // there. If we let the loop below push Undefined into
-                    // the fixed-param slots, `args.len()` inflates to the
-                    // declared fixed-param count and `arguments.length`
-                    // reads as the declared count regardless of the
-                    // caller's actual arg count — `f()` reports
-                    // `arguments.length === 2` instead of `0`. Skip the
-                    // fill loop entirely for synth-args callees.
-                    if has_synth_args {
-                        // Skip the default-fill loop. Codegen handles the
-                        // fixed-param padding and the body's default-fill
-                        // statements substitute user defaults.
-                    } else {
-                        let num_provided = args.len();
-                        let fill_end = match rest_idx {
-                            Some(i) => i,
-                            None => defaults.len(),
-                        };
-                        // Fill missing fixed-parameter slots with `undefined`.
-                        // The callee body already starts with default-param
-                        // checks, so default expressions must execute there,
-                        // in parameter order and inside the function's abrupt
-                        // completion boundary. This matters for async
-                        // functions: `async function f(x = throws()) {}` must
-                        // return a rejected Promise, not throw while building
-                        // the call arguments.
-                        //
-                        // Refs #645 deeper followup / #488 drizzle-sqlite: push
-                        // something for EVERY slot from num_provided..defaults.len(),
-                        // even when defaults[i] is None — otherwise a later Some
-                        // default lands at the wrong positional slot. Drizzle's
-                        // tableBase(name, columns, extraConfig, schema?,
-                        // baseName=name) is the load-bearing repro: 3-arg
-                        // call, slot 3 (schema) has None default and slot 4
-                        // (baseName) has Some(name). If slot 3 is skipped,
-                        // baseName receives the wrong positional value.
-                        for _ in num_provided..fill_end {
-                            args.push(Expr::Undefined);
-                        }
-                    } // end of !has_synth_args branch
-                }
+                    // Refs #645 deeper followup / #488 drizzle-sqlite: push
+                    // something for EVERY slot from num_provided..defaults.len(),
+                    // even when defaults[i] is None — otherwise a later Some
+                    // default lands at the wrong positional slot. Drizzle's
+                    // tableBase(name, columns, extraConfig, schema?,
+                    // baseName=name) is the load-bearing repro: 3-arg
+                    // call, slot 3 (schema) has None default and slot 4
+                    // (baseName) has Some(name). If slot 3 is skipped,
+                    // baseName receives the wrong positional value.
+                    for _ in num_provided..fill_end {
+                        args.push(Expr::Undefined);
+                    }
+                } // end of !has_synth_args branch
             }
 
             let callee = Box::new(callee_expr);

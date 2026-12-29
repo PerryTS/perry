@@ -25,7 +25,7 @@ pub(super) fn ensure_bunfs_import_resolves(
     if !import_source.starts_with(super::super::resolve::BUNFS_ROOT_PREFIX) {
         return Ok(());
     }
-    let root = ctx.config.bunfs_root.as_deref().ok_or_else(|| {
+    let root = ctx.config.bunfs_root.ok_or_else(|| {
         anyhow!(
             "cannot resolve Bun virtual path `{}` imported from `{}`: pass \
              `--bunfs-root <DIR>` pointing at the extracted standalone root",
@@ -159,10 +159,10 @@ pub(super) fn collect_js_module_imports(file_path: &std::path::Path, source: &st
         } else {
             super::super::resolve::resolve_relative_import_paths(&spec, file_path)
         };
-        if let Some(resolved) = resolved_path {
-            if seen.insert(resolved.canonical_path.clone()) {
-                out.push(resolved.source_path);
-            }
+        if let Some(resolved) = resolved_path
+            && seen.insert(resolved.canonical_path.clone())
+        {
+            out.push(resolved.source_path);
         }
     }
     out

@@ -223,10 +223,9 @@ fn closed(
                     if let Expr::PropertyGet { object, .. }
                     | Expr::IndexGet { object, .. }
                     | Expr::RegionOut { object, .. } = &**callee
+                        && let Some(k) = key(object)
                     {
-                        if let Some(k) = key(object) {
-                            uses.entry(k).or_default().receivers += 1;
-                        }
+                        uses.entry(k).or_default().receivers += 1;
                     }
                     if let Some(k) = key(callee) {
                         uses.entry(k).or_default().calls += 1;
@@ -368,10 +367,12 @@ fn closed(
             *count.entry(*id).or_default() += 1;
         }
         for (id, lit) in all {
-            if let Some((key, func_id)) = lit {
-                if !lets.contains_key(&id) && count[&id] == 1 && unwritten(uses.get(&(false, id))) {
-                    cand.insert((false, id), (key, func_id));
-                }
+            if let Some((key, func_id)) = lit
+                && !lets.contains_key(&id)
+                && count[&id] == 1
+                && unwritten(uses.get(&(false, id)))
+            {
+                cand.insert((false, id), (key, func_id));
             }
         }
     }

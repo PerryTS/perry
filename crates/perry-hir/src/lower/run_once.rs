@@ -307,12 +307,11 @@ impl Visit for Walk<'_> {
             call.visit_children_with(self);
             return;
         };
-        if self.run_once {
-            if let ast::Expr::Ident(id) = strip_parens(callee) {
-                if self.candidates.contains(id.sym.as_str()) {
-                    self.called_once.insert(id.sym.to_string());
-                }
-            }
+        if self.run_once
+            && let ast::Expr::Ident(id) = strip_parens(callee)
+            && self.candidates.contains(id.sym.as_str())
+        {
+            self.called_once.insert(id.sym.to_string());
         }
         match self.iife_target(callee) {
             Some(target) if self.run_once => {

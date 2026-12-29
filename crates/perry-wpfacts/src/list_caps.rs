@@ -176,10 +176,11 @@ pub(crate) fn reaches(g: &Gen<'_>) -> Vec<(Birth, Reach)> {
                 if t == crate::model::TOP {
                     continue;
                 }
-                if let Some(tm) = m.tmpl_of(t) {
-                    if by_tmpl.contains_key(&tm) && !seen.contains(&tm) {
-                        seen.push(tm);
-                    }
+                if let Some(tm) = m.tmpl_of(t)
+                    && by_tmpl.contains_key(&tm)
+                    && !seen.contains(&tm)
+                {
+                    seen.push(tm);
                 }
             }
         }

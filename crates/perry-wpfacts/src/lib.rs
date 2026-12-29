@@ -711,7 +711,7 @@ fn generate<'a>(
     g.m.arr_len_sabotage = cfg.sabotage.as_deref() == Some("arrlen");
     g.m.seal_name_sabotage = cfg.sabotage.as_deref() == Some("sealname");
     g.m.held_state_sabotage = cfg.sabotage.as_deref() == Some("heldstate");
-    g.m.protodef_sabotage = sabotage_names(&cfg, "protodef");
+    g.m.protodef_sabotage = sabotage_names(cfg, "protodef");
     g.m.work_sabotage = cfg.sabotage.as_deref() == Some("work");
     g.m.sets.stale_id_sabotage = matches!(
         cfg.sabotage.as_deref(),
@@ -917,9 +917,9 @@ fn generate<'a>(
     g.m.fill_births = fill_births::enabled();
     g.m.push_fills = push_fills::enabled();
     g.m.push_fill_sabotage = cfg.sabotage.as_deref() == Some("restpush");
-    g.m.recv_chain_sabotage = if sabotage_names(&cfg, "recvchain-gen") {
+    g.m.recv_chain_sabotage = if sabotage_names(cfg, "recvchain-gen") {
         1
-    } else if sabotage_names(&cfg, "recvchain-solved") {
+    } else if sabotage_names(cfg, "recvchain-solved") {
         2
     } else {
         0
@@ -1610,16 +1610,15 @@ fn compute_act<'a>(
     // connects already-⊤ values. It writes no prototype member (owner rule
     // 2026-11-29); `ProgramFacts::interp` only reports that it may run.
     let mut interp = None;
-    if let Some(linked) = &cfg.dynamic_code {
-        if g.m.interp_runs || g.m.dyn_eval.is_some() || g.m.top_calls > 0 {
-            interp = Some(format!(
-                "E14 interpreter linked ({linked}) and reachable ({})",
-                g.m.dyn_eval.clone().unwrap_or_else(|| format!(
-                    "{} calls of unknown function values",
-                    g.m.top_calls
-                ))
-            ));
-        }
+    if let Some(linked) = &cfg.dynamic_code
+        && (g.m.interp_runs || g.m.dyn_eval.is_some() || g.m.top_calls > 0)
+    {
+        interp = Some(format!(
+            "E14 interpreter linked ({linked}) and reachable ({})",
+            g.m.dyn_eval
+                .clone()
+                .unwrap_or_else(|| format!("{} calls of unknown function values", g.m.top_calls))
+        ));
     }
     if cfg.dynamic_code_reach.globals && interp.is_none() {
         let first = cfg
@@ -2071,10 +2070,7 @@ fn compute_act<'a>(
         shadow_writes::shadow_writes(&g.m)
     };
     let diagnostics = if cfg.diagnostics {
-        vec![("<whole>".to_owned(), {
-            let rows = diagnostics::collect(&g);
-            rows
-        })]
+        vec![("<whole>".to_owned(), { diagnostics::collect(&g) })]
     } else {
         Vec::new()
     };

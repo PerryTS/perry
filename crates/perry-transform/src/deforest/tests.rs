@@ -460,10 +460,10 @@ fn deforests_producer_called_from_class_method() {
             Some(Expr::LocalSet(_, rhs)) => Some(rhs.as_ref()),
             other => other,
         };
-        if let Some(Expr::Call { callee, args, .. }) = init {
-            if matches!(callee.as_ref(), Expr::FuncRef(1)) {
-                arities.push(args.len());
-            }
+        if let Some(Expr::Call { callee, args, .. }) = init
+            && matches!(callee.as_ref(), Expr::FuncRef(1))
+        {
+            arities.push(args.len());
         }
     }
     assert_eq!(

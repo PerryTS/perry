@@ -474,10 +474,10 @@ fn rule_calls(m: &Model, info: &mut FxHashMap<Tok, TokInfo>, holders: &mut Holde
             let Some(toks) = holders.of(m, n as usize, info) else {
                 continue;
             };
-            if let Some(id) = node.pts.storage_id() {
-                if !seen.insert((id, by)) {
-                    continue;
-                }
+            if let Some(id) = node.pts.storage_id()
+                && !seen.insert((id, by))
+            {
+                continue;
             }
             for &t in toks {
                 hand(info, t, by, c);

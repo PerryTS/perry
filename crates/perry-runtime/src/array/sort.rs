@@ -462,10 +462,11 @@ fn object_prototype_numeric_keys() -> Vec<u32> {
         let len = (*names.arr()).length as usize;
         for i in 0..len {
             let s = sort_key_string(names.get(i));
-            if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) {
-                if let Ok(k) = s.parse::<u32>() {
-                    keys.push(k);
-                }
+            if !s.is_empty()
+                && s.bytes().all(|b| b.is_ascii_digit())
+                && let Ok(k) = s.parse::<u32>()
+            {
+                keys.push(k);
             }
         }
     }
@@ -536,25 +537,24 @@ unsafe fn sort_spec_set(
     let value_handle = scope.root_nanbox_f64(value);
     if objproto_keys.contains(&index)
         && !arr_handle.with_const_ptr(|arr| crate::array::array_has_own_index(arr, index))
+        && let Some(proto) = object_prototype_value()
     {
-        if let Some(proto) = object_prototype_value() {
-            let addr = (proto.to_bits() & crate::value::POINTER_MASK) as usize;
-            if let Some(acc) = crate::object::get_accessor_descriptor(addr, &index.to_string()) {
-                if acc.set != 0 {
-                    crate::object::invoke_accessor_setter(
-                        acc.set,
-                        crate::value::js_nanbox_pointer(
-                            arr_handle.get_raw_mut_ptr::<ArrayHeader>() as i64,
-                        ),
-                        value_handle.get_nanbox_f64(),
-                    );
-                } else {
-                    crate::collection_iter::throw_type_error(&format!(
-                        "Cannot set property {index} which has only a getter"
-                    ));
-                }
-                return;
+        let addr = (proto.to_bits() & crate::value::POINTER_MASK) as usize;
+        if let Some(acc) = crate::object::get_accessor_descriptor(addr, &index.to_string()) {
+            if acc.set != 0 {
+                crate::object::invoke_accessor_setter(
+                    acc.set,
+                    crate::value::js_nanbox_pointer(
+                        arr_handle.get_raw_mut_ptr::<ArrayHeader>() as i64
+                    ),
+                    value_handle.get_nanbox_f64(),
+                );
+            } else {
+                crate::collection_iter::throw_type_error(&format!(
+                    "Cannot set property {index} which has only a getter"
+                ));
             }
+            return;
         }
     }
     let updated = js_array_set_f64_extend_strict(

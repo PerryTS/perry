@@ -263,11 +263,11 @@ pub fn find_identity_for_team(identities: &[(String, String)], team_id: &str) ->
             let verify = Command::new("codesign").args(["-dvv"]).arg(&tmp).output();
             if let Ok(v) = verify {
                 let stderr = String::from_utf8_lossy(&v.stderr);
-                if let Some(line) = stderr.lines().find(|l| l.starts_with("TeamIdentifier=")) {
-                    if line.trim_start_matches("TeamIdentifier=") == team_id {
-                        let _ = std::fs::remove_file(&tmp);
-                        return Some(hash.clone());
-                    }
+                if let Some(line) = stderr.lines().find(|l| l.starts_with("TeamIdentifier="))
+                    && line.trim_start_matches("TeamIdentifier=") == team_id
+                {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Some(hash.clone());
                 }
             }
         }
@@ -297,17 +297,15 @@ pub fn find_system_dev_profile(bundle_id: &str, team_id: &str) -> Option<PathBuf
                     .args(["cms", "-D", "-i"])
                     .arg(&path)
                     .output()
+                    && output.status.success()
                 {
-                    if output.status.success() {
-                        let c = String::from_utf8_lossy(&output.stdout);
-                        let is_dev = c.contains("<key>ProvisionedDevices</key>")
-                            || c.contains("<key>get-task-allow</key>\n\t\t<true/>");
-                        let matches = (c.contains(bundle_id)
-                            || c.contains(&format!("{team_id}.*")))
-                            && c.contains(team_id);
-                        if is_dev && matches {
-                            return Some(path);
-                        }
+                    let c = String::from_utf8_lossy(&output.stdout);
+                    let is_dev = c.contains("<key>ProvisionedDevices</key>")
+                        || c.contains("<key>get-task-allow</key>\n\t\t<true/>");
+                    let matches = (c.contains(bundle_id) || c.contains(&format!("{team_id}.*")))
+                        && c.contains(team_id);
+                    if is_dev && matches {
+                        return Some(path);
                     }
                 }
             }
@@ -369,7 +367,7 @@ pub fn create_dev_profile_via_api(
         &device_udid[..8.min(device_udid.len())]
     );
     let _ = client.execute(
-        Request::post(&format!("{base}/devices"))
+        Request::post(format!("{base}/devices"))
             .bearer(&token)
             .json_body(
                 serde_json::json!({
@@ -396,7 +394,7 @@ pub fn create_dev_profile_via_api(
     }
     let resp = client
         .execute(
-            Request::get(&format!("{base}/bundleIds"))
+            Request::get(format!("{base}/bundleIds"))
                 .bearer(&token)
                 .query(&[("filter[identifier]", bundle_id)]),
         )
@@ -411,7 +409,7 @@ pub fn create_dev_profile_via_api(
         let app_name = bundle_id.split('.').next_back().unwrap_or("app");
         let resp = client
             .execute(
-                Request::post(&format!("{base}/bundleIds"))
+                Request::post(format!("{base}/bundleIds"))
                     .bearer(&token)
                     .json_body(
                         serde_json::json!({
@@ -453,7 +451,7 @@ pub fn create_dev_profile_via_api(
             std::io::Write::flush(&mut std::io::stdout()).ok();
         }
         let resp = client.execute(
-            Request::post(&format!("{base}/bundleIdCapabilities"))
+            Request::post(format!("{base}/bundleIdCapabilities"))
                 .bearer(&token)
                 .json_body(
                     serde_json::json!({
@@ -506,7 +504,7 @@ pub fn create_dev_profile_via_api(
             std::io::Write::flush(&mut std::io::stdout()).ok();
         }
         let resp = client.execute(
-            Request::post(&format!("{base}/bundleIdCapabilities"))
+            Request::post(format!("{base}/bundleIdCapabilities"))
                 .bearer(&token)
                 .json_body(
                     serde_json::json!({
@@ -536,7 +534,7 @@ pub fn create_dev_profile_via_api(
     }
     let resp = client
         .execute(
-            Request::get(&format!("{base}/certificates"))
+            Request::get(format!("{base}/certificates"))
                 .bearer(&token)
                 .query(&[("filter[certificateType]", "IOS_DEVELOPMENT,DEVELOPMENT")]),
         )
@@ -561,7 +559,7 @@ pub fn create_dev_profile_via_api(
     // 4. Get all registered device IDs
     let resp = client
         .execute(
-            Request::get(&format!("{base}/devices"))
+            Request::get(format!("{base}/devices"))
                 .bearer(&token)
                 .query(&[("filter[platform]", "IOS"), ("limit", "200")]),
         )
@@ -594,7 +592,7 @@ pub fn create_dev_profile_via_api(
     let profile_name = format!("Perry Dev - {bundle_id}");
     let resp = client
         .execute(
-            Request::post(&format!("{base}/profiles"))
+            Request::post(format!("{base}/profiles"))
                 .bearer(&token)
                 .json_body(
                     serde_json::json!({

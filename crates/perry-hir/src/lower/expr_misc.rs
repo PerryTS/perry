@@ -593,7 +593,7 @@ pub(crate) fn import_meta_object_init(
 
 pub(crate) fn import_meta_resolve_value(ctx: &LoweringContext, byte_offset: u32) -> Expr {
     Expr::NativeMethodCall {
-        byte_offset: byte_offset,
+        byte_offset,
         module: "__perry_runtime".into(),
         class_name: None,
         object: None,

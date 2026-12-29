@@ -139,16 +139,12 @@ unsafe fn hop_admitted(addr: usize) -> bool {
         return false;
     }
     let meta = crate::meta_read!(crate::meta_obj_from_type!(obj as *mut _, header.obj_type));
-    if !meta.is_null()
+    !(!meta.is_null()
         && ((*meta).elements != 0
             || (*meta).flags
                 & (crate::object::OBJECT_META_FLAG_EXOTIC_READ_RECEIVER
                     | crate::object::OBJECT_META_FLAG_NATIVE_ALIAS)
-                != 0)
-    {
-        return false;
-    }
-    true
+                != 0))
 }
 
 /// What `obj` says its prototype identity is
@@ -385,20 +381,20 @@ pub(crate) unsafe fn dynamic_own_or_absent(
         return None;
     }
     let keys = shape.keys as usize as *const crate::array::ArrayHeader;
-    if !keys.is_null() {
-        if let Some(slot) = crate::object::keys_find_slot_by_bytes_resolved(
+    if !keys.is_null()
+        && let Some(slot) = crate::object::keys_find_slot_by_bytes_resolved(
             shape.keys_view(),
             shape.logical_key_count,
             name,
-        ) {
-            if crate::object::key_attrs::key_is_accessor_at(keys, slot) {
-                return None;
-            }
-            return Some(DynamicKeyVerdict::Own {
-                slot,
-                live: shape.live_inline_slot_count,
-            });
+        )
+    {
+        if crate::object::key_attrs::key_is_accessor_at(keys, slot) {
+            return None;
         }
+        return Some(DynamicKeyVerdict::Own {
+            slot,
+            live: shape.live_inline_slot_count,
+        });
     }
     if admitted_proto_id(recv)? == PROTO_ID_NULL {
         return Some(DynamicKeyVerdict::Absent(0));

@@ -165,10 +165,10 @@ pub(super) fn emit_size_report(format: OutputFormat, exe_path: &Path, requested:
     let json_path = report_path_for(exe_path, "json");
     match serde_json::to_string_pretty(&report) {
         Ok(json) => {
-            if let Err(e) = fs::write(&json_path, json) {
-                if let OutputFormat::Text = format {
-                    eprintln!("warning: failed to write size-report.json: {e}");
-                }
+            if let Err(e) = fs::write(&json_path, json)
+                && let OutputFormat::Text = format
+            {
+                eprintln!("warning: failed to write size-report.json: {e}");
             }
         }
         Err(e) => {
@@ -373,17 +373,17 @@ fn build_report(exe_path: &Path) -> anyhow::Result<SizeReport> {
             }
         }
 
-        if let Ok(section) = file.section_by_index(object::SectionIndex(sym.section as usize)) {
-            if let Ok(Some(bytes)) = section.data_range(sym.address, sym.size) {
-                // Keyed on the exact byte slice (`&[u8]` is `Ord`), not a
-                // hash of it — a duplicate-body finding is a claim serious
-                // enough that a hash collision must not be able to fabricate
-                // one.
-                body_bytes
-                    .entry(bytes)
-                    .or_default()
-                    .push((demangled.clone(), sym.size));
-            }
+        if let Ok(section) = file.section_by_index(object::SectionIndex(sym.section as usize))
+            && let Ok(Some(bytes)) = section.data_range(sym.address, sym.size)
+        {
+            // Keyed on the exact byte slice (`&[u8]` is `Ord`), not a
+            // hash of it — a duplicate-body finding is a claim serious
+            // enough that a hash collision must not be able to fabricate
+            // one.
+            body_bytes
+                .entry(bytes)
+                .or_default()
+                .push((demangled.clone(), sym.size));
         }
 
         largest_all.push(RankedSymbol {

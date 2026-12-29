@@ -38,36 +38,30 @@ pub(crate) fn try_function_return_this(
     call: &ast::CallExpr,
     has_spread: bool,
 ) -> Option<Expr> {
-    if !has_spread && call.args.is_empty() {
-        if let ast::Callee::Expr(outer_callee) = &call.callee {
-            let mut inner = outer_callee.as_ref();
-            while let ast::Expr::Paren(p) = inner {
-                inner = p.expr.as_ref();
-            }
-            if let ast::Expr::Call(inner_call) = inner {
-                let inner_args_ok =
-                    inner_call.args.len() == 1 && inner_call.args[0].spread.is_none();
-                if inner_args_ok {
-                    if let ast::Callee::Expr(inner_callee) = &inner_call.callee {
-                        let mut inner_target = inner_callee.as_ref();
-                        while let ast::Expr::Paren(p) = inner_target {
-                            inner_target = p.expr.as_ref();
-                        }
-                        if let ast::Expr::Ident(ident) = inner_target {
-                            if ident.sym.as_ref() == "Function"
-                                && !ctx.shadows_unqualified_global("Function")
-                            {
-                                if let ast::Expr::Lit(ast::Lit::Str(s)) =
-                                    inner_call.args[0].expr.as_ref()
-                                {
-                                    let body = s.value.as_str().unwrap_or("").trim();
-                                    let body = body.trim_end_matches(';').trim();
-                                    if body == "return this" {
-                                        return Some(Expr::GlobalThisExpr);
-                                    }
-                                }
-                            }
-                        }
+    if !has_spread
+        && call.args.is_empty()
+        && let ast::Callee::Expr(outer_callee) = &call.callee
+    {
+        let mut inner = outer_callee.as_ref();
+        while let ast::Expr::Paren(p) = inner {
+            inner = p.expr.as_ref();
+        }
+        if let ast::Expr::Call(inner_call) = inner {
+            let inner_args_ok = inner_call.args.len() == 1 && inner_call.args[0].spread.is_none();
+            if inner_args_ok && let ast::Callee::Expr(inner_callee) = &inner_call.callee {
+                let mut inner_target = inner_callee.as_ref();
+                while let ast::Expr::Paren(p) = inner_target {
+                    inner_target = p.expr.as_ref();
+                }
+                if let ast::Expr::Ident(ident) = inner_target
+                    && ident.sym.as_ref() == "Function"
+                    && !ctx.shadows_unqualified_global("Function")
+                    && let ast::Expr::Lit(ast::Lit::Str(s)) = inner_call.args[0].expr.as_ref()
+                {
+                    let body = s.value.as_str().unwrap_or("").trim();
+                    let body = body.trim_end_matches(';').trim();
+                    if body == "return this" {
+                        return Some(Expr::GlobalThisExpr);
                     }
                 }
             }
@@ -96,37 +90,39 @@ pub(crate) fn try_bare_regexp_call(
     call: &ast::CallExpr,
     has_spread: bool,
 ) -> Result<Option<Expr>> {
-    if !has_spread && call.args.len() <= 2 {
-        if let ast::Callee::Expr(callee_expr) = &call.callee {
-            let mut callee_inner = callee_expr.as_ref();
-            while let ast::Expr::Paren(p) = callee_inner {
-                callee_inner = p.expr.as_ref();
-            }
-            if let ast::Expr::Ident(ident) = callee_inner {
-                if ident.sym.as_ref() == "RegExp" && !ctx.shadows_unqualified_global("RegExp") {
-                    // Zero-arg `RegExp()` is `RegExp(undefined)` → an empty
-                    // source `/(?:)/`. Without an explicit `Expr::Undefined`
-                    // pattern the call fell through to the bare-ident dispatch
-                    // and produced `null` (test262 S15.10.3.1_A1_T4, #5586).
-                    let pattern = if call.args.is_empty() {
-                        Expr::Undefined
-                    } else {
-                        lower_expr(ctx, &call.args[0].expr)?
-                    };
-                    let flags = if call.args.len() == 2 {
-                        Some(Box::new(lower_expr(ctx, &call.args[1].expr)?))
-                    } else {
-                        None
-                    };
-                    return Ok(Some(Expr::RegExpDynamic {
-                        pattern: Box::new(pattern),
-                        flags,
-                        // Function-call form `RegExp(x)`: eligible for the
-                        // ECMA-262 22.2.4.1 identity shortcut (#5586).
-                        is_call: true,
-                    }));
-                }
-            }
+    if !has_spread
+        && call.args.len() <= 2
+        && let ast::Callee::Expr(callee_expr) = &call.callee
+    {
+        let mut callee_inner = callee_expr.as_ref();
+        while let ast::Expr::Paren(p) = callee_inner {
+            callee_inner = p.expr.as_ref();
+        }
+        if let ast::Expr::Ident(ident) = callee_inner
+            && ident.sym.as_ref() == "RegExp"
+            && !ctx.shadows_unqualified_global("RegExp")
+        {
+            // Zero-arg `RegExp()` is `RegExp(undefined)` → an empty
+            // source `/(?:)/`. Without an explicit `Expr::Undefined`
+            // pattern the call fell through to the bare-ident dispatch
+            // and produced `null` (test262 S15.10.3.1_A1_T4, #5586).
+            let pattern = if call.args.is_empty() {
+                Expr::Undefined
+            } else {
+                lower_expr(ctx, &call.args[0].expr)?
+            };
+            let flags = if call.args.len() == 2 {
+                Some(Box::new(lower_expr(ctx, &call.args[1].expr)?))
+            } else {
+                None
+            };
+            return Ok(Some(Expr::RegExpDynamic {
+                pattern: Box::new(pattern),
+                flags,
+                // Function-call form `RegExp(x)`: eligible for the
+                // ECMA-262 22.2.4.1 identity shortcut (#5586).
+                is_call: true,
+            }));
         }
     }
     Ok(None)

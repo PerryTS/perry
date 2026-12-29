@@ -892,11 +892,11 @@ unsafe extern "C" fn call_wasm_import(
         Ok(result) => result,
         Err(error) => {
             record_import_exception(ImportException::Caught(error));
-            if crate::wasi_hook_slots::is_exit_marker(error.value()) {
-                if let Some(code) = crate::wasi_hook_slots::pending_exit_code() {
-                    *result_bits = code as u32 as u64;
-                    return perry_abi::wasi::IMPORT_EXIT;
-                }
+            if crate::wasi_hook_slots::is_exit_marker(error.value())
+                && let Some(code) = crate::wasi_hook_slots::pending_exit_code()
+            {
+                *result_bits = code as u32 as u64;
+                return perry_abi::wasi::IMPORT_EXIT;
             }
             return perry_abi::wasi::IMPORT_TRAP;
         }

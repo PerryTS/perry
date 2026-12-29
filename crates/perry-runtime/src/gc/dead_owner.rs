@@ -268,41 +268,6 @@ pub(crate) fn died_in_this_minor(
     flags & GC_FLAG_ARENA != 0 && flags & (GC_FLAG_MARKED | GC_FLAG_FORWARDED | GC_FLAG_PINNED) == 0
 }
 
-/// Test twins for [`died_in_this_minor`]: each restores one wrong answer the
-/// weak-death tests (`gc::tests::weak_dead`) must catch.
-#[cfg(test)]
-pub(crate) mod died_sabotage {
-    use std::cell::Cell;
-    /// A promoted block is never in the set (the rule before the traced
-    /// promotion joined it).
-    pub(crate) const PROMOTED_LEFT_OUT: u8 = 1;
-    /// An untraced promotion counts as traced.
-    pub(crate) const UNTRACED_COUNTS: u8 = 2;
-    /// An unmarked TENURED object is kept.
-    pub(crate) const TENURED_KEEPS: u8 = 4;
-    /// A weak consumer ignores the mark bit: every object of the set is
-    /// dead to it (`CopyingPointerSet::died_in_this_minor`).
-    pub(crate) const MARK_IGNORED: u8 = 8;
-    thread_local! {
-        static MODE: Cell<u8> = const { Cell::new(0) };
-    }
-    pub(crate) fn is(mode: u8) -> bool {
-        MODE.with(Cell::get) & mode != 0
-    }
-    /// Arms `mode` for the life of the guard.
-    pub(crate) struct Guard(u8);
-    impl Guard {
-        pub(crate) fn arm(mode: u8) -> Self {
-            Self(MODE.with(|m| m.replace(mode)))
-        }
-    }
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            MODE.with(|m| m.set(self.0));
-        }
-    }
-}
-
 #[inline]
 fn owner_type_matches(header: &GcHeader, expected_obj_type: Option<u8>) -> bool {
     match expected_obj_type {
@@ -341,10 +306,9 @@ pub(super) fn prune_dead_owner_side_tables_post_trace(
     malloc_swept: bool,
 ) {
     debug_assert!(!synchronous_full_trace || full_trace);
-    if full_trace {
-        if let Some(settle) = object_door!(SETTLE_SHAPES, settle_shapes_after_full_trace) {
-            settle(synchronous_full_trace);
-        }
+    if full_trace && let Some(settle) = object_door!(SETTLE_SHAPES, settle_shapes_after_full_trace)
+    {
+        settle(synchronous_full_trace);
     }
     let probe = PostTraceProbe::new(full_trace, malloc_swept);
     // The atom table names no young string (atoms are minted old), so only a
@@ -632,6 +596,41 @@ fn fan_out(
             use std::fmt::Write;
             write!(detail, " {:?}:{}", entry.table, start.elapsed().as_micros())
                 .expect("writing dead-owner diagnostics to a String cannot fail");
+        }
+    }
+}
+
+/// Test twins for [`died_in_this_minor`]: each restores one wrong answer the
+/// weak-death tests (`gc::tests::weak_dead`) must catch.
+#[cfg(test)]
+pub(crate) mod died_sabotage {
+    use std::cell::Cell;
+    /// A promoted block is never in the set (the rule before the traced
+    /// promotion joined it).
+    pub(crate) const PROMOTED_LEFT_OUT: u8 = 1;
+    /// An untraced promotion counts as traced.
+    pub(crate) const UNTRACED_COUNTS: u8 = 2;
+    /// An unmarked TENURED object is kept.
+    pub(crate) const TENURED_KEEPS: u8 = 4;
+    /// A weak consumer ignores the mark bit: every object of the set is
+    /// dead to it (`CopyingPointerSet::died_in_this_minor`).
+    pub(crate) const MARK_IGNORED: u8 = 8;
+    thread_local! {
+        static MODE: Cell<u8> = const { Cell::new(0) };
+    }
+    pub(crate) fn is(mode: u8) -> bool {
+        MODE.with(Cell::get) & mode != 0
+    }
+    /// Arms `mode` for the life of the guard.
+    pub(crate) struct Guard(u8);
+    impl Guard {
+        pub(crate) fn arm(mode: u8) -> Self {
+            Self(MODE.with(|m| m.replace(mode)))
+        }
+    }
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            MODE.with(|m| m.set(self.0));
         }
     }
 }

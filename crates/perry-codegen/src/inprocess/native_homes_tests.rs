@@ -26,7 +26,7 @@ fn fixture(n: usize, calls: usize) -> String {
 #[test]
 fn native_homes_publish_every_word_at_every_statepoint() {
     let pieces = compile_ll_to_object_inprocess(
-        &fixture(32, 64),
+        fixture(32, 64),
         "x86_64-unknown-linux-gnu",
         &["-S".into(), "-Os".into()],
         "native_homes_test",

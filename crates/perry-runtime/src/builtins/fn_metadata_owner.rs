@@ -245,19 +245,16 @@ impl<'a> Record<'a> {
         info: &JsFunctionInfo,
         read: impl FnOnce(&str) -> R,
     ) -> Option<R> {
-        if let Some(state) = state(self.owner) {
-            if let Ok(slots) = state.overrides.lock() {
-                if let Ok(index) = slots.binary_search_by_key(&self.ordinal, |s| s.0) {
-                    if let Some(name) = slots[index]
-                        .1
-                        .name
-                        .as_deref()
-                        .and_then(super::fn_metadata::decode_registered_bytes)
-                    {
-                        return Some(read(name));
-                    }
-                }
-            }
+        if let Some(state) = state(self.owner)
+            && let Ok(slots) = state.overrides.lock()
+            && let Ok(index) = slots.binary_search_by_key(&self.ordinal, |s| s.0)
+            && let Some(name) = slots[index]
+                .1
+                .name
+                .as_deref()
+                .and_then(super::fn_metadata::decode_registered_bytes)
+        {
+            return Some(read(name));
         }
         let bytes = if let Some(copy) = self.copied() {
             copy.name.as_deref()
@@ -297,18 +294,14 @@ impl<'a> Record<'a> {
         }
     }
     pub(super) fn source(self, info: &JsFunctionInfo) -> Option<String> {
-        if let Some(state) = state(self.owner) {
-            if let Ok(slots) = state.overrides.lock() {
-                if let Ok(index) = slots.binary_search_by_key(&self.ordinal, |s| s.0) {
-                    if let Some((bytes, _)) = &slots[index].1.source {
-                        if let Some(text) = super::fn_metadata::decode_registered_bytes(bytes)
-                            .filter(|s| !s.is_empty())
-                        {
-                            return Some(text.to_owned());
-                        }
-                    }
-                }
-            }
+        if let Some(state) = state(self.owner)
+            && let Ok(slots) = state.overrides.lock()
+            && let Ok(index) = slots.binary_search_by_key(&self.ordinal, |s| s.0)
+            && let Some((bytes, _)) = &slots[index].1.source
+            && let Some(text) =
+                super::fn_metadata::decode_registered_bytes(bytes).filter(|s| !s.is_empty())
+        {
+            return Some(text.to_owned());
         }
         if let Some(copy) = self.copied() {
             return copy
@@ -321,14 +314,12 @@ impl<'a> Record<'a> {
         super::fn_metadata::retained_source_for_info(info)
     }
     pub(super) fn ordinary(self, info: &JsFunctionInfo) -> bool {
-        if let Some(state) = state(self.owner) {
-            if let Ok(slots) = state.overrides.lock() {
-                if let Ok(index) = slots.binary_search_by_key(&self.ordinal, |s| s.0) {
-                    if let Some((_, ordinary)) = &slots[index].1.source {
-                        return *ordinary;
-                    }
-                }
-            }
+        if let Some(state) = state(self.owner)
+            && let Ok(slots) = state.overrides.lock()
+            && let Ok(index) = slots.binary_search_by_key(&self.ordinal, |s| s.0)
+            && let Some((_, ordinary)) = &slots[index].1.source
+        {
+            return *ordinary;
         }
         self.copied().map_or(
             info.flags & crate::codegen_abi::FN_NON_STRICT_ORDINARY != 0,
@@ -369,7 +360,7 @@ fn static_record_bounds() -> Option<&'static FunctionRecordBounds> {
     // Apple images fall through to the allocation-free scan.
     #[cfg(target_vendor = "apple")]
     {
-        return None;
+        None
     }
     #[cfg(not(target_vendor = "apple"))]
     {
@@ -626,10 +617,10 @@ pub(crate) fn function_registries_census() -> Vec<crate::gc::census::SideTableRo
             // SAFETY: a permanent image's records stay mapped.
             ImageRecords::Image(bounds) => {
                 for info in unsafe { image_infos(bounds) } {
-                    if let Some(st) = Record::for_info(info).and_then(|r| state(r.owner)) {
-                        if !states.iter().any(|seen| std::ptr::eq(*seen, st)) {
-                            states.push(st);
-                        }
+                    if let Some(st) = Record::for_info(info).and_then(|r| state(r.owner))
+                        && !states.iter().any(|seen| std::ptr::eq(*seen, st))
+                    {
+                        states.push(st);
                     }
                 }
             }

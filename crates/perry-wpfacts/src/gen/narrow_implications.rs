@@ -514,42 +514,40 @@ fn implied_w<'p>(
                 CompareOp::Le => CompareOp::Ge,
                 CompareOp::Gt => CompareOp::Lt,
                 CompareOp::Ge => CompareOp::Le,
-                o => o.clone(),
+                o => *o,
             };
             let (l, r) = (bound_of(left, subst), bound_of(right, subst));
             let ne_char = |kind: u8, b: &Bound| {
                 kind == crate::model::range::CLIP_NE && matches!(b, Bound::Char(_))
             };
-            if let (Some(Bound::Local(id)), Some(b)) = (&l, &r) {
-                if !b.reads(*id) {
-                    if let Some(kind) = k(op, positive).filter(|&kd| !ne_char(kd, b)) {
-                        out.push(Implied::Clip(*id, kind, b.clone()));
-                    }
-                }
+            if let (Some(Bound::Local(id)), Some(b)) = (&l, &r)
+                && !b.reads(*id)
+                && let Some(kind) = k(op, positive).filter(|&kd| !ne_char(kd, b))
+            {
+                out.push(Implied::Clip(*id, kind, b.clone()));
             }
-            if let (Some(Bound::Local(id)), Some(b)) = (&r, &l) {
-                if !b.reads(*id) {
-                    if let Some(kind) = k(&mirror(op), positive).filter(|&kd| !ne_char(kd, b)) {
-                        out.push(Implied::Clip(*id, kind, b.clone()));
-                    }
-                }
+            if let (Some(Bound::Local(id)), Some(b)) = (&r, &l)
+                && !b.reads(*id)
+                && let Some(kind) = k(&mirror(op), positive).filter(|&kd| !ne_char(kd, b))
+            {
+                out.push(Implied::Clip(*id, kind, b.clone()));
             }
             // Rule R-OFFSET-CLIP: `x + e OP y` is `x OP y - e` (`x - e OP
             // y` is `x OP y + e`) for a local `x` and bounds `e`, `y` that
             // do not read it, while `x ± e` is exact (`Bound::Offset`).
-            if let (Some((id, sub, e)), Some(y)) = (offset_of(left, subst), &r) {
-                if !y.reads(id) && !matches!(y, Bound::Char(_)) {
-                    if let Some(kind) = k(op, positive) {
-                        out.push(Implied::Clip(id, kind, offset(id, sub, e, y.clone())));
-                    }
-                }
+            if let (Some((id, sub, e)), Some(y)) = (offset_of(left, subst), &r)
+                && !y.reads(id)
+                && !matches!(y, Bound::Char(_))
+                && let Some(kind) = k(op, positive)
+            {
+                out.push(Implied::Clip(id, kind, offset(id, sub, e, y.clone())));
             }
-            if let (Some((id, sub, e)), Some(y)) = (offset_of(right, subst), &l) {
-                if !y.reads(id) && !matches!(y, Bound::Char(_)) {
-                    if let Some(kind) = k(&mirror(op), positive) {
-                        out.push(Implied::Clip(id, kind, offset(id, sub, e, y.clone())));
-                    }
-                }
+            if let (Some((id, sub, e)), Some(y)) = (offset_of(right, subst), &l)
+                && !y.reads(id)
+                && !matches!(y, Bound::Char(_))
+                && let Some(kind) = k(&mirror(op), positive)
+            {
+                out.push(Implied::Clip(id, kind, offset(id, sub, e, y.clone())));
             }
             // Rule R-DIFF-CLIP: `d - x OP y` is `x OP' d - y`, `OP'` the
             // mirrored comparison, for a local `x`, a literal or local `d`
@@ -562,19 +560,19 @@ fn implied_w<'p>(
             // (7.2.13 IsLessThan), whatever integer X is (it may be past
             // 2^53). Ordered comparisons only.
             let ordered = |kind: &u8| *kind != crate::model::range::CLIP_NE;
-            if let (true, Some((d, id)), Some(y)) = (diff_clip_on(), diff_of(left, subst), &r) {
-                if !y.reads(id) && !matches!(y, Bound::Char(_)) {
-                    if let Some(kind) = k(&mirror(op), positive).filter(ordered) {
-                        out.push(Implied::Clip(id, kind, diff(id, false, d, y.clone())));
-                    }
-                }
+            if let (true, Some((d, id)), Some(y)) = (diff_clip_on(), diff_of(left, subst), &r)
+                && !y.reads(id)
+                && !matches!(y, Bound::Char(_))
+                && let Some(kind) = k(&mirror(op), positive).filter(ordered)
+            {
+                out.push(Implied::Clip(id, kind, diff(id, false, d, y.clone())));
             }
-            if let (true, Some((d, id)), Some(y)) = (diff_clip_on(), diff_of(right, subst), &l) {
-                if !y.reads(id) && !matches!(y, Bound::Char(_)) {
-                    if let Some(kind) = k(op, positive).filter(ordered) {
-                        out.push(Implied::Clip(id, kind, diff(id, false, d, y.clone())));
-                    }
-                }
+            if let (true, Some((d, id)), Some(y)) = (diff_clip_on(), diff_of(right, subst), &l)
+                && !y.reads(id)
+                && !matches!(y, Bound::Char(_))
+                && let Some(kind) = k(op, positive).filter(ordered)
+            {
+                out.push(Implied::Clip(id, kind, diff(id, false, d, y.clone())));
             }
         }
         _ => {}
@@ -631,10 +629,10 @@ fn offset_of(e: &Expr, subst: &dyn Fn(u32) -> Option<Bound>) -> Option<(u32, boo
     };
     match op {
         BinaryOp::Add => {
-            if let Some(id) = local(left) {
-                if let Some(d) = other(id, right) {
-                    return Some((id, false, d));
-                }
+            if let Some(id) = local(left)
+                && let Some(d) = other(id, right)
+            {
+                return Some((id, false, d));
             }
             let id = local(right)?;
             Some((id, false, other(id, left)?))
@@ -894,10 +892,10 @@ impl<'a> Gen<'a> {
         // own (`perry-hir` `IteratorRecord`): `use` is immutable and `s` is
         // written only by the payload step after the record's last test of
         // the entry, so the value tested is the value each arm reads.
-        if let Some((u, needs)) = needs_local_test(cond, positive) {
-            if let Some(&s) = self.needs_iter_locals.get(&(fx.module, u)) {
-                facts.push(Implied::Present(s, record_presence(needs)));
-            }
+        if let Some((u, needs)) = needs_local_test(cond, positive)
+            && let Some(&s) = self.needs_iter_locals.get(&(fx.module, u))
+        {
+            facts.push(Implied::Present(s, record_presence(needs)));
         }
         let sab = self.diff_clip_sabotage;
         if sab == DiffSab::Mirror {

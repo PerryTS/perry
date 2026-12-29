@@ -318,12 +318,11 @@ pub(crate) unsafe fn exotic_instance_to_primitive(
         2 => b"string",
         _ => b"default",
     };
-    if !to_primitive_ran {
-        if let Some(primitive) =
+    if !to_primitive_ran
+        && let Some(primitive) =
             custom_to_primitive(value_handle.get_nanbox_f64(), hint_name).primitive_or_throw()
-        {
-            return primitive;
-        }
+    {
+        return primitive;
     }
     // Bound the recursion as `ordinary_to_primitive_string` does: a method
     // that coerces `this` again re-enters here.
@@ -376,14 +375,13 @@ pub(crate) unsafe fn function_to_string_via_prototype(value: f64) -> FunctionToS
             result = Some(js_jsvalue_to_string(ret));
         }
     }
-    if result.is_none() {
-        if let FunctionMethodOutcome::Value(ret) =
+    if result.is_none()
+        && let FunctionMethodOutcome::Value(ret) =
             call_function_method(&scope, &value_handle, b"valueOf")
-        {
-            tried_custom_method = true;
-            if is_primitive_value(ret) {
-                result = Some(js_jsvalue_to_string(ret));
-            }
+    {
+        tried_custom_method = true;
+        if is_primitive_value(ret) {
+            result = Some(js_jsvalue_to_string(ret));
         }
     }
     drop(level);
@@ -579,10 +577,9 @@ unsafe fn exotic_own_to_string_inner(
     // primitive value").
     if let Some(own_value_of) =
         crate::object::exotic_expando::exotic_get_own_property(addr, kind, "valueOf", receiver)
+        && let Some(primitive) = call_own_method_for_primitive(own_value_of, receiver)
     {
-        if let Some(primitive) = call_own_method_for_primitive(own_value_of, receiver) {
-            return ExoticOwnOutcome::Primitive(primitive);
-        }
+        return ExoticOwnOutcome::Primitive(primitive);
     }
     ExoticOwnOutcome::NoPrimitive
 }
@@ -881,10 +878,9 @@ pub(crate) unsafe fn function_to_primitive_for_add(value: f64) -> f64 {
     let value_handle = scope.root_nanbox_f64(value);
     if let FunctionMethodOutcome::Value(ret) =
         call_function_method(&scope, &value_handle, b"valueOf")
+        && is_primitive_value(ret)
     {
-        if is_primitive_value(ret) {
-            return ret;
-        }
+        return ret;
     }
     if let FunctionMethodOutcome::Value(ret) =
         call_function_method(&scope, &value_handle, b"toString")

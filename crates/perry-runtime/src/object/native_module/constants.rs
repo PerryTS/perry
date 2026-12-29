@@ -264,10 +264,12 @@ pub(crate) unsafe fn selected_normalized_constant(
         }
     }
 
-    if property == "default" && !is_cjs_default_object && module_name != "process" {
-        if let Some(value) = cjs_default_export_value(module_name) {
-            return Some(value);
-        }
+    if property == "default"
+        && !is_cjs_default_object
+        && module_name != "process"
+        && let Some(value) = cjs_default_export_value(module_name)
+    {
+        return Some(value);
     }
 
     let module_name = if module_name == "process.namespace" {
@@ -417,9 +419,9 @@ pub(crate) unsafe fn selected_normalized_constant(
                 cjs_default_export_value("dns/promises")
             }
             _ => dns_lookup_flag_constant(property)
-                .or_else(|| dns_error_alias(property).map(&str_val)),
+                .or_else(|| dns_error_alias(property).map(str_val)),
         },
-        "dns/promises" => dns_error_alias(property).map(&str_val),
+        "dns/promises" => dns_error_alias(property).map(str_val),
         "async_hooks" => match property {
             "default" if !is_cjs_default_object => cjs_default_export_value("async_hooks"),
             "asyncWrapProviders" => {

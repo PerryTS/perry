@@ -378,15 +378,15 @@ pub(super) fn performance_now_calls(module: &perry_hir::Module) -> usize {
     use perry_hir::walker::walk_expr_children;
 
     fn visit(expr: &Expr, sites: &mut std::collections::BTreeSet<u32>) {
-        if let Expr::Call { callee, args, .. } = expr {
-            if perry_hir::folded_call::global_performance_now(callee, args) {
-                if let Expr::PropertyGet { object, .. } = callee.as_ref() {
-                    if let Expr::PropertyGet { byte_offset, .. } = object.as_ref() {
-                        sites.insert(*byte_offset);
-                    }
-                }
-                return;
+        if let Expr::Call { callee, args, .. } = expr
+            && perry_hir::folded_call::global_performance_now(callee, args)
+        {
+            if let Expr::PropertyGet { object, .. } = callee.as_ref()
+                && let Expr::PropertyGet { byte_offset, .. } = object.as_ref()
+            {
+                sites.insert(*byte_offset);
             }
+            return;
         }
         if let Expr::Closure { body, .. } = expr {
             stmts_any_expr(body, &mut |e| {
@@ -473,23 +473,23 @@ pub(super) fn module_uses_webassembly_namespace(module: &perry_hir::Module) -> b
         if let Expr::PropertyGet {
             object, property, ..
         } = expr
+            && property == "WebAssembly"
+            && is_global_receiver(object)
         {
-            if property == "WebAssembly" && is_global_receiver(object) {
-                return true;
-            }
+            return true;
         }
         // Computed keys can still be locals here, before constant propagation.
         // The caller retains the WebAssembly token guard for these reads.
-        if let Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. } = expr {
-            if is_global_receiver(object) {
-                return true;
-            }
+        if let Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. } = expr
+            && is_global_receiver(object)
+        {
+            return true;
         }
         // Expression descent visits closure defaults, but not closure bodies.
-        if let Expr::Closure { body, .. } = expr {
-            if stmts_any_expr(body, &mut expr_uses_namespace) {
-                return true;
-            }
+        if let Expr::Closure { body, .. } = expr
+            && stmts_any_expr(body, &mut expr_uses_namespace)
+        {
+            return true;
         }
         let mut found = false;
         walk_expr_children(expr, &mut |child| {
@@ -555,19 +555,17 @@ pub(super) fn module_uses_json_format(module: &perry_hir::Module) -> bool {
             || matches!(expr, Expr::PropertyGet { property, .. } if property == "console")
     }
     fn expr_uses_json_format(expr: &Expr) -> bool {
-        if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = expr {
-            if let Expr::PropertyGet {
+        if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = expr
+            && let Expr::PropertyGet {
                 object, property, ..
             } = callee.as_ref()
-            {
-                if let Some(offset) = formatter_offset(property) {
-                    // The callee is consumed here, rather than escaping as a
-                    // function value. A single argument cannot substitute %j.
-                    return format_args_need_json(args, offset)
-                        || (!namespace_value(object) && expr_uses_json_format(object))
-                        || args.iter().any(expr_uses_json_format);
-                }
-            }
+            && let Some(offset) = formatter_offset(property)
+        {
+            // The callee is consumed here, rather than escaping as a
+            // function value. A single argument cannot substitute %j.
+            return format_args_need_json(args, offset)
+                || (!namespace_value(object) && expr_uses_json_format(object))
+                || args.iter().any(expr_uses_json_format);
         }
         if let Expr::NativeMethodCall {
             module,
@@ -576,14 +574,12 @@ pub(super) fn module_uses_json_format(module: &perry_hir::Module) -> bool {
             object,
             ..
         } = expr
+            && matches!(module.trim_start_matches("node:"), "util" | "console")
+            && let Some(offset) = formatter_offset(method)
         {
-            if matches!(module.trim_start_matches("node:"), "util" | "console") {
-                if let Some(offset) = formatter_offset(method) {
-                    return format_args_need_json(args, offset)
-                        || object.as_deref().is_some_and(expr_uses_json_format)
-                        || args.iter().any(expr_uses_json_format);
-                }
-            }
+            return format_args_need_json(args, offset)
+                || object.as_deref().is_some_and(expr_uses_json_format)
+                || args.iter().any(expr_uses_json_format);
         }
         // Extracted formatters and namespaces may be called with runtime
         // strings later. A computed global lookup can obtain console too.
@@ -595,10 +591,10 @@ pub(super) fn module_uses_json_format(module: &perry_hir::Module) -> bool {
         {
             return true;
         }
-        if let Expr::Closure { body, .. } = expr {
-            if stmts_use_json_format(body) {
-                return true;
-            }
+        if let Expr::Closure { body, .. } = expr
+            && stmts_use_json_format(body)
+        {
+            return true;
         }
         let mut found = false;
         walk_expr_children(expr, &mut |child| {

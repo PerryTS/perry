@@ -687,10 +687,7 @@ impl DownloadProgress {
 
         eprintln!("Downloading {}...", artifact);
         let bar = match total {
-            Some(len) => {
-                let bar = ProgressBar::download(Some(len), output.color);
-                bar
-            }
+            Some(len) => ProgressBar::download(Some(len), output.color),
             None => {
                 let bar = ProgressBar::download(None, output.color);
                 bar.enable_steady_tick(Duration::from_millis(120));

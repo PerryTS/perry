@@ -55,15 +55,14 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 && props.len() == 2
                 && props[0].0 == "value"
                 && props[1].0 == "done"
+                && let Expr::Bool(done) = props[1].1
             {
-                if let Expr::Bool(done) = props[1].1 {
-                    let value = lower_expr(ctx, &props[0].1)?;
-                    return Ok(ctx.block().call(
-                        DOUBLE,
-                        "js_generator_result",
-                        &[(DOUBLE, &value), (I32, if done { "1" } else { "0" })],
-                    ));
-                }
+                let value = lower_expr(ctx, &props[0].1)?;
+                return Ok(ctx.block().call(
+                    DOUBLE,
+                    "js_generator_result",
+                    &[(DOUBLE, &value), (I32, if done { "1" } else { "0" })],
+                ));
             }
             lower_object_literal(ctx, props)
         }

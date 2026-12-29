@@ -2552,14 +2552,13 @@ pub(crate) fn receiver_descriptor_handle_i64(
     arr_id: Option<u32>,
     arr_box: &str,
 ) -> String {
-    if let Some(id) = arr_id {
-        if let Some(slot) = ctx
+    if let Some(id) = arr_id
+        && let Some(slot) = ctx
             .receiver_descriptors
             .base_handle_slot(id)
             .map(str::to_owned)
-        {
-            return ctx.block().load(crate::types::I64, &slot);
-        }
+    {
+        return ctx.block().load(crate::types::I64, &slot);
     }
     let blk = ctx.block();
     let bits = blk.bitcast_double_to_i64(arr_box);
@@ -4395,28 +4394,28 @@ fn finish_numeric_binary(
 }
 
 fn lower_numeric_operand_value(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<LoweredValue>> {
-    if let Expr::LocalGet(id) = expr {
-        if let Some(slot) = ctx.i32_counter_slots.get(id).cloned() {
-            let value = ctx.block().load(I32, &slot);
-            let lowered = if ctx.unsigned_i32_locals.contains(id) {
-                LoweredValue::u32(value)
-            } else {
-                LoweredValue::i32(value)
-            };
-            ctx.record_lowered_value(
-                "LocalGet",
-                Some(*id),
-                "ordinary_expr_value.local_i32_operand",
-                &lowered,
-                None,
-                None,
-                None,
-                false,
-                false,
-                Vec::new(),
-            );
-            return Ok(Some(lowered));
-        }
+    if let Expr::LocalGet(id) = expr
+        && let Some(slot) = ctx.i32_counter_slots.get(id).cloned()
+    {
+        let value = ctx.block().load(I32, &slot);
+        let lowered = if ctx.unsigned_i32_locals.contains(id) {
+            LoweredValue::u32(value)
+        } else {
+            LoweredValue::i32(value)
+        };
+        ctx.record_lowered_value(
+            "LocalGet",
+            Some(*id),
+            "ordinary_expr_value.local_i32_operand",
+            &lowered,
+            None,
+            None,
+            None,
+            false,
+            false,
+            Vec::new(),
+        );
+        return Ok(Some(lowered));
     }
     if let Some(lowered) = crate::try_lower!(ctx, lower_packed_u32_loop_index_get(ctx, expr))? {
         return Ok(Some(lowered));
@@ -5409,8 +5408,7 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
             if let Some((_, then_l, else_l)) = ctx
                 .branch_test
                 .take_if(|(at, _, _)| *at == expr as *const Expr as usize)
-            {
-                if typed_element::try_branch_int_compare(
+                && typed_element::try_branch_int_compare(
                     ctx,
                     *op,
                     left,
@@ -5418,10 +5416,10 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
                     |ctx| compare::lower_unfused(ctx, expr),
                     &then_l,
                     &else_l,
-                )? {
-                    // The block is terminated; the `if` emits no branch.
-                    return Ok(Some(LoweredValue::i1("false".to_string())));
-                }
+                )?
+            {
+                // The block is terminated; the `if` emits no branch.
+                return Ok(Some(LoweredValue::i1("false".to_string())));
             }
             if let Some(bit) = typed_element::try_lower_int_compare(ctx, *op, left, right, |ctx| {
                 compare::lower_unfused(ctx, expr)
@@ -5523,10 +5521,10 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
         } => {
             // INTSUM1 R-EXACT-SUM: an exact integer chain past int32 is an
             // i64 sum, `sitofp` once (exact below 2^53).
-            if matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul) {
-                if let Some(d) = i32_fast_path::exact::try_lower_double(ctx, expr)? {
-                    return Ok(Some(LoweredValue::f64(d)));
-                }
+            if matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul)
+                && let Some(d) = i32_fast_path::exact::try_lower_double(ctx, expr)?
+            {
+                return Ok(Some(LoweredValue::f64(d)));
             }
             if let Some(lowered) = lower_bitwise_binary_value(ctx, *op, left, right)? {
                 return Ok(Some(lowered));

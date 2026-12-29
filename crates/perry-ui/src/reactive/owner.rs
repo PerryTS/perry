@@ -112,14 +112,12 @@ pub fn create(parent: Option<OwnerId>) -> OwnerId {
             index: slot,
             generation: node.generation,
         };
-        if parent_ok {
-            if let Some(p) = parent {
-                arena
-                    .node_mut(p)
-                    .expect("parent checked live")
-                    .children
-                    .push(id);
-            }
+        if parent_ok && let Some(p) = parent {
+            arena
+                .node_mut(p)
+                .expect("parent checked live")
+                .children
+                .push(id);
         }
         (id, parent_ok)
     });
