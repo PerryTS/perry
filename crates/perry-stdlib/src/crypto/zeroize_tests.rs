@@ -41,9 +41,11 @@ fn private_key_text_is_cleared_on_drop() {
 
 #[test]
 fn post_quantum_private_der_and_shared_keys_are_cleared_on_drop() {
-    let _: fn(&str) -> Option<(PqAlgorithm, Zeroizing<Vec<u8>>)> = pq_private_key_from_pem;
-    let _: fn(PqAlgorithm, &[u8]) -> Option<(Vec<u8>, Zeroizing<Vec<u8>>)> = pq_encapsulate;
-    let _: fn(PqAlgorithm, &[u8], &[u8]) -> Option<Zeroizing<Vec<u8>>> = pq_decapsulate;
+    type Secret = Zeroizing<Vec<u8>>;
+    type Encapsulated = (Vec<u8>, Secret);
+    let _: fn(&str) -> Option<(PqAlgorithm, Secret)> = pq_private_key_from_pem;
+    let _: fn(PqAlgorithm, &[u8]) -> Option<Encapsulated> = pq_encapsulate;
+    let _: fn(PqAlgorithm, &[u8], &[u8]) -> Option<Secret> = pq_decapsulate;
 }
 
 /// A throw skips destructors, so [`with_key`] drops the key itself.

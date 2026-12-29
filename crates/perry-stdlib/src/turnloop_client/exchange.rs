@@ -1221,7 +1221,6 @@ fn on_head(engine: &mut Engine, conn_id: i64, head: http1::Head) -> Result<(), C
                     status: head.status,
                     status_text: reason(head.status),
                     headers: header_pairs(&head),
-                    body: Vec::new(),
                     body_present: req.request.method != "HEAD"
                         && !matches!(head.status, 204 | 205 | 304),
                     final_url: req.request.url.as_str().to_string(),
@@ -1325,27 +1324,25 @@ fn finish_response(engine: &mut Engine, conn_id: i64, complete: bool) {
         }
         Some(Err(error)) => deliver(engine, req_id, Outcome::Err(error)),
         None => {
-            let response = engine.requests.get_mut(&req_id).map(|req| {
-                let body = if req.decoder.is_some() {
-                    std::mem::take(&mut req.decoded)
-                } else {
-                    std::mem::take(&mut req.body)
-                };
-                Box::new(ResponseOut {
-                    status: head.status,
-                    status_text: reason(head.status),
-                    headers: header_pairs(&head),
-                    body: if req.streaming { Vec::new() } else { body },
-                    body_present: req.request.method != "HEAD"
-                        && !matches!(head.status, 204 | 205 | 304),
-                    final_url: req.request.url.as_str().to_string(),
-                    redirected: req.redirected,
-                    cross_origin_redirect: req.cross_origin_redirect,
-                })
-            });
-            if let Some(response) = response {
-                deliver(engine, req_id, Outcome::Ok(response));
-            }
+            #[cfg(test)]
+            let body = engine
+                .requests
+                .get_mut(&req_id)
+                .map_or_else(Vec::new, |req| {
+                    match (req.streaming, req.decoder.is_some()) {
+                        (true, _) => Vec::new(),
+                        (false, true) => std::mem::take(&mut req.decoded),
+                        (false, false) => std::mem::take(&mut req.body),
+                    }
+                });
+            deliver(
+                engine,
+                req_id,
+                Outcome::Ok {
+                    #[cfg(test)]
+                    body,
+                },
+            );
         }
     }
 }

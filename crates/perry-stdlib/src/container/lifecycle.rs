@@ -38,7 +38,7 @@ fn container_handle_to_js(handle: ContainerHandle) -> u64 {
 /// Run a container from the given spec
 /// FFI: js_container_run(spec_json: *const StringHeader) -> *mut Promise
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_container_run(spec_ptr: *const StringHeader) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_container_run(spec_ptr: *const StringHeader) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
 
     let mut spec = match types::parse_container_spec(spec_ptr) {
@@ -84,7 +84,7 @@ pub unsafe extern "C" fn js_container_run(spec_ptr: *const StringHeader) -> *mut
 /// Create a container from the given spec without starting it
 /// FFI: js_container_create(spec_json: *const StringHeader) -> *mut Promise
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_container_create(spec_ptr: *const StringHeader) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_container_create(spec_ptr: *const StringHeader) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
 
     let mut spec = match types::parse_container_spec(spec_ptr) {
@@ -126,7 +126,7 @@ pub unsafe extern "C" fn js_container_create(spec_ptr: *const StringHeader) -> *
 /// Start a previously created container
 /// FFI: js_container_start(id: *const StringHeader) -> *mut Promise
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_container_start(id_ptr: *const StringHeader) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_container_start(id_ptr: *const StringHeader) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
 
     let id = match string_from_header(id_ptr) {
@@ -159,7 +159,7 @@ pub unsafe extern "C" fn js_container_start(id_ptr: *const StringHeader) -> *mut
 /// Stop a running container
 /// FFI: js_container_stop(id: *const StringHeader, timeout: i32) -> *mut Promise
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_container_stop(
+pub(crate) unsafe extern "C" fn js_container_stop(
     id_ptr: *const StringHeader,
     timeout: i32,
 ) -> *mut Promise {
@@ -197,7 +197,7 @@ pub unsafe extern "C" fn js_container_stop(
 /// Remove a container
 /// FFI: js_container_remove(id: *const StringHeader, force: i32) -> *mut Promise
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_container_remove(
+pub(crate) unsafe extern "C" fn js_container_remove(
     id_ptr: *const StringHeader,
     force: i32,
 ) -> *mut Promise {
@@ -245,7 +245,7 @@ pub unsafe extern "C" fn js_container_remove(
 ///
 /// FFI: `js_container_downByProject(project: *const StringHeader, opts_json: *const StringHeader) -> *mut Promise`
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_container_downByProject(
+pub(crate) unsafe extern "C" fn js_container_downByProject(
     project_ptr: *const StringHeader,
     opts_ptr: *const StringHeader,
 ) -> *mut Promise {
@@ -289,7 +289,9 @@ pub unsafe extern "C" fn js_container_downByProject(
 ///
 /// FFI: `js_container_downAll(opts_json: *const StringHeader) -> *mut Promise`
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_container_downAll(opts_ptr: *const StringHeader) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_container_downAll(
+    opts_ptr: *const StringHeader,
+) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
     let opts_json = string_from_header(opts_ptr);
 
@@ -317,7 +319,7 @@ pub unsafe extern "C" fn js_container_downAll(opts_ptr: *const StringHeader) -> 
 ///
 /// FFI: `js_container_removeIfExists(id: *const StringHeader, force: i32) -> *mut Promise`
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_container_removeIfExists(
+pub(crate) unsafe extern "C" fn js_container_removeIfExists(
     id_ptr: *const StringHeader,
     force: i32,
 ) -> *mut Promise {
@@ -381,29 +383,31 @@ pub(crate) fn parse_cleanup_options(
 /// Resolves with a JSON-encoded `ContainerInfo[]` string. User code does
 /// `JSON.parse(await list(true))` to recover the array.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_container_list(all: i32) -> *mut Promise {
-    let promise = js_promise_new_cross_thread();
+pub extern "C" fn js_container_list(all: i32) -> *mut Promise {
+    unsafe {
+        let promise = js_promise_new_cross_thread();
 
-    crate::container::executor::spawn_for_promise_deferred(
-        promise as *mut u8,
-        async move {
-            let backend = get_global_backend().await.map_err(|e| e.to_string())?;
-            let containers = backend.list(all != 0).await.map_err(|e| e.to_string())?;
-            serde_json::to_string(&containers).map_err(|e| e.to_string())
-        },
-        |json| {
-            let str_ptr = perry_runtime::js_string_from_bytes(json.as_ptr(), json.len() as u32);
-            perry_runtime::JSValue::string_ptr(str_ptr).bits()
-        },
-    );
+        crate::container::executor::spawn_for_promise_deferred(
+            promise as *mut u8,
+            async move {
+                let backend = get_global_backend().await.map_err(|e| e.to_string())?;
+                let containers = backend.list(all != 0).await.map_err(|e| e.to_string())?;
+                serde_json::to_string(&containers).map_err(|e| e.to_string())
+            },
+            |json| {
+                let str_ptr = perry_runtime::js_string_from_bytes(json.as_ptr(), json.len() as u32);
+                perry_runtime::JSValue::string_ptr(str_ptr).bits()
+            },
+        );
 
-    promise
+        promise
+    }
 }
 
 /// Inspect a container
 /// FFI: js_container_inspect(id: *const StringHeader) -> *mut Promise
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_container_inspect(id_ptr: *const StringHeader) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_container_inspect(id_ptr: *const StringHeader) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
 
     let id = match string_from_header(id_ptr) {

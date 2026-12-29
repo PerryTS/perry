@@ -168,7 +168,7 @@ extern "C" fn events_once_event_target_listener(
 /// `events.once(emitter, eventName[, options])` — a Promise for the array of
 /// arguments the next `emit(eventName, ...)` passes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_events_once(
+pub(crate) unsafe extern "C" fn js_events_once(
     target_value: f64,
     event_name_ptr: *const StringHeader,
     options: f64,

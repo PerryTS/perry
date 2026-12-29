@@ -16,10 +16,9 @@
 #[cfg(not(all(test, any(target_env = "msvc", target_os = "android"))))]
 macro_rules! wrapper_symbols {
     ($(fn $name:ident($($arg:ident: $ty:ty),* $(,)?) $(-> $ret:ty)?;)*) => {
-        // Every wrapper is declared; each build calls the subset its modules use.
-        #[allow(dead_code, improper_ctypes, clippy::too_many_arguments)]
+        // Public, because each build calls only the ones its features use.
         unsafe extern "C" {
-            $(pub(crate) fn $name($($arg: $ty),*) $(-> $ret)?;)*
+            $(pub fn $name($($arg: $ty),*) $(-> $ret)?;)*
         }
     };
 }
@@ -28,11 +27,10 @@ macro_rules! wrapper_symbols {
 macro_rules! wrapper_symbols {
     ($(fn $name:ident($($arg:ident: $ty:ty),* $(,)?) $(-> $ret:ty)?;)*) => {
         $(
-            // macro-emitted weak stub; each build calls the subset its modules use
-            #[allow(dead_code, unused_variables, clippy::too_many_arguments)]
             #[unsafe(no_mangle)]
             #[linkage = "weak"]
-            pub(crate) unsafe extern "C" fn $name($($arg: $ty),*) $(-> $ret)? {
+            pub extern "C" fn $name($($arg: $ty),*) $(-> $ret)? {
+                let _ = ($($arg,)*);
                 wrapper_not_linked(stringify!($name))
             }
         )*

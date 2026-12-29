@@ -48,9 +48,10 @@ use self::{
 };
 
 // Public re-exports preserve the parent module surface for FFI entry points.
+pub(crate) use self::{certificate::*, dh_stateless::*, prime::*, sign::*};
 pub use self::{
-    certificate::*, cipher::*, dh::*, dh_stateless::*, ecdh::*, handles::*, hash::*, hash_chain::*,
-    hash_handles::*, kdf::*, keys::*, prime::*, random::*, sign::*, x509::*,
+    cipher::*, dh::*, ecdh::*, handles::*, hash_chain::*, hash_handles::*, kdf::*, random::*,
+    x509::*,
 };
 
 #[cfg(test)]

@@ -25,16 +25,18 @@ fn ids_are_disjoint_from_the_binding_bands() {
         super::ID_BASE > common_end,
         "the HTTP client band must start above the handle registries' shared range"
     );
-    assert!(
-        super::ID_CEILING < (1i64 << 56),
-        "an id must fit turnloop_net's 56-bit token field"
-    );
-    assert!(super::SUBSYSTEM != 0, "slot 0 belongs to perry-ext-net");
-    assert!(
-        (super::SUBSYSTEM as usize) < perry_runtime::turnloop_net::MAX_SUBSYSTEMS,
-        "register_sink refuses an out-of-range slot, and a binding that picked \
-         one would look like a socket that never produces events"
-    );
+    const {
+        assert!(
+            super::ID_CEILING < (1i64 << 56),
+            "an id must fit turnloop_net's 56-bit token field"
+        );
+        assert!(super::SUBSYSTEM != 0, "slot 0 belongs to perry-ext-net");
+        assert!(
+            (super::SUBSYSTEM as usize) < perry_runtime::turnloop_net::MAX_SUBSYSTEMS,
+            "register_sink refuses an out-of-range slot, and a binding that picked \
+             one would look like a socket that never produces events"
+        );
+    }
 }
 
 /// A complete, correctly framed response must reach `Event::End` — and it takes

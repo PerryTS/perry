@@ -18,7 +18,7 @@ use super::{
 const NOT_ATTACHED: &str = "Invalid state: The reader is not attached to a stream";
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_reader_read(reader_handle: f64) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_reader_read(reader_handle: f64) -> *mut Promise {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let reader_handle = scope.root_nanbox_f64(reader_handle);
     let promise = scope.root_raw_mut_ptr(js_promise_new());
@@ -354,7 +354,7 @@ pub(super) unsafe fn build_readable_stream_iterator(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_readable_stream_values(stream_handle: f64, options: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_readable_stream_values(stream_handle: f64, options: f64) -> f64 {
     // The option may be a getter (JS): the stream is rooted across it.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream_handle);
@@ -368,7 +368,7 @@ pub unsafe extern "C" fn js_readable_stream_values(stream_handle: f64, options: 
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_reader_release_lock(reader_handle: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_reader_release_lock(reader_handle: f64) -> f64 {
     let reader = ReaderRef(stream_id(reader_handle));
     // A released reader is detached and stays inert.
     let stream_id = match reader_rec(reader).as_deref() {
@@ -437,7 +437,7 @@ pub(super) unsafe fn reject_read_requests(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_reader_closed(reader_handle: f64) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_reader_closed(reader_handle: f64) -> *mut Promise {
     let reader_id = stream_id(reader_handle);
     match reader_rec(ReaderRef(reader_id)).as_deref() {
         Some(r) => r.closed_promise,
@@ -450,7 +450,7 @@ pub unsafe extern "C" fn js_reader_closed(reader_handle: f64) -> *mut Promise {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_reader_cancel(reader_handle: f64, reason: f64) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_reader_cancel(reader_handle: f64, reason: f64) -> *mut Promise {
     let reader_id = stream_id(reader_handle);
     // The reader's record ends with this statement: both answers below
     // allocate, and no record is held across an allocation.

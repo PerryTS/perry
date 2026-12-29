@@ -264,7 +264,11 @@ unsafe fn blob_string_option(value: f64) -> String {
 /// prototype as `response.blob()`. `endings_native` is the checked
 /// `endings` option (`js_blob_options_endings`): true for "native".
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_blob_new(parts: f64, content_type: f64, endings_native: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_blob_new(
+    parts: f64,
+    content_type: f64,
+    endings_native: f64,
+) -> f64 {
     let mut body: Vec<u8> = Vec::new();
     append_blob_parts(parts, &mut body, endings_native.to_bits() == TAG_TRUE);
     let type_str = normalize_blob_type(&blob_string_option(content_type));
@@ -275,7 +279,7 @@ pub unsafe extern "C" fn js_blob_new(parts: f64, content_type: f64, endings_nati
 /// This keeps SEA blobs in the same registry as `new Blob()` and
 /// `URL.createObjectURL()`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_blob_from_raw_bytes_v1(
+pub(crate) unsafe extern "C" fn js_blob_from_raw_bytes_v1(
     bytes: *const u8,
     bytes_len: usize,
     content_type: *const u8,
@@ -288,9 +292,7 @@ pub unsafe extern "C" fn js_blob_from_raw_bytes_v1(
     } else {
         std::slice::from_raw_parts(bytes, bytes_len).to_vec()
     };
-    let raw_type = if content_type_len == 0 {
-        String::new()
-    } else if content_type.is_null() {
+    let raw_type = if content_type_len == 0 || content_type.is_null() {
         String::new()
     } else {
         String::from_utf8_lossy(std::slice::from_raw_parts(content_type, content_type_len))
@@ -309,7 +311,7 @@ pub unsafe extern "C" fn js_blob_from_raw_bytes_v1(
 /// registry, distinguished by file metadata). File.prototype inherits the
 /// operations installed on Blob.prototype.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_file_new(
+pub(crate) unsafe extern "C" fn js_file_new(
     parts: f64,
     name: f64,
     content_type: f64,
@@ -351,7 +353,7 @@ pub unsafe extern "C" fn js_file_new(
 /// `URL.createObjectURL(blob)` — register the Blob handle under a
 /// fresh `blob:nodedata:<uuid-shaped-id>` URL and return the URL string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_url_create_object_url(blob_handle: f64) -> *mut StringHeader {
+pub(crate) unsafe extern "C" fn js_url_create_object_url(blob_handle: f64) -> *mut StringHeader {
     let blob_handle = registry_blob(blob_handle);
     let id = handle_id(blob_handle);
     if id == 0 || !BLOB_REGISTRY.lock().unwrap().contains_key(&id) {
@@ -371,7 +373,7 @@ pub unsafe extern "C" fn js_url_create_object_url(blob_handle: f64) -> *mut Stri
 
 /// `URL.revokeObjectURL(url)` — drop the registry entry, if any.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_url_revoke_object_url(url: f64) {
+pub(crate) unsafe extern "C" fn js_url_revoke_object_url(url: f64) {
     let bits = perry_runtime::value::flat_string_bits(url.to_bits());
     if !perry_runtime::value::is_heap_string_bits(bits) {
         return;
@@ -406,7 +408,7 @@ pub(crate) fn object_url_blob_id(url: &str) -> Option<usize> {
 /// (a revoked or unknown id, another scheme) gives `undefined`. The new Blob
 /// shares no identity and no own properties with the registered one.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_buffer_resolve_object_url(url: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_buffer_resolve_object_url(url: f64) -> f64 {
     let str_ptr = perry_runtime::value::js_jsvalue_to_string(url) as *const StringHeader;
     let undefined = f64::from_bits(TAG_UNDEFINED);
     let Some(s) = string_from_header(str_ptr) else {
