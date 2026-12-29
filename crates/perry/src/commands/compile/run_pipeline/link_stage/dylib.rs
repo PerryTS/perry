@@ -79,7 +79,8 @@ pub(super) fn link(
         {
             c.env("LIB", lib_paths);
         }
-        c.arg("/NOLOGO").arg("/DLL").arg("/FORCE:UNRESOLVED");
+        // /OPT:NOICF: as in `build_and_run_link`, folding would mix up landing pads.
+        c.args(["/NOLOGO", "/DLL", "/FORCE:UNRESOLVED", "/OPT:NOICF"]);
         let stem = exe_path
             .file_stem()
             .and_then(|s| s.to_str())
