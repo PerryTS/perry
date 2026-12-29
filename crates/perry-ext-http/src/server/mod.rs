@@ -233,6 +233,7 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
     iter_handles_of_mut::<Http2SecureServer, _>(|s| {
         if s.base.owner_agent == agent {
             visitor.visit_i64_slot(&mut s.handler);
+            visitor.visit_nanbox_f64_slot(&mut s.sni_callback);
             scan_base_server_roots(&mut s.base, visitor);
         }
     });
@@ -650,9 +651,11 @@ mod tests {
         let h2_handler = young_gc_root();
         let h2_base_handler = young_gc_root();
         let h2_listener = young_gc_root();
+        let h2_sni_callback = young_gc_value();
         let h2_handle = register_handle(Http2SecureServer {
             handler: h2_handler,
             tls_config: None,
+            sni_callback: h2_sni_callback,
             plaintext: false,
             base: http_server(h2_base_handler, listener_map("close", h2_listener)),
             settings: crate::server::http2_session_settings::Http2SettingsState::default(),
@@ -714,6 +717,7 @@ mod tests {
             assert_rewritten(h2_handler, h2.handler);
             assert_rewritten(h2_base_handler, h2.base.handler);
             assert_rewritten(h2_listener, h2.base.listeners["close"][0]);
+            assert_nanbox_rewritten(h2_sni_callback, h2.sni_callback);
 
             let incoming = get_handle::<IncomingMessage>(incoming_handle).expect("incoming");
             assert_rewritten(incoming_listener, incoming.listeners["data"][0]);
@@ -875,6 +879,7 @@ mod tests {
             let http2 = Http2SecureServer {
                 handler: root,
                 tls_config: None,
+                sni_callback: f64::from_bits(types::TAG_UNDEFINED),
                 plaintext: true,
                 base,
                 settings: http2_session_settings::Http2SettingsState::default(),

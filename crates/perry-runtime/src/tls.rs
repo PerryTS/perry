@@ -1199,9 +1199,11 @@ pub extern "C" fn js_tls_secure_context_new(options: f64) -> f64 {
     let fields = context_options::SECURE_CONTEXT_FIELDS
         .into_iter()
         .chain(context_options::SETTLED_FIELDS);
-    for name in fields.chain([VERSION_MASK]) {
+    let id = next_context_id();
+    for name in fields.chain([VERSION_MASK, CONTEXT_ID]) {
         let value = match name {
             VERSION_MASK => Some(f64::from(versions)),
+            CONTEXT_ID => Some(id as f64),
             _ => object_ptr(options.get_nanbox_f64()).map(|options| get_field(options, name)),
         };
         if let Some(value) = value.filter(|it| it.to_bits() != TAG_UNDEFINED) {
@@ -1216,6 +1218,37 @@ pub extern "C" fn js_tls_secure_context_new(options: f64) -> f64 {
 
 /// The field with the [`js_tls_effective_version_mask`] of a SecureContext.
 const VERSION_MASK: &str = "versionMask";
+
+/// The field that numbers what stands in for Node's native contexts.
+const CONTEXT_ID: &str = "contextId";
+
+crate::perry_thread_local! {
+    /// How many contexts this thread made. A server and its contexts stay on it.
+    static CONTEXTS_MADE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn next_context_id() -> u64 {
+    CONTEXTS_MADE.with(|made| made.replace(made.get() + 1))
+}
+
+/// What an answer of `SNICallback` stands for, as Node reads it: its `context`,
+/// or else itself. Undefined when that is no native context.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_tls_native_context(value: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let inner = object_ptr(value.get_nanbox_f64()).map(|object| get_field(object, "context"));
+    let context = inner
+        .filter(|inner| crate::value::js_is_truthy(*inner) != 0)
+        .unwrap_or_else(|| value.get_nanbox_f64());
+    let id = object_ptr(context)
+        .and_then(|object| crate::object::get_property_attrs(object as usize, CONTEXT_ID));
+    // No program makes a hidden field of that name by accident.
+    match id {
+        Some(id) if !id.enumerable() => context,
+        _ => f64::from_bits(TAG_UNDEFINED),
+    }
+}
 
 /// The object with the `SECURE_CONTEXT_FIELDS` of `value`: the `context` of a
 /// SecureContext or of an object that inherits from one, else `value`.

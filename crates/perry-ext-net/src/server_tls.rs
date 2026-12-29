@@ -5,7 +5,8 @@
 //! As in Node, any certificate completes the handshake and is judged after it,
 //! against the context its SNI selected. So the answer is the same for a
 //! resumed session, which sends no certificate: it is judged again, never
-//! remembered.
+//! remembered. When `SNICallback` answers a context with another `ca` than
+//! before, the session is not resumed and the client proves itself again.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -23,8 +24,10 @@ use crate::tls::identity::{Current, Identity, certified_keys, from_hex};
 use crate::tls::{self, Algorithms, NodeVerifier, PeerIssuers, permissive};
 use tickets::Tickets;
 
+mod asking;
 mod choice;
 mod tickets;
+pub use asking::{Asked, Asking, Selected, ask_name};
 pub use choice::Choice;
 
 /// An option that cannot be used: Node's `err.code`, empty for none, and a text.
@@ -49,6 +52,8 @@ pub struct ServerOptions {
     /// The first option given that would restrict clients and is not supported.
     pub unsupported: Option<&'static str>,
     pub alpn: Vec<Vec<u8>>,
+    /// The program has an `SNICallback`, asked about the name of every client.
+    pub asks_name: bool,
     pub algorithms: Algorithms,
     /// `honorCipherOrder: false`.
     pub client_cipher_order: bool,
@@ -64,11 +69,8 @@ pub struct ServerOptions {
 
 /// `options.handshakeTimeout`; throws what Node throws for one of a wrong type.
 fn handshake_timeout(value: f64) -> Option<f64> {
-    unsafe extern "C" {
-        fn js_is_truthy(value: f64) -> i32;
-    }
     // SAFETY: it takes any live JS value.
-    if unsafe { js_is_truthy(value) } == 0 {
+    if !unsafe { is_truthy(value) } {
         return None;
     }
     if !perry_ffi::JsValue::from_bits(value.to_bits()).is_number() {
@@ -94,24 +96,56 @@ pub(crate) fn throw_received(expected: &str, value: f64) -> ! {
     )
 }
 
+/// Whether the program gave an `options.SNICallback`; throws what Node throws
+/// for one that is no function.
+///
+/// # Safety
+/// `value` is a live JS value.
+unsafe fn asks_name(value: f64) -> bool {
+    // SAFETY: the caller's contract; the callee reads the value only.
+    unsafe {
+        if !is_truthy(value) {
+            return false;
+        }
+        // A class is a function as well.
+        if js_value_typeof_tag(value) != 5 {
+            throw_received(
+                "The \"options.SNICallback\" property must be of type function.",
+                value,
+            );
+        }
+    }
+    true
+}
+
+/// # Safety
+/// `value` is a live JS value.
+unsafe fn is_truthy(value: f64) -> bool {
+    unsafe extern "C" {
+        fn js_is_truthy(value: f64) -> i32;
+    }
+    // SAFETY: the caller's contract.
+    unsafe { js_is_truthy(value) != 0 }
+}
+
 /// `SSL_OP_NO_TICKET` and `SSL_OP_CIPHER_SERVER_PREFERENCE` of OpenSSL.
 const NO_TICKET: i64 = 1 << 14;
 const CIPHER_SERVER_PREFERENCE: i64 = 1 << 22;
 
 /// Whether `honorCipherOrder` leaves the choice of a cipher to the client.
 unsafe fn client_cipher_order(option: f64) -> bool {
-    unsafe extern "C" {
-        fn js_is_truthy(value: f64) -> i32;
-    }
     let given = option.to_bits() != perry_ffi::JsValue::UNDEFINED.bits();
-    given && unsafe { js_is_truthy(option) } == 0
+    given && !unsafe { is_truthy(option) }
 }
 
 unsafe extern "C" {
+    fn js_value_typeof_tag(value: f64) -> u32;
+    fn js_is_symbol(value: f64) -> i32;
     fn js_object_spread_fresh(prefix: f64, source: f64, tail: u32) -> f64;
     fn js_tls_create_secure_context(options: f64) -> f64;
     fn js_tls_is_secure_context(value: f64) -> bool;
     fn js_tls_secure_context_fields(value: f64) -> f64;
+    fn js_tls_native_context(value: f64) -> f64;
 }
 
 /// `{ ...options }`: `https` and `http2` count only the own options.
@@ -146,11 +180,11 @@ impl ServerOptions {
                 "Perry does not support the \"pskCallback\" option of a TLS server".into(),
             ));
         }
-        let sni = !unsafe { tls::is_empty_material(field(b"SNICallback")) };
         Self {
             request_cert: is(b"requestCert", perry_ffi::JsValue::TRUE),
             accept_unauthorized: is(b"rejectUnauthorized", perry_ffi::JsValue::FALSE),
-            unsupported: context.unsupported.or(sni.then_some("SNICallback")),
+            // SAFETY: it is read before the next allocation.
+            asks_name: unsafe { asks_name(field(b"SNICallback")) },
             handshake_timeout: handshake_timeout(field(b"handshakeTimeout")),
             client_cipher_order: unsafe { client_cipher_order(field(b"honorCipherOrder")) }
                 && context.client_cipher_order,
@@ -239,6 +273,8 @@ struct Context {
     algorithms: Algorithms,
     /// As with `algorithms`, a context that a name selects changes nothing.
     tickets: Arc<Tickets>,
+    /// Whom `clients` trusts, the same for contexts with the same `ca`.
+    trusts: [u8; 32],
     config: Arc<ServerConfig>,
 }
 
@@ -251,6 +287,9 @@ pub struct ServerTls {
     request_cert: bool,
     accept_unauthorized: bool,
     alpn: Vec<Vec<u8>>,
+    asks_name: bool,
+    /// What `SNICallback` answered so far, by the number of the context.
+    selected: Mutex<Vec<(u64, Selected)>>,
     /// The last `ticketKeys` and `sessionTimeout` given as options, which
     /// `setSecureContext` keeps; `setTicketKeys` does not count.
     ticket_options: Mutex<(Option<[u8; 48]>, Option<u32>)>,
@@ -267,6 +306,8 @@ impl ServerTls {
             request_cert: options.request_cert,
             accept_unauthorized: options.accept_unauthorized,
             alpn: options.alpn,
+            asks_name: options.asks_name,
+            selected: Mutex::default(),
             ticket_options: Mutex::new((options.ticket_keys, options.session_timeout)),
             // One of zero or less is none; the cap is that of a Node timer.
             handshake_timeout: Some(options.handshake_timeout.unwrap_or(120_000.0))
@@ -404,7 +445,11 @@ impl ServerTls {
                 .zip(peer)
                 .map(|(local, peer)| choice::ends(local, peer)),
             choice: OnceLock::new(),
+            answer: OnceLock::new(),
         });
+        if self.asks_name && self.request_cert && config.ticketer.enabled() {
+            config.ticketer = accepted.clone();
+        }
         config.cert_resolver = accepted.clone();
         (Arc::new(config), accepted)
     }
@@ -476,6 +521,7 @@ impl Context {
             tls13: versions.contains(&&rustls::version::TLS13),
             algorithms,
             tickets,
+            trusts: tickets::digest_of(options.ca.as_deref(), &options.issuers),
             clients: options.request_cert.then(|| {
                 let (built_in, ca) = tls::trust(options.ca.as_deref(), &options.issuers);
                 Arc::new(NodeVerifier::of_clients(built_in, &ca))
@@ -520,6 +566,8 @@ pub struct Accepted {
     requested_name: OnceLock<String>,
     ends: Option<choice::Ends>,
     choice: OnceLock<Arc<Choice>>,
+    /// That of `SNICallback`, which also decides when it chose no context.
+    answer: OnceLock<Option<Arc<Context>>>,
 }
 
 /// `socket.authorized` and `socket.authorizationError`.
@@ -586,10 +634,16 @@ impl Accepted {
 /// rustls resolves on every ClientHello, a resuming one included.
 impl ResolvesServerCert for Accepted {
     fn resolve(&self, hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-        let named = hello.server_name().and_then(|name| {
+        let mut named = None;
+        if let Some(name) = hello.server_name() {
             let _ = self.requested_name.set(name.to_owned());
-            self.server.named_context(name)
-        });
+            named = match self.answer.get() {
+                Some(answer) => answer.clone(),
+                // `SNICallback` has to be asked first.
+                None if self.server.asks_name => return None,
+                None => self.server.named_context(name),
+            };
+        }
         let ends = self.ends.as_ref();
         if let Some(choice) = ends.and_then(|ends| Choice::claim(&self.server, ends)) {
             let _ = self.choice.set(choice);

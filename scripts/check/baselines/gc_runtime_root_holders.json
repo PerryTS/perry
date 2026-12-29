@@ -999,6 +999,12 @@
       "why": "AtomicI64 holding a scheduled mock timer's id (an i64 returned by schedule_mock_callback_timer, never a GC heap pointer) so the timer's own extern \"C\" callback can look itself up in the ref-state registry mid-dispatch. Declared under #[cfg(test)] only (tests_inline.rs, mock_dispatch_own_pin_tests), never live in a shipped binary."
     },
     {
+      "file": "crates/perry-runtime/src/tls.rs",
+      "name": "CONTEXTS_MADE",
+      "verdict": "not_a_gc_pointer",
+      "why": "Cell<u64> that counts the SecureContexts this thread made and numbers the next one; it is only read and incremented by next_context_id. It never holds an address or a NaN-boxed value."
+    },
+    {
       "file": "crates/perry-runtime/src/tui/handle_object.rs",
       "name": "APP_PROTOTYPE_SLOT",
       "verdict": "covered_elsewhere",

@@ -86,7 +86,7 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
     unsafe {
         let socket = RootedSocket::new(owner);
         let server_handle = perry_ffi::closure_capture_f64(closure, 0) as i64;
-        let Some((settings, allow_http1, resets, secure)) =
+        let Some((settings, allow_http1, resets, secure, sni_callback)) =
             perry_ffi::get_handle::<crate::server::http2_server::Http2SecureServer>(server_handle)
                 .map(|server| {
                     (
@@ -94,12 +94,16 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
                         server.allow_http1,
                         server.resets,
                         !server.plaintext,
+                        server.sni_callback,
                     )
                 })
         else {
             net::destroy(socket.value());
             return undefined();
         };
+        if secure {
+            net::set_sni_callback(socket.value(), sni_callback);
+        }
         let peer = net::endpoint(socket.value(), true);
         let session = crate::server::http2_server::register_turnloop_server_session(
             server_handle,

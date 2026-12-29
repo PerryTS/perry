@@ -838,6 +838,7 @@ pub fn install_server_tls(
 ) -> Result<(), String> {
     crate::payload_tls::install_server(owner, tls)
 }
+pub use crate::payload_tls::set_sni_callback;
 
 /// Owned certificate facts for a prebuilt client configuration. Callback
 /// identity and promises belong to the Socket's ordinary JS state.

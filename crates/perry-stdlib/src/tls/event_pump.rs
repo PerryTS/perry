@@ -103,8 +103,12 @@ pub unsafe extern "C" fn js_tls_process_pending() -> i32 {
                 notify(id, &"error".into(), &[build_error_object(&msg)]);
             }
             PendingTlsEvent::SocketError(id, failure) => flow::on_error(id, &failure),
+            PendingTlsEvent::ServerAsksName(server_id, socket_id, name) => {
+                callbacks::ask_name(server_id, socket_id, &name);
+            }
             PendingTlsEvent::ServerTlsClientError(server_id, socket_id, msg, code) => {
-                let err = build_error_object_with_code(&msg, code.as_deref());
+                let err = flow::refusal(socket_id)
+                    .unwrap_or_else(|| build_error_object_with_code(&msg, code.as_deref()));
                 notify(
                     server_id,
                     &"tlsClientError".into(),

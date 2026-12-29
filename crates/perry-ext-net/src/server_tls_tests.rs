@@ -546,6 +546,195 @@ fn a_choice_serves_one_connection() {
     }
 }
 
+/// The first flight of a client that asks for `name` and offers `protocols`.
+fn hello(name: &str, protocols: Vec<Vec<u8>>) -> Vec<u8> {
+    let name = ServerName::try_from(name.to_owned()).unwrap();
+    let mut config = (*client(&[], VERSIONS[1])).clone();
+    config.alpn_protocols = protocols;
+    let mut client = ClientConnection::new(config.into(), name).unwrap();
+    let mut wire = Vec::new();
+    client.write_tls(&mut wire).unwrap();
+    wire
+}
+
+fn asking_server() -> Arc<ServerTls> {
+    let options = ServerOptions {
+        asks_name: true,
+        ..options(&[])
+    };
+    ServerTls::new(options).unwrap()
+}
+
+fn asking() -> Box<Asking> {
+    Asking::of(&asking_server()).unwrap()
+}
+
+#[test]
+fn a_handshake_waits_for_the_name_and_its_answer() {
+    let _serial = crate::test_serial();
+    assert!(Asking::of(&ServerTls::new(options(&[])).unwrap()).is_none());
+
+    let mut client = asking();
+    let hello = hello("a.test", Vec::new());
+    let (last, rest) = hello.split_last().unwrap();
+    for byte in rest {
+        assert_eq!(client.receive(&[*byte]), Asked::Wait);
+    }
+    assert_eq!(client.receive(&[*last]), Asked::Name("a.test".into()));
+    assert_eq!(client.receive(b"early"), Asked::Wait);
+    assert_eq!(client.sent(), [&hello[..], b"early"].concat());
+
+    // One without a name, and one that speaks no TLS.
+    for sent in [
+        self::hello("127.0.0.1", Vec::new()),
+        b"GET / HTTP/1.1\r\n".to_vec(),
+    ] {
+        assert_eq!(asking().receive(&sent), Asked::Start(sent.clone()));
+    }
+}
+
+#[test]
+fn a_long_hello_is_read_whatever_its_records() {
+    let _serial = crate::test_serial();
+    let long = hello("a.test", vec![vec![b'x'; 250]; 60]);
+    let mut message = Vec::new();
+    let mut rest = &long[..];
+    while let [_, _, _, high, low, after @ ..] = rest {
+        let (part, after) = after.split_at(usize::from(u16::from_be_bytes([*high, *low])));
+        message.extend_from_slice(part);
+        rest = after;
+    }
+    for size in [1, 100, 1 << 14] {
+        let mut sent: Vec<u8> = Vec::new();
+        for part in message.chunks(size) {
+            sent.extend([22, 3, 1]);
+            sent.extend((part.len() as u16).to_be_bytes());
+            sent.extend_from_slice(part);
+        }
+        for step in [7, sent.len()] {
+            let mut client = asking();
+            let asked: Vec<_> = sent.chunks(step).map(|part| client.receive(part)).collect();
+            let (last, waited) = asked.split_last().unwrap();
+            assert!(waited.iter().all(|it| *it == Asked::Wait));
+            assert_eq!(*last, Asked::Name("a.test".into()), "{size} {step}");
+            assert_eq!(client.sent(), long);
+        }
+    }
+}
+
+#[test]
+fn a_name_that_nobody_was_asked_about_fails_the_handshake() {
+    let _serial = crate::test_serial();
+    let tls = asking_server();
+    let anyone = client(&["cause-leaf"], VERSIONS[1]);
+    let connect = |answered: bool, name| {
+        let connection = tls.accept();
+        if answered {
+            connection.1.answer(None);
+        }
+        handshake(connection, &anyone, name).is_ok()
+    };
+    assert!(!connect(false, "a.test"));
+    assert!(connect(true, "a.test"));
+    assert!(connect(false, "127.0.0.1"));
+}
+
+#[test]
+fn a_chosen_context_is_built_once() {
+    let _serial = crate::test_serial();
+    let tls = asking_server();
+    let built = std::cell::Cell::new(0);
+    let choose = |id| {
+        tls.selected(id, || {
+            built.set(built.get() + 1);
+            options(&["trust-ca"])
+        })
+        .unwrap()
+    };
+    for (id, expected) in [(1, 1), (1, 1), (2, 2), (1, 2)] {
+        choose(id);
+        assert_eq!(built.get(), expected);
+    }
+    // A program that makes one for each client does not fill the memory.
+    for id in 0..1000 {
+        choose(id);
+        assert!(tls.selected.lock().unwrap().len() <= 256);
+    }
+}
+
+#[test]
+fn a_client_that_does_not_wait_for_its_answer_is_bounded() {
+    let _serial = crate::test_serial();
+    let mut client = asking();
+    client.receive(&hello("a.test", Vec::new()));
+    let megabyte = vec![0; 1024 * 1024];
+    for _ in 0..2 {
+        assert_eq!(client.receive(&megabyte), Asked::Wait);
+    }
+    assert_eq!(client.sent().len(), megabyte.len());
+}
+
+#[test]
+fn the_answered_context_serves_and_judges() {
+    let _serial = crate::test_serial();
+    let tls = ServerTls::new(options(&["trust-ca"])).unwrap();
+    // `addContext` does not count beside an answer.
+    tls.add_context("*".into(), options(&["cause-ca"])).unwrap();
+    let context = ServerOptions {
+        cert: vec![fixture("api-local-cert")],
+        ..options(&["cause-ca"])
+    };
+    let refused = untrusted(UNKNOWN, true);
+    let chosen = |id, context| Some(tls.selected(id, || context).unwrap());
+    for (answer, served, expected) in [
+        (chosen(1, context), "api-local-cert", TRUSTED),
+        (
+            chosen(2, ServerOptions::default()),
+            "localhost-cert",
+            refused,
+        ),
+        (None, "localhost-cert", refused),
+    ] {
+        for version in VERSIONS {
+            let connection = tls.accept();
+            let accepted = connection.1.clone();
+            accepted.answer(answer.clone());
+            let client = client(&["cause-leaf"], version);
+            let verdict = handshake(connection, &client, "localhost").unwrap().1;
+            assert_eq!(verdict, expected);
+            assert_eq!(accepted.certificate(), der(served));
+        }
+    }
+}
+
+#[test]
+fn a_session_resumes_only_where_the_same_ca_judges() {
+    let _serial = crate::test_serial();
+    let tls = ServerTls::new(ServerOptions {
+        asks_name: true,
+        accept_unauthorized: true,
+        ..options(&["cause-ca"])
+    });
+    let tls = tls.unwrap();
+    let context = |id, ca| Some(tls.selected(id, || options(&[ca])).unwrap());
+    for version in VERSIONS {
+        let client = client(&["trust-leaf-ca"], version);
+        let connect = |answer| {
+            let connection = tls.accept();
+            connection.1.answer(answer);
+            handshake(connection, &client, "localhost").unwrap()
+        };
+        let unknown = untrusted(UNKNOWN, false);
+        assert_eq!(connect(context(1, "cause-ca")), (false, unknown));
+        // Another context with the same `ca`, and the server's own.
+        assert_eq!(connect(context(2, "cause-ca")), (true, unknown));
+        assert_eq!(connect(None), (true, unknown));
+        assert_eq!(connect(context(3, "trust-ca")), (false, TRUSTED));
+        assert_eq!(connect(context(3, "trust-ca")), (true, TRUSTED));
+        assert_eq!(connect(context(1, "cause-ca")), (false, unknown));
+    }
+}
+
 #[test]
 fn set_key_cert_needs_a_pair() {
     let _serial = crate::test_serial();
