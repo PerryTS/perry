@@ -75,6 +75,12 @@ pub(crate) static DISPLAY_NAMES: Table = Table(Rows {
     text: names::DISPLAY_NAMES,
     offsets: names::DISPLAY_NAMES_OFFSETS,
 });
+/// Percent patterns and percent signs.
+#[cfg(feature = "intl-display-names")]
+pub(crate) static PERCENT: Table = Table(Rows {
+    text: names::PERCENT,
+    offsets: names::PERCENT_OFFSETS,
+});
 /// Gregorian date-time interval patterns.
 #[cfg(feature = "intl-datetime")]
 pub(crate) static INTERVALS: Table = Table(Rows {

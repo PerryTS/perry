@@ -710,6 +710,7 @@ impl<'a> Gen<'a> {
             if fn_ctor {
                 let ph = crate::ctor_phase::analyze_closure(params, body, self.m.ns_pairs);
                 self.note_fn_phase(f, ph);
+                self.note_fn_own(f, params, body);
             }
             // DECISIONS 225: its body is walked once the closure can run.
             let deferred = match self.emitted_closure(mi, *func_id) {

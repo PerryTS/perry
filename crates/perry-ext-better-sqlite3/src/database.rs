@@ -3,7 +3,7 @@
 
 use std::path::Path;
 use std::sync::atomic::Ordering;
-use std::sync::{Mutex, Once};
+use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
 use perry_ffi::agent_post::current_agent;
@@ -17,14 +17,16 @@ use rusqlite::{Connection, OpenFlags, config::DbConfig, ffi, types::Value as Sql
 use crate::error::Failure;
 use crate::rows::{Mode, RowShape};
 use crate::statement::{DATABASE_BUSY, check_database, check_idle, owned_rows};
-use crate::{NOT_A_STRING, SqliteDbHandle, SqliteStmtHandle, TYPEOF_FUNCTION, TYPEOF_OBJECT};
+use crate::{
+    NOT_A_STRING, Shared, SqliteDbHandle, SqliteStmtHandle, TYPEOF_FUNCTION, TYPEOF_OBJECT,
+};
 use crate::{bits, js, js_value_typeof_tag, prepare_statement, with_connection};
 
 unsafe extern "C" {
     fn js_object_has_property(object: f64, key: f64) -> f64;
 }
 
-fn nullish(value: f64) -> bool {
+pub(crate) fn nullish(value: f64) -> bool {
     js(value).is_null() || js(value).is_undefined()
 }
 
@@ -32,7 +34,7 @@ fn undefined() -> f64 {
     bits(JsValue::UNDEFINED)
 }
 
-const NOT_OPTIONS: &str = "Expected second argument to be an options object";
+pub(crate) const NOT_OPTIONS: &str = "Expected second argument to be an options object";
 
 /// An options object, or none when the argument is null or undefined.
 pub(crate) struct Options(Option<TransientRootedNanbox>);
@@ -53,7 +55,7 @@ impl Options {
     }
 
     /// `key in options`
-    fn has(&self, key: &str) -> bool {
+    pub(crate) fn has(&self, key: &str) -> bool {
         self.0.is_some_and(|object| {
             let key = bits(JsValue::from_string_ptr(alloc_string(key).as_raw()));
             js(unsafe { js_object_has_property(object.get(), key) }).to_bool()
@@ -66,7 +68,11 @@ impl Options {
         Some(unsafe { perry_ffi::runtime_get(object.get(), key.as_bytes()) })
     }
 
-    fn flag(&self, key: &'static str, not_a_boolean: &'static str) -> Result<bool, Failure> {
+    pub(crate) fn flag(
+        &self,
+        key: &'static str,
+        not_a_boolean: &'static str,
+    ) -> Result<bool, Failure> {
         match self.get(key).map(js) {
             None => Ok(false),
             Some(value) if value.is_bool() => Ok(value.to_bool()),
@@ -173,7 +179,7 @@ pub(crate) fn open(filename: f64, options: f64) -> Result<Handle, Failure> {
         scan_roots();
     }
     Ok(register_handle(SqliteDbHandle {
-        conn: Mutex::new(Some(conn)),
+        conn: Mutex::new(Some(Arc::new(Shared::new(conn)))),
         name,
         memory,
         readonly,
@@ -188,7 +194,7 @@ pub(crate) fn open(filename: f64, options: f64) -> Result<Handle, Failure> {
 }
 
 /// Let the collector of this thread see the JS values that its databases keep.
-fn scan_roots() {
+pub(crate) fn scan_roots() {
     perry_ffi::gc_register_mutable_root_scanner_named("perry-ext-better-sqlite3", |visitor| {
         let agent = current_agent();
         // Shared borrows: a query of another thread does not hold up this one.
@@ -198,6 +204,11 @@ fn scan_roots() {
                 let mut verbose = db.verbose();
                 visitor.visit_nanbox_f64_slot(&mut verbose);
                 db.set_verbose(verbose);
+                if let Some(shared) = db.lock().as_ref() {
+                    shared.roots.visit(|slot| {
+                        visitor.visit_nanbox_f64_slot(slot);
+                    });
+                }
             }
         });
     });
@@ -221,13 +232,29 @@ extern "C" fn close_databases_of(agent: u64) {
     if databases.is_empty() {
         return;
     }
+    for &handle in &databases {
+        perry_ffi::with_handle::<SqliteDbHandle, _, _>(handle, |db| {
+            if let Some(shared) = db.lock().as_ref() {
+                shared.roots.end();
+            }
+        });
+    }
     // SQLite cannot close under the cursor of an iteration that was left half way.
     perry_ffi::iter_handles_of::<SqliteStmtHandle, _>(|statement| {
         if databases.contains(&statement.db_handle) {
-            statement.unlock();
+            statement.abandon();
         }
     });
     for handle in databases {
+        // No cursor is left: what still runs is a call that the thread ended in,
+        // or what still holds the connection (SQLite calls functions to plan, too).
+        let inside = perry_ffi::with_handle::<SqliteDbHandle, _, _>(handle, |db| {
+            db.lock()
+                .take_if(|shared| shared.is_running() || Arc::strong_count(shared) > 1)
+        });
+        if let Some(shared) = inside.flatten() {
+            shared.abandon();
+        }
         perry_ffi::drop_handle(handle);
     }
 }
@@ -368,21 +395,28 @@ pub(crate) fn log(db_handle: Handle, sql: &str) -> Result<(), Failure> {
     if !has_logger(db_handle) {
         return Ok(());
     }
+    let sql = bits(JsValue::from_string_ptr(alloc_string(sql).as_raw()));
+    // Read after the allocation: a collection moves the function.
+    let logger = perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| db.verbose());
+    let logger = logger.unwrap_or_else(undefined);
+    let logged = while_busy(db_handle, || unsafe {
+        call_value(logger, JsThis::UNDEFINED, &[sql])
+    });
+    logged.map(|_| ()).map_err(Failure::Js)
+}
+
+/// What the JS that `call` runs returns or throws. Every other call on the
+/// database is refused meanwhile. The value is not rooted.
+pub(crate) fn while_busy(db_handle: Handle, call: impl FnOnce() -> f64) -> Result<f64, f64> {
     let set_busy = |busy| {
         perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| {
             db.busy.store(busy, Ordering::Relaxed);
         });
     };
-    let sql = bits(JsValue::from_string_ptr(alloc_string(sql).as_raw()));
-    // Read after the allocation: a collection moves the function.
-    let logger = perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| db.verbose());
-    let logger = logger.unwrap_or_else(undefined);
     set_busy(true);
-    let logged = perry_ffi::catch_throw(|| unsafe {
-        call_value(logger, JsThis::UNDEFINED, &[sql]);
-    });
+    let result = perry_ffi::catch_throw(call);
     set_busy(false);
-    logged.map_err(Failure::Js)
+    result
 }
 
 /// Log a statement with its parameters in place, before it runs.
