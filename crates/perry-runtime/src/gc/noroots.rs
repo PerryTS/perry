@@ -241,9 +241,15 @@ fn seed_malloc(word: u64, roots: &mut u64) -> bool {
 /// hold a cell it has just made and not yet stored or rooted, so every cell
 /// allocated since the last collection is a root of this one. What of them is
 /// garbage the next collection frees.
-fn seed_births() {
+///
+/// A full may follow another collection at once (an emergency: the system
+/// refused memory), when little is new and a helper's cell has just become a
+/// survivor. So a full keeps every young cell; it is there for the old ones.
+/// A young one starts here only after the slack of its deferral.
+fn seed_births(young: bool) {
+    use crate::pheap::Gen;
     crate::pheap::for_each_cell(&mut |cell| {
-        if cell.generation == crate::pheap::Gen::New {
+        if cell.generation == Gen::New || (!young && cell.generation == Gen::Survivor) {
             unsafe { seed_cell(cell.header as usize) };
         }
     });
@@ -342,7 +348,7 @@ pub(super) fn scan_roots(valid_ptrs: &ValidPointerSet) {
     let scan_ns = started.elapsed().as_nanos() as u64;
     let alloc_point = ALLOC_POINT.with(|c| c.replace(false));
     if cells && alloc_point && !roots::conservative_scan_is_effective() {
-        seed_births();
+        seed_births(young);
     }
     let s = scan::stats();
     s.collections += 1;

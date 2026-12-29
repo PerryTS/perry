@@ -590,5 +590,11 @@ fn a_scan_without_runtime_frames_defers_and_keeps_births() {
     assert!(crate::pheap::is_cell_start(cell));
     inside_an_allocation();
     assert!(!crate::pheap::is_cell_start(cell));
+
+    // An emergency full right behind another collection keeps the survivor too.
+    let cell = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32) as usize;
+    inside_an_allocation();
+    assert!(gc_try_emergency_reclaim());
+    assert!(crate::pheap::is_cell_start(cell));
     crate::pheap::scan::set_sabotage(before);
 }

@@ -28,7 +28,7 @@
 //! before JS resumes. An outer command handler reports uncaught exceptions.
 
 #[cfg(any(target_os = "wasi", all(test, not(windows))))]
-mod wasm;
+pub(crate) mod wasm;
 
 pub(crate) mod marks;
 pub use marks::{caller_frame_mark, frame_mark};
