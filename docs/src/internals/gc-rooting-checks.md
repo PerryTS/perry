@@ -8,16 +8,22 @@ Run the program with many collections, a check of the heap at each one, and free
 
 ```bash
 PERRY_GC_HEAP_LIMIT=8 PHEAP_YOUNG=1 PHEAP_VERIFY=1 PHEAP_EXIT_REPORT=1 ./mycase
-PERRY_GC_HEAP_LIMIT=8 PHEAP_YOUNG=1 PHEAP_POISON=1 PHEAP_EXIT_REPORT=1 ./mycase
+PHEAP_STRESS=everyalloc PHEAP_POISON=1 ./mycase
 ```
+
+The second line is the stress run of the tests. `scripts/gc/stress.env` holds its switches; a parity
+test asks for it with `// parity-gc: stress`, a test of the `perry` crate with `support/gc_stress.rs`.
+It collects at every birth of a small object, so a value that the collector does not see is gone
+at the next one. The `[poison]` line at the end counts the collections. The run needs address space
+for all memory the program ever used.
 
 ## Which tool sees what
 
 | Fault | Tool |
 |---|---|
-| A runtime cache without a scanner, or a reference only on the Rust heap | `PHEAP_POISON=1`. The static checker reads only emitted IR. |
+| A runtime cache without a scanner, or a reference only on the Rust heap | The stress run. The static checker reads only emitted IR. |
 | A missing root in code for wasm or another shadow-frame target | The static checker. The runtime only sees the consequence, later. |
-| A missing write barrier | `PHEAP_VERIFY=1` for the edges the run produced, and an [assertion on the IR](gc-rooting-invariant.md#write-barriers). |
+| A missing write barrier | The stress run, or `PHEAP_VERIFY=1` for the edges the run produced, and an [assertion on the IR](gc-rooting-invariant.md#write-barriers). |
 
 A small program is weak evidence. Libraries spread objects into objects, capture variables in
 closures that outlive their frame, and build values field by field; a test written by hand does
@@ -31,6 +37,8 @@ All are off by default.
 |---|---|
 | `PHEAP_VERIFY=1` | Checks the heap's invariants at every page refill and every collection; a failure aborts. |
 | `PHEAP_POISON=1` | Overwrites or protects freed cells and never reuses them, so a use after free fails at once. |
+| `PHEAP_STRESS=everyalloc` | A collection at every birth of a small object, one in 16 a full one. After 10,000 collections at every second birth, after 20,000 at every fourth, and so on. |
+| `PHEAP_STRESS=everyslow` | A young collection each time a thread takes a new run of cells. Births that follow each other in one size class pass without one. |
 | `PHEAP_EXIT_REPORT=1` | Checks once at thread exit and prints counts, including collections. |
 | `PHEAP_YOUNG=N` | Young window of N regions. |
 | `PERRY_GC_HEAP_LIMIT=N` | Heap budget in MiB; a small value makes collections frequent. |
