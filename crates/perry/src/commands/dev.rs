@@ -96,6 +96,7 @@ pub fn run(args: DevArgs, quiet: bool, use_color: bool, verbose: u8) -> Result<(
     }
 
     let output_path = resolve_output(&args.output, &input)?;
+    super::compile::use_dev_budget();
 
     let entry_dir = input
         .parent()
