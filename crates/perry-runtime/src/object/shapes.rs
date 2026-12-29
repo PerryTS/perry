@@ -87,8 +87,12 @@ pub(crate) use shapes_last_key_rollback::{
     note_last_key_parent, publish_object_shape_last_key_rollback,
 };
 pub(crate) use shapes_runtime_base::{payload_slot_of_word, runtime_base_of_word};
+#[path = "shapes_cmark.rs"]
+mod shapes_cmark;
 #[path = "shapes_linked_birth.rs"]
 mod shapes_linked_birth;
+use shapes_cmark::log_stamped_shape_keys_marking;
+pub(crate) use shapes_cmark::{cmark_row_word_kind, cmark_row_words};
 #[path = "shapes_prototype.rs"]
 mod shapes_prototype;
 #[cfg(test)]
@@ -3149,23 +3153,6 @@ pub(crate) unsafe fn stamp_key_add_shape_id_with_carrier_note(
 pub(crate) unsafe fn log_stamped_shape_keys(id: u32) {
     if crate::gc::satb_marking() {
         log_stamped_shape_keys_marking(id);
-    }
-}
-
-#[cold]
-#[inline(never)]
-unsafe fn log_stamped_shape_keys_marking(id: u32) {
-    let record = shape_record_of_receiver(id);
-    // cmark: the table holds a row weakly, so a row found there becomes a
-    // strong edge here, whatever found it. Its words go to the marker, and the
-    // row is carried: the receiver may never be scanned in this cycle.
-    if crate::pheap::cmark::marking() {
-        note_full_trace_carrier(record);
-        for_each_row_word(record, &mut |word| {
-            crate::gc::gc_weak_read_shade(word);
-        });
-    } else if let Some(record) = record {
-        crate::gc::satb_pre_store(record.keys_slot());
     }
 }
 
@@ -6635,68 +6622,6 @@ fn retire_shape_keys_entries(inner: &mut ShapeTableInner, keys: u64) {
 pub(crate) fn scan_shape_table_rekey_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     scan_shape_table_keys_mut(visitor);
     shapes_prototype::scan_shape_prototype_words_mut(visitor);
-}
-
-/// cmark: the row the live cell at `user` names, for the marker: the edges
-/// and the notes `gc::layout_slot_visit` emits for that cell in a full trace.
-/// Rows are no roots; a row with a carrier note is reported by
-/// [`scan_shape_table_keys_mut`], in the starting collection as in a full.
-///
-/// # Safety
-/// `user` is a live object, or an `ObjectMeta` cell when `ty` says so.
-pub(crate) unsafe fn cmark_row_words(ty: u8, user: usize, notes: bool, visit: &mut dyn FnMut(u64)) {
-    let record = if ty == crate::gc::GC_TYPE_OBJECT_META {
-        let word = ((*(user as *const crate::object::ObjectMeta)).instance_birth >> 32) as u32;
-        if word == 0 {
-            return;
-        }
-        shape_record_for_word(LayoutWord(word))
-    } else {
-        object_shape_record(user as *const crate::object::ObjectHeader)
-    };
-    if record.is_none() {
-        return;
-    }
-    if notes {
-        note_full_trace_carrier(record);
-        if !old_generation_carrier_already_noted(record) && !crate::arena::pointer_in_nursery(user)
-        {
-            note_old_generation_carrier(record);
-        }
-    }
-    for_each_row_word(record, visit);
-}
-
-unsafe fn for_each_row_word(record: Option<ShapeRecordRef>, visit: &mut dyn FnMut(u64)) {
-    for slot in [
-        crate::object::gc_shape_keys_edge_slot(record),
-        crate::object::gc_shape_prototype_edge_slot(record, false),
-        evaluation_holder_slot(record, false),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        visit(*slot);
-    }
-}
-
-/// Check mode's class table: which row word of the object at `parent` names
-/// `child` (both user pointers).
-pub(crate) fn cmark_row_word_kind(parent: usize, child: usize) -> &'static str {
-    const A: u64 = 0x0000_FFFF_FFFF_FFFF;
-    unsafe {
-        let record = object_shape_record(parent as *mut crate::object::ObjectHeader);
-        let names = |slot: Option<*mut u64>| slot.is_some_and(|s| (*s & A) as usize == child);
-        if names(crate::object::gc_shape_keys_edge_slot(record)) {
-            "keys"
-        } else if names(crate::object::gc_shape_prototype_edge_slot(record, true)) {
-            "prototype"
-        } else if names(evaluation_holder_slot(record, true)) {
-            "holder"
-        } else {
-            "none"
-        }
-    }
 }
 
 /// Metadata-only forwarding repair for the weak descriptor table and
