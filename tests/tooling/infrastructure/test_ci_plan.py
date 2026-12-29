@@ -73,6 +73,15 @@ class RouteTests(unittest.TestCase):
         self.assertNotIn("perry-codegen", tested("crates/perry-ext-zlib/src/lib.rs"))
         self.assertEqual(tested("crates/perry/tests/cli_smoke.rs"), set())
 
+    def test_a_fixture_of_the_unit_tests_runs_them(self):
+        for source, fixture in (("crates/perry-ext-http/src/tls_client.rs", "../tests/fixtures/ca2-cert.pem.b64"),
+                                ("crates/perry-codegen/src/wasi_toolchain.rs", "../tests/fixtures/wasm-eh-glob-620.ll")):
+            with self.subTest(fixture=fixture):
+                self.assertIn(f'include_str!("{fixture}")', (ROOT / source).read_text(encoding="utf-8"))
+                path = os.path.relpath((ROOT / source).parent / fixture, ROOT)
+                self.assertEqual(plan(event="pull_request", changed=[path])["cargo_test"],
+                                 plan(event="pull_request", changed=[source])["cargo_test"])
+
     def test_program_jobs_have_their_builds(self):
         for tier in ci_plan.TIERS:
             jobs = plan(event="workflow_dispatch", suite="core", tier=tier)["jobs"]

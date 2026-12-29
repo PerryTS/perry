@@ -251,9 +251,13 @@ def crate_of(path: str) -> str | None:
 
 
 def is_test_only(path: str) -> bool:
-    """A file that `cargo build` and `cargo test --lib --bins` do not compile."""
+    """Rust that `cargo build` and `cargo test --lib --bins` do not compile.
+
+    A fixture beside it may be: unit tests in `src/` read some with `include_str!`.
+    """
     parts = path.split("/")
-    return len(parts) > 3 and parts[0] == "crates" and parts[2] in ("tests", "benches", "examples")
+    return (len(parts) > 3 and parts[0] == "crates" and parts[2] in ("tests", "benches", "examples")
+            and path.endswith(".rs"))
 
 
 def is_unknown(path: str) -> bool:
