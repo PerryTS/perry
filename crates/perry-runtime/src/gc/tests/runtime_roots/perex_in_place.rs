@@ -351,9 +351,11 @@ fn perex_test_entry_holds_no_handle_and_reads_every_base_back_after_a_moving_pol
         },
     ));
     assert!(polls >= 2, "the search must have paused, polled {polls}");
+    // On native targets a handle is a stack word and has no entry.
+    let entries = if cfg!(target_arch = "wasm32") { 3 } else { 0 };
     assert_eq!(
         handles_in_poll,
-        handles + 3,
+        handles + entries,
         "the first poll roots exactly the receiver, the program and the subject"
     );
     assert!(

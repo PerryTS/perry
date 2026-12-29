@@ -27,6 +27,8 @@ struct MovingGc {
 }
 
 fn moving_gc() -> MovingGc {
+    // A native target finds a callee's argument roots by the scan of its frame.
+    crate::pheap::scan::test_force_scan();
     let guards = MovingGc {
         _nursery: crate::gc::CopyingNurseryTestGuard::new(0),
         _triggers: crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers(),
@@ -55,10 +57,20 @@ fn sole_operands(numbers: &[f64]) -> Vec<f64> {
     handles.iter().map(|h| h.get_nanbox_f64()).collect()
 }
 
-/// A fresh object no root names.
+/// A fresh object no root names. The test keeps it complemented, so that its
+/// own frame does not name it either.
 #[inline(never)]
-fn sole_object() -> f64 {
-    pointer(crate::object::js_object_alloc(0, 0) as usize)
+fn sole_object() -> Hidden {
+    Hidden(!pointer(crate::object::js_object_alloc(0, 0) as usize).to_bits())
+}
+
+struct Hidden(u64);
+
+impl Hidden {
+    #[inline(always)]
+    fn value(&self) -> f64 {
+        f64::from_bits(!self.0)
+    }
 }
 
 /// Every argument survived the collection inside the call: its cell, new
@@ -445,10 +457,12 @@ fn error_cause_is_read_after_the_message_conversion() {
         );
         // The call's argument is the only name of the cause while the message converts.
         let cause = sole_object();
-        let error =
-            crate::error::js_error_new_with_cause_from_value(message.get_nanbox_f64(), cause);
-        assert_survived(&[cause], "Error cause");
-        crate::error::js_error_get_cause(error).to_bits() == cause.to_bits()
+        let error = crate::error::js_error_new_with_cause_from_value(
+            message.get_nanbox_f64(),
+            cause.value(),
+        );
+        assert_survived(&[cause.value()], "Error cause");
+        crate::error::js_error_get_cause(error).to_bits() == cause.value().to_bits()
     };
     assert!(build(), "the error holds the cause");
 }
@@ -478,15 +492,15 @@ fn performance_mark_reads_its_options_after_the_name_conversion() {
         let options = sole_object();
         let detail = crate::string::js_string_from_bytes(b"detail".as_ptr(), 6);
         crate::object::js_object_set_field_by_name(
-            crate::value::js_nanbox_get_pointer(options) as *mut _,
+            crate::value::js_nanbox_get_pointer(options.value()) as *mut _,
             detail,
             42.0,
         );
         let mark = scope.root_nanbox_f64(crate::perf_hooks::js_perf_mark_constructor(
             name.get_nanbox_f64(),
-            options,
+            options.value(),
         ));
-        assert_survived(&[options], "performance.mark options");
+        assert_survived(&[options.value()], "performance.mark options");
         let key = crate::string::js_string_from_bytes(b"detail".as_ptr(), 6);
         crate::object::js_object_get_field_by_name(
             crate::value::js_nanbox_get_pointer(mark.get_nanbox_f64()) as *const _,
@@ -533,15 +547,15 @@ fn performance_options_are_read_from_their_root_after_the_key_allocation() {
             for (name, value) in fields {
                 let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
                 crate::object::js_object_set_field_by_name(
-                    crate::value::js_nanbox_get_pointer(options) as *mut _,
+                    crate::value::js_nanbox_get_pointer(options.value()) as *mut _,
                     key,
                     value,
                 );
             }
             crate::gc::arm_collection_point("perf_hooks.option_key.alloc");
-            let made = crate::exception::catch_js_throw(|| entry(options)).ok()?;
+            let made = crate::exception::catch_js_throw(|| entry(options.value())).ok()?;
             let made = scope.root_nanbox_f64(made);
-            assert_survived(&[options], "performance options");
+            assert_survived(&[options.value()], "performance options");
             Some([&b"startTime"[..], b"duration", b"detail"].map(|name| {
                 let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
                 let value = crate::object::js_object_get_field_by_name(object(&made), key);
