@@ -44,7 +44,7 @@ fn fixture() -> impl Sized {
     (scan, triggers, guard)
 }
 /// t0 has passed; the marker has scanned nothing yet.
-fn start(check: u8, sab: u16) {
+fn start(check: u8, sab: u32) {
     cmark::configure(true, check, sab);
     if check == 0 {
         cmark::end_by_row_in_tests();
@@ -63,7 +63,7 @@ fn end() {
     assert!(cmark::phase() == cmark::Phase::Idle);
     cmark::configure(false, 0, 0);
 }
-fn bites(word: &str, sab: u16, kept: fn(u16) -> bool) {
+fn bites(word: &str, sab: u32, kept: fn(u32) -> bool) {
     assert!(kept(0), "{word}: lost without the word");
     assert!(
         !kept(sab),
@@ -227,7 +227,7 @@ fn nonotes_retires_the_shape_of_a_live_object() {
 /// The exact end compares the marker's row with an exact trace. A word that
 /// was not there at t0 (a stale word of the stack: here a slot that gets the
 /// address of an object dead at t0) is fed to the marker by the closing step.
-fn a_word_out_of_nowhere(sab: u16) {
+fn a_word_out_of_nowhere(sab: u32) {
     let _fixture = fixture();
     let dead = old_bits();
     start(1, sab);
@@ -245,4 +245,40 @@ fn the_closing_step_takes_a_word_out_of_nowhere() {
 #[should_panic(expected = "missed by the marker")]
 fn noclose_misses_a_word_out_of_nowhere() {
     a_word_out_of_nowhere(cmark::SAB_NOCLOSE);
+}
+
+/// The end takes a young cell for live and leaves it young.
+#[test]
+fn the_end_leaves_young_cells_to_their_own_collection() {
+    let _fixture = fixture();
+    start(0, 0);
+    let _ = gc_collect_minor();
+    let young = crate::object::js_object_alloc(0, 1) as usize;
+    js_shadow_slot_set(A, ptr_bits(young));
+    cmark::run_to_end(0);
+    let _ = gc_collect_old_reclaim(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes));
+    assert!(cmark::phase() == cmark::Phase::Idle);
+    assert!(alive(ptr_bits(young)) && !is_old(ptr_bits(young)));
+    assert_eq!(cmark::end_young_cells(), 0);
+    pheap_cycle::finish_pending_sweep();
+    assert!(alive(ptr_bits(young)) && !is_old(ptr_bits(young)));
+    cmark::configure(false, 0, 0);
+}
+
+/// A page that holds old and young cells is swept before a young collection
+/// ages it: the marker's row does not name what that collection promotes.
+#[test]
+fn noyoungpages_frees_a_cell_promoted_before_the_sweep() {
+    bites("noyoungpages", cmark::SAB_NOYOUNGPAGES, |sab| {
+        let _fixture = fixture();
+        start(0, sab);
+        let young = ptr_bits(crate::object::js_object_alloc(0, 1) as usize);
+        js_shadow_slot_set(A, young);
+        cmark::run_to_end(0);
+        let _ = gc_collect_old_reclaim(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes));
+        grow_old();
+        pheap_cycle::finish_pending_sweep();
+        cmark::configure(false, 0, 0);
+        alive(young)
+    });
 }

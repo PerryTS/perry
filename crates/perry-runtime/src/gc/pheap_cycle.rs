@@ -74,7 +74,7 @@ pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
     if crate::pheap::sweep::judging() {
         crate::pheap::cmark::lap("tables_and_hooks");
         crate::pheap::sweep::finish_end();
-        crate::pheap::cmark::lap("young_pages");
+        crate::pheap::cmark::lap("lists");
         // The verifier reads the rows of every page.
         if crate::pheap::verify_enabled() {
             finish_pending_sweep();
@@ -564,6 +564,13 @@ fn finalize_swept(cell: *mut u8) {
             true,
         )
     };
+}
+
+/// Sweep the pages of the last marking cycle that hold young cells.
+pub(super) fn sweep_before_young() {
+    if crate::pheap::sweep::pending() {
+        crate::pheap::sweep::before_young(&mut finalize_swept);
+    }
 }
 
 /// Sweep what the last marking cycle left unswept.

@@ -47,7 +47,7 @@ fn store(slot: u32, word: u64) {
 
 /// One cycle: `before` runs before its start, `open` right after it, `drained` once the marker has
 /// scanned everything. Did the provider see the id in the trace that ended it?
-fn seen(sab: u16, before: &dyn Fn(), open: &dyn Fn(), drained: &dyn Fn()) -> bool {
+fn seen(sab: u32, before: &dyn Fn(), open: &dyn Fn(), drained: &dyn Fn()) -> bool {
     let _guard = CopyingNurseryTestGuard::new(2);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _scan = ConservativeScanDisabledGuard::new();

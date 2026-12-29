@@ -101,6 +101,15 @@ impl Page {
         }
     }
 
+    /// The cells of word `w` that the end of a marking cycle takes for live: an
+    /// old one the marker has, and every young one, whose own collection judges
+    /// it. For allocated cells; a free slot reads as set.
+    #[inline(always)]
+    pub fn live_at_end(self, w: usize) -> u64 {
+        self.fmark(w).load(std::sync::atomic::Ordering::Relaxed)
+            | !unsafe { *self.mark(w) & *self.age(w) }
+    }
+
     #[inline]
     pub fn mark(self, w: usize) -> *mut u64 {
         (self.0 + 8 + 8 * w) as *mut u64

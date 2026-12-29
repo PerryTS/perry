@@ -796,6 +796,7 @@ impl GcCycleState {
         // marked leaf and a mark on any other cell means "reached". A young
         // collection never sweeps malloc objects (their marks are cleared).
         super::pheap_cycle::verify_remembered();
+        super::pheap_cycle::sweep_before_young();
         crate::pheap::begin_young();
         let trigger_kind = trigger.kind;
         // Allocate-black for the WHOLE cycle — see `new_full` above for why the

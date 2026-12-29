@@ -712,6 +712,18 @@ fn cmark_before_full(trigger: GcTriggerSnapshot) {
     {
         let _ = gc_collect_minor_with_trigger_inner(trigger, FullEscalation::Refused);
     }
+    if cmark::owes_young_before_end()
+        && matches!(
+            trigger.kind.progress_kind(GcCollectionKind::Full),
+            GcProgressKind::ExplicitSynchronous
+                | GcProgressKind::ExplicitFull
+                | GcProgressKind::EmergencyFull
+        )
+        && crate::pheap::young_enabled()
+        && !oldgen::copied_minor_malloc_sweep_due(trigger.kind)
+    {
+        let _ = gc_collect_minor_with_trigger_inner(trigger, FullEscalation::Refused);
+    }
     cmark::run_to_end(trigger.kind.ffi_code());
     if cmark::ends_by_row() {
         return;

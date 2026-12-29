@@ -42,6 +42,12 @@ pub fn dirty_words(run: usize) -> (*mut u64, usize) {
     }
 }
 
+/// An unswept run with this state byte is dead: old, and not in the marker's row.
+#[inline]
+pub(super) fn dead_unswept(state: u8) -> bool {
+    state & (L_MARK | L_FMARK) == L_MARK
+}
+
 /// A cell of `total` bytes (header included) in a page run of its own,
 /// uninitialised. `old`: old from birth (the caller writes the header with
 /// `GC_FLAG_TENURED`). Never collects.
@@ -55,12 +61,9 @@ pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
     let run = h.take_run(n);
     let mut s = L_BORN;
     // THE BIRTH RULE: a run born while a collection runs is kept by its pass.
-    if h.mode != super::Mode::Idle && !h.sabotage_births {
-        s |= h.lmark();
-        if h.judge && !old {
-            h.cm.live_bytes += n * PAGE;
-            h.cm.live_large += super::large_share(n);
-        }
+    // One born inside the end of a marking cycle stays young.
+    if h.mode != super::Mode::Idle && !h.judge && !h.sabotage_births {
+        s |= L_MARK;
         h.births_in_gc += 1;
     }
     if finalize {

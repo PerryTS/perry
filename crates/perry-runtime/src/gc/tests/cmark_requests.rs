@@ -34,7 +34,7 @@ fn young() -> (u64, u64) {
 }
 
 #[test]
-fn an_old_reclaim_starts_a_cycle_and_the_next_young_request_ends_it() {
+fn an_old_reclaim_starts_a_cycle_and_ends_it_beside_the_young_requests() {
     let _guards = fixture();
     assert_eq!(old_reclaim(), (0, 1), "marker off: the full itself");
     marker_on();
@@ -45,7 +45,14 @@ fn an_old_reclaim_starts_a_cycle_and_the_next_young_request_ends_it() {
     assert!(cmark::phase() == cmark::Phase::Marking);
     cmark::run_to_end(0);
     assert!(!cmark::is_the_old_reclaim(), "it is due now: the end");
-    assert_eq!(young(), (0, 1), "a cycle that is done ends at the request");
+    assert_eq!(young(), (1, 0), "a young request is a young collection");
+    assert!(cmark::phase() == cmark::Phase::Done);
+    assert_eq!(
+        old_reclaim(),
+        (0, 1),
+        "a cycle that is done ends at the request"
+    );
+    assert_eq!(cmark::end_young_cells(), 0);
     assert!(cmark::phase() == cmark::Phase::Idle);
     assert!(!cmark::is_the_old_reclaim());
 }

@@ -67,7 +67,7 @@ fn family() -> (usize, Vec<usize>) {
 }
 
 /// One cycle with `action` between two `step(k)`.
-fn cycle(k: usize, sab: u16, action: &mut dyn FnMut(&mut CmHost, usize, &[usize]), young: bool) {
+fn cycle(k: usize, sab: u32, action: &mut dyn FnMut(&mut CmHost, usize, &[usize]), young: bool) {
     set_verify(false);
     cmark::configure(true, 1, sab);
     let mut h = CmHost::default();
@@ -95,7 +95,7 @@ fn cycle(k: usize, sab: u16, action: &mut dyn FnMut(&mut CmHost, usize, &[usize]
     collect_full(&mut h);
     assert!(cmark::stats().0 == before + 1 && cmark::phase() == cmark::Phase::Idle);
 }
-fn every_k(sab: u16, young: bool, action: &mut dyn FnMut(&mut CmHost, usize, &[usize])) {
+fn every_k(sab: u32, young: bool, action: &mut dyn FnMut(&mut CmHost, usize, &[usize])) {
     for k in 0..=TOTAL / 8 + 1 {
         cycle(k, sab, action, young);
     }

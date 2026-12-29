@@ -251,7 +251,7 @@ pub(super) struct Cm {
     pub log: bool,
     /// `PHEAP_YOUNG_LOG`: one line per young collection (the young-size rule's inputs, pages per class).
     pub young_log: bool,
-    pub sab: u16,
+    pub sab: u32,
     /// `PHEAP_CMARK_OWED` and the root phase the collection is in (an `OW_*` bit).
     pub owed: u16,
     root_bit: u16,
@@ -270,6 +270,8 @@ pub(super) struct Cm {
     /// The share of it in large objects (`super::large_share`).
     pub live_large: usize,
     pub end_cells: u64,
+    /// Young cells the end scanned, its weak holders aside: none.
+    pub end_young_cells: u64,
     /// Weak holders the marker met: not scanned here, because a weak slot is no
     /// edge; the ending collection's own trace scans them.
     weak: Vec<usize>,
@@ -390,6 +392,7 @@ impl Cm {
         live_bytes: 0,
         live_large: 0,
         end_cells: 0,
+        end_young_cells: 0,
         weak: Vec::new(),
         exact_end: false,
         end_in_tests: false,
@@ -1461,6 +1464,13 @@ unsafe fn follow_row(cm: &mut Cm, header: usize) {
 #[inline(never)]
 pub fn young_scanned(h: *mut Heap, header: usize) {
     let h = unsafe { &mut *h };
+    if h.judge {
+        let holder = unsafe { crate::weakref::is_weak_holder_header(header as *mut _) };
+        if !holder && super::contains(header) && !super::pass::is_old(header as *mut u8) {
+            h.cm.end_young_cells += 1;
+        }
+        return;
+    }
     unsafe {
         follow_row(&mut h.cm, header);
         if crate::weakref::is_weak_holder_header(header as *mut _) {
@@ -1480,16 +1490,17 @@ pub fn marking() -> bool {
     BUILT && matches!(heap().cm.phase, Phase::Marking | Phase::Done)
 }
 
-/// A young collection is asked for: is it the cycle's end instead? Yes once
-/// marking has terminated; under the late marker, at the n-th request.
+/// A young collection is asked for: is it the cycle's end instead? Only under
+/// the late marker, at the n-th request. A cycle whose marking has terminated
+/// asks for its end itself (`gc::policy::due_trigger`) and leaves the young
+/// request alone.
 pub fn end_due() -> bool {
     let h = heap();
     if h.cm.closing {
         return false;
     }
     match h.cm.phase {
-        Phase::Done => true,
-        Phase::Marking if h.cm.late != 0 => {
+        Phase::Marking | Phase::Done if h.cm.late != 0 => {
             h.cm.late_left = h.cm.late_left.saturating_sub(1);
             h.cm.late_left == 0
         }
@@ -2236,6 +2247,25 @@ pub fn ends_by_row() -> bool {
     }
 }
 
+/// The remembered parent `parent` outlives the cycle that ends.
+pub(super) fn kept_at_end(parent: *mut u8) -> bool {
+    if super::contains(parent as usize) {
+        in_row(parent as usize)
+    } else {
+        unsafe { crate::gc::mark_state::in_malloc_row(parent as *const _) }
+    }
+}
+
+/// Whoever asks for a full wants the dead young cells too, and the end of an
+/// open cycle takes none: a young collection runs first.
+pub fn owes_young_before_end() -> bool {
+    let h = heap();
+    matches!(h.cm.phase, Phase::Marking | Phase::Done)
+        && !h.cm.closing
+        && h.cm.late == 0
+        && !h.cm.exact()
+}
+
 /// `fmark` of an old cell of this heap, also of one born after t0 (`target`
 /// knows the mappings of t0 only).
 fn in_row(header: usize) -> bool {
@@ -2258,17 +2288,32 @@ pub(super) fn thread_exit(h: &mut Heap) {
     h.cm = Cm::NEW;
 }
 
-/// THE END OF A CYCLE. `begin_full`'s place is taken: no mark is cleared. The
-/// collection marks in the marker's row, so its trace stops at every old cell
-/// the marker has. What it scans is what the marker could not: the roots and
-/// the stack, the young cells, the live old cells of the remembered list, the
-/// weak holders, and any old cell one of these names that the marker does not
-/// have. Returns the cells to scan besides the roots.
+/// THE END OF A CYCLE (R-END-OLD-ONLY). `begin_full`'s place is taken: no mark
+/// is cleared. The collection marks in the marker's row, so its trace stops at
+/// every old cell the marker has, and at every young cell: a young cell is live
+/// here and its own collection judges it. None has to be scanned to judge an
+/// old one. Young at t0: the starting collection scanned it and gave its old
+/// words to the marker. Born later: each of its words was reachable at t0, or
+/// logged when it was read from a weak place, or names a cell born since.
+/// What is scanned is the roots and the stack, the weak holders, and any old
+/// cell one of these names that the marker does not have. The remembered list
+/// stays: it is the next young collection's. Returns the weak holders.
 pub fn begin_end() -> Vec<usize> {
     let h = heap();
     assert!(h.mode == Mode::Idle && ends_by_row());
     lap("begin");
-    let window = super::pass::close_window();
+    super::note_peak();
+    super::alloc::retire_all();
+    // A young cell no collection has scanned may carry the layout of a spread copy.
+    if heap().cm.sab & SAB_NOCOPIES == 0
+        && let Some(note) = crate::object_value_doors::object_door!(
+            NOTE_COPIES,
+            crate::object::spread::note_copies_at_cycle_end
+        )
+    {
+        note();
+    }
+    let h = heap();
     // The log is finished: every reference the program dropped since the
     // marker's stack ran empty.
     crate::gc::cmark_log_flush();
@@ -2282,26 +2327,20 @@ pub fn begin_end() -> Vec<usize> {
     h.cm.end_cells = 0;
     let mut seeds = std::mem::take(&mut h.cm.weak);
     // A holder noted at its birth or by a young trace may be noted twice, or
-    // have died young; its slot may even be free.
+    // have died young; its slot may even be another cell's. A young holder is
+    // judged too: its dead old target is swept before its own collection.
     seeds.sort_unstable();
     seeds.dedup();
-    seeds.retain(|&c| super::is_cell_start(c) && in_row(c));
-    let h = heap();
-    h.cm.row_roots = seeds.len() as u64;
-    super::for_each_remembered(&mut |parent, _, _| {
-        let reached = if super::contains(parent as usize) {
-            in_row(parent as usize)
-        } else {
-            unsafe { crate::gc::mark_state::in_malloc_row(parent as *const _) }
-        };
-        // A large parent comes once per range of dirty pages, one call after
-        // the other; the ending trace scans a seed whole.
-        if reached && seeds.last() != Some(&(parent as usize)) {
-            seeds.push(parent as usize);
-        }
+    let young = h.cm.sab & SAB_NOYOUNGHOLDERS == 0;
+    seeds.retain(|&c| {
+        super::is_cell_start(c)
+            && (in_row(c) || young && !super::pass::is_old(c as *mut u8))
+            && unsafe { crate::weakref::is_weak_holder_header(c as *mut _) }
     });
     let h = heap();
-    h.window_at_full = window;
+    h.cm.row_roots = seeds.len() as u64;
+    h.cm.end_young_cells = 0;
+    h.window_at_full = 0;
     h.mode = Mode::Full;
     h.judge = true;
     lap("log_and_seeds");
@@ -2309,14 +2348,14 @@ pub fn begin_end() -> Vec<usize> {
 }
 
 /// The ending collection is over (`sweep::finish_end`).
-pub(super) fn ended(h: &mut Heap, swept: usize) {
+pub(super) fn ended(h: &mut Heap) {
     h.cm.live = false;
     let malloc_rows = h.cm.malloc.len();
     forget_malloc(&mut h.cm);
     h.cm.cycles += 1;
     if h.cm.log {
         eprintln!(
-            "[cmark-end] cycle={} live_bytes={} malloc_rows={malloc_rows} malloc_cells={} marker_cells={} logged={} log_cells={} weak_holders={} end_cells={} swept_in_pause={} regions={} handed={} slice_max_us={}",
+            "[cmark-end] cycle={} live_bytes={} malloc_rows={malloc_rows} malloc_cells={} marker_cells={} logged={} log_cells={} weak_holders={} end_cells={} end_young_cells={} regions={} handed={} slice_max_us={}",
             h.cm.cycles,
             h.cm.live_bytes,
             h.cm.malloc_cells,
@@ -2325,7 +2364,7 @@ pub(super) fn ended(h: &mut Heap, swept: usize) {
             h.cm.closing_cells,
             h.cm.row_roots,
             h.cm.end_cells,
-            swept,
+            h.cm.end_young_cells,
             h.regions.len(),
             h.cm.handed,
             h.cm.slice_max_us
@@ -2339,11 +2378,16 @@ pub fn end_by_row_in_tests() {
 }
 /// Unit tests: the words, set directly.
 #[cfg(test)]
-pub fn configure(on: bool, check: u8, sab: u16) {
+pub fn configure(on: bool, check: u8, sab: u32) {
     let h = heap();
     h.read_env();
     (h.cm.on, h.cm.check, h.cm.sab) = (on, check, sab);
     h.cm.end_in_tests = false;
+}
+/// Unit tests: the young cells the last end scanned, weak holders aside.
+#[cfg(test)]
+pub fn end_young_cells() -> u64 {
+    heap().cm.end_young_cells
 }
 /// Unit tests: the logged words that wait for the marker.
 #[cfg(test)]

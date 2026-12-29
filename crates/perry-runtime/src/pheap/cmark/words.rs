@@ -1,40 +1,47 @@
 //! The marker's `PHEAP_SABOTAGE` words: each takes one protection away.
 
-pub const SAB_NOSTART: u16 = 1;
-pub const SAB_NOYOUNGSNAP: u16 = 2;
-pub const SAB_NOBORNMARK: u16 = 4;
-pub const SAB_EARLYEND: u16 = 8;
-pub const SAB_NOVALIDATE: u16 = 16;
+pub const SAB_NOSTART: u32 = 1;
+pub const SAB_NOYOUNGSNAP: u32 = 2;
+pub const SAB_NOBORNMARK: u32 = 4;
+pub const SAB_EARLYEND: u32 = 8;
+pub const SAB_NOVALIDATE: u32 = 16;
 /// The starting collection keeps the young-only scope of the logged root tables.
-pub const SAB_YOUNGSCOPE: u16 = 32;
+pub const SAB_YOUNGSCOPE: u32 = 32;
 /// No closing step.
-pub const SAB_NOCLOSE: u16 = 64;
+pub const SAB_NOCLOSE: u32 = 64;
 /// A young collection inside a cycle closes the log (as before the fix).
-pub const SAB_MINORDISARM: u16 = 128;
+pub const SAB_MINORDISARM: u32 = 128;
 /// The hand-over drops every logged word.
-pub const SAB_NOLOG: u16 = 256;
+pub const SAB_NOLOG: u32 = 256;
 /// The marker does not follow the shape row a live cell names.
-pub const SAB_NOROWS: u16 = 512;
+pub const SAB_NOROWS: u32 = 512;
 /// `noweakread`: no weak read hands the marker its value ([`weak_read`]).
-pub const SAB_NOWEAKLOG: u16 = 1024;
+pub const SAB_NOWEAKLOG: u32 = 1024;
 /// The starting collection does not report the slots of a cell it promotes.
 /// The marker never scans such a cell (it is born marked), so the old cells
 /// only it names stay white.
-pub const SAB_NOPROMOSLOTS: u16 = 2048;
+pub const SAB_NOPROMOSLOTS: u32 = 2048;
 
 /// Malloc cells are ignored: not marked when named, at birth or by the
 /// starting collection.
-pub const SAB_NOMALLOC: u16 = 4096;
+pub const SAB_NOMALLOC: u32 = 4096;
 
 /// `noids`: the marker drops the handle ids it meets.
-pub const SAB_NOIDS: u16 = 8192;
+pub const SAB_NOIDS: u32 = 8192;
 
 /// `nonotes`: the marker follows a row's words but leaves no carrier note.
-pub const SAB_NONOTES: u16 = 16384;
+pub const SAB_NONOTES: u32 = 16384;
+
+/// `nocopies`: the end does not note the layouts the table of spread copies names.
+pub const SAB_NOCOPIES: u32 = 1 << 15;
+/// `noyoungholders`: the end judges old weak holders only.
+pub const SAB_NOYOUNGHOLDERS: u32 = 1 << 16;
+/// `noyoungpages`: a young collection ages pages the last cycle left unswept.
+pub const SAB_NOYOUNGPAGES: u32 = 1 << 17;
 
 /// The marker's `PHEAP_SABOTAGE` words. `scan::SABOTAGE_WORDS` lists them too:
 /// a word that is not there ends the process.
-pub const WORDS: [(&str, u16); 16] = [
+pub const WORDS: [(&str, u32); 19] = [
     ("nostart", SAB_NOSTART),
     ("noyoungsnap", SAB_NOYOUNGSNAP),
     ("nobornmark", SAB_NOBORNMARK),
@@ -51,4 +58,7 @@ pub const WORDS: [(&str, u16); 16] = [
     ("nomalloc", SAB_NOMALLOC),
     ("noids", SAB_NOIDS),
     ("nonotes", SAB_NONOTES),
+    ("nocopies", SAB_NOCOPIES),
+    ("noyoungholders", SAB_NOYOUNGHOLDERS),
+    ("noyoungpages", SAB_NOYOUNGPAGES),
 ];

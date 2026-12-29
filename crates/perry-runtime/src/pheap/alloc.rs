@@ -236,7 +236,8 @@ unsafe fn verify_births_marked(st: *mut ClassState) {
         let g = pg.geom();
         let (hb, bytes) = (g.hdr_words as usize * 8, g.words as usize * 8);
         for i in ((*st).run_start - hb) / bytes..((*st).offset - hb) / bytes {
-            let mark = *pg.reached(i >> 6, heap().judge) & (1u64 << (i & 63)) != 0;
+            // Inside the end of a marking cycle a birth stays young and needs none.
+            let mark = heap().judge || *pg.mark(i >> 6) & (1u64 << (i & 63)) != 0;
             if !mark {
                 panic!(
                     "pheap verify: (g) cell {:#x} was born during the collection and has no mark",
@@ -287,9 +288,8 @@ fn refill_slow(id: usize) {
                     #[cfg(feature = "pheap-audit")]
                     super::audit::note_refill();
                     open_run(st, pg, s, e);
-                    if birth_in_gc && !h.sabotage_births {
-                        *pg.reached(s >> 6, h.judge) |= 1u64 << (s & 63);
-                        h.cm.live_bytes += if h.judge { bytes } else { 0 };
+                    if birth_in_gc && !h.judge && !h.sabotage_births {
+                        *pg.mark(s >> 6) |= 1u64 << (s & 63);
                         if h.mode == super::Mode::Full {
                             pg.set_flags(pg.flags() | super::page::F_BIRTHS);
                         }
@@ -333,13 +333,9 @@ pub fn retire_all() {
             // may go back to it.
             pg.set_scan(s);
             // A one-cell run of a collection that was never bumped gives its mark back.
-            if h.mode != super::Mode::Idle {
+            if h.mode != super::Mode::Idle && !h.judge {
                 for i in s..((*st).limit - hb) / bytes {
-                    let bit = 1u64 << (i & 63);
-                    if h.judge && *pg.reached(i >> 6, true) & bit != 0 {
-                        h.cm.live_bytes -= bytes;
-                    }
-                    *pg.reached(i >> 6, h.judge) &= !bit;
+                    *pg.mark(i >> 6) &= !(1u64 << (i & 63));
                 }
             }
             if pg.flags() & F_QUEUED == 0 && pg.next_run(s).is_some() {

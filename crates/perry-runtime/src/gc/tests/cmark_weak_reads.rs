@@ -37,7 +37,7 @@ fn grow_old() {
 /// Run one cycle. `seed` fills the weak place and returns nothing it holds;
 /// `read` returns the word it read. True when the word's cell is allocated
 /// after the sweep.
-fn survives(sab: u16, seed: &mut dyn FnMut(), read: &mut dyn FnMut() -> u64) -> bool {
+fn survives(sab: u32, seed: &mut dyn FnMut(), read: &mut dyn FnMut() -> u64) -> bool {
     let _guard = CopyingNurseryTestGuard::new(3);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     js_shadow_slot_set(KEEP, old_bits());

@@ -1013,7 +1013,7 @@ fn walk_cells<const FINALIZE: bool>(f: &mut dyn FnMut(Cell)) {
         let r = Region(s.base);
         if s.n > 1 {
             let state = unsafe { *run_state(s.base + PAGE) };
-            let swept_out = r.test(region::UNSWEPT, 1) && state & large::L_FMARK == 0;
+            let swept_out = r.test(region::UNSWEPT, 1) && large::dead_unswept(state);
             let asked = !FINALIZE || state & L_FINALIZE != 0;
             if state & poison::L_ZOMBIE == 0 && !swept_out && asked {
                 f(large_cell(s.base + PAGE));
@@ -1032,12 +1032,11 @@ fn walk_cells<const FINALIZE: bool>(f: &mut dyn FnMut(Cell)) {
                     let pg = Page(r.page_addr(p));
                     let g = pg.geom();
                     for w in 0..g.bw as usize {
-                        // An unswept page holds old cells only; the marker's row names the live ones.
-                        let mut bits = if r.test(region::UNSWEPT, p) {
-                            pg.fmark(w).load(std::sync::atomic::Ordering::Relaxed)
-                        } else {
-                            unsafe { *pg.mark(w) | *pg.age(w) | *pg.born(w) }
-                        };
+                        let mut bits = unsafe { *pg.mark(w) | *pg.age(w) | *pg.born(w) };
+                        // Of an unswept page's old cells the marker's row names the live ones.
+                        if r.test(region::UNSWEPT, p) {
+                            bits &= pg.live_at_end(w);
+                        }
                         while bits != 0 {
                             let i = w * 64 + bits.trailing_zeros() as usize;
                             bits &= bits - 1;
@@ -1054,9 +1053,8 @@ fn walk_cells<const FINALIZE: bool>(f: &mut dyn FnMut(Cell)) {
                 }
                 K_LHEAD => {
                     let run = r.page_addr(p);
-                    // Unswept and not in the marker's row: dead.
                     let st = unsafe { *run_state(run) };
-                    let dead = r.test(region::UNSWEPT, p) && st & large::L_FMARK == 0;
+                    let dead = r.test(region::UNSWEPT, p) && large::dead_unswept(st);
                     if !dead && (!FINALIZE || st & L_FINALIZE != 0) {
                         f(large_cell(run));
                     }

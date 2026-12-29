@@ -84,7 +84,7 @@ fn interpreter_function() -> u64 {
 }
 
 /// A cycle has started; the marker has scanned nothing yet.
-fn start(sab: u16) {
+fn start(sab: u32) {
     cmark::configure(true, 0, sab);
     cmark::end_by_row_in_tests();
     assert!(cmark::request_start());
@@ -130,13 +130,13 @@ fn fixture() -> impl Sized {
     (scan, triggers, guard)
 }
 
-fn held(sab: u16, make: fn() -> u64) -> u64 {
+fn held(sab: u32, make: fn() -> u64) -> u64 {
     let cell = make();
     store(KEEP, cell);
     start(sab);
     cell
 }
-fn born(sab: u16, make: fn() -> u64) -> u64 {
+fn born(sab: u32, make: fn() -> u64) -> u64 {
     start(sab);
     marker_runs_dry();
     let cell = make();
@@ -146,7 +146,7 @@ fn born(sab: u16, make: fn() -> u64) -> u64 {
 }
 /// The other object gives the cell up before the marker reads it, and the
 /// keeping one gets it after the marker is done with it.
-fn moved(sab: u16, make: fn() -> u64) -> u64 {
+fn moved(sab: u32, make: fn() -> u64) -> u64 {
     let cell = make();
     store(OTHER, cell);
     parents_leave_the_list();
@@ -159,7 +159,7 @@ fn moved(sab: u16, make: fn() -> u64) -> u64 {
 }
 
 fn check(make: fn() -> u64) {
-    let ways: [(&str, fn(u16, fn() -> u64) -> u64); 3] =
+    let ways: [(&str, fn(u32, fn() -> u64) -> u64); 3] =
         [("held", held), ("born", born), ("moved", moved)];
     for (way, run) in ways {
         {
