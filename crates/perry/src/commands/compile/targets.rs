@@ -118,10 +118,10 @@ pub(super) fn generate_embedded_js_object(
             {
                 continue;
             }
-            if let Some(ref resolved) = import.resolved_path {
-                if ctx.js_modules.contains_key(resolved) {
-                    aliases.insert(spec.clone(), resolved.clone());
-                }
+            if let Some(ref resolved) = import.resolved_path
+                && ctx.js_modules.contains_key(resolved)
+            {
+                aliases.insert(spec.clone(), resolved.clone());
             }
         }
     }
@@ -756,22 +756,22 @@ pub(super) fn compile_for_watchos_widget(
 /// Find the PerryWatchApp.swift runtime file.
 pub(super) fn find_watchos_swift_runtime() -> Option<PathBuf> {
     // 1. Check next to the perry binary
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let candidate = dir.join("swift").join("PerryWatchApp.swift");
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let candidate = dir.join("swift").join("PerryWatchApp.swift");
+        if candidate.exists() {
+            return Some(candidate);
+        }
+        // Also check ../lib/perry/swift/
+        if let Some(prefix) = dir.parent() {
+            let candidate = prefix
+                .join("lib")
+                .join("perry")
+                .join("swift")
+                .join("PerryWatchApp.swift");
             if candidate.exists() {
                 return Some(candidate);
-            }
-            // Also check ../lib/perry/swift/
-            if let Some(prefix) = dir.parent() {
-                let candidate = prefix
-                    .join("lib")
-                    .join("perry")
-                    .join("swift")
-                    .join("PerryWatchApp.swift");
-                if candidate.exists() {
-                    return Some(candidate);
-                }
             }
         }
     }
@@ -796,21 +796,21 @@ pub(super) fn find_watchos_swift_runtime() -> Option<PathBuf> {
 }
 
 pub(super) fn find_visionos_swift_runtime() -> Option<PathBuf> {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let candidate = dir.join("swift").join("PerryVisionApp.swift");
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let candidate = dir.join("swift").join("PerryVisionApp.swift");
+        if candidate.exists() {
+            return Some(candidate);
+        }
+        if let Some(prefix) = dir.parent() {
+            let candidate = prefix
+                .join("lib")
+                .join("perry")
+                .join("swift")
+                .join("PerryVisionApp.swift");
             if candidate.exists() {
                 return Some(candidate);
-            }
-            if let Some(prefix) = dir.parent() {
-                let candidate = prefix
-                    .join("lib")
-                    .join("perry")
-                    .join("swift")
-                    .join("PerryVisionApp.swift");
-                if candidate.exists() {
-                    return Some(candidate);
-                }
             }
         }
     }

@@ -306,5 +306,7 @@ pub mod ui_model;
 
 // The export inventory lives with the runtime that declares each body (the realm
 // manifest scans its sources); codegen shares the same file for the names.
+#[macro_use]
 #[path = "../../perry-runtime/src/node_submodules/native_submodule_exports.rs"]
+mod native_submodule_export_list;
 pub mod native_submodule_exports;

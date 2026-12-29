@@ -94,7 +94,6 @@ impl Model {
     /// `idx_load_tok` with receiver `origin` (rule PXRECV: a Proxy's
     /// forward reads its target with the original receiver): the getters
     /// the read runs have `this` = `origin`.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn idx_load_from(
         &mut self,
         origin: Tok,
@@ -567,7 +566,6 @@ impl Model {
     /// written under an unknown key (its any-key field holds a value: a
     /// computed store, a `JSON.parse` object, unknown code's write) and a
     /// built-in link a store into ⊤ may have written (`enum_top_written_any`).
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn enum_key_store(
         &mut self,
         o: NodeId,

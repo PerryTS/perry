@@ -50,3 +50,14 @@ console.log("fails:", await uncaught(async () => {
 const destroyed = Readable.from(numbers());
 for await (const _ of destroyed) break;
 console.log("break destroys:", destroyed.destroyed, await uncaught(() => destroyed.destroy(new Error("late"))));
+
+// A stream that stays open after its end has no listener left either.
+for (const read of [Readable.from, (stream: Readable) => stream]) {
+  const kept = new Readable({ read() {}, autoDestroy: false });
+  kept.push("a");
+  kept.push(null);
+  let text = "";
+  for await (const chunk of read(kept)) text += chunk;
+  await turn();
+  console.log("stays open:", text, kept.destroyed, kept.listenerCount("error"));
+}

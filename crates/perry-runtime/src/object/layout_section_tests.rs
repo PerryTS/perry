@@ -50,10 +50,13 @@ fn linked_atom_sections_include_readonly_and_writable_records() {
         unsafe { (*readonly).string },
         "descriptor facts must name the canonical image string"
     );
-    let writable = std::ptr::addr_of!(WRITABLE_ATOM);
     let atoms: Vec<_> = image_atoms().map(|p| p.cast_const()).collect();
     assert_eq!(atoms.iter().filter(|&&p| p == readonly).count(), 1);
-    assert_eq!(atoms.iter().filter(|&&p| p == writable).count(), 1);
+    // COFF puts a writable record in another section of the same name, outside
+    // the bounds. Every atom that Perry emits is read-only there.
+    let writable = std::ptr::addr_of!(WRITABLE_ATOM);
+    let in_section = usize::from(!cfg!(windows));
+    assert_eq!(atoms.iter().filter(|&&p| p == writable).count(), in_section);
 }
 
 /// The atoms that only the test build declares.

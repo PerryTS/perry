@@ -283,6 +283,12 @@ pub(crate) fn lower_module_decl(
                                 && !(source == "perry/ui"
                                     && perry_dispatch::ui_model::const_enum_members(&imported).is_some())
                             {
+                                if source == "perry/ui" && imported == "AdBanner" {
+                                    crate::lower_bail!(
+                                        named.span,
+                                        "`AdBanner` of `perry/ui` was removed because it never showed ads."
+                                    );
+                                }
                                 ctx.deferred_unknown_native_imports.insert(
                                     local.clone(),
                                     super::DeferredNamedImport::Unimplemented {
@@ -347,30 +353,29 @@ pub(crate) fn lower_module_decl(
                             // `import { Key as K } from "perry/ui"; K.Space`,
                             // instead of treating it as a runtime property read
                             // from a non-existent native-module object.
-                            if source == "perry/ui" {
-                                if let Some(model_members) =
+                            if source == "perry/ui"
+                                && let Some(model_members) =
                                     perry_dispatch::ui_model::const_enum_members(&imported)
-                                {
-                                    let enum_id = ctx.fresh_enum();
-                                    let members: Vec<EnumMember> = model_members
-                                        .into_iter()
-                                        .map(|member| EnumMember {
-                                            name: member.name.to_string(),
-                                            value: EnumValue::Number(member.value as f64),
-                                        })
-                                        .collect();
-                                    let member_values = members
-                                        .iter()
-                                        .map(|m| (m.name.clone(), m.value.clone()))
-                                        .collect();
-                                    ctx.define_enum(local.clone(), enum_id, member_values);
-                                    module.enums.push(Enum {
-                                        id: enum_id,
-                                        name: local.clone(),
-                                        members,
-                                        is_exported: false,
-                                    });
-                                }
+                            {
+                                let enum_id = ctx.fresh_enum();
+                                let members: Vec<EnumMember> = model_members
+                                    .into_iter()
+                                    .map(|member| EnumMember {
+                                        name: member.name.to_string(),
+                                        value: EnumValue::Number(member.value as f64),
+                                    })
+                                    .collect();
+                                let member_values = members
+                                    .iter()
+                                    .map(|m| (m.name.clone(), m.value.clone()))
+                                    .collect();
+                                ctx.define_enum(local.clone(), enum_id, member_values);
+                                module.enums.push(Enum {
+                                    id: enum_id,
+                                    name: local.clone(),
+                                    members,
+                                    is_exported: false,
+                                });
                             }
                         } else {
                             if !bare_prefix_only && is_node_builtin_module(&source) {
@@ -743,27 +748,25 @@ pub(crate) fn lower_module_decl(
                             // `@perryts/mysql` exports its own `Pool`); the
                             // legitimate `import { Pool } from "pg"` flow is
                             // caught by the general lookup above. (Issue #536.)
-                            if let ast::Expr::New(new_expr) = init.as_ref() {
-                                if let ast::Expr::Ident(class_ident) = new_expr.callee.as_ref() {
-                                    let class_name = class_ident.sym.as_ref();
-                                    // If the user has declared a class with this
-                                    // name in the current module, it shadows the
-                                    // hardcoded library-name fallback below — the
-                                    // user-defined class wins. Without this gate
-                                    // a user's `class Big { f0=0; ... }` was
-                                    // routed through `big.js`'s handle-based
-                                    // method dispatch (returning 0 for every
-                                    // unknown property), so reads of any field
-                                    // returned 0. Same shadowing logic applies
-                                    // to the other hardcoded names below.
-                                    let user_class_defined = module
-                                        .classes
-                                        .iter()
-                                        .any(|c| c.name == class_name)
+                            if let ast::Expr::New(new_expr) = init.as_ref()
+                                && let ast::Expr::Ident(class_ident) = new_expr.callee.as_ref()
+                            {
+                                let class_name = class_ident.sym.as_ref();
+                                // If the user has declared a class with this
+                                // name in the current module, it shadows the
+                                // hardcoded library-name fallback below — the
+                                // user-defined class wins. Without this gate
+                                // a user's `class Big { f0=0; ... }` was
+                                // routed through `big.js`'s handle-based
+                                // method dispatch (returning 0 for every
+                                // unknown property), so reads of any field
+                                // returned 0. Same shadowing logic applies
+                                // to the other hardcoded names below.
+                                let user_class_defined =
+                                    module.classes.iter().any(|c| c.name == class_name)
                                         || ctx.pending_classes.iter().any(|c| c.name == class_name);
-                                    let module_name: Option<String> = if let Some((m, _)) =
-                                        ctx.lookup_native_module(class_name)
-                                    {
+                                let module_name: Option<String> =
+                                    if let Some((m, _)) = ctx.lookup_native_module(class_name) {
                                         Some(m.to_string())
                                     } else if user_class_defined {
                                         None
@@ -777,334 +780,294 @@ pub(crate) fn lower_module_decl(
                                             _ => None,
                                         }
                                     };
-                                    // Handle-backed constructors dispatch through
-                                    // HANDLE_*_DISPATCH; don't register them as
-                                    // typed native instances or property reads can
-                                    // be routed through native-class method lowering.
-                                    // node:sqlite objects are ordinary objects with
-                                    // prototypes (#11919), whatever the local alias.
-                                    let sqlite_export = ctx
-                                        .lookup_native_module(class_name)
-                                        .and_then(|(m, export)| (m == "sqlite").then_some(export))
-                                        .flatten();
-                                    let module_name = match (class_name, module_name.as_deref()) {
-                                        _ if matches!(
-                                            sqlite_export,
-                                            Some(
-                                                "Database"
-                                                    | "DatabaseSync"
-                                                    | "Statement"
-                                                    | "StatementSync"
-                                                    | "Session"
-                                            )
-                                        ) =>
-                                        {
-                                            None
-                                        }
-                                        ("StringDecoder", Some("string_decoder"))
-                                        | ("Recoverable" | "REPLServer", Some("repl"))
-                                        | (
-                                            "ClientRequest" | "IncomingMessage" | "ServerResponse",
-                                            Some("http" | "node:http"),
-                                        ) => None,
-                                        _ if ctx
-                                            .crypto_handle_constructor(class_ident.sym.as_ref())
-                                            .is_some() =>
-                                        {
-                                            None
-                                        }
-                                        _ if ctx
-                                            .constructed_through_export(class_ident.sym.as_ref())
-                                            .is_some() =>
-                                        {
-                                            None
-                                        }
-                                        _ => module_name,
-                                    };
-                                    if let Some(native_module) = module_name {
-                                        ctx.register_native_instance(
-                                            name.clone(),
-                                            native_module,
-                                            class_name.to_string(),
-                                        );
+                                // Handle-backed constructors dispatch through
+                                // HANDLE_*_DISPATCH; don't register them as
+                                // typed native instances or property reads can
+                                // be routed through native-class method lowering.
+                                // node:sqlite objects are ordinary objects with
+                                // prototypes (#11919), whatever the local alias.
+                                let sqlite_export = ctx
+                                    .lookup_native_module(class_name)
+                                    .and_then(|(m, export)| (m == "sqlite").then_some(export))
+                                    .flatten();
+                                let module_name = match (class_name, module_name.as_deref()) {
+                                    _ if matches!(
+                                        sqlite_export,
+                                        Some(
+                                            "Database"
+                                                | "DatabaseSync"
+                                                | "Statement"
+                                                | "StatementSync"
+                                                | "Session"
+                                        )
+                                    ) =>
+                                    {
+                                        None
                                     }
+                                    ("StringDecoder", Some("string_decoder"))
+                                    | ("Recoverable" | "REPLServer", Some("repl"))
+                                    | (
+                                        "ClientRequest" | "IncomingMessage" | "ServerResponse",
+                                        Some("http" | "node:http"),
+                                    ) => None,
+                                    _ if ctx
+                                        .crypto_handle_constructor(class_ident.sym.as_ref())
+                                        .is_some() =>
+                                    {
+                                        None
+                                    }
+                                    _ if ctx
+                                        .constructed_through_export(class_ident.sym.as_ref())
+                                        .is_some() =>
+                                    {
+                                        None
+                                    }
+                                    _ => module_name,
+                                };
+                                if let Some(native_module) = module_name {
+                                    ctx.register_native_instance(
+                                        name.clone(),
+                                        native_module,
+                                        class_name.to_string(),
+                                    );
                                 }
                             }
 
                             // Check if this is an awaited native class instantiation (e.g., await new Redis())
-                            if let ast::Expr::Await(await_expr) = init.as_ref() {
-                                if let ast::Expr::New(new_expr) = await_expr.arg.as_ref() {
-                                    if let ast::Expr::Ident(class_ident) = new_expr.callee.as_ref()
-                                    {
-                                        let class_name = class_ident.sym.as_ref();
-                                        // Same user-class shadowing rule as the
-                                        // non-await new-expr path above.
-                                        let user_class_defined =
-                                            module.classes.iter().any(|c| c.name == class_name)
-                                                || ctx
-                                                    .pending_classes
-                                                    .iter()
-                                                    .any(|c| c.name == class_name);
-                                        let module_name: Option<String> = if let Some((m, _)) =
-                                            ctx.lookup_native_module(class_name)
-                                        {
-                                            Some(m.to_string())
-                                        } else if user_class_defined {
-                                            None
-                                        } else {
-                                            match class_name {
-                                                "EventEmitter" | "EventEmitterAsyncResource" => {
-                                                    Some("events".to_string())
-                                                }
-                                                "AsyncLocalStorage" => {
-                                                    Some("async_hooks".to_string())
-                                                }
-                                                "AsyncResource" => Some("async_hooks".to_string()),
-                                                _ => None,
+                            if let ast::Expr::Await(await_expr) = init.as_ref()
+                                && let ast::Expr::New(new_expr) = await_expr.arg.as_ref()
+                                && let ast::Expr::Ident(class_ident) = new_expr.callee.as_ref()
+                            {
+                                let class_name = class_ident.sym.as_ref();
+                                // Same user-class shadowing rule as the
+                                // non-await new-expr path above.
+                                let user_class_defined =
+                                    module.classes.iter().any(|c| c.name == class_name)
+                                        || ctx.pending_classes.iter().any(|c| c.name == class_name);
+                                let module_name: Option<String> =
+                                    if let Some((m, _)) = ctx.lookup_native_module(class_name) {
+                                        Some(m.to_string())
+                                    } else if user_class_defined {
+                                        None
+                                    } else {
+                                        match class_name {
+                                            "EventEmitter" | "EventEmitterAsyncResource" => {
+                                                Some("events".to_string())
                                             }
-                                        };
-                                        // Mirror the handle-backed constructor skip
-                                        // on this awaited-new branch.
-                                        let module_name = match (class_name, module_name.as_deref())
-                                        {
-                                            ("StringDecoder", Some("string_decoder"))
-                                            | ("Recoverable" | "REPLServer", Some("repl"))
-                                            | (
-                                                "ClientRequest" | "IncomingMessage"
-                                                | "ServerResponse",
-                                                Some("http" | "node:http"),
-                                            ) => None,
-                                            _ if ctx
-                                                .crypto_handle_constructor(class_ident.sym.as_ref())
-                                                .is_some() =>
-                                            {
-                                                None
-                                            }
-                                            _ if ctx
-                                                .constructed_through_export(
-                                                    class_ident.sym.as_ref(),
-                                                )
-                                                .is_some() =>
-                                            {
-                                                None
-                                            }
-                                            _ => module_name,
-                                        };
-                                        if let Some(native_module) = module_name {
-                                            ctx.register_native_instance(
-                                                name.clone(),
-                                                native_module,
-                                                class_name.to_string(),
-                                            );
+                                            "AsyncLocalStorage" => Some("async_hooks".to_string()),
+                                            "AsyncResource" => Some("async_hooks".to_string()),
+                                            _ => None,
                                         }
+                                    };
+                                // Mirror the handle-backed constructor skip
+                                // on this awaited-new branch.
+                                let module_name = match (class_name, module_name.as_deref()) {
+                                    ("StringDecoder", Some("string_decoder"))
+                                    | ("Recoverable" | "REPLServer", Some("repl"))
+                                    | (
+                                        "ClientRequest" | "IncomingMessage" | "ServerResponse",
+                                        Some("http" | "node:http"),
+                                    ) => None,
+                                    _ if ctx
+                                        .crypto_handle_constructor(class_ident.sym.as_ref())
+                                        .is_some() =>
+                                    {
+                                        None
                                     }
+                                    _ if ctx
+                                        .constructed_through_export(class_ident.sym.as_ref())
+                                        .is_some() =>
+                                    {
+                                        None
+                                    }
+                                    _ => module_name,
+                                };
+                                if let Some(native_module) = module_name {
+                                    ctx.register_native_instance(
+                                        name.clone(),
+                                        native_module,
+                                        class_name.to_string(),
+                                    );
                                 }
                             }
 
                             // Check if this is a native module factory function call (e.g., mysql.createPool())
-                            if let ast::Expr::Call(call_expr) = init.as_ref() {
-                                if let ast::Callee::Expr(callee) = &call_expr.callee {
-                                    if let ast::Expr::Member(member) = callee.as_ref() {
-                                        if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-                                            let obj_name = obj_ident.sym.as_ref();
-                                            // Check if it's a known native module
-                                            // Clone module_name to avoid borrow conflict with ctx mutation below
-                                            let native_mod = ctx
-                                                .lookup_native_module(obj_name)
-                                                .map(|(m, _)| m.to_string());
-                                            if let Some(module_name_owned) = native_mod {
-                                                if let ast::MemberProp::Ident(method_ident) =
-                                                    &member.prop
-                                                {
-                                                    let method_name = method_ident.sym.as_ref();
-                                                    // Map factory functions to their class names
-                                                    let class_name = match (
-                                                        module_name_owned.as_str(),
-                                                        method_name,
-                                                    ) {
-                                                        (
-                                                            "mysql2" | "mysql2/promise",
-                                                            "createPool",
-                                                        ) => Some("Pool"),
-                                                        (
-                                                            "mysql2" | "mysql2/promise",
-                                                            "createConnection",
-                                                        ) => Some("Connection"),
-                                                        ("pg", "connect") => Some("Client"),
-                                                        ("http" | "https", "request" | "get") => {
-                                                            Some("ClientRequest")
-                                                        }
-                                                        // net.createConnection(host, port) returns a Socket handle.
-                                                        // Without registering this, subsequent `sock.write/on/end/destroy`
-                                                        // calls fall through to dynamic dispatch and never reach
-                                                        // the `js_net_socket_*` FFI functions.
-                                                        ("net", "createConnection") => {
-                                                            Some("Socket")
-                                                        }
-                                                        ("dgram", "createSocket") => Some("Socket"),
-                                                        ("tls", "createServer")
-                                                        | ("tls", "Server") => Some("Server"),
-                                                        ("http2", "createSecureServer") => {
-                                                            Some("Http2SecureServer")
-                                                        }
-                                                        ("async_hooks", "createHook") => {
-                                                            Some("AsyncHook")
-                                                        }
-                                                        ("dns" | "dns/promises", "Resolver") => {
-                                                            Some("Resolver")
-                                                        }
-                                                        _ => None,
-                                                    };
-                                                    if let Some(class_name) = class_name {
-                                                        let class_module =
-                                                            if class_name == "ClientRequest" {
-                                                                "http".to_string()
-                                                            } else {
-                                                                module_name_owned.clone()
-                                                            };
-                                                        ctx.register_native_instance(
-                                                            name.clone(),
-                                                            class_module.clone(),
-                                                            class_name.to_string(),
-                                                        );
-                                                        // Also register as module-level native instance so it survives scope exits.
-                                                        // Without this, pool = mysql.createPool() at module top level loses
-                                                        // its native tracking when function scopes are entered/exited,
-                                                        // causing pool.query() inside functions to miss the Pool dispatch.
-                                                        ctx.push_module_native_instance((
-                                                            name.clone(),
-                                                            class_module,
-                                                            class_name.to_string(),
-                                                        ));
-                                                    }
+                            if let ast::Expr::Call(call_expr) = init.as_ref()
+                                && let ast::Callee::Expr(callee) = &call_expr.callee
+                            {
+                                if let ast::Expr::Member(member) = callee.as_ref()
+                                    && let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
+                                {
+                                    let obj_name = obj_ident.sym.as_ref();
+                                    // Check if it's a known native module
+                                    // Clone module_name to avoid borrow conflict with ctx mutation below
+                                    let native_mod = ctx
+                                        .lookup_native_module(obj_name)
+                                        .map(|(m, _)| m.to_string());
+                                    if let Some(module_name_owned) = native_mod
+                                        && let ast::MemberProp::Ident(method_ident) = &member.prop
+                                    {
+                                        let method_name = method_ident.sym.as_ref();
+                                        // Map factory functions to their class names
+                                        let class_name =
+                                            match (module_name_owned.as_str(), method_name) {
+                                                ("mysql2" | "mysql2/promise", "createPool") => {
+                                                    Some("Pool")
                                                 }
-                                            }
-                                        }
-                                    }
-
-                                    // Check if this is a direct call to a default import from a native module
-                                    // e.g., Fastify() where Fastify is imported from 'fastify'
-                                    if let ast::Expr::Ident(func_ident) = callee.as_ref() {
-                                        let func_name = func_ident.sym.as_ref();
-                                        // Check if this is a default import from a native module
-                                        if let Some((module_name, None)) =
-                                            ctx.lookup_native_module(func_name)
-                                        {
-                                            // Register as native instance - the "class" is the module name for default exports
-                                            ctx.register_native_instance(
-                                                name.clone(),
-                                                module_name.to_string(),
-                                                "App".to_string(),
-                                            );
-                                        }
-                                        // Check if this is a named import that returns a handle (e.g., State from perry/ui)
-                                        if let Some((module_name, Some(method_name))) =
-                                            ctx.lookup_native_module(func_name)
-                                        {
-                                            if module_name == "perry/ui"
-                                                && super::context::perry_ui_factory_returns_handle(
-                                                    method_name,
-                                                )
-                                            {
-                                                ctx.register_native_instance(
-                                                    name.clone(),
-                                                    module_name.to_string(),
-                                                    method_name.to_string(),
-                                                );
-                                            }
-                                        }
-                                        // node:http server (issue #577) — named-import factory:
-                                        // `import { createServer } from "node:http"; const s = createServer(...)`.
-                                        // Resolve module + method up front to drop the immutable borrow
-                                        // on `ctx` before we mutate via register_native_instance + push.
-                                        let factory_class: Option<&'static str> = ctx
-                                            .lookup_native_module(func_name)
-                                            .and_then(|(m, method)| match (m, method) {
-                                                ("tls", Some("createServer"))
-                                                | ("tls", Some("Server")) => Some("Server"),
-                                                ("http2", Some("createSecureServer")) => {
+                                                (
+                                                    "mysql2" | "mysql2/promise",
+                                                    "createConnection",
+                                                ) => Some("Connection"),
+                                                ("pg", "connect") => Some("Client"),
+                                                ("http" | "https", "request" | "get") => {
+                                                    Some("ClientRequest")
+                                                }
+                                                // net.createConnection(host, port) returns a Socket handle.
+                                                // Without registering this, subsequent `sock.write/on/end/destroy`
+                                                // calls fall through to dynamic dispatch and never reach
+                                                // the `js_net_socket_*` FFI functions.
+                                                ("net", "createConnection") => Some("Socket"),
+                                                ("dgram", "createSocket") => Some("Socket"),
+                                                ("tls", "createServer") | ("tls", "Server") => {
+                                                    Some("Server")
+                                                }
+                                                ("http2", "createSecureServer") => {
                                                     Some("Http2SecureServer")
                                                 }
-                                                ("async_hooks", Some("createHook")) => {
-                                                    Some("AsyncHook")
-                                                }
-                                                ("dns" | "dns/promises", Some("Resolver")) => {
+                                                ("async_hooks", "createHook") => Some("AsyncHook"),
+                                                ("dns" | "dns/promises", "Resolver") => {
                                                     Some("Resolver")
                                                 }
                                                 _ => None,
-                                            });
-                                        if let Some(class_name) = factory_class {
-                                            // Module name comes from `lookup_native_module` —
-                                            // re-look it up after the borrow ends.
-                                            let module = ctx
-                                                .lookup_native_module(func_name)
-                                                .map(|(m, _)| m.to_string())
-                                                .unwrap_or_default();
+                                            };
+                                        if let Some(class_name) = class_name {
+                                            let class_module = if class_name == "ClientRequest" {
+                                                "http".to_string()
+                                            } else {
+                                                module_name_owned.clone()
+                                            };
                                             ctx.register_native_instance(
                                                 name.clone(),
-                                                module.clone(),
+                                                class_module.clone(),
                                                 class_name.to_string(),
                                             );
+                                            // Also register as module-level native instance so it survives scope exits.
+                                            // Without this, pool = mysql.createPool() at module top level loses
+                                            // its native tracking when function scopes are entered/exited,
+                                            // causing pool.query() inside functions to miss the Pool dispatch.
                                             ctx.push_module_native_instance((
                                                 name.clone(),
-                                                module,
+                                                class_module,
                                                 class_name.to_string(),
                                             ));
                                         }
                                     }
                                 }
+
+                                // Check if this is a direct call to a default import from a native module
+                                // e.g., Fastify() where Fastify is imported from 'fastify'
+                                if let ast::Expr::Ident(func_ident) = callee.as_ref() {
+                                    let func_name = func_ident.sym.as_ref();
+                                    // Check if this is a default import from a native module
+                                    if let Some((module_name, None)) =
+                                        ctx.lookup_native_module(func_name)
+                                    {
+                                        // Register as native instance - the "class" is the module name for default exports
+                                        ctx.register_native_instance(
+                                            name.clone(),
+                                            module_name.to_string(),
+                                            "App".to_string(),
+                                        );
+                                    }
+                                    // Check if this is a named import that returns a handle (e.g., State from perry/ui)
+                                    if let Some((module_name, Some(method_name))) =
+                                        ctx.lookup_native_module(func_name)
+                                        && module_name == "perry/ui"
+                                        && super::context::perry_ui_factory_returns_handle(
+                                            method_name,
+                                        )
+                                    {
+                                        ctx.register_native_instance(
+                                            name.clone(),
+                                            module_name.to_string(),
+                                            method_name.to_string(),
+                                        );
+                                    }
+                                    // node:http server (issue #577) — named-import factory:
+                                    // `import { createServer } from "node:http"; const s = createServer(...)`.
+                                    // Resolve module + method up front to drop the immutable borrow
+                                    // on `ctx` before we mutate via register_native_instance + push.
+                                    let factory_class: Option<&'static str> = ctx
+                                        .lookup_native_module(func_name)
+                                        .and_then(|(m, method)| match (m, method) {
+                                            ("tls", Some("createServer"))
+                                            | ("tls", Some("Server")) => Some("Server"),
+                                            ("http2", Some("createSecureServer")) => {
+                                                Some("Http2SecureServer")
+                                            }
+                                            ("async_hooks", Some("createHook")) => {
+                                                Some("AsyncHook")
+                                            }
+                                            ("dns" | "dns/promises", Some("Resolver")) => {
+                                                Some("Resolver")
+                                            }
+                                            _ => None,
+                                        });
+                                    if let Some(class_name) = factory_class {
+                                        // Module name comes from `lookup_native_module` —
+                                        // re-look it up after the borrow ends.
+                                        let module = ctx
+                                            .lookup_native_module(func_name)
+                                            .map(|(m, _)| m.to_string())
+                                            .unwrap_or_default();
+                                        ctx.register_native_instance(
+                                            name.clone(),
+                                            module.clone(),
+                                            class_name.to_string(),
+                                        );
+                                        ctx.push_module_native_instance((
+                                            name.clone(),
+                                            module,
+                                            class_name.to_string(),
+                                        ));
+                                    }
+                                }
                             }
 
                             // Check if this is an awaited factory call (e.g., const client = await MongoClient.connect(uri))
-                            if let ast::Expr::Await(await_expr) = init.as_ref() {
-                                if let ast::Expr::Call(call_expr) = await_expr.arg.as_ref() {
-                                    if let ast::Callee::Expr(callee) = &call_expr.callee {
-                                        if let ast::Expr::Member(member) = callee.as_ref() {
-                                            if let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
-                                            {
-                                                let obj_name = obj_ident.sym.as_ref();
-                                                if let Some((module_name, _)) =
-                                                    ctx.lookup_native_module(obj_name)
-                                                {
-                                                    if let ast::MemberProp::Ident(method_ident) =
-                                                        &member.prop
-                                                    {
-                                                        let class_name = match (
-                                                            module_name,
-                                                            method_ident.sym.as_ref(),
-                                                        ) {
-                                                            (
-                                                                "mysql2" | "mysql2/promise",
-                                                                "createPool",
-                                                            ) => Some("Pool"),
-                                                            (
-                                                                "mysql2" | "mysql2/promise",
-                                                                "createConnection",
-                                                            ) => Some("Connection"),
-                                                            ("pg", "connect") => Some("Client"),
-                                                            (
-                                                                "http" | "https",
-                                                                "request" | "get",
-                                                            ) => Some("ClientRequest"),
-                                                            _ => None,
-                                                        };
-                                                        if let Some(class_name) = class_name {
-                                                            let class_module =
-                                                                if class_name == "ClientRequest" {
-                                                                    "http"
-                                                                } else {
-                                                                    module_name
-                                                                };
-                                                            ctx.register_native_instance(
-                                                                name.clone(),
-                                                                class_module.to_string(),
-                                                                class_name.to_string(),
-                                                            );
-                                                        }
-                                                    }
-                                                }
-                                            }
+                            if let ast::Expr::Await(await_expr) = init.as_ref()
+                                && let ast::Expr::Call(call_expr) = await_expr.arg.as_ref()
+                                && let ast::Callee::Expr(callee) = &call_expr.callee
+                                && let ast::Expr::Member(member) = callee.as_ref()
+                                && let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
+                            {
+                                let obj_name = obj_ident.sym.as_ref();
+                                if let Some((module_name, _)) = ctx.lookup_native_module(obj_name)
+                                    && let ast::MemberProp::Ident(method_ident) = &member.prop
+                                {
+                                    let class_name = match (module_name, method_ident.sym.as_ref())
+                                    {
+                                        ("mysql2" | "mysql2/promise", "createPool") => Some("Pool"),
+                                        ("mysql2" | "mysql2/promise", "createConnection") => {
+                                            Some("Connection")
                                         }
+                                        ("pg", "connect") => Some("Client"),
+                                        ("http" | "https", "request" | "get") => {
+                                            Some("ClientRequest")
+                                        }
+                                        _ => None,
+                                    };
+                                    if let Some(class_name) = class_name {
+                                        let class_module = if class_name == "ClientRequest" {
+                                            "http"
+                                        } else {
+                                            module_name
+                                        };
+                                        ctx.register_native_instance(
+                                            name.clone(),
+                                            class_module.to_string(),
+                                            class_name.to_string(),
+                                        );
                                     }
                                 }
                             }
@@ -1147,41 +1110,35 @@ pub(crate) fn lower_module_decl(
                                             ));
                                         }
                                     }
-                                } else if let ast::Expr::Member(member) = new_expr.callee.as_ref() {
-                                    if let (
+                                } else if let ast::Expr::Member(member) = new_expr.callee.as_ref()
+                                    && let (
                                         ast::Expr::Ident(module_ident),
                                         ast::MemberProp::Ident(class_ident),
                                     ) = (member.obj.as_ref(), &member.prop)
+                                {
+                                    let module_alias = module_ident.sym.as_ref();
+                                    if let Some(module_name) = ctx
+                                        .lookup_native_module(module_alias)
+                                        .map(|(m, _)| m.to_string())
                                     {
-                                        let module_alias = module_ident.sym.as_ref();
-                                        if let Some(module_name) = ctx
-                                            .lookup_native_module(module_alias)
-                                            .map(|(m, _)| m.to_string())
-                                        {
-                                            let class_name_str = class_ident.sym.as_ref();
-                                            let is_known_native_class = matches!(
-                                                (module_name.as_str(), class_name_str),
-                                                (
-                                                    "async_hooks",
-                                                    "AsyncLocalStorage" | "AsyncResource"
-                                                ) | ("dns" | "dns/promises", "Resolver")
-                                                    | (
-                                                        "inspector" | "inspector/promises",
-                                                        "Session"
-                                                    )
+                                        let class_name_str = class_ident.sym.as_ref();
+                                        let is_known_native_class = matches!(
+                                            (module_name.as_str(), class_name_str),
+                                            ("async_hooks", "AsyncLocalStorage" | "AsyncResource")
+                                                | ("dns" | "dns/promises", "Resolver")
+                                                | ("inspector" | "inspector/promises", "Session")
+                                        );
+                                        if is_known_native_class {
+                                            ctx.register_native_instance(
+                                                name.clone(),
+                                                module_name.clone(),
+                                                class_name_str.to_string(),
                                             );
-                                            if is_known_native_class {
-                                                ctx.register_native_instance(
-                                                    name.clone(),
-                                                    module_name.clone(),
-                                                    class_name_str.to_string(),
-                                                );
-                                                ctx.push_module_native_instance((
-                                                    name.clone(),
-                                                    module_name,
-                                                    class_name_str.to_string(),
-                                                ));
-                                            }
+                                            ctx.push_module_native_instance((
+                                                name.clone(),
+                                                module_name,
+                                                class_name_str.to_string(),
+                                            ));
                                         }
                                     }
                                 }
@@ -1197,46 +1154,37 @@ pub(crate) fn lower_module_decl(
                                     } else {
                                         init.as_ref()
                                     };
-                                if let ast::Expr::Call(call_expr) = actual_init {
-                                    if let ast::Callee::Expr(callee) = &call_expr.callee {
-                                        if let ast::Expr::Member(member) = callee.as_ref() {
-                                            if let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
-                                            {
-                                                let obj_name = obj_ident.sym.to_string();
-                                                if let Some((module_name, _class)) = ctx
-                                                    .lookup_native_instance(&obj_name)
-                                                    .map(|(m, c)| (m.to_string(), c.to_string()))
-                                                {
-                                                    if let ast::MemberProp::Ident(method_ident) =
-                                                        &member.prop
-                                                    {
-                                                        let method_name = method_ident.sym.as_ref();
-                                                        // Determine if the method returns a handle (another native instance)
-                                                        let returns_handle = match (
-                                                            module_name.as_str(),
-                                                            method_name,
-                                                        ) {
-                                                            (
-                                                                "mysql2" | "mysql2/promise",
-                                                                "getConnection",
-                                                            ) => Some("PoolConnection"),
-                                                            ("better-sqlite3", "prepare")
-                                                                if !crate::bs3_owner() =>
-                                                            {
-                                                                Some("Statement")
-                                                            }
-                                                            _ => None,
-                                                        };
-                                                        if let Some(class_name) = returns_handle {
-                                                            ctx.register_native_instance(
-                                                                name.clone(),
-                                                                module_name,
-                                                                class_name.to_string(),
-                                                            );
-                                                        }
-                                                    }
+                                if let ast::Expr::Call(call_expr) = actual_init
+                                    && let ast::Callee::Expr(callee) = &call_expr.callee
+                                    && let ast::Expr::Member(member) = callee.as_ref()
+                                    && let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
+                                {
+                                    let obj_name = obj_ident.sym.to_string();
+                                    if let Some((module_name, _class)) = ctx
+                                        .lookup_native_instance(&obj_name)
+                                        .map(|(m, c)| (m.to_string(), c.to_string()))
+                                        && let ast::MemberProp::Ident(method_ident) = &member.prop
+                                    {
+                                        let method_name = method_ident.sym.as_ref();
+                                        // Determine if the method returns a handle (another native instance)
+                                        let returns_handle =
+                                            match (module_name.as_str(), method_name) {
+                                                ("mysql2" | "mysql2/promise", "getConnection") => {
+                                                    Some("PoolConnection")
                                                 }
-                                            }
+                                                ("better-sqlite3", "prepare")
+                                                    if !crate::bs3_owner() =>
+                                                {
+                                                    Some("Statement")
+                                                }
+                                                _ => None,
+                                            };
+                                        if let Some(class_name) = returns_handle {
+                                            ctx.register_native_instance(
+                                                name.clone(),
+                                                module_name,
+                                                class_name.to_string(),
+                                            );
                                         }
                                     }
                                 }
@@ -1244,42 +1192,41 @@ pub(crate) fn lower_module_decl(
 
                             // Check if this is an arrow function with a native return type
                             // e.g., export const getRedis = async (): Promise<Redis> => { ... }
-                            if let ast::Expr::Arrow(arrow) = init.as_ref() {
-                                if let Some(ref rt) = arrow.return_type {
-                                    let return_type =
-                                        extract_ts_type_with_ctx(&rt.type_ann, Some(ctx));
-                                    // Unwrap Promise<T> for async functions
-                                    let check_type = match &return_type {
-                                        Type::Generic { base, type_args } if base == "Promise" => {
-                                            type_args.first().unwrap_or(&return_type)
-                                        }
-                                        Type::Promise(inner) => inner.as_ref(),
-                                        other => other,
-                                    };
-                                    if let Type::Named(type_name) = check_type {
-                                        // Bare names (Redis, Socket, FastifyInstance, …) come from
-                                        // the shared table in `misc.rs` — keeping a second copy here
-                                        // is what let the Fastify types reach the parameter paths
-                                        // but never the return paths (silent no-op `listen`).
-                                        let module_info = native_instance_from_return_type(
-                                            &return_type,
-                                        )
-                                        .or_else(|| {
-                                            // Also check dotted names (e.g., mysql.Pool)
-                                            let dot_pos = type_name.find('.')?;
-                                            let module_alias = &type_name[..dot_pos];
-                                            let class_name = &type_name[dot_pos + 1..];
-                                            let (module_name, _) =
-                                                ctx.lookup_native_module(module_alias)?;
-                                            Some((module_name, class_name))
-                                        });
-                                        if let Some((module, class)) = module_info {
-                                            ctx.push_func_return_native_instance((
-                                                name.clone(),
-                                                module.to_string(),
-                                                class.to_string(),
-                                            ));
-                                        }
+                            if let ast::Expr::Arrow(arrow) = init.as_ref()
+                                && let Some(ref rt) = arrow.return_type
+                            {
+                                let return_type = extract_ts_type_with_ctx(&rt.type_ann, Some(ctx));
+                                // Unwrap Promise<T> for async functions
+                                let check_type = match &return_type {
+                                    Type::Generic { base, type_args } if base == "Promise" => {
+                                        type_args.first().unwrap_or(&return_type)
+                                    }
+                                    Type::Promise(inner) => inner.as_ref(),
+                                    other => other,
+                                };
+                                if let Type::Named(type_name) = check_type {
+                                    // Bare names (Redis, Socket, FastifyInstance, …) come from
+                                    // the shared table in `misc.rs` — keeping a second copy here
+                                    // is what let the Fastify types reach the parameter paths
+                                    // but never the return paths (silent no-op `listen`).
+                                    let module_info = native_instance_from_return_type(
+                                        &return_type,
+                                    )
+                                    .or_else(|| {
+                                        // Also check dotted names (e.g., mysql.Pool)
+                                        let dot_pos = type_name.find('.')?;
+                                        let module_alias = &type_name[..dot_pos];
+                                        let class_name = &type_name[dot_pos + 1..];
+                                        let (module_name, _) =
+                                            ctx.lookup_native_module(module_alias)?;
+                                        Some((module_name, class_name))
+                                    });
+                                    if let Some((module, class)) = module_info {
+                                        ctx.push_func_return_native_instance((
+                                            name.clone(),
+                                            module.to_string(),
+                                            class.to_string(),
+                                        ));
                                     }
                                 }
                             }
@@ -1292,11 +1239,11 @@ pub(crate) fn lower_module_decl(
                             let needs_export_global = true;
 
                             // Check if this is a Widget({...}) call from perry/widget
-                            if let ast::Expr::Call(call_expr) = init.as_ref() {
-                                if let Some(widget_decl) = try_lower_widget_decl(ctx, call_expr) {
-                                    module.widgets.push(widget_decl);
-                                    continue;
-                                }
+                            if let ast::Expr::Call(call_expr) = init.as_ref()
+                                && let Some(widget_decl) = try_lower_widget_decl(ctx, call_expr)
+                            {
+                                module.widgets.push(widget_decl);
+                                continue;
                             }
 
                             let previous_shape_seed = ctx.prefer_exported_method_shape_seed;
@@ -1487,16 +1434,16 @@ pub(crate) fn lower_module_decl(
                 ast::Decl::TsEnum(enum_decl) => {
                     let en = lower_enum_decl(ctx, enum_decl, true)?;
                     let enum_name = en.name.clone();
-                    if !enum_decl.declare {
-                        if let Some((_, bind)) = crate::lower_decl::enum_value_binding(
+                    if !enum_decl.declare
+                        && let Some((_, bind)) = crate::lower_decl::enum_value_binding(
                             ctx,
                             &enum_name,
                             true,
                             &en.members,
                             enum_decl,
-                        )? {
-                            module.init.push(bind);
-                        }
+                        )?
+                    {
+                        module.init.push(bind);
                     }
                     module.enums.push(en);
                     module.exported_objects.push(enum_name.clone());
@@ -1527,12 +1474,12 @@ pub(crate) fn lower_module_decl(
                 ast::Decl::TsModule(ts_module) => {
                     // `export declare namespace N` (and one of types only)
                     // lowers to nothing; the name still exists for tsc.
-                    if let ast::TsModuleName::Ident(id) = &ts_module.id {
-                        if crate::patched_builtins::code::is_erased_namespace(ts_module) {
-                            module.type_exports.push(TypeExport::Name {
-                                exported: id.sym.to_string(),
-                            });
-                        }
+                    if let ast::TsModuleName::Ident(id) = &ts_module.id
+                        && crate::patched_builtins::code::is_erased_namespace(ts_module)
+                    {
+                        module.type_exports.push(TypeExport::Name {
+                            exported: id.sym.to_string(),
+                        });
                     }
                     lower_namespace(ctx, module, ts_module, true)?
                 }

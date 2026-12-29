@@ -178,7 +178,7 @@ impl FixedOutputReset for MaskDigest {
         let start = u32::from_be_bytes(*counter) as usize * U4::USIZE;
         // No block yet: the counter is 0.
         let size = self.block.len().max(1);
-        if start % size == 0 {
+        if start.is_multiple_of(size) {
             *counter = ((start / size) as u32).to_be_bytes();
             self.block = with_digest!(self.digest, D => D::digest(&self.input).to_vec());
         }

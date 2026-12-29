@@ -62,16 +62,16 @@ pub fn class_uses_this_as_value(
     // `class Sub extends Base {}` through even when `Base`'s constructor does
     // `this.parse = this.parse.bind(this)`, and the inlined body then read the
     // dummy `this` (undefined) and threw "Bind must be called on a function".
-    if let Some((_, ctor)) = inlined_constructor(class, classes) {
-        if stmts_use_this_as_value(&ctor.body, &field_names) {
-            return true;
-        }
+    if let Some((_, ctor)) = inlined_constructor(class, classes)
+        && stmts_use_this_as_value(&ctor.body, &field_names)
+    {
+        return true;
     }
     for f in &class.fields {
-        if let Some(init) = &f.init {
-            if expr_uses_this_as_value(init, &field_names) {
-                return true;
-            }
+        if let Some(init) = &f.init
+            && expr_uses_this_as_value(init, &field_names)
+        {
+            return true;
         }
     }
     // Parent fields are initialized via apply_field_initializers_recursive
@@ -86,10 +86,10 @@ pub fn class_uses_this_as_value(
         parent_depth += 1;
         if let Some(pc) = classes.get(p) {
             for f in &pc.fields {
-                if let Some(init) = &f.init {
-                    if expr_uses_this_as_value(init, &field_names) {
-                        return true;
-                    }
+                if let Some(init) = &f.init
+                    && expr_uses_this_as_value(init, &field_names)
+                {
+                    return true;
                 }
             }
             parent = pc.extends_name.as_deref();

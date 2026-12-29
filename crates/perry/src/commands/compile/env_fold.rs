@@ -99,18 +99,17 @@ fn fold_stmts(stmts: &mut Vec<Stmt>, env: &Env) {
             then_branch,
             else_branch,
         } = &mut stmt
+            && let Some(c) = try_const(condition, env)
         {
-            if let Some(c) = try_const(condition, env) {
-                // Condition is build-time-constant: keep only the live branch.
-                let mut taken = if c.truthy() {
-                    std::mem::take(then_branch)
-                } else {
-                    else_branch.take().unwrap_or_default()
-                };
-                fold_stmts(&mut taken, env);
-                out.extend(taken);
-                continue;
-            }
+            // Condition is build-time-constant: keep only the live branch.
+            let mut taken = if c.truthy() {
+                std::mem::take(then_branch)
+            } else {
+                else_branch.take().unwrap_or_default()
+            };
+            fold_stmts(&mut taken, env);
+            out.extend(taken);
+            continue;
         }
         out.push(stmt);
     }

@@ -446,7 +446,7 @@ pub(crate) unsafe fn apply_property_descriptor(
             // unrelated `"Symbol(...)"` expando that symbol lookup cannot see.
             if crate::symbol::js_is_symbol(key_handle.get_nanbox_f64()) != 0 {
                 return super::define_symbol_property::define_symbol_property(
-                    &scope,
+                    scope,
                     f64::from_bits(obj_value_handle.get_nanbox_u64()),
                     f64::from_bits(obj_value_handle.get_nanbox_u64()),
                     key_handle.get_nanbox_f64(),
@@ -606,7 +606,7 @@ pub(crate) unsafe fn apply_property_descriptor(
                 crate::symbol::CLASS_STATIC_SYMBOLS_LATCH.arm();
                 let owner = super::super::class_value::class_value_ptr(target_cid);
                 return super::define_symbol_property::define_symbol_property(
-                    &scope,
+                    scope,
                     f64::from_bits(crate::JSValue::pointer(owner.cast()).bits()),
                     obj_value,
                     key_value,
@@ -647,17 +647,16 @@ pub(crate) unsafe fn apply_property_descriptor(
                             )
                         })
                     };
-                    if let Some((attrs, accessor, value)) = current {
-                        if !attrs.configurable()
-                            && !nonconfigurable_redefine_allowed(
-                                attrs,
-                                accessor,
-                                f64::from_bits(value),
-                                descriptor,
-                            )
-                        {
-                            return false;
-                        }
+                    if let Some((attrs, accessor, value)) = current
+                        && !attrs.configurable()
+                        && !nonconfigurable_redefine_allowed(
+                            attrs,
+                            accessor,
+                            f64::from_bits(value),
+                            descriptor,
+                        )
+                    {
+                        return false;
                     }
                 }
 
@@ -681,14 +680,18 @@ pub(crate) unsafe fn apply_property_descriptor(
                     let set_field = descriptor.read_named(b"set");
                     let set_field = scope.root_nanbox_u64(set_field.bits());
                     let get_bits = has_get.then(|| {
-                        (get_field.get_nanbox_u64() != crate::value::TAG_UNDEFINED)
-                            .then(|| get_field.get_nanbox_u64())
-                            .unwrap_or(0)
+                        if get_field.get_nanbox_u64() != crate::value::TAG_UNDEFINED {
+                            get_field.get_nanbox_u64()
+                        } else {
+                            0
+                        }
                     });
                     let set_bits = has_set.then(|| {
-                        (set_field.get_nanbox_u64() != crate::value::TAG_UNDEFINED)
-                            .then(|| set_field.get_nanbox_u64())
-                            .unwrap_or(0)
+                        if set_field.get_nanbox_u64() != crate::value::TAG_UNDEFINED {
+                            set_field.get_nanbox_u64()
+                        } else {
+                            0
+                        }
                     });
                     let class_value = f64::from_bits(obj_value_handle.get_nanbox_u64());
 
@@ -822,7 +825,7 @@ pub(crate) unsafe fn apply_property_descriptor(
         if let Some(closure_ptr) = target_closure_ptr {
             if crate::symbol::js_is_symbol(key_value) != 0 {
                 return super::define_symbol_property::define_symbol_property(
-                    &scope, obj_value, obj_value, key_value, descriptor,
+                    scope, obj_value, obj_value, key_value, descriptor,
                 );
             }
             // #6943: `js_string_coerce` on an object key runs a user
@@ -906,23 +909,18 @@ pub(crate) unsafe fn apply_property_descriptor(
             // spec-permitted bounds (#2843). The built-in `name`/`length` slots
             // are configurable per spec, so a redefine of those still flows
             // through unguarded. The shared core mirrors the plain-object path.
-            if let Some(cur_attrs) = existing_attrs {
-                if !cur_attrs.configurable() {
-                    let cur_accessor =
-                        super::super::get_accessor_descriptor(closure_ptr, &key_rust);
-                    let cur_value = if cur_accessor.is_none() {
-                        crate::closure::closure_get_dynamic_prop(closure_ptr, &key_rust)
-                    } else {
-                        f64::from_bits(crate::value::TAG_UNDEFINED)
-                    };
-                    if !nonconfigurable_redefine_allowed(
-                        cur_attrs,
-                        cur_accessor,
-                        cur_value,
-                        descriptor,
-                    ) {
-                        return false;
-                    }
+            if let Some(cur_attrs) = existing_attrs
+                && !cur_attrs.configurable()
+            {
+                let cur_accessor = super::super::get_accessor_descriptor(closure_ptr, &key_rust);
+                let cur_value = if cur_accessor.is_none() {
+                    crate::closure::closure_get_dynamic_prop(closure_ptr, &key_rust)
+                } else {
+                    f64::from_bits(crate::value::TAG_UNDEFINED)
+                };
+                if !nonconfigurable_redefine_allowed(cur_attrs, cur_accessor, cur_value, descriptor)
+                {
+                    return false;
                 }
             }
 

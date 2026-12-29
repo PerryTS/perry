@@ -112,10 +112,10 @@ pub(crate) fn rewrite_unobservable_private_statics(module: &ast::Module) -> Opti
             let mut names = Names::default();
             class.body.visit_with(&mut names);
             for member in &mut class.body {
-                if let ast::ClassMember::PrivateProp(prop) = member {
-                    if let Some(block) = as_static_block(prop, &names) {
-                        *member = ast::ClassMember::StaticBlock(block);
-                    }
+                if let ast::ClassMember::PrivateProp(prop) = member
+                    && let Some(block) = as_static_block(prop, &names)
+                {
+                    *member = ast::ClassMember::StaticBlock(block);
                 }
             }
         }

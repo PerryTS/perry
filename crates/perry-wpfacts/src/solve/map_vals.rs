@@ -281,17 +281,17 @@ impl Model {
         // R-MAP-GET-KEY: the value under its key's constants, or in the
         // common node. An absent value is `undefined`, which every `get`
         // returns anyway; an absent key comes with an absent value.
-        if let (Some(&k), Some(&a)) = (args.first(), args.get(at)) {
-            if self.map_closed.contains(&t) {
-                self.cons(
-                    k,
-                    Cons::MapKeyed {
-                        t,
-                        node: a,
-                        get: false,
-                    },
-                );
-            }
+        if let (Some(&k), Some(&a)) = (args.first(), args.get(at))
+            && self.map_closed.contains(&t)
+        {
+            self.cons(
+                k,
+                Cons::MapKeyed {
+                    t,
+                    node: a,
+                    get: false,
+                },
+            );
         }
     }
 

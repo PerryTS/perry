@@ -22,7 +22,7 @@ fn isolated(f: impl FnOnce() + Send + 'static) {
 fn the_classifier_admits_a_malloc_object_through_the_registry_term() {
     isolated(|| unsafe {
         let user = gc_malloc(64, GC_TYPE_STRING);
-        let header = header_from_user_ptr(user) as *mut GcHeader;
+        let header = header_from_user_ptr(user);
         // PREMISE: a malloc allocation lies outside every arena range, and
         // the arena term rejects its header, so only the registry term can
         // admit it. The classifier must still ask the registry when the page
@@ -41,7 +41,7 @@ fn the_classifier_admits_a_malloc_object_through_the_registry_term() {
 fn the_classifier_admits_an_arena_object_without_the_registry() {
     isolated(|| unsafe {
         let leaf = young_leaf();
-        let header = header_from_user_ptr(leaf as *const u8) as *mut GcHeader;
+        let header = header_from_user_ptr(leaf as *const u8);
         // PREMISE: the registry does not know this object, so the arena term
         // alone must admit it.
         assert!(!gc_malloc_header_is_tracked(header));

@@ -1,4 +1,4 @@
-//! The memory limit of the whole-program analysis.
+//! The memory limit and the time limit of the whole-program analysis.
 //!
 //! The analysis of most programs needs far less memory than the computer has.
 //! Of a few it needs more than there is, and then the computer swaps or the
@@ -9,6 +9,9 @@
 //! correct, and slower.
 //!
 //! `--facts-memory <GB|unlimited>` or [`VARIABLE`] set another limit.
+//!
+//! The same thread stops an analysis that runs past [`time_limit`], so that no
+//! build waits for it without an end.
 
 use super::host_memory;
 use crate::compile_line::{self, Event};
@@ -22,6 +25,11 @@ pub(super) const VARIABLE: &str = "PERRY_FACTS_MAX_MEMORY";
 /// The part of the memory the compiler may hold while it analyses.
 const SHARE: u64 = 2;
 
+/// The time limit in seconds (0 = none).
+pub(super) const TIME_VARIABLE: &str = "PERRY_FACTS_BUDGET_SECS";
+
+const DEFAULT_SECS: u64 = 30 * 60;
+
 const GIB: f64 = (1u64 << 30) as f64;
 
 /// Between two looks at the memory. An analysis can take half a gigabyte more
@@ -30,6 +38,9 @@ const LOOK: Duration = Duration::from_millis(100);
 
 /// Between two lines that say that the analysis still runs.
 const STILL: Duration = Duration::from_secs(10);
+
+/// An analysis that runs this long is not a usual one: most end in seconds.
+const LONG: Duration = Duration::from_secs(60);
 
 /// The step of a limit taken from the memory that is free now, so that the
 /// next build has the same one and finds what an earlier build learnt.
@@ -40,6 +51,9 @@ static STOP: AtomicBool = AtomicBool::new(false);
 
 /// When it was asked, and what the process held then.
 static STOPPED_AT: Mutex<Option<(Instant, u64)>> = Mutex::new(None);
+
+/// The analysis was asked to stop because its time was up.
+static TIMED_OUT: AtomicBool = AtomicBool::new(false);
 
 /// This build was told that it has no analysis ([`leave_out`]).
 static LEFT_OUT: AtomicBool = AtomicBool::new(false);
@@ -94,6 +108,22 @@ fn limit_of(set: Option<u64>, of: Option<u64>, codegen: Option<u64>) -> Option<L
     }
 }
 
+/// The time the analysis may take, all of its passes together. `None`: no
+/// limit.
+pub(super) fn time_limit() -> Option<Duration> {
+    time_limit_of(super::program_facts::env_count(TIME_VARIABLE))
+}
+
+fn time_limit_of(set: Option<u64>) -> Option<Duration> {
+    let secs = set.unwrap_or(DEFAULT_SECS);
+    (secs != 0).then(|| Duration::from_secs(secs))
+}
+
+/// The last analysis was stopped at its time limit.
+pub(super) fn timed_out() -> bool {
+    TIMED_OUT.load(Ordering::Relaxed)
+}
+
 /// The flag of `FactsConfig::stop`.
 pub(super) fn flag() -> &'static AtomicBool {
     &STOP
@@ -134,11 +164,20 @@ impl Watch {
         *STOPPED_AT.lock().unwrap() = None;
         PROGRESS.steps.store(0, Ordering::Relaxed);
         PROGRESS.solved.store(false, Ordering::Relaxed);
-        Self::with(limit(), before, tell, host_memory::resident, &STOP)
+        TIMED_OUT.store(false, Ordering::Relaxed);
+        Self::with(
+            limit(),
+            time_limit(),
+            before,
+            tell,
+            host_memory::resident,
+            &STOP,
+        )
     }
 
     fn with(
         limit: Option<Limit>,
+        time: Option<Duration>,
         before: Duration,
         tell: bool,
         held: impl Fn() -> Option<u64> + Send + 'static,
@@ -159,7 +198,7 @@ impl Watch {
             ask(held);
             return Watch { thread: None };
         }
-        if limit.is_none() && !tell && !compile_line::active() {
+        if limit.is_none() && time.is_none() && !tell && !compile_line::active() {
             return Watch { thread: None };
         }
         let started = Instant::now();
@@ -169,9 +208,15 @@ impl Watch {
             .spawn(move || {
                 let mut told = before.as_secs() / STILL.as_secs();
                 let mut looks = 0u32;
+                let mut warned = false;
                 while let Err(mpsc::RecvTimeoutError::Timeout) = ended.recv_timeout(LOOK) {
                     if let Some(held) = over() {
                         ask(held);
+                        return;
+                    }
+                    if time.is_some_and(|time| before + started.elapsed() >= time) {
+                        TIMED_OUT.store(true, Ordering::Relaxed);
+                        ask(host_memory::resident().unwrap_or(0));
                         return;
                     }
                     looks += 1;
@@ -183,6 +228,13 @@ impl Watch {
                     if tell && steps > told {
                         told = steps;
                         eprintln!("{}", still(ran.as_secs(), host_memory::resident()));
+                    }
+                    // The progress line says that it runs, not what to do.
+                    if compile_line::active()
+                        && ran >= LONG
+                        && !std::mem::replace(&mut warned, true)
+                    {
+                        eprintln!("{}", long(ran.as_secs(), host_memory::resident()));
                     }
                 }
             });
@@ -219,10 +271,37 @@ fn still(secs: u64, held: Option<u64>) -> String {
     format!("perry: still analysing the program, {secs} s{held}; --facts off builds without it")
 }
 
+fn long(secs: u64, held: Option<u64>) -> String {
+    let held = held.map_or(String::new(), |held| format!(" and {} GB", gb(held)));
+    format!(
+        "The analysis of this program takes very long: {secs} s{held} so far. \
+         To build without it, press Ctrl-C and add --facts off; the program is then slower."
+    )
+}
+
 /// The build goes on without the analysis; the text for the user.
 pub(super) fn leave_out(limit: Limit, earlier: bool) -> String {
     LEFT_OUT.store(true, Ordering::Relaxed);
     message(limit, earlier)
+}
+
+/// The build goes on without the analysis, whose time was up.
+pub(super) fn leave_out_late() -> String {
+    LEFT_OUT.store(true, Ordering::Relaxed);
+    late_message(time_limit().unwrap_or_default())
+}
+
+fn late_message(limit: Duration) -> String {
+    let secs = limit.as_secs();
+    let limit = match secs {
+        60.. if secs % 60 == 0 => format!("{} min", secs / 60),
+        _ => format!("{secs} s"),
+    };
+    format!(
+        "warning: perry stopped the whole-program analysis: it took more than {limit}. The program is complete and correct, but runs slower.\n  \
+         To let the analysis finish, give it more time: {TIME_VARIABLE}=<seconds> (0 = unlimited). \
+         To save its time, skip it: --facts off."
+    )
 }
 
 /// Whether the analysis this build just asked for was left out here.
@@ -297,6 +376,15 @@ mod tests {
     }
 
     #[test]
+    fn a_long_analysis_says_how_to_build_without_it() {
+        assert_eq!(
+            long(61, Some(7 * G)),
+            "The analysis of this program takes very long: 61 s and 7 GB so far. \
+             To build without it, press Ctrl-C and add --facts off; the program is then slower."
+        );
+    }
+
+    #[test]
     fn less_memory_for_code_generation_is_the_limit() {
         // 2,700 MB, less a sixteenth, in steps of 256 MB.
         let limit = limit_of(None, Some(48 * G), Some(2700 << 20)).unwrap();
@@ -318,13 +406,13 @@ mod tests {
         let limit = limit_of(Some(10), None, None);
         // At the first look: no thread.
         let stop = flag();
-        let watch = Watch::with(limit, Duration::ZERO, false, || Some(11), stop);
+        let watch = Watch::with(limit, None, Duration::ZERO, false, || Some(11), stop);
         assert!(watch.thread.is_none() && stop.load(Ordering::Relaxed));
         // Later: the thread sees it.
         static HELD: AtomicU64 = AtomicU64::new(10);
         let stop = flag();
         let held = || Some(HELD.load(Ordering::Relaxed));
-        let watch = Watch::with(limit, Duration::ZERO, false, held, stop);
+        let watch = Watch::with(limit, None, Duration::ZERO, false, held, stop);
         assert!(watch.thread.is_some() && !stop.load(Ordering::Relaxed));
         HELD.store(11, Ordering::Relaxed);
         let since = Instant::now();
@@ -338,8 +426,25 @@ mod tests {
     #[test]
     fn without_a_limit_nobody_watches() {
         let stop = flag();
-        let watch = Watch::with(None, Duration::ZERO, false, || Some(u64::MAX), stop);
+        let watch = Watch::with(None, None, Duration::ZERO, false, || Some(u64::MAX), stop);
         assert!(watch.thread.is_none() && !stop.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn past_the_time_the_flag_is_set() {
+        assert_eq!(time_limit_of(None), Some(Duration::from_secs(1800)));
+        assert_eq!(time_limit_of(Some(0)), None);
+        let stop = flag();
+        let time = Some(Duration::from_secs(60));
+        // An earlier part of the analysis took the time.
+        let watch = Watch::with(None, time, Duration::from_secs(61), false, || None, stop);
+        let since = Instant::now();
+        while !stop.load(Ordering::Relaxed) {
+            assert!(since.elapsed() < Duration::from_secs(30));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(watch);
+        assert!(late_message(Duration::from_secs(1800)).contains("more than 30 min"));
     }
 
     #[test]

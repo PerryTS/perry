@@ -224,33 +224,33 @@ pub(super) unsafe fn construct_ordinary_compiled_function(
         .instance_birth
         >> 32) as u32;
     {
-        if let Some(layout) = crate::stream_hooks::derived_layout(proto_handle.get_nanbox_u64()) {
-            if let Some(obj) = crate::object::layout_desc::alloc_derived_layout_object(
+        if let Some(layout) = crate::stream_hooks::derived_layout(proto_handle.get_nanbox_u64())
+            && let Some(obj) = crate::object::layout_desc::alloc_derived_layout_object(
                 &*layout,
                 serial,
                 &proto_handle,
                 LayoutWord(recorded),
-            ) {
-                let shape = crate::object::shapes::object_shape_stamp(obj);
-                if shape != LayoutWord(recorded) {
-                    let ptr = crate::value::JSValue::from_bits(proto_handle.get_nanbox_u64())
-                        .as_pointer::<ObjectHeader>();
-                    // GC_STORE_AUDIT(POINTER_FREE): the existing weak class-id-zero / ShapeId pair.
-                    (*crate::meta_read!(crate::meta_obj_runtime_born!(ptr as *mut _)))
-                        .instance_birth = u64::from(shape.0) << 32;
-                    crate::object::shapes::note_old_generation_carrier(
-                        crate::object::shapes::shape_record_for_word(shape),
-                    );
-                }
-                let instance = crate::value::js_nanbox_pointer(obj as i64);
-                return Some(run_constructor_body(
-                    func_handle.get_nanbox_f64(),
-                    instance,
-                    args_ptr,
-                    args_len,
-                    true,
-                ));
+            )
+        {
+            let shape = crate::object::shapes::object_shape_stamp(obj);
+            if shape != LayoutWord(recorded) {
+                let ptr = crate::value::JSValue::from_bits(proto_handle.get_nanbox_u64())
+                    .as_pointer::<ObjectHeader>();
+                // GC_STORE_AUDIT(POINTER_FREE): the existing weak class-id-zero / ShapeId pair.
+                (*crate::meta_read!(crate::meta_obj_runtime_born!(ptr as *mut _))).instance_birth =
+                    u64::from(shape.0) << 32;
+                crate::object::shapes::note_old_generation_carrier(
+                    crate::object::shapes::shape_record_for_word(shape),
+                );
             }
+            let instance = crate::value::js_nanbox_pointer(obj as i64);
+            return Some(run_constructor_body(
+                func_handle.get_nanbox_f64(),
+                instance,
+                args_ptr,
+                args_len,
+                true,
+            ));
         }
     }
     if let Some(obj) = crate::object::function_family_birth::allocate(&func_handle, &proto_handle) {

@@ -788,10 +788,8 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
                 // Members come from the `temporal` install (see
                 // `crate::temporal::hooked`); without it the namespace stays a
                 // plain empty object, as in a build without the feature.
-                "Temporal" => {
-                    if crate::temporal::hooked::install_namespace(ns_obj) {
-                        set_intrinsic_to_string_tag(ns_obj, "Temporal");
-                    }
+                "Temporal" if crate::temporal::hooked::install_namespace(ns_obj) => {
+                    set_intrinsic_to_string_tag(ns_obj, "Temporal");
                 }
                 _ => {}
             }
@@ -1064,16 +1062,15 @@ fn bind_global(
     name: &[u8],
     attrs: super::super::PropertyAttrs,
 ) {
-    if on_layout {
-        if let Some(slot) = std::str::from_utf8(name)
+    if on_layout
+        && let Some(slot) = std::str::from_utf8(name)
             .ok()
             .and_then(crate::object::runtime_layouts::builtin_global_slot)
-        {
-            // SAFETY: `slot` is a declared position of the global's layout,
-            // an inline slot (every `GLOBAL_OBJECT` slot is inline).
-            unsafe { crate::object::store_object_field_slot(global, slot, value.to_bits()) };
-            return;
-        }
+    {
+        // SAFETY: `slot` is a declared position of the global's layout,
+        // an inline slot (every `GLOBAL_OBJECT` slot is inline).
+        unsafe { crate::object::store_object_field_slot(global, slot, value.to_bits()) };
+        return;
     }
     super::super::descriptor_state::define_builtin_data_property_bytes(
         global, key, value, name, attrs,
@@ -1321,10 +1318,10 @@ pub(super) fn birth_family(
             ERROR_CONSTRUCTOR_PTR.with(|cell| cell.set(closure_ptr as usize));
         }
         state.error_ctor_bits = Some(ctor_value.to_bits());
-    } else if is_native_error_subclass_constructor(name) {
-        if let Some(proto_bits) = state.error_ctor_bits {
-            crate::closure::closure_set_static_prototype(closure_ptr as usize, proto_bits);
-        }
+    } else if is_native_error_subclass_constructor(name)
+        && let Some(proto_bits) = state.error_ctor_bits
+    {
+        crate::closure::closure_set_static_prototype(closure_ptr as usize, proto_bits);
     }
     if name == "Iterator" {
         crate::object::iterator_ctor::bind_constructor(proto_obj, ctor_value);
@@ -1463,13 +1460,13 @@ pub(super) fn birth_family(
         if name == "Error" {
             state.error_proto_bits =
                 Some(crate::value::js_nanbox_pointer(proto_obj as i64).to_bits());
-        } else if is_native_error_subclass_constructor(name) {
-            if let Some(proto_bits) = state.error_proto_bits {
-                super::super::prototype_chain::object_set_static_prototype(
-                    proto_obj as usize,
-                    proto_bits,
-                );
-            }
+        } else if is_native_error_subclass_constructor(name)
+            && let Some(proto_bits) = state.error_proto_bits
+        {
+            super::super::prototype_chain::object_set_static_prototype(
+                proto_obj as usize,
+                proto_bits,
+            );
         }
         if super::super::native_module::is_worker_messaging_constructor(name) {
             crate::messaging_hook_slots::populate_messaging_prototype(name, proto_obj, ctor_value);
@@ -1514,9 +1511,7 @@ pub(super) fn birth_family(
                     as *mut crate::gc::GcHeader;
                 (*gc)._reserved |= crate::gc::OBJ_FLAG_TYPED_ARRAY_PROTO;
                 // Charter step 3: a store-kind input.
-                crate::object::shapes::store_kind::restamp_object_store_kind(
-                    proto_obj as *mut crate::object::ObjectHeader,
-                );
+                crate::object::shapes::store_kind::restamp_object_store_kind(proto_obj);
             }
             // Record the per-kind proto's `[[Prototype]]` as the shared
             // `%TypedArray%.prototype` so the ordinary property-get chain

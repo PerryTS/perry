@@ -85,8 +85,8 @@ fn members_of_memory_usage_and_realpath_are_not_claimed_absent() {
 
 /// Mechanism C: the reviver's third argument (the parse context, Node
 /// >= 21's JSON.parse source text access, json/reviver.rs
-/// `create_reviver_context`) is a fresh object, not `undefined`: a read of
-/// it is no dead site.
+/// > `create_reviver_context`) is a fresh object, not `undefined`: a read of
+/// > it is no dead site.
 #[test]
 fn a_json_reviver_third_parameter_is_the_parse_context() {
     let src = r#"

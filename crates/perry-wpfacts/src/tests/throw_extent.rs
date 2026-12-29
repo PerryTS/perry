@@ -15,6 +15,10 @@
 use super::*;
 
 fn verdict(body: &str, on: bool) -> Verdict {
+    verdict_with(body, (!on).then_some("throwext"))
+}
+
+fn verdict_with(body: &str, sabotage: Option<&str>) -> Verdict {
     let src = format!(
         r#"
         class Thr {{ code = 4; }}
@@ -27,13 +31,11 @@ fn verdict(body: &str, on: bool) -> Verdict {
         console.log(t.code);
         "#
     );
-    let mut cfg = FactsConfig {
+    let cfg = FactsConfig {
         dynamic_code: Some("E14 test: indirect eval".into()),
+        sabotage: sabotage.map(str::to_string),
         ..Default::default()
     };
-    if !on {
-        cfg.sabotage = Some("throwext".into());
-    }
     site(&facts_with(&src, cfg), "code").verdict.clone()
 }
 
@@ -50,6 +52,28 @@ fn a_throw_in_a_program_only_chain_stays_precise() {
     assert!(proven(&v), "rule on: {v:?}");
     let v = verdict(body, false);
     assert!(!proven(&v), "sabotage throwext should fail: {v:?}");
+}
+
+/// node: prints `caught` then `4`. Interpreted code may call a tracing
+/// channel's `traceSync` with a function of its own (it names the module):
+/// `ctx.error` then is what that call threw (`thrown(1)`), never the `Thr`
+/// the program throws and catches elsewhere. Negative control: `thrown(1)` as
+/// every value the program throws.
+#[test]
+fn a_native_that_keeps_what_its_callback_threw_keeps_no_other_throw() {
+    let body = r#"try { calc(); } catch (e) { console.log("caught"); }"#;
+    let v = verdict_with(body, Some("throwncall"));
+    assert!(!proven(&v), "sabotage throwncall should fail: {v:?}");
+    let v = verdict_with(body, None);
+    assert!(proven(&v), "rule on: {v:?}");
+}
+
+/// node: prints `4`. The program hands `calc` to interpreted code, which may
+/// trace it: the `Thr` it throws is `ctx.error` there.
+#[test]
+fn a_native_that_keeps_what_its_callback_threw_keeps_that_throw() {
+    let v = verdict_with("(globalThis as any).calc = calc;", None);
+    assert!(!proven(&v), "rule on: {v:?}");
 }
 
 /// node: prints `4`. `outer` is a program field of `Math`, which interpreted

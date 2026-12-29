@@ -731,7 +731,6 @@ fn dir_searchable_unreadable_ambient() {
     target_os = "watchos",
     target_os = "visionos",
 ))]
-
 /// Like `dir_unsearchable_unreadable`, but uses ambient-authority APIs
 /// to test underlying host functionality.
 #[cfg(unix)]

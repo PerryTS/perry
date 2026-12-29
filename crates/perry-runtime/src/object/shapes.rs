@@ -1437,12 +1437,12 @@ impl ShapeTable {
         let banded = band
             .map(|band| band.family_nodes)
             .filter(|nodes| nodes[0] != 0);
-        if let Some(nodes) = banded {
-            if keys.node() != nodes[0] || ctor_keys.node() != nodes[1] {
-                crate::object::canonical_keys::broken_seed_image(
-                    "the function family key lists are not on the band's family nodes",
-                );
-            }
+        if let Some(nodes) = banded
+            && (keys.node() != nodes[0] || ctor_keys.node() != nodes[1])
+        {
+            crate::object::canonical_keys::broken_seed_image(
+                "the function family key lists are not on the band's family nodes",
+            );
         }
         let verify = banded.is_some() && crate::object::canonical_keys::seed_image_verifies();
         let mut inner = self.inner.borrow_mut();
@@ -1452,12 +1452,10 @@ impl ShapeTable {
             let keys = if ctor { ctor_keys } else { keys };
             if banded.is_some() {
                 let keyed = row.summary | perry_abi::builtin_records::family_keys_summary(ctor);
-                if verify {
-                    if let Some(what) = keyed_family_differs(&inner, row, keys, keyed) {
-                        crate::object::canonical_keys::broken_seed_image(&format!(
-                            "a band-keyed family record differs from the computed one: {what}"
-                        ));
-                    }
+                if verify && let Some(what) = keyed_family_differs(&inner, row, keys, keyed) {
+                    crate::object::canonical_keys::broken_seed_image(&format!(
+                        "a band-keyed family record differs from the computed one: {what}"
+                    ));
                 }
                 self.key_banded_function_shape(&mut inner, row, keys, keyed);
             } else {
@@ -1686,10 +1684,10 @@ const _: () = assert!(SHAPE_ID_KIND_MIXED << SHAPE_ID_KIND_SHIFT == SHAPE_ID_KIN
 /// One granule of each kind.
 const SHAPE_ID_KIND_GROUP: u32 = 4 << SHAPE_ID_KIND_SHIFT;
 const _: () = assert!(STATIC_SHAPE_ID_END - SHAPE_ID_BASE <= 1 << SHAPE_ID_KIND_SHIFT);
-const _: () = assert!(SHAPE_ID_BASE % SHAPE_ID_KIND_GROUP == 0);
-const _: () = assert!(SITE_SHAPE_ID_END % SHAPE_ID_KIND_GROUP == 0);
-const _: () = assert!(EXOTIC_SHAPE_ID_BASE % SHAPE_ID_KIND_GROUP == 0);
-const _: () = assert!(SHAPE_ID_END % SHAPE_ID_KIND_GROUP == 0);
+const _: () = assert!(SHAPE_ID_BASE.is_multiple_of(SHAPE_ID_KIND_GROUP));
+const _: () = assert!(SITE_SHAPE_ID_END.is_multiple_of(SHAPE_ID_KIND_GROUP));
+const _: () = assert!(EXOTIC_SHAPE_ID_BASE.is_multiple_of(SHAPE_ID_KIND_GROUP));
+const _: () = assert!(SHAPE_ID_END.is_multiple_of(SHAPE_ID_KIND_GROUP));
 
 /// May ShapeId `id` hold a record of identity `proto_id`? The id's kind is
 /// the identity's for every kind a reader trusts without the record (plain,
@@ -1972,7 +1970,6 @@ fn static_shape_id_refused_abort(requested: ShapeId, proto_id: u64) -> ! {
 /// (as the typed install does): generated code compares against the id as an
 /// immediate, and a counter fallback would leave it naming whatever else
 /// holds it in this agent.
-#[allow(clippy::too_many_arguments)]
 #[cfg_attr(feature = "shape-mint-diag", track_caller)]
 pub(crate) fn shape_descriptor_ensure_with_holes(
     keys: impl Into<ShapeKeys>,
@@ -2011,7 +2008,6 @@ pub(crate) fn shape_descriptor_ensure_with_holes(
 /// (charter step 5, T1: `Any` or `F64` lanes, part of the content), so it is
 /// adopted for a rep with no deprecated lane; a request of it with a
 /// deprecated lane is refused (and aborts): no birth is born deprecated.
-#[allow(clippy::too_many_arguments)]
 #[cfg_attr(feature = "shape-mint-diag", track_caller)]
 #[inline(always)]
 pub(crate) fn shape_descriptor_ensure_with_rep(
@@ -2064,7 +2060,6 @@ pub(crate) fn shape_descriptor_ensure_with_rep(
 /// The id of the indexed record with exactly these facts, if the identity
 /// table holds one. Probe only: never mints (the lookup half of
 /// [`shape_descriptor_intern_with_rep`]).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn shape_descriptor_find_with_rep(
     keys: impl Into<ShapeKeys>,
     logical_key_count: u32,
@@ -2173,7 +2168,6 @@ pub(crate) fn shape_descriptor_kind_twin(
 /// `requested` is the static id of these facts, exactly as for
 /// [`shape_descriptor_ensure_with_rep`]; a re-intern of a live record's facts
 /// names none.
-#[allow(clippy::too_many_arguments)]
 #[cfg_attr(feature = "shape-mint-diag", track_caller)]
 pub(crate) fn shape_descriptor_intern_with_rep(
     keys: impl Into<ShapeKeys>,
@@ -2213,7 +2207,6 @@ pub(crate) fn shape_descriptor_intern_with_rep(
 
 /// The exact shape mint for an optional set of static ConstFn body facts.
 /// Existing callers use the wrapper above and preserve their old identity.
-#[allow(clippy::too_many_arguments)]
 #[cfg_attr(feature = "shape-mint-diag", track_caller)]
 pub(crate) fn shape_descriptor_intern_with_special(
     keys: impl Into<ShapeKeys>,
@@ -2253,7 +2246,6 @@ pub(crate) fn shape_descriptor_intern_with_special(
 /// Only a body-aware static birth/seed may admit a requested ConstFn id.
 /// The ordinary interner above keeps refusing it even if a caller passes a
 /// requested id. All other validation and by-facts interning is shared.
-#[allow(clippy::too_many_arguments)]
 #[cfg_attr(feature = "shape-mint-diag", track_caller)]
 fn shape_descriptor_intern_with_special_mode(
     keys: impl Into<ShapeKeys>,
@@ -2424,7 +2416,6 @@ fn shape_descriptor_intern_with_special_mode(
 /// the id, then publish the record and its accelerators. Out of line, so the
 /// hit path (hash, bucket probe, facts compare) stays small enough to keep its
 /// helpers inline: the identity table answers nearly every intern there.
-#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn shape_descriptor_mint_fresh(
     facts: u64,
@@ -3402,7 +3393,6 @@ pub(crate) fn class_birth_shape_ensure(
 /// Body-aware final-shape mint. This mints facts only; callers must never
 /// stamp its result on an allocation with uninitialized closure slots.
 /// A seed and post-construction finalizer enter with identical facts.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn final_shape_ensure_constfn(
     keys: impl Into<ShapeKeys>,
     key_count: u32,
@@ -3621,7 +3611,6 @@ const REGION_GUARD_SLOT_BITS: u32 = 6;
 /// A layout whose keys may hold the hole sets
 /// [`REGION_LOOP_WORD_PRESENCE_TEST`]: the guard then tests each key's slot.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub extern "C" fn js_region_loop_pack(
     shape_id: u32,
     n: u32,
@@ -4470,11 +4459,11 @@ pub(crate) unsafe fn publish_object_live_slot_count_rep(
         return LayoutWord(0);
     }
     let predecessor = object_shape_descriptor(obj);
-    if let Some(current) = predecessor {
-        if current.live_inline_slot_count == live_inline_slot_count {
-            debug_assert_object_shape_parity(obj);
-            return LayoutWord(object_shape_stamp(obj).0);
-        }
+    if let Some(current) = predecessor
+        && current.live_inline_slot_count == live_inline_slot_count
+    {
+        debug_assert_object_shape_parity(obj);
+        return LayoutWord(object_shape_stamp(obj).0);
     }
     match predecessor {
         // Charter step 5: a bound change moves no slot, so the predecessor's
@@ -4935,10 +4924,7 @@ pub(crate) unsafe fn learn_object_constfn_lanes(
     let mut added = false;
     for slot in 0..lanes {
         let bits = read(slot);
-        let existing = current
-            .constfn_infos()
-            .iter()
-            .find(|i| u32::from(i.slot) == slot);
+        let existing = current.constfn_infos().iter().find(|i| i.slot == slot);
         let info = super::field_rep_store::constfn_store_info(bits);
         match (existing, info) {
             (Some(e), Some(info)) if e.info == info => infos.push(*e),
@@ -5345,9 +5331,9 @@ pub(crate) fn fresh_unique_proto_id() -> u64 {
 /// synthetic id (`Object.create`, an ES5 constructor), whose prototype is an
 /// ordinary object.
 fn vtable_class(class_id: u32) -> u32 {
-    if class_id == 0
-        || class_id >= crate::object::class_registry::prototype_objects::SYNTHETIC_CLASS_ID_BASE
-    {
+    // From `SHAPE_ID_BASE` up a word 0 is a holder id (a class's prototype
+    // object, an instance of no class) or a synthetic or native id.
+    if class_id == 0 || class_id >= SHAPE_ID_BASE {
         return 0;
     }
     // The descriptor's compiler-owned role precedes the first shape birth.
@@ -5709,7 +5695,7 @@ pub(crate) unsafe fn object_proto_id_for(
         // prototype (runtime wiring of a native-base subclass instance) has
         // exactly the prototype its class implies: the class identity, so it
         // shares its class's shapes and its class surface stays exact. A
-        // declaration prototype is an object of its own class
+        // declaration prototype carries its class's holder id
         // (`class_decl_prototype_value`), so only such a prototype can be
         // it: the registry is asked only then.
         if class != 0 && bits_name_object_of_class(recorded, class) {
@@ -5754,7 +5740,9 @@ pub(crate) unsafe fn object_proto_id_for(
     PROTO_ID_DEFAULT
 }
 
-/// Do `bits` name a live ordinary object whose class id is `class`?
+/// Do `bits` name a live ordinary object that carries class `class`'s holder
+/// id: the word its prototype object is born with
+/// (`class_registry::holder_id`)?
 ///
 /// # Safety
 /// `bits` are a recorded [[Prototype]] word.
@@ -5768,7 +5756,8 @@ unsafe fn bits_name_object_of_class(bits: u64, class: u32) -> bool {
     matches!(
         crate::value::addr_class::try_read_gc_header(addr),
         Some(header) if crate::gc_type_is_object!(header.obj_type)
-            && (*(addr as *const crate::object::ObjectHeader)).class_id == class
+            && (*(addr as *const crate::object::ObjectHeader)).class_id
+                == crate::object::class_registry::holder_id(class)
     )
 }
 
@@ -6270,10 +6259,10 @@ unsafe fn consult_shape_index(
             continue;
         }
         let v = crate::JSValue::from_bits((*slots.add(i as usize)).to_bits());
-        if let Some(stored) = crate::string::js_string_key_bytes(v, &mut sso) {
-            if stored == key_bytes {
-                found = Some(found.map_or(i, |prev| prev.max(i)));
-            }
+        if let Some(stored) = crate::string::js_string_key_bytes(v, &mut sso)
+            && stored == key_bytes
+        {
+            found = Some(found.map_or(i, |prev| prev.max(i)));
         }
     }
     if let Some(i) = found {
@@ -7217,7 +7206,6 @@ pub(crate) fn publish_static_record(
     }
     Ok(published)
 }
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn intern_static_layout(
     keys: impl Into<ShapeKeys>,
     count: u32,

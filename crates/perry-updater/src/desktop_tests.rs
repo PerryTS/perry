@@ -96,6 +96,45 @@ fn rollback_with_armed_marker_never_deletes_the_backup() {
 
 #[test]
 #[cfg(any(target_os = "macos", target_os = "linux"))]
+fn rollback_that_ended_before_the_swap_is_done_by_the_next_one() {
+    for bundle in [false, cfg!(target_os = "macos")] {
+        let (_dir, target, stage, prev) = protocol_fixture(bundle);
+        assert!(install_with(&stage, &target, &mut publish_path));
+        let marker = format!("{prev}.rollback");
+        std::fs::write(&marker, file_identity(&prev)).unwrap();
+
+        assert!(perform_rollback_with(&target, &mut publish_path));
+        assert_eq!(read_version(&target, bundle), b"old");
+        assert!(!std::path::Path::new(&marker).exists());
+    }
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn rollback_that_ended_after_the_swap_is_not_undone() {
+    let (_dir, target, stage, prev) = protocol_fixture(true);
+    assert!(install_with(&stage, &target, &mut publish_path));
+    std::fs::write(format!("{prev}.rollback"), file_identity(&prev)).unwrap();
+    publish_path(&prev, &target).unwrap();
+
+    assert!(perform_rollback_with(&target, &mut publish_path));
+    assert_eq!(read_version(&target, true), b"old");
+}
+
+#[test]
+fn an_appimage_is_the_program_only_from_inside_its_mount() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mount = root.join("mount");
+    std::fs::create_dir(&mount).unwrap();
+    let name = mount.to_str().unwrap();
+    assert!(is_inside(&mount.join("usr/bin/app"), name));
+    assert!(!is_inside(&root.join("app"), name));
+    assert!(!is_inside(&mount.join("app"), ""));
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn install_clears_armed_rollback_marker() {
     let (_dir, target, stage, _prev) = protocol_fixture(false);
     let marker = format!("{}.prev.rollback", target);

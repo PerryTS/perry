@@ -294,10 +294,11 @@ impl Model {
             // leaves the observation layer.
             if !self.obsbirth_off {
                 let own = base[slot as usize];
-                if let Some(&o) = s.orig.get(slot as usize) {
-                    if o != NO_NODE && o != own {
-                        self.edge(own, o);
-                    }
+                if let Some(&o) = s.orig.get(slot as usize)
+                    && o != NO_NODE
+                    && o != own
+                {
+                    self.edge(own, o);
                 }
             }
             // With R-ARGS-RUN off: R-ARGS-BIRTH's own born token beside the
@@ -448,10 +449,10 @@ impl Model {
         // token is a template's is fixed at generation: the answer for an
         // id stands.
         let id = self.nodes[r as usize].pts.set_id();
-        if let (Some(id), Some(&(at, found))) = (id, self.rest_template_memo.get(&f)) {
-            if at == id {
-                return found;
-            }
+        if let (Some(id), Some(&(at, found))) = (id, self.rest_template_memo.get(&f))
+            && at == id
+        {
+            return found;
         }
         let found = self.nodes[r as usize].pts.min_where(
             |t| matches!(self.toks[t as usize], TokKind::Obj(tm, NO_CTX) if self.call_filled(tm)),

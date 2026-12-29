@@ -1023,13 +1023,13 @@ fn match_element_shape_versioned_loop(
     // it produces is read by every statement after it, and a read BEFORE it
     // would see a value the preheader bounded but the commit protocol does not
     // describe.
-    if let Some(first) = rest.first() {
-        if let Some(matched) = super::element_shape_carried::match_carried_update(
+    if let Some(first) = rest.first()
+        && let Some(matched) = super::element_shape_carried::match_carried_update(
             ctx, first, counter_id, condition?, update, body,
-        ) {
-            carried = Some(matched);
-            rest = &rest[1..];
-        }
+        )
+    {
+        carried = Some(matched);
+        rest = &rest[1..];
     }
 
     // (2)/(3)/(4-alias) The leading virtual binding.
@@ -1188,10 +1188,9 @@ fn match_element_shape_versioned_loop(
         local_id,
         modulus_id,
     } = index
+        && (modulus_id == array_id || modulus_id == *acc_id || local_id == array_id)
     {
-        if modulus_id == array_id || modulus_id == *acc_id || local_id == array_id {
-            return None;
-        }
+        return None;
     }
     // #10185: a matched recurrence whose value nothing subscripts with would
     // still have its `LocalSet` lowered generically — a `frem` libcall inside

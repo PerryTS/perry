@@ -236,26 +236,26 @@ fn definitions(
             && ts.get(i + 1).is_some_and(|t| t.text == "!")
             && ts.get(i + 2).is_some_and(|t| t.text == "{")
             && ts.get(i + 3).is_some_and(|t| t.text == "module_provider")
+            && let Some(end) = matching(ts, i + 2)
         {
-            if let Some(end) = matching(ts, i + 2) {
-                definitions(&ts[i + 4..end], file, prefix, symbols);
-                i = end + 1;
-                item_start = i;
-                continue;
-            }
+            definitions(&ts[i + 4..end], file, prefix, symbols);
+            i = end + 1;
+            item_start = i;
+            continue;
         }
-        if ts[i].text == "mod" && ts.get(i + 2).is_some_and(|t| t.text == "{") {
-            if let Some(end) = matching(ts, i + 2) {
-                definitions(
-                    &ts[i + 3..end],
-                    file,
-                    &format!("{prefix}::{}", ts[i + 1].text),
-                    symbols,
-                );
-                i = end + 1;
-                item_start = i;
-                continue;
-            }
+        if ts[i].text == "mod"
+            && ts.get(i + 2).is_some_and(|t| t.text == "{")
+            && let Some(end) = matching(ts, i + 2)
+        {
+            definitions(
+                &ts[i + 3..end],
+                file,
+                &format!("{prefix}::{}", ts[i + 1].text),
+                symbols,
+            );
+            i = end + 1;
+            item_start = i;
+            continue;
         }
         if ts[i].text == "fn" && ts.get(i + 2).is_some_and(|t| t.text == "(") {
             let name = ts[i + 1].text;
@@ -277,12 +277,12 @@ fn definitions(
                 });
             }
         }
-        if ts[i].text == "{" {
-            if let Some(end) = matching(ts, i) {
-                i = end + 1;
-                item_start = i;
-                continue;
-            }
+        if ts[i].text == "{"
+            && let Some(end) = matching(ts, i)
+        {
+            i = end + 1;
+            item_start = i;
+            continue;
         }
         if ts[i].text == ";" {
             item_start = i + 1;

@@ -19,10 +19,10 @@ fn facts_file(src: &str, file: &str) -> ProgramFacts {
 
 fn find_let(ss: &[perry_hir::Stmt], name: &str, out: &mut Vec<u32>) {
     for s in ss {
-        if let perry_hir::Stmt::Let { id, name: n, .. } = s {
-            if n == name {
-                out.push(*id);
-            }
+        if let perry_hir::Stmt::Let { id, name: n, .. } = s
+            && n == name
+        {
+            out.push(*id);
         }
         crate::r#gen::webs::for_child_stmts(s, &mut |c| {
             find_let(std::slice::from_ref(c), name, out)

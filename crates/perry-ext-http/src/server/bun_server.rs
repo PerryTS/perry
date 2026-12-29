@@ -541,7 +541,7 @@ fn give_up(fetch: &FetchRequest, answer: f64) {
         reaction(perry_ffi::js_function_info!(late_failure, 1; with_flags(perry_ffi::FN_BUILTIN)));
     unsafe {
         js_promise_then(
-            JsValue::from_bits(answer.get().to_bits()).as_pointer::<Promise>() as *mut Promise,
+            JsValue::from_bits(answer.get().to_bits()).as_pointer::<Promise>(),
             fulfilled.get() as *mut RawClosureHeader,
             rejected.get() as *mut RawClosureHeader,
         );
@@ -989,7 +989,7 @@ unsafe extern "C" fn stopped(closure: *const RawClosureHeader, _: perry_ffi::JsT
     unsafe {
         let promise = perry_ffi::closure_capture_f64(closure, 0);
         js_promise_resolve(
-            JsValue::from_bits(promise.to_bits()).as_pointer::<Promise>() as *mut Promise,
+            JsValue::from_bits(promise.to_bits()).as_pointer::<Promise>(),
             undefined,
         );
     }

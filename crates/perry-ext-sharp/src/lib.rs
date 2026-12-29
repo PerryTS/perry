@@ -141,14 +141,12 @@ impl SharpHandle {
 /// when absent or unreadable.
 fn read_exif_orientation(bytes: &[u8]) -> u8 {
     let mut cursor = std::io::Cursor::new(bytes);
-    if let Ok(exif) = exif::Reader::new().read_from_container(&mut cursor) {
-        if let Some(field) = exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY) {
-            if let Some(v) = field.value.get_uint(0) {
-                if (1..=8).contains(&v) {
-                    return v as u8;
-                }
-            }
-        }
+    if let Ok(exif) = exif::Reader::new().read_from_container(&mut cursor)
+        && let Some(field) = exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY)
+        && let Some(v) = field.value.get_uint(0)
+        && (1..=8).contains(&v)
+    {
+        return v as u8;
     }
     1
 }
@@ -808,9 +806,8 @@ pub unsafe extern "C" fn js_sharp_to_file(
                         let size = bytes.len() as u64;
                         promise.resolve_with(move || {
                             let record_roots = perry_ffi::TransientRootScope::enter();
-                            let obj = perry_ffi::runtime_layouts::RECORD_F30_0::rooted_record(
-                                &record_roots,
-                            );
+                            let obj = perry_ffi::runtime_layouts::RECORD_F30_0
+                                .rooted_record(&record_roots);
                             obj.set(0, JsValue::from_string_ptr(alloc_string(&format).as_raw()));
                             obj.set(1, JsValue::from_number(width as f64));
                             obj.set(2, JsValue::from_number(height as f64));
@@ -877,7 +874,7 @@ pub extern "C" fn js_sharp_metadata(handle: Handle) -> *mut Promise {
             let space = space.to_string();
             promise.resolve_with(move || {
                 let record_roots = perry_ffi::TransientRootScope::enter();
-                let obj = perry_ffi::runtime_layouts::RECORD_F31_0::rooted_record(&record_roots);
+                let obj = perry_ffi::runtime_layouts::RECORD_F31_0.rooted_record(&record_roots);
                 unsafe {
                     obj.set(0, JsValue::from_string_ptr(alloc_string(&format).as_raw()));
                     obj.set(1, JsValue::from_number(width as f64));
@@ -1163,7 +1160,7 @@ mod static_record_layout_tests {
         perry_ffi::initialize_runtime_fixture();
         let roots = perry_ffi::TransientRootScope::enter();
         let record =
-            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F30_0::alloc_record() as i64);
+            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F30_0.alloc_record() as i64);
         for slot in 0..5 {
             assert_eq!(
                 unsafe {
@@ -1177,7 +1174,7 @@ mod static_record_layout_tests {
             );
         }
         let record =
-            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F31_0::alloc_record() as i64);
+            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F31_0.alloc_record() as i64);
         for slot in 0..6 {
             assert_eq!(
                 unsafe {

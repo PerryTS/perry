@@ -46,7 +46,7 @@ pub(super) fn solve(
                 i.specifiers.clear();
                 i.is_native = false;
                 i.type_only = true;
-                i.resolved_path = p.strip_prefix("./").map(|s| format!("{s}"));
+                i.resolved_path = p.strip_prefix("./").map(|s| s.to_string());
                 hir.imports.push(i);
             }
         }

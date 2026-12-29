@@ -821,10 +821,10 @@ pub(crate) fn class_chain_reaches(start: u32, want: u32) -> bool {
         if depth > 64 {
             return false;
         }
-        if let Some(gid) = crate::object::class_generic_origin(cur) {
-            if gid == want || class_chain_reaches_parents_only(gid, want, depth + 1) {
-                return true;
-            }
+        if let Some(gid) = crate::object::class_generic_origin(cur)
+            && (gid == want || class_chain_reaches_parents_only(gid, want, depth + 1))
+        {
+            return true;
         }
         match get_parent_class_id(cur) {
             Some(pid) if pid != 0 && pid != cur => cur = pid,
@@ -877,7 +877,6 @@ fn subclass_of_builtin_reaches(value: f64, class_id: u32) -> bool {
 /// Check if a value is an instance of a class with the given class_id
 /// Walks the inheritance chain to check parent classes
 /// Returns NaN-boxed TAG_TRUE / TAG_FALSE so the result identifies as a boolean.
-
 #[cfg(test)]
 mod null_lhs_tests {
     use super::*;

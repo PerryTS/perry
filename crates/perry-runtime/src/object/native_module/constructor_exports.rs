@@ -29,6 +29,11 @@ pub(super) fn installed_is_constructor_export(module: &str, property: &str) -> b
         return true;
     }
 
+    // `hash.constructor`: node's `Hash` behind the deprecated `crypto.Hash`.
+    if module == "crypto" && matches!(property, "#Hash" | "#Hmac") {
+        return true;
+    }
+
     if !is_native_module_callable_export(module, property) {
         return false;
     }

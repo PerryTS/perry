@@ -32882,10 +32882,6 @@ msgstr "[`perf_hooks`](#perf_hooks)"
 msgid "[`perry`](#perry)"
 msgstr "[`perry`](#perry)"
 
-#: src/api/reference.md:64
-msgid "[`perry/ads`](#perryads)"
-msgstr "[`perry/ads`](#perryads)"
-
 #: src/api/reference.md:65
 msgid "[`perry/audio`](#perryaudio)"
 msgstr "[`perry/audio`](#perryaudio)"
@@ -38525,38 +38521,6 @@ msgstr "`embeddedFiles`  モジュール"
 msgid "`readEmbedded` — module"
 msgstr "`readEmbedded`  モジュール"
 
-#: src/api/reference.md:2134 src/native-libraries/governance.md:33
-msgid "`perry/ads`"
-msgstr "`perry/ads`"
-
-#: src/api/reference.md:2138
-msgid "`js_ads_banner_create` — module"
-msgstr "`js_ads_banner_create` — モジュール"
-
-#: src/api/reference.md:2139
-msgid "`js_ads_banner_destroy` — module"
-msgstr "`js_ads_banner_destroy` — モジュール"
-
-#: src/api/reference.md:2140
-msgid "`js_ads_interstitial_load` — module"
-msgstr "`js_ads_interstitial_load` — モジュール"
-
-#: src/api/reference.md:2141
-msgid "`js_ads_interstitial_show` — module"
-msgstr "`js_ads_interstitial_show` — モジュール"
-
-#: src/api/reference.md:2142
-msgid "`js_ads_request_consent` — module"
-msgstr "`js_ads_request_consent`  モジュール"
-
-#: src/api/reference.md:2143
-msgid "`js_ads_rewarded_load` — module"
-msgstr "`js_ads_rewarded_load` — モジュール"
-
-#: src/api/reference.md:2144
-msgid "`js_ads_rewarded_show` — module"
-msgstr "`js_ads_rewarded_show` — モジュール"
-
 #: src/api/reference.md:2146
 msgid "`perry/audio`"
 msgstr "`perry/audio`"
@@ -39576,11 +39540,6 @@ msgstr "`waitUntilExit` — インスタンス _(クラス: `TuiApp`)_"
 #: src/api/reference.md:2493
 msgid "`write` — instance _(class: `TuiStdout`)_"
 msgstr "`write` — インスタンス _(クラス: `TuiStdout`)_"
-
-#: src/api/reference.md:2499
-#, fuzzy
-msgid "`AdBanner` — module"
-msgstr "`Spinner` — モジュール"
 
 #: src/api/reference.md:2500
 msgid "`App` — module"
@@ -48752,10 +48711,6 @@ msgid "Current status"
 msgstr "現状"
 
 #: src/native-libraries/governance.md:33
-msgid "`perry-ext-ads`"
-msgstr "`perry-ext-ads`"
-
-#: src/native-libraries/governance.md:33
 msgid "Obsolete integration"
 msgstr "時代遅れの統合"
 
@@ -55606,14 +55561,8 @@ msgstr "`PERRY_GC_PROTECT_FROMSPACE=1`"
 msgid "Compacts the heap when the program is idle."
 msgstr ""
 
-#: src/contributing/environment-variables.md:696
-#, fuzzy
-msgid "`PERRY_GC_IDLE_COMPACT_BLOCKS`"
-msgstr "`PERRY_GC_FROMSPACE_SCAN_ABORT=1`"
-
-#: src/contributing/environment-variables.md:696
-msgid "Chooses whole blocks for that."
-msgstr ""
+#~ msgid "`PERRY_GC_IDLE_COMPACT_BLOCKS`"
+#~ msgstr "`PERRY_GC_FROMSPACE_SCAN_ABORT=1`"
 
 #: src/contributing/environment-variables.md:697
 #, fuzzy
@@ -55633,14 +55582,8 @@ msgstr "`PERRY_GC_DIAG=1`"
 msgid "Does a full collection in small steps."
 msgstr ""
 
-#: src/contributing/environment-variables.md:699
-#, fuzzy
-msgid "`PERRY_GC_MALLOC_PURGE`"
-msgstr "`PERRY_GC_TRACE=1`"
-
-#: src/contributing/environment-variables.md:699
-msgid "Hands free memory back to the system after a collection."
-msgstr ""
+#~ msgid "`PERRY_GC_MALLOC_PURGE`"
+#~ msgstr "`PERRY_GC_TRACE=1`"
 
 #: src/contributing/environment-variables.md:700
 #, fuzzy
@@ -55661,14 +55604,8 @@ msgstr "`PERRY_GC_DIAG=1`"
 msgid "Compacts old objects."
 msgstr "配列とオブジェクト"
 
-#: src/contributing/environment-variables.md:702
-#, fuzzy
-msgid "`PERRY_GC_PAGE_CLASS_TABLE`"
-msgstr "`PERRY_GC_FROMSPACE_SCAN_ABORT=1`"
-
-#: src/contributing/environment-variables.md:702
-msgid "Finds the kind of a memory page in a table."
-msgstr ""
+#~ msgid "`PERRY_GC_PAGE_CLASS_TABLE`"
+#~ msgstr "`PERRY_GC_FROMSPACE_SCAN_ABORT=1`"
 
 #: src/contributing/environment-variables.md:703
 #, fuzzy

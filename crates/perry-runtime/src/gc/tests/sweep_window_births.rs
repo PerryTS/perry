@@ -31,7 +31,7 @@ fn old_string() -> usize {
 fn mark(users: &[usize]) {
     for &user in users {
         let (header, _) = old_test_header_and_size(user);
-        unsafe { crate::gc::mark_state::set_marked(header as *mut GcHeader) };
+        unsafe { crate::gc::mark_state::set_marked(header) };
     }
 }
 

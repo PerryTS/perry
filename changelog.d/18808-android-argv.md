@@ -1,0 +1,1 @@
+`process.argv` always starts with `execPath` and the entry path, as in Node, also when the host hands the runtime no arguments: the Android and HarmonyOS library entries, which the JNI bridge and the ArkTS shim call without argc/argv, got an empty array (#17133).

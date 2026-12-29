@@ -216,11 +216,11 @@ pub(crate) extern "C" fn cp_method_kill(
     // reactor registry key set by `spawn`. Returns true when the signal was
     // delivered (Node's `kill()` returns a boolean), and only then `killed` is
     // set, by signal 0 too.
-    if let Some(handle) = cp_handle_of(this.get_nanbox_f64()) {
-        if reactor::cp_live_kill_signal(handle, signal) {
-            cp_set_field(this.get_nanbox_f64(), b"killed", TAG_TRUE_F64);
-            return TAG_TRUE_F64;
-        }
+    if let Some(handle) = cp_handle_of(this.get_nanbox_f64())
+        && reactor::cp_live_kill_signal(handle, signal)
+    {
+        cp_set_field(this.get_nanbox_f64(), b"killed", TAG_TRUE_F64);
+        return TAG_TRUE_F64;
     }
     TAG_FALSE_F64
 }
@@ -290,11 +290,11 @@ pub(crate) extern "C" fn cp_method_remove_all_listeners(
         if !keys.is_null() {
             let n = crate::array::js_array_length(keys);
             for i in 0..n {
-                if let Some(k) = cp_value_to_string(crate::array::js_array_get_f64(keys, i)) {
-                    if k.as_bytes().starts_with(b"__cpL_") {
-                        let empty = crate::array::js_array_alloc(0);
-                        cp_set_field(this, k.as_bytes(), cp_box_ptr(empty as *const u8));
-                    }
+                if let Some(k) = cp_value_to_string(crate::array::js_array_get_f64(keys, i))
+                    && k.as_bytes().starts_with(b"__cpL_")
+                {
+                    let empty = crate::array::js_array_alloc(0);
+                    cp_set_field(this, k.as_bytes(), cp_box_ptr(empty as *const u8));
                 }
             }
         }
@@ -478,10 +478,8 @@ pub(crate) extern "C" fn cp_method_stdin_write(
             );
         }
     }
-    if !callback_queued {
-        if let Some(callback) = callback {
-            cp_defer_stream_callback(callback.get_nanbox_f64());
-        }
+    if !callback_queued && let Some(callback) = callback {
+        cp_defer_stream_callback(callback.get_nanbox_f64());
     }
     result
 }

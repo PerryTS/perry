@@ -184,12 +184,11 @@ fn has_file_with_prefix(dir: &Path, prefixes: &[&str]) -> bool {
             continue;
         };
         for prefix in prefixes {
-            if name.starts_with(prefix) {
-                if let Ok(meta) = entry.metadata() {
-                    if meta.is_file() {
-                        return true;
-                    }
-                }
+            if name.starts_with(prefix)
+                && let Ok(meta) = entry.metadata()
+                && meta.is_file()
+            {
+                return true;
             }
         }
     }
@@ -198,7 +197,7 @@ fn has_file_with_prefix(dir: &Path, prefixes: &[&str]) -> bool {
 
 /// Classic two-row Levenshtein implementation. O(n·m) time, O(min(n,m))
 /// space. Plenty fast for package names (single-digit char counts).
-fn levenshtein(a: &str, b: &str) -> usize {
+pub(crate) fn levenshtein(a: &str, b: &str) -> usize {
     if a == b {
         return 0;
     }

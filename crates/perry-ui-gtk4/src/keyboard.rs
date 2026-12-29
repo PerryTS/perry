@@ -108,23 +108,23 @@ fn gdk_name_to_keycode(name: &str) -> KeyCode {
     }
 
     // F1..F20.
-    if let Some(rest) = name.strip_prefix('F') {
-        if let Ok(n) = rest.parse::<u16>() {
-            if (1..=12).contains(&n) {
-                return KeyCode(36 + n);
-            }
-            if (13..=20).contains(&n) {
-                return KeyCode(62 + n);
-            }
+    if let Some(rest) = name.strip_prefix('F')
+        && let Ok(n) = rest.parse::<u16>()
+    {
+        if (1..=12).contains(&n) {
+            return KeyCode(36 + n);
+        }
+        if (13..=20).contains(&n) {
+            return KeyCode(62 + n);
         }
     }
 
     // Numpad: GDK uses "KP_0".."KP_9", "KP_Decimal", "KP_Enter", "KP_Add", etc.
     if let Some(rest) = name.strip_prefix("KP_") {
-        if rest.len() == 1 {
-            if let Some(d) = rest.chars().next().and_then(|c| c.to_digit(10)) {
-                return KeyCode(83 + d as u16);
-            }
+        if rest.len() == 1
+            && let Some(d) = rest.chars().next().and_then(|c| c.to_digit(10))
+        {
+            return KeyCode(83 + d as u16);
         }
         return KeyCode(match rest {
             "Decimal" => 93,

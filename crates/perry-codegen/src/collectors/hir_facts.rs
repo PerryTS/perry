@@ -22,14 +22,8 @@ pub(crate) struct TypeFacts {
     pub bounds: BoundsFacts,
     pub alias_noalias: AliasNoAliasFacts,
     pub escape: EscapeFacts,
-    // #854: in-progress native-region fact subgraph; populated by the collector
-    // (Debug field) but not yet consumed by a codegen pass.
-    #[allow(dead_code)]
     pub purity: PurityFacts,
     pub platform_constants: PlatformConstantFacts,
-    // #854: in-progress native-region fact subgraph; populated by the collector
-    // (Debug field) but not yet consumed by a codegen pass.
-    #[allow(dead_code)]
     pub shape_stability: ShapeStabilityFacts,
     pub materialization_hazards: MaterializationHazardFacts,
 }
@@ -214,9 +208,6 @@ pub(crate) struct EscapeFacts {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PurityFacts {
-    // #854: in-progress purity subgraph; populated (Debug field) but no codegen
-    // consumer reads it yet.
-    #[allow(dead_code)]
     pub pure_helper_function_ids: HashSet<u32>,
 }
 
@@ -227,9 +218,6 @@ pub(crate) struct PlatformConstantFacts {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ShapeStabilityFacts {
-    // #854: in-progress shape-stability subgraph; populated (Debug field) but no
-    // codegen consumer reads it yet.
-    #[allow(dead_code)]
     pub scalar_replaceable_object_locals: HashSet<u32>,
     /// Representation-selection Phase 3b: function-locals proven to hold
     /// exactly one object of a statically-immutable shape for their entire
@@ -557,7 +545,6 @@ impl TypeFacts {
 /// Some subgraphs still delegate to established focused collectors; this
 /// function is the single contract used by codegen entry points so new native
 /// consumers do not need to rediscover facts independently.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn collect_type_facts(
     stmts: &[Stmt],
     params: &[perry_hir::Param],
@@ -1064,7 +1051,6 @@ pub(crate) fn collect_type_facts(
     graph
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn collect_native_region_fact_graph(
     stmts: &[Stmt],
     params: &[perry_hir::Param],
@@ -1105,7 +1091,6 @@ pub(crate) fn collect_native_region_fact_graph(
 /// Variant carrying spec-ABI parameter facts (representation-selection Phase
 /// 2): `TaPtr` lengths unlock in-bounds proofs, while raw-i32 params seed the
 /// ordinary integer-local fixed point so derived index temps stay native.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn collect_native_region_fact_graph_with_spec_params(
     stmts: &[Stmt],
     params: &[perry_hir::Param],
@@ -2126,10 +2111,10 @@ impl ArrayFactCollector<'_> {
     }
 
     fn update_array_kind_for_local(&mut self, id: u32, observed: ArrayKindFact) {
-        if let Some(root) = self.tracked_array_root(id) {
-            if let Some(kind) = self.local_kinds.get_mut(&root) {
-                *kind = meet_array_kind(*kind, observed);
-            }
+        if let Some(root) = self.tracked_array_root(id)
+            && let Some(kind) = self.local_kinds.get_mut(&root)
+        {
+            *kind = meet_array_kind(*kind, observed);
         }
         if let Some(kind) = self.local_kinds.get_mut(&id) {
             *kind = meet_array_kind(*kind, observed);

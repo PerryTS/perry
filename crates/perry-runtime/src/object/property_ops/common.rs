@@ -53,11 +53,12 @@ pub(crate) fn value_display_string(value: f64) -> String {
         return String::new();
     }
     let nb = f64::from_bits(crate::value::STRING_TAG | (str_ptr as u64 & POINTER_MASK));
-    if let Some((ptr, len)) = crate::string::str_bytes_from_jsvalue(nb, &mut scratch) {
-        if !ptr.is_null() && len > 0 {
-            let bytes = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
-            return String::from_utf8_lossy(bytes).into_owned();
-        }
+    if let Some((ptr, len)) = crate::string::str_bytes_from_jsvalue(nb, &mut scratch)
+        && !ptr.is_null()
+        && len > 0
+    {
+        let bytes = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
+        return String::from_utf8_lossy(bytes).into_owned();
     }
     String::new()
 }
@@ -131,17 +132,17 @@ pub(crate) fn create_list_from_array_like(value: f64) -> Vec<f64> {
         // (`GC_HEADER_SIZE + 0x1000`) sits below every handle band and had
         // no other guard before the deref below -- a handle reached
         // `addr - GC_HEADER_SIZE` unconditionally.
-        if let Some(gc) = unsafe { crate::value::addr_class::try_read_gc_header(ptr) } {
-            if crate::gc_type_is_array!(gc.obj_type) {
-                let arr = ptr as *const crate::array::ArrayHeader;
-                let len = crate::array::js_array_length(arr) as usize;
-                let mut out = Vec::with_capacity(len);
-                for i in 0..len {
-                    let v = crate::array::js_array_get(arr, i as u32);
-                    out.push(f64::from_bits(v.bits()));
-                }
-                return out;
+        if let Some(gc) = unsafe { crate::value::addr_class::try_read_gc_header(ptr) }
+            && crate::gc_type_is_array!(gc.obj_type)
+        {
+            let arr = ptr as *const crate::array::ArrayHeader;
+            let len = crate::array::js_array_length(arr) as usize;
+            let mut out = Vec::with_capacity(len);
+            for i in 0..len {
+                let v = crate::array::js_array_get(arr, i as u32);
+                out.push(f64::from_bits(v.bits()));
             }
+            return out;
         }
     }
     if !reflect_value_is_object(value) {

@@ -491,7 +491,7 @@ fn the_guarded_property_receiver_store_guards_on_one_word_and_follows_a_stub_col
         "the probe must address the element relative to the live head:\n{probe}"
     );
     assert!(
-        probe.contains(&format!("icmp eq i64")) && probe.contains(crate::nanbox::TAG_HOLE_I64),
+        probe.contains("icmp eq i64") && probe.contains(crate::nanbox::TAG_HOLE_I64),
         "the probe must test the slot for TAG_HOLE:\n{probe}"
     );
 }

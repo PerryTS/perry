@@ -56,16 +56,12 @@ pub(super) type CollectedClosure = (
 pub(super) fn collect_closures_from_stmts(stmts: &[Stmt], out: &mut Vec<CollectedClosure>) {
     for stmt in stmts {
         match stmt {
-            Stmt::Let { init, .. } => {
-                if let Some(e) = init {
-                    collect_closures_from_expr(e, out);
-                }
+            Stmt::Let { init: Some(e), .. } => {
+                collect_closures_from_expr(e, out);
             }
             Stmt::Expr(e) | Stmt::Throw(e) => collect_closures_from_expr(e, out),
-            Stmt::Return(e, _) => {
-                if let Some(e) = e {
-                    collect_closures_from_expr(e, out);
-                }
+            Stmt::Return(Some(e), _) => {
+                collect_closures_from_expr(e, out);
             }
             Stmt::If {
                 condition,

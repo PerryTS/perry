@@ -115,11 +115,11 @@ pub(super) fn analyze(
         Vec::new()
     };
     // Object model step 3: prototype slots written once are constants.
-    let proto_census = super::super::foreign_native_census::census(&ctx).into_owned();
+    let proto_census = super::super::foreign_native_census::census(ctx).into_owned();
     super::super::foreign_native_census::report(&proto_census);
     perry_codegen::set_program_proto_census(Some(proto_census));
     perry_codegen::set_program_growing_strings_off(
-        super::super::foreign_native_census::may_decode_values(&ctx),
+        super::super::foreign_native_census::may_decode_values(ctx),
     );
     // Object model §3.6: the program's export facts (constant keys, literal
     // keys) that prototype images in importing modules read.
@@ -152,7 +152,7 @@ pub(super) fn analyze(
     // hook and calls only for modules it routes to that wrapper, exactly the
     // wrappers the linker links. A module it leaves without any provider is a
     // compile error, not a call that fails at run time.
-    optimized_libs::check_native_providers(&ctx)?;
+    optimized_libs::check_native_providers(ctx)?;
     perry_codegen::set_program_native_routing(ctx.native_routing.clone());
     if program_has_worker && verbose > 0 {
         eprintln!(
@@ -162,7 +162,7 @@ pub(super) fn analyze(
     }
 
     let non_entry_module_names: Vec<String> =
-        topo_sort_non_entry_modules(&ctx, &entry_path, format, verbose);
+        topo_sort_non_entry_modules(ctx, &entry_path, format, verbose);
     // #10428/#10429: every program module the routing decision serves from a
     // wrapper with an install hook (net, http/https/http2 normally; only net
     // with PERRY_DISABLE_WELL_KNOWN=1) gets that hook called from the entry
@@ -172,7 +172,7 @@ pub(super) fn analyze(
     // (`well_known_iteration_set`): `tls.connect` is perry-ext-net's.
     // A `child_process` import links perry-ext-net without calling its hook
     // here: the runtime installs it at the first pipe socket.
-    let program_modules = optimized_libs::program_module_set(&ctx);
+    let program_modules = optimized_libs::program_module_set(ctx);
     let mut native_provider_installs: Vec<String> = ctx
         .native_routing
         .wrapper_install_hooks(program_modules.iter().map(String::as_str));
@@ -182,7 +182,7 @@ pub(super) fn analyze(
     if native_provider_installs
         .iter()
         .any(|hook| hook == "js_ext_net_nm_install")
-        && optimized_libs::reaches_tls(&ctx)
+        && optimized_libs::reaches_tls(ctx)
     {
         native_provider_installs.push("js_ext_net_tls_install".to_string());
     }
@@ -199,7 +199,7 @@ pub(super) fn analyze(
     // returned module's methods had no dispatch and all returned undefined.
     // The feature scan sees every spelling, and interpreted source may hold any,
     // so arm the hooks up front.
-    let resolves_builtins_at_run_time = optimized_libs::resolves_builtins_at_run_time(&ctx);
+    let resolves_builtins_at_run_time = optimized_libs::resolves_builtins_at_run_time(ctx);
     if !resolves_builtins_at_run_time
         && (ctx.uses_dynamic_native_constants
             || ctx.native_addons_reach(perry_runtime_manifest::NodeApiReach::World))

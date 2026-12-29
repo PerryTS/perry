@@ -40,6 +40,8 @@ pub(crate) const API_MANIFEST_PART_1: &[ApiEntry] = &[
     method("better-sqlite3", "close", true, None),
     method("better-sqlite3", "pragma", true, None),
     method("better-sqlite3", "transaction", true, None),
+    method("better-sqlite3", "function", true, None),
+    method("better-sqlite3", "aggregate", true, None),
     method("better-sqlite3", "serialize", true, None),
     method("better-sqlite3", "loadExtension", true, None),
     method("better-sqlite3", "defaultSafeIntegers", true, None),
@@ -892,16 +894,15 @@ pub(crate) const API_MANIFEST_PART_1: &[ApiEntry] = &[
     // only need the `runInAsyncScope` shape.
     class("async_hooks", "AsyncResource"),
     class("async_hooks", "AsyncLocalStorage"),
+    property("argon2", "argon2d"),
+    property("argon2", "argon2i"),
+    property("argon2", "argon2id"),
     method_sig(
         "argon2",
         "hash",
         false,
         None,
-        &[ParamSpec::Named {
-            name: "password",
-            ty: TypeSpec::String,
-            optional: false,
-        }],
+        &[p_any("password"), ARGON2_OPTIONS],
         TypeSpec::Any,
     ),
     method_sig(
@@ -909,19 +910,16 @@ pub(crate) const API_MANIFEST_PART_1: &[ApiEntry] = &[
         "verify",
         false,
         None,
-        &[
-            ParamSpec::Named {
-                name: "hash",
-                ty: TypeSpec::String,
-                optional: false,
-            },
-            ParamSpec::Named {
-                name: "password",
-                ty: TypeSpec::String,
-                optional: false,
-            },
-        ],
+        &[p_str("digest"), p_any("password"), ARGON2_OPTIONS],
         TypeSpec::Any,
+    ),
+    method_sig(
+        "argon2",
+        "needsRehash",
+        false,
+        None,
+        &[p_str("digest"), ARGON2_OPTIONS],
+        TypeSpec::Bool,
     ),
     method_sig(
         "bcrypt",

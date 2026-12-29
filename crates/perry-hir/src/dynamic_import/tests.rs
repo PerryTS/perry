@@ -22,8 +22,8 @@ fn resolve_ternary_of_literals() {
     match r {
         Resolution::Set(v) => {
             assert_eq!(v.len(), 2);
-            assert!(v.contains(&"./a.ts".to_string()));
-            assert!(v.contains(&"./b.ts".to_string()));
+            assert!(v.iter().any(|i: &String| i == "./a.ts"));
+            assert!(v.iter().any(|i: &String| i == "./b.ts"));
         }
         _ => panic!("expected Set"),
     }
@@ -110,8 +110,8 @@ fn resolve_template_literal_with_ternary_interpolation() {
     match r {
         Resolution::Set(v) => {
             assert_eq!(v.len(), 2);
-            assert!(v.contains(&"./locale_en.ts".to_string()));
-            assert!(v.contains(&"./locale_es.ts".to_string()));
+            assert!(v.iter().any(|i: &String| i == "./locale_en.ts"));
+            assert!(v.iter().any(|i: &String| i == "./locale_es.ts"));
         }
         _ => panic!("expected Set"),
     }
@@ -176,8 +176,8 @@ fn assert_resolves_both_chunks(arg: &Expr) {
     match resolve_import_path_with_consts(arg, &consts, &mut visiting) {
         Resolution::Set(v) => {
             assert_eq!(v.len(), 2);
-            assert!(v.contains(&"./chunk-a.js".to_string()));
-            assert!(v.contains(&"./chunk-b.js".to_string()));
+            assert!(v.iter().any(|i: &String| i == "./chunk-a.js"));
+            assert!(v.iter().any(|i: &String| i == "./chunk-b.js"));
         }
         Resolution::Unresolved(reason) => panic!("expected Set, got Unresolved: {reason}"),
     }
@@ -222,8 +222,8 @@ fn resolve_closed_shape_registry_enumerates_all() {
     match resolve_import_path_with_consts(&arg, &consts, &mut visiting) {
         Resolution::Set(v) => {
             assert_eq!(v.len(), 2);
-            assert!(v.contains(&"./chunk-a.js".to_string()));
-            assert!(v.contains(&"./chunk-b.js".to_string()));
+            assert!(v.iter().any(|i: &String| i == "./chunk-a.js"));
+            assert!(v.iter().any(|i: &String| i == "./chunk-b.js"));
         }
         Resolution::Unresolved(reason) => panic!("expected Set, got Unresolved: {reason}"),
     }
@@ -1114,8 +1114,8 @@ fn flatten_export_all_cycle_safe() {
     let flat = flatten_exports("a", &lookup);
     // Both names appear; recursion terminates at the back-edge.
     let names: Vec<String> = flat.iter().map(|e| e.name.clone()).collect();
-    assert!(names.contains(&"fromA".to_string()));
-    assert!(names.contains(&"fromB".to_string()));
+    assert!(names.iter().any(|i| i == "fromA"));
+    assert!(names.iter().any(|i| i == "fromB"));
 }
 
 /// #6304 test scaffolding: a module that DEFINES `name` as an exported

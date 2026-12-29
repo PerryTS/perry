@@ -449,9 +449,6 @@ pub(crate) const NUMBER_KEY_NAMES: [&str; 3] = ["NaN", "Infinity", "-Infinity"];
 impl Model {
     /// The interned set of `atoms` (sorted, distinct; `STRS_TOP` past
     /// `STRS_K`).
-    // `STRS_K` is a tuning bound; at `usize::MAX` the cap is off and the
-    // comparison is always false, which clippy flags.
-    #[allow(clippy::absurd_extreme_comparisons)]
     pub(crate) fn str_set(&mut self, atoms: &[Atom]) -> StrSet {
         let hash = atoms.iter().fold(0u64, |h, &a| h.wrapping_add(mix(a)));
         self.str_set_hashed(atoms, hash)
@@ -1382,11 +1379,11 @@ impl Model {
         // substitution, `String(x)`) is the exclusion entry `X s`: it names
         // the keys rule EXCL-KEY names, not glob `*` (any key).
         // `PERRY_FACTS_EMPTY_PFX=0` (sabotage): glob `*`.
-        if let Some(("", e, s)) = self.atom_pfx_excl(a).filter(|_| empty_pfx_exact()) {
-            if e != 0 || !s.is_empty() {
-                let s = s.to_string();
-                return self.free_shape(e, &s);
-            }
+        if let Some(("", e, s)) = self.atom_pfx_excl(a).filter(|_| empty_pfx_exact())
+            && (e != 0 || !s.is_empty())
+        {
+            let s = s.to_string();
+            return self.free_shape(e, &s);
         }
         // A known prefix names its glob `p*`, and the elements and numeric
         // keys only when `p` may begin ToString of a Number
@@ -1568,14 +1565,12 @@ impl Model {
         nested: [bool; 2],
         key: bool,
     ) -> (StrSet, bool) {
-        if key {
-            if let Some(s) = self.plus_key_concat(l, r) {
-                if self.key_concat_sabotage && s != STRS_NONE {
-                    let wrong = self.atom("wrong-key");
-                    return (self.str_set(&[wrong]), false);
-                }
-                return (s, false);
+        if key && let Some(s) = self.plus_key_concat(l, r) {
+            if self.key_concat_sabotage && s != STRS_NONE {
+                let wrong = self.atom("wrong-key");
+                return (self.str_set(&[wrong]), false);
             }
+            return (s, false);
         }
         self.plus_strs(l, r, nested)
     }

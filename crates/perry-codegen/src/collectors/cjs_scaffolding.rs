@@ -320,7 +320,7 @@ impl CjsPreamble {
     ///    `module.exports`, reported today as an unbound allocation in
     ///    *constructor-argument* position. It is the single most common
     ///    `Ptr<Shape>` denial in dependency JS.
-    /// 2/3. The two `defineProperty` sites #7139 already recognises. Their
+    ///    2/3. The two `defineProperty` sites #7139 already recognises. Their
     ///    descriptor is a literal allocated in the call; the target check is
     ///    [`CjsScaffolding::exempts_shape_barrier`] verbatim, so the two
     ///    exemptions can never disagree about what "scaffolding" means.

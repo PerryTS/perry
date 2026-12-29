@@ -12,13 +12,13 @@ fn lower(statements: &str) -> Vec<Stmt> {
 fn texts(statements: &str) -> Vec<String> {
     let mut texts = Vec::new();
     crate::tdz_check::for_each_stmts_expr(&lower(statements), &mut |expr| {
-        if let Expr::NativeMethodCall { method, args, .. } = expr {
-            if method == "requireObjectCoercible" {
-                let Some(Expr::String(text)) = args.get(2) else {
-                    panic!("a check without its text: {args:?}");
-                };
-                texts.push(text.replace('\x01', "|"));
-            }
+        if let Expr::NativeMethodCall { method, args, .. } = expr
+            && method == "requireObjectCoercible"
+        {
+            let Some(Expr::String(text)) = args.get(2) else {
+                panic!("a check without its text: {args:?}");
+            };
+            texts.push(text.replace('\x01', "|"));
         }
     });
     texts

@@ -382,17 +382,13 @@ pub(crate) fn seed_list_symbol(shape: &crate::BirthShape) -> Option<String> {
 fn keyless_class_facts(shape: &crate::BirthShape) -> u64 {
     use perry_abi::facts;
     facts::integrity_facts_key(
-        facts::facts_finish(facts::facts_fold_scalars(
-            facts::list_identity(facts::ROOT_NODE, 0),
-            0,
-            shape.live,
-            0,
-            perry_abi::ShapeObjectKind::Ordinary.code(),
-            0,
-            seed_proto_id(shape),
-            0,
-            0,
-        )),
+        facts::facts_finish(facts::facts_fold_scalars(facts::ScalarFacts {
+            list: facts::list_identity(facts::ROOT_NODE, 0),
+            live_inline_slot_count: shape.live,
+            kind_code: perry_abi::ShapeObjectKind::Ordinary.code(),
+            proto_id: seed_proto_id(shape),
+            ..Default::default()
+        })),
         0,
     )
 }
@@ -507,17 +503,15 @@ fn seed_record_row(
     row_colours: RowColours,
 ) -> (u64, [u64; 2], [u64; 2]) {
     use perry_abi::facts;
-    let mut h = facts::facts_fold_scalars(
-        facts::list_identity(ordinal + 1, 0),
-        shape.key_count,
-        seed_live(shape),
-        0,
-        perry_abi::ShapeObjectKind::Ordinary.code(),
-        0,
-        seed_proto_id(shape),
-        0,
-        shape.rep,
-    );
+    let mut h = facts::facts_fold_scalars(facts::ScalarFacts {
+        list: facts::list_identity(ordinal + 1, 0),
+        logical_key_count: shape.key_count,
+        live_inline_slot_count: seed_live(shape),
+        kind_code: perry_abi::ShapeObjectKind::Ordinary.code(),
+        proto_id: seed_proto_id(shape),
+        rep: shape.rep,
+        ..Default::default()
+    });
     if !shape.constfn.is_empty() {
         h = facts::facts_fold_constfn(
             h,
@@ -548,17 +542,17 @@ fn seed_record_row(
         } else {
             0
         };
-        let (read, write) = facts::colour_position(
+        let (read, write) = facts::colour_position(facts::KeyPosition {
             bit,
             slot,
-            s as u32,
-            seed_live(shape),
+            storage: s as u32,
+            inline: seed_live(shape),
             lane,
-            constfn,
-            true,
-            true,
-            true,
-        );
+            lane_constfn: constfn,
+            data: true,
+            writable: true,
+            store_layout: true,
+        });
         if read {
             colour[(bit / 64) as usize] |= 1u64 << (bit % 64);
         }
@@ -677,22 +671,22 @@ pub(crate) fn desc_row_record(
         } else {
             0
         };
-        let (read, write) = facts::colour_position(
+        let (read, write) = facts::colour_position(facts::KeyPosition {
             bit,
             slot,
-            *storage,
-            row.slot_count,
+            storage: *storage,
+            inline: row.slot_count,
             lane,
-            false,
-            entry
+            lane_constfn: false,
+            data: entry
                 & (perry_abi::LAYOUT_KEY_ACCESSOR
                     | perry_abi::LAYOUT_KEY_HAS_GET
                     | perry_abi::LAYOUT_KEY_HAS_SET
                     | perry_abi::LAYOUT_KEY_PRIVATE)
                 == 0,
-            entry & perry_abi::LAYOUT_KEY_NON_WRITABLE == 0,
-            true,
-        );
+            writable: entry & perry_abi::LAYOUT_KEY_NON_WRITABLE == 0,
+            store_layout: true,
+        });
         if read {
             colour[(bit / 64) as usize] |= 1u64 << (bit % 64);
         }
@@ -706,17 +700,16 @@ pub(crate) fn desc_row_record(
         facts::PROTO_ID_DEFAULT
     };
     let facts_key = facts::integrity_facts_key(
-        facts::facts_finish(facts::facts_fold_scalars(
-            facts::list_identity(node, 0),
-            row.keys.len() as u32,
-            row.slot_count,
-            0,
-            perry_abi::ShapeObjectKind::Ordinary.code(),
-            0,
-            proto,
+        facts::facts_finish(facts::facts_fold_scalars(facts::ScalarFacts {
+            list: facts::list_identity(node, 0),
+            logical_key_count: row.keys.len() as u32,
+            live_inline_slot_count: row.slot_count,
+            kind_code: perry_abi::ShapeObjectKind::Ordinary.code(),
+            proto_id: proto,
             summary,
-            row.rep,
-        )),
+            rep: row.rep,
+            ..Default::default()
+        })),
         0,
     );
     let flag = |on: bool, bit: u32| if on { bit } else { 0 };
@@ -1488,15 +1481,17 @@ pub fn static_shape_seed_ll_with_plan(
                             word.expect("an imageable record has its request"),
                         );
                         let mut record = perry_abi::shape_record::plain_seed_row(
-                            0,
-                            shape.key_count,
-                            seed_live(shape),
-                            shape.rep,
-                            parent + 1,
-                            perry_abi::ShapeId(*id),
-                            word,
-                            row.1,
-                            row.2,
+                            perry_abi::shape_record::PlainSeed {
+                                count: shape.key_count,
+                                live: seed_live(shape),
+                                rep: shape.rep,
+                                node: parent + 1,
+                                id: perry_abi::ShapeId(*id),
+                                word,
+                                colour_mask: row.1,
+                                colour_store_mask: row.2,
+                                ..Default::default()
+                            },
                         );
                         record.special_constfn_mask = mask;
                         let record = seed_image_record(shape, record);
@@ -1564,14 +1559,14 @@ pub fn static_shape_seed_ll_with_plan(
         // mint and allocations on the cell start from the node, not the
         // content. Every imaged list has one: a class content can share its
         // list with a literal seed's row.
-        if let Some(list) = image_list.as_ref() {
-            if list_nodes.insert(list.clone()) {
-                let node = seed_node.map_or(perry_abi::facts::NO_NODE, |(n, _)| n + 1);
-                llmod.add_raw_global(format!(
-                    "@{list}_node = constant i32 {}, align 4",
-                    node as i32
-                ));
-            }
+        if let Some(list) = image_list.as_ref()
+            && list_nodes.insert(list.clone())
+        {
+            let node = seed_node.map_or(perry_abi::facts::NO_NODE, |(n, _)| n + 1);
+            llmod.add_raw_global(format!(
+                "@{list}_node = constant i32 {}, align 4",
+                node as i32
+            ));
         }
         let (node, mut flags) = seed_node.unwrap_or((perry_abi::SEED_IMAGE_NO_NODE, 0));
         let (facts, colour, store) = match seed_record {
@@ -1760,11 +1755,11 @@ pub fn static_shape_seed_ll_with_plan(
                     let mut parent = perry_abi::SEED_IMAGE_NO_NODE;
                     for (depth, (atom, hash, attrs, slot)) in row.keys.iter().enumerate() {
                         let entry = perry_abi::facts::edge_entry(*attrs, *slot, mapped);
-                        if entry == 0 {
-                            if let Some(&id) = trie.get(&(parent, atom.clone())) {
-                                parent = id;
-                                continue;
-                            }
+                        if entry == 0
+                            && let Some(&id) = trie.get(&(parent, atom.clone()))
+                        {
+                            parent = id;
+                            continue;
                         }
                         let from = parent;
                         parent =
@@ -1812,11 +1807,11 @@ pub fn static_shape_seed_ll_with_plan(
                             let atom: String = std::iter::once("perry_atom_".to_owned())
                                 .chain(name.bytes().map(|b| format!("{b:02x}")))
                                 .collect();
-                            if entry == 0 {
-                                if let Some(&id) = trie.get(&(parent, atom.clone())) {
-                                    parent = id;
-                                    continue;
-                                }
+                            if entry == 0
+                                && let Some(&id) = trie.get(&(parent, atom.clone()))
+                            {
+                                parent = id;
+                                continue;
                             }
                             let hash = perry_abi::facts::edge_hash_with_entry(
                                 crate::strings::fnv1a(name.as_bytes()),

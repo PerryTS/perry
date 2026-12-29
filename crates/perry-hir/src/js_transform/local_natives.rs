@@ -164,12 +164,11 @@ pub fn build_class_field_natives(
             }
         }
         for field in &class.fields {
-            if let Some(init) = &field.init {
-                if let Some((module_name, class_name)) =
+            if let Some(init) = &field.init
+                && let Some((module_name, class_name)) =
                     detect_native_instance_creation_with_context(init, &HashMap::new())
-                {
-                    field_map.insert(field.name.clone(), (module_name, class_name));
-                }
+            {
+                field_map.insert(field.name.clone(), (module_name, class_name));
             }
         }
         if !field_map.is_empty() {
@@ -191,10 +190,10 @@ pub fn scan_stmt_for_user_class_instances(
 ) {
     match stmt {
         Stmt::Let { id, init, .. } => {
-            if let Some(init_expr) = init {
-                if let Expr::New { class_name, .. } = init_expr {
-                    user_classes.insert(*id, class_name.clone());
-                }
+            if let Some(init_expr) = init
+                && let Expr::New { class_name, .. } = init_expr
+            {
+                user_classes.insert(*id, class_name.clone());
             }
         }
         Stmt::If {
@@ -433,20 +432,19 @@ pub fn fix_class_field_expr(
                         property: field_name,
                         ..
                     } = outer_obj.as_ref()
-                    {
-                        if let Some((module_name, class_name)) = lookup_field_native(
+                        && let Some((module_name, class_name)) = lookup_field_native(
                             inner_obj.as_ref(),
                             field_name,
                             class_field_natives,
                             user_classes,
                             current_class,
-                        ) {
-                            direct = Some(CallRewrite::Direct {
-                                module: module_name.clone(),
-                                class: class_name.clone(),
-                                method: method_name.clone(),
-                            });
-                        }
+                        )
+                    {
+                        direct = Some(CallRewrite::Direct {
+                            module: module_name.clone(),
+                            class: class_name.clone(),
+                            method: method_name.clone(),
+                        });
                     }
                     if direct.is_none() {
                         // Recurse into the receiver so any inner
@@ -463,16 +461,14 @@ pub fn fix_class_field_expr(
                             method: prior_method,
                             ..
                         } = outer_obj.as_ref()
-                        {
-                            if let Some(result_class) =
+                            && let Some(result_class) =
                                 chained_native_class(prev_module, prior_method)
-                            {
-                                direct = Some(CallRewrite::Chained {
-                                    module: prev_module.clone(),
-                                    result_class: result_class.to_string(),
-                                    method: method_name.clone(),
-                                });
-                            }
+                        {
+                            direct = Some(CallRewrite::Chained {
+                                module: prev_module.clone(),
+                                result_class: result_class.to_string(),
+                                method: method_name.clone(),
+                            });
                         }
                     }
                     direct
@@ -548,51 +544,41 @@ pub fn fix_class_field_expr(
                 byte_offset,
                 ..
             } = inner.as_mut()
-            {
-                if let Expr::PropertyGet {
+                && let Expr::PropertyGet {
                     object: outer_obj,
                     property: method_name,
                     ..
                 } = callee.as_mut()
-                {
-                    if let Expr::PropertyGet {
-                        object: inner_obj,
-                        property: field_name,
-                        ..
-                    } = outer_obj.as_ref()
-                    {
-                        if let Some((module_name, class_name)) = lookup_field_native(
-                            inner_obj.as_ref(),
-                            field_name,
-                            class_field_natives,
-                            user_classes,
-                            current_class,
-                        ) {
-                            for arg in args.iter_mut() {
-                                fix_class_field_expr(
-                                    arg,
-                                    class_field_natives,
-                                    user_classes,
-                                    current_class,
-                                );
-                            }
-                            let args_owned: Vec<Expr> = std::mem::take(args);
-                            let receiver = std::mem::replace(outer_obj.as_mut(), Expr::Undefined);
-                            let module_owned = module_name.clone();
-                            let class_owned = class_name.clone();
-                            let method_owned = method_name.clone();
-                            *inner.as_mut() = Expr::NativeMethodCall {
-                                byte_offset: *byte_offset,
-                                module: module_owned,
-                                class_name: Some(class_owned),
-                                object: Some(Box::new(receiver)),
-                                method: method_owned,
-                                args: args_owned,
-                            };
-                            return;
-                        }
-                    }
+                && let Expr::PropertyGet {
+                    object: inner_obj,
+                    property: field_name,
+                    ..
+                } = outer_obj.as_ref()
+                && let Some((module_name, class_name)) = lookup_field_native(
+                    inner_obj.as_ref(),
+                    field_name,
+                    class_field_natives,
+                    user_classes,
+                    current_class,
+                )
+            {
+                for arg in args.iter_mut() {
+                    fix_class_field_expr(arg, class_field_natives, user_classes, current_class);
                 }
+                let args_owned: Vec<Expr> = std::mem::take(args);
+                let receiver = std::mem::replace(outer_obj.as_mut(), Expr::Undefined);
+                let module_owned = module_name.clone();
+                let class_owned = class_name.clone();
+                let method_owned = method_name.clone();
+                *inner.as_mut() = Expr::NativeMethodCall {
+                    byte_offset: *byte_offset,
+                    module: module_owned,
+                    class_name: Some(class_owned),
+                    object: Some(Box::new(receiver)),
+                    method: method_owned,
+                    args: args_owned,
+                };
+                return;
             }
             fix_class_field_expr(inner, class_field_natives, user_classes, current_class);
         }
@@ -700,12 +686,11 @@ pub fn scan_stmt_for_field_native_instances(
             value,
             ..
         }) => {
-            if matches!(object.as_ref(), Expr::This) {
-                if let Some((module_name, class_name)) =
+            if matches!(object.as_ref(), Expr::This)
+                && let Some((module_name, class_name)) =
                     detect_native_instance_creation_with_context(value, &HashMap::new())
-                {
-                    field_instances.insert(property.clone(), (module_name, class_name));
-                }
+            {
+                field_instances.insert(property.clone(), (module_name, class_name));
             }
         }
         Stmt::If {
@@ -1000,30 +985,30 @@ pub fn fix_native_instance_expr_with_locals(
                     }
                 }
                 // Check for ExternFuncRef (imported native instance)
-                if let Expr::ExternFuncRef { name, .. } = object.as_ref() {
-                    if let Some((native_module, native_class)) = native_instances.get(name) {
-                        // Transform args first
-                        for arg in args.iter_mut() {
-                            fix_native_instance_expr_with_locals(
-                                arg,
-                                native_instances,
-                                local_id_instances,
-                            );
-                        }
-                        let args_owned: Vec<Expr> = std::mem::take(args);
-                        let object_expr = std::mem::replace(object.as_mut(), Expr::Undefined);
-
-                        // Transform to NativeMethodCall
-                        *expr = Expr::NativeMethodCall {
-                            byte_offset: *byte_offset,
-                            module: native_module.clone(),
-                            class_name: Some(native_class.clone()),
-                            object: Some(Box::new(object_expr)),
-                            method: property.clone(),
-                            args: args_owned,
-                        };
-                        return;
+                if let Expr::ExternFuncRef { name, .. } = object.as_ref()
+                    && let Some((native_module, native_class)) = native_instances.get(name)
+                {
+                    // Transform args first
+                    for arg in args.iter_mut() {
+                        fix_native_instance_expr_with_locals(
+                            arg,
+                            native_instances,
+                            local_id_instances,
+                        );
                     }
+                    let args_owned: Vec<Expr> = std::mem::take(args);
+                    let object_expr = std::mem::replace(object.as_mut(), Expr::Undefined);
+
+                    // Transform to NativeMethodCall
+                    *expr = Expr::NativeMethodCall {
+                        byte_offset: *byte_offset,
+                        module: native_module.clone(),
+                        class_name: Some(native_class.clone()),
+                        object: Some(Box::new(object_expr)),
+                        method: property.clone(),
+                        args: args_owned,
+                    };
+                    return;
                 }
                 // A chained call's receiver (`a.b().c()`) is walked once
                 // here, so the generic recursion below does not revisit it.
@@ -1061,65 +1046,61 @@ pub fn fix_native_instance_expr_with_locals(
                 byte_offset,
                 ..
             } = inner.as_mut()
-            {
-                if let Expr::PropertyGet {
+                && let Expr::PropertyGet {
                     object, property, ..
                 } = callee.as_mut()
+            {
+                // Check for LocalGet
+                if let Expr::LocalGet(local_id) = object.as_ref()
+                    && let Some((native_module, native_class)) = local_id_instances.get(local_id)
                 {
-                    // Check for LocalGet
-                    if let Expr::LocalGet(local_id) = object.as_ref() {
-                        if let Some((native_module, native_class)) =
-                            local_id_instances.get(local_id)
-                        {
-                            // Transform args first
-                            for arg in args.iter_mut() {
-                                fix_native_instance_expr_with_locals(
-                                    arg,
-                                    native_instances,
-                                    local_id_instances,
-                                );
-                            }
-                            let args_owned: Vec<Expr> = std::mem::take(args);
-                            let object_expr = std::mem::replace(object.as_mut(), Expr::Undefined);
-
-                            // Replace the inner Call with NativeMethodCall (wrapped by Await)
-                            *inner.as_mut() = Expr::NativeMethodCall {
-                                byte_offset: *byte_offset,
-                                module: native_module.clone(),
-                                class_name: Some(native_class.clone()),
-                                object: Some(Box::new(object_expr)),
-                                method: property.clone(),
-                                args: args_owned,
-                            };
-                            return;
-                        }
+                    // Transform args first
+                    for arg in args.iter_mut() {
+                        fix_native_instance_expr_with_locals(
+                            arg,
+                            native_instances,
+                            local_id_instances,
+                        );
                     }
-                    // Check for ExternFuncRef
-                    if let Expr::ExternFuncRef { name, .. } = object.as_ref() {
-                        if let Some((native_module, native_class)) = native_instances.get(name) {
-                            // Transform args first
-                            for arg in args.iter_mut() {
-                                fix_native_instance_expr_with_locals(
-                                    arg,
-                                    native_instances,
-                                    local_id_instances,
-                                );
-                            }
-                            let args_owned: Vec<Expr> = std::mem::take(args);
-                            let object_expr = std::mem::replace(object.as_mut(), Expr::Undefined);
+                    let args_owned: Vec<Expr> = std::mem::take(args);
+                    let object_expr = std::mem::replace(object.as_mut(), Expr::Undefined);
 
-                            // Replace the inner Call with NativeMethodCall (wrapped by Await)
-                            *inner.as_mut() = Expr::NativeMethodCall {
-                                byte_offset: *byte_offset,
-                                module: native_module.clone(),
-                                class_name: Some(native_class.clone()),
-                                object: Some(Box::new(object_expr)),
-                                method: property.clone(),
-                                args: args_owned,
-                            };
-                            return;
-                        }
+                    // Replace the inner Call with NativeMethodCall (wrapped by Await)
+                    *inner.as_mut() = Expr::NativeMethodCall {
+                        byte_offset: *byte_offset,
+                        module: native_module.clone(),
+                        class_name: Some(native_class.clone()),
+                        object: Some(Box::new(object_expr)),
+                        method: property.clone(),
+                        args: args_owned,
+                    };
+                    return;
+                }
+                // Check for ExternFuncRef
+                if let Expr::ExternFuncRef { name, .. } = object.as_ref()
+                    && let Some((native_module, native_class)) = native_instances.get(name)
+                {
+                    // Transform args first
+                    for arg in args.iter_mut() {
+                        fix_native_instance_expr_with_locals(
+                            arg,
+                            native_instances,
+                            local_id_instances,
+                        );
                     }
+                    let args_owned: Vec<Expr> = std::mem::take(args);
+                    let object_expr = std::mem::replace(object.as_mut(), Expr::Undefined);
+
+                    // Replace the inner Call with NativeMethodCall (wrapped by Await)
+                    *inner.as_mut() = Expr::NativeMethodCall {
+                        byte_offset: *byte_offset,
+                        module: native_module.clone(),
+                        class_name: Some(native_class.clone()),
+                        object: Some(Box::new(object_expr)),
+                        method: property.clone(),
+                        args: args_owned,
+                    };
+                    return;
                 }
             }
             fix_native_instance_expr_with_locals(inner, native_instances, local_id_instances);
@@ -1131,22 +1112,22 @@ pub fn fix_native_instance_expr_with_locals(
         // this, `statement.values()` runs the Array iterator helper against a
         // native statement handle and produces undefined rows.
         Expr::ArrayValues(array) => {
-            if let Expr::LocalGet(local_id) = array.as_ref() {
-                if matches!(
+            if let Expr::LocalGet(local_id) = array.as_ref()
+                && matches!(
                     local_id_instances.get(local_id),
                     Some((module, class)) if module == "bun:sqlite" && class == "Statement"
-                ) {
-                    let object = std::mem::replace(array.as_mut(), Expr::Undefined);
-                    *expr = Expr::NativeMethodCall {
-                        byte_offset: 0, /*HPOS ArrayValues*/
-                        module: "bun:sqlite".to_string(),
-                        class_name: Some("Statement".to_string()),
-                        object: Some(Box::new(object)),
-                        method: "values".to_string(),
-                        args: Vec::new(),
-                    };
-                    return;
-                }
+                )
+            {
+                let object = std::mem::replace(array.as_mut(), Expr::Undefined);
+                *expr = Expr::NativeMethodCall {
+                    byte_offset: 0, /*HPOS ArrayValues*/
+                    module: "bun:sqlite".to_string(),
+                    class_name: Some("Statement".to_string()),
+                    object: Some(Box::new(object)),
+                    method: "values".to_string(),
+                    args: Vec::new(),
+                };
+                return;
             }
             fix_native_instance_expr_with_locals(array, native_instances, local_id_instances);
         }
@@ -1338,25 +1319,25 @@ pub fn detect_native_instance_creation_with_context(
             } = callee.as_ref()
             {
                 // Check if object is a LocalGet of a known native instance
-                if let Expr::LocalGet(local_id) = object.as_ref() {
-                    if let Some((module, class)) = local_ids.get(local_id) {
-                        // Check if this method returns a native instance
-                        return match (module.as_str(), class.as_str(), property.as_str()) {
-                            ("mysql2" | "mysql2/promise", "Pool", "getConnection") => {
-                                Some((module.clone(), "PoolConnection".to_string()))
-                            }
-                            ("pg", "Pool", "connect") => {
-                                Some((module.clone(), "PoolClient".to_string()))
-                            }
-                            ("better-sqlite3", "Database", "prepare") if !crate::bs3_owner() => {
-                                Some((module.clone(), "Statement".to_string()))
-                            }
-                            ("bun:sqlite", "Database", "query" | "prepare") => {
-                                Some((module.clone(), "Statement".to_string()))
-                            }
-                            _ => None,
-                        };
-                    }
+                if let Expr::LocalGet(local_id) = object.as_ref()
+                    && let Some((module, class)) = local_ids.get(local_id)
+                {
+                    // Check if this method returns a native instance
+                    return match (module.as_str(), class.as_str(), property.as_str()) {
+                        ("mysql2" | "mysql2/promise", "Pool", "getConnection") => {
+                            Some((module.clone(), "PoolConnection".to_string()))
+                        }
+                        ("pg", "Pool", "connect") => {
+                            Some((module.clone(), "PoolClient".to_string()))
+                        }
+                        ("better-sqlite3", "Database", "prepare") if !crate::bs3_owner() => {
+                            Some((module.clone(), "Statement".to_string()))
+                        }
+                        ("bun:sqlite", "Database", "query" | "prepare") => {
+                            Some((module.clone(), "Statement".to_string()))
+                        }
+                        _ => None,
+                    };
                 }
             }
             None

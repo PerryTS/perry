@@ -21,7 +21,7 @@ fn emit_regexp_site(ctx: &mut FnCtx<'_>, pattern_global: &str, flags_global: &st
         format!("perry_regexp_site_{prefix}__{site_id}")
     };
     ctx.typed_parse_rodata.push(format!(
-        "@{slot_name} = private global {{ ptr, ptr, i64 }} {{ ptr {pattern_global}, ptr {flags_global}, i64 0 }}"
+        "@{slot_name} = private global {{ ptr, ptr, i64, i64 }} {{ ptr {pattern_global}, ptr {flags_global}, i64 0, i64 0 }}"
     ));
     format!("@{slot_name}")
 }

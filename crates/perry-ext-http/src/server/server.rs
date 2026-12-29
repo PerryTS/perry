@@ -427,7 +427,7 @@ pub(crate) fn with_base_server<R>(handle: i64, f: impl FnOnce(&HttpServer) -> R)
         return Some(f(unsafe { &*server }));
     }
     if let Some(server) = get_handle::<HttpServer>(handle) {
-        return Some(f(&server));
+        return Some(f(server));
     }
     get_handle::<crate::server::http2_server::Http2SecureServer>(handle)
         .map(|server| f(&server.base))
@@ -870,7 +870,11 @@ pub(super) unsafe fn listen_http_server(
     unsafe {
         // Returns `server_handle` so `createServer(...).listen(...).on(...)` chains
         // as in Node.
-        let crate::server::types::ListenTarget { port, host } = parsed.settle(
+        let crate::server::types::ListenTarget {
+            port,
+            host,
+            ipv6_only,
+        } = parsed.settle(
             |callback| {
                 if let Some(s) = get_handle_mut::<HttpServer>(server_handle) {
                     register_listen_callback(s, callback);
@@ -888,7 +892,13 @@ pub(super) unsafe fn listen_http_server(
         let is_worker = crate::server::cluster_bind::is_cluster_worker();
         let rr = is_worker && crate::server::cluster_bind::worker_sched_is_rr();
         let resolved = if is_worker {
-            crate::server::cluster_bind::worker_query_listen(&host, port as i32, address_type, rr)
+            crate::server::cluster_bind::worker_query_listen(
+                &host,
+                port as i32,
+                address_type,
+                rr,
+                ipv6_only,
+            )
         } else {
             None
         };
@@ -897,6 +907,7 @@ pub(super) unsafe fn listen_http_server(
             host,
             port,
             resolved,
+            ipv6_only,
             rr_inject: cfg!(unix) && rr && resolved.is_some(),
             address_type,
         };
@@ -960,6 +971,7 @@ struct ListenPlan {
     port: u16,
     /// The port the cluster primary handed back, if any.
     resolved: Option<u16>,
+    ipv6_only: bool,
     /// A SCHED_RR worker whose primary answered: the primary owns the socket
     /// and passes accepted descriptors instead of this worker binding.
     rr_inject: bool,
@@ -976,7 +988,13 @@ impl ListenPlan {
         if self.rr_inject {
             return self.start_rr_inject();
         }
-        match try_listen_on_turnloop(self.server_handle, &self.host, self.port, self.resolved) {
+        match try_listen_on_turnloop(
+            self.server_handle,
+            &self.host,
+            self.port,
+            self.resolved,
+            self.ipv6_only,
+        ) {
             // The bind failed and `try_listen_on_turnloop` queued the error.
             Some(false) => false,
             Some(_) => true,
@@ -1258,11 +1276,11 @@ pub unsafe extern "C" fn js_node_http_server_remove_listener(
         };
         if !removed {
             let mut removed_once = false;
-            if let Some(callbacks) = s.once_listeners.get_mut(&event) {
-                if let Some(position) = callbacks.iter().rposition(|entry| *entry == callback) {
-                    callbacks.remove(position);
-                    removed_once = true;
-                }
+            if let Some(callbacks) = s.once_listeners.get_mut(&event)
+                && let Some(position) = callbacks.iter().rposition(|entry| *entry == callback)
+            {
+                callbacks.remove(position);
+                removed_once = true;
             }
             if !removed_once && event == "request" && s.handler == callback {
                 s.handler = 0;
@@ -1443,6 +1461,10 @@ fn drain_upgrades(server_handle: i64) -> i32 {
                 perry_ext_net::native_transport::destroy(socket.get());
                 perry_ffi::drop_handle(up.request_handle);
             }
+            crate::socket_handover::release(socket.get());
+        } else if up.ws_id == 0 {
+            // The raw socket is gone, and there is nothing to hand over.
+            perry_ffi::drop_handle(up.request_handle);
         } else {
             perry_ext_ws::accept_attached_connection(
                 object_handle(owner.get()),
@@ -1790,50 +1812,50 @@ fn process_pending(mut pending: HttpPendingRequest) {
 pub(crate) fn synthesize_default_response_if_needed(response_handle: i64) {
     let roots = perry_ffi::TransientRootScope::enter();
     let response = roots.root_addr(response_handle);
-    if let Some(sr) = crate::server::response::response_state_mut(response_handle) {
-        if !sr.writable_ended {
-            sr.writable_ended = true;
-            sr.headers_sent = true;
-            sr.writable_finished = true;
-            // P5 streaming: the head is on the wire; close the body framing.
-            if sr.turnloop_streaming {
-                let (conn, seq) = sr.turnloop.expect("streaming implies a turnloop target");
-                let conn = conn.root(crate::server::response::response_socket(response_handle));
-                let trailers = sr.snapshot_trailers();
-                sr.needs_drain = false;
-                let buffered = std::mem::take(&mut sr.chunked_buffer);
-                sr.corked = 0;
-                if !buffered.is_empty() {
-                    let _ = crate::server::turnloop_route::send_body(&conn, seq, &buffered);
-                }
-                crate::server::turnloop_route::finish_body(&conn, seq, &trailers);
-                return;
+    if let Some(sr) = crate::server::response::response_state_mut(response_handle)
+        && !sr.writable_ended
+    {
+        sr.writable_ended = true;
+        sr.headers_sent = true;
+        sr.writable_finished = true;
+        // P5 streaming: the head is on the wire; close the body framing.
+        if sr.turnloop_streaming {
+            let (conn, seq) = sr.turnloop.expect("streaming implies a turnloop target");
+            let conn = conn.root(crate::server::response::response_socket(response_handle));
+            let trailers = sr.snapshot_trailers();
+            sr.needs_drain = false;
+            let buffered = std::mem::take(&mut sr.chunked_buffer);
+            sr.corked = 0;
+            if !buffered.is_empty() {
+                let _ = crate::server::turnloop_route::send_body(&conn, seq, &buffered);
             }
-            let auto_content_length = sr.ensure_content_length();
-            let body = std::mem::take(&mut sr.buffered_body);
-            // `snapshot_headers` expands array-valued headers (e.g.
-            // Set-Cookie) into one entry per element so they emit a separate
-            // wire line each (#4826).
-            let headers = sr.snapshot_headers();
-            let shape = ResponseShape {
-                status: sr.status_code,
-                status_message: sr.status_message.clone(),
-                headers,
-                trailers: Vec::new(),
-                body,
-                auto_content_length,
-                removed: sr.removed,
-                first: FirstChunk::Other,
-            };
-            if let Some((conn, seq)) = sr.turnloop {
-                let conn = conn.root(crate::server::response::response_socket(response_handle));
-                crate::server::turnloop_route::send_response(&conn, seq, shape);
-            }
-            // The exchange is over: with `'close'` latched it leaves the
-            // server's in-flight list now, not when its connection closes.
-            // The program never sees this response, so nothing listens.
-            crate::server::response_payload::mark_closed(response.get());
+            crate::server::turnloop_route::finish_body(&conn, seq, &trailers);
+            return;
         }
+        let auto_content_length = sr.ensure_content_length();
+        let body = std::mem::take(&mut sr.buffered_body);
+        // `snapshot_headers` expands array-valued headers (e.g.
+        // Set-Cookie) into one entry per element so they emit a separate
+        // wire line each (#4826).
+        let headers = sr.snapshot_headers();
+        let shape = ResponseShape {
+            status: sr.status_code,
+            status_message: sr.status_message.clone(),
+            headers,
+            trailers: Vec::new(),
+            body,
+            auto_content_length,
+            removed: sr.removed,
+            first: FirstChunk::Other,
+        };
+        if let Some((conn, seq)) = sr.turnloop {
+            let conn = conn.root(crate::server::response::response_socket(response_handle));
+            crate::server::turnloop_route::send_response(&conn, seq, shape);
+        }
+        // The exchange is over: with `'close'` latched it leaves the
+        // server's in-flight list now, not when its connection closes.
+        // The program never sees this response, so nothing listens.
+        crate::server::response_payload::mark_closed(response.get());
     }
 }
 

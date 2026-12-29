@@ -35,10 +35,10 @@ fn owner_of(src: &str) -> Option<IndexedOwner> {
     assert!(!facts.stats.aborted);
     let mut id = None;
     perry_hir::tdz_check::for_each_stmt_deep(&hir.init, &mut |s| {
-        if let perry_hir::Stmt::Let { id: i, name, .. } = s {
-            if name == "a" {
-                id = Some(*i);
-            }
+        if let perry_hir::Stmt::Let { id: i, name, .. } = s
+            && name == "a"
+        {
+            id = Some(*i);
         }
     });
     let id = id.expect("binding a");
@@ -174,12 +174,13 @@ fn a_fixed_length_and_a_sealed_owner_are_attached() {
         g.m.summarize_and_replay();
         g.m.solve();
         assert!(!g.m.aborted);
+        let w = crate::owner_writes::OwnerWrites::new(&g.m);
         for t in 0..g.m.toks.len() as u32 {
             if g.m.ta_fixed_len(t).is_some() {
                 fixed += 1;
                 assert!(g.m.ta_attached(t), "fixed length, not attached: {body}");
             }
-            if crate::bindings::sealed_owner(&g.m, t).is_some() {
+            if crate::bindings::sealed_owner(&w, t).is_some() {
                 sealed += 1;
                 assert!(g.m.ta_attached(t), "sealed owner, not attached: {body}");
             }

@@ -154,9 +154,13 @@ fn enumerable_object_prototype_members_stay_unproven() {
         "(Object.prototype as any).extra = function () { return 1; };",
         "Object.defineProperty(Object.prototype, \"extra\", { enumerable: true, value: function () { return 1; } });",
     ] {
+        // The walk of a RegExp or Date yields `extra`: the program's own
+        // function reaches the read.
         let (top, r) = receivers(pre, &format!("{REGEXP} {DATE} {V}"), PLAIN);
         assert!(
-            top || r.iter().any(|r| r.starts_with("builtin")),
+            top || r
+                .iter()
+                .any(|r| r.starts_with("builtin") || r.starts_with("fn:")),
             "{pre}: top={top} receivers={r:?}"
         );
     }

@@ -157,40 +157,38 @@ fn lower_precompiled_source(
 /// dynamic paths defeat the whole purpose. Unknown failure (file not
 /// found, etc.) bails the compile with a clear error.
 pub(crate) fn try_embed_wasm(ctx: &LoweringContext, call: &ast::CallExpr) -> Result<Option<Expr>> {
-    if let ast::Callee::Expr(callee_expr) = &call.callee {
-        if let ast::Expr::Ident(ident) = callee_expr.as_ref() {
-            if ident.sym.as_ref() == "embedWasm"
-                && ctx.lookup_local("embedWasm").is_none()
-                && ctx.lookup_func("embedWasm").is_none()
-                && call.args.len() == 1
-                && call.args[0].spread.is_none()
-            {
-                if let ast::Expr::Lit(ast::Lit::Str(s)) = call.args[0].expr.as_ref() {
-                    let rel: String = s.value.as_str().unwrap_or("").to_string();
-                    let base_dir = std::path::Path::new(&ctx.source_file_path)
-                        .parent()
-                        .map(|p| p.to_path_buf())
-                        .unwrap_or_else(|| std::path::PathBuf::from("."));
-                    let resolved = base_dir.join(&rel);
-                    let bytes = perry_parser::reads::read(&resolved).map_err(|e| {
-                        anyhow::anyhow!(
-                            "embedWasm(\"{}\") failed to read {}: {}",
-                            rel,
-                            resolved.display(),
-                            e
-                        )
-                    })?;
-                    let elems: Vec<Expr> = bytes.iter().map(|b| Expr::Number(*b as f64)).collect();
-                    return Ok(Some(Expr::Uint8ArrayNew(Some(Box::new(Expr::Array(
-                        elems, None,
-                    ))))));
-                }
-                crate::lower_bail!(
-                    call.span,
-                    "embedWasm(...) requires a string-literal path argument so the bytes can be embedded at compile time"
-                );
-            }
+    if let ast::Callee::Expr(callee_expr) = &call.callee
+        && let ast::Expr::Ident(ident) = callee_expr.as_ref()
+        && ident.sym.as_ref() == "embedWasm"
+        && ctx.lookup_local("embedWasm").is_none()
+        && ctx.lookup_func("embedWasm").is_none()
+        && call.args.len() == 1
+        && call.args[0].spread.is_none()
+    {
+        if let ast::Expr::Lit(ast::Lit::Str(s)) = call.args[0].expr.as_ref() {
+            let rel: String = s.value.as_str().unwrap_or("").to_string();
+            let base_dir = std::path::Path::new(&ctx.source_file_path)
+                .parent()
+                .map(|p| p.to_path_buf())
+                .unwrap_or_else(|| std::path::PathBuf::from("."));
+            let resolved = base_dir.join(&rel);
+            let bytes = perry_parser::reads::read(&resolved).map_err(|e| {
+                anyhow::anyhow!(
+                    "embedWasm(\"{}\") failed to read {}: {}",
+                    rel,
+                    resolved.display(),
+                    e
+                )
+            })?;
+            let elems: Vec<Expr> = bytes.iter().map(|b| Expr::Number(*b as f64)).collect();
+            return Ok(Some(Expr::Uint8ArrayNew(Some(Box::new(Expr::Array(
+                elems, None,
+            ))))));
         }
+        crate::lower_bail!(
+            call.span,
+            "embedWasm(...) requires a string-literal path argument so the bytes can be embedded at compile time"
+        );
     }
     Ok(None)
 }

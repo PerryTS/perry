@@ -46,7 +46,7 @@ fn check(p: &Pts, what: &str) {
 #[test]
 fn min_where_is_the_first_sorted_match() {
     let mut table = SetTable::default();
-    // Not in ascending order, and on both sides of the hashed storage's size.
+    // Not in ascending order, and on both sides of the large storage's size.
     for n in [0u32, 1, 2, 3, 40, 1000] {
         let members: Vec<u32> = (0..n).map(|i| (i * 7919 + 13) % 100_003).collect();
         let private = set(&members);

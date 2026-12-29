@@ -8,13 +8,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "language/class/computed-accessors": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "language/class/gc-toplevel-locals": {
       "status": "parity_fail",
       "issue": null,
@@ -37,13 +30,6 @@
       "reason": ""
     },
     "language/class/three-like-native-class-descriptors": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "language/class/wtf8-class-keys": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-12-23",

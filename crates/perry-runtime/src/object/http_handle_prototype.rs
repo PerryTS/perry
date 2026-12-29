@@ -199,16 +199,30 @@ pub(crate) fn field(handle_id: usize, key: *const crate::StringHeader) -> Option
 }
 
 /// `handle.constructor` once the handle dispatch answered `dispatched`: the
-/// constructor a dispatcher knows (an http server handle's, #13802), else the
-/// empty stub every other registry handle reads, so `data.constructor.name`
-/// duck-typing stays safe.
-pub(crate) fn constructor_or_stub(dispatched: f64) -> JSValue {
+/// constructor a dispatcher knows (an http server handle's, #13802) or a program
+/// stored, else the one the handle's prototype has, else the empty stub, so
+/// `data.constructor.name` duck-typing stays safe on a handle without a class.
+/// A program can store undefined too.
+pub(crate) fn constructor_or_stub(handle_id: usize, dispatched: f64) -> JSValue {
     let value = JSValue::from_bits(dispatched.to_bits());
-    if value.is_pointer() {
-        value
-    } else {
-        JSValue::from_bits(super::null_stub_value().to_bits())
+    if !value.is_undefined()
+        || super::handle_expando::handle_expando_has(handle_id as i64, "constructor")
+    {
+        return value;
     }
+    let handle = f64::from_bits(crate::value::HANDLE_TAG | handle_id as u64);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let proto = scope.root_nanbox_f64(super::object_ops::get_prototype_of_resolved(handle));
+    if JSValue::from_bits(proto.get_nanbox_u64()).is_pointer() {
+        let key = crate::string::canonical_key(b"constructor");
+        let key = crate::value::js_nanbox_string(key as i64);
+        let inherited = crate::proxy::js_reflect_get(proto.get_nanbox_f64(), key, handle);
+        let inherited = JSValue::from_bits(inherited.to_bits());
+        if !inherited.is_undefined() {
+            return inherited;
+        }
+    }
+    JSValue::from_bits(super::null_stub_value().to_bits())
 }
 
 #[cfg(test)]

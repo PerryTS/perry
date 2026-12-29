@@ -46,7 +46,6 @@ class M { m() { return 1; } }\nconst b = new M();\n";
 /// RED: String.raw (22.1.2.4) Gets `raw`, `length`, the elements and
 /// ToStrings them (7.1.17 -> 7.1.1 OrdinaryToPrimitive: `toString` of
 /// Function.prototype, 20.2.3.5): `f` is never called.
-
 /// SRCDIAG1 (r9b root 1, traced by the call diagnostic): a for-in copy fills
 /// an object literal under any key from a pool that holds a builtin member
 /// (String.raw); `this.add( arguments[ i ] )` (three.core.js:12643) on that

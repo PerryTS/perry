@@ -677,16 +677,16 @@ pub(super) fn compile_function(
         .ok_or_else(|| anyhow!("function name not resolved for {}", f.name))?;
     // P2: a typed function's public symbol is its boxed entry (§3.3); its
     // one body is `F$sig`, compiled through the spec path below.
-    if spec_entry.is_none() && typed_public_trampoline.is_none() {
-        if let Some(plan) = cross_module
+    if spec_entry.is_none()
+        && typed_public_trampoline.is_none()
+        && let Some(plan) = cross_module
             .spec_abi_functions
             .get(&f.id)
             .filter(|plan| plan.signature.is_some())
-        {
-            super::signature_entry::emit_boxed_entry(llmod, f, &public_llvm_name, plan);
-            apply_boxed_entry_inline_attrs(llmod, f, &public_llvm_name, plan, cross_module);
-            return Ok(());
-        }
+    {
+        super::signature_entry::emit_boxed_entry(llmod, f, &public_llvm_name, plan);
+        apply_boxed_entry_inline_attrs(llmod, f, &public_llvm_name, plan, cross_module);
+        return Ok(());
     }
     let guarded_public_plan = if typed_public_trampoline.is_none() && spec_entry.is_none() {
         cross_module
@@ -2065,15 +2065,12 @@ pub(super) fn compile_function(
             }
             let object = perry_hir::Expr::LocalGet(param.id);
             crate::lower_call::dataview_intrinsic::install_param_proof(&mut ctx, &f.body, param.id);
-            if crate::expr::u8_buffer_read::loop_param_is_accessed(&f.body, param.id) {
-                if let Some(kind) = crate::expr::ta_element_read::receiver_kind(&ctx, &object) {
-                    if let Some(slot) = ctx.locals.get(&param.id).cloned() {
-                        let boxed = ctx.block().load(DOUBLE, &slot);
-                        crate::expr::ta_element_read::materialize_param(
-                            &mut ctx, param.id, &boxed, kind,
-                        );
-                    }
-                }
+            if crate::expr::u8_buffer_read::loop_param_is_accessed(&f.body, param.id)
+                && let Some(kind) = crate::expr::ta_element_read::receiver_kind(&ctx, &object)
+                && let Some(slot) = ctx.locals.get(&param.id).cloned()
+            {
+                let boxed = ctx.block().load(DOUBLE, &slot);
+                crate::expr::ta_element_read::materialize_param(&mut ctx, param.id, &boxed, kind);
             }
             if !crate::expr::u8_buffer_read::u8_buffer_receiver_eligible(&ctx, &object)
                 || !crate::expr::u8_buffer_read::byte_view_param_is_used(&f.body, param.id)
@@ -2127,11 +2124,11 @@ pub(super) fn compile_function(
     // does `f() === undefined` / `f() !== undefined` observes the
     // correct value. For async functions, wrap undefined in a
     // resolved promise so callers can await the result.
-    if !ctx.block().is_terminated() {
-        if let Some(r) = ctx.sig_record_return {
-            // A completion without `return` is the absent record.
-            super::record_sig::lower_return(&mut ctx, r, None)?;
-        }
+    if !ctx.block().is_terminated()
+        && let Some(r) = ctx.sig_record_return
+    {
+        // A completion without `return` is the absent record.
+        super::record_sig::lower_return(&mut ctx, r, None)?;
     }
     if !ctx.block().is_terminated() && ctx.sig_return == Some(super::FactsRep::I32) {
         // P2: the facts prove an I32 entry never completes normally.
@@ -2192,20 +2189,20 @@ pub(super) fn compile_function(
         && std::env::var("PERRY_SPEC_INLINE").as_deref() != Ok("0")
     {
         let callable_worker = llmod.callable_worker;
-        if let Some(lowered) = llmod.function_named_mut(&llvm_name) {
-            if !lowered.is_preserve_none() {
-                lowered.frame_gated_preinline = true;
-                if callable_worker {
-                    lowered.defer_self_preinline(f.body.len());
-                } else if super::helpers::guarded_specialization_admits_preinline(
-                    lowered.estimated_ir_bytes(),
-                    f.body.len(),
-                ) {
-                    lowered.pre_statepoint_inline = true;
-                    // Under the physical-site growth bound with the other
-                    // guarded bodies (`preinline_growth`).
-                    lowered.guarded_preinline = true;
-                }
+        if let Some(lowered) = llmod.function_named_mut(&llvm_name)
+            && !lowered.is_preserve_none()
+        {
+            lowered.frame_gated_preinline = true;
+            if callable_worker {
+                lowered.defer_self_preinline(f.body.len());
+            } else if super::helpers::guarded_specialization_admits_preinline(
+                lowered.estimated_ir_bytes(),
+                f.body.len(),
+            ) {
+                lowered.pre_statepoint_inline = true;
+                // Under the physical-site growth bound with the other
+                // guarded bodies (`preinline_growth`).
+                lowered.guarded_preinline = true;
             }
         }
     }
@@ -2234,11 +2231,11 @@ pub(super) fn compile_function(
                     });
                 if admits {
                     for name in [&llvm_name, &public_llvm_name] {
-                        if let Some(lowered) = llmod.function_named_mut(name) {
-                            if !lowered.is_preserve_none() {
-                                lowered.pre_statepoint_inline = true;
-                                lowered.frame_gated_preinline = true;
-                            }
+                        if let Some(lowered) = llmod.function_named_mut(name)
+                            && !lowered.is_preserve_none()
+                        {
+                            lowered.pre_statepoint_inline = true;
+                            lowered.frame_gated_preinline = true;
                         }
                     }
                 }

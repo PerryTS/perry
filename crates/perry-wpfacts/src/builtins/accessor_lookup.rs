@@ -377,14 +377,14 @@ pub(crate) fn lookup_own_native_descriptor(
             let RealmOwnValue::Accessor { get, set } = p.value else {
                 continue;
             };
-            if loads::descriptor_key_matches(m, key, p) {
-                if let Some(identity) = if setter { set } else { get } {
-                    let f = m.tok(TokKind::BuiltinFn(Native::Member {
-                        identity,
-                        holder: None,
-                    }));
-                    m.add_tok(dst, f);
-                }
+            if loads::descriptor_key_matches(m, key, p)
+                && let Some(identity) = if setter { set } else { get }
+            {
+                let f = m.tok(TokKind::BuiltinFn(Native::Member {
+                    identity,
+                    holder: None,
+                }));
+                m.add_tok(dst, f);
             }
         }
         let part = if setter {

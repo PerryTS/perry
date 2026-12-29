@@ -82,7 +82,7 @@ pub fn append(
         buf.text.push_str(&chunk);
         let end = buf.text.len() as u32;
 
-        let mut push = |mut attr: pango::Attribute| {
+        let push = |mut attr: pango::Attribute| {
             attr.set_start_index(start);
             attr.set_end_index(end);
             buf.attrs.insert(attr);

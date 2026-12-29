@@ -302,12 +302,12 @@ fn tenured_owner_still_in_the_nursery_is_pruned_on_a_minor() {
         assert_eq!(crate::arena::classify_heap_generation(owner), generation);
         crate::array::test_seed_element_shape_record(owner);
     }
-    let headers = [dead, marked, old]
-        .map(|owner| unsafe { header_from_user_ptr(owner as *const u8) as *mut GcHeader });
+    let headers =
+        [dead, marked, old].map(|owner| unsafe { header_from_user_ptr(owner as *const u8) });
     unsafe {
         (*headers[0]).gc_flags |= GC_FLAG_TENURED;
         (*headers[1]).gc_flags |= GC_FLAG_TENURED;
-        crate::gc::mark_state::set_marked(headers[1] as *mut GcHeader);
+        crate::gc::mark_state::set_marked(headers[1]);
         (*headers[2]).gc_flags |= GC_FLAG_TENURED;
     }
 
@@ -317,7 +317,7 @@ fn tenured_owner_still_in_the_nursery_is_pruned_on_a_minor() {
     let dead_kept = crate::array::test_element_shape_record_exists(dead);
     let marked_kept = crate::array::test_element_shape_record_exists(marked);
     let old_kept = crate::array::test_element_shape_record_exists(old);
-    unsafe { crate::gc::mark_state::clear_marked(headers[1] as *mut GcHeader) };
+    unsafe { crate::gc::mark_state::clear_marked(headers[1]) };
     crate::array::prune_dead_element_shape_owners(&|_| true);
     assert!(
         !dead_kept,

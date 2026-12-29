@@ -296,7 +296,7 @@ fn flat_direct_number_spelling_matches_the_existing_emitter() {
             1e-6,
             1e20,
             1e21,
-            562949953421312.25,
+            562_949_953_421_312.3,
         ] {
             check(number.to_bits());
         }

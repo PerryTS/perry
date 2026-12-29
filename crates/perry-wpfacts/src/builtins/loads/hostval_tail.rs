@@ -47,45 +47,43 @@ pub(crate) fn to_prim_native(m: &Model, v: Tok) -> bool {
 pub fn chain_load(m: &mut Model, of: Tok, q: Tok, key: Key, dst: NodeId) {
     let q = super::chain_link(m, of, q);
     crate::family_reach::chain(m, of, q, key);
-    if let (TokKind::Builtin(ns), Key::Named(a)) = (m.toks[q as usize].clone(), key) {
-        if namespace_getter_load(m, of, q, ns, a, dst) {
-            return;
-        }
+    if let (TokKind::Builtin(ns), Key::Named(a)) = (m.toks[q as usize].clone(), key)
+        && namespace_getter_load(m, of, q, ns, a, dst)
+    {
+        return;
     }
     // A member no intrinsic overrides has Object.prototype's identity on
     // every instance path too, including final reads of a plain object.
-    if matches!(m.toks[q as usize], TokKind::ObjectProto) {
-        if let Key::Named(a) = key {
-            if ProtoOwn::of_name(&m.atoms[a as usize]).is_some() {
-                if locked_chain_read(m, of, a) {
-                    let own = ProtoOwn::of_name(&m.atoms[a as usize]).unwrap();
-                    let f = m.tok(TokKind::Builtin(BuiltinNs::ObjectProtoOwn(own)));
-                    m.add_tok(dst, f);
-                } else {
-                    intrinsic_proto_own(m, key, dst);
-                }
-                return;
-            }
+    if matches!(m.toks[q as usize], TokKind::ObjectProto)
+        && let Key::Named(a) = key
+        && ProtoOwn::of_name(&m.atoms[a as usize]).is_some()
+    {
+        if locked_chain_read(m, of, a) {
+            let own = ProtoOwn::of_name(&m.atoms[a as usize]).unwrap();
+            let f = m.tok(TokKind::Builtin(BuiltinNs::ObjectProtoOwn(own)));
+            m.add_tok(dst, f);
+        } else {
+            intrinsic_proto_own(m, key, dst);
         }
+        return;
     }
     // DEC 250: where `of`'s family makes the read final, no store (through
     // ⊤ or onto the collapsed token) wrote the key there: the unwritten
     // answer, with no replay.
-    if let Key::Named(a) = key {
-        if matches!(m.toks[q as usize], TokKind::ObjectProto)
-            && !m.is_constructor_key(key)
-            && locked_chain_read(m, of, a)
-        {
-            // The chain ends in `undefined` only where no locked member
-            // defines the key (`locked_chain_defines`: a RegExp's
-            // `RegExp.prototype[@@split]`); that member reaches the read
-            // through the receiver's builtin field (`builtin_field_use`).
-            if !locked_chain_defines(m, of, a) {
-                m.add_prim(dst, prim::UNDEF);
-            }
-            object_proto_method_value(m, a, dst);
-            return;
+    if let Key::Named(a) = key
+        && matches!(m.toks[q as usize], TokKind::ObjectProto)
+        && !m.is_constructor_key(key)
+        && locked_chain_read(m, of, a)
+    {
+        // The chain ends in `undefined` only where no locked member
+        // defines the key (`locked_chain_defines`: a RegExp's
+        // `RegExp.prototype[@@split]`); that member reaches the read
+        // through the receiver's builtin field (`builtin_field_use`).
+        if !locked_chain_defines(m, of, a) {
+            m.add_prim(dst, prim::UNDEF);
         }
+        object_proto_method_value(m, a, dst);
+        return;
     }
     // A computed lookup on the array's birth chain may also name a key
     // added to Array.prototype. Keep its holder even when every key

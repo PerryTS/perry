@@ -650,7 +650,7 @@ pub(crate) struct ArrayCell<'a> {
 /// * the only stores into the cell itself are `image_keys::prepare` (once, at
 ///   link, an image string or a process-lifetime symbol) and `adopt_image_key`,
 ///   which returns when the slot already holds an image string (`:138`).
-/// A new writer keeps to these rules, or stores through the write barrier.
+///   A new writer keeps to these rules, or stores through the write barrier.
 fn emit_array_cell(
     llmod: &mut LlModule,
     name: &str,

@@ -123,7 +123,7 @@ fn term(source: &[u8], at: usize, sets_v: bool) -> Option<(AsciiSet, usize)> {
     let mut set = [0u64; 2];
     match *source.get(at)? {
         b'\\' => match *source.get(at + 1)? {
-            b'd' => return Some((DIGITS, at + 2)),
+            b'd' => Some((DIGITS, at + 2)),
             e if syntax(e) => {
                 add(&mut set, e);
                 Some((set, at + 2))

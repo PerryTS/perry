@@ -4,13 +4,6 @@
 //! `nm_general_closures!` macro is supplied by the parent module.
 use super::*;
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_assert(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {
@@ -113,13 +106,6 @@ pub(crate) unsafe fn nm_dispatch_assert(ctx: &NmCtx, module_name: &str, method_n
     }
 }
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_async_hooks(
     ctx: &NmCtx,
@@ -182,13 +168,6 @@ pub(crate) unsafe fn nm_dispatch_async_hooks(
     }
 }
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_bigint(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {
@@ -227,7 +206,6 @@ pub(crate) unsafe fn nm_dispatch_bigint(ctx: &NmCtx, module_name: &str, method_n
 /// bun:ffi (#6562) — dlopen / ptr / CString / FFIType / suffix. Method
 /// resolution lives in `crate::bun_ffi::dispatch`; this bucket just forwards
 /// the raw NaN-boxed args.
-#[allow(unused_variables, unused_mut, unused_unsafe, clippy::all)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_bun_ffi(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {
@@ -249,7 +227,6 @@ pub(crate) unsafe fn nm_dispatch_bun_ffi(ctx: &NmCtx, module_name: &str, method_
 /// `"bun"` module shim pack (#6560). Callable exports; `stdin`/`stdout`/
 /// `stderr` are property reads handled in `native_module.rs`, and
 /// `pathToFileURL`/`fileURLToPath` alias the `node:url` implementations.
-#[allow(clippy::all)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_bun(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {
@@ -345,13 +322,6 @@ pub(crate) unsafe fn nm_dispatch_bun(ctx: &NmCtx, module_name: &str, method_name
     }
 }
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_buffer(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {
@@ -470,13 +440,6 @@ fn check_spawn_arguments(arguments: &dyn Fn(usize) -> f64, sync: bool) {
     crate::child_process::js_child_process_validate_options(arguments(2), sync as i32, 0);
 }
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_child_process(
     ctx: &NmCtx,
@@ -563,13 +526,6 @@ pub(crate) unsafe fn nm_dispatch_child_process(
     }
 }
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_cluster(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {
@@ -639,13 +595,6 @@ pub(crate) unsafe fn nm_dispatch_cluster(ctx: &NmCtx, module_name: &str, method_
     }
 }
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_console(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {
@@ -778,6 +727,16 @@ unsafe fn certificate_instance() -> f64 {
     crate::object::js_object_create(prototype)
 }
 
+/// The export that makes the objects of node's internal `Hash` / `Hmac`.
+#[inline(always)]
+fn internal_hash_constructor(method: &str) -> Option<&'static str> {
+    match method {
+        "#Hash" => Some("Hash"),
+        "#Hmac" => Some("Hmac"),
+        _ => None,
+    }
+}
+
 #[inline(always)]
 pub(crate) unsafe fn nm_ctor_crypto(
     module: &str,
@@ -788,6 +747,7 @@ pub(crate) unsafe fn nm_ctor_crypto(
     if module != "crypto" {
         return None;
     }
+    let method = internal_hash_constructor(method).unwrap_or(method);
     match method {
         "Certificate" => Some(certificate_instance()),
         _ if method == "X509Certificate"
@@ -866,6 +826,11 @@ pub(crate) unsafe fn nm_dispatch_crypto(ctx: &NmCtx, module_name: &str, method_n
         ("crypto", "createHmac") => {
             super::native_module_crypto_random::create_hmac_call(args_ptr, args_len)
         }
+        ("crypto", "#Hash" | "#Hmac") => super::native_module_crypto_random::stdlib_crypto_call(
+            internal_hash_constructor(method_name).unwrap_or(method_name),
+            args_ptr,
+            args_len,
+        ),
         // node:vm (createContext via #4050; rest #4079/#4087)
         ("crypto" | "crypto.webcrypto", _) => forwarded(
             super::native_module_crypto_random::stdlib_crypto_call(method_name, args_ptr, args_len),

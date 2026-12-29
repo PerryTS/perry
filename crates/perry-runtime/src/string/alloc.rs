@@ -94,10 +94,10 @@ pub extern "C" fn js_string_new_sso(data: *const u8, len: u32) -> f64 {
         // readers count UTF-16 units separately from the stored byte count.
         if ulen <= crate::value::SHORT_STRING_MAX_LEN && (ulen == 0 || !data.is_null()) {
             let bytes = std::slice::from_raw_parts(data, ulen);
-            if bytes.iter().all(|&b| b < 0x80) {
-                if let Some(v) = crate::value::JSValue::try_short_string(bytes) {
-                    return f64::from_bits(v.bits());
-                }
+            if bytes.iter().all(|&b| b < 0x80)
+                && let Some(v) = crate::value::JSValue::try_short_string(bytes)
+            {
+                return f64::from_bits(v.bits());
             }
         }
         let ptr = js_string_from_bytes(data, len);

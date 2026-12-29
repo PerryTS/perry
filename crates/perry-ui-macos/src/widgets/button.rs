@@ -66,13 +66,13 @@ pub(super) fn set_ns_text_color(handle: i64, color: &objc2_app_kit::NSColor) {
             let btn: &NSButton = &*(Retained::as_ptr(&view) as *const NSButton);
 
             // Set contentTintColor — works for borderless buttons in dark mode
-            let _: () = msg_send![btn, setContentTintColor: &*color];
+            let _: () = msg_send![btn, setContentTintColor: color];
 
             // Also set attributed string for bordered buttons
             let key = NSString::from_str("NSColor");
             let attrs: Retained<AnyObject> = msg_send![
                 AnyClass::get(c"NSDictionary").unwrap(),
-                dictionaryWithObject: &*color,
+                dictionaryWithObject: color,
                 forKey: &*key
             ];
 

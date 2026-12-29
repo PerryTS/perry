@@ -7,6 +7,7 @@
 use perry_ffi::{get_handle, get_handle_mut};
 
 use perry_ext_net::listen_args::ListenTarget;
+use perry_ffi::turnloop_net::BindOptions;
 
 use crate::server::turnloop_h2::conn::ResetBudget;
 
@@ -19,14 +20,14 @@ pub(super) struct H2Target {
     host: Option<String>,
     port: u16,
     backlog: u32,
-    reuse_port: bool,
+    options: BindOptions,
 }
 
 impl H2Target {
     pub(super) fn new(target: ListenTarget) -> Self {
         H2Target {
             backlog: perry_ext_net::listen_args::backlog(target.backlog),
-            reuse_port: target.flags & 2 != 0,
+            options: BindOptions::from_node_flags(target.flags),
             path: target.path,
             host: target.host,
             port: target.port,
@@ -75,7 +76,8 @@ pub(super) fn try_listen_on_turnloop(server_handle: i64, target: &H2Target) -> H
     if !crate::server::turnloop_h2::enabled() {
         return H2Listen::NoLoop;
     }
-    let reuse_port = target.reuse_port || crate::server::cluster_bind::is_cluster_worker();
+    let mut options = target.options;
+    options.reuse_port |= crate::server::cluster_bind::is_cluster_worker();
     // `noDelay` is read here, under the same handle borrow as the TLS config
     // and the settings, because the turnloop listener applies it once at bind
     // time rather than per accepted socket, honouring `server.noDelay()`,
@@ -106,7 +108,7 @@ pub(super) fn try_listen_on_turnloop(server_handle: i64, target: &H2Target) -> H
         tls,
         allow_http1,
         settings,
-        reuse_port,
+        options,
         no_delay,
     ) {
         Ok((bound_port, bound_host)) => {
@@ -173,23 +175,21 @@ pub(super) fn server_options(opts: f64) -> (Http2SettingsState, bool, ResetBudge
     let mut allow_http1 = false;
     let mut resets = ResetBudget::default();
     let value = perry_ffi::JsValue::from_bits(opts.to_bits());
-    if value.is_pointer() {
-        if let Some(json) = perry_ffi::json_stringify(value) {
-            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&json) {
-                if let Some(inner) = parsed.get("settings") {
-                    settings.apply_json(inner);
-                }
-                allow_http1 = parsed
-                    .get("allowHTTP1")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-                // As in Node, one without the other has no effect.
-                let limit = |name| Some(parsed.get(name)?.as_f64()?.max(1.0) as u64);
-                if let Some((burst, rate)) = limit("streamResetBurst").zip(limit("streamResetRate"))
-                {
-                    resets = ResetBudget::new(burst, rate);
-                }
-            }
+    if value.is_pointer()
+        && let Some(json) = perry_ffi::json_stringify(value)
+        && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&json)
+    {
+        if let Some(inner) = parsed.get("settings") {
+            settings.apply_json(inner);
+        }
+        allow_http1 = parsed
+            .get("allowHTTP1")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        // As in Node, one without the other has no effect.
+        let limit = |name| Some(parsed.get(name)?.as_f64()?.max(1.0) as u64);
+        if let Some((burst, rate)) = limit("streamResetBurst").zip(limit("streamResetRate")) {
+            resets = ResetBudget::new(burst, rate);
         }
     }
     (settings, allow_http1, resets)
@@ -210,7 +210,7 @@ mod tests {
             host: Some("127.0.0.1".to_string()),
             port: 0,
             backlog: 1,
-            reuse_port: false,
+            options: BindOptions::default(),
         };
         let listening = || {
             get_handle::<Http2SecureServer>(server)

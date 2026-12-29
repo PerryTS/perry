@@ -29,9 +29,9 @@
 //! - `PERRY_FACTS_MAX_MEMORY` (GB; default half of the memory; 0 = none;
 //!   `--facts-memory <GB|unlimited>` sets it): what the compiler may hold
 //!   during the phase; past it no facts, like the budget (`facts_memory`);
-//! - `PERRY_FACTS_BUDGET_SECS` (default off): an optional wall-clock bound;
-//!   past it the program gets no facts (machine-dependent, so never the
-//!   default);
+//! - `PERRY_FACTS_BUDGET_SECS` (default 1800, owner 2026-12-28; 0 = none): the
+//!   wall-clock bound over every pass; past it no facts, so that no build
+//!   waits without an end (`facts_memory`);
 //! - `PERRY_FACTS_PROFILE=1`: per-constraint-kind solve profile in the dump;
 //! - `PERRY_FACTS_EXPLAIN=1`: diagnostics — each ⊤ site verdict names
 //!   where ⊤ first entered (the precision report groups by it);
@@ -215,10 +215,10 @@ pub(crate) fn module_roots(ctx: &super::CompilationContext) -> Vec<String> {
             if !worker_paths.contains(&import.source) {
                 continue;
             }
-            if let Some(target) = import.resolved_path.as_ref().map(PathBuf::from) {
-                if ctx.native_modules.contains_key(&target) {
-                    roots.insert(target);
-                }
+            if let Some(target) = import.resolved_path.as_ref().map(PathBuf::from)
+                && ctx.native_modules.contains_key(&target)
+            {
+                roots.insert(target);
             }
         }
     }
@@ -322,7 +322,7 @@ pub(super) fn configure(args: &mut super::types::CompileArgs) -> anyhow::Result<
             std::env::set_var(facts_memory::VARIABLE, "0");
             std::env::remove_var("PERRY_DYNAMIC_REACH_MAX_WORK");
             std::env::remove_var("PERRY_FACTS_MAX_PTS");
-            std::env::remove_var("PERRY_FACTS_BUDGET_SECS");
+            std::env::set_var(facts_memory::TIME_VARIABLE, "0");
             if list {
                 std::env::set_var("PERRY_FACTS_UNKNOWN_SEEDS", "1");
             }
@@ -346,13 +346,14 @@ pub(super) fn configure(args: &mut super::types::CompileArgs) -> anyhow::Result<
             anyhow::bail!("--facts-memory {memory}: expected a number of gigabytes or unlimited");
         }
         unsafe { std::env::set_var(facts_memory::VARIABLE, memory) };
-    } else if let Ok(memory) = std::env::var(facts_memory::VARIABLE) {
-        if !memory.trim().is_empty() && facts_memory::parse(&memory).is_none() {
-            anyhow::bail!(
-                "{}={memory}: expected a number of gigabytes or unlimited",
-                facts_memory::VARIABLE
-            );
-        }
+    } else if let Ok(memory) = std::env::var(facts_memory::VARIABLE)
+        && !memory.trim().is_empty()
+        && facts_memory::parse(&memory).is_none()
+    {
+        anyhow::bail!(
+            "{}={memory}: expected a number of gigabytes or unlimited",
+            facts_memory::VARIABLE
+        );
     }
     Ok(())
 }
@@ -439,16 +440,6 @@ fn limit_message(budget: u64, work: u64, secs: f64, pts_limit: bool) -> String {
     }
 }
 
-/// The wall-clock bound's message (`PERRY_FACTS_BUDGET_SECS`).
-fn time_budget_warning(secs: u64) -> String {
-    format!(
-        "warning: perry stopped the whole-program analysis of this program at its time limit \
-         (PERRY_FACTS_BUDGET_SECS={secs}), before it was done.\n  \
-         The program is compiled without whole-program optimization: it runs correctly, but slower.\n  \
-         To let it finish, raise or unset PERRY_FACTS_BUDGET_SECS."
-    )
-}
-
 /// A facts phase stopped before its end: the warning, and, in an
 /// analysis-only run, the end of the compile (there is nothing to dump).
 fn stopped(message: String, report: &str) {
@@ -462,7 +453,7 @@ fn stopped(message: String, report: &str) {
 /// when unset or empty. A value that is no count stops the compile with an
 /// error: a bound that silently falls back to its default measures
 /// something else than was asked for.
-fn env_count(name: &str) -> Option<u64> {
+pub(super) fn env_count(name: &str) -> Option<u64> {
     let v = std::env::var(name).ok().filter(|v| !v.trim().is_empty())?;
     match parse_count(&v) {
         Some(n) => Some(n),
@@ -470,7 +461,7 @@ fn env_count(name: &str) -> Option<u64> {
             eprintln!(
                 "error: {name}={v} is not a count (a non-negative integer: 1000000000, 1_000_000_000 or 1e9)"
             );
-            std::process::exit(2);
+            crate::compile_line::exit(2);
         }
     }
 }
@@ -556,7 +547,8 @@ fn pass_settings(stage: Stage, dynamic_code: bool) -> perry_wpfacts::FactsConfig
             .ok()
             .filter(|s| !s.is_empty()),
         profile: std::env::var("PERRY_FACTS_PROFILE").is_ok_and(|v| v == "1"),
-        budget_secs: env_count("PERRY_FACTS_BUDGET_SECS").filter(|&s| s != 0),
+        // The watch keeps the time, over every pass (`facts_memory`).
+        budget_secs: None,
         max_work: Some(match stage {
             Stage::Activation => activation_budget(),
             Stage::Solve => work_budget(),
@@ -612,8 +604,12 @@ pub(crate) fn run(
         );
         return Ok(None);
     }
-    // Past the memory limit now, in the activation pass or below.
+    // Past the memory or the time limit now, in the activation pass or below.
     let out_of_memory = || {
+        if facts_memory::timed_out() {
+            facts_memory::give_back(std::env::var("PERRY_FACTS_REPORT").is_ok_and(|v| v == "1"));
+            return Some(facts_memory::leave_out_late());
+        }
         let limit = limit.filter(|_| facts_memory::stopped())?;
         facts_memory::give_back(std::env::var("PERRY_FACTS_REPORT").is_ok_and(|v| v == "1"));
         if let Some(memory_stop) = memory_stop.as_ref() {
@@ -626,8 +622,11 @@ pub(crate) fn run(
     let activation_stopped = activation
         .as_ref()
         .is_some_and(|a| a.bound_error().is_some());
-    if let Some(message) = activation_stopped.then(&out_of_memory).flatten() {
-        stopped(message, "the activation pass stopped at the memory limit");
+    if let Some(message) = activation_stopped.then(out_of_memory).flatten() {
+        stopped(
+            message,
+            "the activation pass stopped at the memory or time limit",
+        );
         return Ok(None);
     }
     if let Some(a) = activation.as_ref().filter(|a| a.bound_error().is_some()) {
@@ -640,7 +639,7 @@ pub(crate) fn run(
             "the activation pass stopped at its limit",
         );
         if std::env::var("PERRY_FACTS_ONLY").is_ok_and(|v| v == "1") {
-            std::process::exit(0);
+            crate::compile_line::exit(0);
         }
         return Ok(None);
     }
@@ -729,8 +728,8 @@ pub(crate) fn run(
     // Production mode (owner 2026-12-17): past its limit the program is
     // compiled with no facts (`stats.aborted`; `run` returns `None` below,
     // as with the pass off) and the build goes on.
-    if let Some(message) = pf.stats.aborted.then(&out_of_memory).flatten() {
-        stopped(message, "stopped at the memory limit");
+    if let Some(message) = pf.stats.aborted.then(out_of_memory).flatten() {
+        stopped(message, "stopped at the memory or time limit");
     } else if let Some(e) = pf.bound_error.as_deref() {
         let pts = !e.contains("max_work");
         if let Some(memory) = memory.as_ref().filter(|_| !pts) {
@@ -745,17 +744,12 @@ pub(crate) fn run(
             ),
             "stopped at its limit",
         );
-    } else if let Some(secs) = cfg
-        .budget_secs
-        .filter(|&s| pf.stats.aborted && started.elapsed() >= std::time::Duration::from_secs(s))
-    {
-        stopped(time_budget_warning(secs), "stopped at its time limit");
     }
     // The blocker ledger (`PERRY_FACTS_LEDGER`) solved with the realm never
     // held: its facts never reach codegen; the compile stops here.
     if std::env::var_os("PERRY_FACTS_LEDGER").is_some_and(|v| !v.is_empty()) {
         eprintln!("perry: wpfacts: ledger written; compile stopped (PERRY_FACTS_LEDGER)");
-        std::process::exit(0);
+        crate::compile_line::exit(0);
     }
     let elapsed = started.elapsed().as_secs_f64() * 1000.0;
     if std::env::var_os("PERRY_LIFE_CENSUS").is_some_and(|v| !v.is_empty()) {
@@ -924,7 +918,7 @@ pub(crate) fn run(
     if std::env::var("PERRY_FACTS_ONLY").is_ok_and(|v| v == "1") {
         // Analysis-only run (precision reports, checkers): stop after the
         // dump, before codegen.
-        std::process::exit(0);
+        crate::compile_line::exit(0);
     }
     // A phase that claims nothing (past its limit, R-ACT-CLOSED) hands
     // codegen what the pass off hands it: every reader fails closed.
@@ -1143,24 +1137,23 @@ fn elision_for(
             .iter()
             .filter(|s| s.module as usize == module && s.is_call)
         {
-            if let Some(c) = s.method_call_certificate() {
-                if let Some((symbol, abi)) = pf
+            if let Some(c) = s.method_call_certificate()
+                && let Some((symbol, abi)) = pf
                     .module_paths
                     .get(c.module as usize)
                     .and_then(|p| holder_symbol(p, c.class, c.function, &s.key, Member::Method))
-                {
-                    out.method_calls.insert(
-                        (s.byte_offset, s.key.clone()),
-                        (
-                            c.class,
-                            c.function,
-                            symbol,
-                            abi,
-                            c.nullable,
-                            c.direct_imported_instance(),
-                        ),
-                    );
-                }
+            {
+                out.method_calls.insert(
+                    (s.byte_offset, s.key.clone()),
+                    (
+                        c.class,
+                        c.function,
+                        symbol,
+                        abi,
+                        c.nullable,
+                        c.direct_imported_instance(),
+                    ),
+                );
             }
         }
         for s in pf
@@ -1611,10 +1604,12 @@ fn elision_for(
         {
             out.undef_number_inputs.insert(*id);
         }
-        if !b.other && b.class_ids.is_empty() && b.prims == prim::NUM | prim::UNDEF {
-            if let Some(range) = b.int_range {
-                out.undef_integer_ranges.insert(*id, range);
-            }
+        if !b.other
+            && b.class_ids.is_empty()
+            && b.prims == prim::NUM | prim::UNDEF
+            && let Some(range) = b.int_range
+        {
+            out.undef_integer_ranges.insert(*id, range);
         }
         // The negative control `numinput` claims a Number binding for
         // anything that may hold a Number.
@@ -1669,17 +1664,17 @@ fn elision_for(
         // its fields by value (`perry_codegen::value_records`). The
         // template's literal must be born in this module (its class is
         // this module's, or it stays an `Expr::Object`).
-        if let perry_wpfacts::Rep::Record(r) = b.rep {
-            if let Some(layout) = record_layout(pf, path, r.tmpl) {
-                out.record_layouts.insert(r.tmpl, layout);
-                out.record_locals.insert(
-                    *id,
-                    perry_codegen::FactsRecRep {
-                        tmpl: r.tmpl,
-                        opt: r.opt,
-                    },
-                );
-            }
+        if let perry_wpfacts::Rep::Record(r) = b.rep
+            && let Some(layout) = record_layout(pf, path, r.tmpl)
+        {
+            out.record_layouts.insert(r.tmpl, layout);
+            out.record_locals.insert(
+                *id,
+                perry_codegen::FactsRecRep {
+                    tmpl: r.tmpl,
+                    opt: r.opt,
+                },
+            );
         }
         if b.length_number {
             out.length_number_inputs.insert(*id);
@@ -2085,7 +2080,8 @@ pub(crate) fn activation(
     if let Some((kept, bytes)) = kept.zip(activation.to_bytes()) {
         kept.keep(&bytes)?;
     }
-    let stopped = activation.bound_error().is_some() && facts_memory::stopped();
+    let stopped =
+        activation.bound_error().is_some() && facts_memory::stopped() && !facts_memory::timed_out();
     if let Some(memory_stop) = memory_stop.filter(|_| stopped) {
         memory_stop.remember();
     }

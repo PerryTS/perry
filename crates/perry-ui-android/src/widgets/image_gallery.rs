@@ -144,21 +144,19 @@ pub fn add_image(handle: i64, url_ptr: *const u8, alt_ptr: *const u8) {
         // Easier: use FIT_CENTER which is index 3 in the enum's natural order.
         if let Ok(scaletype_cls) =
             env.find_class(jni::jni_str!("android/widget/ImageView$ScaleType"))
-        {
-            if let Ok(field) = env.get_static_field(
+            && let Ok(field) = env.get_static_field(
                 scaletype_cls,
                 jni::jni_str!("FIT_CENTER"),
                 jni::jni_sig!("Landroid/widget/ImageView$ScaleType;"),
-            ) {
-                if let Ok(field_obj) = field.l() {
-                    let _ = env.call_method(
-                        &iv,
-                        jni::jni_str!("setScaleType"),
-                        jni::jni_sig!("(Landroid/widget/ImageView$ScaleType;)V"),
-                        &[JValue::Object(&field_obj)],
-                    );
-                }
-            }
+            )
+            && let Ok(field_obj) = field.l()
+        {
+            let _ = env.call_method(
+                &iv,
+                jni::jni_str!("setScaleType"),
+                jni::jni_sig!("(Landroid/widget/ImageView$ScaleType;)V"),
+                &[JValue::Object(&field_obj)],
+            );
         }
 
         if !alt.is_empty() {

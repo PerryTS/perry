@@ -1509,7 +1509,7 @@ fn instance_data_and_cleanup_hooks_run_once_in_shutdown_order() {
             napi_add_async_cleanup_hook(
                 env,
                 Some(async_cleanup),
-                1usize as *mut c_void,
+                std::ptr::dangling_mut::<c_void>(),
                 &mut async_handle,
             )
         },
@@ -1572,7 +1572,7 @@ fn run_script_and_uv_loop_fail_explicitly() {
         NapiStatus::GenericFailure
     );
     assert!(result.is_null());
-    let mut loop_pointer = 1usize as *mut c_void;
+    let mut loop_pointer = std::ptr::dangling_mut::<c_void>();
     assert_eq!(
         unsafe { napi_get_uv_event_loop(env, &mut loop_pointer) },
         NapiStatus::GenericFailure

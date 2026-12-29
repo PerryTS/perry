@@ -318,13 +318,13 @@ pub(crate) fn next_owned(iter: *mut ObjectHeader, owner: Option<f64>) -> Result<
 pub unsafe fn dispatch_regexp_string_iterator_method(iter: *mut ObjectHeader, method: &str) -> f64 {
     let scope = RuntimeHandleScope::new();
     let iter = scope.root_raw_mut_ptr(iter);
-    if method == "next" {
-        if let Some(value) = crate::object::call_overridden_iterator_next(
+    if method == "next"
+        && let Some(value) = crate::object::call_overridden_iterator_next(
             iter.get_raw_mut_ptr(),
             REGEXP_STRING_ITERATOR_CLASS_ID,
-        ) {
-            return value;
-        }
+        )
+    {
+        return value;
     }
     dispatch_regexp_string_iterator_method_builtin(iter.get_raw_mut_ptr(), method)
 }

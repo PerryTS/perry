@@ -178,6 +178,7 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || starts("native prototype may be written")
             || starts("keys of a replaced Object member")
             || starts("E21 native parent")
+            || starts("argument of written constructor ")
         {
             Route::Intrinsic
         } else if starts("dynamic import specifier")
@@ -245,6 +246,15 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || w.strip_prefix("argument of ").is_some_and(|r| r.contains('.') && !r.contains(' '))
             || starts("argument of unmodeled runtime entry")
             || starts("argument of runtime glue")
+            // A built-in that no description covers, called or with a method
+            // the model does not name (`unknown_method`).
+            || starts("call of builtin ")
+            || starts("computed method of ")
+            || starts("argument of a computed method of ")
+            || starts("argument of an unnamed method of ")
+            || starts("registered native handle method")
+            || starts("spread stream write arguments")
+            || starts("spread timer arguments")
             // A host stream's method (`process.stdout.write`, its TTY
             // layout's own and chain methods): beside foreign code or not.
             || starts("argument of host ")
@@ -317,9 +327,14 @@ pub(crate) fn head(what: &str) -> Option<Head> {
     Some(
         if what == "param of escaped function"
             || what.starts_with("constructor args from")
-            // Unknown code calls a once wrapper with arguments of its own
-            // (rule EE-ONCE): the cause is the escape reason.
-            || what == "once wrapper args from unknown code"
+            // Unknown code calls a native function it holds with arguments
+            // of its own (a once wrapper, rule EE-ONCE; a function that runs
+            // the callbacks of a runtime pool, rule HELD-POOL): the cause is
+            // the escape reason.
+            || what == "native function args from unknown code"
+            // The same code fills an internal slot a callback is handed
+            // (rule CHAN: a stream's cancel reason).
+            || what == "handed to a callback by unknown code holding its object"
             || what == "argument of another unit's method"
             // Unknown code that holds a Proxy calls its traps with operands
             // of its own (`solve/proxy.rs`): the cause is the escape reason.
@@ -770,7 +785,7 @@ fn span(e: &Expr) -> (u32, u32) {
 /// site no analysis recorded gets a `site` line with its reason, and each
 /// kind a `completeness` line: `hir` = `recorded` + `recordedThroughCopy`
 /// + `calleeOfCall` + `unrecorded`; `recordedNotInHir` (a recorded site
-/// with a source span that pairs with no HIR site) must be 0.
+///   with a source span that pairs with no HIR site) must be 0.
 pub(crate) fn census(
     modules: &[(&str, &Module)],
     sites: &[(usize, String, &'static str, u32)],
@@ -784,10 +799,10 @@ pub(crate) fn census(
         // Member reads in callee position belong to their call's record.
         let mut callees: FxHashSet<usize> = FxHashSet::default();
         perry_hir::tdz_check::for_each_module_expr(m, &mut |e| {
-            if let Expr::Call { callee, .. } | Expr::CallSpread { callee, .. } = e {
-                if matches!(**callee, Expr::PropertyGet { .. } | Expr::IndexGet { .. }) {
-                    callees.insert(&**callee as *const Expr as usize);
-                }
+            if let Expr::Call { callee, .. } | Expr::CallSpread { callee, .. } = e
+                && matches!(**callee, Expr::PropertyGet { .. } | Expr::IndexGet { .. })
+            {
+                callees.insert(&**callee as *const Expr as usize);
             }
         });
         perry_hir::tdz_check::for_each_module_expr(m, &mut |e| {

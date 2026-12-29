@@ -311,20 +311,18 @@ fn collect_lets(stmt: &Stmt, out: &mut HashSet<LocalId>) {
 /// A cell holds whatever its closures store, not the type the head declared,
 /// and no closure writes the slot that names it.
 fn prepare(stmt: &mut Stmt, cells: &HashSet<LocalId>) {
-    if let Stmt::Let { id, ty, .. } = stmt {
-        if cells.contains(id) {
-            *ty = Type::Any;
-        }
+    if let Stmt::Let { id, ty, .. } = stmt
+        && cells.contains(id)
+    {
+        *ty = Type::Any;
     }
     if let Stmt::For {
         init: Some(init), ..
     } = stmt
+        && let Stmt::Let { id, ty, .. } = init.as_mut()
+        && cells.contains(id)
     {
-        if let Stmt::Let { id, ty, .. } = init.as_mut() {
-            if cells.contains(id) {
-                *ty = Type::Any;
-            }
-        }
+        *ty = Type::Any;
     }
     each_part_mut(stmt, &mut |part| match part {
         Part::List(list) => list.iter_mut().for_each(|s| prepare(s, cells)),

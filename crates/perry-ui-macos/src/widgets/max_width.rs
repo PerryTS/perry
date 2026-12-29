@@ -66,10 +66,10 @@ pub(super) fn content(view: Retained<NSView>) -> Retained<NSView> {
 }
 
 pub(super) fn clear_cap(handle: i64) {
-    if let Some(view) = super::get_layout_widget(handle) {
-        if let Some(slot) = view.downcast_ref::<MaxWidthView>() {
-            slot.ivars().cap.setActive(false);
-        }
+    if let Some(view) = super::get_layout_widget(handle)
+        && let Some(slot) = view.downcast_ref::<MaxWidthView>()
+    {
+        slot.ivars().cap.setActive(false);
     }
 }
 

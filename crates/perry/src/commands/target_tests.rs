@@ -597,7 +597,7 @@ fn add_and_remove_name_the_ext_package_of_this_platform_by_default() {
     let (_t, root) = tree();
     let err = run_add(
         AddArgs {
-            target: Some("windows".into()),
+            target: Some("harmonyos".into()),
             ext: false,
             ui: false,
             wasm_host: false,
@@ -611,7 +611,7 @@ fn add_and_remove_name_the_ext_package_of_this_platform_by_default() {
     .unwrap_err()
     .to_string();
     assert!(
-        err.contains("publishes no @perryts/perry-target-x86_64-pc-windows-msvc"),
+        err.contains("publishes no @perryts/perry-target-aarch64-unknown-linux-ohos"),
         "{err}"
     );
     assert!(!root.join(".perry").exists(), "nothing was created");

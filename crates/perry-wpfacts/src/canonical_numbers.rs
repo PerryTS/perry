@@ -95,12 +95,12 @@ pub(crate) fn collect(
             continue;
         }
         if let (Some(undef), Some(mb)) = (fact, bindings.get_mut(mi as usize)) {
-            if empty > 0 {
-                if let Some(p) = probe.as_deref_mut() {
-                    p.push(format!(
-                        "# num_read module={mi} offset={offset} live={live} empty_skipped={empty}"
-                    ));
-                }
+            if empty > 0
+                && let Some(p) = probe.as_deref_mut()
+            {
+                p.push(format!(
+                    "# num_read module={mi} offset={offset} live={live} empty_skipped={empty}"
+                ));
             }
             mb.number_element_reads.push((offset, undef));
             if int32_on && int32.get(&(mi, offset)).copied().unwrap_or(false) {

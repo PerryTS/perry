@@ -543,11 +543,11 @@ impl WasmModuleEmitter {
         match stmt {
             Stmt::Let { id, name, init, .. } => {
                 // A `PreallocateTdzBoxes` before this `Let` left a placeholder.
-                if let Some(slot) = self.tdz_names.get_mut(&(self.current_mod_idx, *id)) {
-                    if slot.is_empty() {
-                        *slot = name.clone();
-                        self.intern_string(name);
-                    }
+                if let Some(slot) = self.tdz_names.get_mut(&(self.current_mod_idx, *id))
+                    && slot.is_empty()
+                {
+                    *slot = name.clone();
+                    self.intern_string(name);
                 }
                 if let Some(e) = init {
                     self.collect_strings_in_expr(e);

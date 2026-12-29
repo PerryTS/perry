@@ -246,7 +246,7 @@ pub(crate) fn default_call(
             return None;
         }
         (ctor.params.len() == args.len())
-            .then(|| crate::symbol_names::constructor(&ctx.strings.module_prefix(), &parent.name))
+            .then(|| crate::symbol_names::constructor(ctx.strings.module_prefix(), &parent.name))
     });
     let Some((plan, target)) = plan(ctx, class).zip(target) else {
         return match &list {

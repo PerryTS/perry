@@ -491,10 +491,10 @@ fn folded_array_entry(
     // A certified sort selects its operation after the method-identity
     // guard. The shared checked entry would erase the HIR certificate and
     // always call comparator sorting.
-    if let Expr::ArraySort { comparator, .. } = expr {
-        if super::numeric_order::numeric_order(ctx, comparator).is_some() {
-            return None;
-        }
+    if let Expr::ArraySort { comparator, .. } = expr
+        && super::numeric_order::numeric_order(ctx, comparator).is_some()
+    {
+        return None;
     }
     let entry = crate::builtin_proto::array_entry(call.method, call.args.len())?;
     let observing = call

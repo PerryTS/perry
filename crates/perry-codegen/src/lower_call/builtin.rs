@@ -228,10 +228,10 @@ pub(super) fn lower_builtin_new<'a>(
         "Transpiler" => Some(&["bun"]),
         _ => None,
     };
-    if let Some(sources) = required_sources {
-        if !import_src.is_some_and(|src| sources.contains(&src)) {
-            return Ok(None);
-        }
+    if let Some(sources) = required_sources
+        && !import_src.is_some_and(|src| sources.contains(&src))
+    {
+        return Ok(None);
     }
     match class_name {
         "Transpiler" => {

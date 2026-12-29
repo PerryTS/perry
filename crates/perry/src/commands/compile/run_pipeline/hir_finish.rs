@@ -28,9 +28,9 @@ pub(super) fn run(
 ) -> Option<perry_transform::i18n::I18nStringTable> {
     run_native_instance_fixups(ctx);
     #[cfg(feature = "backend-arkts")]
-    harvest_harmonyos_index_ets(&args, ctx, format);
+    harvest_harmonyos_index_ets(args, ctx, format);
 
-    let i18n_table = apply_i18n_pass(ctx, i18n_config.as_ref(), &i18n_translations, format);
+    let i18n_table = apply_i18n_pass(ctx, i18n_config.as_ref(), i18n_translations, format);
 
     // Module-level const literals fold into their reads only now, after the
     // whole transform phase: every cross-module harvest has been taken from
@@ -106,10 +106,10 @@ pub(super) fn run(
     }
 
     if trace_hir {
-        dump_hir_for_debug(&ctx, args.focus.as_deref());
+        dump_hir_for_debug(ctx, args.focus.as_deref());
     }
 
-    write_i18n_key_registry(&ctx, i18n_table.as_ref());
+    write_i18n_key_registry(ctx, i18n_table.as_ref());
 
     match format {
         OutputFormat::Text => println!("Generating code..."),

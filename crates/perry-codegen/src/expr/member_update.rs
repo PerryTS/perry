@@ -164,26 +164,24 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             }
             // Scalar replacement: the update happens on the field's alloca,
             // with no heap traffic.
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if let Some(slot) = ctx
+            if let Expr::LocalGet(id) = object.as_ref()
+                && let Some(slot) = ctx
                     .scalar_replaced
                     .get(id)
                     .and_then(|fs| fs.get(property.as_str()))
                     .cloned()
-                {
-                    return Ok(update_scalar_slot(ctx, &slot, op, *prefix));
-                }
+            {
+                return Ok(update_scalar_slot(ctx, &slot, op, *prefix));
             }
-            if let Expr::This = object.as_ref() {
-                if let Some(slot) = ctx
+            if let Expr::This = object.as_ref()
+                && let Some(slot) = ctx
                     .scalar_ctor_target
                     .last()
                     .and_then(|tid| ctx.scalar_replaced.get(tid))
                     .and_then(|fs| fs.get(property.as_str()))
                     .cloned()
-                {
-                    return Ok(update_scalar_slot(ctx, &slot, op, *prefix));
-                }
+            {
+                return Ok(update_scalar_slot(ctx, &slot, op, *prefix));
             }
             // Representation-selection Phase 3b: `o.f++` on a shape-proven
             // Ptr<Shape> local whose field is numeric-proven — bare
@@ -218,27 +216,24 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             {
                 let fact = ctx.ptr_shape_store_fact(object.as_ref()).cloned();
                 {
-                    if let Some(fact) = fact {
-                        if fact.numeric_fields.contains(property.as_str()) {
-                            if let Some(field_index) =
-                                crate::type_analysis::class_field_global_index(
-                                    ctx,
-                                    &fact.class_name,
-                                    property,
-                                )
-                            {
-                                ctx.note_ptr_shape_consumed(object.as_ref(), "ptr_shape_update");
-                                return emit_numeric_slot_update(
-                                    ctx,
-                                    object,
-                                    property,
-                                    field_index,
-                                    *op,
-                                    *prefix,
-                                    None,
-                                );
-                            }
-                        }
+                    if let Some(fact) = fact
+                        && fact.numeric_fields.contains(property.as_str())
+                        && let Some(field_index) = crate::type_analysis::class_field_global_index(
+                            ctx,
+                            &fact.class_name,
+                            property,
+                        )
+                    {
+                        ctx.note_ptr_shape_consumed(object.as_ref(), "ptr_shape_update");
+                        return emit_numeric_slot_update(
+                            ctx,
+                            object,
+                            property,
+                            field_index,
+                            *op,
+                            *prefix,
+                            None,
+                        );
                     }
                 }
             }

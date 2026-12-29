@@ -650,10 +650,10 @@ pub(crate) fn readable_is_live(stream: RsRef) -> bool {
 // Stream handles are `POINTER_TAG` registry handles in their own sub-band of
 // the handle band (`stream_value` / `stream_id`), disjoint from the
 // Fetch/native/proxy ids, so the runtime's small-handle dispatch routes
-// dynamic calls like `src.pipeThrough(ts).getReader()`. #6602: ids of
-// terminal objects recycle through `idalloc` so the finite band survives
-// long-running servers.
+// dynamic calls like `src.pipeThrough(ts).getReader()`. `idalloc` gives an id
+// out again once a full trace found nothing that names it.
 use self::idalloc::next_stream_id;
+pub(crate) use self::idalloc::register_handle_trace;
 
 // ─────────────────────────────────────────────────────────────────────
 // Helpers

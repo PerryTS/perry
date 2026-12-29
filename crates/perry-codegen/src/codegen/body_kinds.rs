@@ -79,9 +79,6 @@ pub(super) fn note_body_kinds(
 /// ordinary non-arrow closure in the HIR, so this one predicate gives the bit
 /// to its birth and to its info alike.
 pub(super) fn non_constructor(hir: &perry_hir::Module, id: perry_hir::types::FuncId) -> bool {
-    if hir.non_constructor_funcs.contains(&id) {
-        return true;
-    }
     #[cfg(feature = "native-frontend-host")]
     if hir
         .native_function_kinds
@@ -90,5 +87,5 @@ pub(super) fn non_constructor(hir: &perry_hir::Module, id: perry_hir::types::Fun
     {
         return true;
     }
-    false
+    hir.non_constructor_funcs.contains(&id)
 }

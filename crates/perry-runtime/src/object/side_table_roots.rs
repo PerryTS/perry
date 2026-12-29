@@ -114,11 +114,11 @@ unsafe fn scan_transition_cache_slot(
     let mut invalidate = false;
     // Content-namespace ids (len marker != 0) are string BYTES,
     // not addresses — the visitor must not rewrite them.
-    if let Some(mut key) = entry.interned_key() {
-        if visitor.visit_metadata_usize_slot(&mut key) {
-            entry.key_id = interned_key_id(key);
-            invalidate = true;
-        }
+    if let Some(mut key) = entry.interned_key()
+        && visitor.visit_metadata_usize_slot(&mut key)
+    {
+        entry.key_id = interned_key_id(key);
+        invalidate = true;
     }
     // #6759 phase 3: `next_keys` is WEAK, not a strong root.
     //

@@ -27,10 +27,10 @@ pub(crate) fn stat_impl(
     // `fstat`.
     if follow == FollowSymlinks::No {
         let mut components = path.components();
-        if let Some(Component::Normal(component)) = components.next() {
-            if components.next().is_none() {
-                return stat_unchecked(start, component.as_ref(), FollowSymlinks::No);
-            }
+        if let Some(Component::Normal(component)) = components.next()
+            && components.next().is_none()
+        {
+            return stat_unchecked(start, component.as_ref(), FollowSymlinks::No);
         }
     }
 

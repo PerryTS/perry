@@ -17,7 +17,7 @@ fn one(src: &str) -> ProgramFacts {
 
 /// The verdicts of the sites of key `key` in module `mi` (`call`: method
 /// calls, else reads), in source order.
-fn verdicts_in(pf: &ProgramFacts, mi: u32, key: &str, call: bool) -> Vec<Verdict> {
+pub(super) fn verdicts_in(pf: &ProgramFacts, mi: u32, key: &str, call: bool) -> Vec<Verdict> {
     let mut s: Vec<_> = pf
         .sites
         .iter()
@@ -734,8 +734,8 @@ fn a_dataview_accessor_is_a_native_member_until_its_key_may_be_written() {
 /// R-NULLISH-FAMILY: `null`/`undefined` beside DataView or typed-array
 /// objects is a TypeError arm of the NativeMember (7.3.2 GetV, 7.1.18
 /// ToObject throw before any lookup). Another object beside them, an own
-/// key, the Buffer family or a typed-array method call keep the
-/// site unproven.
+/// key or the Buffer family keep the site unproven. (A typed-array method
+/// call beside a nullish value: tests/ta_member.rs.)
 #[test]
 fn nullish_beside_a_dataview_or_typed_array_is_its_typeerror_arm() {
     let site = |src: &str, key: &str, call: bool| {
@@ -832,13 +832,6 @@ fn nullish_beside_a_dataview_or_typed_array_is_its_typeerror_arm() {
             "a.length",
             "length",
             false,
-        ),
-        // A typed-array method call stays out of the rule.
-        (
-            "const a: any = i > 5 ? null : new Uint8Array(4);".to_string(),
-            "a.subarray(1)",
-            "subarray",
-            true,
         ),
     ] {
         let src = prog(&make, use_);

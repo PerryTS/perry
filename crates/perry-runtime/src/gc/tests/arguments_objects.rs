@@ -369,7 +369,7 @@ fn old_arguments_owner_keeps_young_mapped_cell_across_copying_minor() {
     js_shadow_slot_set(0, ptr_bits(args as usize));
     for _ in 0..16 {
         let map = args as usize;
-        let both_old = [args as usize, map as usize].iter().all(|addr| {
+        let both_old = [args as usize, { map }].iter().all(|addr| {
             matches!(
                 crate::arena::classify_heap_generation(*addr),
                 crate::arena::HeapGeneration::Old
@@ -384,7 +384,7 @@ fn old_arguments_owner_keeps_young_mapped_cell_across_copying_minor() {
     // The parameter map is the owner's own element words: no second object.
     let map = args as usize;
     assert!(
-        [args as usize, map as usize].iter().all(|addr| matches!(
+        [args as usize, { map }].iter().all(|addr| matches!(
             crate::arena::classify_heap_generation(*addr),
             crate::arena::HeapGeneration::Old
         )),

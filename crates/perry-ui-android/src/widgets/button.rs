@@ -14,8 +14,8 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
     unsafe {
         __android_log_print(
             3,
-            b"PerryButton\0".as_ptr(),
-            b"create: label='%s'\0".as_ptr(),
+            c"PerryButton".as_ptr().cast(),
+            c"create: label='%s'".as_ptr().cast(),
             label.as_ptr(),
         );
     }
@@ -25,12 +25,14 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
             unsafe {
                 __android_log_print(
                     6,
-                    b"PerryButton\0".as_ptr(),
-                    b"create: PENDING EXCEPTION before get_activity!\0".as_ptr(),
+                    c"PerryButton".as_ptr().cast(),
+                    c"create: PENDING EXCEPTION before get_activity!"
+                        .as_ptr()
+                        .cast(),
                 );
             }
-            let _ = env.exception_describe();
-            let _ = env.exception_clear();
+            env.exception_describe();
+            env.exception_clear();
         }
 
         // Ensure we have local ref space
@@ -40,8 +42,10 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
         unsafe {
             __android_log_print(
                 3,
-                b"PerryButton\0".as_ptr(),
-                b"create: got activity, using cached constructor\0".as_ptr(),
+                c"PerryButton".as_ptr().cast(),
+                c"create: got activity, using cached constructor"
+                    .as_ptr()
+                    .cast(),
             );
         }
 
@@ -53,8 +57,10 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
         unsafe {
             __android_log_print(
                 3,
-                b"PerryButton\0".as_ptr(),
-                b"create: calling NewObject with cached ctor\0".as_ptr(),
+                c"PerryButton".as_ptr().cast(),
+                c"create: calling NewObject with cached ctor"
+                    .as_ptr()
+                    .cast(),
             );
         }
 
@@ -67,14 +73,14 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
                 unsafe {
                     __android_log_print(
                         6,
-                        b"PerryButton\0".as_ptr(),
-                        b"create: FAILED: %s\0".as_ptr(),
+                        c"PerryButton".as_ptr().cast(),
+                        c"create: FAILED: %s".as_ptr().cast(),
                         msg.as_ptr(),
                     );
                 }
                 if env.exception_check() {
-                    let _ = env.exception_describe();
-                    let _ = env.exception_clear();
+                    env.exception_describe();
+                    env.exception_clear();
                 }
                 unsafe {
                     let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
@@ -85,8 +91,8 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
         unsafe {
             __android_log_print(
                 3,
-                b"PerryButton\0".as_ptr(),
-                b"create: Button created OK\0".as_ptr(),
+                c"PerryButton".as_ptr().cast(),
+                c"create: Button created OK".as_ptr().cast(),
             );
         }
 

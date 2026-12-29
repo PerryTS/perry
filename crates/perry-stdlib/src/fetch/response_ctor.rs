@@ -116,24 +116,24 @@ pub unsafe extern "C" fn js_response_new(
     let status_text_ptr = status_text.map_or(std::ptr::null(), |h| h.get_raw_const_ptr());
     let (status_u16, status_text) = response_init(status, status_text_ptr, body_present);
     let mut headers = headers::headers_store_of_init(headers_init.get_nanbox_f64());
-    if let Some(content_type) = body_content_type {
-        if headers.get("content-type").is_none() {
-            headers.set("content-type", &content_type);
-        }
+    if let Some(content_type) = body_content_type
+        && headers.get("content-type").is_none()
+    {
+        headers.set("content-type", &content_type);
     }
     // A Response owns a private copy of the list: an init Headers object is
     // copied, never shared, and `response.headers` is born on its first read.
     let id = alloc_response(status_u16, status_text, headers, body, body_present);
-    if file_error.is_some() {
-        if let Some(resp) = FETCH_RESPONSES.lock().unwrap().get_mut(&id) {
-            resp.file_error = file_error;
-        }
+    if file_error.is_some()
+        && let Some(resp) = FETCH_RESPONSES.lock().unwrap().get_mut(&id)
+    {
+        resp.file_error = file_error;
     }
-    if body_stream.is_some() {
-        if let Some(resp) = FETCH_RESPONSES.lock().unwrap().get_mut(&id) {
-            resp.body_stream = body_stream.map(|stream| stream.get_nanbox_u64());
-            resp.cached_body_stream = resp.body_stream;
-        }
+    if body_stream.is_some()
+        && let Some(resp) = FETCH_RESPONSES.lock().unwrap().get_mut(&id)
+    {
+        resp.body_stream = body_stream.map(|stream| stream.get_nanbox_u64());
+        resp.cached_body_stream = resp.body_stream;
     }
     handle_to_f64(id)
 }

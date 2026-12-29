@@ -34,7 +34,6 @@ members = [
     "crates/perry-ext-net",
     "crates/perry-ext-http",
     "crates/perry-ext-pdf",
-    "crates/perry-ext-ads",
     "crates/perry-ext-parcel-watcher",
     "crates/perry-ext-bun",
     "crates/perry-wasm-host",
@@ -108,7 +107,6 @@ default-members = [
     "crates/perry-runtime-static",
     "crates/perry-stdlib-static",
     "crates/perry-wasm-host",
-    "crates/perry-ext-ads",
     "crates/perry-ext-argon2",
     "crates/perry-ext-better-sqlite3",
     "crates/perry-ext-parcel-watcher",
@@ -656,6 +654,7 @@ perry-http-client = { path = "crates/perry-http-client" }
 # crate instead of those bindings taking an edge to perry-ext-http.
 perry-http-server = { path = "crates/perry-http-server" }
 perry-native-registration = { path = "crates/perry-native-registration", version = "0.5.1534" }
+perry-ext-argon2 = { path = "crates/perry-ext-argon2" }
 perry-ext-bcrypt = { path = "crates/perry-ext-bcrypt" }
 perry-perex = { path = "crates/perry-perex" }
 # The sidecar format only (no analyzer): see crates/perry-gc-effects/Cargo.toml.

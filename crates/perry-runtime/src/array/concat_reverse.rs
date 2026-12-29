@@ -350,12 +350,11 @@ pub extern "C" fn js_array_reverse_value(receiver: f64) -> f64 {
 
     // #6908: a Proxy receiver routes every element move through its traps —
     // the polymorphic index reads/writes below don't decode handle-band ids.
-    if crate::proxy_hooks::proxy_is_proxy(receiver) != 0 {
-        if let Some(r) =
+    if crate::proxy_hooks::proxy_is_proxy(receiver) != 0
+        && let Some(r) =
             super::push_pop::proxy_array_mutator(receiver, "reverse", std::ptr::null(), 0)
-        {
-            return r;
-        }
+    {
+        return r;
     }
 
     // The `length` getter and the element accessors may collect: read the

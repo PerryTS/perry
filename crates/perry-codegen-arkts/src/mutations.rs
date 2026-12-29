@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 /// Issue #408 — pre-walk for `widgetAddChild` / `scrollviewSetChild` /
@@ -858,29 +857,37 @@ pub(crate) fn emit_modifier_mutations(muts: &[MutationEntry]) -> String {
     out
 }
 
+/// The children that one `if` of the user's code adds to a widget.
+pub(crate) struct ConditionalChildren {
+    group: u32,
+    cond_str: String,
+    then_children: Vec<Expr>,
+    else_children: Vec<Expr>,
+    comments: Vec<String>,
+}
+
 /// Issue #408 — return the list of effective AddChild expressions for a
 /// widget local, after honoring `ClearChildren` (which drops earlier
 /// AddChild entries from the same condition group + branch).
 ///
-/// Returns `(unconditional_children, conditional_groups)` where each
-/// conditional_group is `(cond_str, then_children, else_children)`.
-/// All three lists hold the user-supplied child Expr references in
-/// source order.
-#[allow(clippy::type_complexity)]
+/// Returns the unconditional children and the conditional groups. All lists hold the
+/// user-supplied child Expr references in source order.
 pub(crate) fn fold_child_mutations(
     muts: &[MutationEntry],
-) -> (Vec<Expr>, Vec<(String, Vec<Expr>, Vec<Expr>, Vec<String>)>) {
+) -> (Vec<Expr>, Vec<ConditionalChildren>) {
     let mut unconditional: Vec<Expr> = Vec::new();
-    // group_id → (cond_str, then_children, else_children, comments)
-    let mut groups: Vec<(u32, String, Vec<Expr>, Vec<Expr>, Vec<String>)> = Vec::new();
-    let group_idx = |groups: &mut Vec<(u32, String, Vec<Expr>, Vec<Expr>, Vec<String>)>,
-                     id: u32,
-                     cond_str: &str|
-     -> usize {
-        if let Some(i) = groups.iter().position(|(g, _, _, _, _)| *g == id) {
+    let mut groups: Vec<ConditionalChildren> = Vec::new();
+    let group_idx = |groups: &mut Vec<ConditionalChildren>, cond: &MutationCondition| -> usize {
+        if let Some(i) = groups.iter().position(|g| g.group == cond.group) {
             i
         } else {
-            groups.push((id, cond_str.to_string(), Vec::new(), Vec::new(), Vec::new()));
+            groups.push(ConditionalChildren {
+                group: cond.group,
+                cond_str: cond.cond_str.clone(),
+                then_children: Vec::new(),
+                else_children: Vec::new(),
+                comments: Vec::new(),
+            });
             groups.len() - 1
         }
     };
@@ -888,35 +895,31 @@ pub(crate) fn fold_child_mutations(
         match (&entry.mutation, &entry.condition) {
             (Mutation::AddChild(child), None) => unconditional.push(child.clone()),
             (Mutation::AddChild(child), Some(cond)) => {
-                let i = group_idx(&mut groups, cond.group, &cond.cond_str);
+                let i = group_idx(&mut groups, cond);
                 match cond.branch {
-                    Branch::Then => groups[i].2.push(child.clone()),
-                    Branch::Else => groups[i].3.push(child.clone()),
+                    Branch::Then => groups[i].then_children.push(child.clone()),
+                    Branch::Else => groups[i].else_children.push(child.clone()),
                 }
             }
             (Mutation::ClearChildren, None) => unconditional.clear(),
             (Mutation::ClearChildren, Some(cond)) => {
-                let i = group_idx(&mut groups, cond.group, &cond.cond_str);
+                let i = group_idx(&mut groups, cond);
                 match cond.branch {
-                    Branch::Then => groups[i].2.clear(),
-                    Branch::Else => groups[i].3.clear(),
+                    Branch::Then => groups[i].then_children.clear(),
+                    Branch::Else => groups[i].else_children.clear(),
                 }
             }
             (Mutation::Comment(c), None) => unconditional_push_comment(&mut unconditional, c),
             (Mutation::Comment(c), Some(cond)) => {
-                let i = group_idx(&mut groups, cond.group, &cond.cond_str);
-                groups[i].4.push(c.clone());
+                let i = group_idx(&mut groups, cond);
+                groups[i].comments.push(c.clone());
             }
             // Modifier mutations don't affect children, SetScrollChild is
             // handled by emit_scrollview directly.
             _ => {}
         }
     }
-    let conds: Vec<(String, Vec<Expr>, Vec<Expr>, Vec<String>)> = groups
-        .into_iter()
-        .map(|(_id, cs, t, e, c)| (cs, t, e, c))
-        .collect();
-    (unconditional, conds)
+    (unconditional, groups)
 }
 
 /// Issue #408 — emit a string of ArkUI children (already-rendered) for
@@ -926,78 +929,33 @@ pub(crate) fn fold_child_mutations(
 ///
 /// Caller is responsible for indenting the result appropriately. Returns
 /// an empty string if no children registered, so callers can short-circuit.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_mutation_children(
     muts: &[MutationEntry],
-    bindings: &HashMap<LocalId, Expr>,
     depth: usize,
-    callbacks: &mut Vec<Expr>,
-    text_slots: &mut Vec<TextSlot>,
-    arkts_locals: &HashMap<LocalId, String>,
-    classes: &[Class],
-    state_registry: &HashMap<LocalId, StateBinding>,
-    lazy_sources: &mut Vec<LazyDataSource>,
-    extras: &mut HarvestExtras,
-    mutations: &HashMap<LocalId, Vec<MutationEntry>>,
+    walk: &mut HarvestWalk<'_>,
 ) -> Vec<String> {
     let (unconditional, conds) = fold_child_mutations(muts);
     let mut out: Vec<String> = Vec::new();
     for child in &unconditional {
-        out.push(emit_widget(
-            child,
-            bindings,
-            depth,
-            callbacks,
-            text_slots,
-            arkts_locals,
-            classes,
-            state_registry,
-            lazy_sources,
-            extras,
-            mutations,
-            None,
-        ));
+        out.push(emit_widget(child, depth, walk, None));
     }
-    for (cond_str, then_kids, else_kids, comments) in &conds {
+    for ConditionalChildren {
+        cond_str,
+        then_children,
+        else_children,
+        comments,
+        ..
+    } in &conds
+    {
         let inner_indent = "    ".repeat(depth + 1);
         let outer_indent = "    ".repeat(depth);
-        let then_lines: Vec<String> = then_kids
+        let then_lines: Vec<String> = then_children
             .iter()
-            .map(|c| {
-                emit_widget(
-                    c,
-                    bindings,
-                    depth + 1,
-                    callbacks,
-                    text_slots,
-                    arkts_locals,
-                    classes,
-                    state_registry,
-                    lazy_sources,
-                    extras,
-                    mutations,
-                    None,
-                )
-            })
+            .map(|c| emit_widget(c, depth + 1, walk, None))
             .collect();
-        let else_lines: Vec<String> = else_kids
+        let else_lines: Vec<String> = else_children
             .iter()
-            .map(|c| {
-                emit_widget(
-                    c,
-                    bindings,
-                    depth + 1,
-                    callbacks,
-                    text_slots,
-                    arkts_locals,
-                    classes,
-                    state_registry,
-                    lazy_sources,
-                    extras,
-                    mutations,
-                    None,
-                )
-            })
+            .map(|c| emit_widget(c, depth + 1, walk, None))
             .collect();
         let comment_block = if comments.is_empty() {
             String::new()

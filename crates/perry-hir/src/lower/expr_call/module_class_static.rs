@@ -21,124 +21,117 @@ pub(super) fn try_module_class_static(
     // value, just like a user-module class or a method read used as a value.
     // Do not invent a receiver-less NativeMethodCall from syntax alone
     // (#11896): it bypasses the object's statics and returns undefined.
-    if let ast::Expr::Member(outer_member) = expr {
-        if let ast::Expr::Member(inner_member) = outer_member.obj.as_ref() {
-            if let ast::Expr::Ident(mod_ident) = inner_member.obj.as_ref() {
-                if let Some((module_name, None)) = ctx.lookup_native_module(mod_ident.sym.as_ref())
-                {
-                    if let (
-                        ast::MemberProp::Ident(class_ident),
-                        ast::MemberProp::Ident(method_ident),
-                    ) = (&inner_member.prop, &outer_member.prop)
-                    {
-                        let class_name = class_ident.sym.as_ref();
-                        let method_name = method_ident.sym.as_ref();
-                        let normalized = module_name.strip_prefix("node:").unwrap_or(module_name);
-                        // `Buffer.prototype.m(...)` calls a method of the
-                        // prototype OBJECT; `prototype` is never a module
-                        // class, so this is an ordinary method call.
-                        if class_name == "prototype" {
-                            return Ok(Err(args));
-                        }
-                        // Preserve the value/subnamespace routes already used on main,
-                        // including Buffer's dedicated lowering (#11941). Manifest
-                        // rows for these values need not be class-call table entries.
-                        if matches!(
-                            (normalized, class_name),
-                            ("fs", "promises" | "constants")
-                                | ("path", "posix" | "win32")
-                                | ("perf_hooks", "supportedEntryTypes")
-                                | ("module" | "repl", "builtinModules")
-                                | (
-                                    "process" | "process.namespace" | "process.default",
-                                    "stdin" | "stdout" | "stderr" | "version"
-                                )
-                                | ("os", "EOL" | "devNull")
-                                | (
-                                    "bun",
-                                    "YAML" | "TOML" | "semver" | "JSONL" | "hash" | "plugin"
-                                )
-                                | ("buffer", "Buffer")
-                        ) {
-                            return Ok(Err(args));
-                        }
-                        // util.inherits-era Server.call initializes and aliases
-                        // the supplied instance to the native server (#4973).
-                        if matches!(normalized, "http" | "https")
-                            && class_name == "Server"
-                            && method_name == "call"
-                            && !args.is_empty()
-                        {
-                            let mut it = args.into_iter();
-                            let this_arg = it.next().unwrap();
-                            let mut rest: Vec<Expr> = it.collect();
-                            rest.resize(2, Expr::Undefined);
-                            let mut call_args = vec![this_arg];
-                            call_args.extend(rest);
-                            let extern_name = if normalized == "https" {
-                                "js_https_server_construct_with_this"
-                            } else {
-                                "js_http_server_construct_with_this"
-                            };
-                            return Ok(Ok(Expr::Call {
-                                byte_end: 0,
-                                callee: Box::new(Expr::ExternFuncRef {
-                                    name: extern_name.to_string(),
-                                    param_types: Vec::new(),
-                                    return_type: Type::Any,
-                                }),
-                                args: call_args,
-                                type_args: Vec::new(),
-                                byte_offset: crate::lower::call_token(call),
-                                callee_text: None,
-                            }));
-                        }
-                        // Unimplemented-API gate (#463) for the chained
-                        // `mod.X.Y()` case. The lower_member gate fires
-                        // for `mod.X` standalone but not when this arm
-                        // short-circuits the chain into a single
-                        // `NativeMethodCall` without recursing through
-                        // lower_member. Without this, `crypto.subtle.encrypt(...)`
-                        // built cleanly and silently returned undefined.
-                        if perry_api_manifest::module_lacks_member(module_name, class_name) {
-                            let module_name = module_name.to_string();
-                            return Ok(Ok(super::super::unimpl_hints::gate_unimplemented_member(
-                                ctx,
-                                &module_name,
-                                class_name,
-                                outer_member.span,
-                            )?));
-                        }
-                        // Preserve genuine native fast paths, including module-wide
-                        // entries: codegen accepts class_filter: None for any class.
-                        // This keeps inherited events/cluster statics working.
-                        // Everything else falls through to the same property
-                        // read as ns.Class.method used as a value. lower_member
-                        // also retains the unimplemented-export gate.
-                        if !super::call_has_spread_arg(call)
-                            && perry_api_manifest::entries_for_module(module_name).any(|entry| {
-                                entry.name == method_name
-                                    && matches!(
-                                        entry.kind,
-                                        perry_api_manifest::ApiKind::Method {
-                                            has_receiver: false,
-                                            class_filter,
-                                        } if class_filter.is_none_or(|class| class == class_name)
-                                    )
-                            })
-                        {
-                            return Ok(Ok(Expr::NativeMethodCall {
-                                byte_offset: crate::lower::call_token(call),
-                                module: module_name.to_string(),
-                                class_name: Some(class_name.to_string()),
-                                object: None,
-                                method: method_name.to_string(),
-                                args,
-                            }));
-                        }
-                    }
-                }
-            }
+    if let ast::Expr::Member(outer_member) = expr
+        && let ast::Expr::Member(inner_member) = outer_member.obj.as_ref()
+        && let ast::Expr::Ident(mod_ident) = inner_member.obj.as_ref()
+        && let Some((module_name, None)) = ctx.lookup_native_module(mod_ident.sym.as_ref())
+        && let (ast::MemberProp::Ident(class_ident), ast::MemberProp::Ident(method_ident)) =
+            (&inner_member.prop, &outer_member.prop)
+    {
+        let class_name = class_ident.sym.as_ref();
+        let method_name = method_ident.sym.as_ref();
+        let normalized = module_name.strip_prefix("node:").unwrap_or(module_name);
+        // `Buffer.prototype.m(...)` calls a method of the
+        // prototype OBJECT; `prototype` is never a module
+        // class, so this is an ordinary method call.
+        if class_name == "prototype" {
+            return Ok(Err(args));
+        }
+        // Preserve the value/subnamespace routes already used on main,
+        // including Buffer's dedicated lowering (#11941). Manifest
+        // rows for these values need not be class-call table entries.
+        if matches!(
+            (normalized, class_name),
+            ("fs", "promises" | "constants")
+                | ("path", "posix" | "win32")
+                | ("perf_hooks", "supportedEntryTypes")
+                | ("module" | "repl", "builtinModules")
+                | (
+                    "process" | "process.namespace" | "process.default",
+                    "stdin" | "stdout" | "stderr" | "version"
+                )
+                | ("os", "EOL" | "devNull")
+                | (
+                    "bun",
+                    "YAML" | "TOML" | "semver" | "JSONL" | "hash" | "plugin"
+                )
+                | ("buffer", "Buffer")
+        ) {
+            return Ok(Err(args));
+        }
+        // util.inherits-era Server.call initializes and aliases
+        // the supplied instance to the native server (#4973).
+        if matches!(normalized, "http" | "https")
+            && class_name == "Server"
+            && method_name == "call"
+            && !args.is_empty()
+        {
+            let mut it = args.into_iter();
+            let this_arg = it.next().unwrap();
+            let mut rest: Vec<Expr> = it.collect();
+            rest.resize(2, Expr::Undefined);
+            let mut call_args = vec![this_arg];
+            call_args.extend(rest);
+            let extern_name = if normalized == "https" {
+                "js_https_server_construct_with_this"
+            } else {
+                "js_http_server_construct_with_this"
+            };
+            return Ok(Ok(Expr::Call {
+                byte_end: 0,
+                callee: Box::new(Expr::ExternFuncRef {
+                    name: extern_name.to_string(),
+                    param_types: Vec::new(),
+                    return_type: Type::Any,
+                }),
+                args: call_args,
+                type_args: Vec::new(),
+                byte_offset: crate::lower::call_token(call),
+                callee_text: None,
+            }));
+        }
+        // Unimplemented-API gate (#463) for the chained
+        // `mod.X.Y()` case. The lower_member gate fires
+        // for `mod.X` standalone but not when this arm
+        // short-circuits the chain into a single
+        // `NativeMethodCall` without recursing through
+        // lower_member. Without this, `crypto.subtle.encrypt(...)`
+        // built cleanly and silently returned undefined.
+        if perry_api_manifest::module_lacks_member(module_name, class_name) {
+            let module_name = module_name.to_string();
+            return Ok(Ok(super::super::unimpl_hints::gate_unimplemented_member(
+                ctx,
+                &module_name,
+                class_name,
+                outer_member.span,
+            )?));
+        }
+        // Preserve genuine native fast paths, including module-wide
+        // entries: codegen accepts class_filter: None for any class.
+        // This keeps inherited events/cluster statics working.
+        // Everything else falls through to the same property
+        // read as ns.Class.method used as a value. lower_member
+        // also retains the unimplemented-export gate.
+        if !super::call_has_spread_arg(call)
+            && perry_api_manifest::entries_for_module(module_name).any(|entry| {
+                entry.name == method_name
+                    && matches!(
+                        entry.kind,
+                        perry_api_manifest::ApiKind::Method {
+                            has_receiver: false,
+                            class_filter,
+                        } if class_filter.is_none_or(|class| class == class_name)
+                    )
+            })
+        {
+            return Ok(Ok(Expr::NativeMethodCall {
+                byte_offset: crate::lower::call_token(call),
+                module: module_name.to_string(),
+                class_name: Some(class_name.to_string()),
+                object: None,
+                method: method_name.to_string(),
+                args,
+            }));
         }
     }
 
@@ -148,99 +141,95 @@ pub(super) fn try_module_class_static(
     // (which lowers it as a closure call on the stub object) for
     // any other method name — `process.stdout.write` keeps
     // working through that path.
-    if let ast::Expr::Member(outer_member) = expr {
-        if let ast::Expr::Member(inner_member) = outer_member.obj.as_ref() {
-            if let ast::Expr::Ident(root_ident) = inner_member.obj.as_ref() {
-                let root = root_ident.sym.as_ref();
-                let native_process_import = matches!(
-                    ctx.lookup_native_module(root),
-                    Some(("process" | "process.namespace" | "process.default", None))
-                );
-                if (root == "process" && !ctx.shadows_unqualified_global("process"))
-                    || native_process_import
-                {
-                    if let ast::MemberProp::Ident(stream_ident) = &inner_member.prop {
-                        let stream = stream_ident.sym.as_ref();
-                        if let ast::MemberProp::Ident(method_ident) = &outer_member.prop {
-                            let method_name = method_ident.sym.as_ref();
-                            match (stream, method_name) {
-                                ("stdin", "setRawMode") if !args.is_empty() => {
-                                    let arg = args.into_iter().next().unwrap();
-                                    return Ok(Ok(Expr::ProcessStdinSetRawMode(Box::new(arg))));
-                                }
-                                // `once` lowers here too for `end`/`close`.
-                                // Claude Code's `-p` stdin reader awaits
-                                // `race(stdin.once("end"), timeout(3000))`;
-                                // the pump takes the `end` list when it
-                                // fires, which makes it one-shot. Any other
-                                // literal `once` takes the generic member
-                                // call to the stdin object's `once`, which
-                                // registers a one-shot listener.
-                                ("stdin", method @ ("on" | "addListener" | "once"))
-                                    if args.len() >= 2
-                                        && (method != "once"
-                                            || matches!(
-                                                &args[0],
-                                                Expr::String(e) if e == "end" || e == "close"
-                                            )) =>
-                                {
-                                    let mut iter = args.into_iter();
-                                    let event = iter.next().unwrap();
-                                    let handler = iter.next().unwrap();
-                                    return Ok(Ok(Expr::ProcessStdinOn {
-                                        event: Box::new(event),
-                                        handler: Box::new(handler),
-                                    }));
-                                }
-                                ("stdin", "removeListener") | ("stdin", "off")
-                                    if args.len() >= 2 =>
-                                {
-                                    let mut iter = args.into_iter();
-                                    let event = iter.next().unwrap();
-                                    let handler = iter.next().unwrap();
-                                    return Ok(Ok(Expr::ProcessStdinRemoveListener {
-                                        event: Box::new(event),
-                                        handler: Box::new(handler),
-                                    }));
-                                }
-                                ("stdin", "pause") => {
-                                    return Ok(Ok(Expr::ProcessStdinLifecycle(
-                                        ProcessStdinLifecycleMethod::Pause,
-                                    )));
-                                }
-                                ("stdin", "resume") => {
-                                    return Ok(Ok(Expr::ProcessStdinLifecycle(
-                                        ProcessStdinLifecycleMethod::Resume,
-                                    )));
-                                }
-                                ("stdin", "unref") => {
-                                    return Ok(Ok(Expr::ProcessStdinLifecycle(
-                                        ProcessStdinLifecycleMethod::Unref,
-                                    )));
-                                }
-                                ("stdin", "ref") => {
-                                    return Ok(Ok(Expr::ProcessStdinLifecycle(
-                                        ProcessStdinLifecycleMethod::Ref,
-                                    )));
-                                }
-                                ("stdin", "destroy") => {
-                                    return Ok(Ok(Expr::ProcessStdinLifecycle(
-                                        ProcessStdinLifecycleMethod::Destroy,
-                                    )));
-                                }
-                                ("stdout", "on") if args.len() >= 2 => {
-                                    let mut iter = args.into_iter();
-                                    let event = iter.next().unwrap();
-                                    let handler = iter.next().unwrap();
-                                    return Ok(Ok(Expr::ProcessStdoutOn {
-                                        event: Box::new(event),
-                                        handler: Box::new(handler),
-                                    }));
-                                }
-                                _ => {}
-                            }
-                        }
+    if let ast::Expr::Member(outer_member) = expr
+        && let ast::Expr::Member(inner_member) = outer_member.obj.as_ref()
+        && let ast::Expr::Ident(root_ident) = inner_member.obj.as_ref()
+    {
+        let root = root_ident.sym.as_ref();
+        let native_process_import = matches!(
+            ctx.lookup_native_module(root),
+            Some(("process" | "process.namespace" | "process.default", None))
+        );
+        if ((root == "process" && !ctx.shadows_unqualified_global("process"))
+            || native_process_import)
+            && let ast::MemberProp::Ident(stream_ident) = &inner_member.prop
+        {
+            let stream = stream_ident.sym.as_ref();
+            if let ast::MemberProp::Ident(method_ident) = &outer_member.prop {
+                let method_name = method_ident.sym.as_ref();
+                match (stream, method_name) {
+                    ("stdin", "setRawMode") if !args.is_empty() => {
+                        let arg = args.into_iter().next().unwrap();
+                        return Ok(Ok(Expr::ProcessStdinSetRawMode(Box::new(arg))));
                     }
+                    // `once` lowers here too for `end`/`close`.
+                    // Claude Code's `-p` stdin reader awaits
+                    // `race(stdin.once("end"), timeout(3000))`;
+                    // the pump takes the `end` list when it
+                    // fires, which makes it one-shot. Any other
+                    // literal `once` takes the generic member
+                    // call to the stdin object's `once`, which
+                    // registers a one-shot listener.
+                    ("stdin", method @ ("on" | "addListener" | "once"))
+                        if args.len() >= 2
+                            && (method != "once"
+                                || matches!(
+                                    &args[0],
+                                    Expr::String(e) if e == "end" || e == "close"
+                                )) =>
+                    {
+                        let mut iter = args.into_iter();
+                        let event = iter.next().unwrap();
+                        let handler = iter.next().unwrap();
+                        return Ok(Ok(Expr::ProcessStdinOn {
+                            event: Box::new(event),
+                            handler: Box::new(handler),
+                        }));
+                    }
+                    ("stdin", "removeListener") | ("stdin", "off") if args.len() >= 2 => {
+                        let mut iter = args.into_iter();
+                        let event = iter.next().unwrap();
+                        let handler = iter.next().unwrap();
+                        return Ok(Ok(Expr::ProcessStdinRemoveListener {
+                            event: Box::new(event),
+                            handler: Box::new(handler),
+                        }));
+                    }
+                    ("stdin", "pause") => {
+                        return Ok(Ok(Expr::ProcessStdinLifecycle(
+                            ProcessStdinLifecycleMethod::Pause,
+                        )));
+                    }
+                    ("stdin", "resume") => {
+                        return Ok(Ok(Expr::ProcessStdinLifecycle(
+                            ProcessStdinLifecycleMethod::Resume,
+                        )));
+                    }
+                    ("stdin", "unref") => {
+                        return Ok(Ok(Expr::ProcessStdinLifecycle(
+                            ProcessStdinLifecycleMethod::Unref,
+                        )));
+                    }
+                    ("stdin", "ref") => {
+                        return Ok(Ok(Expr::ProcessStdinLifecycle(
+                            ProcessStdinLifecycleMethod::Ref,
+                        )));
+                    }
+                    ("stdin", "destroy") => {
+                        return Ok(Ok(Expr::ProcessStdinLifecycle(
+                            ProcessStdinLifecycleMethod::Destroy,
+                        )));
+                    }
+                    ("stdout", "on") if args.len() >= 2 => {
+                        let mut iter = args.into_iter();
+                        let event = iter.next().unwrap();
+                        let handler = iter.next().unwrap();
+                        return Ok(Ok(Expr::ProcessStdoutOn {
+                            event: Box::new(event),
+                            handler: Box::new(handler),
+                        }));
+                    }
+                    _ => {}
                 }
             }
         }

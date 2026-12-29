@@ -295,7 +295,7 @@ fn pin_object_non_young_call_sites_are_never_young() {
     unsafe {
         // `string/format.rs` pins a LONG-LIVED allocation.
         let longlived = crate::string::js_string_from_bytes_longlived(b"x".as_ptr(), 1);
-        let ll_header = header_from_user_ptr(longlived as *const u8) as *mut GcHeader;
+        let ll_header = header_from_user_ptr(longlived as *const u8);
         assert!(
             !crate::gc::pin::pin_constrains_copying_minor_for_tests(ll_header),
             "format.rs pins a long-lived string; if that allocation ever moved \
@@ -306,7 +306,7 @@ fn pin_object_non_young_call_sites_are_never_young() {
         let bytes = b"image-pin-site";
         let hash = crate::object::key_bytes_hash(bytes.as_ptr(), bytes.len());
         let image = crate::string::js_string_pool_atom(bytes.as_ptr(), bytes.len() as u32, hash, 0);
-        let image_header = header_from_user_ptr(image as *const u8) as *mut GcHeader;
+        let image_header = header_from_user_ptr(image as *const u8);
         assert!(!crate::gc::pin::pin_constrains_copying_minor_for_tests(
             image_header
         ));
@@ -336,7 +336,7 @@ fn pin_object_non_young_call_sites_are_never_young() {
         // `object/class_value.rs` pins each class function object, which it
         // allocates born-tenured in the OLD arena.
         let class_fn = crate::object::class_value::class_value_ptr(0x7A11);
-        let cf_header = header_from_user_ptr(class_fn as *const u8) as *mut GcHeader;
+        let cf_header = header_from_user_ptr(class_fn as *const u8);
         assert!(
             !crate::gc::pin::pin_constrains_copying_minor_for_tests(cf_header),
             "a class function object is born in the old arena; if it were ever \
@@ -364,7 +364,7 @@ fn pin_object_non_young_call_sites_are_never_young() {
         // Control: a plain nursery object IS young, so the predicate the two
         // assertions above rely on is not vacuously false for everything.
         let young = young_leaf();
-        let y_header = header_from_user_ptr(young as *const u8) as *mut GcHeader;
+        let y_header = header_from_user_ptr(young as *const u8);
         assert!(
             crate::gc::pin::pin_constrains_copying_minor_for_tests(y_header),
             "control: a nursery object must be reported young, or this test \

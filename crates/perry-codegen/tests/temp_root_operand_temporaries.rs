@@ -986,7 +986,7 @@ fn string_literal_array_element_is_re_derived_below_an_allocating_element() {
     );
     let element_alloc = f
         .lines()
-        .position(|l| is_object_allocation(l))
+        .position(is_object_allocation)
         .expect("just counted it");
 
     // #7114's invariant admits TWO discharges, and which one a given operand
@@ -1069,7 +1069,7 @@ fn wtf8_literal_operand_is_rooted_under_shadow_lowering() {
 
     let alloc = f
         .lines()
-        .position(|l| is_object_allocation(l))
+        .position(is_object_allocation)
         .expect("just counted it");
     let events = &slot_traffic(f)[&slots[0]];
     assert!(
@@ -1103,7 +1103,7 @@ fn wtf8_literal_operand_is_re_derived_under_native_lowering() {
     // is precisely the #7114 `Reuse` shape (suppressed, not re-derived).
     let alloc = f
         .lines()
-        .position(|l| is_object_allocation(l))
+        .position(is_object_allocation)
         .expect("the positive check counted it");
     let stale = f
         .lines()

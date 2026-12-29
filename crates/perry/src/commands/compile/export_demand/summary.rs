@@ -442,10 +442,10 @@ struct RuntimeNames {
 }
 impl Visit for RuntimeNames {
     fn visit_call_expr(&mut self, call: &ast::CallExpr) {
-        if let ast::Callee::Expr(callee) = &call.callee {
-            if matches!(&**callee, ast::Expr::Ident(id) if &*id.sym == "eval") {
-                self.found = true;
-            }
+        if let ast::Callee::Expr(callee) = &call.callee
+            && matches!(&**callee, ast::Expr::Ident(id) if &*id.sym == "eval")
+        {
+            self.found = true;
         }
         call.visit_children_with(self);
     }
@@ -514,10 +514,10 @@ impl Visit for Mentions<'_> {
     /// A Solid directive `use:focus` reads the binding `focus` once the JSX
     /// is expanded, which happens after this walk (#17238).
     fn visit_jsx_attr_name(&mut self, name: &ast::JSXAttrName) {
-        if let ast::JSXAttrName::JSXNamespacedName(n) = name {
-            if &*n.ns.sym == "use" {
-                self.ident(&n.name.sym);
-            }
+        if let ast::JSXAttrName::JSXNamespacedName(n) = name
+            && &*n.ns.sym == "use"
+        {
+            self.ident(&n.name.sym);
         }
     }
 }
@@ -781,10 +781,10 @@ fn note_this(decl: &ast::Decl, out: &mut HashSet<String>) {
         }
         ast::Decl::Var(var) => {
             for d in &var.decls {
-                if let (ast::Pat::Ident(id), Some(init)) = (&d.name, &d.init) {
-                    if var.kind != ast::VarDeclKind::Const || value_reads_this(init) {
-                        out.insert(id.id.sym.to_string());
-                    }
+                if let (ast::Pat::Ident(id), Some(init)) = (&d.name, &d.init)
+                    && (var.kind != ast::VarDeclKind::Const || value_reads_this(init))
+                {
+                    out.insert(id.id.sym.to_string());
                 }
             }
         }

@@ -146,12 +146,12 @@ pub(crate) unsafe fn dispatch_external_net_socket(handle: i64, method: &str, arg
         "listeners" if !args.is_empty() => {
             let event_ptr = str_arg(args[0]);
             let arr = js_ext_net_socket_listeners(handle, event_ptr);
-            perry_runtime::value::js_nanbox_pointer(arr as i64)
+            perry_runtime::value::js_nanbox_pointer(arr)
         }
         "rawListeners" if !args.is_empty() => {
             let event_ptr = str_arg(args[0]);
             let arr = js_net_socket_raw_listeners(handle, event_ptr);
-            perry_runtime::value::js_nanbox_pointer(arr as i64)
+            perry_runtime::value::js_nanbox_pointer(arr)
         }
         "address" => json_str_to_value(js_net_socket_address(handle)),
         "getTypeOfService" => js_net_socket_get_type_of_service(handle),

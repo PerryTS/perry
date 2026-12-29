@@ -21,7 +21,7 @@ def write_offsets(path, lengths):
     path.write_bytes(offsets)
 
 
-for name in ("numbers", "units", "date_fields", "display_names", "intervals"):
+for name in ("numbers", "percent", "units", "date_fields", "display_names", "intervals"):
     path = ROOT / "cldr" / name
     with path.with_suffix(".txt").open("rb") as source:
         write_offsets(path.with_suffix(".idx"), map(len, source))

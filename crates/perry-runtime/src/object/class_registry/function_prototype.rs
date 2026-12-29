@@ -118,7 +118,7 @@ pub extern "C" fn js_function_prototype_value_for_read(func_value: f64) -> f64 {
     if !jv.is_pointer() {
         return undef;
     }
-    let ptr = jv.as_pointer() as *const crate::closure::ClosureHeader;
+    let ptr = jv.as_pointer::<crate::closure::ClosureHeader>();
     if ptr.is_null() || !crate::value::addr_class::is_plausible_heap_addr(ptr as usize) {
         return undef;
     }

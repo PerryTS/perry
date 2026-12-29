@@ -255,3 +255,40 @@ fn the_fact_check_knows_a_literal_family_object_with_class_id_0() {
         assert_eq!(perry_wpfacts_is_class_object(1.0, CLASS as i32), 0);
     }
 }
+
+/// A record of a constant table whose class has a fixed layout is born on it,
+/// with its values in the first slots: a delete moves no other key.
+#[test]
+fn a_table_record_is_born_on_its_fixed_layout() {
+    use crate::array::literal_descriptor::{LiteralShape, js_value_from_literal_descriptor};
+    const CLASS: u32 = 60_307;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    unsafe {
+        // Registers the class; the object itself is not used.
+        let _ = scope.root_raw_mut_ptr(literal(CLASS));
+        let shape = LiteralShape::on_layout(std::ptr::addr_of!(LITERAL_FAMILY), 2);
+        let mut bytes = vec![7, 0, 0, 0, 0];
+        for value in [1.0_f64, 2.0] {
+            bytes.push(0);
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        let value = js_value_from_literal_descriptor(bytes.as_ptr(), bytes.len() as u32, &shape, 1);
+        let object = crate::JSValue::from_bits(value.to_bits()).as_pointer::<ObjectHeader>();
+        assert!(object_keeps_fixed_slots(object));
+        let born = slots(object);
+        let at = |list: &[(u32, u64)], slot: u32| list.iter().find(|s| s.0 == slot).unwrap().1;
+        assert_eq!(at(&born, 0), 1.0_f64.to_bits());
+        assert_eq!(at(&born, 1), 2.0_f64.to_bits());
+        assert!(
+            born.iter()
+                .all(|&(slot, word)| slot < 2 || word == crate::value::TAG_HOLE)
+        );
+        assert_eq!(
+            js_object_delete_field(object.cast_mut(), H_A.string as _),
+            1
+        );
+        let after = slots(object);
+        assert_eq!(at(&after, 0), crate::value::TAG_HOLE);
+        assert_eq!(at(&after, 1), 2.0_f64.to_bits());
+    }
+}

@@ -153,7 +153,7 @@ fn a_spread_reads_the_dead_zone() {
 #[test]
 fn a_synthesized_builder_throws_and_captures_nothing() {
     let stmts = body("const r = ([y] = g()); let y; return r;");
-    assert!(throws(&stmts).contains(&"y".to_string()), "{stmts:#?}");
+    assert!(throws(&stmts).iter().any(|i| i == "y"), "{stmts:#?}");
     tdz_check::for_each_stmts_expr(&stmts, &mut |expr| {
         if let Expr::Closure { captures, .. } = expr {
             assert!(captures.is_empty(), "{stmts:#?}");

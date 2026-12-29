@@ -23,7 +23,7 @@ mod own_guard;
 mod own_store;
 mod owner_cv;
 mod param_key;
-pub(crate) mod ret_param;
+pub(crate) mod ret_own;
 pub(crate) mod run_own;
 pub(crate) mod settled;
 pub(crate) mod trip_bound;
@@ -398,6 +398,18 @@ pub struct Gen<'a> {
     /// Sabotage `deadarmcall`: an arm's calls, constructs and throws are
     /// not gated (the negative control of `Gen::callee_gate`).
     pub dead_arm_call_sabotage: bool,
+    /// Rule R-RET-OWN (`gen/ret_own.rs`): the tail expressions of the
+    /// `return` being walked, the own arguments they yield (entry of
+    /// `FuncInfo::ret_own`, control node), and the rest of the one walked
+    /// last.
+    pub(crate) tail_exprs: crate::pts::FxHashSet<usize>,
+    pub(crate) tail_own: Vec<ret_own::Sig>,
+    /// The arguments of its returned calls, and what each one walked holds.
+    pub(crate) tail_args: crate::pts::FxHashSet<usize>,
+    pub(crate) tail_terms: crate::pts::FxHashMap<NodeId, ret_own::Term>,
+    /// A presence narrowing's nodes (`gen/narrow.rs`) -> the node narrowed.
+    pub(crate) presence_src: crate::pts::FxHashMap<NodeId, NodeId>,
+    pub(crate) tail_rest: Option<NodeId>,
     /// Negative control `nativeexport`: an import of a body-less extern
     /// binds nothing (the pre-NATRET1 empty callee), `link_exports`.
     pub native_export_sabotage: bool,
@@ -703,6 +715,14 @@ pub struct Gen<'a> {
     /// Constant bindings' initializers: (module, global, id) -> init
     /// (`Gen::note_define_keys`, `Gen::const_key`).
     pub(crate) const_inits: FxHashMap<(u32, bool, u32), define_keys::ConstInit>,
+    /// Rule R-VAR-MAP-KEYS: (module, `var`) -> the literal class of the
+    /// descriptor map it holds at each define that is given it
+    /// (`Gen::note_var_maps`). Not the value at every read, so no part of
+    /// `const_inits`.
+    pub(crate) var_maps: FxHashMap<(u32, u32), String>,
+    /// Negative controls of rule R-VAR-MAP-KEYS
+    /// (`PERRY_FACTS_SABOTAGE=varmap1..4`): entry n-1 drops condition n.
+    pub(crate) var_map_sabotage: [bool; 4],
     /// Per module: locals written or captured anywhere (`Gen::for_in_of`).
     pub(crate) unstable: FxHashMap<u32, crate::pts::FxHashSet<u32>>,
     /// Per module: locals written other than by a for-in head binding
@@ -905,6 +925,7 @@ impl<'a> Gen<'a> {
         let r = m.reason("thrown into unknown code");
         m.sink_node(esc, r);
         m.esc_raise = esc;
+        m.esc_call = u32::MAX;
         let host = m.node_l("HOSTREPORT");
         crate::builtins::host_report_readers(&mut m, host);
         m.host_report = host;
@@ -1034,6 +1055,12 @@ impl<'a> Gen<'a> {
             dynimport_sabotage: false,
             chain_call_sabotage: false,
             dead_arm_call_sabotage: false,
+            tail_exprs: Default::default(),
+            tail_own: Vec::new(),
+            tail_args: Default::default(),
+            tail_terms: Default::default(),
+            presence_src: Default::default(),
+            tail_rest: None,
             native_export_sabotage: false,
             ns_var_early_sabotage: false,
             ext_result_sabotage: false,
@@ -1127,6 +1154,8 @@ impl<'a> Gen<'a> {
             closure_captured: FxHashMap::default(),
             same_key_reads: FxHashMap::default(),
             const_inits: FxHashMap::default(),
+            var_maps: FxHashMap::default(),
+            var_map_sabotage: [false; 4],
             unstable: FxHashMap::default(),
             rebound: FxHashMap::default(),
             param_calls: FxHashMap::default(),
@@ -1181,8 +1210,7 @@ impl<'a> Gen<'a> {
                     self.m.born_proto_fns.insert(fx);
                 }
                 let suspends = f.is_async || f.is_generator || f.was_plain_async;
-                self.m.funcs[fx as usize].ret_param =
-                    ret_param::ret_param(&f.params, &f.body, suspends);
+                self.split_ret(fx, &f.params, &f.body, suspends);
                 self.m.decls.insert(fx);
             }
             for c in self.classes_of(mi as usize) {
@@ -1194,6 +1222,7 @@ impl<'a> Gen<'a> {
         // Keys a for-in body may define, before any lookup is generated.
         self.note_for_in_define_keys();
         // Keys a definition names by a constant, before any lookup too.
+        self.note_var_maps();
         self.note_define_keys();
         // Class parents and native parents (second pass: names resolve).
         for mi in 0..modules.len() {
@@ -1428,10 +1457,10 @@ impl<'a> Gen<'a> {
     /// what HIR registered.
     fn method_keys(&mut self, name: &str) -> Vec<Atom> {
         let mut v = vec![self.m.atom(name)];
-        if let Some(wk) = name.strip_prefix("@@") {
-            if !name.starts_with(crate::builtins::WK_PREFIX) {
-                v.push(self.m.atom(&format!("{}{wk}", crate::builtins::WK_PREFIX)));
-            }
+        if let Some(wk) = name.strip_prefix("@@")
+            && !name.starts_with(crate::builtins::WK_PREFIX)
+        {
+            v.push(self.m.atom(&format!("{}{wk}", crate::builtins::WK_PREFIX)));
         }
         v
     }
@@ -1612,10 +1641,10 @@ impl<'a> Gen<'a> {
         // mapped one with no formal parameter to alias (10.4.4.7 maps the
         // indices below the formals' count only), holds argument `i` at
         // index `i` alone.
-        if let (Some(tm), Some((_, strict))) = (args_tm, arguments) {
-            if strict || ps.is_empty() {
-                self.m.args_exact_tmpls.insert(tm);
-            }
+        if let (Some(tm), Some((_, strict))) = (args_tm, arguments)
+            && (strict || ps.is_empty())
+        {
+            self.m.args_exact_tmpls.insert(tm);
         }
         if let Some((fa, all, ids)) = mapped {
             // Both directions: a write to `arguments[i]` reaches the
@@ -1659,7 +1688,8 @@ impl<'a> Gen<'a> {
             forwards_super: false,
             at_most_once,
             parent: if is_closure { outer_fn } else { NO_FN },
-            ret_param: None,
+            ret_own: Vec::new(),
+            ret_rest: crate::model::NO_NODE,
         });
         #[cfg(test)]
         self.m.packet_end(packet_prior, false);
@@ -2079,7 +2109,8 @@ impl<'a> Gen<'a> {
             forwards_super: false,
             at_most_once: None,
             parent: NO_FN,
-            ret_param: None,
+            ret_own: Vec::new(),
+            ret_rest: crate::model::NO_NODE,
         });
         #[cfg(test)]
         self.m.packet_end(packet_prior, false);
@@ -2098,23 +2129,21 @@ impl<'a> Gen<'a> {
         if let Some(&n) = self.mods[mi as usize].locals.get(&id) {
             #[cfg(test)]
             self.m.packet_cell(n, id);
-            if self.m.node_fn[n as usize] != self.m.cur_fn {
-                if self.m.cur_fn != NO_FN {
-                    let f = self.m.cur_fn;
-                    self.m.captures.insert((n, f));
-                    // DEADFN15 C3 (a): a captured variable is shared.
-                    self.m.rest_front_watch(n, NO_FN);
-                }
+            if self.m.node_fn[n as usize] != self.m.cur_fn && self.m.cur_fn != NO_FN {
+                let f = self.m.cur_fn;
+                self.m.captures.insert((n, f));
+                // DEADFN15 C3 (a): a captured variable is shared.
+                self.m.rest_front_watch(n, NO_FN);
             }
             return n;
         }
         let n = self.m.node_named("local", || format!("local({mi},{id})"));
         // A declared local (a parameter too) stands at its declaration.
-        if self.m.stop_top.is_some() {
-            if let Some(sp) = self.modules[mi as usize].1.local_source_spans.get(&id) {
-                let s = self.m.stop_top.as_mut().unwrap();
-                s.origins.set_node_pos(n, (mi, sp.start));
-            }
+        if self.m.stop_top.is_some()
+            && let Some(sp) = self.modules[mi as usize].1.local_source_spans.get(&id)
+        {
+            let s = self.m.stop_top.as_mut().unwrap();
+            s.origins.set_node_pos(n, (mi, sp.start));
         }
         self.m.own(n);
         self.mods[mi as usize].locals.insert(id, n);

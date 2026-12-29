@@ -18,6 +18,7 @@ impl<'a> Gen<'a> {
         }
         if fn_ctor {
             self.note_fn_phase(fxi, crate::ctor_phase::analyze_fn(f, self.m.ns_pairs));
+            self.note_fn_own(fxi, &f.params, &f.body);
         }
         // DECISIONS 225: a body generation walks once it can run.
         if self.defer_walk(fxi, PendingWalk::Fn(mi, fxi, f, class, ctor_of)) {
@@ -138,7 +139,7 @@ impl<'a> Gen<'a> {
         } else {
             self.m.raise_of(fxi)
         };
-        let region = std::mem::replace(&mut self.m.gen_region, Some(r));
+        let region = self.m.gen_region.replace(r);
         self.walk_fn_body_inner(mi, fxi, f, class, ctor_of);
         self.m.gen_region = region;
         #[cfg(test)]
@@ -170,7 +171,7 @@ impl<'a> Gen<'a> {
             module: mi,
             f: fxi,
             this: info.this,
-            ret: info.ret,
+            ret: info.rest_ret(),
             class,
             ctor_of,
             new_target: fn_ctor.then_some(fxi),
