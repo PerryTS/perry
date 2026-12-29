@@ -652,13 +652,14 @@ pub extern "C" fn js_gc_native_entry() {
 #[inline]
 pub(crate) fn external_birth_point() {
     if GC_SAFEPOINT_PENDING.with(Cell::get) && crate::pheap::scan::scanning() {
-        owed_at_external_birth();
+        evaluate_at_external_birth();
     }
 }
 
+/// One evaluated allocation slow path for a birth that has none of its own.
 #[cold]
 #[inline(never)]
-fn owed_at_external_birth() {
+pub(crate) fn evaluate_at_external_birth() {
     #[cfg(test)]
     if SCAN_SERVICE_SABOTAGED.with(Cell::get) {
         return;

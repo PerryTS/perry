@@ -464,3 +464,48 @@ fn owed_handle_trace_runs_at_an_external_birth_on_scan_targets() {
     external_birth_point();
     assert_eq!(progress::gc_total_collection_count(), after);
 }
+
+/// The same trace at a handle registration ([`handle_birth_point`]), which
+/// serves nothing but an owed handle trace.
+#[test]
+fn owed_handle_trace_runs_at_a_handle_registration_on_scan_targets() {
+    let _guard = GcTestIsolationGuard::new();
+    let _schedule = schedule::ScheduleGuard::off();
+    crate::pheap::scan::test_force_scan();
+    let before = progress::gc_total_collection_count();
+    arm_precise_safepoint();
+    handle_birth_point();
+    assert_eq!(progress::gc_total_collection_count(), before);
+    full_trace::perry_ffi_gc_request_handle_collection();
+    test_sabotage_scan_service(true);
+    handle_birth_point();
+    assert_eq!(progress::gc_total_collection_count(), before);
+    test_sabotage_scan_service(false);
+    handle_birth_point();
+    let after = progress::gc_total_collection_count();
+    assert!(
+        after > before,
+        "the registration did not run the owed trace"
+    );
+    handle_birth_point();
+    assert_eq!(progress::gc_total_collection_count(), after);
+}
+
+/// Rate 1 forces a collection at every allocation slow path and every handle
+/// registration, with nothing due; rate 0 forces none.
+#[test]
+fn a_rate_one_schedule_collects_at_every_allocation_slow_path_on_scan_targets() {
+    let _guard = GcTestIsolationGuard::new();
+    crate::pheap::scan::test_force_scan();
+    let collections_of = |rate: f64| {
+        let _schedule = schedule::ScheduleGuard::set(7, schedule::rate_threshold(rate));
+        let before = progress::gc_total_collection_count();
+        for _ in 0..3 {
+            gc_check_trigger();
+        }
+        handle_birth_point();
+        progress::gc_total_collection_count() - before
+    };
+    assert_eq!(collections_of(0.0), 0);
+    assert_eq!(collections_of(1.0), 4);
+}

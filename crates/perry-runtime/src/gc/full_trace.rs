@@ -307,6 +307,41 @@ pub extern "C" fn perry_ffi_gc_request_handle_collection() {
     arm_handle_collection();
 }
 
+/// Scan targets: runs a handle trace the registries owe
+/// ([`perry_ffi_gc_request_handle_collection`]). A payload in a handle table is
+/// no cell, so a loop that creates such objects enters no allocation slow path,
+/// and its compiled code holds no poll: the table would grow until its ids run
+/// out. Every registration therefore passes here first, before it takes a
+/// registry lock and before the new id exists. The payload being registered is
+/// still the caller's: a value it names is in the frames the scan reads, or the
+/// caller has rooted it, exactly as across a cell allocation. A caller that
+/// holds the only copy of a value in native heap memory (a `Vec`, a map) must
+/// root it. Off a mutator thread nothing is ever owed.
+/// A seeded schedule (`gc::schedule`) treats every registration as a candidate.
+/// Precise targets: nothing; their compiled poll serves the request.
+#[inline]
+pub fn handle_birth_point() {
+    if HANDLE_TRACE_OWED.with(Cell::get) || super::schedule::gc_schedule_enabled() {
+        handle_birth_slow();
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn handle_birth_slow() {
+    // The schedule is process-wide; a thread without a collector has no heap.
+    if crate::pheap::scan::scanning() && super::thread_gc_initialized() {
+        super::evaluate_at_external_birth();
+    }
+}
+
+/// [`handle_birth_point`] for `perry_ffi`, whose registry holds the handles of
+/// the extension crates.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ffi_gc_handle_birth_point() {
+    handle_birth_point();
+}
+
 /// A finished full cleared the pending flag. Arm it again for a request that
 /// arrived while the full ran, or the registry waits for a trace forever.
 pub(super) fn rearm_owed_handle_collection() {

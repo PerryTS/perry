@@ -18,6 +18,17 @@ pub(super) struct FormDataStore {
     pub(super) method_values: HashMap<&'static str, u64>,
 }
 
+impl FormDataStore {
+    /// The files the form names, as JS values.
+    fn file_handles(&self) -> Vec<f64> {
+        let file = |entry: &(String, FormDataValue)| match entry.1 {
+            FormDataValue::File(id) => Some(handle_to_f64(id)),
+            FormDataValue::Text(_) => None,
+        };
+        self.entries.iter().filter_map(file).collect()
+    }
+}
+
 // A copied form gets its own bound methods when they are first read.
 impl Clone for FormDataStore {
     fn clone(&self) -> Self {
@@ -88,6 +99,9 @@ pub(super) fn is_registered_form_data(id: usize) -> bool {
 }
 
 pub(super) fn alloc_form_data(store: FormDataStore) -> usize {
+    // The store is native memory until it is registered: its files are pinned
+    // across the trace the id allocation may run.
+    let _files = lifecycle::pin_handles(&store.file_handles());
     let id = alloc_fetch_handle_id();
     FORM_DATA_REGISTRY.lock().unwrap().insert(id, store);
     id
@@ -270,6 +284,9 @@ fn form_data_from_multipart(
     let parts = crate::multipart_parser::parse_multipart(body, content_type)
         .map_err(|_| FORM_DATA_PARSE_MESSAGE)?;
     let mut store = FormDataStore::default();
+    // Each file is a fresh id that only `store` names, and a body of thousands
+    // of files spans more than one handle trace.
+    let files = perry_runtime::gc::RuntimeHandleScope::new();
     for part in parts {
         let value = if let Some(filename) = part.filename {
             let content_type = crate::fetch_blob::normalize_blob_type(
@@ -282,6 +299,7 @@ fn form_data_from_multipart(
                 file_name: Some(filename),
                 last_modified_ms: Some(file_last_modified_now()),
             });
+            let _ = files.root_nanbox_f64(handle_to_f64(file_id));
             FormDataValue::File(file_id)
         } else {
             FormDataValue::Text(String::from_utf8_lossy(&part.data).into_owned())

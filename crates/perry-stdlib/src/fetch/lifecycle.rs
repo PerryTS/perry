@@ -110,7 +110,8 @@ pub(super) fn register(id: usize) {
 }
 
 /// Ask for a full trace at the next safe poll. Never collects synchronously:
-/// callers may hold registry locks.
+/// callers may hold registry locks. The next id allocation serves it
+/// (`gc::handle_birth_point`), or any cell allocation.
 pub(super) fn request_full_trace() {
     unsafe { perry_ffi_gc_request_handle_collection() };
 }
