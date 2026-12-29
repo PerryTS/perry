@@ -168,7 +168,8 @@ const OBJECT_ADDRESS_END: usize = super::native::BODY_READER;
 /// sentinel (`usize::MAX` tee lock, the body consumer's reader).
 #[inline]
 pub(super) fn object_at(id: usize) -> Option<f64> {
-    if in_band(id) || !(0x1000..OBJECT_ADDRESS_END).contains(&id) {
+    let sentinel = id >= OBJECT_ADDRESS_END;
+    if in_band(id) || id < 0x1000 || sentinel {
         return None;
     }
     Some(perry_runtime::value::js_nanbox_pointer(id as i64))

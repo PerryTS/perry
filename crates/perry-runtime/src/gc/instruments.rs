@@ -683,6 +683,8 @@ fn instruments_unavailable(knob: &str) -> ! {
 
 #[cfg(test)]
 mod counter_tests {
+    #[cfg(perry_gc_instruments)]
+    use super::Counter;
 
     /// The instrumented build (and every debug-profile test build) must really
     /// count: tests that read `copying_minor_cycles`, `loop_polls_reached`,
