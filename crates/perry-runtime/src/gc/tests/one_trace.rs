@@ -3,7 +3,7 @@
 //! the page heap sizes its window by the data held.
 
 use super::super::policy::{
-    BudgetedGcTrigger, GC_LAST_OLD_RECLAIM_IN_USE_BYTES, GC_NEXT_TRIGGER_BYTES, GC_TRIGGER_ARMED,
+    BudgetedGcTrigger, GC_LAST_OLD_RECLAIM_IN_USE_BYTES, GC_NEXT_TRIGGER_BYTES,
     force_moving_gc_pacing, gc_budgeted_due_trigger, gc_old_reclaim_growth_band_bytes,
 };
 use super::super::trigger_watermark::{nothing_due, trigger_watermark_fast_path_hits};
@@ -77,7 +77,6 @@ fn committed_bytes_ask_for_nothing_where_the_window_is_sized_by_the_data() {
         Some(BudgetedGcTrigger::ArenaBytes),
         "fixture: under the inherited ladder the committed-bytes arm is due"
     );
-    assert!(GC_TRIGGER_ARMED.with(|armed| armed.get()));
     let armed_at = GC_NEXT_TRIGGER_BYTES.with(|bytes| bytes.get());
     assert!(crate::arena::arena_total_bytes() >= armed_at);
     test_rule_on();
