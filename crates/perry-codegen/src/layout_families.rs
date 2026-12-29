@@ -2120,6 +2120,24 @@ impl ProgramLayouts {
         found
     }
 
+    /// Every class with families below it, and those classes. For the driver,
+    /// which asks for all classes at once.
+    pub fn classes_below(&self) -> std::collections::HashMap<u32, Vec<u32>> {
+        let families = self.families.unnoted();
+        let mut below: std::collections::HashMap<u32, Vec<u32>> = Default::default();
+        for family in families.values() {
+            let mut above = family.parent_class_id;
+            for _ in 0..64 {
+                if above == 0 {
+                    break;
+                }
+                below.entry(above).or_default().push(family.class_id);
+                above = families.get(&above).map_or(0, |f| f.parent_class_id);
+            }
+        }
+        below
+    }
+
     fn find_descending(&self, class_id: u32) -> Vec<&FamilyLayout> {
         let families = self.families.unnoted();
         let descends = |mut id: u32| {

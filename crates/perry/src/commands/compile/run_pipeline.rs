@@ -997,6 +997,7 @@ fn compile_target(
         &module_options,
         module_births,
         &static_shape_ids,
+        &program_layouts,
         static_shape_started,
     )?;
     // Design step 4: the program's static shape seed set — every seedable

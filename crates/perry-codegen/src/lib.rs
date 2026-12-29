@@ -98,6 +98,7 @@ pub(crate) mod proto_constants;
 pub(crate) mod quiet;
 pub use layout_desc::array_families::assign_birth_layouts;
 pub use layout_families::ProgramLayouts;
+pub use proto_constants::MAX_OTHER_MODULE_CLASSES;
 #[cfg(test)]
 mod app_identity_tests;
 #[cfg(all(test, feature = "llvm-inprocess"))]
