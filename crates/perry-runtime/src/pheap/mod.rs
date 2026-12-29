@@ -579,6 +579,13 @@ fn state(id: usize) -> *mut ClassState {
     unsafe { ((*states).0.get() as *mut ClassState).add(id) }
 }
 
+/// The bump state generated code uses for `class`, for tests that place births
+/// the way it does.
+#[cfg(test)]
+pub(crate) fn class_state(class: u8) -> *mut ClassState {
+    state(class as usize)
+}
+
 #[inline]
 fn flags_of(header: *mut u8) -> *mut u8 {
     unsafe { header.add(1) }

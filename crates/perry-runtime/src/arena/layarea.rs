@@ -397,6 +397,7 @@ pub extern "C" fn js_layarea_refill(state: *mut LayState, size: usize) {
         if !crate::pheap::next_run_of_page(id) && crate::gc::birth_trigger_quiet() {
             crate::pheap::refill_quiet(id);
         }
+        super::alloc_sample::inline_run(unsafe { &*state.cast::<crate::pheap::ClassState>() });
         return;
     }
     unsafe {

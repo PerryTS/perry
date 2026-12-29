@@ -111,6 +111,10 @@ pub fn next_run_of_page(id: usize) -> bool {
 /// Hand slots `[s, e)` of `pg` to `st`.
 #[inline(always)]
 unsafe fn open_run(st: *mut ClassState, pg: Page, s: usize, e: usize) {
+    // The allocation sampler counts every birth: a run is one cell, so each
+    // birth of compiled code comes through a runtime entry that charges it.
+    let one_cell = crate::arena::alloc_sample::every_birth_enters();
+    let e = if one_cell { s + 1 } else { e };
     let h = heap();
     let g = pg.geom();
     let (hb, bytes) = (g.hdr_words as usize * 8, g.words as usize * 8);
