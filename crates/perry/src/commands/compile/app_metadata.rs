@@ -250,6 +250,7 @@ pub(super) fn for_module(
         } else {
             Vec::new()
         },
+        text_rule: app.text_rule.clone().filter(|_| is_entry),
         imported_const_owners,
         may_take_uncaught: is_entry && may_take_uncaught,
         ..app.clone()

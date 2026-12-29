@@ -80,6 +80,7 @@ pub use analysis::{
 pub use audit::{AuditManifest, ModuleAudit, audit_module};
 pub use capability::{
     CapabilityPolicy, CapabilityViolation, audit_capabilities_of_uses, audit_module_capabilities,
+    is_limited,
 };
 pub use class_accessors::{
     ClassAccessorNames, ImportedClassAccessors, ImportedClassFields, install_imported_classes,
@@ -143,6 +144,7 @@ pub mod realm_reach;
 pub mod static_dynamic_code;
 pub mod stdio_reach;
 pub mod stdlib_reach;
+pub mod text_marks;
 
 pub use perry_runtime_manifest::realm as realm_manifest;
 /// Browser compilation reads realm globals through the native host.

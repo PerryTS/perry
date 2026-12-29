@@ -108,6 +108,17 @@ fn checked_package<'p>(
     (!allows(allowed, "*")).then_some((package, allowed))
 }
 
+/// Does `policy` limit what the source at `source` may do?
+pub fn is_limited(source: &str, policy: &CapabilityPolicy, host_package: Option<&str>) -> bool {
+    checked_package(source, policy, host_package).is_some()
+}
+
+/// Do `uses` need no permission at all?
+pub(crate) fn needs_none(uses: &BTreeSet<StdlibUse>) -> bool {
+    uses.iter()
+        .all(|used| permissions_of(&used.module, &used.member).is_empty())
+}
+
 /// The violations among `uses`, what the source at `source` takes from the
 /// runtime.
 pub fn audit_capabilities_of_uses(
