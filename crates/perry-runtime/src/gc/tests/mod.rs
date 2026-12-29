@@ -218,6 +218,7 @@ mod wasm_funcref_owner;
 mod set_store;
 
 mod owned_holder_class;
+mod page_heap_accounting;
 
 mod wasm_instance_owner;
 
