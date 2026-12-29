@@ -78,6 +78,7 @@ for (const [label, create] of servers) {
     client.on("error", () => {});
     const closed = new Promise<void>((done) => client.on("close", () => done()));
     if (waits) {
+      while (log.length === 0) await new Promise((done) => setTimeout(done, 5));
       await new Promise((done) => setTimeout(done, 100));
       log.push(client.destroyed ? "dropped" : "still waits");
       client.destroy();
