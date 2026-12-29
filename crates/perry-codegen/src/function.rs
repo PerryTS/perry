@@ -164,7 +164,7 @@ pub struct LlFunction {
     /// code a program runs at start lies together instead of in every module's
     /// stretch of the text (`inprocess::function_layout`).
     pub startup: bool,
-    /// The whole-program facts prove that the body never runs. Rendered as the
+    /// The whole-program facts found no path to the body. Rendered as the
     /// `"perry-never-runs"` attribute (`inprocess/never_runs.rs`).
     pub never_runs: bool,
     /// The function is a continuation the async or generator transform made
