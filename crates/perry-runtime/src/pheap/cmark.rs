@@ -2247,13 +2247,12 @@ pub fn ends_by_row() -> bool {
     }
 }
 
-/// The remembered parent `parent` outlives the cycle that ends.
+/// The remembered parent `parent` outlives the cycle that ends. The malloc
+/// sweep ran before: it took its dead parents off the list
+/// (`gc::pheap_cycle::unlist_dead_malloc_parents`) and cleared the marks of the
+/// live ones, so a malloc parent that is still listed is alive.
 pub(super) fn kept_at_end(parent: *mut u8) -> bool {
-    if super::contains(parent as usize) {
-        in_row(parent as usize)
-    } else {
-        unsafe { crate::gc::mark_state::in_malloc_row(parent as *const _) }
-    }
+    !super::contains(parent as usize) || in_row(parent as usize)
 }
 
 /// Whoever asks for a full wants the dead young cells too, and the end of an

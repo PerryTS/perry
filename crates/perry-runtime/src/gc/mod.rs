@@ -688,6 +688,17 @@ pub(crate) fn test_collect_synchronous_full_trace() {
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
 }
 
+/// Whoever asks for this full wants the memory when it returns: `gc()`, a
+/// failed allocation, and a thread about to park, which gives birth to nothing
+/// that would pay for a sweep.
+fn wants_memory_now(kind: GcTriggerKind) -> bool {
+    kind == GcTriggerKind::IdleReclaim
+        || matches!(
+            kind.progress_kind(GcCollectionKind::Full),
+            GcProgressKind::ExplicitFull | GcProgressKind::EmergencyFull
+        )
+}
+
 /// cmark: a full collection is asked for. With the word on its marking is the
 /// marker's: started by a young collection (if no cycle exists), then the marker
 /// run to completion here. The full that follows is the stop-the-world end.
@@ -710,15 +721,10 @@ fn cmark_before_full(trigger: GcTriggerSnapshot) {
         && !oldgen::copied_minor_malloc_sweep_due(trigger.kind)
         && cmark::request_start()
     {
+        // The start is the young collection the end below would owe.
         let _ = gc_collect_minor_with_trigger_inner(trigger, FullEscalation::Refused);
-    }
-    if cmark::owes_young_before_end()
-        && matches!(
-            trigger.kind.progress_kind(GcCollectionKind::Full),
-            GcProgressKind::ExplicitSynchronous
-                | GcProgressKind::ExplicitFull
-                | GcProgressKind::EmergencyFull
-        )
+    } else if cmark::owes_young_before_end()
+        && wants_memory_now(trigger.kind)
         && crate::pheap::young_enabled()
         && !oldgen::copied_minor_malloc_sweep_due(trigger.kind)
     {
@@ -824,12 +830,7 @@ fn gc_collect_full_mark_sweep_with_trigger(trigger: GcTriggerSnapshot) -> GcColl
         crate::pheap::cmark::lap("rest");
     }
     // Whoever asked for the memory gets it now; a cycle's own end leaves the sweep to the program's refills.
-    if matches!(
-        trigger.kind.progress_kind(GcCollectionKind::Full),
-        GcProgressKind::ExplicitSynchronous
-            | GcProgressKind::ExplicitFull
-            | GcProgressKind::EmergencyFull
-    ) {
+    if wants_memory_now(trigger.kind) {
         pheap_cycle::finish_pending_sweep();
     }
     // An embedded agent's soft heap limit (`agent_state`), checked on the
