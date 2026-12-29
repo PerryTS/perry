@@ -1422,7 +1422,7 @@ pub(crate) unsafe fn decode_path_value_named(path_value: f64, arg_name: &str) ->
             return None;
         }
         return Some(reject_null_bytes(
-            FsPath::from_text(crate::url_hooks::file_url_to_path_string_posix(path_value)),
+            FsPath::from_text(crate::url_hooks::file_url_to_path_string(path_value)),
             arg_name,
         ));
     }
@@ -1676,6 +1676,23 @@ fn encoded_string_ptr(bytes: &[u8], encoding: &str) -> *mut StringHeader {
         .unwrap_or_else(|crate::buffer::StringTooLong| crate::string::throw_string_too_long())
 }
 
+/// `fs::canonicalize` in the spelling Node shows and module keys have: without
+/// the verbatim prefix that it gives every path on Windows.
+pub(crate) fn real_path(path: impl AsRef<std::path::Path>) -> std::io::Result<std::path::PathBuf> {
+    let real = fs::canonicalize(path)?;
+    #[cfg(windows)]
+    {
+        let text = real.to_string_lossy();
+        if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+            return Ok(format!(r"\\{share}").into());
+        }
+        if let Some(plain) = text.strip_prefix(r"\\?\") {
+            return Ok(plain.into());
+        }
+    }
+    Ok(real)
+}
+
 fn realpath_bytes_result(
     path_value: f64,
     syscall: &'static str,
@@ -1685,19 +1702,11 @@ fn realpath_bytes_result(
             Some(s) => s,
             None => validate::throw_invalid_path_arg("path", path_value),
         };
-        match fs::canonicalize(&path_str) {
+        match real_path(&path_str) {
             #[cfg(not(windows))]
             Ok(p) => Ok(p.into_os_string().into_encoded_bytes()),
             #[cfg(windows)]
-            Ok(p) => {
-                let path = p.to_string_lossy();
-                let path = if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
-                    format!(r"\\{}", unc)
-                } else {
-                    path.strip_prefix(r"\\?\").unwrap_or(&path).to_string()
-                };
-                Ok(path.as_bytes().to_vec())
-            }
+            Ok(p) => Ok(p.to_string_lossy().as_bytes().to_vec()),
             Err(err) => Err(fs_error(&err, syscall, &path_str)),
         }
     }

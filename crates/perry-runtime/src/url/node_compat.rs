@@ -401,11 +401,11 @@ pub(crate) fn file_url_to_path_bytes(url_f64: f64, windows: bool) -> Vec<u8> {
     }
 }
 
-/// POSIX file URL decoder for fs PathLike URL objects. This intentionally
+/// This system's file URL decoder for fs PathLike URL objects. This intentionally
 /// routes through the same parser as `fileURLToPath()`, so encoded separators
 /// and host/scheme errors surface with Node-compatible codes.
-pub(crate) fn file_url_to_path_string_posix(url_f64: f64) -> String {
-    String::from_utf8_lossy(&file_url_to_path_bytes(url_f64, false)).into_owned()
+pub(crate) fn file_url_to_path_string(url_f64: f64) -> String {
+    String::from_utf8_lossy(&file_url_to_path_bytes(url_f64, cfg!(windows))).into_owned()
 }
 
 /// Convert a file:// URL to a filesystem path

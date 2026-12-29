@@ -90,8 +90,11 @@ pub(crate) fn module_base_to_path(base_f64: f64) -> Option<String> {
         let s = string_from_js_value(base_f64);
         if s.starts_with("file:") {
             return Some(
-                String::from_utf8_lossy(&crate::url_hooks::file_url_to_path_bytes(base_f64, false))
-                    .into_owned(),
+                String::from_utf8_lossy(&crate::url_hooks::file_url_to_path_bytes(
+                    base_f64,
+                    cfg!(windows),
+                ))
+                .into_owned(),
             );
         }
         return Some(s);
@@ -99,8 +102,11 @@ pub(crate) fn module_base_to_path(base_f64: f64) -> Option<String> {
     if let Some(obj) = object_from_f64(base_f64) {
         if is_url_object_shape(obj) {
             return Some(
-                String::from_utf8_lossy(&crate::url_hooks::file_url_to_path_bytes(base_f64, false))
-                    .into_owned(),
+                String::from_utf8_lossy(&crate::url_hooks::file_url_to_path_bytes(
+                    base_f64,
+                    cfg!(windows),
+                ))
+                .into_owned(),
             );
         }
     }

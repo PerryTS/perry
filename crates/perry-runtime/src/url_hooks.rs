@@ -67,10 +67,10 @@ pub fn file_url_to_path_bytes(url_f64: f64, windows: bool) -> Vec<u8> {
         .map_or_else(|| Vec::new(), |f| f(url_f64, windows))
 }
 
-static FILE_URL_TO_PATH_STRING_POSIX: Hook<fn(f64) -> String> = Hook::empty();
+static FILE_URL_TO_PATH_STRING: Hook<fn(f64) -> String> = Hook::empty();
 #[inline]
-pub fn file_url_to_path_string_posix(url_f64: f64) -> String {
-    FILE_URL_TO_PATH_STRING_POSIX
+pub fn file_url_to_path_string(url_f64: f64) -> String {
+    FILE_URL_TO_PATH_STRING
         .get()
         .map_or_else(|| String::new(), |f| f(url_f64))
 }
@@ -520,7 +520,7 @@ pub fn url_search_params_backing_of(object: f64) -> Option<*mut ObjectHeader> {
 
 pub(crate) fn install_values() {
     FILE_URL_TO_PATH_BYTES.set(crate::url::node_compat::file_url_to_path_bytes);
-    FILE_URL_TO_PATH_STRING_POSIX.set(crate::url::node_compat::file_url_to_path_string_posix);
+    FILE_URL_TO_PATH_STRING.set(crate::url::node_compat::file_url_to_path_string);
     INSTALL_URL_PROTOTYPE_ACCESSORS.set(crate::url::prototype::install_url_prototype_accessors);
     JS_URL_CAN_PARSE.set(crate::url::url_class::js_url_can_parse);
     JS_URL_CAN_PARSE_WITH_BASE.set(crate::url::url_class::js_url_can_parse_with_base);

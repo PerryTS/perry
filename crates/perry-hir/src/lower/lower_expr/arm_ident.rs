@@ -313,7 +313,7 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
                 param_types: vec![Type::Any],
                 return_type: Type::Any,
             }),
-            args: vec![Expr::String(ctx.baked_source_path().replace('\\', "/"))],
+            args: vec![Expr::String(ctx.baked_source_path().into_owned())],
             type_args: Vec::new(),
             byte_offset: ident.span.lo.0,
             callee_text: None,

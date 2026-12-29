@@ -10,13 +10,13 @@ fn file_or_directory(path: &Path, depth: usize) -> Option<PathBuf> {
         return None;
     }
     if path.is_file() {
-        return std::fs::canonicalize(path).ok();
+        return crate::fs::real_path(path).ok();
     }
     if path.extension().is_none() {
         for ext in ["ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "node"] {
             let candidate = path.with_extension(ext);
             if candidate.is_file() {
-                return std::fs::canonicalize(candidate).ok();
+                return crate::fs::real_path(candidate).ok();
             }
         }
     }
@@ -37,7 +37,7 @@ fn file_or_directory(path: &Path, depth: usize) -> Option<PathBuf> {
     for ext in ["ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "node"] {
         let candidate = path.join(format!("index.{ext}"));
         if candidate.is_file() {
-            return std::fs::canonicalize(candidate).ok();
+            return crate::fs::real_path(candidate).ok();
         }
     }
     None
