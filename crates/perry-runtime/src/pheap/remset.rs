@@ -28,6 +28,16 @@ pub(super) fn is_dirty(run: usize, page: usize) -> bool {
     unsafe { *words.add(page / 64) >> (page % 64) & 1 != 0 }
 }
 
+/// Does the next young collection read `slot` of the old cell or malloc
+/// object `parent`? (`PHEAP_VERIFY`)
+pub fn reads_slot(parent: *mut u8, slot: usize) -> bool {
+    let listed = unsafe { *flags_of(parent) } & REMEMBERED != 0;
+    listed
+        && large_run_of(parent)
+            .and_then(|run| dirty_page(run, slot).map(|page| is_dirty(run, page)))
+            .unwrap_or(true)
+}
+
 fn list(parent: *mut u8, slot: usize) {
     if let Some(run) = large_run_of(parent) {
         if let Some(page) = dirty_page(run, slot).filter(|_| !heap().sabotage_dirty) {

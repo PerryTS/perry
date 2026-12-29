@@ -47,7 +47,7 @@ pub use pass::{
     test_mark,
 };
 pub use remset::{
-    for_each_remembered, record_store, remember, remember_all, remset_keep, remset_len,
+    for_each_remembered, reads_slot, record_store, remember, remember_all, remset_keep, remset_len,
     remset_moved, remset_retain,
 };
 pub use verify::{When, verify};

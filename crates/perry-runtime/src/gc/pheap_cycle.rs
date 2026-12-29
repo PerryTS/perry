@@ -193,6 +193,51 @@ pub(super) unsafe fn owes_repair(header: *mut GcHeader) -> bool {
     !(flags & super::GC_FLAG_ARENA != 0 && flags & super::GC_FLAG_TENURED == 0)
 }
 
+/// Every old cell and every malloc object.
+fn old_parents() -> Vec<*mut GcHeader> {
+    let mut parents: Vec<*mut GcHeader> = Vec::new();
+    crate::pheap::for_each_cell(&mut |cell| {
+        if cell.generation == crate::pheap::Gen::Old {
+            parents.push(cell.header as *mut GcHeader);
+        }
+    });
+    super::MALLOC_STATE.with(|m| parents.extend(m.borrow().objects.iter().copied()));
+    parents
+}
+
+/// `PHEAP_VERIFY`, before a young collection reads the list: every slot of an
+/// old parent that names a young cell is one the collection is going to read.
+/// The check after the trace misses a lost record whose child is reached
+/// another way. A word of a shape record has no parent of its own (the shape
+/// table is a root), so only slots inside the parent are asked for.
+fn verify_remembered() {
+    for header in old_parents() {
+        let parent = header as usize;
+        unsafe {
+            let end = parent + (*header).size as usize;
+            super::layout_slot_visit::visit_gc_rewrite_slots::<false>(header, |slot| {
+                let at = slot.slot as usize;
+                let child = super::barrier::decode_heap_addr(slot.read());
+                if at < parent
+                    || at >= end
+                    || child <= GC_HEADER_SIZE
+                    || !crate::pheap::is_young_cell(child - GC_HEADER_SIZE)
+                    || crate::pheap::reads_slot(header as *mut u8, at)
+                {
+                    return;
+                }
+                eprintln!(
+                    "[pheap-verify] FATAL: old parent 0x{parent:x} (type {}, {} bytes) slot 0x{at:x} names young cell 0x{child:x} and is not remembered (listed={})",
+                    (*header).obj_type,
+                    (*header).size,
+                    (*header).gc_flags & crate::pheap::REMEMBERED != 0
+                );
+                std::process::abort();
+            });
+        }
+    }
+}
+
 /// THE ARMING WALK (`barrier_arming`): until the first reader of the
 /// remembered set the barrier records nothing, so every store made before
 /// that moment is recovered here from the heap: each old cell and each malloc
@@ -203,13 +248,7 @@ pub(super) fn reconstruct_remembered() {
     if !crate::pheap::ALL_CELLS_PAGED || crate::pheap::collection_off() {
         return;
     }
-    let mut parents: Vec<*mut GcHeader> = Vec::new();
-    crate::pheap::for_each_cell(&mut |cell| {
-        if cell.generation == crate::pheap::Gen::Old {
-            parents.push(cell.header as *mut GcHeader);
-        }
-    });
-    super::MALLOC_STATE.with(|m| parents.extend(m.borrow().objects.iter().copied()));
+    let parents = old_parents();
     let young_now = |word: u64| {
         let user = word_addr(word);
         user > GC_HEADER_SIZE && crate::pheap::is_young_cell(user - GC_HEADER_SIZE)
@@ -240,6 +279,9 @@ pub(super) fn young_roots(valid_ptrs: &super::mark::ValidPointerSet) {
     // The list is read below: the barrier is armed and the stores it did not
     // record are recovered first (once per thread).
     super::barrier_arming::arm_and_reconstruct_remembered_set_if_unarmed::<false>();
+    if crate::pheap::verify_enabled() {
+        verify_remembered();
+    }
     // A pinned young cell is held from outside the collector's view: reached
     // here (marked AND traced, so a promoted one is repaired), whether or not
     // the pinned-root scanner is registered.

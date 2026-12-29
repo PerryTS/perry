@@ -255,7 +255,10 @@ impl Model {
             alloc_small(state_of(total, finalize))
         } as usize;
         let (extent, counted) = if total > MAX_SMALL_BYTES {
-            let n = (16 + total).div_ceil(PAGE);
+            let mut n = (16 + total).div_ceil(PAGE);
+            if n > 64 && 16 + total + n.div_ceil(64) * 8 > n * PAGE {
+                n += 1;
+            }
             (n * PAGE - 16, n * PAGE)
         } else {
             let b = cell_bytes(class_of(total));
@@ -625,7 +628,8 @@ fn headers_have_the_documented_layout() {
         (il, il)
     );
     assert_eq!((rd32(region + 1800), rd32(region + 1808)), (505, 4));
-    // Survivor bit (1608) after one collection, dirty bit (1672) after a store into an old run.
+    // Survivor bit (1608) after one collection, dirty bit (second word of the
+    // run header) after a store into an old run.
     h.roots = vec![a, l];
     collect_young(&mut h);
     assert_eq!((bit(1608, ia), bit(1544, ia), rd8(run + 4)), (1, 0, 2));
@@ -636,7 +640,7 @@ fn headers_have_the_documented_layout() {
     );
     let c = young(32, false);
     store(l, PAGE / 8, c);
-    assert_eq!(bit(1672, il + 1), 1);
+    assert_eq!(rd64(run + 8), 1 << 1);
     thread_exit();
 }
 
@@ -1092,7 +1096,8 @@ fn large_runs_return_their_pages() {
     let b = young(100 * PAGE - 16, false);
     let c = young(600 * PAGE, false);
     assert_eq!(committed_bytes(), REGION + 2 * REGION);
-    for (x, pages) in [(a, 10), (b, 100), (c, 601)] {
+    // A run above 64 pages has room for its dirty bits behind the cell.
+    for (x, pages) in [(a, 10), (b, 101), (c, 601)] {
         let cell = cell_of(x + pages * PAGE - 17).unwrap();
         assert_eq!(
             (
@@ -1117,7 +1122,7 @@ fn large_runs_return_their_pages() {
     collect_young(&mut h);
     assert_eq!(
         (generation_of(b), is_old(b as *mut u8), old_bytes()),
-        (Some(Gen::Old), true, 100 * PAGE)
+        (Some(Gen::Old), true, 101 * PAGE)
     );
     h.roots.clear();
     collect_young(&mut h);
