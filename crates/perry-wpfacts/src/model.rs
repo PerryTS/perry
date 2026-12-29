@@ -1929,6 +1929,10 @@ pub struct Model {
     /// Wrong-fact control of rule R-KEY-CONCAT (`PERRY_FACTS_SABOTAGE=keyconcat`,
     /// verify-facts must stop): a key sum names only the key `"wrong-key"`.
     pub key_concat_sabotage: bool,
+    /// Controls of rule R-SUM-CONST-PART: `PERRY_FACTS_SABOTAGE=sumconst`
+    /// is the solver without the rule, `sumconst-drop` a wrong fact
+    /// (verify-facts must stop): the pair of constants names nothing.
+    pub sum_const_sabotage: Option<&'static str>,
     /// Negative control of rule SYMFOR-CALL (`PERRY_FACTS_SABOTAGE=symfor`):
     /// a call of the native `Symbol.for` returns any String, `undefined` or a
     /// Symbol of unknown identity, as every Symbol static did before.

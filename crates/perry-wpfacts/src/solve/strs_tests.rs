@@ -300,11 +300,18 @@ fn named_primitive_parts_are_their_texts() {
     assert!(!texts(&m, s).iter().any(|t| t == "aundefinedundefined"));
     let num = model_node(&mut m, vec![a], prim::STR | prim::UNDEF | prim::NUM);
     let (s, _) = m.plus_strs(l, num, [false; 2]);
-    assert!(
-        texts(&m, s)
-            .iter()
-            .all(|t| m.atom_is_mark(m.atoms.iter().position(|x| x == t).unwrap() as Atom))
-    );
+    // Rule R-SUM-CONST-PART: a constant part gives its concatenation, the
+    // Number part keeps an entry of its own, which may hold `$p$a` too (the
+    // letters of "NaN").
+    let all = texts(&m, s);
+    let (open, consts): (Vec<&String>, Vec<&String>) = all
+        .iter()
+        .partition(|&t| m.atom_is_mark(m.atoms.iter().position(|x| x == t).unwrap() as Atom));
+    assert_eq!(consts, ["$p$undefined"], "{all:?}");
+    assert!(!open.is_empty(), "{all:?}");
+    for t in ["$p$a", "$p$7", "$p$undefined"] {
+        assert!(m.strs_can_spell(s, t), "{t} {all:?}");
+    }
 }
 
 /// The galloping union and the chunked shared-run walk give what a merge

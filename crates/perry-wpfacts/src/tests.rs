@@ -553,6 +553,7 @@ mod str_regexp_create;
 mod string_call_key;
 mod string_own_keys;
 mod string_prefix_keys;
+mod sum_const_part;
 mod sum_guard;
 mod summary;
 mod super_async_home;
