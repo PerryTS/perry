@@ -1827,9 +1827,7 @@ pub(crate) fn numeric_functions(m: &perry_hir::Module) -> Vec<(u32, Vec<u32>, pe
     }
     let mut out = Vec::new();
     for f in &m.functions {
-        if f.is_async
-            || f.is_generator
-            || f.params.iter().any(|p| p.is_rest || p.default.is_some())
+        if f.is_async || f.is_generator || f.params.iter().any(|p| p.is_rest || p.default.is_some())
         {
             continue;
         }
