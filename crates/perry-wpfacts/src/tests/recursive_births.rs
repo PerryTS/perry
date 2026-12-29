@@ -2,18 +2,31 @@
 //! class at `k` sites is born per (site, outermost whole), not per ordering
 //! of the sites (about e * k! contexts: decimal.js did not finish its solve).
 
-/// The birth runs (kind 5) of the program `src`.
-fn birth_runs(src: &str) -> usize {
+use crate::model::{Model, NO_CTX, TokKind};
+use crate::solve::call_and_construct::{MADE_TOKENS, MADE_WORK};
+
+fn solved(src: &str, work: u64) -> Model {
     let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
     let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
     let mut g = crate::r#gen::Gen::new(vec![("t.ts", &hir)], false, false);
+    g.m.charge_work(work);
     g.register_all();
     g.link_exports();
     g.walk_all();
     g.feed_parent_values();
     g.m.summarize_and_replay();
     g.m.solve();
-    g.m.sum.inst_key.keys().filter(|k| k.0 == 5).count()
+    g.m
+}
+
+/// The birth runs (kind 5) of the program `src`.
+fn birth_runs(src: &str) -> usize {
+    solved(src, 0)
+        .sum
+        .inst_key
+        .keys()
+        .filter(|k| k.0 == 5)
+        .count()
 }
 
 fn sites(k: usize, new: &str) -> String {
@@ -92,4 +105,37 @@ fn parts_of_two_wholes_stay_apart() {
         class W { p: P; constructor(v: any) { this.p = new P(v); } }\n\
         const a = new W(1), b = new W('x'); console.log(a.p.v, b.p.v);";
     assert_eq!(birth_runs(src), 4);
+}
+
+/// In a large solve a part keeps one token per whole up to `MADE_TOKENS`; the parts
+/// of the wholes after that share the token of their birth site. No value is lost.
+#[test]
+fn in_a_large_solve_the_parts_of_many_wholes_share_a_token() {
+    let parts = |work: u64| {
+        let news = sites(100, " new W({ n#: 1 });");
+        let m = solved(
+            &format!(
+                "class P {{ v: any; constructor(v: any) {{ this.v = v; }} }}\n\
+             class W {{ p: P; constructor(v: any) {{ this.p = new P(v); }} }}\n{news}"
+            ),
+            work,
+        );
+        let v = m.atom_index["v"];
+        let mut held: Vec<u32> = Vec::new();
+        let mut toks = 0;
+        for t in 0..m.toks.len() as u32 {
+            if let TokKind::Obj(tm, c) = m.toks[t as usize]
+                && c != NO_CTX
+                && m.tmpls[tm as usize].display.ends_with('P')
+            {
+                toks += 1;
+                held.extend(m.nodes[m.fields[&(t, v)] as usize].pts.to_sorted());
+            }
+        }
+        held.sort_unstable();
+        held.dedup();
+        (toks, held.len())
+    };
+    assert_eq!(parts(0), (100, 100));
+    assert_eq!(parts(MADE_WORK), (MADE_TOKENS + 1, 100));
 }

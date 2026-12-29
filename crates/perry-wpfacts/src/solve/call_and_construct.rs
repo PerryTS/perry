@@ -1,6 +1,13 @@
 //! Call binding and constructor flow (escaping receivers are in `escape`).
 use super::*;
 
+/// Past `MADE_WORK` units of solver work, the tokens of one template that are
+/// kept apart by who made them. Before it there is no bound: a small program can
+/// have a helper called at a hundred sites whose objects must not meet
+/// (`_interopRequireDefault`), and it is cheap to solve.
+pub(crate) const MADE_TOKENS: usize = 16;
+pub(crate) const MADE_WORK: u64 = 8_000_000;
+
 impl Model {
     /// The native member `t` a named member-call site binds on its own
     /// receiver under the key it names (`Model::named_calls`): the site
@@ -1146,12 +1153,24 @@ impl Model {
         self.with_native(call, |m, call| builtins::construct_named(m, &name, call));
     }
 
-    /// The token `new` at `call` gives template `tm`: one per birth site. A
+    /// The token `new` at `call` gives template `tm`: one per birth site and
+    /// maker, and in a large solve one per birth site alone once the template
+    /// has `MADE_TOKENS`. A context that has its token keeps it. A
     /// template-wide mark already on the template's own token holds for it.
     pub(crate) fn site_tok(&mut self, tm: TmplId, call: CallId) -> Tok {
         let k = TokKind::Obj(tm, call);
         if let Some(&t) = self.tok_index.get(&k) {
             return t;
+        }
+        if self.work.get() >= MADE_WORK
+            && let Some((site, _)) = self.made_entry(call)
+            && self
+                .site_toks
+                .get(&tm)
+                .is_some_and(|v| v.len() >= MADE_TOKENS)
+            && !self.born_per_run(tm)
+        {
+            return self.site_tok(tm, site);
         }
         let t = self.tok(k);
         if let Some(&w) = self.tok_index.get(&TokKind::Obj(tm, NO_CTX)) {
