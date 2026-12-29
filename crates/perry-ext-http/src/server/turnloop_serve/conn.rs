@@ -51,7 +51,7 @@ mod body_delivery;
 mod writes;
 use body_delivery::{INCOMING_KEY, release_input, set_reading, settle_input, settle_turn};
 pub(crate) use body_delivery::{flush_bodies, flush_body_of, resume_body};
-use writes::{write_raw, write_raw_notified, write_two_notified};
+use writes::{write_raw, write_raw_notified, write_two, write_two_notified};
 
 #[cfg(test)]
 #[path = "body_feed_tests.rs"]
@@ -1493,15 +1493,19 @@ pub(crate) fn committed_length(conn_id: f64, seq: u64) -> Option<(RootedSocket, 
     })
 }
 
-/// Send the whole message [`commit_sized_head`] committed.
+/// Send the whole message [`commit_sized_head`] committed: `message` gives its
+/// head and its body once the callback of `notify` is registered.
 pub(crate) fn send_committed(
     conn_id: &RootedSocket,
     seq: u64,
-    bytes: &[u8],
     len: u64,
     notify: &mut dyn FnMut() -> f64,
+    message: &mut dyn FnMut(&mut dyn FnMut(&[u8], &[u8])),
 ) {
-    write_raw_notified(conn_id, bytes, Some(notify));
+    if conn_id.is_current() {
+        let user = net::write_callback(conn_id.value(), notify());
+        message(&mut |head, body| write_two(conn_id, head, body, user));
+    }
     complete_response(conn_id, seq, Framing::Sized(len));
 }
 
