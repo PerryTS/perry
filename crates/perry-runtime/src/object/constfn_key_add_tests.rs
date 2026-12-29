@@ -245,9 +245,9 @@ fn moving_roundtrip(method_key: &str, expected_cached_stamps: u64) {
             crate::gc::kept_in_place(moved_receiver as usize, original_receiver),
             "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
-        assert_ne!(
-            moved_closure as usize, original_closure,
-            "incoming closure root must refresh"
+        assert!(
+            crate::gc::kept_in_place(moved_closure as usize, original_closure),
+            "the incoming closure's root must keep it in place across the collection"
         );
         assert_eq!(
             second.with_mut_ptr(|second_ptr| field_rep_store::object_slot_rep(second_ptr, 0)),

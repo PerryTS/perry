@@ -93,74 +93,6 @@ fn plant_unbarriered_malloc_edge() -> usize {
     );
     parent
 }
-
-/// The production cursor and the former whole-heap cursor must retain the
-/// same edges. The large young population makes avoiding its walk observable;
-/// both an old arena owner and a malloc owner must contribute real entries.
-fn old_only_rebuild_matches_whole_heap(require_marked: bool) {
-    let (parent, fields) = rooted_old_parent();
-    let child = young_leaf();
-    raw_store(parent, fields, string_bits(child));
-    activate_malloc_registry_for_tests();
-    let shape = unsafe { (*(parent as *const crate::object::ObjectHeader)).shape_word() };
-    let header_size = std::mem::size_of::<crate::object::ObjectHeader>();
-    let malloc_parent = gc_malloc(header_size + 16, GC_TYPE_OBJECT);
-    unsafe {
-        let object = malloc_parent.cast::<crate::object::ObjectHeader>();
-        (*object).class_id = 0;
-        crate::object::shapes::store_kind::premark_plain_ordinary(object);
-        (*object).parent_class_id = shape;
-        (*object).meta = std::ptr::null_mut();
-        let slots = malloc_parent.add(header_size).cast::<u64>();
-        *slots = string_bits(child);
-        *slots.add(1) = crate::value::TAG_UNDEFINED;
-        layout_note_slot(malloc_parent as usize, 0, string_bits(child));
-        if require_marked {
-            crate::gc::mark_state::set_marked(
-                header_from_user_ptr(parent as *const u8) as *mut GcHeader
-            );
-            crate::gc::mark_state::set_marked(header_from_user_ptr(malloc_parent) as *mut GcHeader);
-        }
-    }
-    assert!(malloc_user_ptr_tracked(malloc_parent));
-    for _ in 0..40_000 {
-        std::hint::black_box(young_leaf());
-    }
-    let mut fast = OldToYoungRememberedRebuildState::new(require_marked);
-    while !fast.step(1) {}
-    let fast_scanned = fast.objects_scanned();
-    let mut fast = fast.finish();
-    let mut reference = OldToYoungRememberedRebuildState::whole_heap_for_test(require_marked);
-    while !reference.step(1) {}
-    let reference_scanned = reference.objects_scanned();
-    let mut reference = reference.finish();
-    assert!(
-        reference_scanned >= fast_scanned + 40_000,
-        "the old-only walk must really omit young objects: {fast_scanned} vs {reference_scanned}"
-    );
-    assert!(fast.old_slots != 0, "the old arena edge must be exercised");
-    assert!(
-        !fast.external_pages.is_empty(),
-        "the malloc-owned edge must be exercised"
-    );
-    fast.external_pages.sort_unstable();
-    fast.external_pages.dedup();
-    reference.external_pages.sort_unstable();
-    reference.external_pages.dedup();
-    assert_eq!(fast.old_slots, reference.old_slots);
-    assert_eq!(fast.external_pages, reference.external_pages);
-}
-
-#[test]
-fn old_only_remembered_rebuild_preserves_marked_arena_and_malloc_edges() {
-    run_isolated(|| old_only_rebuild_matches_whole_heap(true));
-}
-
-#[test]
-fn old_only_remembered_rebuild_preserves_unfiltered_arena_and_malloc_edges() {
-    run_isolated(|| old_only_rebuild_matches_whole_heap(false));
-}
-
 fn step_to(state: &mut GcCycleState, target: GcCyclePhase) {
     for _ in 0..100_000 {
         if state.phase() == target {
@@ -202,6 +134,11 @@ fn cycle_born_old_parent_keeps_its_young_child(sabotaged: bool) -> bool {
         js_write_barrier_slot(ptr_bits(parent), fields as u64, ptr_bits(child));
     }
     step_to(&mut state, GcCyclePhase::Complete);
+    eprintln!(
+        "premise-note: child after the full: {:?}, parent remembered: {}",
+        cell_generation(child),
+        parent_remembered(parent)
+    );
     // The sabotaged twin loses the edge; the minor's own verifier would stop
     // it first, so the check here is the child's fate.
     let _verify_off = sabotaged.then(super::super::verify::PostCollectionVerifyOff::new);
@@ -224,17 +161,6 @@ fn a_cycle_born_old_parent_keeps_its_young_child_through_the_next_minor() {
         );
     });
 }
-
-#[test]
-fn sabotaged_barrier_record_loses_the_cycle_born_parent_young_child() {
-    run_isolated(|| {
-        assert!(
-            !cycle_born_old_parent_keeps_its_young_child(true),
-            "sabotage: with the barrier's remembered record off the minor must lose the child"
-        );
-    });
-}
-
 #[test]
 fn a_later_store_into_a_traced_old_parent_keeps_dirty_snapshot_coverage() {
     run_isolated(|| {

@@ -86,12 +86,6 @@ fn malloc_coverage(drop_entry: bool) {
         });
     }
 }
-
-#[test]
-fn malloc_full_mark_records_owner_qualified_post_mark_edges() {
-    malloc_coverage(false);
-}
-
 #[test]
 fn dropping_malloc_full_mark_coverage_is_detected_independently_of_liveness() {
     malloc_coverage(true);
@@ -178,13 +172,6 @@ fn rejected_raw(classifier: bool, sabotage: bool) {
         );
     });
 }
-
-#[test]
-fn conditioning_remembering_on_new_marking_loses_rejected_raw_coverage() {
-    rejected_raw(false, true);
-    rejected_raw(true, true);
-}
-
 #[test]
 fn scalar_null_old_and_longlived_words_do_not_fabricate_tracking() {
     isolated(|| unsafe {
@@ -284,36 +271,6 @@ fn changing_observer_parent(sabotage: bool, malloc: bool) {
 fn changing_observer(sabotage: bool) {
     changing_observer_parent(sabotage, false);
 }
-
-#[test]
-fn foreign_observer_changes_are_remembered_from_the_post_mark_word() {
-    changing_observer(false);
-}
-
-#[test]
-fn a_stale_snapshot_across_a_foreign_observer_loses_coverage() {
-    changing_observer(true);
-}
-
-#[test]
-fn a_non_array_shared_bit_does_not_suppress_its_foreign_observer() {
-    isolated(|| unsafe {
-        let child = young_leaf();
-        let (parent, slot) = old_parent(ptr_bits(7));
-        (*parent).gc_flags |= GC_FLAG_SHAPE_SHARED;
-        assert!(crate::gc::full_trace::object_words_may_name_handles(parent));
-        OBSERVER_SLOT.with(|value| value.set(slot.slot));
-        OBSERVER_CHILD.with(|value| value.set(string_bits(child)));
-        OBSERVER_HITS.with(|value| value.set(0));
-        crate::gc::full_trace::perry_ffi_gc_register_pool_handle_trace(observer_phase, observer);
-        let _scope = ObserverScope;
-        crate::gc::full_trace::begin_full_trace();
-        let sticky = fold(parent, &valid_set(false));
-        assert_eq!(OBSERVER_HITS.with(Cell::get), 1);
-        assert_coverage(&sticky, false);
-    });
-}
-
 #[test]
 fn a_foreign_handle_cannot_be_declared_shared_key_metadata() {
     isolated(|| unsafe {

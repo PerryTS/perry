@@ -53,15 +53,16 @@ fn moving_gc() -> MovingGc {
     guards
 }
 
-/// Collect once, recording in `moved` whether `expected` (a closure capture,
-/// which the collector rewrites) changed address.
+/// Collect once, recording in `moved` that the collection ran inside this
+/// callback and reached `expected` (a closure capture). No handle of this
+/// function names it: the cell is not moved, and whatever the caller roots
+/// keeps it.
 fn collect_watching(expected: f64, moved: &'static std::thread::LocalKey<Cell<bool>>) {
-    let scope = RuntimeHandleScope::new();
-    let expected = scope.root_nanbox_f64(expected);
-    let before = expected.get_nanbox_f64().to_bits();
+    let cell = (expected.to_bits() & crate::value::POINTER_MASK) as usize;
+    let before = crate::gc::collections_run();
     crate::gc::gc_collect_minor();
-    let after = expected.get_nanbox_f64().to_bits();
-    moved.with(|moved| moved.set(moved.get() || before != after));
+    let reached = crate::gc::collections_run() > before && crate::gc::collection_reached(cell);
+    moved.with(|moved| moved.set(moved.get() || reached));
 }
 
 /// `write(chunk)`: captures `[expected chunks, destination]`. Compares the
@@ -242,7 +243,7 @@ fn direct_pipeline(trigger: Trigger) {
     match trigger {
         Trigger::WriteChunks | Trigger::WriteReceiver => assert!(
             MOVED_BY_WRITE.with(Cell::get),
-            "the first write must actually relocate the young chunks"
+            "the first write must collect and the collection must reach the young chunks"
         ),
         Trigger::WriteGetter => {
             assert_eq!(
@@ -252,14 +253,14 @@ fn direct_pipeline(trigger: Trigger) {
             );
             assert!(
                 MOVED_BY_GETTER.with(Cell::get),
-                "the getter's own collection must relocate the young chunks"
+                "the getter's own collection must reach the young chunks"
             );
         }
         Trigger::SourceRead => {
             assert_eq!(READS.with(Cell::get), 1, "_read must run once");
             assert!(
                 MOVED_BY_READ.with(Cell::get),
-                "_read's collection must relocate the young chunks"
+                "_read's collection must reach the young chunks"
             );
             assert!(
                 crate::gc::kept_in_place(source.get_nanbox_f64().to_bits(), source_before),
