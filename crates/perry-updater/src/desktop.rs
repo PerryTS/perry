@@ -27,6 +27,8 @@ pub extern "C" fn perry_updater_get_exe_path() -> *mut StringHeader {
     };
 
     let canonical = exe.canonicalize().unwrap_or(exe);
+    #[cfg(target_os = "linux")]
+    let canonical = without_deleted_mark(canonical);
 
     if cfg!(target_os = "linux")
         && let (Ok(image), Ok(mount)) = (std::env::var("APPIMAGE"), std::env::var("APPDIR"))
@@ -50,6 +52,19 @@ pub extern "C" fn perry_updater_get_exe_path() -> *mut StringHeader {
     }
 
     alloc_string(&without_verbatim_prefix(&canonical.to_string_lossy()))
+}
+
+/// Linux adds the mark once another copy of the program installed an update:
+/// the path without it is the program that is there now.
+#[cfg(any(target_os = "linux", test))]
+fn without_deleted_mark(path: std::path::PathBuf) -> std::path::PathBuf {
+    match path
+        .to_str()
+        .and_then(|text| text.strip_suffix(" (deleted)"))
+    {
+        Some(plain) if !path.exists() => plain.into(),
+        _ => path,
+    }
 }
 
 /// `canonicalize` on Windows answers `\\?\C:\app.exe`, which only some programs

@@ -537,6 +537,10 @@ fn an_update_is_installed_only_when_every_check_passes() {
     let app = bench.install();
     let copies = [(); 2].map(|()| app.start(&[("MANIFEST", &manifest)]));
     let output = copies.map(|copy| text(&copy.wait_with_output().unwrap()));
+    for output in &output {
+        assert!(!output.contains("error:"), "{output}");
+        assert!(!output.contains("download:"), "{output}");
+    }
     let deadline = Instant::now() + Duration::from_secs(30);
     while !app.started().contains("1.0.1\n") {
         assert!(Instant::now() < deadline, "{output:?}");

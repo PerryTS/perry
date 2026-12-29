@@ -38,7 +38,7 @@ async function main(): Promise<void> {
     }
   } catch (error) {
     console.log("download:", (error as Error).message);
-    console.log("staged:", existsSync(update.stagedPath) || existsSync(update.stagedPath + ".tmp"));
+    console.log("staged:", existsSync(update.stagedPath) || existsSync(`${update.stagedPath}.${process.pid}.tmp`));
   }
   // Also after a failed download: a program may ignore the error.
   await update.installAndRelaunch();

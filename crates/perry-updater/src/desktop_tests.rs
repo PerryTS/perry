@@ -122,6 +122,16 @@ fn rollback_that_ended_after_the_swap_is_not_undone() {
 }
 
 #[test]
+fn a_replaced_program_keeps_its_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let marked = dir.path().join("app (deleted)");
+    assert_eq!(without_deleted_mark(marked.clone()), dir.path().join("app"));
+    // A program that has this name.
+    std::fs::write(&marked, "").unwrap();
+    assert_eq!(without_deleted_mark(marked.clone()), marked);
+}
+
+#[test]
 fn an_appimage_is_the_program_only_from_inside_its_mount() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();

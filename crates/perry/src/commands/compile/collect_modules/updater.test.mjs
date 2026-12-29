@@ -236,6 +236,58 @@ test("a second download of the installed version is no unfinished update", async
   }
 });
 
+test("a second copy's failed download keeps the update that the first one checked", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "updater-test-"));
+  const exe = join(dir, "app");
+  await writeFile(`${exe}.staged`, "new");
+  const ctx = await loadUpdater({ native: { getExePath: () => exe } });
+  const asset = { url: "https://example.test/app", sha256: "x", signature: "x", size: 3 };
+  const manifest = {
+    schemaVersion: 2, version: "1.0.1", notes: "", platforms: { "darwin-aarch64": asset },
+  };
+  try {
+    globalThis.fetch = async (url) =>
+      new Response(url.endsWith("app") ? "ne" : JSON.stringify(manifest));
+    const update = await ctx.updater.checkForUpdate({
+      manifestUrl: "https://example.test/manifest.json",
+      publicKey: "key",
+      currentVersion: "1.0.0",
+    });
+    await assert.rejects(update.download(), /has 2 bytes/);
+    assert.equal(await readFile(`${exe}.staged`, "utf8"), "new");
+  } finally {
+    await ctx.restore();
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("an update that another copy installs during the check is started", async () => {
+  const hashes = ["old", "x", "x"];
+  const ctx = await loadUpdater({
+    native: {
+      getExePath: () => join(tmpdir(), "updater-test-app"),
+      computeFileSha256: (path) => (path.endsWith(".staged") ? "" : hashes.shift()),
+      verifyHash: (path) => (path.endsWith(".staged") ? 0 : 1),
+    },
+  });
+  try {
+    const asset = { url: "https://example.test/app", sha256: "x", signature: "x", size: 1 };
+    const platforms = { "darwin-aarch64": asset };
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ schemaVersion: 2, version: "1.0.1", notes: "", platforms }));
+    const update = await ctx.updater.checkForUpdate({
+      manifestUrl: "https://example.test/manifest.json",
+      publicKey: "key",
+      currentVersion: "1.0.0",
+    });
+    // `exit` returns in this test.
+    await update.installAndRelaunch().catch(() => {});
+    assert.deepEqual(ctx.exits.slice(0, 1), [0]);
+  } finally {
+    await ctx.restore();
+  }
+});
+
 test("a download never writes through a link", async () => {
   const dir = await mkdtemp(join(tmpdir(), "updater-test-"));
   const exe = join(dir, "app");

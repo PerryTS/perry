@@ -196,11 +196,18 @@ export async function checkForUpdate(opts: UpdaterOptions): Promise<Update | nul
     },
     async installAndRelaunch() {
       assertMayReplace(stagedPath);
-      // Another copy of this program may have installed the same version.
-      const installed = computeFileSha256(targetPath) === asset.sha256.toLowerCase();
-      // The staged file may be missing, or not what `download` checked.
-      verify(installed ? targetPath : stagedPath);
-      if (installed) {
+      // Another copy of this program may install the same version at any time.
+      const installed = () => computeFileSha256(targetPath) === asset.sha256.toLowerCase();
+      if (!installed()) {
+        try {
+          // The staged file may be missing, or not what `download` checked.
+          verify(stagedPath);
+        } catch (error) {
+          if (!installed()) throw error;
+        }
+      }
+      if (installed()) {
+        verify(targetPath);
         fs.rmSync(stagedPath, { force: true });
         startAndExit(targetPath);
       }
@@ -551,8 +558,9 @@ async function downloadAndVerify(
   verify: (path: string) => void,
   onProgress?: (downloaded: number, total: number) => void,
 ): Promise<void> {
+  // A staged file stays until this download replaces it: another copy of the
+  // program may be about to install it, and installs only what it checked.
   assertMayReplace(stagedPath);
-  fs.rmSync(stagedPath, { force: true });
   const res = await fetchSecure(asset.url, "asset");
   if (!res.ok) {
     throw new Error(`updater: download failed: ${res.status}`);
