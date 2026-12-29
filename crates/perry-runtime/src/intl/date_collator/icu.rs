@@ -275,7 +275,7 @@ fn time_parts_for(
 /// [`icu_numeric_time_parts`] from option values: `secs` is wall-clock in the
 /// format's zone and `hour_cycle` the `hourCycle` option or `-u-hc` keyword.
 /// `None` unless the date run is absent or of digits, with an era only beside
-/// an all-`numeric` Y/M/D. A partial date without an hour is `None` too: it
+/// an all-`numeric` Y/M/D. A partial date without a time is `None` too: it
 /// is a component date (`icu_component_parts`).
 #[cfg(feature = "intl-datetime")]
 pub(super) fn numeric_time_parts_at(
@@ -295,7 +295,8 @@ pub(super) fn numeric_time_parts_at(
     };
     let any_date = year_opt.is_some() || month_opt.is_some() || day_opt.is_some();
     let partial_date = any_date && numeric_date.is_none();
-    if (partial_date && hour_opt.is_none()) || (era.is_some() && numeric_date != Some("numeric")) {
+    let has_time = hour_opt.is_some() || minute_opt.is_some() || second_opt.is_some();
+    if (partial_date && !has_time) || (era.is_some() && numeric_date != Some("numeric")) {
         return None;
     }
     let hour_cycle = icu_dtf::resolve_hour_cycle(locale, hour12, hour_cycle);

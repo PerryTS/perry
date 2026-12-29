@@ -46,7 +46,7 @@ pub(crate) fn zone_symbol(style: &str) -> usize {
     }
 }
 
-/// A component request with an hour field, or a numeric Y/M/D date with an
+/// A component request with a time field, or a numeric Y/M/D date with an
 /// era. Field values are wall-clock in the format's zone.
 #[derive(Clone, Copy)]
 pub(crate) struct NumericTimeReq<'a> {
@@ -75,13 +75,12 @@ pub(crate) fn format_numeric_time_parts(
     req: &NumericTimeReq,
 ) -> Option<Vec<(&'static str, String)>> {
     let (h, mi, s) = (req.hour_style, req.minute_style, req.second_style);
-    if (h.is_none() && (mi.is_some() || s.is_some())) || (s.is_some() && mi.is_none()) {
+    let has_time = h.is_some() || mi.is_some() || s.is_some();
+    let with_era = req.numeric_date == Some("numeric") && req.era_style.is_some();
+    if h.is_some() && s.is_some() && mi.is_none() || h.is_none() && has_time == with_era {
         return None;
     }
-    if h.is_none() && !(req.numeric_date == Some("numeric") && req.era_style.is_some()) {
-        return None;
-    }
-    if let (Some(style), None, Some(_)) = (req.numeric_date, req.era_style, h) {
+    if let (Some(style), None, true) = (req.numeric_date, req.era_style, has_time) {
         // ICU4C's generator joins the `yMd`/`yMMdd` date and the time skeleton
         // with the short dateTimeFormat (`{1}, {0}`, zh-Hant `{1}\u{2009}{0}`).
         let time = format_numeric_time_parts(&NumericTimeReq {
@@ -251,7 +250,7 @@ fn kept_time_pattern(req: &NumericTimeReq) -> Option<Rc<Kept>> {
             if range == RangeUse::OneDay {
                 // Within one day it takes one digit of the hour and the minute,
                 // and leaves out an offset zone.
-                fields[0] = 1;
+                fields[0] = fields[0].min(1);
                 fields[1] = fields[1].min(1);
                 zone = zone.filter(|zone| !OFFSETS.contains(zone));
             }
@@ -309,6 +308,20 @@ fn cldr_time_pattern(
     widths: [usize; 3],
     zone: Option<usize>,
 ) -> Option<Found> {
+    if widths[0] == 0 {
+        // Without an hour ICU writes the digits of its one skeleton: a minute
+        // or a second alone has no zero before it in any locale.
+        let pattern = match widths {
+            [_, _, 0] => "m",
+            [_, 0, _] => "s",
+            _ => nearest(chain, "available/ms")?.1,
+        };
+        return Some(Found {
+            widths,
+            listed: true,
+            pattern: pattern.to_string(),
+        });
+    }
     let twelve = matches!(cycle, "h11" | "h12");
     let skeletons: &[(&str, [usize; 3])] = match (twelve, widths, zone.is_some()) {
         (true, [_, 0, _], false) => &[("h", [1, 0, 0])],

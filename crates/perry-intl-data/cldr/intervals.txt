@@ -77,6 +77,7 @@ af-NA	timeFormat/short	h:mm a
 agq	available/Md	d/M
 agq	available/hm	h:mm a
 agq	available/hms	h:mm:ss a
+agq	available/ms	m:ss
 agq	available/yM	M/y
 agq	available/yMd	d/M/y
 agq	dateFormat/full	EEEE d MMMM y
@@ -639,6 +640,7 @@ bal-Latn	timeFormat/short	hh:mm a
 bas	available/Md	d/M
 bas	available/hm	h:mm a
 bas	available/hms	h:mm:ss a
+bas	available/ms	m:ss
 bas	available/yM	M/y
 bas	available/yMd	d/M/y
 bas	dateFormat/full	EEEE d MMMM y
@@ -670,6 +672,7 @@ be	available/hm	h:mm a
 be	available/hms	h:mm:ss a
 be	available/hmsv	h:mm:ss a v
 be	available/hmv	h:mm a v
+be	available/ms	mm.ss
 be	available/yM	M.y
 be	available/yMd	d.M.y
 be	dateFormat/full	EEEE, d MMMM y 'г'.
@@ -772,6 +775,7 @@ bg	available/hms	h:mm:ss 'ч'. a
 bg	available/hmsv	h:mm:ss 'ч'. a v
 bg	available/hmv	h:mm 'ч'. a v
 bg	available/hv	h 'ч'. a v
+bg	available/ms	m:ss
 bg	available/y	y 'г'.
 bg	available/yM	MM.y 'г'.
 bg	available/yMd	d.MM.y 'г'.
@@ -934,6 +938,7 @@ bm	available/M	M
 bm	available/MMd	d/MM
 bm	available/MMdd	dd/MM
 bm	available/Md	d/M
+bm	available/ms	m:ss
 bm	available/yM	M/y
 bm	available/yMM	MM/y
 bm	available/yMd	d/M/y
@@ -1880,6 +1885,7 @@ da	available/hm	h.mm a
 da	available/hms	h.mm.ss a
 da	available/hmsv	h.mm.ss a v
 da	available/hmv	h.mm a v
+da	available/ms	mm.ss
 da	available/yM	M.y
 da	available/yMM	MM.y
 da	available/yMd	d.M.y
@@ -2044,6 +2050,7 @@ de-CH	M	MM – M
 dje	available/Md	d/M
 dje	available/hm	h:mm a
 dje	available/hms	h:mm:ss a
+dje	available/ms	m:ss
 dje	available/yM	M/y
 dje	available/yMd	d/M/y
 dje	dateFormat/full	EEEE d MMMM y
@@ -2196,6 +2203,7 @@ dsb	yMd	dd.M.y – d.M.yMy
 dua	available/Md	d/M
 dua	available/hm	h:mm a
 dua	available/hms	h:mm:ss a
+dua	available/ms	m:ss
 dua	available/yM	M/y
 dua	available/yMd	d/M/y
 dua	dateFormat/full	EEEE d MMMM y
@@ -2205,6 +2213,7 @@ dua	dateFormat/short	d/M/y
 dyo	available/Md	d/M
 dyo	available/hm	h:mm a
 dyo	available/hms	h:mm:ss a
+dyo	available/ms	m:ss
 dyo	available/yM	M/y
 dyo	available/yMd	d/M/y
 dyo	dateFormat/full	EEEE d MMMM y
@@ -2272,6 +2281,7 @@ ee	available/hm	a 'ga' h:mm
 ee	available/hms	a 'ga' h:mm:ss
 ee	available/hmsv	a 'ga' h:mm:ss 'le' v
 ee	available/hmv	a 'ga' h:mm 'le' v
+ee	available/ms	'aɖabaƒoƒo' mm:ss
 ee	available/yM	M/y
 ee	available/yMd	M/d/y
 ee	dateFormat/full	EEEE, MMMM d 'lia' y
@@ -2702,6 +2712,7 @@ en-DK	available/hm	h.mm a
 en-DK	available/hms	h.mm.ss a
 en-DK	available/hmsv	h.mm.ss a v
 en-DK	available/hmv	h.mm a v
+en-DK	available/ms	mm.ss
 en-DK	timeFormat/medium	HH.mm.ss
 en-DK	timeFormat/short	HH.mm
 en-FI	available/EHm	E H.mm
@@ -2716,6 +2727,7 @@ en-FI	available/hm	h.mm a
 en-FI	available/hms	h.mm.ss a
 en-FI	available/hmsv	h.mm.ss a v
 en-FI	available/hmv	h.mm a v
+en-FI	available/ms	mm.ss
 en-FI	timeFormat/medium	H.mm.ss
 en-FI	timeFormat/short	H.mm
 en-FK	timeFormat/medium	HH:mm:ss
@@ -2782,6 +2794,7 @@ en-ID	available/hm	h.mm a
 en-ID	available/hms	h.mm.ss a
 en-ID	available/hmsv	h.mm.ss. a v
 en-ID	available/hmv	h.mm a v
+en-ID	available/ms	mm.ss
 en-ID	generic/Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
 en-ID	generic/hm	ah:mm a – h:mm ahh:mm – h:mm am
 en-ID	generic/hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
@@ -3614,6 +3627,7 @@ eu	yMd	dy/M/d – y/M/dMy
 ewo	available/Md	d/M
 ewo	available/hm	h:mm a
 ewo	available/hms	h:mm:ss a
+ewo	available/ms	m:ss
 ewo	available/yM	M/y
 ewo	available/yMd	d/M/y
 ewo	dateFormat/full	EEEE d MMMM y
@@ -3648,6 +3662,7 @@ fa	available/Hmsv	H:mm:ss v
 fa	available/Hmv	H:mm v
 fa	available/Hv	H (v)
 fa	available/Md	M/d
+fa	available/ms	m:ss
 fa	available/yM	y/M
 fa	available/yMd	y/M/d
 fa	d	dd تا d
@@ -3728,6 +3743,7 @@ ff	available/M	M
 ff	available/MMd	d/MM
 ff	available/MMdd	dd/MM
 ff	available/Md	d/M
+ff	available/ms	m:ss
 ff	available/yM	M/y
 ff	available/yMM	MM/y
 ff	dateFormat/full	EEEE d MMMM y
@@ -3843,6 +3859,7 @@ fi	available/hm	h.mm a
 fi	available/hms	h.mm.ss a
 fi	available/hmsv	h.mm.ss a v
 fi	available/hmv	h.mm a v
+fi	available/ms	m.ss
 fi	available/yM	L.y
 fi	available/yMM	M.y
 fi	available/yMd	d.M.y
@@ -4157,6 +4174,7 @@ fr-CA	available/hms	h 'h' mm 'min' ss 's' a
 fr-CA	available/hmsv	h 'h' mm 'min' ss 's' a v
 fr-CA	available/hmv	h 'h' mm a v
 fr-CA	available/hv	h 'h' a v
+fr-CA	available/ms	mm 'min' ss 's'
 fr-CA	available/yM	y-MM
 fr-CA	available/yMM	y-MM
 fr-CA	available/yMd	y-MM-dd
@@ -5340,6 +5358,7 @@ id	available/hm	h.mm a
 id	available/hms	h.mm.ss a
 id	available/hmsv	h.mm.ss. a v
 id	available/hmv	h.mm a v
+id	available/ms	mm.ss
 id	available/yM	M/y
 id	available/yMd	d/M/y
 id	buddhist/Hm	HHH.mm – HH.mmm
@@ -5859,6 +5878,7 @@ kab	available/M	M
 kab	available/MMd	d/MM
 kab	available/MMdd	dd/MM
 kab	available/Md	d/M
+kab	available/ms	m:ss
 kab	available/yM	M/y
 kab	available/yMM	MM/y
 kab	dateFormat/full	EEEE d MMMM y
@@ -6043,6 +6063,7 @@ khq	available/M	M
 khq	available/MMd	d/MM
 khq	available/MMdd	dd/MM
 khq	available/Md	d/M
+khq	available/ms	m:ss
 khq	available/yM	M/y
 khq	available/yMM	MM/y
 khq	dateFormat/full	EEEE d MMMM y
@@ -6723,6 +6744,7 @@ ksb	dateFormat/short	dd/MM/y
 ksf	available/Md	d/M
 ksf	available/hm	h:mm a
 ksf	available/hms	h:mm:ss a
+ksf	available/ms	m:ss
 ksf	available/yM	M/y
 ksf	available/yMd	d/M/y
 ksf	dateFormat/full	EEEE d MMMM y
@@ -7156,6 +7178,7 @@ lld	yMd	ddd.MM.y – dd.MM.yMy
 ln	available/Md	d/M
 ln	available/hm	h:mm a
 ln	available/hms	h:mm:ss a
+ln	available/ms	m:ss
 ln	available/yM	M/y
 ln	available/yMd	d/M/y
 ln	dateFormat/full	EEEE d MMMM y
@@ -7298,6 +7321,7 @@ lt	yMMMMd	dy MMMM d–dMy MMMM d – MMMM dyy MMMM d – y MMMM d
 lu	available/Md	d/M
 lu	available/hm	h:mm a
 lu	available/hms	h:mm:ss a
+lu	available/ms	m:ss
 lu	available/yM	M/y
 lu	available/yMd	d/M/y
 lu	dateFormat/full	EEEE d MMMM y
@@ -7432,6 +7456,7 @@ mfe	available/M	M
 mfe	available/MMd	d/MM
 mfe	available/MMdd	dd/MM
 mfe	available/Md	d/M
+mfe	available/ms	m:ss
 mfe	available/yM	M/y
 mfe	available/yMM	MM/y
 mfe	dateFormat/full	EEEE d MMMM y
@@ -7448,6 +7473,7 @@ mg	available/hm	h:mm a
 mg	available/hms	h:mm:ss a
 mg	available/hmsv	h:mm:ss a v
 mg	available/hmv	h:mm a v
+mg	available/ms	m:ss
 mg	available/yM	M/y
 mg	available/yMM	MM/y
 mg	dateFormat/full	EEEE d MMMM y
@@ -7459,6 +7485,7 @@ mg	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
 mgh	available/Md	d/M
 mgh	available/hm	h:mm a
 mgh	available/hms	h:mm:ss a
+mgh	available/ms	m:ss
 mgh	available/yM	M/y
 mgh	available/yMd	d/M/y
 mgh	dateFormat/full	EEEE, d MMMM y
@@ -8081,6 +8108,7 @@ mt	yMd	ddd/MM/y – dd/MM/yMy
 mua	available/Md	d/M
 mua	available/hm	h:mm a
 mua	available/hms	h:mm:ss a
+mua	available/ms	m:ss
 mua	available/yM	M/y
 mua	available/yMd	d/M/y
 mua	dateFormat/full	EEEE d MMMM y
@@ -8334,6 +8362,7 @@ nl-BE	yMd	dd/MM/y – d/MM/yMy
 nmg	available/Md	d/M
 nmg	available/hm	h:mm a
 nmg	available/hms	h:mm:ss a
+nmg	available/ms	m:ss
 nmg	available/yM	M/y
 nmg	available/yMd	d/M/y
 nmg	dateFormat/full	EEEE d MMMM y
@@ -8484,6 +8513,7 @@ nso	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
 nus	available/Md	d/M
 nus	available/hm	h:mm a
 nus	available/hms	h:mm:ss a
+nus	available/ms	m:ss
 nus	available/yM	M/y
 nus	available/yMd	d/M/y
 nus	dateFormat/full	EEEE d MMMM y
@@ -9113,6 +9143,7 @@ rm	yMd	dd-M-y – d-M-yMy
 rn	available/Md	d/M
 rn	available/hm	h:mm a
 rn	available/hms	h:mm:ss a
+rn	available/ms	m:ss
 rn	available/yM	M/y
 rn	available/yMd	d/M/y
 rn	dateFormat/full	EEEE d MMMM y
@@ -9237,6 +9268,7 @@ root	available/hms	h:mm:ss a
 root	available/hmsv	h:mm:ss a v
 root	available/hmv	h:mm a v
 root	available/hv	h a v
+root	available/ms	mm:ss
 root	available/y	y
 root	available/yM	y-MM
 root	available/yMd	y-MM-dd
@@ -9565,6 +9597,7 @@ sat	timeFormat/short	h:mm a
 sbp	available/Md	M/d
 sbp	available/hm	h:mm a
 sbp	available/hms	h:mm:ss a
+sbp	available/ms	m:ss
 sbp	available/yM	M/y
 sbp	available/yMd	M/d/y
 sbp	dateFormat/full	EEEE, d MMMM y
@@ -9770,6 +9803,7 @@ ses	available/M	M
 ses	available/MMd	d/MM
 ses	available/MMdd	dd/MM
 ses	available/Md	d/M
+ses	available/ms	m:ss
 ses	available/yM	M/y
 ses	available/yMM	MM/y
 ses	dateFormat/full	EEEE d MMMM y
@@ -9780,6 +9814,7 @@ sg	available/M	M
 sg	available/MMd	d/MM
 sg	available/MMdd	dd/MM
 sg	available/Md	d/M
+sg	available/ms	m:ss
 sg	available/yM	M/y
 sg	dateFormat/full	EEEE d MMMM y
 sg	dateFormat/long	d MMMM y
@@ -9789,6 +9824,7 @@ shi	available/M	M
 shi	available/MMd	d/MM
 shi	available/MMdd	dd/MM
 shi	available/Md	d/M
+shi	available/ms	m:ss
 shi	available/yM	M/y
 shi	dateFormat/full	EEEE d MMMM y
 shi	dateFormat/long	d MMMM y
@@ -9798,6 +9834,7 @@ shi-Latn	available/M	M
 shi-Latn	available/MMd	d/MM
 shi-Latn	available/MMdd	dd/MM
 shi-Latn	available/Md	d/M
+shi-Latn	available/ms	m:ss
 shi-Latn	available/yM	M/y
 shi-Latn	dateFormat/full	EEEE d MMMM y
 shi-Latn	dateFormat/long	d MMMM y
@@ -9849,6 +9886,7 @@ si	available/hms	a h.mm.ss
 si	available/hmsv	v a h:mm:ss
 si	available/hmv	v a h.mm
 si	available/hv	v a h
+si	available/ms	mm.ss
 si	available/yM	y-M
 si	available/yMd	y-M-d
 si	dayPeriod/abbreviated/afternoon1	දවල්
@@ -10092,6 +10130,7 @@ smn	available/hm	h.mm a
 smn	available/hms	h.mm.ss a
 smn	available/hmsv	h.mm.ss a v
 smn	available/hmv	h.mm a v
+smn	available/ms	m.ss.
 smn	available/yM	L.y
 smn	available/yMd	d.M.y
 smn	d	dd.–d.
@@ -10487,6 +10526,7 @@ su	available/hm	h.mm a
 su	available/hms	h.mm.ss a
 su	available/hmsv	h.mm.ss a v
 su	available/hmv	h.mm a v
+su	available/ms	mm.ss
 su	available/yM	M/y
 su	available/yMd	d/M/y
 su	dateFormat/full	EEEE, d MMMM y
@@ -10617,6 +10657,7 @@ sv-FI	available/hm	h.mm a
 sv-FI	available/hms	h.mm.ss a
 sv-FI	available/hmsv	h.mm.ss a v
 sv-FI	available/hmv	h.mm a v
+sv-FI	available/ms	mm.ss
 sv-FI	available/yM	L.y
 sv-FI	available/yMM	M.y
 sv-FI	available/yMd	d.M.y
@@ -11455,6 +11496,7 @@ tt	yMd	ddd.MM.y – dd.MM.yMy
 twq	available/Md	d/M
 twq	available/hm	h:mm a
 twq	available/hms	h:mm:ss a
+twq	available/ms	m:ss
 twq	available/yM	M/y
 twq	available/yMd	d/M/y
 twq	dateFormat/full	EEEE d MMMM y
@@ -11836,6 +11878,7 @@ vai	timeFormat/short	h:mm a
 vai-Latn	available/Md	M/d
 vai-Latn	available/hm	h:mm a
 vai-Latn	available/hms	h:mm:ss a
+vai-Latn	available/ms	m:ss
 vai-Latn	available/yM	M/y
 vai-Latn	available/yMd	M/d/y
 vai-Latn	dateFormat/full	EEEE, d MMMM y
@@ -12204,6 +12247,7 @@ xog	dateFormat/short	dd/MM/y
 yav	available/Md	d/M
 yav	available/hm	h:mm a
 yav	available/hms	h:mm:ss a
+yav	available/ms	m:ss
 yav	available/yM	M/y
 yav	available/yMd	d/M/y
 yav	dateFormat/full	EEEE d MMMM y
@@ -12573,6 +12617,7 @@ za	available/hmsv	v a h:mm:ss
 za	available/yMd	y/M/d
 zgh	available/M	M
 zgh	available/Md	d/M
+zgh	available/ms	m:ss
 zgh	available/yM	M/y
 zgh	dateFormat/full	EEEE d MMMM y
 zgh	dateFormat/long	d MMMM y

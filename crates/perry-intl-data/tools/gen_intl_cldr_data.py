@@ -303,7 +303,7 @@ for loc in intervals:
 # `timeFormat/<length>` are candidates too, read before all others.
 NUMERIC_DATES = ["y", "yM", "yMM", "yMd", "yMMdd", "M", "Md", "Mdd", "MMd", "MMdd", "d"]
 TIMES = ["h", "hm", "hms", "H", "Hm", "Hms", "Hmm", "HHmm", "HHmmss",
-         "hv", "hmv", "hmsv", "Hv", "Hmv", "Hmsv"]
+         "hv", "hmv", "hmsv", "Hv", "Hmv", "Hmsv", "ms"]
 for loc in intervals:
     available = calendar_dtf("cldr-dates-full", loc, "gregorian")["availableFormats"]
     for skeleton in ["Ehm", "EHm", "Ehms", "EHms", "Bh", "Bhm", "Bhms", *NUMERIC_DATES, *TIMES]:
