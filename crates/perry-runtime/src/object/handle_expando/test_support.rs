@@ -58,7 +58,7 @@ impl Drop for TestNativeOwner {
     fn drop(&mut self) {
         let record = &self.owner.record as *const Record as usize;
         OWNER_RECORDS.with(|o| o.borrow_mut().retain(|r| *r != record));
-        crate::gc::roots::forget_global_root(self.owner.record.bag.get().cast());
+        crate::gc::forget_global_root(self.owner.record.bag.get().cast());
     }
 }
 thread_local! {
