@@ -90,7 +90,7 @@ pub fn parse_typescript_with_cache(
     let mut diagnostics = Diagnostics::new();
 
     let (mut module, errors) =
-        parse_source_file_with_typescript_fallback(&source_file, filename, &parse_source)
+        parse_source_file_with_typescript_fallback(&source_file, filename, parse_source)
             .map_err(|e| normalized.failure(&e, source_file.start_pos))?;
     normalized.remap_module_spans(&mut module, source_file.start_pos);
     // Collect recoverable errors as warnings
