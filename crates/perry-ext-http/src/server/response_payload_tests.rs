@@ -82,8 +82,7 @@ fn response_cycles_are_collected() {
         };
         weak.push(scope.root_nanbox_f64(value::js_nanbox_pointer(holder as i64)));
     }
-    gc::js_gc_collect();
-    gc::js_gc_collect();
+    gc::testing::collect_rooted_only(2);
     let live = weak
         .iter()
         .filter(|w| {

@@ -255,13 +255,13 @@ fn pending_component_promises_move_preserve_context_and_rejection_identity() {
             .to_bits();
         crate::gc::gc_collect_minor();
         assert!(
-            crate::gc::kept_in_place(
+            crate::gc::testing::kept(
                 before,
                 unsafe { payload::link_event_owner(link) }
                     .unwrap()
                     .to_bits()
             ),
-            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            "operation must be reached in place"
         );
         if reject {
             crate::promise::js_promise_reject(
@@ -593,8 +593,8 @@ fn queued_calls_retain_resource_wrappers_after_the_argument_array_is_mutated() {
         "encoded resource must stay alive before native lowering commits"
     );
     assert!(
-        crate::gc::kept_in_place(item.to_bits(), before),
-        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        crate::gc::testing::kept(item.to_bits(), before),
+        "retained resource must be reached in place"
     );
     js_component_dispose(component.get_nanbox_f64());
     assert_eq!(pump(), 1);

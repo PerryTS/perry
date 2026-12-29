@@ -141,8 +141,8 @@ fn p3_http_handoff_traces_its_moving_accept_owner_and_settles_the_original_promi
         let moved = crate::weakref::js_weakref_deref(weak.get_nanbox_f64());
         assert!(!JSValue::from_bits(moved.to_bits()).is_undefined());
         assert!(
-            crate::gc::kept_in_place(moved.to_bits(), original),
-            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            crate::gc::testing::kept(moved.to_bits(), original),
+            "only the async child keeps the HTTP owner alive"
         );
         assert_eq!(DROPS.load(Ordering::Acquire), 0);
         crate::stdlib_pump::js_run_agent_pumps();

@@ -1083,53 +1083,42 @@ fn a_posted_submission_runs_on_start_on_the_owner() {
 /// signal's new address would miss and `controller.abort()` would not cancel.
 #[test]
 fn abort_keys_follow_a_signal_moved_by_a_copying_minor() {
-    // The scanner is the signal's only root, and its address stays off the
-    // native stack (masked, dead stack zeroed): a conservative scan that saw
-    // it would pin the signal and the minor would move nothing.
-    const MASK: usize = 0x5A5A_0000_0000_0000;
-    const MOVED_SIGNAL_CLASS_ID: u32 = 0x5157;
-    #[inline(never)]
+    // The scanner is the signal's only root.
+    const SIGNAL_CLASS_ID: u32 = 0x5157;
     fn bind_fresh_signal() -> usize {
-        let signal = perry_runtime::object::js_object_alloc(MOVED_SIGNAL_CLASS_ID, 0) as usize;
+        let signal = perry_runtime::object::js_object_alloc(SIGNAL_CLASS_ID, 0) as usize;
         super::ENGINE.with(|e| e.borrow_mut().aborts.insert(signal, vec![7]));
-        std::hint::black_box(signal) ^ MASK
+        signal
     }
-    #[inline(never)]
-    fn scrub_dead_stack() {
-        let mut words = [0u64; 8192];
-        std::hint::black_box(&mut words);
-    }
-    struct RestoreGc(i32);
+    struct RestoreGc;
     impl Drop for RestoreGc {
         fn drop(&mut self) {
             perry_runtime::gc::js_gc_write_barriers_emitted(0);
-            perry_runtime::gc::js_gc_force_evacuation_test_override(self.0);
         }
     }
-    let _restore = RestoreGc(perry_runtime::gc::js_gc_force_evacuation_test_override(1));
+    let _restore = RestoreGc;
+    perry_runtime::gc::testing::poison();
     perry_runtime::gc::js_gc_write_barriers_emitted(1);
     perry_runtime::gc::gc_register_mutable_root_scanner_named(
         "stdlib:turnloop_client",
         super::scan_abort_key_roots_mut,
     );
-    let masked_before = bind_fresh_signal();
-    scrub_dead_stack();
+    let before = bind_fresh_signal();
 
-    perry_runtime::gc::gc_collect_minor();
+    perry_runtime::gc::testing::rooted_only(perry_runtime::gc::gc_collect_minor);
 
     let aborts = super::ENGINE.with(|e| std::mem::take(&mut e.borrow_mut().aborts));
     let keys: Vec<usize> = aborts.keys().copied().collect();
     assert_eq!(keys.len(), 1);
     let after = keys[0];
-    assert_ne!(
-        after,
-        masked_before ^ MASK,
-        "the minor must move the signal, or this test proves nothing"
+    assert!(
+        perry_runtime::gc::testing::kept(after, before),
+        "the minor must reach the signal through its abort key"
     );
     let class_id = unsafe { (*(after as *const perry_runtime::object::ObjectHeader)).class_id };
     assert_eq!(
-        class_id, MOVED_SIGNAL_CLASS_ID,
-        "the rewritten key must name the moved signal"
+        class_id, SIGNAL_CLASS_ID,
+        "the key must still name the signal"
     );
     assert_eq!(aborts[&after], vec![7]);
 }
@@ -1141,14 +1130,14 @@ fn a_fetch_submits_its_signals_address_after_the_stream_allocation() {
     use crate::streams::pipe_gc::{Point, arm, armed};
     let _owner = super::become_the_owner_for_test();
     crate::test_runtime::initialize();
-    struct RestoreGc(i32);
+    struct RestoreGc;
     impl Drop for RestoreGc {
         fn drop(&mut self) {
             perry_runtime::gc::js_gc_write_barriers_emitted(0);
-            perry_runtime::gc::js_gc_force_evacuation_test_override(self.0);
         }
     }
-    let _restore = RestoreGc(perry_runtime::gc::js_gc_force_evacuation_test_override(1));
+    let _restore = RestoreGc;
+    perry_runtime::gc::testing::poison();
     perry_runtime::gc::js_gc_write_barriers_emitted(1);
 
     // Accepts nothing: the request only has to be in flight.
@@ -1179,11 +1168,14 @@ fn a_fetch_submits_its_signals_address_after_the_stream_allocation() {
         );
     }
     assert!(!armed(), "the fetch must reach the collection point");
-    assert_ne!(before, address(), "the collection must move the signal");
+    assert!(
+        perry_runtime::gc::testing::kept(address(), before),
+        "the collection must reach the signal"
+    );
     assert_eq!(
         super::abort_signal(address(), 0),
         1,
-        "an abort must find the request under the signal's current address"
+        "an abort must find the request under the signal's address"
     );
 }
 

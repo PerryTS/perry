@@ -737,13 +737,12 @@ fn a_silent_client_is_dropped_when_its_time_is_over() {
 /// after `close()` released through the event queue once nothing names it.
 #[test]
 fn a_listening_servers_record_is_kept_until_it_is_closed_and_unnamed() {
-    use perry_runtime::gc::{RuntimeHandleScope, js_gc_collect};
+    use perry_runtime::gc::RuntimeHandleScope;
     use perry_runtime::object::handle_expando::{handle_expando_get, handle_expando_set};
 
     /// Two full collections: the first one ages an id that was just parked.
     fn collect() {
-        js_gc_collect();
-        js_gc_collect();
+        perry_runtime::gc::testing::collect_rooted_only(2);
     }
 
     let _owner = own_the_loop_and_the_tls_event_queue();

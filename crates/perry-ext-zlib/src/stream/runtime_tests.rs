@@ -42,7 +42,7 @@ extern "C" fn one_shot(_: *const RawClosureHeader, _: JsThis, err: f64, output: 
 fn ten_thousand_one_shots_keep_captures_through_a_collection_before_run() {
     let _agent = super::OwnAgent::enter();
     let _barriers = CompiledBarriers::new();
-    let copies_before = perry_runtime::gc::copying_minor_cycles();
+    let collections_before = perry_runtime::gc::testing::collections();
     clear();
     ONE_SHOTS.with(|n| n.set(0));
     ONE_SHOT_ERRORS.with(|v| v.borrow_mut().clear());
@@ -65,12 +65,13 @@ fn ten_thousand_one_shots_keep_captures_through_a_collection_before_run() {
     }
     assert_eq!(ONE_SHOTS.with(std::cell::Cell::get), 0);
     eprintln!("10k: queued, collecting");
-    let mut before = 0;
-    perry_runtime::gc::js_gc_stats(&mut before, std::ptr::null_mut(), std::ptr::null_mut());
-    perry_runtime::gc::js_gc_collect();
-    let mut after = 0;
-    perry_runtime::gc::js_gc_stats(&mut after, std::ptr::null_mut(), std::ptr::null_mut());
-    assert!(after > before, "the forced collection actually ran");
+    // The queue is the only root of the captures.
+    let before = perry_runtime::gc::testing::collections();
+    perry_runtime::gc::testing::collect_rooted_only(1);
+    assert!(
+        perry_runtime::gc::testing::collections() > before,
+        "the forced collection actually ran"
+    );
     // Reuse dead closure-sized storage before dispatch: a raw native
     // callback address must not appear valid merely because reclaimed bytes
     // have not yet been overwritten.
@@ -87,8 +88,8 @@ fn ten_thousand_one_shots_keep_captures_through_a_collection_before_run() {
     );
     assert_eq!(ONE_SHOTS.with(std::cell::Cell::get), 10000);
     assert!(
-        perry_runtime::gc::copying_minor_cycles() > copies_before,
-        "queued captures must also survive copying collections",
+        perry_runtime::gc::testing::collections() > collections_before + 1,
+        "queued captures must also survive the collections allocation asks for",
     );
 }
 // These witnesses are intentionally UNRUN locally; the hosted runner owns Rust execution.
@@ -703,7 +704,7 @@ fn real_gunzip_bomb_parks_on_pause_and_keeps_the_input_traced() {
     let _agent = super::OwnAgent::enter();
     clear();
     let _barriers = CompiledBarriers::new();
-    let copies_before = perry_runtime::gc::copying_minor_cycles();
+    let collections_before = perry_runtime::gc::testing::collections();
     let roots = TransientRootScope::enter();
     let opts = roots.root_nanbox(options());
     // Generated in a separate Node process. A 100 MB producer allocation
@@ -731,7 +732,7 @@ fn real_gunzip_bomb_parks_on_pause_and_keeps_the_input_traced() {
         "paused for fifty milliseconds"
     );
     // Collect while the unread compressed tail lives only in the stream.
-    perry_runtime::gc::js_gc_collect();
+    perry_runtime::gc::testing::collect_rooted_only(1);
     unsafe { method(owner.get(), "resume", &[]) };
     pump();
     let (count, valid, peak) = BOMB.with(std::cell::Cell::get);
@@ -752,8 +753,8 @@ fn real_gunzip_bomb_parks_on_pause_and_keeps_the_input_traced() {
     // the full-size TypeScript witness also measures a slow consumer's RSS.
     assert_eq!(native_bytes(owner.get()), 0);
     assert!(
-        perry_runtime::gc::copying_minor_cycles() > copies_before,
-        "copying minors actually ran"
+        perry_runtime::gc::testing::collections() > collections_before + 1,
+        "collections ran beside the forced one"
     );
     eprintln!(
         "Z2 bytes={count} baseline_rss={baseline} peak_rss={peak} rss_delta={} readable_peak={readable_peak} native_peak={native_peak}",
@@ -1038,7 +1039,7 @@ fn fifty_thousand_churn_per_codec_releases_native_bytes_and_has_flat_rss() {
     let _agent = super::OwnAgent::enter();
     clear();
     let _barriers = CompiledBarriers::new();
-    let copies_before = perry_runtime::gc::copying_minor_cycles();
+    let collections_before = perry_runtime::gc::testing::collections();
     driver::PAYLOAD_COUNTS.with(|n| n.set((0, 0)));
     let roots = TransientRootScope::enter();
     let opts = roots.root_nanbox(options());
@@ -1135,8 +1136,8 @@ fn fifty_thousand_churn_per_codec_releases_native_bytes_and_has_flat_rss() {
         "RSS plateau exceeded 4 MiB: {samples:?}"
     );
     assert!(
-        perry_runtime::gc::copying_minor_cycles() > copies_before,
-        "copying minors actually ran"
+        perry_runtime::gc::testing::collections() > collections_before + 1,
+        "collections ran beside the forced one"
     );
     let expected = match selected.as_deref() {
         None => 600000,

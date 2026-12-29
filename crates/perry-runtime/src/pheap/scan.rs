@@ -533,6 +533,13 @@ pub fn sabotage() -> u16 {
     SABOTAGE.get()
 }
 
+/// Tests: what this thread's scans leave out (`gc::testing::rooted_only`).
+/// Returns what they left out before.
+pub fn set_sabotage(bits: u16) -> u16 {
+    mode();
+    SABOTAGE.replace(bits)
+}
+
 #[cold]
 #[inline(never)]
 pub fn fatal(what: &str) -> ! {

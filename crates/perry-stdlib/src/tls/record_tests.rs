@@ -2,13 +2,12 @@
 
 use super::*;
 use perry_runtime::agent::{enter_worker_agent, retire_agent};
-use perry_runtime::gc::{RuntimeHandleScope, js_gc_collect};
+use perry_runtime::gc::RuntimeHandleScope;
 use perry_runtime::object::handle_expando::{handle_expando_get, handle_expando_set};
 
 /// Two full collections: the first one ages an id that was just parked.
 fn collect() {
-    js_gc_collect();
-    js_gc_collect();
+    perry_runtime::gc::testing::collect_rooted_only(2);
 }
 
 /// The number in the object that `handle` holds as `payload`.

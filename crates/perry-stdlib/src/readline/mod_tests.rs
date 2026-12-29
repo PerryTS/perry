@@ -5,27 +5,22 @@
 use super::test_support::*;
 use super::*;
 
-struct ForcedEvacuationGuard {
-    previous_force_evacuation: i32,
-}
+struct PoisonedHeapGuard;
 
-impl ForcedEvacuationGuard {
+impl PoisonedHeapGuard {
     fn new() -> Self {
         // Compiled programs initialize the runtime-handle scanner at startup.
         // This standalone crate test must do the equivalent before collecting.
         perry_runtime::gc::gc_init();
-        let previous_force_evacuation = perry_runtime::gc::js_gc_force_evacuation_test_override(1);
+        perry_runtime::gc::testing::poison();
         perry_runtime::gc::js_gc_write_barriers_emitted(1);
-        Self {
-            previous_force_evacuation,
-        }
+        Self
     }
 }
 
-impl Drop for ForcedEvacuationGuard {
+impl Drop for PoisonedHeapGuard {
     fn drop(&mut self) {
         perry_runtime::gc::js_gc_write_barriers_emitted(0);
-        perry_runtime::gc::js_gc_force_evacuation_test_override(self.previous_force_evacuation);
     }
 }
 
@@ -188,23 +183,23 @@ fn provider_path_removes_end_listeners() {
 #[test]
 fn listeners_provider_roots_readable_snapshot_across_array_allocation() {
     let _g = reset();
-    let _gc = ForcedEvacuationGuard::new();
+    let _gc = PoisonedHeapGuard::new();
     ensure_gc_scanner_registered();
 
     let before = readable_counter_callback();
     stdin_on_op(b"readable".as_ptr(), 8, before, 0);
     let snapshot = stdin_listener_snapshot(b"readable".as_ptr(), 8);
     let listeners = listener_array_from_snapshot_impl(snapshot, || {
-        perry_runtime::gc::js_gc_collect();
+        perry_runtime::gc::testing::collect_rooted_only(1);
     });
 
     let current = READABLE_CALLBACKS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())[0]
         .cb;
-    assert_ne!(
-        before, current,
-        "the forced collection must relocate the callback to exercise the regression"
+    assert!(
+        perry_runtime::gc::testing::kept(current, before),
+        "the collection must reach the callback through its registry"
     );
 
     let array = JSValue::from_bits(listeners.to_bits())

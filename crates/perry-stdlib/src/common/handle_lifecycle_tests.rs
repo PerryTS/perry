@@ -23,10 +23,10 @@ fn boxed(id: Handle) -> u64 {
 }
 
 /// Two full collections: the first ages every parked id past its young
-/// epoch, the second decides by reachability alone.
+/// epoch, the second decides by reachability alone. The ids in this test's own
+/// frames do not count: what must keep an id is a root or a heap edge.
 fn collect() {
-    perry_runtime::gc::js_gc_collect();
-    perry_runtime::gc::js_gc_collect();
+    perry_runtime::gc::testing::collect_rooted_only(2);
 }
 
 /// Each test runs on its own mutator: the GC, its roots and the parked set
@@ -182,7 +182,8 @@ fn a_million_mixed_common_and_ffi_cycles_never_exhaust_the_band() {
                 let strong = register_handle(n);
                 assert!(drop_handle(strong));
             }
-            perry_runtime::gc::js_gc_loop_safepoint();
+            // What every exported constructor of such a payload runs first.
+            perry_runtime::gc::handle_birth_point();
         }
         collect();
         assert_eq!(parked_handle_count(), 0, "every parked id must be decided");
@@ -390,13 +391,13 @@ fn a_weakmap_entry_keyed_by_a_parked_ffi_id_dies_with_the_release() {
         let key = f64::from_bits(handle_boxed(id));
         perry_runtime::weakref::js_weakmap_set(map_value(), key, 1.0);
         assert!(perry_ffi::drop_handle(id));
-        perry_runtime::gc::js_gc_collect();
+        perry_runtime::gc::testing::collect_rooted_only(1);
         assert_eq!(
             perry_runtime::weakref::js_weakmap_has(map_value(), key).to_bits(),
             TRUE,
             "the trace after the drop cannot prove the id dead yet"
         );
-        perry_runtime::gc::js_gc_collect();
+        perry_runtime::gc::testing::collect_rooted_only(1);
         assert!(ffi_reissuable(id), "the second trace releases the id");
         assert_ne!(
             perry_runtime::weakref::js_weakmap_has(map_value(), key).to_bits(),
@@ -534,6 +535,8 @@ fn a_certificate_outlives_the_allocation_of_its_raw_bytes() {
                 continue;
             }
             let traces = full_traces();
+            // The next allocation that reaches the slow path traces.
+            perry_ffi::handle_lifecycle::request_full_trace();
             for _ in 0..3000 {
                 let raw = read_raw(hidden);
                 if full_traces() != traces {

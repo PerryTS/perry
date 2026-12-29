@@ -258,7 +258,7 @@ fn a_young_id_and_its_edges_survive_the_first_full_trace() {
         let id = handle_id(body_metadata::js_form_data_new());
         let method = dispatch::dispatch_form_data_property(id, "get").unwrap();
         let before = full_traces();
-        perry_runtime::gc::js_gc_collect();
+        perry_runtime::gc::testing::collect_rooted_only(1);
         assert!(full_traces() > before, "gc() must run a full trace");
         assert!(
             body_metadata::FORM_DATA_REGISTRY
@@ -286,7 +286,7 @@ fn a_young_id_and_its_edges_survive_the_first_full_trace() {
             id
         );
         // Once old, an unreachable id is reclaimed by the next full trace.
-        perry_runtime::gc::js_gc_collect();
+        perry_runtime::gc::testing::collect_rooted_only(1);
         assert!(
             !body_metadata::FORM_DATA_REGISTRY
                 .lock()

@@ -73,8 +73,8 @@ fn host_payload_survives_moving_gc_and_returned_ownership_invalidates_old_aliase
     let moved = crate::weakref::js_weakref_deref(weak.get_nanbox_f64());
     assert!(!JSValue::from_bits(moved.to_bits()).is_undefined());
     assert!(
-        crate::gc::kept_in_place(moved.to_bits(), before),
-        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        crate::gc::testing::kept(moved.to_bits(), before),
+        "the payload must be reached in place"
     );
     for resource in [&old, &borrowed] {
         assert!(
@@ -265,8 +265,8 @@ fn imported_borrow_capabilities_move_with_their_private_wrapper_and_expire() {
     let before = borrowed.get_nanbox_f64().to_bits();
     crate::gc::gc_collect_minor();
     assert!(
-        crate::gc::kept_in_place(borrowed.get_nanbox_f64().to_bits(), before),
-        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        crate::gc::testing::kept(borrowed.get_nanbox_f64().to_bits(), before),
+        "the wrapper must be reached in place"
     );
     assert_eq!(
         value::encode_for(borrowed.get_nanbox_f64(), owner.get_nanbox_f64()),

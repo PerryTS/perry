@@ -773,8 +773,8 @@ fn sync_import_results_remain_rooted_until_their_native_ownership_receipt() {
     let list = crate::array::js_array_get_f64(array_pointer(plan).unwrap(), 0);
     let pair = records::row(list, 0);
     assert!(
-        crate::gc::kept_in_place(records::get(pair, 0).to_bits(), original),
-        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        crate::gc::testing::kept(records::get(pair, 0).to_bits(), original),
+        "the retained response wrapper must be reached in place"
     );
     unsafe {
         (*engine(component.get_nanbox_f64())).events = vec![(

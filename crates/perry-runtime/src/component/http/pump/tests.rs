@@ -222,8 +222,8 @@ fn pending_http_owns_movable_js_state_and_preserves_submission_context_and_prima
             .unwrap()
             .to_bits();
         assert!(
-            crate::gc::kept_in_place(before, after),
-            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            crate::gc::testing::kept(before, after),
+            "operation owner must be reached in place"
         );
         FAIL.store(fail_request, Ordering::Release);
         READY.store(true, Ordering::Release);

@@ -23,9 +23,9 @@ thread_local! {
 pub(super) fn collect_at(point: Point) {
     if POINT.get() == Some(point) {
         POINT.set(None);
-        // A pointer a frame kept across this collection reads the poison
-        // word, whatever `PERRY_GC_PROTECT_FROMSPACE` says.
-        perry_runtime::gc::gc_collect_minor();
+        // Targets without a stack scan run this code too: what a frame keeps
+        // across the call must be rooted, or it reads the poison word.
+        gc::testing::rooted_only(gc::gc_collect_minor);
     }
 }
 
@@ -63,22 +63,25 @@ fn moving_test(run: impl FnOnce(&RuntimeHandleScope)) {
     gc::gc_init();
     ensure_gc_registered();
     js_promise_run_microtasks();
-    struct Restore(i32);
+    struct Restore;
     impl Drop for Restore {
         fn drop(&mut self) {
             POINT.set(None);
             gc::js_gc_write_barriers_emitted(0);
-            gc::js_gc_force_evacuation_test_override(self.0);
         }
     }
-    let _restore = Restore(gc::js_gc_force_evacuation_test_override(1));
+    let _restore = Restore;
+    gc::testing::poison();
     gc::js_gc_write_barriers_emitted(1);
     let scope = RuntimeHandleScope::new();
     let original = js_promise_new();
     let witness = scope.root_raw_mut_ptr(original);
     run(&scope);
     assert!(POINT.get().is_none());
-    assert_ne!(original, witness.get_raw_mut_ptr::<Promise>());
+    assert!(gc::testing::kept(
+        witness.get_raw_mut_ptr::<Promise>(),
+        original
+    ));
 }
 
 const UNDEFINED: f64 = f64::from_bits(TAG_UNDEFINED);
@@ -131,7 +134,7 @@ fn recorder() -> i64 {
 
 extern "C" fn moving_size(_: *const ClosureHeader, _: JsThis, chunk: f64) -> f64 {
     if chunk == 2.0 {
-        perry_runtime::gc::gc_collect_minor();
+        gc::testing::rooted_only(gc::gc_collect_minor);
     }
     1.0
 }
@@ -166,7 +169,10 @@ fn ready_reentry_keeps_the_reserved_write_ahead_of_the_new_one() {
         let queued = ws_rec(WsRef(id)).unwrap().write_queue[0].1;
         let request = scope.root_raw_mut_ptr(queued);
         js_promise_run_microtasks();
-        assert_ne!(queued, request.get_raw_mut_ptr::<Promise>());
+        assert!(gc::testing::kept(
+            request.get_raw_mut_ptr::<Promise>(),
+            queued
+        ));
         assert_eq!(SEEN.get(), chunk.get_nanbox_u64());
         assert_eq!(js_promise_state(request.get_raw_mut_ptr()), 1);
         assert_eq!(js_promise_state(pipe.get_raw_mut_ptr()), 1);
@@ -840,7 +846,7 @@ fn abort_waiting_for_a_transform_keeps_its_answer_and_reason() {
         js_promise_run_microtasks();
         let reason = moving_value(scope);
         let answer = scope.root_raw_mut_ptr(js_writer_abort(writer, reason.get_nanbox_f64()));
-        perry_runtime::gc::gc_collect_minor();
+        gc::testing::rooted_only(gc::gc_collect_minor);
         for promise in [&answer, &closed, &read, &write] {
             assert_eq!(js_promise_state(promise.get_raw_mut_ptr()), 0);
         }

@@ -58,8 +58,8 @@ fn bootstrap_keeps_an_initializer_exception_alive_through_frame_allocation_and_m
         crate::gc::gc_collect_minor();
         let after = frame(pointer).error().unwrap();
         assert!(
-            crate::gc::kept_in_place(after.to_bits(), before),
-            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            crate::gc::testing::kept(after.to_bits(), before),
+            "the initializer exception must be reached"
         );
         assert_eq!(crate::array::js_array_length(array(after)), 5);
         perry_component_frame_drop(pointer);

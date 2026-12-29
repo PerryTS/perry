@@ -158,8 +158,8 @@ fn provider_borrow_capabilities_preserve_private_identity_after_moving_gc() {
     let before = decoded.get_nanbox_f64().to_bits();
     crate::gc::gc_collect_minor();
     assert!(
-        crate::gc::kept_in_place(decoded.get_nanbox_f64().to_bits(), before),
-        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        crate::gc::testing::kept(decoded.get_nanbox_f64().to_bits(), before),
+        "the wrapper must be reached in place"
     );
     assert_eq!(value::encode(decoded.get_nanbox_f64()), descriptor);
     crate::array::js_array_set_f64(lifetime.get_raw_mut_ptr(), 0, 0.0);
@@ -220,8 +220,8 @@ fn disposal_releases_callback_captures_but_rejected_reentry_keeps_them_alive() {
         context::finish_disposal(owner.get_nanbox_f64(), status);
         crate::gc::gc_collect_minor();
         assert!(
-            crate::gc::kept_in_place(owner.get_nanbox_f64().to_bits(), before),
-            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            crate::gc::testing::kept(owner.get_nanbox_f64().to_bits(), before),
+            "the rooted wrapper must be reached by the collection"
         );
         let callback = crate::weakref::js_weakref_deref(weak.get_nanbox_f64());
         assert_eq!(
