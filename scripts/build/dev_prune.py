@@ -49,7 +49,9 @@ def real_dirs(path):
     """The directories in `path`; a link or a junction could lead out of target/."""
     with contextlib.suppress(FileNotFoundError), os.scandir(path) as entries:
         for entry in entries:
-            if entry.is_dir(follow_symlinks=False) and not getattr(entry, "is_junction", bool)():
+            # A junction counts as a directory; `is_junction` needs Python 3.12.
+            attributes = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+            if entry.is_dir(follow_symlinks=False) and not attributes & 0x400:
                 yield Path(entry.path)
 
 
