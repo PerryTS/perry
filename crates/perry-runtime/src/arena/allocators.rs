@@ -140,6 +140,10 @@ fn arena_alloc_slow(size: usize, align: usize) -> *mut u8 {
 pub(crate) fn arena_alloc_gc_no_collect(size: usize, align: usize, obj_type: u8) -> *mut u8 {
     #[cfg(test)]
     crate::test_support::bootstrap_test_thread();
+    #[cfg(test)]
+    if crate::gc::collect_at_birth_armed() {
+        return std::ptr::null_mut();
+    }
     let total = gc_padded_total_size(size, align);
     super::alloc_sample::note(total, obj_type);
     if crate::gc::is_large_object_total_size_for_type(total, obj_type) {
@@ -587,6 +591,8 @@ pub(crate) fn arena_alloc_gc_large_young_no_collect(
 pub fn arena_alloc_gc(size: usize, align: usize, obj_type: u8) -> *mut u8 {
     #[cfg(test)]
     crate::test_support::bootstrap_test_thread();
+    #[cfg(test)]
+    crate::gc::birth_point(obj_type);
     let total = gc_padded_total_size(size, align);
     super::alloc_sample::note(total, obj_type);
     if total <= crate::pheap::MAX_SMALL_BYTES {
@@ -615,6 +621,8 @@ pub(crate) unsafe fn arena_alloc_gc_object_word_offering(
     origin: Option<crate::gc::WalkOrigin>,
 ) -> *mut u8 {
     use crate::gc::GC_TYPE_OBJECT;
+    #[cfg(test)]
+    crate::gc::birth_point(GC_TYPE_OBJECT);
     let size = crate::object::header::meta_form_alloc_bytes(slots as usize);
     let total = gc_padded_total_size(size, 8);
     debug_assert_eq!(total, (*word >> 32) as usize);
@@ -646,6 +654,10 @@ pub(crate) unsafe fn arena_alloc_gc_object_word_offering(
 #[inline(always)]
 pub(crate) unsafe fn try_bump_young_object(image: u64) -> *mut u8 {
     use crate::gc::GC_TYPE_OBJECT;
+    #[cfg(test)]
+    if crate::gc::collect_at_birth_armed() {
+        return std::ptr::null_mut();
+    }
     let total = (image >> 32) as usize;
     if total > crate::pheap::MAX_SMALL_BYTES {
         return std::ptr::null_mut();
