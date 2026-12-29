@@ -28,14 +28,19 @@ impl ProgramFacts {
             return None;
         }
         let mut out = Vec::new();
+        crate::gen_cjs::asked().put(&mut out);
         self.put(&mut out);
         Some(out)
     }
 
     /// The facts [`Self::to_bytes`] wrote for these `modules`.
     pub fn from_bytes(mut bytes: &[u8], modules: &[(String, &Module)]) -> Option<Self> {
+        let asked = Stored::take(&mut bytes)?;
         let mut facts = Self::take(&mut bytes)?;
-        if !bytes.is_empty() || facts.module_paths.len() != facts.bindings.len() {
+        if !bytes.is_empty()
+            || facts.module_paths.len() != facts.bindings.len()
+            || !crate::gen_cjs::take_asked(asked)
+        {
             return None;
         }
         for (path, bindings) in facts.module_paths.iter().zip(&mut facts.bindings) {
@@ -91,6 +96,7 @@ impl Activation {
             return None;
         }
         let mut out = Vec::new();
+        crate::gen_cjs::asked().put(&mut out);
         work.put(&mut out);
         modules.put(&mut out);
         live.put(&mut out);
@@ -105,6 +111,7 @@ impl Activation {
     /// The pass [`Self::to_bytes`] wrote.
     pub fn from_bytes(mut bytes: &[u8]) -> Option<Self> {
         let from = &mut bytes;
+        let asked = Stored::take(from)?;
         let work = Stored::take(from)?;
         let modules = Stored::take(from)?;
         let live = Stored::take(from)?;
@@ -119,7 +126,7 @@ impl Activation {
             missed: Stored::take(from)?,
             ..Default::default()
         };
-        bytes.is_empty().then_some(Self {
+        (bytes.is_empty() && crate::gen_cjs::take_asked(asked)).then_some(Self {
             bound_error: None,
             work,
             secs: 0.0,
@@ -709,6 +716,29 @@ mod tests {
         assert!(Activation::from_bytes(&bytes[..bytes.len() - 1]).is_none());
         let facts = |given| crate::compute_with(&list, &cfg, Some(given)).to_bytes();
         assert_eq!(facts(pass), facts(back));
+    }
+
+    #[test]
+    fn a_path_the_disk_answers_otherwise_analyses_again() {
+        let folder = std::env::temp_dir().join(format!("perry-stored-{}", std::process::id()));
+        let path = folder.to_str().unwrap();
+        let _ = std::fs::remove_dir(&folder);
+        assert!(!crate::gen_cjs::on_disk(path).1);
+        let modules = modules();
+        let list: Vec<_> = modules.iter().map(|(p, m)| (p.clone(), m)).collect();
+        let cfg = FactsConfig::default();
+        let facts = crate::compute(&list, &cfg).to_bytes().unwrap();
+        let pass = crate::activation(&list, &cfg).to_bytes().unwrap();
+        let reads = || {
+            let facts = ProgramFacts::from_bytes(&facts, &list).is_some();
+            (facts, Activation::from_bytes(&pass).is_some())
+        };
+        assert_eq!(reads(), (true, true));
+        std::fs::create_dir(&folder).unwrap();
+        let changed = reads();
+        std::fs::remove_dir(&folder).unwrap();
+        assert_eq!(changed, (false, false));
+        assert_eq!(reads(), (true, true));
     }
 
     #[test]

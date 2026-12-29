@@ -5,7 +5,8 @@
 //! them, in the store that holds the finished LLVM units: it has that store's
 //! size limit, checksum and atomic writes. Source positions are part of the
 //! name, because the facts name their sites by position: an edit that moves
-//! code analyses again.
+//! code analyses again. What the analysis asked the disk is in the result, and
+//! `from_bytes` asks again.
 //!
 //! Where it is not certain that the name covers everything, nothing is read
 //! and nothing is written ([`KeptAnalysis::open`]). `PERRY_CHECK_UNIT_CACHE=1`
