@@ -296,99 +296,11 @@ pub(super) fn verify_old_to_young_edges_covered() -> OldYoungEdgeVerifyStats {
     stats
 }
 
-/// A set remembered bit that does not lie on a remembered-bit slot of a live
-/// old arena object.
-#[cfg(any(test, debug_assertions))]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) struct StrayRememberedBits {
-    pub(super) bits: usize,
-    pub(super) stray: usize,
-    /// First stray slot, the header of the old object enclosing it (0 when
-    /// the word lies in no live object: a hole or a dead header) and its word.
-    pub(super) first: Option<(usize, usize, u64)>,
-}
-
-/// The live old objects as `(header, size)`, by address. The arena walk names
-/// them block by block, and a later block may lie below an earlier one.
-#[cfg(any(test, debug_assertions))]
-pub(super) struct LiveExtents(Vec<(usize, usize)>);
-
-#[cfg(any(test, debug_assertions))]
-impl LiveExtents {
-    pub(super) fn new(mut objects: Vec<(usize, usize)>) -> Self {
-        objects.sort_unstable();
-        Self(objects)
-    }
-
-    /// The header of the object `at` lies in.
-    pub(super) fn enclosing(&self, at: usize) -> Option<usize> {
-        let after = self.0.partition_point(|&(header, _)| header <= at);
-        let (header, size) = self.0[after.checked_sub(1)?];
-        (at < header + size).then_some(header)
-    }
-}
-
-/// The converse of [`verify_old_to_young_edges_collect`]: every set bit lies
-/// inside a live old arena object, on a slot the collector enumerates for it
-/// (`visit_gc_rewrite_slots`, or a growth stub's forwarding word) that may
-/// carry a bit (`slot_takes_remembered_bit`),
-/// or on one of its words that names no heap object. The last case is the
-/// designed lag: an overwritten or vacated slot (a number, `TAG_HOLE`) keeps
-/// its bit until the next minor drops it, and such a word decodes to nothing.
-/// Anything else is stray: a bit in a dead object's hole, or one over a word
-/// the collector does not trace that still names an object, which a full can
-/// free under it while the next minor follows the bit.
-#[cfg(any(test, debug_assertions))]
-pub(super) fn verify_remembered_bits_on_live_slots() -> StrayRememberedBits {
-    let mut slots: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-    let mut objects: Vec<(usize, usize)> = Vec::new();
-    crate::arena::old_arena_walk_objects(|hp| unsafe {
-        let header = hp as *mut GcHeader;
-        objects.push((hp as usize, (*header).size as usize));
-        if (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
-            // A growth stub's one slot is its forwarding word: a promotion
-            // that leaves it old while its target is young remembers that word
-            // (`leaf_service`: `repair_promoted_leaf_edges`,
-            // `remember_promoted_large_container_into`), and the minor's bit
-            // walk rewrites it as it rewrites any recorded slot.
-            let word = hp as usize + GC_HEADER_SIZE;
-            if super::barrier::slot_takes_remembered_bit(header, word) {
-                slots.insert(word, hp as usize);
-            }
-            return;
-        }
-        visit_gc_rewrite_slots::<false>(header, |slot| {
-            let at = slot.slot as usize;
-            if super::barrier::mutable_slot_takes_remembered_bit(header, slot) {
-                slots.insert(at, hp as usize);
-            }
-        });
-    });
-    let objects = LiveExtents::new(objects);
-    let mut out = StrayRememberedBits::default();
-    super::barrier::for_each_remembered_slot(|slot| {
-        out.bits += 1;
-        let at = slot as usize;
-        if slots.contains_key(&at) {
-            return;
-        }
-        let owner = objects.enclosing(at);
-        if owner.is_some() && decode_heap_addr(unsafe { *slot }) == 0 {
-            return;
-        }
-        out.stray += 1;
-        if out.first.is_none() {
-            out.first = Some((at, owner.unwrap_or(0), unsafe { *slot }));
-        }
-    });
-    out
-}
-
-/// Test and debug builds, after every collection: the remembered set is
-/// exactly what the next minor may walk. After a minor, every in-body old slot
-/// naming a young child has its bit (forward); after any collection, every
-/// set bit lies on a live old object's slot (converse). Release builds do not
-/// compile the call.
+/// Test and debug builds, after every collection: the remembered list is
+/// exactly what the next minor may walk. After a minor, every old cell or
+/// malloc object that names a young cell is on it (forward); after any
+/// collection, every parent on it is still allocated (converse).
+/// Release builds do not compile the call.
 #[cfg(any(test, debug_assertions))]
 pub(super) fn verify_remembered_set_after_collection(minor: bool) {
     #[cfg(test)]
@@ -401,28 +313,12 @@ pub(super) fn verify_remembered_set_after_collection(minor: bool) {
             panic_old_young_edge_verifier_failed(forward);
         }
     }
-    let converse = verify_remembered_bits_on_live_slots();
-    if converse.stray != 0 {
-        let (slot, owner, word) = converse.first.unwrap_or_default();
-        let owner_type = if owner == 0 {
-            0
-        } else {
-            unsafe { (*(owner as *const GcHeader)).obj_type }
-        };
+    // Every listed parent's header is written by the next collection, so each
+    // is an allocated old cell or a tracked malloc object.
+    if let Some(parent) = super::pheap_cycle::stray_listed_parent() {
         panic!(
-            "remembered-bit verifier failed after a {}: {} of {} set bits lie on no live old slot; first: slot=0x{:x} word=0x{:x} enclosing_header=0x{:x} obj_type={} ({})",
+            "remembered-list verifier failed after a {}: listed parent 0x{parent:x} is no live old cell or malloc object",
             if minor { "minor" } else { "full" },
-            converse.stray,
-            converse.bits,
-            slot,
-            word,
-            owner,
-            owner_type,
-            if owner == 0 {
-                "no live object: a hole or a dead header"
-            } else {
-                "not a remembered-bit slot of it"
-            },
         );
     }
 }
