@@ -165,7 +165,7 @@ fn listed_infos_authenticate_and_copies_program_and_other_builtins_do_not() {
             !admitted(closure(&PROGRAM)),
             "a program closure authenticated"
         );
-        let other = crate::fn_info!(import crate::node_submodules::timers::timers_ns_set_timeout, 3;with_rest(2));
+        let other = crate::fn_info!(import crate::node_submodules::timers::timers_ns_set_timeout, 3;with_name("setTimeout"), with_rest(2));
         assert!(!crate::intl::host_auth::is_method_info(&*other));
         assert!(
             !admitted(closure(other)),

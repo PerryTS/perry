@@ -1105,7 +1105,7 @@ pub struct CompilationContext {
     /// `"8"`, `"10"`. `"10"` (default) means "no subsystem version suffix";
     /// `"7"` and `"8"` emit `,5.1` / `,6.02` on the linker `/SUBSYSTEM:` flag
     /// so the resulting PE marks itself runnable on the older OS. See issue
-    /// #303 + `docs/src/platforms/windows-7.md`. Ignored on non-Windows
+    /// #303 + `docs/src/platforms/windows.md`. Ignored on non-Windows
     /// targets.
     pub min_windows_version: String,
     /// Resolved Windows PE subsystem override for `--target windows`. One of

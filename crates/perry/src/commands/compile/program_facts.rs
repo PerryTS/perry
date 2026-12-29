@@ -48,6 +48,7 @@
 //! builtin or program class or object, so no fact is withheld or guarded
 //! for it.
 
+use super::analysis_cache::KeptAnalysis;
 use super::debug_facts_budget::{self, Memory, MemoryStop, Stage};
 use super::facts_memory;
 use perry_wpfacts::elide_enabled;
@@ -55,20 +56,18 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Use the same link symbols, alias derivation and last signature as codegen.
-/// A descriptor outside the modeled ABI leaves its entire call foreign.
-pub(crate) fn native_externs(
-    libraries: &[super::types::NativeLibraryManifest],
-) -> perry_wpfacts::NativeExterns {
+/// What a call of one native function does, or `None` for a descriptor
+/// outside the modeled ABI.
+fn native_signature(
+    symbol: &str,
+    params: &[perry_api_manifest::NativeAbiType],
+    returns: &perry_api_manifest::NativeAbiType,
+    handed: bool,
+) -> Option<perry_wpfacts::NativeSignature> {
     use perry_api_manifest::NativeAbiType as T;
     use perry_wpfacts::{
         NativeParam as P, NativePayload as Y, NativeRejection as J, NativeResult as R,
-        NativeSignature,
     };
-    let mut out = BTreeMap::new();
-    if std::env::var("PERRY_FACTS_NATIVE_EXTERN").is_ok_and(|v| v == "0") {
-        return out;
-    }
     let numeric = |t: &T| {
         matches!(
             t,
@@ -86,57 +85,88 @@ pub(crate) fn native_externs(
                 | T::ISize
         )
     };
+    let result = match returns {
+        T::Void => R::Undefined,
+        T::String | T::I64String | T::Ptr => R::String,
+        T::Bool => R::Boolean,
+        T::BigU64 | T::BigI64 => R::BigInt,
+        T::JsValue | T::NativeObject(_) => R::Foreign,
+        T::Bytes => R::Bytes,
+        T::Promise(p) => R::Promise(
+            match p.result.as_ref() {
+                T::Void => Y::Undefined,
+                T::Json => Y::Json,
+                T::String | T::I64String => Y::String,
+                T::Bool => Y::Boolean,
+                t if numeric(t) => Y::Number,
+                _ => Y::Foreign,
+            },
+            match p.rejects {
+                perry_api_manifest::NativePromiseRejects::Any => J::Foreign,
+                perry_api_manifest::NativePromiseRejects::Error => J::Error,
+            },
+        ),
+        t if numeric(t) => R::Number,
+        _ => return None,
+    };
+    let params = params
+        .iter()
+        .map(|t| match t {
+            T::Json => Some(P::Json),
+            // A native object can keep an object it gets and hand it back.
+            T::JsValue | T::Ptr | T::Promise(_) | T::NativeObject(_) => Some(P::Foreign),
+            T::NumberArray { .. } => Some(P::Numbers),
+            T::Bytes => Some(P::Bytes),
+            T::String | T::I64String | T::Bool | T::OptionalF64 | T::BigU64 | T::BigI64 => {
+                Some(P::Checked)
+            }
+            t if numeric(t) => Some(P::Checked),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(perry_wpfacts::NativeSignature {
+        symbol: symbol.to_string(),
+        params,
+        result,
+        handed,
+    })
+}
+
+/// The native functions of the program: those of its native libraries and
+/// those of its native files. A native file calls no regular code and reads
+/// no global, so its functions reach only what they are handed.
+pub(crate) fn native_functions(
+    ctx: &super::CompilationContext,
+) -> anyhow::Result<perry_wpfacts::NativeExterns> {
+    let mut out = native_externs(&ctx.native_libraries);
+    if std::env::var("PERRY_FACTS_NATIVE_EXTERN").is_ok_and(|v| v == "0") {
+        return Ok(out);
+    }
+    for (symbol, params, returns) in super::native_files::signatures(ctx)? {
+        if let Some(signature) = native_signature(&symbol, &params, &returns, true) {
+            out.insert((String::new(), symbol), signature);
+        }
+    }
+    Ok(out)
+}
+
+/// Use the same link symbols, alias derivation and last signature as codegen.
+/// A descriptor outside the modeled ABI leaves its entire call foreign.
+fn native_externs(
+    libraries: &[super::types::NativeLibraryManifest],
+) -> perry_wpfacts::NativeExterns {
+    let mut out = BTreeMap::new();
+    if std::env::var("PERRY_FACTS_NATIVE_EXTERN").is_ok_and(|v| v == "0") {
+        return out;
+    }
     for (handed, f) in libraries
         .iter()
         .flat_map(|l| l.functions.iter().map(move |f| (l.handed_only, f)))
     {
         let key = (String::new(), f.name.clone());
         out.remove(&key);
-        let result = match &f.returns {
-            T::Void => R::Undefined,
-            T::String | T::I64String | T::Ptr => R::String,
-            T::Bool => R::Boolean,
-            T::JsValue => R::Foreign,
-            T::Bytes => R::Bytes,
-            T::Promise(p) => R::Promise(
-                match p.result.as_ref() {
-                    T::Void => Y::Undefined,
-                    T::Json => Y::Json,
-                    T::String | T::I64String => Y::String,
-                    T::Bool => Y::Boolean,
-                    t if numeric(t) => Y::Number,
-                    _ => Y::Foreign,
-                },
-                match p.rejects {
-                    perry_api_manifest::NativePromiseRejects::Any => J::Foreign,
-                    perry_api_manifest::NativePromiseRejects::Error => J::Error,
-                },
-            ),
-            t if numeric(t) => R::Number,
-            _ => continue,
-        };
-        let params = f
-            .params
-            .iter()
-            .map(|t| match t {
-                T::Json => Some(P::Json),
-                T::JsValue | T::Ptr | T::Promise(_) => Some(P::Foreign),
-                T::Bytes => Some(P::Bytes),
-                T::String | T::I64String | T::Bool | T::OptionalF64 => Some(P::Checked),
-                t if numeric(t) => Some(P::Checked),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>();
-        if let Some(params) = params {
-            out.insert(
-                key,
-                NativeSignature {
-                    symbol: f.name.clone(),
-                    params,
-                    result,
-                    handed,
-                },
-            );
+        if let Some(signature) = native_signature(&f.name, &f.params, &f.returns, handed) {
+            out.insert(key, signature);
         }
     }
     for lib in libraries {
@@ -440,7 +470,7 @@ fn env_count(name: &str) -> Option<u64> {
             eprintln!(
                 "error: {name}={v} is not a count (a non-negative integer: 1000000000, 1_000_000_000 or 1e9)"
             );
-            std::process::exit(2);
+            crate::compile_line::exit(2);
         }
     }
 }
@@ -556,9 +586,9 @@ pub(crate) fn run(
     node_addons: bool,
     host: Option<&'static perry_wpfacts::host::HostTable>,
     target: Option<&str>,
-) -> Option<Arc<perry_wpfacts::ProgramFacts>> {
+) -> anyhow::Result<Option<Arc<perry_wpfacts::ProgramFacts>>> {
     if !perry_wpfacts::enabled_from_env() {
-        return None;
+        return Ok(None);
     }
     let started = std::time::Instant::now();
     let flags = format!("{target:?} {dynamic_code} {data_url_import} {node_addons}");
@@ -571,7 +601,7 @@ pub(crate) fn run(
             debug_facts_budget::message(true, &grouped(work_budget())),
             "skipped: past the debug build's budget in an earlier build",
         );
-        return None;
+        return Ok(None);
     }
     // An earlier build of the same program was stopped at the same memory
     // limit: this one would be, too.
@@ -580,7 +610,7 @@ pub(crate) fn run(
             facts_memory::leave_out(limit, true),
             "skipped: past the memory limit in an earlier build",
         );
-        return None;
+        return Ok(None);
     }
     // Past the memory limit now, in the activation pass or below.
     let out_of_memory = || {
@@ -598,7 +628,7 @@ pub(crate) fn run(
         .is_some_and(|a| a.bound_error().is_some());
     if let Some(message) = activation_stopped.then(&out_of_memory).flatten() {
         stopped(message, "the activation pass stopped at the memory limit");
-        return None;
+        return Ok(None);
     }
     if let Some(a) = activation.as_ref().filter(|a| a.bound_error().is_some()) {
         let pts = a.bound_error().is_some_and(|e| !e.contains("max_work"));
@@ -610,9 +640,9 @@ pub(crate) fn run(
             "the activation pass stopped at its limit",
         );
         if std::env::var("PERRY_FACTS_ONLY").is_ok_and(|v| v == "1") {
-            std::process::exit(0);
+            crate::compile_line::exit(0);
         }
-        return None;
+        return Ok(None);
     }
     let dump = std::env::var_os("PERRY_FACTS_DUMP").map(PathBuf::from);
     let relations = dump.is_some()
@@ -669,13 +699,29 @@ pub(crate) fn run(
     let activation_secs = activation.as_ref().map_or(0.0, |a| a.secs());
     let activation_work = activation.as_ref().map_or(0, |a| a.work());
     let activation = activation.map(|a| if check { a.recheck() } else { a });
-    let watch = facts_memory::Watch::start(std::time::Duration::from_secs_f64(activation_secs));
-    let pf = perry_wpfacts::compute_with(&list, &cfg, activation);
-    drop(watch);
+    let kept = KeptAnalysis::open("facts", cache_dir, target, &list, &cfg, activation.as_ref());
+    let reused = kept
+        .as_ref()
+        .and_then(KeptAnalysis::load)
+        .and_then(|bytes| perry_wpfacts::ProgramFacts::from_bytes(&bytes, &list));
+    let how = if reused.is_some() { "reused" } else { "done" };
+    let pf = match reused {
+        Some(pf) => pf,
+        None => {
+            let before = std::time::Duration::from_secs_f64(activation_secs);
+            let watch = facts_memory::Watch::start(before);
+            let pf = perry_wpfacts::compute_with(&list, &cfg, activation);
+            drop(watch);
+            if let Some((kept, bytes)) = kept.zip(pf.to_bytes()) {
+                kept.keep(&bytes)?;
+            }
+            pf
+        }
+    };
     if perry_codegen::phase_lines() {
         eprintln!(
             "[perry] whole-program analysis {} in {:.1}s{}",
-            if pf.stats.aborted { "stopped" } else { "done" },
+            if pf.stats.aborted { "stopped" } else { how },
             activation_secs + started.elapsed().as_secs_f64(),
             super::host_memory::resident_note()
         );
@@ -709,7 +755,7 @@ pub(crate) fn run(
     // held: its facts never reach codegen; the compile stops here.
     if std::env::var_os("PERRY_FACTS_LEDGER").is_some_and(|v| !v.is_empty()) {
         eprintln!("perry: wpfacts: ledger written; compile stopped (PERRY_FACTS_LEDGER)");
-        std::process::exit(0);
+        crate::compile_line::exit(0);
     }
     let elapsed = started.elapsed().as_secs_f64() * 1000.0;
     if std::env::var_os("PERRY_LIFE_CENSUS").is_some_and(|v| !v.is_empty()) {
@@ -878,14 +924,14 @@ pub(crate) fn run(
     if std::env::var("PERRY_FACTS_ONLY").is_ok_and(|v| v == "1") {
         // Analysis-only run (precision reports, checkers): stop after the
         // dump, before codegen.
-        std::process::exit(0);
+        crate::compile_line::exit(0);
     }
     // A phase that claims nothing (past its limit, R-ACT-CLOSED) hands
     // codegen what the pass off hands it: every reader fails closed.
     if pf.stats.aborted {
-        return None;
+        return Ok(None);
     }
-    Some(Arc::new(pf))
+    Ok(Some(Arc::new(pf)))
 }
 
 /// ACCBUILD3: the symbol of the accessor function `func` (a getter when
@@ -1994,9 +2040,10 @@ pub(crate) fn activation(
     node_addons: bool,
     native_externs: perry_wpfacts::NativeExterns,
     cache_dir: &Path,
-) -> Option<perry_wpfacts::Activation> {
+    target: Option<&str>,
+) -> anyhow::Result<Option<perry_wpfacts::Activation>> {
     if !perry_wpfacts::enabled_from_env() {
-        return None;
+        return Ok(None);
     }
     let flags = format!("{dynamic_code} {data_url_import} {node_addons}");
     let memory = Memory::open(Stage::Activation, cache_dir, modules, &roots, &flags);
@@ -2008,7 +2055,7 @@ pub(crate) fn activation(
     if memory.as_ref().is_some_and(Memory::ran_out)
         || memory_stop.as_ref().is_some_and(MemoryStop::ran_out)
     {
-        return None;
+        return Ok(None);
     }
     let cfg = perry_wpfacts::FactsConfig {
         roots,
@@ -2024,9 +2071,20 @@ pub(crate) fn activation(
         .iter()
         .map(|(p, m)| (p.clone(), m.as_ref()))
         .collect();
+    let kept = KeptAnalysis::open("activation", cache_dir, target, &list, &cfg, None);
+    if let Some(activation) = kept
+        .as_ref()
+        .and_then(KeptAnalysis::load)
+        .and_then(|bytes| perry_wpfacts::Activation::from_bytes(&bytes))
+    {
+        return Ok(Some(activation));
+    }
     let watch = facts_memory::Watch::start(std::time::Duration::ZERO);
     let activation = perry_wpfacts::activation(&list, &cfg);
     drop(watch);
+    if let Some((kept, bytes)) = kept.zip(activation.to_bytes()) {
+        kept.keep(&bytes)?;
+    }
     let stopped = activation.bound_error().is_some() && facts_memory::stopped();
     if let Some(memory_stop) = memory_stop.filter(|_| stopped) {
         memory_stop.remember();
@@ -2038,7 +2096,7 @@ pub(crate) fn activation(
     }) {
         memory.remember();
     }
-    Some(activation)
+    Ok(Some(activation))
 }
 
 fn facts_inputs(

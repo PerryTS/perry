@@ -728,7 +728,7 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("perry/i18n", "ShortDate", false, None),
     method("perry/i18n", "LongDate", false, None),
     method("perry/i18n", "Raw", false, None),
-    // --- perry/updater — auto-derivable from PERRY_UPDATER_TABLE. ---
+    // --- perry/updater — PERRY_UPDATER_TABLE. ---
     method("perry/updater", "getEmbeddedConfig", false, None),
     method("perry/updater", "embeddedCheckUrl", false, None),
     method("perry/updater", "embeddedCheckHeaders", false, None),
@@ -748,6 +748,10 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("perry/updater", "installUpdate", false, None),
     method("perry/updater", "performRollback", false, None),
     method("perry/updater", "relaunch", false, None),
+    // Written in TypeScript: collect_modules/updater.ts of the compiler.
+    method("perry/updater", "checkForUpdate", false, None),
+    method("perry/updater", "initUpdater", false, None),
+    method("perry/updater", "markHealthy", false, None),
     // --- perry/media — auto-derivable from PERRY_MEDIA_TABLE. ---
     method("perry/media", "createPlayer", false, None),
     method("perry/media", "play", false, None),

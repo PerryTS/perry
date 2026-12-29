@@ -3,8 +3,7 @@
 Derives the GC and unwind effects of every exported runtime symbol from the
 machine code of the runtime archives. Reads ELF, Mach-O and COFF archives
 with object and disassembles x86-64/AArch64 with Perry's LLVM 23 C API. Rules
-are compiled from scripts/gc_call_effects/seeds.txt using include_str!. There
-is no effect cache or alternate classification path. Section decoding and
+are compiled from scripts/gc_call_effects/seeds.txt using include_str!. Section decoding and
 independent rule matching use at most eight workers; graph resolution and
 output order follow archive order.
 
@@ -30,7 +29,7 @@ for tests/review; --root selects the ownership-scan source tree (defaults to
 this crate's workspace).
 
 The pinned facts about the real runtime (hot helpers that must stay Leaf,
-#11522, #11523, the polls, the root-dominance checker's authority) are
+the polls, the root-dominance checker's authority) are
 checked over a freshly built workspace sidecar:
 
     PERRY_GC_EFFECTS_SIDECAR=target/release/libperry_runtime.a.gc-effects \

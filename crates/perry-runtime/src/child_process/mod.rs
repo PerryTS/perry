@@ -102,8 +102,8 @@ pub(crate) use value_util::{
 
 // signals.rs — signal name/number mapping + kill/timeout reads.
 pub(crate) use signals::{
-    CP_SIGTERM, cp_read_kill_signal, cp_read_timeout, cp_signal_from_value, cp_signal_is_valid,
-    cp_signal_name, cp_validate_signal,
+    CP_SIGTERM, cp_kill_argument, cp_read_kill_signal, cp_read_timeout, cp_signal_from_value,
+    cp_signal_is_valid, cp_signal_name, cp_throw_unknown_signal,
 };
 
 // emitter.rs — EventEmitter listener registry, method bodies, IPC send/disconnect.
@@ -134,8 +134,8 @@ pub(crate) use options::cp_resolve_program_path;
 pub(crate) use options::cp_stdio_js_value;
 pub(crate) use options::{
     CpStdio, cp_apply_argv0, cp_apply_detached, cp_apply_live_stdio, cp_apply_options,
-    cp_build_command, cp_command_for_program, cp_read_abort_signal, cp_read_stdio,
-    cp_spawnargs_argv0, cp_stdio_from_fd, cp_stdio_slots, cp_stdio_stream_fd,
+    cp_build_command, cp_read_abort_signal, cp_read_stdio, cp_spawnargs_argv0, cp_stdio_from_fd,
+    cp_stdio_slots, cp_stdio_stream_fd,
 };
 
 // output.rs — output encoding, error shape, exit decoding.

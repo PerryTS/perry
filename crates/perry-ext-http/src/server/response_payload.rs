@@ -572,8 +572,9 @@ pub(crate) fn set_header_text(handle: i64, head: &[u8]) {
         return;
     }
     let roots = TransientRootScope::enter();
+    let owner = roots.root_nanbox(value(handle));
     let text = roots.root_nanbox(string_value(&String::from_utf8_lossy(head)));
-    unsafe { js_node_http_response_store_header(value(handle), text.get()) };
+    unsafe { js_node_http_response_store_header(owner.get(), text.get()) };
 }
 /// The fields node's `end` and first `_send` write.
 pub(crate) fn mark_ended(handle: i64) {

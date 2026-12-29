@@ -56,9 +56,9 @@ pub fn resolve_entry_file(input: Option<&Path>) -> Result<PathBuf> {
     }
 
     Err(anyhow!(
-        "No input file specified and no main.ts found.\n\
-         Usage: perry run <file.ts>\n\
-         Or create src/main.ts or main.ts, or set entry in perry.toml"
+        "No main.ts found in `{}`.\n\
+         Name the file to compile, create src/main.ts or main.ts, or set entry in perry.toml",
+        project_dir.display()
     ))
 }
 

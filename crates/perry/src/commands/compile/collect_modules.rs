@@ -656,7 +656,7 @@ fn collect_module_one(
                 }
                 Err(e) => {
                     return Err(annotate_parse_error(
-                        anyhow!("Failed to parse {}: {}", canonical.display(), e),
+                        e,
                         &canonical,
                         &source,
                         was_cjs_wrapped,
@@ -844,6 +844,13 @@ fn collect_module_one(
             .contains(&perry_hir::realm_reach::RealmTop::DynamicModule)
     {
         ctx.out.possible_events_loads.insert(canonical.clone());
+    }
+    for module in &reach.loaded {
+        ctx.out.uses_dns |= is_dns(module);
+        if perry_hir::requires_stdlib(module) {
+            ctx.out.needs_stdlib = true;
+            ctx.out.native_module_imports.insert(module.clone());
+        }
     }
     ctx.out.realm_reach.merge(&reach);
     let mut patched_builtins = ctx.view.patched_builtins().clone();

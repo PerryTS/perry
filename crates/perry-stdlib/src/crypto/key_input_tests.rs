@@ -82,8 +82,9 @@ unsafe fn jwk_input(members: &[(&str, &str)]) -> f64 {
 #[test]
 fn a_jwk_is_read_through_getters_that_collect() {
     with_moving_heap(|| unsafe {
-        let b64u =
-            |bytes: &[u8]| perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+        let b64u = |bytes: &[u8]| {
+            perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+        };
         let key = EcSigningKey::from_scalar(EcdhCurve::P256, &[7; 32]).unwrap();
         let (_, point) = key.public_key().crv_and_point();
         let (x, y, d) = (b64u(&point[1..33]), b64u(&point[33..]), b64u(&[7; 32]));

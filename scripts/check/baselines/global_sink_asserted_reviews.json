@@ -50,16 +50,16 @@
     }
   },
   "crates/perry-runtime/src/exception.rs::ON": {
-    "claim": "Immutable OnceLock diagnostic flag: initialized once from PERRY_TRACE_THROW and only read by trace_throw_enabled; no reset or assertion depends on a mutable shared counter. Throw state itself is thread-local. Re-pinned 2026-11-03 (RPX): the only change to exception.rs since the previous pin is an #[optimize(size)] attribute; the OnceLock flag is still initialized once and only read. Re-audited 2026-11-15 against bbe2ebc12b and later: trace_throw gains a ThrowKind argument; ON is still the OnceLock that trace_throw_enabled initializes once from PERRY_TRACE_THROW and only reads. Re-audited 2026-11-16 against 0ff5a4b19a: catch_generator_resume is deleted; ON is untouched and still initialized once and only read. Re-audited 2026-11-27 against 121c2278d4: #15532 and #15533 change Node error diagnostics; ON is untouched and still the OnceLock trace_throw_enabled initializes once from PERRY_TRACE_THROW and only reads. Re-audited 2026-12-02 against 121c2278d4..405195eb01: b7cb836970 adds a crate::fs::perform_parked_at_exit() call before the uncaught-exception exit, and 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)); ON is untouched. Re-audited 2026-12-09 against b7cb836970..53ee51490f: exception.rs adds in_worker_base(), an agent_state::terminate_agent branch for off-thread uncaught exceptions and agent_eprintln! output; ON is untouched and still the OnceLock trace_throw_enabled initializes once from PERRY_TRACE_THROW and only reads.",
+    "claim": "Immutable OnceLock diagnostic flag: initialized once from PERRY_TRACE_THROW and only read by trace_throw_enabled; no reset or assertion depends on a mutable shared counter. Throw state itself is thread-local. Re-pinned 2026-11-03 (RPX): the only change to exception.rs since the previous pin is an #[optimize(size)] attribute; the OnceLock flag is still initialized once and only read. Re-audited 2026-11-15 against bbe2ebc12b and later: trace_throw gains a ThrowKind argument; ON is still the OnceLock that trace_throw_enabled initializes once from PERRY_TRACE_THROW and only reads. Re-audited 2026-11-16 against 0ff5a4b19a: catch_generator_resume is deleted; ON is untouched and still initialized once and only read. Re-audited 2026-11-27 against 121c2278d4: #15532 and #15533 change Node error diagnostics; ON is untouched and still the OnceLock trace_throw_enabled initializes once from PERRY_TRACE_THROW and only reads. Re-audited 2026-12-02 against 121c2278d4..405195eb01: b7cb836970 adds a crate::fs::perform_parked_at_exit() call before the uncaught-exception exit, and 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)); ON is untouched. Re-audited 2026-12-09 against b7cb836970..53ee51490f: exception.rs adds in_worker_base(), an agent_state::terminate_agent branch for off-thread uncaught exceptions and agent_eprintln! output; ON is untouched and still the OnceLock trace_throw_enabled initializes once from PERRY_TRACE_THROW and only reads. Re-audited 2026-12-29 (#18760): trap_raw is split into trap_raw, trap_in_armed_read and trap_shim, which hand the inherited-accessor receiver back to a runtime catch; ON is untouched.",
     "source_sha256": {
-      "crates/perry-runtime/src/exception.rs": "1aee90d7fcaf79058f4587173c1013cf98954b42e0898597208fb2a82a71db2f"
+      "crates/perry-runtime/src/exception.rs": "f0ec21f2ea4101378ac10e6bafb62b5211f1b18ae655f587f40d8d8bbfa5689a"
     }
   },
   "crates/perry-runtime/src/tls/roots/macos.rs::API": {
     "claim": "Immutable OnceLock framework dispatch table: successful initialization retains both framework images permanently, and all stored CFString keys are immutable. Queries allocate separate inventory/trust objects; tests copy the table to override callbacks without mutating the cached API.",
     "source_sha256": {
-      "crates/perry-runtime/src/tls/roots/macos.rs": "758e4123fdedbcf4e2dd269a94b188b5ede39568feede82a680ae903e01c6599",
-      "crates/perry-runtime/src/tls/roots/macos_tests.rs": "b6ba6b5914f2955aa87fd57ae09b2c543ade4a19c0516eebdeeacf9faa577be2"
+      "crates/perry-runtime/src/tls/roots/macos.rs": "3cdcbfb575d5b45f95ea5b88c7a61bb2de6d818edb25fef23f2382fea9cd07e1",
+      "crates/perry-runtime/src/tls/roots/macos_tests.rs": "94d29bab96709cba014161a9951cebcdbb19d19699a5fcd8a32c451f9f5fcd40"
     }
   },
   "crates/perry-runtime/src/wasm_discard.rs::STATE": {
@@ -329,13 +329,13 @@
     "claim": "Function-local to detach_releases_one_lease_and_only_its_private_owner_edge, incremented only by the release callback that test hands its own handle, and asserted equal to 1 by the same test; a fn-local static cannot be named outside its function. The other asserted RELEASES is a separate function-local in tls/roots/macos_tests.rs. Under panic-abort-tests (.cargo/config.toml) each test runs in its own process.",
     "source_sha256": {
       "crates/perry-runtime/src/buffer/wasm_memory.rs": "29164fa963f6cfb1e1cda27df890f6d9df27c94cb0b9b72315de89448ffa2f32",
-      "crates/perry-runtime/src/tls/roots/macos_tests.rs": "b6ba6b5914f2955aa87fd57ae09b2c543ade4a19c0516eebdeeacf9faa577be2"
+      "crates/perry-runtime/src/tls/roots/macos_tests.rs": "94d29bab96709cba014161a9951cebcdbb19d19699a5fcd8a32c451f9f5fcd40"
     }
   },
   "crates/perry-runtime/src/disposable.rs::RAN": {
-    "claim": "A test-module AtomicUsize bumped only by count_disposal, the disposer program_properties_leave_the_stack_slots_intact registers; that test is its only user, stores 0 at the top of each pass and asserts 2 after dispose. The other asserted RAN is an AtomicBool in timer/tests_inline.rs. Under panic-abort-tests (.cargo/config.toml) each test runs in its own process.",
+    "claim": "A test-module AtomicUsize bumped only by count_disposal, the disposer program_properties_leave_the_stack_slots_intact registers; that test is its only user, stores 0 at the top of each pass and asserts 2 after dispose. The other asserted RAN is an AtomicBool in timer/tests_inline.rs. Under panic-abort-tests (.cargo/config.toml) each test runs in its own process. Re-audited 2026-12-28: one class id read outside the test module now decodes the holder id of a class prototype object; no static, RAN and its readers are unchanged.",
     "source_sha256": {
-      "crates/perry-runtime/src/disposable.rs": "f071d4cd46f01fa60ec6437232b8013870ba923e579c6e2b842a39cc0471344c",
+      "crates/perry-runtime/src/disposable.rs": "025f66f69fbc1c4d0e9bddb0eb06457d4f9b4df0f22b5e6149db94bcf1b20f3f",
       "crates/perry-runtime/src/timer/tests_inline.rs": "5ca5a3137a1621bb644ed9efbde1b3e2da56131d884a56f00c085050eb402b0c"
     }
   },

@@ -39,6 +39,10 @@ extern "C" fn one_shot(_: *const RawClosureHeader, _: JsThis, err: f64, output: 
 }
 
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the runtime counts copying collections in --profile dev only"
+)]
 fn ten_thousand_one_shots_keep_captures_through_a_collection_before_run() {
     let _agent = super::OwnAgent::enter();
     let _barriers = CompiledBarriers::new();
@@ -695,6 +699,10 @@ fn eleven_codecs_are_deferred_runtime_transforms_and_release_on_completion() {
     }
 }
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the runtime counts copying collections in --profile dev only"
+)]
 fn real_gunzip_bomb_parks_on_pause_and_keeps_the_input_traced() {
     let Some(_isolated) =
         isolated_rss_guard("real_gunzip_bomb_parks_on_pause_and_keeps_the_input_traced")

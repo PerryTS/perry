@@ -602,9 +602,8 @@ unsafe fn parse_slow(text_ptr: *const StringHeader, len: usize) -> JSValue {
     // a parsed top-level array — the tape build cost is ~one-shot
     // O(n) but each unread element saves the full subtree
     // materialization. Workloads that iterate the WHOLE array (the
-    // canonical "filter all records, stringify the result" shape —
-    // `benchmarks/honest_bench/workloads/1_json_pipeline`, and `benchmarks/json_polyglot`'s
-    // `field_access`) are slower than direct unless a scan is detected, and `lazy_get`'s
+    // canonical "filter all records, stringify the result" shape)
+    // are slower than direct unless a scan is detected, and `lazy_get`'s
     // cumulative walk-steps counter provably cannot see one: a sequential walk costs one tape
     // step per element, so it accumulates `n` against a `2n` threshold and never trips, and
     // every element is materialized one at a time at ~1.8× the batch parser's cost for the same

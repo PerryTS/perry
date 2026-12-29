@@ -1,0 +1,10 @@
+// sizes: 2000 12000
+// peer: h2
+import { createServer } from "node:http2";
+const N = Number(process.argv[2] ?? 1);
+let n = 0;
+const s = createServer((_req, res) => {
+  res.writeHead(200, { "content-type": "text/plain" }); res.end("hello world");
+  if (++n === N) setTimeout(() => process.exit(0), 50);
+});
+s.listen(Number(process.argv[3]), "127.0.0.1", () => console.log("up"));

@@ -117,7 +117,7 @@ fn js_gc_collect_body() {
 /// `11_collect_at_depth` respectively (13.80%, 8,273,888 bytes, on
 /// `12_large_live_set` — the case #7558 was filed for was the *smallest* of the
 /// four). It was also non-deterministic run to run, because stack residue is,
-/// which is why `benchmarks/gc_ratchet` had to stop gating that cell (#7554)
+/// which is why `benchmarks/gates/gc_ratchet` had to stop gating that cell (#7554)
 /// and why retention rows were unbelievable without a manual `classify`
 /// cross-check (#7559). And it made this path non-moving, which is why
 /// `PERRY_GC_FORCE_EVACUATE` was inert for every `gc()`-driven test

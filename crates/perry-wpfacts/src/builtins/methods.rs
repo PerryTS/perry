@@ -839,6 +839,12 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
                         let a = m.atom(n);
                         own_method_inner(m, t, Key::Named(a), call);
                     }
+                    // A function the declaration holds under a registered
+                    // symbol the key may be (`exec[promisify.custom](cmd)`).
+                    let callee = m.node_l("function-symbol-member");
+                    if loads::function_symbol_load(m, t, key, callee) {
+                        m.bind_via(callee, call, t);
+                    }
                 }
             }
             Some(n) => {

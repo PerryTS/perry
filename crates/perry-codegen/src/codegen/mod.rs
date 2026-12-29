@@ -1633,8 +1633,7 @@ fn lower_module(
         &closures,
         &module_boxed_vars,
         &cross_module.scope_map,
-        crate::layout_desc::layouts_enabled(permanent_image, &triple)
-            && crate::target_layout::inline_births_admitted(&triple),
+        permanent_image && crate::target_layout::inline_births_admitted(&triple),
     );
     if collect_births {
         crate::layout_desc::emit_module_layouts(

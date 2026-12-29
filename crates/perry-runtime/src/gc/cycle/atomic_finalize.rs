@@ -84,8 +84,7 @@ impl GcCycleState {
                 // bounded by the newly-reachable graph, which a root installed
                 // after the initial scan can make arbitrarily large. Measured
                 // rather than claimed — `final_remark_max_us` in
-                // `[gc-step-bounds]`; docs/src/internals/gc-step-bounds.md has
-                // the bound and rejected alternatives (#7903).
+                // `[gc-step-bounds]` (#7903).
 
                 {
                     let _remark_timer = instruments::FinalRemarkTimer::start();

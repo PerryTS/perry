@@ -315,14 +315,14 @@ if [[ -z "$PERRY_ARG" ]]; then
   # audits comes from the `perry-runtime-static` wrapper crate. Building the
   # bare crate produced no archive, so check_runtime_symbols failed on every
   # run this script ever had (it was continue-on-error + tag-gated).
-  packet_build=(cargo build -p perry -p perry-runtime-static)
+  packet_build=(cargo build --profile dev -p perry -p perry-runtime-static)
   case "$PERRY_BIN_RESOLVED" in
     "$ROOT/target/release/"*) packet_build=(cargo build --release -p perry -p perry-runtime-static) ;;
   esac
   run_logged "packet" "build" "$OUT_ABS/logs/build.log" "${packet_build[@]}"
   PERRY_BIN_RESOLVED="$(resolve_perry)"
 elif [[ ! -x "$PERRY_BIN_RESOLVED" ]]; then
-  run_logged "packet" "build" "$OUT_ABS/logs/build.log" cargo build -p perry
+  run_logged "packet" "build" "$OUT_ABS/logs/build.log" cargo build --profile dev -p perry
 else
   record_command "packet" "build" "skipped" 0 "" "using explicit Perry binary"
 fi
@@ -338,7 +338,7 @@ if [[ -z "$PERRY_ARG" && -f "$RUNTIME_ARCHIVE_RESOLVED" ]]; then
   record_command "packet" "build_runtime_archive" "skipped" 0 "" "built by packet build"
 elif [[ ! -f "$RUNTIME_ARCHIVE_RESOLVED" ]]; then
   # #8225: the wrapper crate, not the rlib-only perry-runtime (see above).
-  runtime_build=(cargo build -p perry-runtime-static)
+  runtime_build=(cargo build --profile dev -p perry-runtime-static)
   case "$PERRY_BIN_RESOLVED" in
     "$ROOT/target/release/"*) runtime_build=(cargo build --release -p perry-runtime-static) ;;
   esac

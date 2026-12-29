@@ -60,6 +60,29 @@ To find out whether a fast path is at fault, turn it off: `--disable-buffer-fast
 for `Buffer` and `Uint8Array`. `--verify-native-regions` checks how the compiler stores
 values and stops at a mistake.
 
+## A server on Linux hangs or grows
+
+Take the evidence before you restart it. This script of Perry's repository looks at the process from outside, through `/proc`, so it
+also works when the event loop is blocked. It does not stop or signal the program:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/PerryTS/perry/main/scripts/debug/capture_linux_incident.py
+python3 capture_linux_incident.py <pid> --output ./incident --perf-seconds 10
+```
+
+Run it as the user of the service. For memory that grows, take a minute of samples, once when it is healthy and once later:
+
+```bash
+python3 capture_linux_incident.py <pid> --output ./growth --samples 61 --interval 1
+```
+
+`summary.json` has the growth of memory and the CPU time of each thread; 100% is one busy core. To see which function is
+running, `perf` must be installed: `perf report --stdio -i ./incident/perf.data`. The other stacks are those of the kernel.
+Keep a copy of the program beside it.
+
+It does not read variables, arguments or the memory of your program, but it does contain paths and addresses. Look at it before
+you share it.
+
 ## The program is slow {#the-program-is-slow}
 
 `--opt-report` finds out why. Perry is fast where it can prove the type of a value. The report lists the values

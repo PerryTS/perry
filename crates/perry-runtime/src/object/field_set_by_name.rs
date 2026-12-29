@@ -184,7 +184,10 @@ pub extern "C" fn js_object_set_field_by_name(
     {
         unsafe {
             if string_key_eq(key, b"prototype") {
-                crate::error::throw_immutable_write((*obj).class_id, "prototype");
+                crate::error::throw_immutable_write(
+                    crate::object::class_registry::member_class_id((*obj).class_id),
+                    "prototype",
+                );
             }
         }
     }

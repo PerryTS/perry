@@ -28,6 +28,7 @@ All built-in modules can be imported, see [Node.js modules](node-modules.md) for
 | `perry/ui` | [Windows and widgets](../ui/overview.md) |
 | `perry/tui` | [Programs in a terminal](../tui/overview.md) |
 | `perry/thread` | [Threads](../threading/overview.md) |
+| `perry/gc` | [When memory is freed](memory.md) |
 | `perry/system`, `perry/audio`, `perry/media`, `perry/background` | [Functions of the device](../system/overview.md) |
 | `perry/container`, `perry/compose` | [Containers](../container/overview.md) |
 | `perry/i18n` | [Translations](../i18n/overview.md) |

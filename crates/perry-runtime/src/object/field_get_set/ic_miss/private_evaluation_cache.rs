@@ -249,8 +249,9 @@ unsafe fn evaluated_private_learn(
             // serial; a derived class's answer also reads its brand.
             if (environment.lexical == 0 || environment.lexical & LEXICAL_DIRECT != 0)
                 && environment.owner & OWNER_CLASS != 0
-                && js_object_get_class_id(JSValue::from_bits(owner).as_pointer::<ObjectHeader>())
-                    != class_id
+                && crate::object::object_member_class_id(
+                    JSValue::from_bits(owner).as_pointer::<ObjectHeader>(),
+                ) != class_id
             {
                 return;
             }

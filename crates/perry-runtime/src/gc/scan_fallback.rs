@@ -9,7 +9,7 @@
 //! — but it is *catastrophically* expensive, and the cost is not a slowdown:
 //! a conservative scan makes the copying minor ineligible
 //! (`CopiedMinorFallbackReason::ConservativeStack`), so a cycle that takes it
-//! runs **no copying minor at all**. `benchmarks/gc_ratchet/README.md`
+//! runs **no copying minor at all**. `benchmarks/gates/gc_ratchet/README.md`
 //! measures the end-to-end effect of scanning on the eight ratchet probes:
 //! `heap_used_bytes` +364% to +5371%, and `minor_cycles` → **0 on all eight**.
 //!

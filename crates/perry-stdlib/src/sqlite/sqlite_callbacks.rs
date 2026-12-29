@@ -2,7 +2,7 @@
 //! functions and aggregates (class S), and for `applyChangeset`'s
 //! `filter` / `onConflict` (class C).
 //!
-//! Rules (docs/src/internals/native-payload.md, "Families whose native side calls
+//! Rules (docs/src/internals/native-payload-families.md, "Families whose native side calls
 //! JS"): a trampoline never throws and never calls a throwing helper. It
 //! finds its owner with `link_owner` (no JS once the database is closing,
 //! closed or finalizing), reads the callback from the owner's `callbacks`

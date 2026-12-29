@@ -900,7 +900,9 @@ unsafe fn class_link_prototype(obj_ptr: usize) -> usize {
     if crate::gc_type_is_not_object!(header.obj_type) {
         return 0;
     }
-    let class_id = (*(obj_ptr as *const crate::ObjectHeader)).class_id;
+    let class_id = crate::object::class_registry::member_class_id(
+        (*(obj_ptr as *const crate::ObjectHeader)).class_id,
+    );
     if class_id == 0 {
         return 0;
     }
@@ -993,7 +995,7 @@ pub(crate) fn object_prototype_is_foreign(obj_ptr: usize) -> bool {
         let class_id = (*obj).class_id;
         !(crate::gc_type_is_object!(header.obj_type)
             && class_id != 0
-            && (*proto).class_id == class_id)
+            && (*proto).class_id == crate::object::class_registry::holder_id(class_id))
     }
 }
 
@@ -1017,7 +1019,7 @@ pub(crate) fn class_default_prototype_superseded(obj_ptr: usize) -> bool {
     let Some(obj) = (unsafe { meta_capable_object(obj_ptr) }) else {
         return false;
     };
-    let class_id = unsafe { (*obj).class_id };
+    let class_id = unsafe { crate::object::class_registry::member_class_id((*obj).class_id) };
     if class_id == 0 {
         return false;
     }

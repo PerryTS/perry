@@ -118,7 +118,7 @@ pub const NATIVE_MODULES: &[&str] = &[
     // surface like `perry/thread` (doesn't resolve under Node/Bun).
     "perry/gc",
     "perry/component",         // typed WIT components; optional native host archive
-    "perry/updater",           // auto-update client (@perry/updater signer side)
+    "perry/updater",           // updates of compiled apps
     "perry/container",         // container runtime surface
     "perry/container-compose", // docker-compose-style orchestration
     "perry/compose",           // compose helpers

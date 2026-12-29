@@ -17324,9 +17324,7 @@ fn inline_store_guard_ceiling_is_the_target_heap_bound() {
 /// hence strict. So the identical `.ts` file compiled inside the Perry checkout
 /// (whose root `package.json` is `"type": "module"`) took the fast arm at 83 ms,
 /// and compiled in a user's scratch directory took the slow arm at 3.8 s — a
-/// 46x cliff with no diagnosable cause, and the reason
-/// `benchmarks/results/public-node-bun-v1.json` reported 79 ms for
-/// `09_method_calls` while a user running the same file saw 3.4 s.
+/// 46x cliff with no diagnosable cause, in `benchmarks/classes/method-calls.ts`.
 ///
 /// Asserts the codegen decision, not wall-clock time, and asserts the arm is
 /// LIVE (the fast block exists) rather than merely that nothing threw. The

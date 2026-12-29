@@ -2,7 +2,8 @@
 
 This page is for programs that must be smaller, start faster or use less memory, and for
 compiles that take too long. A normal compile already optimizes: measure before you change
-something here, and again after.
+something here, and again after. The [benchmark page](https://github.com/PerryTS/perry/tree/benchmarks)
+shows how Perry's own test programs compare with Node, and their trend.
 
 | You want | Try |
 |---|---|

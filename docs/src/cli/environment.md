@@ -74,7 +74,7 @@ release.
 | `PERRY_CACHE_DIR` | directory (`<project>/node_modules/.cache/perry`) | Sets where Perry keeps its caches for a project. | `--cache-dir`, `[perry] cacheDir` in perry.toml |
 | `PERRY_NO_CACHE` | `1` | Compiles every module again and reads no cache. | `--no-cache` |
 | `PERRY_LIB_CACHE_DIR` | directory (the user's cache folder) | Sets where Perry unpacks its compressed runtime libraries. |  |
-| `PERRY_UNIT_CACHE_MAX_MB` | megabytes | Limits the size of the store of compiled LLVM units. |  |
+| `PERRY_UNIT_CACHE_MAX_MB` | megabytes | Limits the size of the store of compiled LLVM units and analysis results. |  |
 
 ## Compile: tools and files Perry looks for
 

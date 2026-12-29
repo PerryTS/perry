@@ -30,7 +30,7 @@ if [ -n "${PERRY_BIN:-}" ]; then
   fi
 else
   PERRY="$REPO_ROOT/target/release/perry"
-  [ ! -x "$PERRY" ] && PERRY="$REPO_ROOT/target/debug/perry"
+  [ ! -x "$PERRY" ] && PERRY="$REPO_ROOT/target/perry-dev/perry"
   if [ ! -x "$PERRY" ]; then
     echo "SKIP: perry binary not found (build with cargo build --release -p perry)"
     exit 0

@@ -251,10 +251,7 @@ pub(in crate::gc) fn effective_next_arena_trigger() -> usize {
     base.min(super::tenuring::scavenge_nursery_cap_effective_bytes())
 }
 
-/// Default base nursery high-water cap, in MiB. Named rather than inline
-/// because `docs/src/internals/garbage-collector.md` documents it and
-/// `scripts/check/check_gc_doc_claims.py` re-derives the documented number from this
-/// definition.
+/// Default base nursery high-water cap, in MiB.
 pub(in crate::gc) const SCAVENGE_NURSERY_CAP_DEFAULT_MB: usize = 16;
 
 /// Nursery high-water cap, applied while moving-loop polls are on

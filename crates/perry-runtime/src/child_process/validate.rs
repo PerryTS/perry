@@ -14,7 +14,7 @@ use crate::value::JSValue;
 
 use super::{
     cp_array_ptr, cp_get_field, cp_object_ptr, cp_signal_is_valid, cp_stdio_stream_fd,
-    cp_value_to_string,
+    cp_throw_unknown_signal, cp_value_to_string,
 };
 
 fn cp_throw_null_bytes(name: &str, received: &str, path_like: bool) -> ! {
@@ -132,22 +132,56 @@ fn cp_throw_options_object_type(value: f64) -> ! {
 pub(super) fn cp_validate_exec_file_options(value: f64) {
     let js = JSValue::from_bits(value.to_bits());
     if js.is_undefined() || js.is_null() || js.is_pointer() {
+        let shell = cp_get_field(value, b"shell");
+        if !JSValue::from_bits(shell.to_bits()).is_null() {
+            cp_validate_shell(shell);
+        }
         return;
     }
     cp_throw_options_object_type(value);
 }
 
+fn cp_validate_shell(shell: f64) {
+    let js = JSValue::from_bits(shell.to_bits());
+    if !js.is_undefined() && !js.is_bool() && !js.is_any_string() {
+        cp_throw_option_type("shell", shell);
+    }
+}
+
 fn cp_throw_option_type(name: &str, value: f64) -> ! {
     let message = format!(
-        "The \"options.{name}\" property must be of type {}. Received {}",
+        "The \"options.{name}\" property must be {}. Received {}",
         if name == "shell" {
-            "boolean or string"
+            "one of type boolean or string"
         } else {
-            "boolean"
+            "of type boolean"
         },
         crate::fs::validate::describe_received(value)
     );
     crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
+}
+
+/// The `killSignal` check of `exec` and `execFile`, and their sync forms.
+pub(super) fn cp_validate_exec_kill_signal(options: f64) {
+    cp_validate_kill_signal(cp_get_field(options, b"killSignal"));
+}
+
+/// Node's `sanitizeKillSignal`.
+fn cp_validate_kill_signal(signal: f64) {
+    let js = JSValue::from_bits(signal.to_bits());
+    if js.is_undefined() || js.is_null() {
+        return;
+    }
+    if !js.is_any_string() && !cp_is_number(signal) {
+        let message = format!(
+            "The \"options.killSignal\" property must be one of type string or number. Received {}",
+            crate::fs::validate::describe_received(signal)
+        );
+        crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
+    }
+    if !cp_signal_is_valid(signal) {
+        cp_throw_unknown_signal(signal);
+    }
 }
 
 fn cp_is_undefined(value: f64) -> bool {
@@ -285,13 +319,7 @@ fn cp_validate_options(value: f64, sync: bool, allow_null: bool) -> f64 {
             cp_throw_option_type(name, item);
         }
     }
-    let shell = field(b"shell");
-    if !cp_is_undefined(shell)
-        && !JSValue::from_bits(shell.to_bits()).is_bool()
-        && !JSValue::from_bits(shell.to_bits()).is_any_string()
-    {
-        cp_throw_option_type("shell", shell);
-    }
+    cp_validate_shell(field(b"shell"));
 
     for name in ["timeout", "maxBuffer"] {
         let item = field(name.as_bytes());
@@ -341,10 +369,7 @@ fn cp_validate_options(value: f64, sync: bool, allow_null: bool) -> f64 {
         );
     }
 
-    let signal = field(b"killSignal");
-    if !cp_is_undefined(signal) && !cp_signal_is_valid(signal) {
-        crate::fs::validate::throw_type_error_with_code("Unknown signal", "ERR_UNKNOWN_SIGNAL");
-    }
+    cp_validate_kill_signal(field(b"killSignal"));
 
     let serialization = field(b"serialization");
     if !cp_is_undefined(serialization)

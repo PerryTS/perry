@@ -345,7 +345,7 @@ fn counter_class() -> Class {
 }
 
 /// `class Point { x; y; constructor(x, y); norm2(): number }` — the shape of
-/// `benchmarks/repsel_census/fixtures/fixture_ptr_shape.ts`, whose whole purpose
+/// `benchmarks/gates/repsel_census/fixtures/fixture_ptr_shape.ts`, whose whole purpose
 /// is to satisfy every rule in `collectors/ptr_shape.rs` so a local can actually
 /// be shape-proven. `norm2` returns `number` and reads only declared fields, so
 /// the typed-receiver clone is eligible and its arm runs first — the same
@@ -1425,7 +1425,7 @@ fn proven_this_clone_binds_its_receiver_slot() {
 
 /// `class Row { id; weight; score }` with the two methods the tower ratchets
 /// need: `rescore` (four declared-field sites — the shape of
-/// `benchmarks/app-patterns/kernels/batch.ts`'s hot method) and `tag` (exactly
+/// `benchmarks/apps/batch.ts`'s hot method) and `tag` (exactly
 /// ONE, which is the profitability model's break-even and must be refused).
 fn row_class() -> Class {
     let rescore = func(
@@ -1848,7 +1848,7 @@ fn tower_route_refused_when_clone_deletes_one_field_site() {
 // the binary cached — it would pass by skipping itself far more often than it
 // checked anything, which is precisely the vacuous gate this file exists to
 // avoid. The knob direction is exercised out-of-process instead, by the census
-// (`benchmarks/repsel_census/README.md`), which re-runs the whole corpus under
+// (`benchmarks/gates/repsel_census/README.md`), which re-runs the whole corpus under
 // the knob on every CI job and asserts `ptr-shape-consumed` drops to zero.
 
 /// The guarded direct-call site's dynamic fallback: the plain dispatch, or the

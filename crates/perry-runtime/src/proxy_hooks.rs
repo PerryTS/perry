@@ -67,7 +67,7 @@ pub fn proxy_target_class_id(value: f64) -> Option<u32> {
             } else {
                 0
             };
-            let class_id = crate::object::js_object_get_class_id(raw as *const crate::ObjectHeader);
+            let class_id = crate::object::object_member_class_id(raw as *const crate::ObjectHeader);
             return (class_id != 0).then_some(class_id);
         }
         return None;

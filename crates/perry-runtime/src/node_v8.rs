@@ -466,7 +466,7 @@ pub(crate) fn v8_instance_id_from_value(val: f64) -> usize {
     }
     {
         let obj = (val.to_bits() & crate::value::POINTER_MASK) as *mut ObjectHeader;
-        if crate::object::js_object_get_class_id(obj) != crate::object::NATIVE_MODULE_CLASS_ID {
+        if crate::object::object_member_class_id(obj) != crate::object::NATIVE_MODULE_CLASS_ID {
             return serde_prototypes::subclass_id(val);
         }
         let f = crate::object::js_object_get_field(obj, 1);

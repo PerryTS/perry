@@ -9,8 +9,8 @@
 //! accumulated at ~2.4 MB per parse until `old_reclaim_pressure_due` fired.
 //!
 //! Measured at the parent commit with `PERRY_GC_TRACE=1` over 53 parses of
-//! `benchmarks/json_polyglot/bench_field_access.ts`: 19 collections, 9 full,
-//! **6 of those triggered by `old_gen_bytes`**. `bench.ts` (roundtrip, which
+//! a 1 MB document whose every field is read: 19 collections, 9 full,
+//! **6 of those triggered by `old_gen_bytes`**. A round trip (which
 //! never materialises) is the cleanest attribution — its nursery peaks at
 //! 4.1 MB while the OLD generation peaks at **39.6 MB** and fires 5
 //! `old_gen_bytes` fulls. In that program the old generation IS the tape.

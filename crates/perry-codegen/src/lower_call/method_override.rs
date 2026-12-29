@@ -212,26 +212,6 @@ fn total_value_truthy(ctx: &mut FnCtx<'_>, value: &str) -> String {
     ctx.block().icmp_ne(I32, &raw, "0")
 }
 
-/// Emit the single-arm equivalent of `js_method_direct_shape_guard` directly
-/// into the generated module. The guard remains dynamic at every call site:
-/// arbitrary callback code may replace a prototype method or mutate the
-/// receiver between loop iterations.
-///
-/// The first block proves that the value is a tagged heap pointer or the raw
-/// object-address form used by internal method ABIs before any dereference.
-/// The second block reproduces the runtime helper's production contract: the
-/// receiver is a non-forwarded ordinary object without own descriptors,
-/// and its exact `(class_id, ShapeId)` pair still matches the
-/// compiler-published pair. Any failed proof takes the unchanged dynamic
-/// method fallback.
-/// Kill switch for the probe-before-runtime-guard emission
-/// (`PERRY_METHOD_INLINE_PROBE=0` restores the guard-first form for A/B).
-fn method_inline_probe_enabled() -> bool {
-    use std::sync::OnceLock;
-    static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_METHOD_INLINE_PROBE"))
-}
-
 /// Resolve the live receiver identity and admission predicate for packed
 /// class selection, or the runtime probe's sanitized scalar field pair.
 /// Packed selection requires a boxed POINTER; the legacy scalar ABI also
@@ -916,8 +896,7 @@ pub(super) fn emit_guarded_direct_method_call(
     let probe_before_runtime_guard = !shape_only_guard
         && certificate.is_none()
         && !multi_arm
-        && !crate::expr::typed_feedback_emission_enabled()
-        && method_inline_probe_enabled();
+        && !crate::expr::typed_feedback_emission_enabled();
     // Legacy feedback sites keep their learned arm. Constant-selected sites
     // never allocate this separate memo.
     let learned_joins_fast_arm = typed_f64_receiver_direct_fn.is_none()
@@ -1249,9 +1228,8 @@ pub(super) fn emit_guarded_direct_method_call(
             // because the intact bit is object-wide, ONE precheck vouches for
             // every receiver field at once. Its miss edge runs the unchanged
             // per-field runtime guard chain, so nothing is lost.
-            let inline_fields_proof = !receiver_info.fields.is_empty()
-                && !crate::expr::typed_feedback_emission_enabled()
-                && method_inline_probe_enabled();
+            let inline_fields_proof =
+                !receiver_info.fields.is_empty() && !crate::expr::typed_feedback_emission_enabled();
             let (fields_proven_idx, fields_merge_idx) = if inline_fields_proof {
                 let proven_idx = ctx.new_block("typed_f64_recv_method.fields_proven");
                 let proven_label = ctx.block_label(proven_idx);

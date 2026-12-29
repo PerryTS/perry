@@ -6,6 +6,13 @@ JavaScript values are NaN-boxed and every allocation carries an 8-byte
 `GcHeader`. The heap is `crates/perry-runtime/src/pheap/`; triggers, roots and
 the trace are in `crates/perry-runtime/src/gc/`.
 
+Read this before you change `crates/perry-runtime/src/gc/`, `crates/perry-runtime/src/pheap/` or
+`crates/perry-runtime/src/arena/`. The values are described in [Memory model](memory-model.md).
+
+- [When the collector runs](gc-pacing.md): triggers, memory pressure, idle time.
+- [The GC rooting invariant](gc-rooting-invariant.md): what emitted code and runtime code owe it.
+- [Finding a rooting bug](gc-rooting-checks.md): the checkers and the instruments.
+
 The `gc-fact` and `gc-symbol` comments on this page are checked against the
 source by `scripts/check/check_gc_doc_claims.py`.
 
@@ -110,7 +117,8 @@ can live longer than strictly needed.
 
 On wasm and the remaining targets (Android, OpenHarmony, ARM64 Windows,
 32-bit), compiled code publishes its references in shadow frames. See the
-[rooting invariant](gc-rooting-invariant.md).
+[rooting invariant](gc-rooting-invariant.md). For 32-bit watchOS (`arm64_32`)
+the compiler refuses to emit code. The target decides; no setting changes it.
 
 ### Everything else needs an explicit root {#explicit-roots}
 
@@ -159,6 +167,13 @@ references. Weak processing runs after the trace
 (`crates/perry-runtime/src/weakref.rs`). A dead cell of a kind with a finalize
 hook has the hook run by the collection that frees it.
 
+The value of a `WeakMap` entry is alive only while its key is; see [WeakMap and
+WeakSet storage](weak-collections.md).
+
+With the `external-gc` feature the host's collector does this work: it follows
+the object edges to the weak storage, reaches the same fixed point, clears dead
+entries in place, and a live registry queues its cleanup for the microtask pump.
+
 ## Controls {#controls}
 
 | variable | effect |
@@ -169,27 +184,20 @@ hook has the hook run by the collection that frees it.
 | `PERRY_GC_IDLE_RECLAIM=0` | no collection when the event loop goes idle |
 | `PERRY_GC_DIAG=1` | human-readable collector diagnostics |
 | `PERRY_GC_TRACE=1` | structured per-cycle records |
+| `PERRY_ALLOC_SITE_SAMPLE=N` | samples which code allocates, every N bytes (`1`: the default interval) |
 | `PHEAP_NO_YOUNG=1` | no young collections |
 | `PHEAP_YOUNG=N` | young window of N regions |
+
+The rest is in [Environment variables for work on
+Perry](../contributing/environment-variables.md).
 
 `scripts/check/check_gc_env_knobs.py` rejects a document, script or workflow
 that names a `PERRY_GC_*` variable which nothing reads.
 
 ## Testing {#testing}
 
-Run a program that exercises the code under these switches:
-
-| variable | effect |
-|---|---|
-| `PHEAP_VERIFY=1` | checks the heap's invariants at every page refill and every collection; a failure aborts |
-| `PHEAP_POISON=1` | overwrites or protects freed cells and never reuses them, so a use after free fails at once |
-| `PHEAP_EXIT_REPORT=1` | checks once at thread exit and prints counts, including collections |
-| `PHEAP_SABOTAGE=nostack` | the scan reads no stack word; a test of the checkers |
-| `PHEAP_SABOTAGE=remembered` | old-to-young stores are not remembered; a test of the checkers |
-
-A clean run shows something only if collections happened while the value in
-question was live. Check the exit report. `PERRY_GC_HEAP_LIMIT=8 PHEAP_YOUNG=1`
-makes them frequent.
+[Finding a rooting bug](gc-rooting-checks.md#instruments) describes the switches that make a fault
+visible. The commands are:
 
 ```bash
 # compiled programs under both checkers, plus the sabotage rows
@@ -203,9 +211,6 @@ python3 scripts/check/check_gc_env_knobs.py
 python3 scripts/check/check_gc_doc_claims.py
 ```
 
-## Related documents
-
-- [GC rooting invariant](gc-rooting-invariant.md): what code must root, and how
-  to check it.
-- [Memory Model](memory-model.md): value representation and platform memory
-  tools.
+The `gc-stress` job of `test.yml` runs the matrix and is part of `pr-gate`. The
+suites of `gc.yml` run on a schedule, and on a pull request with the
+`run-extended-tests` label; they do not block a merge.

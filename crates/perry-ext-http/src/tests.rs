@@ -73,9 +73,15 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
             once: true,
         }],
     );
+    request_listeners.insert(
+        "response".to_string(),
+        vec![ClientEventListener {
+            callback: response_callback,
+            raw_wrapper: response_raw_wrapper,
+            once: true,
+        }],
+    );
     let request_handle = register_handle(ClientRequestHandle {
-        response_callback,
-        response_raw_wrapper,
         listeners: request_listeners,
         agent_key: "localhost::".to_string(),
         connection: crate::agent::Connection::Native,
@@ -129,10 +135,13 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
     {
         let req = get_handle::<ClientRequestHandle>(request_handle)
             .expect("request handle should remain live");
-        assert_kept(response_callback, req.response_callback);
+        assert_kept(response_callback, req.listeners["response"][0].callback);
         assert_kept(request_socket, req.socket_handle);
         assert_kept(pool_agent, (req.pool_agent_bits & PTR_MASK) as i64);
-        assert_kept(response_raw_wrapper, req.response_raw_wrapper);
+        assert_kept(
+            response_raw_wrapper,
+            req.listeners["response"][0].raw_wrapper,
+        );
         assert_kept(request_listener, req.listeners["error"][0].callback);
         assert_kept(request_once_callback, req.listeners["timeout"][0].callback);
         assert_kept(

@@ -1,70 +1,33 @@
 name: CI
 run-name: ${{ format('CI / {0} / {1}', inputs.suite || 'scheduled', github.ref_name) }}
 
-# ---------------------------------------------------------------------------
-# ONE workflow, THREE tiers. Which jobs run is decided by `scripts/ci/ci_plan.py`
-# in the `plan` job below; every other job is `needs: plan` and gated on
-# `fromJSON(needs.plan.outputs.plan).jobs.<name>`. Read that script's docstring
-# for the policy and `python3 scripts/ci/ci_plan.py --table` for the job x tier
-# matrix. docs/src/testing/ci-tiers.md is the long-form page.
-#
-#   pr     pull_request        the required gate. Small, fast, must be green
-#                              on main. Fan-in job `pr-gate` is the ONLY
-#                              required status context.
-#   sweep  push: main          coalesced post-merge sweep (at most one running
-#                              + one pending, so a burst of merges is tested at
-#                              its tip). PR tier unscoped + medium-weight jobs.
-#   full   schedule / tags /   everything, incl. parity (auto-optimize),
-#          workflow_dispatch   compile-smoke, doc-tests, package smokes.
-#          / label             `full-suite-gate` is what
-#                              release-packages.yml waits for.
-#
-# WHY (2026-08-16): the org runs on 20 concurrent hosted runners (5 macOS).
-# The previous shape fanned every PR push out to 14 workflows / 48 jobs /
-# ~650 runner-minutes; at ~66 pushes/day that is 1.5-2x total capacity, so the
-# queue never drained (job queue waits of 3-7 h), 0 of 66 PR runs of this
-# workflow reached a conclusion in the sample window, and every merge was an
-# admin bypass. Two required contexts (`parity`, `compile-smoke`) could not
-# even report on a PR. See changelog.d/ for the measured numbers.
-# ---------------------------------------------------------------------------
+# scripts/ci/ci_plan.py decides what a run executes; the `plan` job runs it and every
+# other job asks for its own id. docs/src/testing/ci-tiers.md explains the tiers.
+# Branch protection requires `pr-gate`; the release waits for `full-suite-gate`.
 
 on:
   pull_request:
     branches: [main]
-    # `labeled` re-fires the run when a maintainer applies `run-extended-tests`
-    # (which promotes the PR to the `full` tier -- see ci_plan.py) or
-    # `skip-changelog`. NO `paths-ignore` here: a docs-only PR must still
-    # produce a `pr-gate` status (the plan turns everything but `lint` off for
-    # it), otherwise the required context never reports and the PR is stuck
-    # behind an admin bypass.
+    # `labeled` starts the full tier when somebody adds `run-extended-tests`. No
+    # `paths` filter here: every pull request must report `pr-gate`.
     types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
     tags: ['v*']
   schedule:
-    # Nightly full tier at 04:00 UTC — the daily arm for the slow suites
-    # (parity, compile-smoke, doc-tests, package smokes). Keep this string in
-    # lockstep with NIGHTLY_CRON in scripts/ci/ci_plan.py: the planner maps THIS
-    # cron to `full` and any other cron to `sweep`.
+    # The night: the full tier.
     - cron: '0 4 * * *'
-    # Two-hourly SWEEP BACKSTOP. The push-triggered sweep coalesces in one
-    # constant concurrency group (1 running + 1 pending, newest replaces
-    # pending) — and measured 2026-08-16..18, NO push sweep ever reached a
-    # runner: merges landed faster than the pending->running transition even
-    # with an idle queue, so `main-gate` had never once executed. This cron is
-    # the reliable arm; the push trigger stays for quiet periods. :47 to dodge
-    # the contended :00 scheduler slot and the six-hourly satellite gates.
+    # The sweep. A push to main starts one too, but when merges are frequent the next
+    # merge replaces it while it waits.
     - cron: '47 */2 * * *'
-    # Auxiliary workflows share this entrypoint but remain separate runs from
-    # the main CI gate; the route job turns core CI off for these schedules.
+    # Coverage, every Monday.
     - cron: '0 4 * * 1'
-    - cron: '0 12 * * 1'
   workflow_dispatch:
     inputs:
       suite:
-        description: 'Core CI or one auxiliary check.'
+        description: 'core is a whole tier; the others are one suite.'
         type: choice
-        options: [core, all, coverage, security-audit, zizmor, native-result-ledger, npm-launcher, wasi-hosts, windows-parity-snapshots]
+        options: [core, all, coverage, security-audit, zizmor, npm-launcher, wasi-hosts, windows-parity-snapshots]
         default: core
       tier:
         description: 'Which tier to run (release-packages.yml dispatches `full`)'
@@ -90,21 +53,24 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Cargo's own default, not the perry-dev of .cargo/config.toml. One value in every
+  # workflow that shares a build cache: rust-cache hashes CARGO_* into its key.
+  CARGO_BUILD_PROFILE: dev
   MACOSX_DEPLOYMENT_TARGET: "13.0"
 
 jobs:
-  route:
-    name: ci suite routing
+  plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
     outputs:
-      plan: ${{ steps.route.outputs.plan }}
-      run_core: ${{ steps.route.outputs.run_core }}
+      jobs: ${{ steps.plan.outputs.jobs }}
+      plan: ${{ steps.plan.outputs.plan }}
+      tier: ${{ steps.plan.outputs.tier }}
     steps:
-      - name: Checkout workflow source for routing
+      - name: Checkout repository (inline git)
         shell: bash
         env:
           CHECKOUT_REF: ${{ github.sha }}
@@ -116,157 +82,19 @@ jobs:
           auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
           git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth 1 origin "$CHECKOUT_REF"
           git checkout --force --detach FETCH_HEAD
-      - name: Route CI suites
-        id: route
-        env:
-          SUITE: ${{ inputs.suite }}
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          EVENT_NAME: ${{ github.event_name }}
-          EVENT_PATH: ${{ github.event_path }}
-          REF: ${{ github.ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          args=(--category ci --event "$EVENT_NAME" --event-path "$EVENT_PATH" --ref "$REF")
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            python3 scripts/ci/ci_pr_files.py "$GITHUB_REPOSITORY" "$PR_NUMBER" --expected-head "$PR_HEAD_SHA" > changed-files.txt
-            args+=(--changed-files changed-files.txt)
-          fi
-          args+=(--suite "${SUITE:-}")
-          python3 scripts/ci/actions_plan.py "${args[@]}"
+      - id: plan
+        uses: ./.github/actions/ci-plan
+        with:
+          workflow: test.yml
+          suite: ${{ inputs.suite }}
+          tier: ${{ inputs.tier }}
 
-  # ---------------------------------------------------------------------------
-  # plan: the one job that decides what this run does. ~20 s, no toolchain.
-  # Everything below is `needs: plan` + `if: fromJSON(...).jobs.<x>`. If THIS
-  # job fails, every other job is skipped and the fan-in gate fails on
-  # `needs.plan.result != 'success'` -- a broken plan cannot silently pass.
-  # ---------------------------------------------------------------------------
-  plan:
-    needs: route
-    if: needs.route.result == 'success' && needs.route.outputs.run_core == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      plan: ${{ steps.plan.outputs.plan }}
-      tier: ${{ steps.plan.outputs.tier }}
-    steps:
-      - name: Checkout repository (inline git)
-        shell: bash
-        env:
-          CHECKOUT_REF: ${{ github.sha }}
-          CHECKOUT_DEPTH: "1"
-          CHECKOUT_TOKEN: ${{ github.token }}
-          CHECKOUT_PERSIST_CREDENTIALS: "false"
-        run: |
-          set -euo pipefail
-          git init
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
-          if [[ "$CHECKOUT_DEPTH" == "0" ]]; then
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --force --tags origin
-            git checkout --force --detach "$CHECKOUT_REF"
-          else
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
-            git checkout --force --detach FETCH_HEAD
-          fi
-          if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
-            git config http.https://github.com/.extraheader "$auth_header"
-          fi
-      - name: Self-test the planner
-        run: |
-          python3 scripts/ci/ci_plan.py --self-test
-          python3 scripts/ci/ci_pr_files.py --self-test
-
-      - name: List changed files (pull_request only)
-        if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          # An API failure aborts here (set -e), which fails `plan` and with it
-          # the gate. It must NOT fall through to an empty list: ci_plan.py
-          # treats an empty listing as `core` for the same reason, but a
-          # loud failure is better than a silent full run.
-          python3 scripts/ci/ci_pr_files.py "$REPOSITORY" "$PR_NUMBER" \
-            --expected-head "$PR_HEAD_SHA" > changed-files.txt
-          echo "Changed files ($(wc -l < changed-files.txt)):"
-          sed 's/^/  /' changed-files.txt
-
-      - name: Compute the plan
-        id: plan
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-          SCHEDULE: ${{ github.event.schedule }}
-          LABELS: ${{ github.event_name == 'pull_request' && join(github.event.pull_request.labels.*.name, ',') || '' }}
-          TIER_INPUT: ${{ inputs.tier }}
-        run: |
-          set -euo pipefail
-          args=(--event "$EVENT_NAME" --ref "$REF" --labels "$LABELS")
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            args+=(--changed-files changed-files.txt)
-          fi
-          if [ "$EVENT_NAME" = "schedule" ]; then
-            args+=(--schedule "$SCHEDULE")
-          fi
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            args+=(--tier "${TIER_INPUT:-full}")
-          fi
-          python3 scripts/ci/ci_plan.py "${args[@]}"
-
-
-  # The dependency ban is independent of the build planner and Rust setup.
-  # Every PR must pass it, including docs-only and custom-suite runs.
-  tokio-ban:
-    needs: route
-    if: always() && (github.event_name == 'pull_request' || needs.route.outputs.run_core == 'true')
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository for the dependency ban
-        shell: bash
-        env:
-          CHECKOUT_REF: ${{ github.sha }}
-          CHECKOUT_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          git init
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
-          git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --depth 1 origin "$CHECKOUT_REF"
-          git checkout --detach FETCH_HEAD
-      - name: Prove the ban catches regressions
-        run: python3 scripts/check/tokio_inventory.py --self-test
-      - name: Prove offline rejection and mandatory CI results
-        run: python3 tests/tooling/infrastructure/test_tokio_gate.py
-      - name: Reject Tokio across repository dependencies and sources
-        run: python3 scripts/check/tokio_inventory.py --offline
-
-  # ---------------------------------------------------------------------------
-  # Lint: cargo fmt --check, no-compile audits, and a Windows type-check.
-  # Runs in EVERY tier, including docs-only PRs (it is the one job the plan
-  # never turns off). Add the ci_plan self-test here too so a policy edit that
-  # breaks its own invariants is red before it can plan anything.
-  # ---------------------------------------------------------------------------
+  # Formatting and every check that compiles nothing. It runs on every pull request.
   lint:
     needs: plan
-    if: fromJSON(needs.plan.outputs.plan).jobs.lint
-    # Was macos-14 — moved to ubuntu-latest in v0.5.428 since `cargo fmt
-    # --check` is portable. The 6 multiplier-min cut is small in absolute
-    # terms on a warm cache. #10986's first cargo-xwin run spends ~15 minutes
-    # downloading the MSVC sysroot and checking cold; main caches the sysroot.
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'lint')
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    outputs:
-      formatting: ${{ steps.formatting.outputs.result }}
     steps:
       - name: Checkout repository (inline git)
         shell: bash
@@ -349,23 +177,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: ./scripts/check/check_changeset_fragment.sh "${{ github.repository }}" "${{ github.event.pull_request.number }}"
 
-      - name: Setup Node.js for benchmark harness tests
+      - name: Setup Node.js for the npm staging tests
         uses: ./.github/actions/perry/actions/setup-node # v7
         with:
-          # Kept in lockstep with benchmark.yml's peer-comparison Node via the
-          # shared .node-version pin — these harness tests exercise the same
-          # comparison scripts that job runs.
           node-version-file: .node-version
 
-      - name: Validate benchmark artifact and fallback gates
-        run: |
-          python3 -m unittest discover -s tests/tooling/infrastructure -p 'test_benchmark_*.py' -v
-          ./tests/integration/test_benchmark_peer_fallback.sh
-          ./tests/integration/test_benchmark_output_verifier.sh
-          bash -n benchmarks/compare.sh benchmarks/quick.sh \
-            benchmarks/suite/run_benchmarks.sh benchmarks/honest_bench/run.sh \
-            benchmarks/honest_bench/harness/run_http_bench.sh \
-            tests/integration/test_benchmark_peer_fallback.sh
+      - name: Benchmark command and size budget tests
+        run: python3 -m unittest discover -s tests/tooling/infrastructure -p 'test_benchmark_*.py' -v
 
       - name: Validate Windows LLVM runtime npm staging
         run: ./tests/integration/test_stage_npm_windows_llvm.sh
@@ -400,127 +218,32 @@ jobs:
         run: rustup toolchain install nightly-2026-11-15 --profile minimal --component rustfmt --component clippy
       - name: Check formatting
         run: cargo fmt --all -- --check
-      - uses: ./.github/actions/setup-llvm23
-        if: ${{ !cancelled() }}
-
-      - uses: ./.github/actions/perry-rust-cache
-        with:
-          key: lint
-          save: "true"
-          # PRs read from cache; only main writes new entries.
-          # Avoids cache thrash from short-lived branches.
-
-      # #10986: native Windows builds run in sweep/full tiers, so PRs had no
-      # required signal for cfg(windows) type errors. Bare cargo check on a
-      # Linux host stops in the mimalloc/zstd C build scripts before checking
-      # Perry source; cargo-xwin supplies the MSVC CRT and headers.
-      - name: Install cargo-xwin for Windows type-check
-        if: ${{ !cancelled() }}
-        run: |
-          asset=cargo-xwin-v0.23.0.x86_64-unknown-linux-musl.tar.gz
-          url="https://github.com/rust-cross/cargo-xwin/releases/download/v0.23.0/$asset"
-          curl --fail --location --retry 3 "$url" --output "$RUNNER_TEMP/$asset"
-          echo "74a216f64f10ea81c909f02d6b1a84cd0fda8de4c87ee52fe63ba76ab2392b75  $RUNNER_TEMP/$asset" \
-            | sha256sum --check --strict
-          mkdir -p "$RUNNER_TEMP/cargo-xwin-bin"
-          tar -xzf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP/cargo-xwin-bin"
-          echo "$RUNNER_TEMP/cargo-xwin-bin" >> "$GITHUB_PATH"
-          # cargo-xwin 0.23.0 finds no x86_64 headers in the newest SDK, Win11SDK_10.0.26100.
-          echo "XWIN_SDK_VERSION=10.0.22621" >> "$GITHUB_ENV"
-
-      - name: Restore cargo-xwin MSVC sysroot
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/perry/actions/cache/restore # v6
-        with:
-          path: ~/.cache/cargo-xwin
-          key: cargo-xwin-${{ runner.os }}-0.23.0-sdk10.0.22621
-
-      - name: Type-check Windows runtime and stdlib
-        if: ${{ !cancelled() }}
-        env:
-          # Inside target/ so lint's cache family keeps the Windows dependencies.
-          CARGO_TARGET_DIR: target/windows-typecheck
-        run: |
-          rustup target add x86_64-pc-windows-msvc
-          export PATH="$LLVM_SYS_231_PREFIX/bin:$PATH"
-          # cc-rs archives the Windows C objects with `llvm-lib` (cargo-xwin
-          # sets AR to it) and resolves it through PATH. Fail here, naming the
-          # directory, rather than inside psm/ring/zstd-sys's build scripts.
-          if ! command -v llvm-lib >/dev/null; then
-            echo "::error::llvm-lib is not on PATH (LLVM_SYS_231_PREFIX=${LLVM_SYS_231_PREFIX:-unset})"
-            ls -1 "${LLVM_SYS_231_PREFIX:-/usr/lib/llvm-23}/bin"
-            exit 1
-          fi
-          # perry-stdlib's `crypto` feature pulls openssl-sys, whose vendored
-          # build cannot configure OpenSSL for windows-msvc on a Linux host.
-          # `check` only needs headers and import libraries to exist, so point
-          # the build at the host headers and an empty COFF archive; nothing
-          # links it.
-          stub="$RUNNER_TEMP/openssl-stub"
-          mkdir -p "$stub/include/openssl" "$stub/lib"
-          cp /usr/include/openssl/*.h "$stub/include/openssl/"
-          if [ -d /usr/include/x86_64-linux-gnu/openssl ]; then
-            cp /usr/include/x86_64-linux-gnu/openssl/*.h "$stub/include/openssl/"
-          fi
-          echo 'int perry_openssl_stub;' > "$stub/stub.c"
-          clang --target=x86_64-pc-windows-msvc -c "$stub/stub.c" -o "$stub/stub.obj"
-          llvm-lib "/out:$stub/lib/libssl.lib" "$stub/stub.obj"
-          cp "$stub/lib/libssl.lib" "$stub/lib/libcrypto.lib"
-          export OPENSSL_NO_VENDOR=1
-          export X86_64_PC_WINDOWS_MSVC_OPENSSL_DIR="$stub"
-          export X86_64_PC_WINDOWS_MSVC_OPENSSL_LIB_DIR="$stub/lib"
-          export X86_64_PC_WINDOWS_MSVC_OPENSSL_INCLUDE_DIR="$stub/include"
-          export X86_64_PC_WINDOWS_MSVC_OPENSSL_LIBS=libssl:libcrypto
-          cargo xwin check -p perry-runtime -p perry-stdlib --target x86_64-pc-windows-msvc
-
-      - name: Save cargo-xwin MSVC sysroot (main-line runs only)
-        if: always() && github.event_name != 'pull_request'
-        uses: ./.github/actions/perry/actions/cache/save # v6
-        with:
-          path: ~/.cache/cargo-xwin
-          key: cargo-xwin-${{ runner.os }}-0.23.0-sdk10.0.22621
-
-      # The CI tier policy (scripts/ci/ci_plan.py) is code; its self-test asserts
-      # the invariants CLAUDE.md cares about (gc-stress main-line reachable,
-      # docs-only PRs skip the compile tier, an empty file listing is treated
-      # as core, ...). The table in docs/src/testing/ci-tiers.md is generated
-      # from it and must not drift.
-      - name: Install YAML parser for workflow topology tests
+      - name: Install YAML parser for the workflow tests
         if: ${{ !cancelled() }}
         run: python3 -m pip install --disable-pip-version-check PyYAML==6.0.2
 
-      - name: CI plan policy self-test + docs table freshness
+      - name: CI plan, workflows and monitors
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/ci/ci_plan.py --self-test
+          python3 tests/tooling/infrastructure/test_ci_plan.py
+          python3 tests/tooling/infrastructure/test_workflows.py
           python3 scripts/ci/ci_pr_files.py --self-test
           python3 scripts/ci/auto_label.py --self-test
-          python3 tests/tooling/infrastructure/test_actions_plan.py
           python3 tests/tooling/infrastructure/test_wasi_host_qualification.py
           python3 tests/tooling/infrastructure/test_component_network_peer.py
           python3 tests/tooling/infrastructure/test_delete_retired_workflow_runs.py
-          python3 scripts/ci/check_actions_topology.py
+          python3 scripts/ci/ci_e2e_scope.py --self-test
+          python3 scripts/ci/test_owners.py --self-test
+          python3 scripts/ci/reap_stale_ci_runs.py --self-test
+          python3 scripts/ci/check_gate_freshness.py --self-test
+          python3 scripts/ci/gate_failure_watch.py --self-test
+          python3 scripts/ci/gate_failure_watch.py --check-config
+          python3 scripts/ci/check_npm_publish_freshness.py --self-test
+          python3 scripts/ci/check_npm_publish_freshness.py --check-manifest
           python3 tests/tooling/infrastructure/test_release_gate_runs.py
           python3 tests/tooling/infrastructure/test_release_retry.py
           python3 scripts/ci/ci_cargo_test_shard.py --self-test
           python3 scripts/ci/ci_compile_smoke_shard.py --self-test
-          python3 scripts/ci/ci_cargo_test_shard.py --package perry \
-            --total-shards "${{ fromJSON(needs.plan.outputs.plan).cargo_test_perry.total }}" \
-            --validate
-          python3 scripts/ci/ci_plan.py --table > /tmp/ci-plan-table.md
-          if ! grep -qF -- "$(head -1 /tmp/ci-plan-table.md)" docs/src/testing/ci-tiers.md; then
-            echo "::error::docs/src/testing/ci-tiers.md is missing the tier table header"; exit 1
-          fi
-          python3 - <<'PY'
-          import re, sys
-          want = open('/tmp/ci-plan-table.md').read().strip()
-          doc = open('docs/src/testing/ci-tiers.md').read()
-          if want not in doc:
-              print("::error::docs/src/testing/ci-tiers.md tier table is stale. Regenerate with:")
-              print("  python3 scripts/ci/ci_plan.py --table   # and paste over the table")
-              sys.exit(1)
-          print("ci-tiers.md tier table matches ci_plan.py")
-          PY
 
       # #8855: keep the failure-bypassing guards above the sweep/full tier.
       # This is build-free and belongs in the required PR tier; otherwise a
@@ -532,6 +255,31 @@ jobs:
           python3 scripts/ci/compiler_output_step_liveness.py --self-test
           python3 scripts/ci/compiler_output_step_liveness.py
 
+      - name: Integration test runtime protocol
+        if: ${{ !cancelled() }}
+        run: node --test tests/tooling/infrastructure/test-require-runtime.test.mjs
+
+      - name: npm launcher and installer
+        if: ${{ !cancelled() }}
+        run: |
+          node npm/perry/test/detect.test.cjs
+          sh -n packaging/install.sh
+
+      - name: Typed native results
+        if: ${{ !cancelled() }}
+        run: |
+          python3 scripts/check/native_result_ledger.py --self-test
+          python3 scripts/check/native_result_ledger.py
+
+      - name: Thread-local policy and access budget
+        if: ${{ !cancelled() }}
+        run: |
+          python3 scripts/check/check_thread_locals.py --self-test
+          python3 scripts/check/check_thread_locals.py
+          python3 scripts/test/tls_budget_check.py --self-test
+          bash scripts/test/tls_budget_gate.sh --self-test
+          python3 scripts/gc/gc_parse_churn_layout_check.py --self-test
+
       - name: Audit workspace architecture
         if: ${{ !cancelled() }}
         run: |
@@ -541,15 +289,6 @@ jobs:
       - name: Linux incident collector fixtures
         if: ${{ !cancelled() }}
         run: python3 tests/tooling/infrastructure/test_capture_linux_incident.py
-
-      - name: Public benchmark harness tests
-        if: ${{ !cancelled() }}
-        run: PYTHONPATH=. python3 tests/tooling/infrastructure/test_public_baseline.py
-
-      # Public benchmark evidence freshness is temporarily paused at
-      # maintainer request while compiler changes land. After a complete
-      # quiet-host baseline refresh, restore a step that runs:
-      # python3 benchmarks/ci_public_baseline_check.py
 
       # File-size gate (v0.5.1019): fails the PR if any tracked source
       # file exceeds the LOC threshold (5000 initially; eventual target
@@ -649,6 +388,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python3 scripts/check/tokio_inventory.py --self-test
+          python3 tests/tooling/infrastructure/test_tokio_gate.py
+          python3 scripts/check/tokio_inventory.py --offline
           python3 scripts/check/tokio_inventory.py
 
       # String payloads live directly after StringHeader in the moving GC heap.
@@ -1275,22 +1016,80 @@ jobs:
             || git fetch --no-tags --depth=1 origin "$BASE_SHA"
           python3 scripts/check/global_sink_isolation.py --asserted-no-raise-vs "$BASE_SHA"
 
-  # ---------------------------------------------------------------------------
-  # check: clippy (both scopes) + API-docs drift, in ONE job. Was three jobs
-  # (Clippy x2 matrix, api-docs-drift); merged because each job is a runner
-  # slot on a 20-slot org and all three share the same toolchain, cache and
-  # `cargo check` metadata. Steps are `if: !cancelled()` so a clippy failure
-  # still reports the docs verdict.
-  #
-  # Clippy enforces the deny-level lints in [workspace.lints] (root
-  # Cargo.toml). `cargo clippy` exits nonzero only on `deny` lints, so
-  # warn-level output is informational and never blocks a PR. The product leg
-  # gives fast feedback for the CLI; the host-compatible leg names every Linux
-  # package explicitly. Neither scope depends on Cargo default-members.
-  # ---------------------------------------------------------------------------
+  docs:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'docs')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (inline git)
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ github.sha }}
+          CHECKOUT_DEPTH: "1"
+          CHECKOUT_TOKEN: ${{ github.token }}
+          CHECKOUT_PERSIST_CREDENTIALS: "true"
+        run: |
+          set -euo pipefail
+          git init
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
+          if [[ "$CHECKOUT_DEPTH" == "0" ]]; then
+            git -c http.https://github.com/.extraheader="$auth_header" fetch --force --tags origin
+            git checkout --force --detach "$CHECKOUT_REF"
+          else
+            git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
+            git checkout --force --detach FETCH_HEAD
+          fi
+          if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
+            git config http.https://github.com/.extraheader "$auth_header"
+          fi
+      - name: Fetch the docs deployed by the latest release
+        id: released_docs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          release_tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          if [[ ! "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The deployed docs release must have a stable vX.Y.Z tag"
+            exit 1
+          fi
+          git fetch --depth=1 origin "refs/tags/${release_tag}:refs/tags/${release_tag}"
+          printf 'tag=%s\n' "$release_tag" >> "$GITHUB_OUTPUT"
+      - name: Install mdBook and gettext tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gettext
+          mkdir -p "$HOME/.cargo/bin"
+          curl -sSL "https://github.com/rust-lang/mdBook/releases/download/${MDBOOK_VERSION}/mdbook-${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C "$HOME/.cargo/bin"
+          cargo install mdbook-i18n-helpers --locked --version 0.4.0
+      - name: Check navigation, README release links, local links, anchors, and includes
+        env:
+          PERRY_DOCS_RELEASE_TAG: ${{ steps.released_docs.outputs.tag }}
+        run: |
+          python3 scripts/check/check_docs.py --self-test
+          python3 scripts/check/check_docs.py
+      - name: Check TypeScript fences
+        run: cargo run --release --quiet -p perry-doc-tests -- --lint docs/src
+      - name: Validate gettext catalogs
+        run: |
+          # Translation updates require review. Regenerating here rewrites
+          # obsolete entries and can drop existing translations.
+          for catalog in docs/po/*.po; do
+            msgfmt --check --check-format --statistics --output-file=/dev/null "$catalog"
+          done
+      - name: Build English and all translations
+        run: ./docs/i18n.sh build-all
+    env:
+      MDBOOK_VERSION: v0.5.4
+
+    permissions:
+      contents: read
+      pull-requests: read
+
   check:
     needs: plan
-    if: fromJSON(needs.plan.outputs.plan).jobs.check
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'check')
     runs-on: ubuntu-latest
     # Clippy and the auto-optimize builds run in the parallel `clippy` job; the
     # jobs chained behind `check` wait for this half only.
@@ -1333,7 +1132,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python3 scripts/check/check_lean_dependencies.py
-          cargo test --locked -p perry-base64 -p perry-hex --all-features
+          cargo test --locked -p perry-codec --all-features
           # The moved perry-uuid inline tests run through perry-stdlib's crypto
           # feature; fail if the filter matched nothing.
           uuid_test_output=$(cargo test --locked -p perry-stdlib --features crypto --lib crypto::uuid 2>&1)
@@ -1382,7 +1181,7 @@ jobs:
 
   clippy:
     needs: plan
-    if: fromJSON(needs.plan.outputs.plan).jobs.check
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'clippy')
     runs-on: ubuntu-latest
     # A hang backstop, not a perf budget (see `check`).
     timeout-minutes: 90
@@ -1416,7 +1215,8 @@ jobs:
       - uses: ./.github/actions/perry-rust-cache
         with:
           # Restores the lint family; lint saves it.
-          key: lint
+          key: clippy
+          save: "true"
       - name: Clippy (product)
         if: ${{ !cancelled() }}
         run: cargo clippy -p perry --bins
@@ -1440,11 +1240,9 @@ jobs:
   # rustc warnings gate
   #
   # `cargo check` with `-D warnings`, so a PR cannot add a rustc warning. This
-  # is deliberately separate from the `check` job above: clippy's own
-  # warn-level lints are informational there, while rustc's are not -- and
-  # `-D warnings` on the clippy invocation would promote every clippy warning
-  # too. Both scopes run in ONE job (was a 2-way matrix): they share the
-  # toolchain and cache, and each job is a runner slot.
+  # is deliberately separate from clippy: clippy's own warn-level lints are
+  # informational, while rustc's are not -- and `-D warnings` on the clippy
+  # invocation would promote every clippy warning too.
   #
   # Both legs are needed because they compile different code. `perry` depends on
   # perry-runtime with `default-features = false`, so the product leg sees a
@@ -1457,7 +1255,7 @@ jobs:
   # ---------------------------------------------------------------------------
   warnings:
     needs: plan
-    if: fromJSON(needs.plan.outputs.plan).jobs.warnings
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'warnings')
     runs-on: ubuntu-latest
     # 90 (was 60): same contention margin as `check` — cancelled at exactly
     # 60:26 in full-tier run 32298711372 while doing useful work.
@@ -1512,38 +1310,122 @@ jobs:
           done
           cargo check "${cargo_args[@]}"
 
-  # ---------------------------------------------------------------------------
-  # Rust unit tests (266+ tests across all crates)
-  # ---------------------------------------------------------------------------
-  # Note: a separate `build` job that produced runtime/stdlib/compiler
-  # artifacts USED to live here. It only fed `binary-size` (which now does
-  # its own quick build) — every other job did `cargo build --release`
-  # itself anyway, so `needs: build` was a serializing barrier with no
-  # cache benefit. Removed in v0.5.387 along with the `./.github/actions/perry/actions/cache@v4`
-  # blocks (replaced by `./.github/actions/perry/Swatinem/rust-cache@v2`, which handles target/
-  # pruning intelligently and avoids the disk-pressure issue that
-  # required the manual simulator-runtime wipe + cache=registry-only
-  # workaround). Each downstream job below builds in parallel directly.
-  cargo-test:
+  windows-check:
     needs: plan
-    if: fromJSON(needs.plan.outputs.plan).jobs.cargo_test
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'windows-check')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository (inline git)
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ github.sha }}
+          CHECKOUT_DEPTH: "1"
+          CHECKOUT_TOKEN: ${{ github.token }}
+          CHECKOUT_PERSIST_CREDENTIALS: "true"
+        run: |
+          set -euo pipefail
+          git init
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
+          if [[ "$CHECKOUT_DEPTH" == "0" ]]; then
+            git -c http.https://github.com/.extraheader="$auth_header" fetch --force --tags origin
+            git checkout --force --detach "$CHECKOUT_REF"
+          else
+            git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
+            git checkout --force --detach FETCH_HEAD
+          fi
+          if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
+            git config http.https://github.com/.extraheader "$auth_header"
+          fi
+      - name: Install Rust toolchain
+        run: rustup toolchain install nightly-2026-11-15 --profile minimal
+      - uses: ./.github/actions/setup-llvm23
+      - uses: ./.github/actions/perry-rust-cache
+        with:
+          key: windows-check
+          save: "true"
+      - name: Install cargo-xwin for Windows type-check
+        run: |
+          asset=cargo-xwin-v0.23.0.x86_64-unknown-linux-musl.tar.gz
+          url="https://github.com/rust-cross/cargo-xwin/releases/download/v0.23.0/$asset"
+          curl --fail --location --retry 3 "$url" --output "$RUNNER_TEMP/$asset"
+          echo "74a216f64f10ea81c909f02d6b1a84cd0fda8de4c87ee52fe63ba76ab2392b75  $RUNNER_TEMP/$asset" \
+            | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/cargo-xwin-bin"
+          tar -xzf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP/cargo-xwin-bin"
+          echo "$RUNNER_TEMP/cargo-xwin-bin" >> "$GITHUB_PATH"
+          # cargo-xwin 0.23.0 finds no x86_64 headers in the newest SDK, Win11SDK_10.0.26100.
+          echo "XWIN_SDK_VERSION=10.0.22621" >> "$GITHUB_ENV"
+
+      - name: Restore cargo-xwin MSVC sysroot
+        uses: ./.github/actions/perry/actions/cache/restore # v6
+        with:
+          path: ~/.cache/cargo-xwin
+          key: cargo-xwin-${{ runner.os }}-0.23.0-sdk10.0.22621
+
+      - name: Type-check Windows runtime and stdlib
+        env:
+          # Inside target/ so the cache family keeps the Windows dependencies.
+          CARGO_TARGET_DIR: target/windows-typecheck
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          export PATH="$LLVM_SYS_231_PREFIX/bin:$PATH"
+          # cc-rs archives the Windows C objects with `llvm-lib` (cargo-xwin
+          # sets AR to it) and resolves it through PATH. Fail here, naming the
+          # directory, rather than inside psm/ring/zstd-sys's build scripts.
+          if ! command -v llvm-lib >/dev/null; then
+            echo "::error::llvm-lib is not on PATH (LLVM_SYS_231_PREFIX=${LLVM_SYS_231_PREFIX:-unset})"
+            ls -1 "${LLVM_SYS_231_PREFIX:-/usr/lib/llvm-23}/bin"
+            exit 1
+          fi
+          # perry-stdlib's `crypto` feature pulls openssl-sys, whose vendored
+          # build cannot configure OpenSSL for windows-msvc on a Linux host.
+          # `check` only needs headers and import libraries to exist, so point
+          # the build at the host headers and an empty COFF archive; nothing
+          # links it.
+          stub="$RUNNER_TEMP/openssl-stub"
+          mkdir -p "$stub/include/openssl" "$stub/lib"
+          cp /usr/include/openssl/*.h "$stub/include/openssl/"
+          if [ -d /usr/include/x86_64-linux-gnu/openssl ]; then
+            cp /usr/include/x86_64-linux-gnu/openssl/*.h "$stub/include/openssl/"
+          fi
+          echo 'int perry_openssl_stub;' > "$stub/stub.c"
+          clang --target=x86_64-pc-windows-msvc -c "$stub/stub.c" -o "$stub/stub.obj"
+          llvm-lib "/out:$stub/lib/libssl.lib" "$stub/stub.obj"
+          cp "$stub/lib/libssl.lib" "$stub/lib/libcrypto.lib"
+          export OPENSSL_NO_VENDOR=1
+          export X86_64_PC_WINDOWS_MSVC_OPENSSL_DIR="$stub"
+          export X86_64_PC_WINDOWS_MSVC_OPENSSL_LIB_DIR="$stub/lib"
+          export X86_64_PC_WINDOWS_MSVC_OPENSSL_INCLUDE_DIR="$stub/include"
+          export X86_64_PC_WINDOWS_MSVC_OPENSSL_LIBS=libssl:libcrypto
+          cargo xwin check -p perry-runtime -p perry-stdlib --target x86_64-pc-windows-msvc
+
+      - name: Save cargo-xwin MSVC sysroot (main-line runs only)
+        if: always() && github.event_name != 'pull_request'
+        uses: ./.github/actions/perry/actions/cache/save # v6
+        with:
+          path: ~/.cache/cargo-xwin
+          key: cargo-xwin-${{ runner.os }}-0.23.0-sdk10.0.22621
+
+  # Unit tests. On a pull request a leg is a group of changed crates and the crates that use them.
+  cargo-test:
+    name: cargo-test (${{ matrix.shard }})
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'cargo-test')
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(fromJSON(needs.plan.outputs.plan).cargo_test_scope == 'pr' && '["runtime","compiler","libraries","analysis","extensions","components","stdlib"]' || '["full"]') }}
+        include: ${{ fromJSON(needs.plan.outputs.plan).cargo_test.legs }}
     # The test scope filters out the platform UI crates, so what remains is
     # platform-independent logic and codegen that runs identically on Linux.
     runs-on: ubuntu-latest
-    # The token lists the PR's files.
-    permissions:
-      contents: read
-      pull-requests: read
     # Use lane-sized job bounds: PR-scoped unit tests must fit the 30-minute
     # required-gate budget; full workspace runs get 120 minutes. The latter
     # leaves headroom above the measured 90-103-minute cold-cache baseline.
     # Perry's large integration inventory is isolated in the eight-shard slow
     # lane, with its own 120-minute cap per shard.
-    timeout-minutes: ${{ fromJSON(needs.plan.outputs.plan).cargo_test_scope == 'pr' && 30 || fromJSON(needs.plan.outputs.plan).tier == 'pr' && 180 || 120 }}
+    timeout-minutes: ${{ fromJSON(needs.plan.outputs.plan).cargo_test.scope == 'pr' && 30 || fromJSON(needs.plan.outputs.plan).tier == 'pr' && 180 || 120 }}
     env:
       CARGO_INCREMENTAL: "0"
     steps:
@@ -1627,11 +1509,7 @@ jobs:
           # test builds accumulated in target/debug.
           CARGO_PROFILE_TEST_DEBUG: "0"
           CARGO_PROFILE_DEV_DEBUG: "0"
-          # Complete, expected-head-pinned PR changed-file list for crate scope.
-          GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PACKAGES: ${{ matrix.packages }}
         run: |
           (
             while sleep 60; do
@@ -1647,14 +1525,7 @@ jobs:
           # whole workspace (~90 min). Release tags, the nightly cron, and
           # workflow_dispatch run the FULL workspace as the safety net. See
           # scripts/ci/ci_test_scope.py for the rules.
-          if [ "${{ fromJSON(needs.plan.outputs.plan).cargo_test_scope }}" = "pr" ]; then
-            changed_files="$(python3 scripts/ci/ci_pr_files.py "$REPOSITORY" "$PR_NUMBER" \
-              --expected-head "$PR_HEAD_SHA")"
-            echo "Changed files in PR:"; printf '%s\n' "$changed_files"
-            scope="$(printf '%s\n' "$changed_files" | python3 scripts/ci/ci_test_scope.py --shard "${{ matrix.shard }}")"
-          else
-            scope="$(python3 scripts/ci/ci_test_scope.py --full </dev/null)"
-          fi
+          scope="$(tr ' ' '\n' <<< "$PACKAGES")"
           echo "Packages in test scope:"; printf '%s\n' "$scope"
           if [ -z "$scope" ]; then
             echo "No crates affected by this diff — nothing to test."
@@ -1665,7 +1536,7 @@ jobs:
           # `panic-abort-tests` (.cargo/config.toml) gives every test its own
           # process, so no test sees another's process-global state.
 
-          if [ "${{ fromJSON(needs.plan.outputs.plan).cargo_test_scope }}" != "pr" ]; then
+          if [ "${{ fromJSON(needs.plan.outputs.plan).cargo_test.scope }}" != "pr" ]; then
             # ---- Full workspace run: main sweep / release / nightly ----
             # Main sweeps cover the full unit-test inventory and other package
             # suites. Perry's large integration inventory is the slow lane:
@@ -1722,7 +1593,7 @@ jobs:
             # disk doesn't exhaust mid-job.
             export CARGO_BUILD_JOBS=1
             for package in $(printf '%s\n' "$scope" | grep -vx 'perry-runtime'); do
-              if [ "$package" = "perry" ] && [ "${{ needs.plan.outputs.plan.tier }}" != "pr" ]; then
+              if [ "$package" = "perry" ] && [ "${{ needs.plan.outputs.tier }}" != "pr" ]; then
                 # Keep Perry's bin/unit tests in the full workspace lane. Its
                 # large integration inventory runs separately on the full tier.
                 echo "::group::cargo test --bins -p perry"
@@ -1828,9 +1699,8 @@ jobs:
   # so one failed, timed-out, or cancelled shard blocks a release.
   # ---------------------------------------------------------------------------
   cargo-test-perry:
-    name: cargo-test-perry
     needs: plan
-    if: fromJSON(needs.plan.outputs.plan).jobs.cargo_test_perry
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'cargo-test-perry')
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -1969,12 +1839,6 @@ jobs:
   # scripts/ci/ci_e2e_scope.py — diff-named suites capped at 12; the perry-codegen
   # source map added in #7708 is uncapped and in-process).
   #
-  # Cost: PRs that touch no integration suite — the large majority — finish in
-  # ~20-30s of checkout + scope computation and never install a toolchain or
-  # build anything (the scope step parses Cargo.toml directly, no `cargo
-  # metadata`). Only a PR that adds or edits a suite pays the build, and it pays
-  # it in PARALLEL with `cargo-test`, which is the longer pole anyway.
-  #
   # NOT covered: a source change that regresses an *existing* suite the diff
   # doesn't name (#6037 class). There is no coverage data to map that with, and
   # a crate-level map (perry-codegen -> all of perry's suites) is precisely the
@@ -1983,7 +1847,7 @@ jobs:
   # ---------------------------------------------------------------------------
   e2e-scoped:
     needs: plan
-    if: fromJSON(needs.plan.outputs.plan).jobs.e2e_scoped
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'e2e-scoped')
     # PR-only: tags / nightly / workflow_dispatch already run every suite in the
     # full `cargo-test` path.
     runs-on: ubuntu-latest
@@ -2221,11 +2085,10 @@ jobs:
   # --release would be far too slow for per-PR CI.
   # ---------------------------------------------------------------------------
   windows-build:
-    # Sweep/full-tier only. Chained behind `check` so a sweep's fan-out does
-    # not take every runner slot the moment a merge lands -- PR gates share
-    # the same 20-slot pool.
     needs: [plan, check]
-    if: fromJSON(needs.plan.outputs.plan).jobs.windows_build
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.check.result != 'failure' && contains(fromJSON(needs.plan.outputs.jobs), 'windows-build') }}
+    # Chained behind `check` so a sweep does not take every runner slot the moment
+    # a merge lands. A change of the Windows UI alone has no `check` to wait for.
     runs-on: windows-latest
     # Cold Windows builds are slow, and this workflow never runs on pushes to
     # main, so rust-cache only saves on the nightly cron (github.ref is
@@ -2277,7 +2140,7 @@ jobs:
           python scripts/check/check_thread_locals.py --self-test
           python scripts/check/check_thread_locals.py
           python -m unittest discover -s tests/tooling/infrastructure -p 'test*gc_ratchet.py' -v
-          python benchmarks/gc_ratchet/gc_ratchet.py validate --scope structural
+          python benchmarks/gates/gc_ratchet/gc_ratchet.py validate --scope structural
 
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
@@ -2386,11 +2249,10 @@ jobs:
   # execute an ARM binary, so keep a focused native job that proves the
   # compiler, runtime ABI, final linker, and advertised target all agree.
   windows-arm64-build:
-    # Sweep/full-tier only. Chained behind `check` so a sweep's fan-out does
-    # not take every runner slot the moment a merge lands -- PR gates share
-    # the same 20-slot pool.
     needs: [plan, check]
-    if: fromJSON(needs.plan.outputs.plan).jobs.windows_arm64_build
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'windows-arm64-build')
+    # Chained behind `check` so a sweep does not take every runner slot the moment
+    # a merge lands. A change of the Windows UI alone has no `check` to wait for.
     runs-on: windows-11-arm
     timeout-minutes: 75
     steps:
@@ -2512,13 +2374,10 @@ jobs:
   # covered. fail-fast:false preserves evidence from all shards after a red.
   gc-stress-shard:
     name: gc-stress matrix (${{ matrix.shard }}/${{ fromJSON(needs.plan.outputs.plan).gc_stress.total }})
+    needs: [plan, gap-suite-build]
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'gc-stress')
     # The gap-suite build is this matrix's compiler and archives
     # (ci_plan.py self-test: gc_stress runs on the gap_suite tiers).
-    needs: [plan, gap-suite-build]
-    if: >-
-      always() &&
-      fromJSON(needs.plan.outputs.plan).jobs.gc_stress &&
-      needs.gap-suite-build.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -2610,7 +2469,7 @@ jobs:
   # appears exactly once, then applies liveness to the reconstructed corpus.
   gc-stress:
     needs: [plan, gap-suite-build, gc-stress-shard]
-    if: ${{ always() && fromJSON(needs.plan.outputs.plan).jobs.gc_stress }}
+    if: always() && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.jobs), 'gc-stress')
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -2727,11 +2586,10 @@ jobs:
   # Fails when hot-loop structural contracts regress.
   # ---------------------------------------------------------------------------
   compiler-output-regression:
-    # Sweep/full-tier only. Chained behind `check` so a sweep's fan-out does
-    # not take every runner slot the moment a merge lands -- PR gates share
-    # the same 20-slot pool.
     needs: [plan, check]
-    if: fromJSON(needs.plan.outputs.plan).jobs.compiler_output_regression
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'compiler-output-regression')
+    # Chained behind `check` so a sweep does not take every runner slot the moment
+    # a merge lands. A change of the Windows UI alone has no `check` to wait for.
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -2929,7 +2787,7 @@ jobs:
   #
   # Counts, per workload and PER REPRESENTATION, how many values got each
   # unboxed representation, and compares each count against a ratcheted floor
-  # (benchmarks/repsel_census/baseline.json).
+  # (benchmarks/gates/repsel_census/baseline.json).
   #
   # Why this job exists: #7034 discovered by hand-instrumenting the compiler
   # that `Ptr<Shape>` promotes NOTHING on `batch.ts` — the object-heavy
@@ -2964,11 +2822,10 @@ jobs:
   # follow-up is skipped.
   # ---------------------------------------------------------------------------
   repsel-census:
-    # Sweep/full-tier only. Chained behind `check` so a sweep's fan-out does
-    # not take every runner slot the moment a merge lands -- PR gates share
-    # the same 20-slot pool.
     needs: [plan, check]
-    if: fromJSON(needs.plan.outputs.plan).jobs.repsel_census
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'repsel-census')
+    # Chained behind `check` so a sweep does not take every runner slot the moment
+    # a merge lands. A change of the Windows UI alone has no `check` to wait for.
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -3126,11 +2983,10 @@ jobs:
   # the lighter report/unit and compiler-output structural gates above.
   # ---------------------------------------------------------------------------
   native-abi-evidence-packet:
-    # Sweep/full-tier only. Chained behind `check` so a sweep's fan-out does
-    # not take every runner slot the moment a merge lands -- PR gates share
-    # the same 20-slot pool.
     needs: [plan, check]
-    if: fromJSON(needs.plan.outputs.plan).jobs.native_abi_evidence_packet
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'native-abi-evidence-packet')
+    # Chained behind `check` so a sweep does not take every runner slot the moment
+    # a merge lands. A change of the Windows UI alone has no `check` to wait for.
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -3207,7 +3063,7 @@ jobs:
   # ~10 min per shard -- ~50 min of pure redundant compute per run).
   gap-suite-build:
     needs: plan
-    if: fromJSON(needs.plan.outputs.plan).jobs.gap_suite
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'gap-suite-build')
     runs-on: ubuntu-latest
     outputs:
       attempt: ${{ github.run_attempt }}
@@ -3277,7 +3133,7 @@ jobs:
   # runner so the shards wait for the longer of the two builds, not their sum.
   gap-suite-build-instr:
     needs: plan
-    if: fromJSON(needs.plan.outputs.plan).jobs.gap_suite
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'gap-suite-build-instr')
     runs-on: ubuntu-latest
     # A hang bound well above a cold build of the instrumented graph.
     timeout-minutes: 60
@@ -3337,7 +3193,7 @@ jobs:
 
   gap-suite:
     needs: [plan, gap-suite-build, gap-suite-build-instr]
-    if: fromJSON(needs.plan.outputs.plan).gap.run
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'gap-suite')
     # Diffs compiled programs against Node: a PR that can move every program runs
     # the language folders, the other tiers every folder but node-suite (the
     # full tier's `parity` job has it). The tests/parity/snapshots/linux-fast/
@@ -3446,16 +3302,8 @@ jobs:
   #
   # Linux reuses gap-suite-build's archives.
   gc-call-effects-linux:
-    needs: [plan, gap-suite-build, gap-suite-build-instr, lint]
-    if: >-
-      always() && needs.plan.result == 'success' &&
-      (needs.lint.result == 'success' ||
-       (needs.lint.result == 'failure' &&
-        fromJSON(needs.plan.outputs.plan).jobs.gap_suite &&
-        needs.lint.outputs.formatting == 'failure')) &&
-      fromJSON(needs.plan.outputs.plan).jobs.gc_call_effects &&
-      (needs.gap-suite-build.result == 'success' || needs.gap-suite-build.result == 'skipped') &&
-      (needs.gap-suite-build-instr.result == 'success' || needs.gap-suite-build-instr.result == 'skipped')
+    needs: [plan, gap-suite-build, gap-suite-build-instr]
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'gc-call-effects-linux')
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -3483,30 +3331,16 @@ jobs:
           fi
       - uses: ./.github/actions/setup-llvm23
       - name: Download the shared fast-mode build
-        if: needs.lint.result == 'success'
         uses: ./.github/actions/perry/actions/download-artifact # v8
         with:
           name: gap-suite-fast-build
           path: target/release
       - name: Download the instrumented build
-        if: needs.lint.result == 'success'
         uses: ./.github/actions/perry/actions/download-artifact # v8
         with:
           name: gap-suite-instr-build
           path: target/release
       # With lint failed there is no shared build to download, so build here.
-      - name: Install Rust toolchain
-        if: needs.lint.result == 'failure'
-        run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/perry-rust-cache
-        if: needs.lint.result == 'failure'
-        with:
-          key: gap-suite-build
-      - name: Build runtime archives
-        if: needs.lint.result == 'failure'
-        run: |
-          cargo build-perry --release
-          scripts/gc_call_effects/sidecars.sh target/release
       - name: Sidecars, analyzer self-test and pinned facts
         run: |
           scripts/gc_call_effects/sidecars.sh target/release
@@ -3529,13 +3363,8 @@ jobs:
   # Both legs analyze native archives. Vendored OpenSSL requires nmake
   # and the MSVC toolchain when targeting Windows.
   gc-call-effects:
-    needs: [plan, lint]
-    if: >-
-      fromJSON(needs.plan.outputs.plan).jobs.gc_call_effects &&
-      (needs.lint.result == 'success' ||
-       (needs.lint.result == 'failure' &&
-        fromJSON(needs.plan.outputs.plan).jobs.gap_suite &&
-        needs.lint.outputs.formatting == 'failure'))
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'gc-call-effects')
     strategy:
       fail-fast: false
       matrix:
@@ -3598,7 +3427,7 @@ jobs:
   # in auto mode against tests/parity/snapshots/linux-auto/. PR tier only.
   parity-scoped:
     needs: [plan, gap-suite-build, gap-suite-build-instr]
-    if: fromJSON(needs.plan.outputs.plan).jobs.parity_scoped
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'parity-scoped')
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
@@ -3713,11 +3542,11 @@ jobs:
   # its verdict; parity.py exits 2 on a shard that ran no case.
   # ---------------------------------------------------------------------------
   parity:
+    needs: [plan, check, gap-suite-build, gap-suite-build-instr]
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'parity')
     # Chained behind `check` so a full run's fan-out does not take every runner
     # slot at once; PR gates share the same 20-slot pool. Every tier that runs
     # parity runs gap-suite-build (ci_plan.py self-test), whose build it links.
-    needs: [plan, check, gap-suite-build, gap-suite-build-instr]
-    if: fromJSON(needs.plan.outputs.plan).jobs.parity
     strategy:
       fail-fast: false
       matrix:
@@ -3805,12 +3634,12 @@ jobs:
   # against tests/compat/test262/baseline.json.
   # ---------------------------------------------------------------------------
   test262:
+    needs: [plan, check, gap-suite-build]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.gap-suite-build.result == 'success' && contains(fromJSON(needs.plan.outputs.jobs), 'test262') }}
     # Every tier that runs test262 runs gap-suite-build (ci_plan.py
     # self-test), whose build it links: the release's package graph. Only
     # the plan and that build gate it; a failed `check` orders it but
     # cannot skip it.
-    needs: [plan, check, gap-suite-build]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.gap-suite-build.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs.test262 }}
     strategy:
       fail-fast: false
       matrix:
@@ -3879,10 +3708,7 @@ jobs:
 
   test262-aggregate:
     needs: [plan, test262]
-    if: >-
-      ${{ !cancelled()
-          && fromJSON(needs.plan.outputs.plan).jobs.test262
-          && contains(fromJSON('["success", "failure"]'), needs.test262.result) }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.jobs), 'test262') && contains(fromJSON('["success", "failure"]'), needs.test262.result) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -3927,11 +3753,10 @@ jobs:
   # ---------------------------------------------------------------------------
   compile-smoke:
     name: compile-smoke (${{ matrix.shard }}/4)
-    # Sweep/full-tier only. Chained behind `check` so a sweep's fan-out does
-    # not take every runner slot the moment a merge lands -- PR gates share
-    # the same 20-slot pool.
     needs: [plan, check]
-    if: fromJSON(needs.plan.outputs.plan).jobs.compile_smoke
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'compile-smoke')
+    # Chained behind `check` so a sweep does not take every runner slot the moment
+    # a merge lands. A change of the Windows UI alone has no `check` to wait for.
     # The unsharded current-head job ran into the hosted six-hour limit while
     # still compiling (run36914319295). Every top-level test stays assigned
     # exactly once; each shard retains the default auto-optimize path.
@@ -4338,11 +4163,10 @@ jobs:
   # entries for the workflow).
   # ---------------------------------------------------------------------------
   harmonyos-smoke:
-    # Sweep/full-tier only. Chained behind `check` so a sweep's fan-out does
-    # not take every runner slot the moment a merge lands -- PR gates share
-    # the same 20-slot pool.
     needs: [plan, check]
-    if: fromJSON(needs.plan.outputs.plan).jobs.harmonyos_smoke
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'harmonyos-smoke')
+    # Chained behind `check` so a sweep does not take every runner slot the moment
+    # a merge lands. A change of the Windows UI alone has no `check` to wait for.
     # Aspirational smoke (informational) — must not block package publish.
     # release-packages await-tests keys on this workflow's run conclusion;
     # continue-on-error keeps a red result here from failing it (same as
@@ -4409,11 +4233,10 @@ jobs:
   # default. Opt-in via the `run-extended-tests` label.
   # ---------------------------------------------------------------------------
   drizzle-mysql-smoke:
-    # Sweep/full-tier only. Chained behind `check` so a sweep's fan-out does
-    # not take every runner slot the moment a merge lands -- PR gates share
-    # the same 20-slot pool.
     needs: [plan, check]
-    if: fromJSON(needs.plan.outputs.plan).jobs.drizzle_mysql_smoke
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'drizzle-mysql-smoke')
+    # Chained behind `check` so a sweep does not take every runner slot the moment
+    # a merge lands. A change of the Windows UI alone has no `check` to wait for.
     # Release-publish decoupling (see `parity` above): aspirational extended
     # suite, informational only — does not block package publishing.
     runs-on: ubuntu-latest
@@ -4525,11 +4348,10 @@ jobs:
   # `run-extended-tests` label or workflow dispatch.
   # ---------------------------------------------------------------------------
   ink-link-smoke:
-    # Sweep/full-tier only. Chained behind `check` so a sweep's fan-out does
-    # not take every runner slot the moment a merge lands -- PR gates share
-    # the same 20-slot pool.
     needs: [plan, check]
-    if: fromJSON(needs.plan.outputs.plan).jobs.ink_link_smoke
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'ink-link-smoke')
+    # Chained behind `check` so a sweep does not take every runner slot the moment
+    # a merge lands. A change of the Windows UI alone has no `check` to wait for.
     # Aspirational smoke (informational) — see harmonyos-smoke. Does not block publish.
     runs-on: ubuntu-latest
     steps:
@@ -4601,11 +4423,10 @@ jobs:
   # progress. Gated to tag pushes + opt-in, matching the named package smokes.
   # ---------------------------------------------------------------------------
   effect-basic-smoke:
-    # Sweep/full-tier only. Chained behind `check` so a sweep's fan-out does
-    # not take every runner slot the moment a merge lands -- PR gates share
-    # the same 20-slot pool.
     needs: [plan, check]
-    if: fromJSON(needs.plan.outputs.plan).jobs.effect_basic_smoke
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'effect-basic-smoke')
+    # Chained behind `check` so a sweep does not take every runner slot the moment
+    # a merge lands. A change of the Windows UI alone has no `check` to wait for.
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository (inline git)
@@ -4686,11 +4507,10 @@ jobs:
   # demand. PR authors and maintainers can both apply labels.
   # ---------------------------------------------------------------------------
   doc-tests:
-    # Sweep/full-tier only. Chained behind `check` so a sweep's fan-out does
-    # not take every runner slot the moment a merge lands -- PR gates share
-    # the same 20-slot pool.
     needs: [plan, check]
-    if: fromJSON(needs.plan.outputs.plan).jobs.doc_tests
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'doc-tests')
+    # Chained behind `check` so a sweep does not take every runner slot the moment
+    # a merge lands. A change of the Windows UI alone has no `check` to wait for.
     # #8468: an explicit cap. Without one this job inherited GitHub's 360-min
     # default, so when the Windows leg stalled in the LLVM download it burned
     # six hours before being cancelled — having run ZERO doc-tests — and a
@@ -5009,11 +4829,10 @@ jobs:
   # Binary size tracking (main branch only)
   # ---------------------------------------------------------------------------
   binary-size:
-    # Sweep/full-tier only. Chained behind `check` so a sweep's fan-out does
-    # not take every runner slot the moment a merge lands -- PR gates share
-    # the same 20-slot pool.
     needs: [plan, check]
-    if: fromJSON(needs.plan.outputs.plan).jobs.binary_size
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'binary-size')
+    # Chained behind `check` so a sweep does not take every runner slot the moment
+    # a merge lands. A change of the Windows UI alone has no `check` to wait for.
     strategy:
       fail-fast: false
       matrix:
@@ -5077,7 +4896,7 @@ jobs:
       # What users ship is the dead-stripped LINKED program, not the archive:
       # compile a few small fixtures through the real pipeline, prove each
       # binary still produces its expected output, and fail if its stripped
-      # size exceeds benchmarks/runtime_size_budget/budget.json. Between the
+      # size exceeds benchmarks/size/budget.json. Between the
       # July and September size campaigns a small program's size regrew by
       # ~50% (4.7 -> 7.1 MB) with no signal anywhere.
       - name: Runtime link absence (HWS)
@@ -5137,7 +4956,6 @@ jobs:
           name: binary-sizes-${{ matrix.os }}
           path: /tmp/sizes.md
 
-
   # ---------------------------------------------------------------------------
   # security-audit: cargo-audit / cargo-deny / supply-chain soak gate / agent +
   # skills scans, inlined here. In
@@ -5153,11 +4971,10 @@ jobs:
   # its own rust-cache key: they compile different units, and one shared key
   # would hold whichever job saved first.
   wasi-native:
-    name: wasi-native
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'wasi-native')
     permissions:
       contents: read
-    needs: plan
-    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs.wasi_execution
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -5208,11 +5025,10 @@ jobs:
   # The component-model unit tests (scripts/wasi/component_unit_tests.sh): their own
   # cargo test build, beside wasi-native's codegen and link-argument tests.
   wasi-component-units:
-    name: wasi-component-units
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'wasi-component-units')
     permissions:
       contents: read
-    needs: plan
-    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs.wasi_execution
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -5253,11 +5069,10 @@ jobs:
       run: ./scripts/wasi/component_unit_tests.sh
 
   wasi-execution:
-    name: wasi-execution
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'wasi-execution')
     permissions:
       contents: read
-    needs: plan
-    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs.wasi_execution
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -5333,17 +5148,15 @@ jobs:
         path: target/wasi-validation/
       if: always()
 
-
   # The preview 1 flavour of wasi-execution: its own runtime build and suites,
   # on its own runner beside the preview 2 ones.
   wasi-execution-p1:
-    name: wasi-execution-p1
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'wasi-execution-p1')
     permissions:
       contents: read
-    needs: plan
     outputs:
       kit_attempt: ${{ steps.kit_upload.outcome == 'success' && github.run_attempt || '' }}
-    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs.wasi_execution
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -5451,14 +5264,11 @@ jobs:
   # Once the preview 1 kit exists, the reference host and the two web jobs
   # can consume it independently. None needs the other runners' test results.
   wasi-p1-host:
-    name: wasi-p1-host
+    needs: [plan, wasi-execution-p1]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.jobs), 'wasi-p1-host') && needs.wasi-execution-p1.outputs.kit_attempt != '' }}
     permissions:
       contents: read
-    needs: [plan, wasi-execution-p1]
     # A failed evidence upload does not invalidate a successfully published kit.
-    if: >-
-      !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs.wasi_execution &&
-      needs.wasi-execution-p1.outputs.kit_attempt != ''
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -5555,12 +5365,11 @@ jobs:
   # built. A needs entry of the gate: when the plan selects it, anything but
   # success fails the gate, a skipped run (no wasip1 kit) included.
   web-runtime-browser:
-    name: web-runtime-browser
+    needs: [plan, wasi-execution-p1]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.jobs), 'web-runtime-browser') && contains(fromJSON('["success", "failure"]'), needs.wasi-execution-p1.result) }}
     permissions:
       contents: read
-    needs: [plan, wasi-execution-p1]
     # Runs after a failed wasip1 suite too, never after a skipped one; a missing kit fails the download.
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.wasi-execution-p1.result == 'success' || needs.wasi-execution-p1.result == 'failure') && fromJSON(needs.plan.outputs.plan).jobs.web_runtime_browser }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -5640,7 +5449,7 @@ jobs:
         if not ran:
             sys.exit("::error::the web-runtime suite ran no tests")
         PY
-    # Gzip size of the shipped bundles against benchmarks/web_runtime_size_budget/.
+    # Gzip size of the shipped bundles against benchmarks/gates/web_runtime_size_budget/.
     - name: web-runtime bundle size budget
       if: ${{ !cancelled() }}
       shell: bash
@@ -5649,17 +5458,15 @@ jobs:
         chmod +x target/web-runtime-kit/perry
         PERRY_RUNTIME_DIR="$PWD/target/web-runtime-kit" python3 scripts/check/web_runtime_size_budget.py --check --perry target/web-runtime-kit/perry
 
-
   # Every docs example whose banner lists `web`, compiled with the compiler and
   # archive that wasi-execution-p1 builds. Compile only: no browser runs, so no
   # Playwright. A needs entry of the gate, like web-runtime-browser.
   web-doc-examples:
-    name: web-doc-examples
+    needs: [plan, wasi-execution-p1]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.jobs), 'web-doc-examples') && contains(fromJSON('["success", "failure"]'), needs.wasi-execution-p1.result) }}
     permissions:
       contents: read
-    needs: [plan, wasi-execution-p1]
     # Runs after a failed wasip1 suite too, never after a skipped one; a missing kit fails the download.
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.wasi-execution-p1.result == 'success' || needs.wasi-execution-p1.result == 'failure') && fromJSON(needs.plan.outputs.plan).jobs.web_doc_examples }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -5719,11 +5526,10 @@ jobs:
         PY
 
   wasi-components:
-    name: wasi-components
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'wasi-components')
     permissions:
       contents: read
-    needs: plan
-    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs.wasi_execution
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -5788,13 +5594,14 @@ jobs:
           target/component-validation/**/*.component.wasm
           target/component-validation/source-revision.txt
       if: always()
+
   apple-ui-check:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'apple-ui-check')
     # No other job builds tvOS, visionOS or watchOS, and their geisterhand
     # modules reach into the iOS crate's sources, so an iOS-side change can
     # break them unseen (#16383). `build-std` in .cargo/config.toml rebuilds
     # std for the simulator targets from rust-src, so no target is installed.
-    needs: [plan]
-    if: fromJSON(needs.plan.outputs.plan).jobs.apple_ui_check
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -5826,6 +5633,8 @@ jobs:
         with:
           key: apple-ui-check
           save: "true"
+      - name: Check the AppKit backend
+        run: cargo check --locked -p perry-ui-macos
       - name: Check the UIKit backends with and without geisterhand
         run: |
           set -euxo pipefail
@@ -5835,21 +5644,77 @@ jobs:
             cargo check --locked --target "$target" -p "$crate"
             cargo check --locked --target "$target" -p "$crate" --features geisterhand
           done
+
+  ui-check:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'ui-check')
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [gtk4, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository (inline git)
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ github.sha }}
+          CHECKOUT_DEPTH: "1"
+          CHECKOUT_TOKEN: ${{ github.token }}
+          CHECKOUT_PERSIST_CREDENTIALS: "true"
+        run: |
+          set -euo pipefail
+          git init
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
+          if [[ "$CHECKOUT_DEPTH" == "0" ]]; then
+            git -c http.https://github.com/.extraheader="$auth_header" fetch --force --tags origin
+            git checkout --force --detach "$CHECKOUT_REF"
+          else
+            git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
+            git checkout --force --detach FETCH_HEAD
+          fi
+          if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
+            git config http.https://github.com/.extraheader "$auth_header"
+          fi
+      - name: Install Rust toolchain
+        run: rustup toolchain install nightly-2026-11-15 --profile minimal
+      - name: Check perry-ui-gtk4
+        if: matrix.platform == 'gtk4'
+        run: |
+          sudo apt-get update || echo "::warning::apt-get update failed; the install below is the real gate"
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libpulse-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libwebkitgtk-6.0-dev libshumate-dev
+          cargo check --locked -p perry-ui-gtk4
+      - name: Check perry-ui-android
+        if: matrix.platform == 'android'
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-linux-android
+          ndk="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          tools="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export ANDROID_NDK_HOME="$ndk" ANDROID_NDK_ROOT="$ndk" ANDROID_NDK="$ndk"
+          export CC_aarch64_linux_android="$tools/aarch64-linux-android24-clang"
+          export CXX_aarch64_linux_android="$tools/aarch64-linux-android24-clang++"
+          export AR_aarch64_linux_android="$tools/llvm-ar" RANLIB_aarch64_linux_android="$tools/llvm-ranlib"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+          cargo check --locked --target aarch64-linux-android -p perry-ui-android
+
   gate:
+    # Branch protection requires `pr-gate`, and the release waits for `full-suite-gate`.
     name: ${{ github.event_name == 'pull_request' && 'pr-gate' || (needs.plan.outputs.tier == 'full' && 'full-suite-gate' || 'main-gate') }}
-    if: always() && (github.event_name == 'pull_request' || needs.route.outputs.run_core == 'true')
+    if: always() && (needs.plan.result != 'success' || needs.plan.outputs.tier != '')
     needs:
-      - route
       - plan
       - lint
-      - tokio-ban
+      - docs
       - check
       - clippy
       - warnings
+      - windows-check
       - cargo-test
       - cargo-test-perry
       - e2e-scoped
-      - parity-scoped
       - windows-build
       - windows-arm64-build
       - gc-stress
@@ -5861,6 +5726,7 @@ jobs:
       - gap-suite
       - gc-call-effects-linux
       - gc-call-effects
+      - parity-scoped
       - parity
       - compile-smoke
       - harmonyos-smoke
@@ -5869,76 +5735,44 @@ jobs:
       - effect-basic-smoke
       - doc-tests
       - binary-size
-      - security-audit
       - wasi-native
       - wasi-component-units
       - wasi-execution
       - wasi-execution-p1
       - wasi-p1-host
-      - wasi-components
       - web-runtime-browser
       - web-doc-examples
+      - wasi-components
       - apple-ui-check
+      - ui-check
+      - security-audit
+      - security-audit-soak
+      - security-audit-config
+      - zizmor
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # A planned job that is skipped is red too: something it needs did not pass.
       - name: Require the plan and every planned job to have passed
         env:
           NEEDS: ${{ toJSON(needs) }}
-          TIER: ${{ needs.plan.outputs.tier }}
         run: |
           set -euo pipefail
-          echo "tier: ${TIER:-<plan did not run>}"
-          echo "$NEEDS" | jq -r 'to_entries[] | "  \(.key): \(.value.result)"'
-          plan_result="$(echo "$NEEDS" | jq -r '.plan.result')"
-          route_result="$(echo "$NEEDS" | jq -r '.route.result')"
-          if [ "$route_result" != "success" ]; then
-            echo "::error::the suite routing job did not succeed ($route_result)."
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          bad="$(jq -r '
+            ((.plan.outputs.jobs // "") | if . == "" then [] else fromjson end) as $planned
+            | . as $needs
+            | [($planned + ["plan"])[] | select($needs[.] and $needs[.].result != "success")]
+              + [to_entries[] | select(.value.result | IN("failure", "cancelled")) | .key]
+            | unique | join(" ")' <<< "$NEEDS")"
+          if [[ -n "$bad" ]]; then
+            echo "::error::did not pass: $bad"
             exit 1
           fi
-          if [ "$plan_result" != "success" ]; then
-            echo "::error::the plan job did not succeed ($plan_result); nothing below it ran, so this is a red run, not a green one."
-            exit 1
-          fi
-          tokio_result="$(echo "$NEEDS" | jq -r '.["tokio-ban"].result')"
-          if [ "$tokio_result" != "success" ]; then
-            echo "::error::the mandatory no-Tokio gate did not pass ($tokio_result)."
-            exit 1
-          fi
-          parity_planned="$(echo "$NEEDS" | jq -r '.plan.outputs.plan | fromjson | .jobs.parity_scoped')"
-          parity_result="$(echo "$NEEDS" | jq -r '.["parity-scoped"].result')"
-          if [ "$parity_planned" = "true" ] && [ "$parity_result" != "success" ]; then
-            echo "::error::planned parity-scoped did not pass ($parity_result)."
-            exit 1
-          fi
-          wasi_planned="$(echo "$NEEDS" | jq -r '.plan.outputs.plan | fromjson | .jobs.wasi_execution')"
-          for wasi_job in wasi-native wasi-component-units wasi-execution wasi-execution-p1 wasi-p1-host wasi-components; do
-            wasi_result="$(echo "$NEEDS" | jq -r --arg j "$wasi_job" '.[$j].result')"
-            if [ "$wasi_planned" = "true" ] && [ "$wasi_result" != "success" ]; then
-              echo "::error::planned $wasi_job did not pass ($wasi_result)."
-              exit 1
-            fi
-          done
-          web_planned="$(echo "$NEEDS" | jq -r '.plan.outputs.plan | fromjson | .jobs.web_runtime_browser')"
-          web_result="$(echo "$NEEDS" | jq -r '.["web-runtime-browser"].result')"
-          if [ "$web_planned" = "true" ] && [ "$web_result" != "success" ]; then
-            echo "::error::planned web-runtime-browser did not pass ($web_result)."
-            exit 1
-          fi
-          doc_planned="$(echo "$NEEDS" | jq -r '.plan.outputs.plan | fromjson | .jobs.web_doc_examples')"
-          doc_result="$(echo "$NEEDS" | jq -r '.["web-doc-examples"].result')"
-          if [ "$doc_planned" = "true" ] && [ "$doc_result" != "success" ]; then
-            echo "::error::planned web-doc-examples did not pass ($doc_result)."
-            exit 1
-          fi
-          bad="$(echo "$NEEDS" | jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key')"
-          if [ -n "$bad" ]; then
-            echo "::error::failed or cancelled: $(echo "$bad" | tr '\n' ' ')"
-            exit 1
-          fi
-          ran="$(echo "$NEEDS" | jq -r 'to_entries[] | select(.value.result == "success") | .key' | wc -l)"
-          echo "OK: $ran job(s) passed, the rest were turned off by the plan."
-  coverage__llvm-cov:
+
+  coverage:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'coverage')
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -6028,43 +5862,15 @@ jobs:
           path: target/lcov.info
           if-no-files-found: warn
           retention-days: 90
-    needs:
-      - route
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['coverage'] }}
     env:
       CARGO_TERM_COLOR: always
 
     permissions:
       contents: read
-    name: coverage / llvm-cov
-  coverage:
-    name: coverage / suite result
-    needs:
-      - route
-      - coverage__llvm-cov
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['coverage']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["coverage__llvm-cov"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  security-audit__security-audit:
+
+  security-audit:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'security-audit')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository (inline git)
@@ -6107,15 +5913,13 @@ jobs:
         run: which cargo-deny || cargo install cargo-deny --locked
       - name: Run cargo deny
         run: cargo deny check licenses bans sources
-    needs:
-      - plan
-      - route
-    if: ${{ fromJSON(needs.plan.outputs.plan).jobs.security_audit }}
     permissions:
       contents: read
 
-    name: security-audit / security-audit
-  security-audit__soak-gate:
+
+  security-audit-soak:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'security-audit-soak')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -6153,15 +5957,13 @@ jobs:
         run: node scripts/check/external-tools-are-valid.mts
       - name: Soak + publish script unit tests (npm run test:scripts)
         run: npm run test:scripts
-    needs:
-      - plan
-      - route
-    if: ${{ fromJSON(needs.plan.outputs.plan).jobs.security_audit }}
     permissions:
       contents: read
 
-    name: security-audit / soak-gate
-  security-audit__config-scans:
+
+  security-audit-config:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'security-audit-config')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -6245,256 +6047,13 @@ jobs:
             echo "::error::security scan failures (AgentShield=$agent_status, SkillSpector=$skills_status)"
             exit 1
           fi
-    needs:
-      - plan
-      - route
-    if: ${{ fromJSON(needs.plan.outputs.plan).jobs.security_audit }}
     permissions:
       contents: read
 
-    name: security-audit / config-scans
-  security-audit:
-    name: security-audit / suite result
-    needs:
-      - route
-      - plan
-      - security-audit__security-audit
-      - security-audit__soak-gate
-      - security-audit__config-scans
-    if: ${{ always() && (fromJSON(needs.plan.outputs.plan).jobs.security_audit) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["security-audit__security-audit","security-audit__soak-gate","security-audit__config-scans"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  security-weekly__security-audit:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository (inline git)
-        shell: bash
-        env:
-          CHECKOUT_REF: ${{ github.sha }}
-          CHECKOUT_DEPTH: "1"
-          CHECKOUT_TOKEN: ${{ github.token }}
-          CHECKOUT_PERSIST_CREDENTIALS: "false"
-        run: |
-          set -euo pipefail
-          git init
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
-          if [[ "$CHECKOUT_DEPTH" == "0" ]]; then
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --force --tags origin
-            git checkout --force --detach "$CHECKOUT_REF"
-          else
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
-            git checkout --force --detach FETCH_HEAD
-          fi
-          if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
-            git config http.https://github.com/.extraheader "$auth_header"
-          fi
-      - name: Install Rust toolchain
-        run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm23
-      - uses: ./.github/actions/perry-rust-cache
-        with:
-          key: security-audit
-      - name: Install cargo-audit
-        run: cargo install cargo-audit --locked
-      - name: Run cargo audit
-        run: |
-          # RUSTSEC-2023-0071 (rsa, Marvin attack): no fixed version exists.
-          cargo audit \
-            --ignore RUSTSEC-2023-0071
-      - name: Install cargo-deny
-        run: which cargo-deny || cargo install cargo-deny --locked
-      - name: Run cargo deny
-        run: cargo deny check licenses bans sources
-    needs:
-      - route
-    if: ${{ needs.route.result == 'success' && needs.route.outputs.run_core != 'true' && fromJSON(needs.route.outputs.plan)['security-audit'] }}
-    permissions:
-      contents: read
-    name: security-weekly / security-audit
-  security-weekly__soak-gate:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout repository (inline git)
-        shell: bash
-        env:
-          CHECKOUT_REF: ${{ github.sha }}
-          CHECKOUT_DEPTH: "1"
-          CHECKOUT_TOKEN: ${{ github.token }}
-          CHECKOUT_PERSIST_CREDENTIALS: "false"
-        run: |
-          set -euo pipefail
-          git init
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
-          if [[ "$CHECKOUT_DEPTH" == "0" ]]; then
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --force --tags origin
-            git checkout --force --detach "$CHECKOUT_REF"
-          else
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
-            git checkout --force --detach FETCH_HEAD
-          fi
-          if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
-            git config http.https://github.com/.extraheader "$auth_header"
-          fi
-      - uses: ./.github/actions/perry/actions/setup-node
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - name: Install script test dependencies
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Soak window parity (npm run soak)
-        run: node scripts/check/dependency-soak-is-current.mts
-      - name: External-tool pins valid (npm run tools:check)
-        run: node scripts/check/external-tools-are-valid.mts
-      - name: Soak + publish script unit tests (npm run test:scripts)
-        run: npm run test:scripts
-    needs:
-      - route
-    if: ${{ needs.route.result == 'success' && needs.route.outputs.run_core != 'true' && fromJSON(needs.route.outputs.plan)['security-audit'] }}
-    permissions:
-      contents: read
-    name: security-weekly / soak-gate
-  security-weekly__config-scans:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout repository (inline git)
-        shell: bash
-        env:
-          CHECKOUT_REF: ${{ github.sha }}
-          CHECKOUT_DEPTH: "1"
-          CHECKOUT_TOKEN: ${{ github.token }}
-          CHECKOUT_PERSIST_CREDENTIALS: "false"
-        run: |
-          set -euo pipefail
-          git init
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
-          if [[ "$CHECKOUT_DEPTH" == "0" ]]; then
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --force --tags origin
-            git checkout --force --detach "$CHECKOUT_REF"
-          else
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
-            git checkout --force --detach FETCH_HEAD
-          fi
-          if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
-            git config http.https://github.com/.extraheader "$auth_header"
-          fi
-      - uses: ./.github/actions/perry/actions/setup-node
-        with:
-          node-version-file: .node-version
-      - uses: ./.github/actions/perry/astral-sh/setup-uv
-        with:
-          version: "0.12.23"
-          add-problem-matchers: false
-          cache-dependency-glob: |
-            external-tools.json
-            scripts/deps/soak/constants.mts
-      - name: Install pinned agentshield
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/deps/soak/external-tools.mts --install agentshield
-      - name: Run security scans concurrently
-        run: |
-          set -euo pipefail
-          BIN_DIR="$(node scripts/deps/soak/external-tools.mts --print-bin)"
-          export PATH="$BIN_DIR:$PATH"
-          skillspector_ref="$(jq -er '.tools.skillspector.version' external-tools.json)"
-          soak_days="$(sed -nE 's/^export const SOAK_DAYS = ([0-9]+)$/\1/p' scripts/deps/soak/constants.mts)"
-          [[ -n "$soak_days" ]] || { echo "::error::SOAK_DAYS is missing"; exit 1; }
-          exclude_newer="$(date -u -d "${soak_days} days ago" '+%Y-%m-%dT%H:%M:%SZ')"
-          agent_log="$RUNNER_TEMP/agentshield.log"
-          skills_log="$RUNNER_TEMP/skillspector.log"
-          (
-            agentshield scan
-          ) >"$agent_log" 2>&1 &
-          agent_pid=$!
-          (
-            set -euo pipefail
-            for skill in .claude/skills/*/; do
-              echo "::group::skillspector ${skill}"
-              uv tool run --python 3.12 \
-                --exclude-newer "$exclude_newer" \
-                --from "git+https://github.com/NVIDIA/skillspector@${skillspector_ref}" \
-                skillspector scan "${skill}" --no-llm
-              echo "::endgroup::"
-            done
-          ) >"$skills_log" 2>&1 &
-          skills_pid=$!
 
-          agent_status=0
-          if wait "$agent_pid"; then :; else agent_status=$?; fi
-          skills_status=0
-          if wait "$skills_pid"; then :; else skills_status=$?; fi
-
-          echo '::group::AgentShield output'
-          cat "$agent_log"
-          echo '::endgroup::'
-          echo '::group::SkillSpector output'
-          cat "$skills_log"
-          echo '::endgroup::'
-
-          if [[ "$agent_status" -ne 0 || "$skills_status" -ne 0 ]]; then
-            echo "::error::security scan failures (AgentShield=$agent_status, SkillSpector=$skills_status)"
-            exit 1
-          fi
-    needs:
-      - route
-    if: ${{ needs.route.result == 'success' && needs.route.outputs.run_core != 'true' && fromJSON(needs.route.outputs.plan)['security-audit'] }}
-    permissions:
-      contents: read
-    name: security-weekly / config-scans
-  security-weekly:
-    name: security-weekly / suite result
-    needs:
-      - route
-      - security-weekly__security-audit
-      - security-weekly__soak-gate
-      - security-weekly__config-scans
-    if: ${{ always() && (needs.route.result == 'success' && needs.route.outputs.run_core != 'true' && fromJSON(needs.route.outputs.plan)['security-audit']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["security-weekly__security-audit","security-weekly__soak-gate","security-weekly__config-scans"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  zizmor__zizmor:
+  zizmor:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'zizmor')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -6549,140 +6108,10 @@ jobs:
           else
             zizmor .github/ --min-severity high
           fi
-    needs:
-      - route
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['zizmor'] }}
-    name: zizmor / zizmor
-  zizmor:
-    name: zizmor / suite result
-    needs:
-      - route
-      - zizmor__zizmor
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['zizmor']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["zizmor__zizmor"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  native-result-ledger__check:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository (inline git)
-        shell: bash
-        env:
-          CHECKOUT_REF: ${{ github.sha }}
-          CHECKOUT_DEPTH: "1"
-          CHECKOUT_TOKEN: ${{ github.token }}
-          CHECKOUT_PERSIST_CREDENTIALS: "true"
-        run: |
-          set -euo pipefail
-          git init
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
-          if [[ "$CHECKOUT_DEPTH" == "0" ]]; then
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --force --tags origin
-            git checkout --force --detach "$CHECKOUT_REF"
-          else
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
-            git checkout --force --detach FETCH_HEAD
-          fi
-          if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
-            git config http.https://github.com/.extraheader "$auth_header"
-          fi
-      - name: Prove and run the typed-result inventory
-        run: |
-          python3 scripts/check/native_result_ledger.py --self-test
-          python3 scripts/check/native_result_ledger.py
-    needs:
-      - route
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['native-result-ledger'] }}
-    permissions:
-      contents: read
-    name: native-result-ledger / check
-  native-result-ledger:
-    name: native-result-ledger / suite result
-    needs:
-      - route
-      - native-result-ledger__check
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['native-result-ledger']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["native-result-ledger__check"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  npm-launcher__detect-self-test:
-    name: npm-launcher / platform resolution self-test
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Checkout repository (inline git)
-        shell: bash
-        env:
-          CHECKOUT_REF: ${{ github.sha }}
-          CHECKOUT_DEPTH: "1"
-          CHECKOUT_TOKEN: ${{ github.token }}
-          CHECKOUT_PERSIST_CREDENTIALS: "false"
-        run: |
-          set -euo pipefail
-          git init
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
-          if [[ "$CHECKOUT_DEPTH" == "0" ]]; then
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --force --tags origin
-            git checkout --force --detach "$CHECKOUT_REF"
-          else
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
-            git checkout --force --detach FETCH_HEAD
-          fi
-          if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
-            git config http.https://github.com/.extraheader "$auth_header"
-          fi
-      - uses: ./.github/actions/perry/actions/setup-node
-        with:
-          node-version-file: .node-version
-      - run: node npm/perry/test/detect.test.cjs
-      - name: install.sh is valid POSIX sh
-        run: sh -n packaging/install.sh
-    needs:
-      - route
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['npm-launcher'] }}
-    permissions:
-      contents: read
-  npm-launcher__ubuntu-2204:
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['npm-launcher'] && (github.event_name == 'workflow_dispatch') }}
-    name: npm-launcher / ubuntu 22.04 native glibc end-to-end
+
+  npm-launcher:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'npm-launcher')
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
@@ -6752,43 +6181,12 @@ jobs:
           test "$(./hello)" = "hello 22.04 2,4,6"
           echo "compiled binary links against:"
           ldd ./hello || true
-    needs:
-      - route
     permissions:
       contents: read
-  npm-launcher:
-    name: npm-launcher / suite result
-    needs:
-      - route
-      - npm-launcher__detect-self-test
-      - npm-launcher__ubuntu-2204
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['npm-launcher']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["npm-launcher__detect-self-test","npm-launcher__ubuntu-2204"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
 
-  wasi-hosts__qualify:
-    name: wasi-hosts / qualify (${{ matrix.target }})
-    needs: route
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['wasi-hosts'] }}
+  wasi-hosts:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'wasi-hosts')
     permissions:
       contents: read
     strategy:
@@ -6904,43 +6302,15 @@ jobs:
             target/wasi-host-qualification/command/results.json
             target/wasi-host-qualification/command/**/*.wasm
             target/wasi-host-qualification/p2/**/*.wasm
-  wasi-hosts:
-    name: wasi-hosts / suite result
-    needs:
-      - route
-      - wasi-hosts__qualify
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['wasi-hosts']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["wasi-hosts__qualify"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Require all planned host platforms to pass
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') != 'success'}
-          if bad:
-              print('Host qualification failed:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print('All planned native host platforms passed')
-          PY
+
   # Manual-only Windows gap-suite snapshot generator (#10406). Runs only when
   # dispatched with `suite=windows-parity-snapshots` or `suite=all`; never on
   # PR, sweep, or full tiers. It builds the release profile the Linux gap lane
   # links: a dev build's debug assertions and opt-level 0 turn into aborts and
   # timeouts that a release-built gate would never see.
-  windows-parity-snapshots__build:
-    name: windows-parity-snapshots / build
-    needs:
-      - route
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['windows-parity-snapshots'] }}
+  windows-parity-snapshots-build:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'windows-parity-snapshots')
     permissions:
       contents: read
     runs-on: windows-latest
@@ -6986,11 +6356,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  windows-parity-snapshots__build-instr:
-    name: windows-parity-snapshots / build-instr
-    needs:
-      - route
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['windows-parity-snapshots'] }}
+  windows-parity-snapshots-build-instr:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'windows-parity-snapshots')
     permissions:
       contents: read
     runs-on: windows-latest
@@ -7045,13 +6413,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  windows-parity-snapshots__shard:
-    name: windows-parity-snapshots / shard ${{ matrix.shard }}/6
-    needs:
-      - route
-      - windows-parity-snapshots__build
-      - windows-parity-snapshots__build-instr
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['windows-parity-snapshots'] }}
+  windows-parity-snapshots:
+    needs: [plan, windows-parity-snapshots-build, windows-parity-snapshots-build-instr]
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'windows-parity-snapshots')
     permissions:
       contents: read
     strategy:
@@ -7125,12 +6489,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  windows-parity-snapshots__accept:
-    name: windows-parity-snapshots / accept
-    needs:
-      - route
-      - windows-parity-snapshots__shard
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['windows-parity-snapshots'] }}
+  windows-parity-snapshots-accept:
+    needs: [plan, windows-parity-snapshots]
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'windows-parity-snapshots')
     permissions:
       contents: read
     runs-on: windows-latest
@@ -7180,34 +6541,3 @@ jobs:
           path: tests/parity/snapshots/windows*
           if-no-files-found: warn
           retention-days: 7
-
-  windows-parity-snapshots:
-    name: windows-parity-snapshots / suite result
-    needs:
-      - route
-      - windows-parity-snapshots__build
-      - windows-parity-snapshots__build-instr
-      - windows-parity-snapshots__shard
-      - windows-parity-snapshots__accept
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['windows-parity-snapshots']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["windows-parity-snapshots__build","windows-parity-snapshots__build-instr","windows-parity-snapshots__shard","windows-parity-snapshots__accept"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Require all Windows snapshot jobs to pass
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') != 'success'}
-          if bad:
-              print('Windows parity snapshot generation failed:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print('All Windows parity snapshot jobs passed')
-          PY

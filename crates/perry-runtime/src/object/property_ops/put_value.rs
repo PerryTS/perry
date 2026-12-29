@@ -430,7 +430,7 @@ pub(crate) fn class_instance_display_name(receiver: f64) -> Option<String> {
     if !is_object || !unsafe { crate::object::object_is_shaped(object) } {
         return None;
     }
-    let class_id = crate::object::js_object_get_class_id(object);
+    let class_id = crate::object::object_member_class_id(object);
     if class_id == 0 {
         return None;
     }
@@ -457,7 +457,7 @@ fn getter_only_accessor_owner_name(receiver: f64, key: &str) -> Option<String> {
             }
             let recv = crate::JSValue::from_bits(receiver.to_bits());
             let class_id =
-                crate::object::js_object_get_class_id(recv.as_pointer::<crate::ObjectHeader>());
+                crate::object::object_member_class_id(recv.as_pointer::<crate::ObjectHeader>());
             return Some(
                 crate::object::class_name_for_id(class_id)
                     .or_else(|| inherited_constructor_name(receiver))

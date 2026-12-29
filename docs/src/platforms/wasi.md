@@ -2,7 +2,7 @@
 
 `--target wasi` compiles a program to a WebAssembly file that runs outside the
 browser, in a host such as Wasmtime. Use it to run Perry programs on a server or
-inside another application. For the browser, see [WebAssembly / Web](wasm.md).
+inside another application. For the browser, see [Web](web.md).
 
 ```sh
 perry compile app.ts --target wasi -o app.wasm
@@ -59,7 +59,7 @@ PERRY_RUNTIME_DIR="$HOME/.perry/wasi-runtime" perry compile app.ts --target wasi
 ```
 
 A `perry` built from source needs the Cargo feature `target-wasi`; see
-[Work on the WASI target](../contributing/building.md#work-on-the-wasi-target).
+[Work on the WASI target](../contributing/building.md#the-wasi-and-web-targets).
 
 ## What works
 

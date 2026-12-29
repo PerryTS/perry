@@ -128,48 +128,6 @@ impl PageGenerationSlot {
     }
 }
 
-#[derive(Clone, Copy)]
-#[allow(dead_code)] // retired page-class cache; its hot-TLS slot goes with it
-struct PageGenerationCache {
-    key: usize,
-    range: PageGenerationRange,
-    valid: bool,
-}
-
-impl PageGenerationCache {
-    const fn empty() -> Self {
-        Self {
-            key: 0,
-            range: PageGenerationRange {
-                base: 0,
-                end: 0,
-                generation: HeapGeneration::Unknown,
-                space: HeapSpace::Unknown,
-                object_starts: std::ptr::null_mut(),
-                large_storage: false,
-            },
-            valid: false,
-        }
-    }
-}
-
-/// Ways in the [`PageGenerationCacheSet`] below.
-///
-/// #7469: this was a **one**-entry cache, and the write barrier classifies at
-/// least two unrelated addresses per store — the child being written and the
-/// object being written into. On `churn.ts` those live in different 1 MiB
-/// generation classes, so consecutive classifications evicted each other and
-/// the "cache" missed on essentially every call: 71 self samples in the
-/// authoritative map lookup that the cache exists to avoid. Four ways covers
-/// the barrier's working set (child, parent, array payload, header) with room
-/// to spare; it is still a fixed-size array probed linearly, so a hit is a few
-/// compares off one cache line.
-// Four ways, measured: widening to 16 removed the 1.5% of misses the ECS
-// command path took (`classify_heap_generation_uncached`) but the longer
-// linear scan cost every barrier and array-receiver classification more than
-// that — an 8.6% regression on the same row (0/7 pairs). Keep the scan short.
-const PAGE_GENERATION_CACHE_WAYS: usize = 4;
-
 mod local;
 pub(crate) use local::page_generations_hot_addr;
 use local::with_page_generations;

@@ -1,7 +1,8 @@
 # The GC rooting invariant
 
 Read this before you emit a call from a lowering, or keep a heap reference in
-runtime code.
+runtime code. [Finding a rooting bug](gc-rooting-checks.md) describes the static
+checker and the runtime instruments.
 
 ## The rule
 
@@ -54,7 +55,7 @@ Windows. The other targets are wasm, Android, OpenHarmony, ARM64 Windows and
 - **A handle scope truncates on drop.** Do not push onto an outer `RootedValues`
   while an inner `RuntimeHandleScope` is open.
 - **A store into an object needs the barrier.** See
-  [below](#the-mirror-image-a-missing-write-barrier).
+  [below](#write-barriers).
 
 `scripts/check/gc_runtime_root_holders.py` keeps the inventory of runtime
 holders and fails on an unclassified one.
@@ -82,7 +83,33 @@ cannot see. These are the ways the rule gets broken:
 | root store after a collecting call | the value is only in a register during the call | the store must come before the call |
 | receiver across the argument list | the receiver's slot is overwritten or cleared while arguments are lowered | keep it rooted until the call |
 | base across the key expression | lowering the key allocates before the base is rooted | root the first operand before lowering the second |
-| root decision from an inferred type | a local typed `Null` or `Number` gets no slot but holds a heap value | decide roots from the initializer, and fail closed |
+| root decision from an inferred type | a local typed `Null` or `Number` gets no slot but holds a heap value | decide roots from the initializer, and fail closed: `collectors/pointer_locals.rs` answers "pointer" for what it cannot classify. See [Local binding type evidence](local-binding-type-evidence.md) |
+
+## Rooting by construction, in codegen {#combinators}
+
+Codegen represents an SSA value as a `String`, so the type system does not stop anybody from using
+one after a call. The API in `crates/perry-codegen/src/rooting/` closes that gap by never handing
+out an unrooted register:
+
+- `call_rooted` emits a call that can collect and roots its result in one step. You get a
+  `RootedSlot`, not a register.
+- `RootedSlot` has no `read`. `call_with_roots` and `call_void_with_roots` read the slots again as
+  part of the call that uses them, so "load early, use late" cannot be written.
+- `with_operands_rooted` lowers a list of operands, keeps the earlier ones rooted while the later
+  ones are evaluated, and releases the group on every path, `?` included.
+
+`rooting/ledger.rs` lists the modules that use only this API; a test fails when a listed module
+names the raw one. New lowering code uses the API, and its module goes into the ledger.
+
+What the API does not do:
+
+- It does not make the mistake a compile error. A lowering can still go around it with
+  `ctx.block().call`. The borrow form that would reject this needs an emitter with interior
+  mutability, which `FnCtx` does not have. The `compile_fail` doctests in `rooting/mod.rs` prove
+  that form, not the code that runs.
+- It trusts the table of helpers that do not collect. A wrong entry there hides a window.
+- It says nothing about Rust code in the runtime. There, `RuntimeHandleScope` is the tool, and
+  nothing forces you to use it.
 
 ## The failure
 
@@ -90,58 +117,7 @@ A missed root frees a live object. Its cell is given to a later allocation, so
 the stale reference reads a valid, unrelated object and the program fails later
 and elsewhere, typically as `TypeError: value is not a function` or a SIGSEGV.
 
-To make it fail at once, run under `PHEAP_POISON=1`: a freed cell is overwritten
-or made inaccessible and never handed out again. Add `PHEAP_VERIFY=1` to check
-that every reference the trace reaches names an allocated cell. Make collections
-frequent with `PERRY_GC_HEAP_LIMIT=8 PHEAP_YOUNG=1`, and check with
-`PHEAP_EXIT_REPORT=1` that they happened. No runtime check can see a value that
-was not yet used again when the program ended.
-
-## The static checker
-
-`scripts/gc/gc_root_dominance_check.py` reads emitted LLVM IR of a
-shadow-frame build. It reports every collection point that can run between the
-instruction that produces a GC value and the root store that publishes it. An
-unknown call counts as collecting.
-
-```bash
-cargo build --release --features target-wasi -p perry \
-  -p perry-runtime-static -p perry-stdlib-static
-./scripts/gc/gc_root_dominance_corpus.sh ir-corpus
-python3 scripts/gc/gc_root_dominance_check.py ir-corpus --moving-only \
-  --allowlist scripts/gc/gc_root_dominance_allowlist.json -v
-```
-
-| mode | finds |
-|---|---|
-| default | a root store that does not dominate a collection point |
-| `--unrooted-allocas` | a value that lives in a plain `alloca` and never gets a root store |
-| `--stale-registers` | a value read from a root and held in a register across a collection point |
-
-`--moving-only` keeps the findings whose window holds a loop poll or a runtime
-helper that can run user code.
-
-It does not see runtime tables and caches, locals in runtime Rust, symbols
-missing from its symbol sets, or a slot the object's layout tells the collector
-to skip. A clean report says nothing about those.
-
-### The symbol sets
-
-`POLL_CAPABLE_RUNTIME` and `ALLOC_RE` match exact emitted symbol names. A name
-codegen does not emit matches nothing and looks like coverage. When you add a
-runtime helper that allocates or can run user code, add it in the same change,
-and confirm the name against emitted IR:
-
-```bash
-grep -ho 'call [^@]*@js_[A-Za-z0-9_.$]*(' ir-corpus/*.ll \
-  | sed -E 's/.*@([A-Za-z0-9_.$]+)\($/\1/' | sort | uniq -c | sort -rn
-```
-
-`--audit-alloc-re`, `--audit-poll-capable` and `--audit-poll-reach` check the
-sets against the runtime's symbols. Nothing checks for a helper that none of
-them can name.
-
-## The mirror image: a missing write barrier {#the-mirror-image-a-missing-write-barrier}
+## The mirror image: a missing write barrier {#write-barriers}
 
 The rule above is about a value the collector cannot find. The write barrier is
 about an edge the collector is not told about: a young collection does not look
@@ -156,6 +132,11 @@ that every old cell holding a reference to a young cell is remembered; it can
 only check the edges the run produced.
 
 ### What a change that adds or moves a store owes
+
+A **store helper that takes the old bits of a slot** must read them from inside
+the range the collector walks. Uninitialized bytes that look like a pointer make
+the first store seem an overwrite of pointer with pointer; that skips the
+slot-mask update, and the slot is never visited.
 
 A **static IR assertion** for compiled stores:
 
@@ -183,26 +164,6 @@ runtime and stdlib by requiring a call to a barrier primitive or a registered
 discharge helper later in the same function. The other verdicts are checked by
 review alone.
 
-## The corpora and the CI gate
-
-A hand-written program uses few of the shapes that hold rooting hazards, so the
-checker runs over two corpora:
-
-- `scripts/gc/gc_root_dominance_corpus.sh`: programs under
-  `tests/fixtures/programs/` chosen for their lowerings;
-- `scripts/gc/gc_root_dominance_dep_corpus.sh`: a real npm dependency (`zod`),
-  entered through `tests/fixtures/programs/gc-dep-corpus/main.ts`.
-
-The `gc-root-dominance` job of `.github/workflows/gc.yml` runs both. On a pull
-request it runs only with the `run-extended-tests` label. It asserts floors on
-the number of files, functions and root stores, so an empty corpus fails, and
-`--seeded-violations` plants collection points in the real IR that must all be
-reported.
-
-Known violations are listed one by one in
-`scripts/gc/gc_root_dominance_allowlist.json`. An entry that matches nothing
-fails, an entry suppresses at most its `count`, and an unlisted violation fails.
-
 ## Rules of thumb
 
 - Root before you call, not after.
@@ -210,15 +171,3 @@ fails, an entry suppresses at most its `count`, and an unlisted violation fails.
 - With two or more operands, root the first before lowering the next.
 - Read the IR: `perry compile case.ts --target wasi --trace llvm`.
 - When in doubt, root it.
-
-## Payload classes with per-instance descriptors
-
-For a private class, call `native_payload::private_prototype` before allocating the first
-instance. The family holds the original prototype in the realm's traced prototype
-slots. Reassigning the constructor's writable `prototype` property leaves that root intact.
-
-Each `BirthProperty` holds a runtime handle for its getter or data value.
-`alloc_with_descriptors` roots the payload cell across instance allocation.
-`define_birth_properties` reads each handle while installing the keys in order. After publication the ordinary property slots trace the values. A fresh
-getter belongs to its instance. A shared getter needs a traced owner between births.
-Use `require_brand` in methods that require the receiver's native payload.

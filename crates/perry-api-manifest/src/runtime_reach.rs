@@ -252,6 +252,7 @@ pub const RUNTIME_ENTRIES: &[(&str, RuntimeReach)] = &[
     ("js_tls_with_default_ca", Program),
     ("js_trap_call", Program),
     ("perry_ffi_gc_handle_birth_point", Program),
+    ("js_value_is_closure", Handed(Nothing)),
     ("perry_ffi_gc_register_mutable_root_scanner_named", Program),
     (
         "perry_ffi_gc_register_pool_handle_liveness",

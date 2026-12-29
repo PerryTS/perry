@@ -68,7 +68,7 @@ web backend and goes away in the next release.
 | `--minify` | Shorten names and whitespace in the output of `--target web-legacy`. |
 | `--app-bundle-id <ID>` | Bundle identifier of the app, required for widget targets. |
 | `--skip-swift-build` | Write the Swift source of an Apple widget without building it. |
-| `--min-windows-version 7\|8\|10` | Oldest Windows version the program must run on (default: `10`). See [Windows 7](../platforms/windows-7.md). |
+| `--min-windows-version 7\|8\|10` | Oldest Windows version the program must run on (default: `10`). Programs need Windows 10 in any case, see [Windows 7 and 8](../platforms/windows.md#windows-7). |
 | `--windows-subsystem auto\|console\|windows` | Whether a Windows program opens a console (default: `auto`: not for a program that uses `perry/ui`). |
 | `--p12-keystore <FILE>` | Keystore that signs a [HarmonyOS](../platforms/harmonyos.md) app (`.p12`). |
 | `--p12-password <PASSWORD>` | Password of the HarmonyOS keystore. |
@@ -89,7 +89,7 @@ them, the password included, on the command line.
 | `--source-root <DIR>` | Make source paths in the program relative to this directory. See [Source paths](build-values.md#source-paths). |
 | `--source-root-target <PATH>` | Path the program shows for `--source-root`, or `@entry` for its own directory (default: `/`). |
 | `--no-codegen` | Skip the `perry.codegen` commands of `package.json`. See [codegen](package-json.md#codegen). |
-| `--bundle-extensions <DIR>` | Compile the extensions found in this directory into the program. See [Native extensions](../plugins/native-extensions.md). |
+| `--bundle-extensions <DIR>` | Compile the `index.ts` of each directory inside this one into the program. It does not make the directories importable; [install a package](../native-libraries/overview.md) for that. |
 | `--enable-wasm-runtime` | Include WebAssembly support even if the source never names `WebAssembly`. |
 
 ## Output

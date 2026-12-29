@@ -822,6 +822,81 @@ fn class_expression_forward_reads_use_the_lexical_tdz() {
     );
 }
 
+/// The home of `super[key]` follows the member it stands in: the class in a
+/// static block, its prototype in a field or constructor, also where the class
+/// is in a static method of another one.
+#[test]
+fn a_computed_super_key_has_the_home_of_its_own_member() {
+    let lower = |src: &str| {
+        let ast = perry_parser::parse_typescript(src, "home.ts").unwrap();
+        let hir = super::lower_module(&ast, "home", "home.ts").unwrap();
+        format!("{hir:?}")
+    };
+    // Per call: is the home a prototype, and not the class?
+    let homes = |text: &str| {
+        text.split("ObjectSuperMethodCall { ")
+            .skip(1)
+            .map(|call| {
+                let home = call.split_once("home: ").unwrap().1;
+                let home = home.split_once(", key: ").unwrap().0;
+                home.contains("is_static: false")
+            })
+            .collect::<Vec<_>>()
+    };
+    let block = lower(
+        "const k: any = 'm'; class B {}\n\
+         class C extends B { static { super[k](); } static f = super[k](); }",
+    );
+    let block_homes = homes(&block);
+    assert!(block_homes.len() >= 2, "{block}");
+    assert!(!block_homes.contains(&true), "{block}");
+    let nested = lower(
+        "const k: any = 'm'; class B {}\n\
+         class O { static s() { class C extends B {\n\
+           f = super[k](); #p = super[k](); constructor() { super(); super[k](); }\n\
+         } return C; } }",
+    );
+    let nested_homes = homes(&nested);
+    assert!(nested_homes.len() >= 3, "{nested}");
+    assert!(!nested_homes.contains(&false), "{nested}");
+}
+
+/// A private method or accessor binds its own home, so that neither its
+/// `super` nor that of its arrows is the one of a member around the class.
+#[test]
+fn a_private_member_has_its_own_super_home() {
+    let private = |is_static: &str| {
+        format!(
+            "{is_static} #m() {{ return super.x; }}\n\
+             {is_static} get #g() {{ return () => super.x; }}\n\
+             {is_static} set #g(v) {{ super.x(v); }}\n\
+             {is_static} all() {{ this.#g = this.#g; return this.#m(); }}"
+        )
+    };
+    for (is_static, flag) in [("", "false"), ("static", "true")] {
+        let src = format!(
+            "class B {{}} class O extends B {{ m() {{ super.x;\n\
+             class C extends B {{ {} }} return C; }} }}",
+            private(is_static)
+        );
+        let ast = perry_parser::parse_typescript(&src, "home.ts").unwrap();
+        let hir = super::lower_module(&ast, "home", "home.ts").unwrap();
+        let text = format!("{hir:?}");
+        // One home for `O.m`, and one for each private member.
+        let own = format!("is_static: {flag} }}");
+        let count = text
+            .split("ClassMethodHome { ")
+            .skip(1)
+            .filter(|home| {
+                home.split_once('}')
+                    .is_some_and(|(h, _)| format!("{h}}}").ends_with(&own))
+            })
+            .count();
+        assert!(count >= 3 + usize::from(flag == "false"), "{src}\n{text}");
+        assert!(!text.contains("SuperPropertyGet { property"), "{text}");
+    }
+}
+
 #[test]
 fn class_super_home_is_a_lexical_binding_captured_by_arrows() {
     let ast = perry_parser::parse_typescript("class B {} class C extends B { m() { return () => super.x; } static m() { return super.x; } }", "home.ts").unwrap();

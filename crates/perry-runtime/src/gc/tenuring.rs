@@ -137,7 +137,7 @@
 //!   there (`cycle.rs`).
 //! * **Cycles that ran the conservative native-stack scan.** That scan retains
 //!   whatever the stack happens to look like a pointer to, by an amount that
-//!   varies run to run (`benchmarks/gc_ratchet/README.md`). A liveness
+//!   varies run to run (`benchmarks/gates/gc_ratchet/README.md`). A liveness
 //!   *measurement* taken under it is not sound, and feeding it into a policy
 //!   would make the gated copy/promote counters non-deterministic.
 

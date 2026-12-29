@@ -706,21 +706,6 @@ pub(in crate::gc) fn record_native_stack_walk_source(
 /// the next collection must decode its section too.
 pub(in crate::gc) fn initialize() {
     STACK_MAPS_REBUILD_OWED.store(true, Ordering::Release);
-    if !lazy_stack_maps_enabled() {
-        ensure_built();
-    }
-}
-
-/// `PERRY_LAZY_STACK_MAPS=0` restores the eager decode at `js_gc_init`, for
-/// A/B measurement of what the deferral is worth.
-fn lazy_stack_maps_enabled() -> bool {
-    static CACHED: OnceLock<bool> = OnceLock::new();
-    *crate::once_init::get_or_init(&CACHED, || {
-        !matches!(
-            std::env::var("PERRY_LAZY_STACK_MAPS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
 }
 
 /// Build the stack-map index if it is owed. Safe to call redundantly.

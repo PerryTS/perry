@@ -1017,6 +1017,9 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             if native_own_load(m, t, t, key, dst) {
                 return;
             }
+            if function_symbol_load(m, t, key, dst) {
+                return;
+            }
             let Key::Named(a) = key else { unreachable!() };
             family_load(m, t, Family::Function, None, a, dst);
         }
@@ -1027,6 +1030,7 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
         TokKind::BuiltinFn(_) | TokKind::Bound(_) => {
             m.add_prim(dst, prim::ALL);
             family_any(m, Some(t), Family::Function, None, key, dst);
+            function_symbol_load(m, t, key, dst);
             // A node module object its declaration gives as an own member
             // under a name the key may spell (the Module function's static
             // `_cache`: the program's require cache).

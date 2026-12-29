@@ -234,7 +234,10 @@ fn typed_array_value(ta: *const TypedArrayHeader) -> f64 {
     crate::value::js_nanbox_pointer(ta as i64)
 }
 
+/// The getter runs with the typed array as `this`, or with the object that
+/// inherits from it.
 fn invoke_typed_array_accessor_getter(get_bits: u64, receiver: f64) -> f64 {
+    let receiver = crate::object::field_get_set::accessor_receiver_or(receiver);
     #[cfg(feature = "native-host-objects")]
     if crate::gc::host_active() {
         if matches!(get_bits, 0 | crate::value::TAG_UNDEFINED) {

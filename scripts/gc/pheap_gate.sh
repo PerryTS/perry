@@ -5,7 +5,7 @@
 #   scripts/gc/pheap_gate.sh <perry> [WORKDIR]
 #   scripts/gc/pheap_gate.sh --self-test
 #
-# Programs: benchmarks/gc_ratchet/probes/*.ts and tests/fixtures/gc_stress/*.ts.
+# Programs: benchmarks/gates/gc_ratchet/probes/*.ts and tests/fixtures/gc_stress/*.ts.
 # Node runs each program first; its output is the expected output of every row.
 #
 # Rows per program
@@ -225,7 +225,7 @@ small_env() {
 }
 
 programs=0
-for source in "$root"/benchmarks/gc_ratchet/probes/*.ts "$root"/tests/fixtures/gc_stress/*.ts; do
+for source in "$root"/benchmarks/gates/gc_ratchet/probes/*.ts "$root"/tests/fixtures/gc_stress/*.ts; do
   [ -f "$source" ] || continue
   programs=$((programs + 1))
   name=$(basename "$source" .ts)

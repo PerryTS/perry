@@ -311,6 +311,10 @@ pub(super) fn prepare_from_raw(
             )
         })?;
         format!("export default {};\n", literal)
+    } else if let Some(text) = raw_source.strip_prefix('\u{feff}') {
+        // SWC counts its bytes from after the byte order mark; `toString` and
+        // the diagnostics read this text at its spans.
+        text.to_string()
     } else {
         raw_source
     };

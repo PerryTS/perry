@@ -1081,7 +1081,7 @@ fn answers_beside<'f>(
     answers.retain(|read| match &read.answer {
         Answer::Content(digest) if read.ask == Ask::Bytes => known
             .get(read.path.as_path())
-            .is_none_or(|sha256| **sha256 != perry_hex::encode(digest)),
+            .is_none_or(|sha256| **sha256 != perry_codec::hex::encode(digest)),
         _ => true,
     });
     answers
@@ -1291,7 +1291,7 @@ fn args_key(args: &CompileArgs, output_path: &Path, project_root: &Path) -> Stri
             Ok(bytes) => hash_field(
                 &mut hasher,
                 "bunfs-loader-manifest",
-                &perry_hex::encode(Sha256::digest(bytes)),
+                &perry_codec::hex::encode(Sha256::digest(bytes)),
             ),
             Err(error) => hash_field(
                 &mut hasher,
@@ -1307,7 +1307,7 @@ fn args_key(args: &CompileArgs, output_path: &Path, project_root: &Path) -> Stri
             Ok(bytes) => hash_field(
                 &mut hasher,
                 "function-order",
-                &perry_hex::encode(Sha256::digest(bytes)),
+                &perry_codec::hex::encode(Sha256::digest(bytes)),
             ),
             Err(error) => hash_field(
                 &mut hasher,
@@ -1372,7 +1372,7 @@ fn args_key(args: &CompileArgs, output_path: &Path, project_root: &Path) -> Stri
         }
         Err(e) => hash_field(&mut hasher, "embed-resolve-error", &e.to_string()),
     }
-    perry_hex::encode(hasher.finalize())
+    perry_codec::hex::encode(hasher.finalize())
 }
 
 fn default_output_path(args: &CompileArgs) -> PathBuf {
@@ -1551,7 +1551,7 @@ fn file_fingerprint(path: &Path) -> std::io::Result<FileFingerprint> {
     Ok(FileFingerprint {
         path: path_identity,
         size,
-        sha256: perry_hex::encode(hasher.finalize()),
+        sha256: perry_codec::hex::encode(hasher.finalize()),
     })
 }
 
@@ -1593,6 +1593,6 @@ fn hash_field(hasher: &mut Sha256, name: &str, value: &str) {
 fn short_hash(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
-    let hex = perry_hex::encode(hasher.finalize());
+    let hex = perry_codec::hex::encode(hasher.finalize());
     hex[..16].to_string()
 }

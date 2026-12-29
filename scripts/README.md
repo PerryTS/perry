@@ -24,7 +24,7 @@ Each script describes its options in its first lines or with `--help`.
 | `gc/` | Checks of the garbage collector | `gc_repsel_matrix.py`, `gc_schedule_fuzz.sh`, `gc_root_dominance_corpus.sh` |
 | `gc_call_effects/` | The sidecars Perry needs beside its archives | `sidecars.sh target/<profile>` |
 | `wasi/` | WASI toolchain, runtime, checks and packages | `wasi_toolchain.sh`, `wasi_build_runtime.py`, `wasi_run.py` |
-| `bench/` | Speed, memory and size comparisons | `package_bench.py`, `measure_linux_rss_ab.py`, `web_runtime_size.py` |
+| `bench/` | Speed, memory and size comparisons | `measure_linux_rss_ab.py`, `web_runtime_size.py` |
 | `generate/` | Files made from Node or from the sources | `gen_feature_matrix.py`, `gen_parity_gaps.py` |
 | `debug/` | Tools for one investigation | `capture_linux_incident.py`, `typed_feedback_profile.py`, `top_births/` |
 | `deps/` | Dependency and tool updates, with their waiting period | `npm run update`, `npm run soak`, `npm run actions:update` |
@@ -42,7 +42,6 @@ Each script describes its options in its first lines or with `--help`.
 | Memory growth and memory errors | `run_memory_stability_tests.sh`, `asan_runtime_tests.sh` |
 | Threads and thread-local cost | `run_thread_tests.sh`, `tls_budget_gate.sh` |
 | UI on a simulator or emulator | `run_simctl_tests.sh`, `run_android_emu_tests.sh`, `run_ui_styling_matrix.sh` |
-| The updater | `smoke_updater.sh`, `smoke_updater.ps1` |
 
 Checks that belong to one subject live beside their inputs, in
 `tests/integration/`; [tests/README.md](../tests/README.md) says where a test goes.

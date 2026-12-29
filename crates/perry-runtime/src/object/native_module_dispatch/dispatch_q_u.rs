@@ -106,7 +106,7 @@ pub(crate) unsafe fn nm_dispatch_querystring(
             let ptr = crate::value::JS_NATIVE_QUERYSTRING_DISPATCH
                 .load(std::sync::atomic::Ordering::SeqCst);
             if ptr.is_null() {
-                f64::from_bits(JSValue::undefined().bits())
+                missing_provider(module_name, method_name)
             } else {
                 let dispatch: unsafe extern "C" fn(*const u8, usize, *const f64, usize) -> f64 =
                     std::mem::transmute(ptr);
@@ -172,6 +172,9 @@ pub(crate) unsafe fn nm_dispatch_readline(
         ("readline", "emitKeypressEvents") => {
             crate::readline_helpers::js_readline_emit_keypress_events_args(pack_args())
         }
+        // perry-stdlib implements it, and only a call the compiler binds by
+        // name reaches it: the function as a value has no way there.
+        ("readline", "createInterface") => missing_provider::readline_interface_as_a_value(),
 
         // ── node:dns / node:dns/promises configuration ──
         _ => NOT_RUN,
@@ -315,7 +318,7 @@ pub(crate) unsafe fn nm_dispatch_sqlite(ctx: &NmCtx, module_name: &str, method_n
             let ptr =
                 crate::value::JS_NATIVE_SQLITE_DISPATCH.load(std::sync::atomic::Ordering::SeqCst);
             if ptr.is_null() {
-                NOT_RUN
+                missing_export(module_name, method_name)
             } else {
                 let dispatch: crate::value::JsNativeSqliteDispatchFn = std::mem::transmute(ptr);
                 forwarded(dispatch(
@@ -560,7 +563,7 @@ pub(crate) unsafe fn nm_dispatch_tls(ctx: &NmCtx, module_name: &str, method_name
             let ptr =
                 crate::value::JS_NATIVE_TLS_DISPATCH.load(std::sync::atomic::Ordering::SeqCst);
             if ptr.is_null() {
-                NOT_RUN
+                missing_export(module_name, method_name)
             } else {
                 let dispatch: unsafe extern "C" fn(*const u8, usize, *const f64, usize) -> f64 =
                     std::mem::transmute(ptr);

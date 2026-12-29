@@ -73,5 +73,4 @@ isolated repository rather than regenerating worktree evidence by accident.
 Physical reorganization preserves logical test identities, snapshots, expected
 outputs, pins and CI tier policy. It does not manufacture native-only oracles,
 fix existing compiler failures or replace specialized upstream harnesses.
-See [test structure](../docs/src/testing/test-structure.md) and
-[test registration](../docs/src/testing/test-registration.md).
+See [test structure](../docs/src/testing/test-structure.md).

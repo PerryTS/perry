@@ -151,6 +151,17 @@ pub(crate) fn jsvalue_string_content(value: f64) -> Option<String> {
         Some(crate::util_usv::printable_text(bytes).into_owned())
     }
 }
+
+/// The WTF-8 bytes of a string-shaped JSValue, lone surrogates kept, for the
+/// inspect quoting that escapes them.
+pub(crate) fn jsvalue_string_wtf8(value: f64) -> Option<Vec<u8>> {
+    let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    let (ptr, len) = crate::string::str_bytes_from_jsvalue(value, &mut scratch)?;
+    if ptr.is_null() {
+        return Some(Vec::new());
+    }
+    Some(unsafe { std::slice::from_raw_parts(ptr, len as usize) }.to_vec())
+}
 /// Format a BigInt JSValue as its Node literal form (digits + `n`),
 /// e.g. `5n`, `-12345678901234567890n`. Returns `"0n"` on a null ptr
 /// rather than panicking so the formatter stays infallible.
@@ -1032,7 +1043,7 @@ unsafe fn inspect_custom_hook(
     let closure = scope.root_nanbox_f64(inherited_inspect_custom_closure(obj.get_nanbox_f64()));
     *obj_ptr = crate::value::js_nanbox_get_pointer(obj.get_nanbox_f64()) as *const _;
     let mut hook = closure_ptr(closure.get_nanbox_f64()).map(InspectCustomHook::Own);
-    let class_id = (**obj_ptr).class_id;
+    let class_id = crate::object::member_class_id((**obj_ptr).class_id);
     if hook.is_none()
         && class_id != 0
         && crate::object::shapes::receiver_has_class_identity(*obj_ptr)
@@ -1360,7 +1371,7 @@ unsafe fn format_object_as_json(
     // lists them in the `{ … }` body — only extra own keys appear. Skip them.
     let boxed_string_char_count = boxed_primitives::boxed_string_char_index_count(obj_ptr);
     let class_name = {
-        let class_id = (*obj_ptr).class_id;
+        let class_id = crate::object::member_class_id((*obj_ptr).class_id);
         // Node names `C.prototype` after the constructor it is an instance
         // of: the parent class, or none for a base class.
         let class_id = if class_id != 0
@@ -1387,10 +1398,12 @@ unsafe fn format_object_as_json(
             _ => crate::object::class_name_for_id(class_id).filter(|name| !name.is_empty()),
         }
     };
-    let error_headline = if crate::object::extends_builtin_error((*obj_ptr).class_id) {
+    let error_headline = if crate::object::extends_builtin_error(crate::object::member_class_id(
+        (*obj_ptr).class_id,
+    )) {
         let (headline, refreshed_obj_ptr) = errors::format_error_subclass_headline(
             obj_ptr,
-            (*obj_ptr).class_id,
+            crate::object::member_class_id((*obj_ptr).class_id),
             class_name.as_deref().unwrap_or("Error"),
         );
         obj_ptr = refreshed_obj_ptr;
@@ -1704,7 +1717,7 @@ unsafe fn class_prototype_accessor_parts(
 ) -> Vec<String> {
     let obj = crate::value::js_nanbox_get_pointer(receiver.get_nanbox_f64())
         as *const crate::object::ObjectHeader;
-    let mut class_id = (*obj).class_id;
+    let mut class_id = crate::object::member_class_id((*obj).class_id);
     if crate::object::class_decl_prototype_object(class_id) as usize == obj as usize {
         // A prototype object lists what it inherits, not its own keys again.
         match crate::object::get_parent_class_id(class_id) {
@@ -1916,8 +1929,8 @@ fn format_jsvalue_for_json(value: f64, depth: usize) -> String {
             // A string value is quoted and escaped the way node's
             // `util.inspect` prints it. SSO + heap strings handled
             // identically via the central decoder.
-            let s = jsvalue_string_content(value).unwrap_or_default();
-            array_layout::inspect_string_value(&s, depth)
+            let s = jsvalue_string_wtf8(value).unwrap_or_default();
+            array_layout::inspect_wtf8_value(&s, depth)
         } else if jsval.is_bigint() {
             let ptr = jsval.as_bigint_ptr();
             if ptr.is_null() {

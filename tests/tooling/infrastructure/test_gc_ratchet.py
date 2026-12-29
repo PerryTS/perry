@@ -22,7 +22,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from benchmarks.gc_ratchet.gc_ratchet import (
+from benchmarks.gates.gc_ratchet.gc_ratchet import (
     code_tree_hash,
     compile_probe,
     ALL_METRICS,
@@ -49,7 +49,7 @@ from benchmarks.gc_ratchet.gc_ratchet import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-TOLERANCES_PATH = REPO_ROOT / "benchmarks" / "gc_ratchet" / "tolerances.json"
+TOLERANCES_PATH = REPO_ROOT / "benchmarks" / "gates" / "gc_ratchet" / "tolerances.json"
 RECORDED = unittest.skipUnless(
     DEFAULT_ARTIFACT.exists(), "MISSING BASELINE: no page-heap numbers are recorded"
 )
@@ -260,9 +260,9 @@ class CurrentCounterDeterminismTests(unittest.TestCase):
             for name in ("01_probe", "02_other"):
                 (probes_dir / f"{name}.ts").write_text("// stub\n", encoding="utf-8")
             with mock.patch(
-                "benchmarks.gc_ratchet.gc_ratchet.compile_probe", return_value=Path("stub")
+                "benchmarks.gates.gc_ratchet.gc_ratchet.compile_probe", return_value=Path("stub")
             ), mock.patch(
-                "benchmarks.gc_ratchet.gc_ratchet.run_once",
+                "benchmarks.gates.gc_ratchet.gc_ratchet.run_once",
                 side_effect=[run()] * 4 + [run(100000002)] + [run()] * 5,
             ) as runner:
                 result = measure(
@@ -760,7 +760,7 @@ class ArtifactValidationTests(unittest.TestCase):
         self.assertEqual(
             artifact["tolerances"],
             _shipped_tolerances(),
-            "benchmarks/gc_ratchet/tolerances.json and the copy embedded in the pinned "
+            "benchmarks/gates/gc_ratchet/tolerances.json and the copy embedded in the pinned "
             "artifact disagree; re-pin, or sync the artifact deliberately",
         )
 
@@ -1196,6 +1196,7 @@ class ProbeRunEnvParsingTests(unittest.TestCase):
         source = (
             REPO_ROOT
             / "benchmarks"
+            / "gates"
             / "gc_ratchet"
             / "probes"
             / "13_large_eden_survivors.ts"
@@ -1214,7 +1215,7 @@ class ProbeRunEnvParsingTests(unittest.TestCase):
         # losing either line leaves a probe that still passes, still collects,
         # and no longer reaches the cap it exists to hold.
         source = (
-            REPO_ROOT / "benchmarks" / "gc_ratchet" / "probes" / "14_grow_then_churn.ts"
+            REPO_ROOT / "benchmarks" / "gates" / "gc_ratchet" / "probes" / "14_grow_then_churn.ts"
         )
         self.assertEqual(
             probe_run_env(source),
@@ -1366,7 +1367,7 @@ class RebaseStableProvenanceTests(unittest.TestCase):
 
     @RECORDED
     def test_the_shipped_baseline_records_a_code_tree(self):
-        baseline = Path(__file__).resolve().parents[3] / "benchmarks" / "gc_ratchet" / "baseline" / "gc-ratchet-v1.json"
+        baseline = Path(__file__).resolve().parents[3] / "benchmarks" / "gates" / "gc_ratchet" / "baseline" / "gc-ratchet-v1.json"
         artifact = json.loads(baseline.read_text(encoding="utf-8"))
         self.assertIn(
             "code_tree",

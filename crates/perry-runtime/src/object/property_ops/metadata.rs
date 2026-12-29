@@ -283,9 +283,11 @@ mod tests {
     fn decl_prototype_heap_object_folds_onto_constructor_key() {
         let cid = 0x5151;
         register_test_class(cid);
-        // A declared prototype is an object of its class's id that the
-        // class's link names.
-        let proto_ptr = crate::object::js_object_alloc(cid, 1) as usize;
+        // A declared prototype is an object of its class's holder id that
+        // the class's link names.
+        let proto_ptr =
+            crate::object::js_object_alloc(crate::object::class_registry::holder_id(cid), 1)
+                as usize;
         crate::object::test_seed_class_decl_prototype_object_root(cid, proto_ptr);
         let target = f64::from_bits(POINTER_TAG | (proto_ptr as u64 & POINTER_MASK));
         assert_eq!(

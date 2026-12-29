@@ -404,7 +404,7 @@ pub(super) unsafe fn dispatch_primitive(
     // when the method actually resolves in the static chain, so an own
     // function-valued static field still falls through to the generic path.
     if crate::object::class_registry::is_class_object_value(object) {
-        let class_id = crate::object::js_object_get_class_id(jsval.as_pointer::<ObjectHeader>());
+        let class_id = crate::object::object_member_class_id(jsval.as_pointer::<ObjectHeader>());
         if class_id != 0
             && unsafe {
                 crate::object::class_object_registry_serves_static(
