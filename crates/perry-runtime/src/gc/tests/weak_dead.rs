@@ -61,6 +61,7 @@ fn on_fresh_heap<T: Send + 'static>(body: fn() -> T) -> T {
     std::thread::spawn(move || {
         let _guard = CopyingNurseryTestGuard::new(4);
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _no_stack = crate::pheap::scan::NoStackGuard::new();
         body()
     })
     .join()
