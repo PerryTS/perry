@@ -2,7 +2,7 @@
 
 This page is auto-generated from Perry's compile-time API manifest (`perry-api-manifest::API_MANIFEST`). It is the source of truth for what `perry compile` accepts; references to symbols not listed here produce `R005 UnimplementedApi` (issue #463). Stubs (#464) are flagged ⚠ — they link cleanly but no-op at runtime on the chosen target.
 
-Total: 2974 entries across 108 modules.
+Total: 2977 entries across 108 modules.
 
 ## Modules
 
@@ -2835,6 +2835,7 @@ Total: 2974 entries across 108 modules.
 
 ### Methods
 
+- `checkForUpdate` — module
 - `clearSentinel` — module
 - `compareVersions` — module
 - `computeFileSha256` — module
@@ -2845,7 +2846,9 @@ Total: 2974 entries across 108 modules.
 - `getEmbeddedConfig` — module
 - `getExePath` — module
 - `getSentinelPath` — module
+- `initUpdater` — module
 - `installUpdate` — module
+- `markHealthy` — module
 - `performRollback` — module
 - `readSentinel` — module
 - `recordEmbeddedResponse` — module
