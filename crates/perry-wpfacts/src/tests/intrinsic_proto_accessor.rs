@@ -220,6 +220,24 @@ fn an_element_access_runs_no_constructor_accessor() {
     assert!(flipped > 0, "control");
 }
 
+/// The same loop printing each element: the formatter's look at a `V` runs the
+/// accessor with the `V` as `this`, and the array keeps its element. (Under
+/// `process.argv[2]` the exact answer is the same; the analysis lets the
+/// formatter's look at an object run an accessor of every key.)
+#[test]
+fn printing_an_element_changes_no_other() {
+    let get = r#"Object.defineProperty(Object.prototype, "constructor", {
+        get(this: any) { this[0] = unknown(); return 1; }, configurable: true });"#;
+    let print = "for (let i = 0; i < process.argv.length; i++) console.log(o[i]);";
+    let end = "console.log(o[0].witness());";
+    for body in [
+        format!("{CELL}{ARR}{get}{print}{end}"),
+        format!("{CELL}{ARR}{print}{get}{end}"),
+    ] {
+        assert!(proven(&body), "{body}");
+    }
+}
+
 /// A lookup under a key of known shape made before the install runs the
 /// accessor its shape admits, also where a lookup of another object under a
 /// key of no shape made the holder's group of every key.
@@ -539,5 +557,75 @@ fn the_length_of_a_runtime_array_is_an_index_key() {
         );
         let site = off.sites.iter().find(|s| s.key == "witness").unwrap();
         assert!(matches!(site.verdict, crate::Verdict::No(_)), "off {len}");
+    }
+}
+
+/// The formatter shows an array's own properties and its holes. Of the chain
+/// it gets `[util.inspect.custom]` and `@@toStringTag` alone (node
+/// lib/internal/util/inspect.js `formatValue`, `formatRaw`), so an accessor
+/// under a String runs for no array it shows. (The analysis keeps no shape for
+/// an accessor's computed key: one of an unknown String counts as one that may
+/// be a Symbol, and runs.)
+fn printed(birth: &str, holder: &str, key: &str, print: &str) -> bool {
+    proven(&format!(
+        "import {{ inspect }} from \"util\";
+        {CELL}class H {{ f: any = new V(); }} const v: any = new H(); const o: any = {birth};
+        Object.defineProperty({holder}, {key}, {{
+            get(this: any) {{ this[0].f = unknown(); return undefined; }}, configurable: true }});
+        {print} console.log(v.f.witness());"
+    ))
+}
+
+#[test]
+fn printing_an_array_runs_no_accessor_of_a_string_key() {
+    for birth in ["[v]", "[v, , 1]"] {
+        for print in ["o", "[o]", "{ o }", "1, o"] {
+            let print = format!("console.log({print});");
+            for key in ["\"zork\"", "\"constructor\""] {
+                assert!(
+                    printed(birth, "Array.prototype", key, &print),
+                    "{key} {print}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn printing_an_array_runs_the_accessors_the_formatter_gets() {
+    for holder in ["Array.prototype", "Object.prototype"] {
+        for key in [
+            "Symbol.toStringTag",
+            "inspect.custom",
+            "Symbol.for(\"nodejs.util.inspect.custom\")",
+            "unknown()",
+        ] {
+            for print in [
+                "console.log(o);",
+                "console.log([o]);",
+                "console.log({ o });",
+                "console.log(\"%o\", o);",
+                "console.log(inspect(o));",
+            ] {
+                assert!(
+                    !printed("[v]", holder, key, print),
+                    "{holder} {key} {print}"
+                );
+            }
+        }
+    }
+}
+
+/// An argument a format specifier may consume is converted (ToString,
+/// ToNumber, JSON.stringify): those lookups are the conversion's.
+#[test]
+fn a_format_specifier_runs_the_accessors_of_its_conversion() {
+    for (key, spec) in [("toString", "%s"), ("join", "%d"), ("toJSON", "%j")] {
+        let print = format!("console.log(\"{spec}\", o);");
+        let key = format!("\"{key}\"");
+        assert!(
+            !printed("[v]", "Array.prototype", &key, &print),
+            "{key} {print}"
+        );
     }
 }

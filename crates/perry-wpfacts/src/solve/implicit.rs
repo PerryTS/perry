@@ -491,6 +491,17 @@ impl Model {
                     let ek = self.elem_key();
                     reads.push(ek);
                 }
+            } else if shown.is_some()
+                && builtins::array_chain(self, t)
+                && self.own_props_modelled(t)
+            {
+                // The formatter shows an array's own properties, each through
+                // its descriptor, and a hole as a hole. Of the chain it gets
+                // `[util.inspect.custom]` (`keys`) and `@@toStringTag` (node
+                // lib/internal/util/inspect.js `formatValue`, `formatRaw`).
+                let tag = self.atom(crate::model::WK_TO_STRING_TAG);
+                reads.push(Key::Named(tag));
+                json_own = true;
             } else {
                 reads.push(Key::any());
             }
@@ -587,6 +598,11 @@ impl Model {
                     region: self.read_region(),
                 },
             );
+            if shown.is_some() {
+                // A prototype the program gave the array (a Proxy's traps).
+                let cv = self.cv(t, Key::any());
+                self.edge(cv, dst);
+            }
             for proto in Self::touches_at(proto, shown) {
                 self.cons(
                     dst,
