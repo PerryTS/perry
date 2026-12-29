@@ -65,8 +65,6 @@ const servers: [string, () => any][] = [
 for (const [label, create] of servers) {
   const server = create();
   server.on("tlsClientError", (error: any, socket: any) => {
-    // Only a `tls` server of Perry reports a socket that was destroyed without an error.
-    if (label !== "tls" && error.code === "ECONNRESET") return;
     const same = error === given || error === thrown;
     log.push(`refused ${error.code} ${same} ${socket.servername} ${socket.destroyed}`);
   });
