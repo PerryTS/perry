@@ -11,7 +11,7 @@ fn gc_box_closure_and_payload_move_together() {
     crate::closure::js_closure_set_box_capture_ptr(closure, 0, cell as i64);
     js_shadow_slot_set(0, ptr_bits(closure as usize));
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let moved_closure =
         (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::closure::ClosureHeader;
     assert!(

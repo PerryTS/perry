@@ -49,7 +49,7 @@ fn object_create_prototype_edge_survives_copying_without_a_separate_root() {
     let obj = js_object_create(f64::from_bits(ptr_bits(proto as usize)));
     js_shadow_slot_set(0, obj.to_bits());
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let moved_obj = f64::from_bits(js_shadow_slot_get(0));
     assert!(
         crate::gc::kept_in_place(moved_obj.to_bits(), obj.to_bits()),

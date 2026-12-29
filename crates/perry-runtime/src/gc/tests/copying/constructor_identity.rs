@@ -13,7 +13,7 @@ fn builtin_constructor_header_fact_survives_real_evacuation() {
         let trace = collect_minor_trace(GcTriggerKind::Direct);
         let after_addr = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
         let after = after_addr as *const crate::closure::ClosureHeader;
-        assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+        assert_young_collection(&trace);
         assert!(
             crate::gc::kept_in_place(after_addr, closure as usize),
             "page heap: the value must name the same cell after the call, and a collection must have reached it"

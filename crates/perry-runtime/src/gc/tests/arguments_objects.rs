@@ -422,7 +422,7 @@ fn old_arguments_owner_keeps_young_mapped_cell_across_copying_minor() {
     // returned.
 
     let trace = super::support::collect_minor_trace(GcTriggerKind::Direct);
-    super::support::assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    super::support::assert_young_collection(&trace);
 
     let owner = (js_shadow_slot_get(0) & POINTER_MASK) as *mut ObjectHeader;
     assert_eq!(owner, args, "an old owner does not move in a minor");

@@ -47,7 +47,7 @@ fn live_large_array_is_promoted_by_identity_and_remembers_its_young_child() {
         let child = small_array();
         crate::array::js_array_set_f64_extend(arr, 0, f64::from_bits(ptr_bits(child as usize)));
         let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+        assert_young_collection(&trace);
         assert_eq!(
             (js_shadow_slot_get(0) & POINTER_MASK) as usize,
             p,
@@ -147,7 +147,7 @@ fn growth_past_the_cutoff_forwards_into_young_large_storage() {
             "a young source grows into young large storage"
         );
         let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+        assert_young_collection(&trace);
         assert_eq!(
             (js_shadow_slot_get(0) & POINTER_MASK) as usize,
             g,

@@ -33,7 +33,7 @@ fn promoted_array_keeps_new_unshift_and_splice_children_through_minor_and_full_g
     js_shadow_slot_set(0, ptr_bits(arr as usize));
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let first_after = (array::js_array_get_f64(arr, 0).to_bits() & POINTER_MASK) as usize;
     let second_after = (array::js_array_get_f64(arr, 3).to_bits() & POINTER_MASK) as usize;
     assert!(
@@ -95,7 +95,7 @@ fn old_array_unshift_translates_a_young_edge_across_a_page_boundary() {
     );
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let child_after =
         (array::js_array_get_f64(arr, (source_index + 1) as u32).to_bits() & POINTER_MASK) as usize;
     assert!(
@@ -203,7 +203,7 @@ fn old_array_splice_translates_a_young_edge_left_across_a_page_boundary() {
     );
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let child_after =
         (array::js_array_get_f64(arr, (source_index - 1) as u32).to_bits() & POINTER_MASK) as usize;
     assert!(

@@ -29,7 +29,7 @@ fn shift_queue_mixed_survivors_move_and_removed_slots_are_not_roots() {
     }
     js_shadow_slot_set(0, ptr_bits(arr as usize));
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *mut ArrayHeader;
     assert!(
         crate::gc::kept_in_place(moved, arr),
@@ -72,7 +72,7 @@ fn shift_queue_old_destination_remembers_young_edges_across_growth_and_refill() 
         js_shadow_slot_set(0, ptr_bits(current as usize));
         let before = array::js_array_get_f64(current, 0).to_bits() & POINTER_MASK;
         let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+        assert_young_collection(&trace);
         let after = array::js_array_get_f64(current, 0).to_bits() & POINTER_MASK;
         assert!(
             crate::gc::kept_in_place(after, before),

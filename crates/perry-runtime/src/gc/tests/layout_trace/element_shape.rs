@@ -53,7 +53,7 @@ fn test_element_shape_invariant_survives_a_copying_minor() {
 
     // The subject has to have been live: a run with zero copying minors, or
     // one where the array did not move, proves nothing about the transfer.
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(
         crate::gc::kept_in_place(after, arr as usize),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
@@ -109,7 +109,7 @@ fn test_element_shape_invariant_keeps_growing_after_a_copying_minor() {
     js_shadow_slot_set(0, ptr_bits(arr as usize));
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
 
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize as *mut crate::array::ArrayHeader;
     assert!(

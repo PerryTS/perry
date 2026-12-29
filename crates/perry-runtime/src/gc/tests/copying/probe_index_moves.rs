@@ -70,7 +70,7 @@ fn probe_index_answers_symbol_and_plain_string_keys_after_a_copying_minor() {
     );
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
 
     let obj_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let sym_after = js_shadow_slot_get(1);

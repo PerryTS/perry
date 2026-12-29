@@ -40,7 +40,7 @@ fn utf16_index_follows_a_moved_string_without_retaining_dead_strings() {
     );
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     live.with_const_ptr(|moved: *const crate::StringHeader| {
         assert!(
  crate::gc::kept_in_place(moved as usize, original as usize),

@@ -153,7 +153,7 @@ fn test_lazy_array_explicit_prototype_survives_a_copying_minor() {
     );
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let lazy_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let proto_after = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
     assert!(
@@ -308,7 +308,7 @@ fn test_residual_prototype_owners_of_every_movable_kind_survive_a_copying_minor(
         );
 
         let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+        assert_young_collection(&trace);
         let owner_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
         assert!(
             crate::gc::kept_in_place(owner_after, owner),

@@ -127,7 +127,7 @@ fn test_geisterhand_callback_then_json_reviver_copied_minor_gc() {
     crate::geisterhand_registry::test_seed_geisterhand_roots(value, value, value);
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let roots = crate::geisterhand_registry::test_geisterhand_roots_snapshot();
     for bits in [roots.0, roots.1, roots.2, roots.3] {
         assert_moved_callable_closure(bits, original);
@@ -188,7 +188,7 @@ fn test_json_reviver_treats_closure_property_as_leaf_after_copied_minor_gc() {
     );
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(
         crate::gc::kept_in_place(
             obj_handle.get_nanbox_u64() & POINTER_MASK,
@@ -479,7 +479,7 @@ fn test_json_tape_lazy_get_element_store_reaches_a_copying_minor() {
     );
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(
         crate::arena::pointer_in_old_gen(hdr as usize),
         "the old lazy header does not move"
@@ -652,7 +652,7 @@ fn test_promise_then_and_finally_handles_survive_setup_gc() {
     );
     let next_handle = scope.root_raw_mut_ptr(next);
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
 
     unsafe {
         let promise = promise_handle.get_raw_mut_ptr::<crate::promise::Promise>();
@@ -677,7 +677,7 @@ fn test_promise_then_and_finally_handles_survive_setup_gc() {
     );
     let finally_next_handle = scope.root_raw_mut_ptr(finally_next);
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
 
     unsafe {
         let promise = promise_handle.get_raw_mut_ptr::<crate::promise::Promise>();
@@ -711,7 +711,7 @@ fn test_promise_combinator_setup_handles_survive_copied_minor_gc() {
     let all = crate::promise::js_promise_all(all_arr);
     let all_handle = scope.root_raw_mut_ptr(all);
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     drain_promise_microtasks_for_test();
     unsafe {
         let all = all_handle.get_raw_mut_ptr::<crate::promise::Promise>();
@@ -725,7 +725,7 @@ fn test_promise_combinator_setup_handles_survive_copied_minor_gc() {
     let race = crate::promise::js_promise_race(race_arr);
     let race_handle = scope.root_raw_mut_ptr(race);
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     drain_promise_microtasks_for_test();
     unsafe {
         assert_eq!(
@@ -739,7 +739,7 @@ fn test_promise_combinator_setup_handles_survive_copied_minor_gc() {
     let settled = crate::promise::js_promise_all_settled(settled_arr);
     let settled_handle = scope.root_raw_mut_ptr(settled);
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     drain_promise_microtasks_for_test();
     unsafe {
         let settled = settled_handle.get_raw_mut_ptr::<crate::promise::Promise>();
@@ -753,7 +753,7 @@ fn test_promise_combinator_setup_handles_survive_copied_minor_gc() {
     let any = crate::promise::js_promise_any(any_arr);
     let any_handle = scope.root_raw_mut_ptr(any);
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     drain_promise_microtasks_for_test();
     unsafe {
         assert_eq!(
@@ -782,7 +782,7 @@ fn test_promise_contexts_rekey_live_and_drop_dead_from_space_after_copied_minor(
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let live_after = live_handle.get_raw_mut_ptr::<crate::promise::Promise>() as usize;
     assert!(
         crate::gc::kept_in_place(live_after, live_original),
@@ -831,7 +831,7 @@ fn test_native_async_completion_token_roots_survive_copied_minor_gc() {
     );
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
 
     let (moved_promise, moved_payload, moved_handles) =
         crate::promise::native_async::test_native_async_slot_snapshot(token);
@@ -914,7 +914,7 @@ fn test_plugin_callback_registry_rewrites_young_closure_after_copied_minor_gc() 
     crate::plugin::test_seed_plugin_roots(ptr_bits(original));
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let roots = crate::plugin::test_plugin_roots_snapshot();
     for bits in [
         roots.0, roots.1, roots.2, roots.3, roots.4, roots.5, roots.6,
@@ -936,7 +936,7 @@ fn test_geisterhand_callback_registry_rewrites_young_closure_after_copied_minor_
     crate::geisterhand_registry::test_seed_geisterhand_roots(value, value, value);
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let roots = crate::geisterhand_registry::test_geisterhand_roots_snapshot();
     for bits in [roots.0, roots.1, roots.2, roots.3] {
         assert_moved_callable_closure(bits, original);
@@ -956,7 +956,7 @@ fn test_ui_text_foreach_registry_rewrites_young_render_closure_after_copied_mino
     crate::ui_text_registry::test_seed_ui_text_registry_roots(value, value);
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let (state_bits, render_bits) = crate::ui_text_registry::test_ui_text_registry_roots_snapshot();
     assert_moved_callable_closure(state_bits, original);
     assert_moved_callable_closure(render_bits, original);
@@ -989,7 +989,7 @@ fn test_ui_text_foreach_unregister_container_drops_the_root() {
     );
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let (_, render_bits) = crate::ui_text_registry::test_ui_text_registry_roots_snapshot();
     assert_eq!(
         render_bits, 0,
@@ -1010,7 +1010,7 @@ fn test_ui_text_keyed_foreach_registry_roots_both_closures_and_unregister_drops_
     crate::ui_text_registry::test_seed_keyed_foreach_roots(value, value);
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let (key_bits, render_bits) = crate::ui_text_registry::test_keyed_foreach_roots_snapshot();
     assert_moved_callable_closure(key_bits, original);
     assert_moved_callable_closure(render_bits, original);

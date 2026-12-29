@@ -677,6 +677,15 @@ pub(super) fn assert_copied_minor_trace(
     assert_eq!(trace.copying_nursery.malloc_sweep_due, malloc_sweep_due);
 }
 
+/// The minor request was answered by a young collection, not by a full.
+#[track_caller]
+pub(crate) fn assert_young_collection(trace: &GcCycleTrace) {
+    assert!(
+        matches!(trace.collection_kind, GcCollectionKind::Minor),
+        "the minor request must be answered by a young collection, not by a full"
+    );
+}
+
 // Tests never set a `PERRY_GC_*` knob through the process environment: it is shared by
 // every libtest thread, so a set in one test races every other test's read
 // (`PERRY_GC_FORCE_EVACUATE=1` turns in-place promotion off under
@@ -1389,10 +1398,7 @@ pub(crate) fn young_collection_trace() -> GcCycleTrace {
         let _no_stack = ConservativeScanDisabledGuard::new();
         collect_minor_trace(GcTriggerKind::Direct)
     };
-    assert!(
-        matches!(trace.collection_kind, GcCollectionKind::Minor),
-        "the minor request must be answered by a young collection, not by a full"
-    );
+    assert_young_collection(&trace);
     trace
 }
 

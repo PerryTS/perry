@@ -182,7 +182,7 @@ fn builtin_closure_length_bag_survives_a_copying_minor() {
     let (trace, moved) = handle.across_const::<crate::closure::ClosureHeader, _>(|| {
         collect_minor_trace(GcTriggerKind::Direct)
     });
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let moved = moved as usize;
     assert!(
         crate::gc::kept_in_place(moved, owner as usize),

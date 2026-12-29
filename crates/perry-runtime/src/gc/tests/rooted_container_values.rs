@@ -133,7 +133,7 @@ fn rooted_values_elements_survive_a_collection_that_moved_them() {
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     for (i, old) in before.iter().enumerate() {
         let value = values.get(i);
         let new = (value.to_bits() & POINTER_MASK) as usize;

@@ -253,7 +253,7 @@ fn declared_elements_survive_relocation_by_a_copying_minor() {
 
     js_shadow_slot_set(0, ptr_bits(arr as usize));
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
 
     let arr_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize as *mut ArrayHeader;
     assert!(

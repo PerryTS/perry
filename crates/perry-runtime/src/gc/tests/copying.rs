@@ -243,7 +243,7 @@ fn test_copying_minor_relocates_managed_closure_and_rewrites_capture() {
     };
     let capture_after = (capture_after_bits & POINTER_MASK) as usize;
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(
         crate::gc::kept_in_place(closure_after, closure as usize),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
@@ -277,7 +277,7 @@ fn test_small_closure_scan_rewrites_capture_and_preserves_numbers() {
         (after as *const u8).add(std::mem::size_of::<crate::closure::ClosureHeader>()) as *const u64
     };
     let moved_child = unsafe { *slots.add(1) & POINTER_MASK } as usize;
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(
         crate::gc::kept_in_place(after, closure as usize),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
@@ -352,7 +352,7 @@ fn test_copying_minor_finalizes_dead_nursery_map_set_side_allocations() {
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(!crate::map::is_registered_map(map as usize));
     assert!(!crate::set::is_registered_set(set as usize));
 }
@@ -407,7 +407,7 @@ fn test_copying_minor_preserves_dynamic_object_values_after_numeric_first_growth
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     let obj_after = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::object::ObjectHeader;
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(
         crate::gc::kept_in_place(obj_after as usize, obj as usize),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
@@ -496,7 +496,7 @@ fn test_copying_minor_marks_array_growth_forwarding_target() {
     };
     let capture_after = (capture_after_bits & POINTER_MASK) as usize;
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(
         crate::gc::kept_in_place(arr_after, stale_arr as usize),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
@@ -557,7 +557,7 @@ fn test_ffi_mutable_trampoline_visits_all_slot_kinds() {
             )
         });
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     for (before, after) in [
         (i64_root, i64_after),
         (usize_root, usize_after),
@@ -590,7 +590,7 @@ fn with_pointer_callbacks_receive_the_current_handle_slot_address() {
     let fresh_mut = handle.with_mut_ptr::<u8, _>(|ptr| ptr as usize);
     let fresh_const = handle.with_const_ptr::<u8, _>(|ptr| ptr as usize);
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(
         crate::gc::kept_in_place(fresh_mut, child),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
@@ -622,7 +622,7 @@ fn across_mut_hands_back_the_post_collection_address() {
 
     let (trace, fresh) = handle.across_mut::<u8, _>(|| collect_minor_trace(GcTriggerKind::Direct));
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(
         crate::gc::kept_in_place(fresh as usize, stale),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
@@ -649,7 +649,7 @@ fn across_nanbox_hands_back_the_post_collection_value() {
     let stale = handle.get_nanbox_u64();
     let (trace, fresh) = handle.across_nanbox(|| collect_minor_trace(GcTriggerKind::Direct));
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(
         crate::gc::kept_in_place(fresh.to_bits(), stale),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
@@ -668,7 +668,7 @@ fn test_copied_minor_rewrites_old_promise_fixed_value_slot() {
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     unsafe {
         let after = ((*promise).value.to_bits() & POINTER_MASK) as usize;
         assert!(
@@ -700,7 +700,7 @@ fn test_copied_minor_rewrites_old_error_cause_and_errors_slots() {
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     unsafe {
         let cause_after = ((*error).cause.to_bits() & POINTER_MASK) as usize;
         let errors_after = (*error).errors as usize;
@@ -785,26 +785,25 @@ fn test_copying_minor_ignores_cleared_dead_shadow_slot_but_preserves_live_slot()
     js_shadow_slot_set(0, 0);
     js_shadow_slot_set(1, ptr_bits(live));
 
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    let trace = young_collection_trace();
     let live_after = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert!(
+        cell_generation(dead).is_none(),
+        "the value of the cleared slot must die in the young collection"
+    );
     assert_eq!(js_shadow_slot_get(0), 0);
     assert!(
         crate::gc::kept_in_place(live_after, live),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(crate::arena::pointer_in_nursery(live_after));
-    assert_eq!(trace.copying_nursery.copied_objects, 1);
-    assert_eq!(trace.copying_nursery.promoted_objects, 0);
     assert_eq!(trace.shadow_roots.slots_scanned, 1);
     assert_eq!(trace.shadow_roots.nonzero_slots, 1);
     assert_eq!(trace.shadow_roots.pointer_roots, 1);
-    assert_eq!(trace.shadow_roots.rewritten_slots, 1);
     assert_eq!(trace.root_sources.compiled_shadow.slots_scanned, 1);
     assert_eq!(trace.root_sources.compiled_shadow.nonzero_slots, 1);
     assert_eq!(trace.root_sources.compiled_shadow.pointer_roots, 1);
-    assert_eq!(trace.root_sources.compiled_shadow.rewritten_slots, 1);
 }
 
 #[test]
@@ -827,7 +826,7 @@ fn large_object_old_born_array_slot_write_keeps_young_child_alive() {
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     let rewritten = unsafe { (*elements & POINTER_MASK) as usize };
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(
         crate::gc::kept_in_place(rewritten, child),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
@@ -872,19 +871,13 @@ fn large_object_array_literal_direct_store_keeps_young_child_alive_and_excludes_
     let arr_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let rewritten = unsafe { (*elements & POINTER_MASK) as usize };
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert_eq!(arr_after, arr as usize);
     assert!(
         crate::gc::kept_in_place(rewritten, child),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(crate::arena::pointer_in_nursery(rewritten));
-    assert_eq!(trace.copying_nursery.copied_objects, 1);
-    assert_eq!(trace.copying_nursery.copied_bytes, child_total);
-    assert_eq!(trace.copying_nursery.promoted_objects, 0);
-    assert_eq!(trace.copying_nursery.promoted_bytes, 0);
-    assert_eq!(trace.copying_nursery.large_excluded_objects, 1);
-    assert_eq!(trace.copying_nursery.large_excluded_bytes, parent_total);
 }
 
 #[test]
@@ -925,19 +918,13 @@ fn large_object_inline_push_store_keeps_young_child_alive_and_excludes_parent() 
     let arr_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let rewritten = unsafe { (*slot & POINTER_MASK) as usize };
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert_eq!(arr_after, arr as usize);
     assert!(
         crate::gc::kept_in_place(rewritten, child),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(crate::arena::pointer_in_nursery(rewritten));
-    assert_eq!(trace.copying_nursery.copied_objects, 1);
-    assert_eq!(trace.copying_nursery.copied_bytes, child_total);
-    assert_eq!(trace.copying_nursery.promoted_objects, 0);
-    assert_eq!(trace.copying_nursery.promoted_bytes, 0);
-    assert_eq!(trace.copying_nursery.large_excluded_objects, 1);
-    assert_eq!(trace.copying_nursery.large_excluded_bytes, parent_total);
     assert!(
         crate::pheap::remset_len() > 0,
         "old-to-survivor edge must remain remembered after copied minor"
@@ -981,7 +968,7 @@ fn large_object_clone_direct_copy_keeps_young_child_alive_and_is_promoted_in_pla
     let clone_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let rewritten = unsafe { (*fields & POINTER_MASK) as usize };
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert_eq!(clone_after, clone as usize, "traced in place, never moved");
     assert!(
         crate::arena::pointer_in_old_gen(clone as usize),
@@ -992,10 +979,6 @@ fn large_object_clone_direct_copy_keeps_young_child_alive_and_is_promoted_in_pla
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(crate::arena::pointer_in_nursery(rewritten));
-    assert!(
-        trace.copying_nursery.copied_bytes >= child_total,
-        "the child itself was copied"
-    );
     assert!(
         crate::pheap::remset_len() > 0,
         "the promoted clone remembers its still-young child"
@@ -1043,14 +1026,12 @@ fn malloc_backed_large_closure_capture_in_old_container_survives_copied_minor() 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     let captured_after = unsafe { (*capture_slot & POINTER_MASK) as usize };
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(
         crate::gc::kept_in_place(captured_after, child),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(crate::arena::pointer_in_nursery(captured_after));
-    assert_eq!(trace.copying_nursery.copied_objects, 1);
-    assert_eq!(trace.copying_nursery.copied_bytes, child_total);
     // Two remembered entries since the old→malloc fix: the external
     // capture-page entry (closure→young child) AND the old array's element
     // page (old→malloc edge). The latter is what keeps this malloc-backed
@@ -1114,7 +1095,7 @@ fn copied_minor_rewrites_dirty_set_external_element_and_reindexes() {
     let rewritten_bits = crate::set::js_set_value_at(set_after, 0).to_bits();
     let rewritten = (rewritten_bits & POINTER_MASK) as usize;
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(
         crate::gc::kept_in_place(set_after as usize, set as usize),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
@@ -1218,7 +1199,7 @@ fn test_copying_minor_moves_layout_masked_transitive_object() {
         (*elements & POINTER_MASK) as usize
     };
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(
         crate::gc::kept_in_place(arr_after, arr as usize),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"

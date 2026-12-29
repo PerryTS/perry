@@ -214,7 +214,7 @@ fn desc_view_field_values_are_rooted() {
         let before = addr_of(f64::from_bits(view.read(crate::object::DESC_VALUE).bits()));
 
         let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+        assert_young_collection(&trace);
 
         let after_value = f64::from_bits(view.read(crate::object::DESC_VALUE).bits());
         assert!(

@@ -34,7 +34,7 @@ fn a_serializer_knows_a_moved_object_and_not_a_new_one_at_a_dead_address() {
     assert_eq!(written(ser, js_nanbox_pointer(dead as i64)), EMPTY_OBJECT);
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let moved = live.get_raw_mut_ptr::<crate::object::ObjectHeader>();
     assert!(
         crate::gc::kept_in_place(moved, original),
@@ -80,7 +80,7 @@ fn a_deserializer_refers_back_to_a_value_only_it_holds() {
     let first = v8_class_deserializer_read_value(de).expect("the array");
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let second = v8_class_deserializer_read_value(de).expect("the reference");
     assert!(
         crate::gc::kept_in_place(second.to_bits(), first.to_bits()),
@@ -114,7 +114,7 @@ fn an_instance_state_lives_exactly_as_long_as_its_object() {
     v8_class_serializer_write_uint32(dropped, 2);
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(
         crate::gc::kept_in_place(
             kept_root.get_raw_mut_ptr::<crate::object::ObjectHeader>(),

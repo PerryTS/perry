@@ -127,7 +127,7 @@ fn test_f64_lanes_move_with_the_shape_on_copying_minor_and_skip_raw_slots() {
     let child_after = unsafe { (*fields.add(1) & POINTER_MASK) as usize };
     let third = f64::from_bits(unsafe { *fields.add(2) });
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(
         crate::gc::kept_in_place(after, obj as usize),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"

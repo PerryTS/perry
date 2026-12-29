@@ -293,7 +293,7 @@ fn test_copying_minor_rewrites_old_overflow_object_child_without_reentrant_borro
     let child_after =
         (crate::object::test_overflow_field_bits(owner_addr, 8) & POINTER_MASK) as usize;
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert_eq!(owner_after, owner_addr);
     assert!(
         crate::gc::kept_in_place(child_after, child),

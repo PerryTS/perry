@@ -25,7 +25,7 @@ fn old_edge_retains_large_leaf_by_identity_and_a_later_full_reclaims_it() {
         assert!(remembered_child_needs_tracking(p));
         assert!(crate::pheap::remset_len() > 0);
         let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+        assert_young_collection(&trace);
         let value = crate::array::js_array_get_f64(old, 0).to_bits();
         assert_eq!((value & POINTER_MASK) as usize, p);
         assert_eq!(

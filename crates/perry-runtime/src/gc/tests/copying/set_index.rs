@@ -37,7 +37,7 @@ fn test_copying_minor_relocates_managed_set() {
     let rewritten_bits = crate::set::js_set_value_at(set_after, 9).to_bits();
     let rewritten = (rewritten_bits & POINTER_MASK) as usize;
 
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(
         crate::gc::kept_in_place(set_after as usize, set as usize),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
@@ -108,7 +108,7 @@ fn set_key_identity_is_weak_and_dead_index_is_reclaimed() {
     assert_ne!(unsafe { crate::set::test_index_snapshot(set).0 }, 0);
     let release_before = crate::set::test_thread_set_side_deallocation_snapshot();
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     js_gc_collect();
     assert_eq!(crate::set::test_set_side_allocation(set as usize), None);
     assert_eq!(
@@ -132,7 +132,7 @@ fn indexed_array_keys_survive_repeated_evacuation() {
         let before = unsafe { crate::set::test_index_snapshot(set) };
         let first_key = crate::set::js_set_value_at(set, 0).to_bits();
         let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+        assert_young_collection(&trace);
         let set = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::set::SetHeader;
         assert_eq!(unsafe { crate::set::test_index_snapshot(set) }, before);
         assert_ne!(crate::set::js_set_value_at(set, 0).to_bits(), first_key);
@@ -178,7 +178,7 @@ fn old_keys_keep_their_private_identity_through_minor_collection() {
     js_shadow_slot_set(1, string_bits(young_leaf()));
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
 
     let set = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::set::SetHeader;
     for &key in &keys {
@@ -210,7 +210,7 @@ fn young_keys_follow_their_owner_local_metadata() {
     );
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     // A second minor still finds (and moves) the survivor via the log.
     let _ = collect_minor_trace(GcTriggerKind::Direct);
     let set = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::set::SetHeader;

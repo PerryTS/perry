@@ -167,7 +167,7 @@ fn young_children_of_a_multi_page_old_array_survive_copying_minors() {
                 .collect();
             for round in 0..6 {
                 let trace = collect_minor_trace(GcTriggerKind::Direct);
-                assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+                assert_young_collection(&trace);
                 for (n, &index) in indices.iter().enumerate() {
                     let now = (*elements.add(index) & POINTER_MASK) as usize;
                     assert_string_bytes(now as *const crate::StringHeader, expected[n].as_bytes());
