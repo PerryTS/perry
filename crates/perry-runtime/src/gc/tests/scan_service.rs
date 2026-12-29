@@ -471,6 +471,9 @@ fn owed_handle_trace_runs_at_an_external_birth_on_scan_targets() {
 fn owed_handle_trace_runs_at_a_handle_registration_on_scan_targets() {
     let _guard = GcTestIsolationGuard::new();
     let _schedule = schedule::ScheduleGuard::off();
+    // A handle birth serves nothing on a thread whose collector is not set up,
+    // and this test allocates nothing.
+    crate::gc::gc_init();
     crate::pheap::scan::test_force_scan();
     let before = progress::gc_total_collection_count();
     arm_precise_safepoint();
