@@ -136,6 +136,40 @@ pub unsafe extern "C" fn napi_async_destroy(env: NapiEnv, context: NapiAsyncCont
     }
 }
 
+/// `napi_make_callback` without a context: async id 0 with the receiver as
+/// its resource, an empty `AsyncLocalStorage` and no before or after hook.
+unsafe fn make_contextless_callback(
+    env: NapiEnv,
+    recv: NapiValue,
+    function: NapiValue,
+    argc: usize,
+    argv: *const NapiValue,
+    result: *mut NapiValue,
+) -> NapiStatus {
+    let resource = match value_bits(env, recv) {
+        Ok(bits) => bits,
+        Err(status) => return set_status(env, status, "receiver is not a live handle"),
+    };
+    let ids = crate::async_hook_slots::AsyncResourceIds {
+        async_id: 0,
+        trigger_async_id: 0,
+    };
+    if let Err(error) = crate::async_hook_slots::try_enter_resource_scope(ids) {
+        return store_pending_exception(env, error.value().to_bits());
+    }
+    crate::async_hook_slots::enter_id_zero(f64::from_bits(resource));
+    let call_status = napi_call_function(env, recv, function, argc, argv, result);
+    crate::async_hook_slots::unwind_execution_scope();
+    let leave = crate::async_hook_slots::try_leave_resource_scope(0);
+    if call_status != NapiStatus::Ok {
+        return call_status;
+    }
+    if let Err(error) = leave {
+        return store_pending_exception(env, error.value().to_bits());
+    }
+    ok(env)
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_make_callback(
     env: NapiEnv,
@@ -146,6 +180,9 @@ pub unsafe extern "C" fn napi_make_callback(
     argv: *const NapiValue,
     result: *mut NapiValue,
 ) -> NapiStatus {
+    if context.is_null() {
+        return make_contextless_callback(env, recv, function, argc, argv, result);
+    }
     let ids = with_env(env, |env| {
         env.async_context(context).map(|record| record.ids)
     })

@@ -227,6 +227,16 @@ fn path_is_inside_node_modules(path: &std::path::Path) -> bool {
     })
 }
 
+/// Whether the project lets this `.node` file run.
+pub(super) fn is_approved_addon(ctx: &ModuleWalk<'_>, canonical: &std::path::Path) -> bool {
+    ctx.config.native_addon_paths.contains_key(canonical)
+        || nearest_package_root(canonical).is_some_and(|root| {
+            path_is_inside_node_modules(&root)
+                && package_name_from_package_json(&root)
+                    .is_some_and(|name| approved_owner_package(ctx, &root, &name).is_some())
+        })
+}
+
 /// Record an approved `.node` graph member or emit the existing actionable
 /// unsupported-addon diagnostic. The returned logical id is the only path
 /// that generated code may pass to the authenticated runtime loader.

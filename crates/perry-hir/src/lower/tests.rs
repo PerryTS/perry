@@ -1139,6 +1139,48 @@ fn test_bun_sqlite_statement_values_uses_native_dispatch() {
     );
 }
 
+/// `Database` and `Transpiler` are the native classes only when an import of
+/// their own module gives the name.
+#[test]
+fn a_native_class_name_from_another_package_is_not_native() {
+    use crate::ir::clear_current_module_source;
+    use crate::js_transform::fix_local_native_instances;
+
+    let native_calls = |import: &str| {
+        let source = format!(
+            r#"
+            {import}
+            const db = new Database(":memory:");
+            db.exec("a");
+            class Holder {{
+                constructor() {{ this.db = new Database("b"); }}
+                run() {{ this.db.exec("c"); }}
+            }}
+            function run() {{
+                const tool = new Transpiler({{}});
+                tool.transformSync("d");
+            }}
+        "#
+        );
+        let module =
+            perry_parser::parse_typescript(&source, "names.js").expect("source should parse");
+        let mut hir = super::lower_module(&module, "test", "names.js").expect("source lowers");
+        clear_current_module_source();
+        fix_local_native_instances(&mut hir);
+        let dump = format!("{hir:#?}");
+        ["method: \"exec\"", "method: \"transformSync\""]
+            .map(|method| dump.contains("NativeMethodCall") && dump.contains(method))
+    };
+    assert_eq!(
+        native_calls(r#"import Database from "better-sqlite3"; import { Transpiler } from "bun";"#),
+        [true, true]
+    );
+    assert_eq!(
+        native_calls(r#"import Database from "./own.js"; import { Transpiler } from "./own.js";"#),
+        [false, false]
+    );
+}
+
 /// #6642: the Widget `.addChild()` compatibility method must use the same
 /// native FFI dispatch as the canonical `widgetAddChild(parent, child)` free
 /// function, including for basic widget factories such as VStack and Text.

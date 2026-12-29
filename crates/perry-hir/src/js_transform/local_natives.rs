@@ -1,4 +1,4 @@
-use crate::ir::{Expr, Module, Stmt};
+use crate::ir::{Expr, ImportSpecifier, Module, Stmt};
 use crate::types::LocalId;
 use std::collections::HashMap;
 
@@ -14,6 +14,8 @@ use std::collections::HashMap;
 /// await pool.execute(sql, params);       // Transformed to NativeMethodCall
 /// ```
 pub fn fix_local_native_instances(module: &mut Module) {
+    let native_classes = imported_native_classes(module);
+
     // Build maps for tracking native instances:
     // - by name (for ExternFuncRef - imported variables)
     // - by LocalId (for LocalGet - local variables)
@@ -32,12 +34,13 @@ pub fn fix_local_native_instances(module: &mut Module) {
     // receiver local — the shape that was breaking the SIGSEGV repro
     // in #341).
     let class_field_natives: HashMap<String, HashMap<String, (String, String)>> =
-        build_class_field_natives(module);
+        build_class_field_natives(module, &native_classes);
 
     // Scan init statements for native instance creations (recursively)
     for stmt in &module.init {
         scan_stmt_for_native_instances(
             stmt,
+            &native_classes,
             &mut local_native_instances,
             &mut local_id_native_instances,
         );
@@ -69,7 +72,12 @@ pub fn fix_local_native_instances(module: &mut Module) {
             local_native_instances.clone();
         let mut func_user_classes: HashMap<LocalId, String> = init_local_user_classes.clone();
         for stmt in &func.body {
-            scan_stmt_for_native_instances(stmt, &mut func_local_names, &mut func_local_ids);
+            scan_stmt_for_native_instances(
+                stmt,
+                &native_classes,
+                &mut func_local_names,
+                &mut func_local_ids,
+            );
             scan_stmt_for_user_class_instances(stmt, &mut func_user_classes);
         }
         // Transform method calls
@@ -91,7 +99,12 @@ pub fn fix_local_native_instances(module: &mut Module) {
             let mut ctor_local_names = local_native_instances.clone();
             let mut ctor_user_classes: HashMap<LocalId, String> = HashMap::new();
             for stmt in &ctor.body {
-                scan_stmt_for_native_instances(stmt, &mut ctor_local_names, &mut ctor_local_ids);
+                scan_stmt_for_native_instances(
+                    stmt,
+                    &native_classes,
+                    &mut ctor_local_names,
+                    &mut ctor_local_ids,
+                );
                 scan_stmt_for_user_class_instances(stmt, &mut ctor_user_classes);
             }
             for stmt in &mut ctor.body {
@@ -111,6 +124,7 @@ pub fn fix_local_native_instances(module: &mut Module) {
             for stmt in &method.body {
                 scan_stmt_for_native_instances(
                     stmt,
+                    &native_classes,
                     &mut method_local_names,
                     &mut method_local_ids,
                 );
@@ -133,6 +147,7 @@ pub fn fix_local_native_instances(module: &mut Module) {
             for stmt in &method.body {
                 scan_stmt_for_native_instances(
                     stmt,
+                    &native_classes,
                     &mut method_local_names,
                     &mut method_local_ids,
                 );
@@ -150,23 +165,56 @@ pub fn fix_local_native_instances(module: &mut Module) {
     }
 }
 
+/// The constructors a program may name like its own classes, `Database` of
+/// `better-sqlite3` and `Transpiler` of `bun`, by the local name an import of
+/// the native module gives them. A `node:sqlite` `DatabaseSync` is an ordinary
+/// object and is not listed.
+fn imported_native_classes(module: &Module) -> HashMap<String, (String, String)> {
+    let mut classes = HashMap::new();
+    for import in &module.imports {
+        let class = match import.source.as_str() {
+            "better-sqlite3" if !crate::bs3_owner() => "Database",
+            "bun" => "Transpiler",
+            _ => continue,
+        };
+        if !import.has_native_value_bindings() {
+            continue;
+        }
+        for specifier in &import.specifiers {
+            let local = match specifier {
+                ImportSpecifier::Named { local, .. } | ImportSpecifier::Default { local } => local,
+                ImportSpecifier::Namespace { .. } => continue,
+            };
+            if local == class && !module.classes.iter().any(|class| class.name == *local) {
+                classes.insert(local.clone(), (import.source.clone(), class.to_string()));
+            }
+        }
+    }
+    classes
+}
+
 /// Issue #341: build a global map `class_name → field_name → (module, native_class)`
 /// from constructor bodies and field initializers across all classes in the module.
 pub fn build_class_field_natives(
     module: &Module,
+    native_classes: &HashMap<String, (String, String)>,
 ) -> HashMap<String, HashMap<String, (String, String)>> {
     let mut out: HashMap<String, HashMap<String, (String, String)>> = HashMap::new();
     for class in &module.classes {
         let mut field_map: HashMap<String, (String, String)> = HashMap::new();
         if let Some(ctor) = &class.constructor {
             for stmt in &ctor.body {
-                scan_stmt_for_field_native_instances(stmt, &mut field_map);
+                scan_stmt_for_field_native_instances(stmt, native_classes, &mut field_map);
             }
         }
         for field in &class.fields {
             if let Some(init) = &field.init
                 && let Some((module_name, class_name)) =
-                    detect_native_instance_creation_with_context(init, &HashMap::new())
+                    detect_native_instance_creation_with_context(
+                        init,
+                        native_classes,
+                        &HashMap::new(),
+                    )
             {
                 field_map.insert(field.name.clone(), (module_name, class_name));
             }
@@ -677,6 +725,7 @@ pub fn chained_native_class(module: &str, prior_method: &str) -> Option<&'static
 /// for/try) so guarded assignments still register.
 pub fn scan_stmt_for_field_native_instances(
     stmt: &Stmt,
+    native_classes: &HashMap<String, (String, String)>,
     field_instances: &mut HashMap<String, (String, String)>,
 ) {
     match stmt {
@@ -688,7 +737,11 @@ pub fn scan_stmt_for_field_native_instances(
         }) => {
             if matches!(object.as_ref(), Expr::This)
                 && let Some((module_name, class_name)) =
-                    detect_native_instance_creation_with_context(value, &HashMap::new())
+                    detect_native_instance_creation_with_context(
+                        value,
+                        native_classes,
+                        &HashMap::new(),
+                    )
             {
                 field_instances.insert(property.clone(), (module_name, class_name));
             }
@@ -699,25 +752,29 @@ pub fn scan_stmt_for_field_native_instances(
             ..
         } => {
             for s in then_branch {
-                scan_stmt_for_field_native_instances(s, field_instances);
+                scan_stmt_for_field_native_instances(s, native_classes, field_instances);
             }
             if let Some(else_stmts) = else_branch {
                 for s in else_stmts {
-                    scan_stmt_for_field_native_instances(s, field_instances);
+                    scan_stmt_for_field_native_instances(s, native_classes, field_instances);
                 }
             }
         }
         Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => {
             for s in body {
-                scan_stmt_for_field_native_instances(s, field_instances);
+                scan_stmt_for_field_native_instances(s, native_classes, field_instances);
             }
         }
         Stmt::For { init, body, .. } => {
             if let Some(init_stmt) = init {
-                scan_stmt_for_field_native_instances(init_stmt.as_ref(), field_instances);
+                scan_stmt_for_field_native_instances(
+                    init_stmt.as_ref(),
+                    native_classes,
+                    field_instances,
+                );
             }
             for s in body {
-                scan_stmt_for_field_native_instances(s, field_instances);
+                scan_stmt_for_field_native_instances(s, native_classes, field_instances);
             }
         }
         Stmt::Try {
@@ -727,16 +784,16 @@ pub fn scan_stmt_for_field_native_instances(
             ..
         } => {
             for s in body {
-                scan_stmt_for_field_native_instances(s, field_instances);
+                scan_stmt_for_field_native_instances(s, native_classes, field_instances);
             }
             if let Some(catch_clause) = catch {
                 for s in &catch_clause.body {
-                    scan_stmt_for_field_native_instances(s, field_instances);
+                    scan_stmt_for_field_native_instances(s, native_classes, field_instances);
                 }
             }
             if let Some(finally_stmts) = finally {
                 for s in finally_stmts {
-                    scan_stmt_for_field_native_instances(s, field_instances);
+                    scan_stmt_for_field_native_instances(s, native_classes, field_instances);
                 }
             }
         }
@@ -747,6 +804,7 @@ pub fn scan_stmt_for_field_native_instances(
 /// Recursively scan a statement for native instance creations (Let assignments)
 pub fn scan_stmt_for_native_instances(
     stmt: &Stmt,
+    native_classes: &HashMap<String, (String, String)>,
     local_names: &mut HashMap<String, (String, String)>,
     local_ids: &mut HashMap<LocalId, (String, String)>,
 ) {
@@ -758,7 +816,7 @@ pub fn scan_stmt_for_native_instances(
             ..
         } => {
             if let Some((native_module, class_name)) =
-                detect_native_instance_creation_with_context(init_expr, local_ids)
+                detect_native_instance_creation_with_context(init_expr, native_classes, local_ids)
             {
                 local_names.insert(name.clone(), (native_module.clone(), class_name.clone()));
                 local_ids.insert(*id, (native_module, class_name));
@@ -770,25 +828,30 @@ pub fn scan_stmt_for_native_instances(
             ..
         } => {
             for s in then_branch {
-                scan_stmt_for_native_instances(s, local_names, local_ids);
+                scan_stmt_for_native_instances(s, native_classes, local_names, local_ids);
             }
             if let Some(else_stmts) = else_branch {
                 for s in else_stmts {
-                    scan_stmt_for_native_instances(s, local_names, local_ids);
+                    scan_stmt_for_native_instances(s, native_classes, local_names, local_ids);
                 }
             }
         }
         Stmt::While { body, .. } => {
             for s in body {
-                scan_stmt_for_native_instances(s, local_names, local_ids);
+                scan_stmt_for_native_instances(s, native_classes, local_names, local_ids);
             }
         }
         Stmt::For { init, body, .. } => {
             if let Some(init_stmt) = init {
-                scan_stmt_for_native_instances(init_stmt.as_ref(), local_names, local_ids);
+                scan_stmt_for_native_instances(
+                    init_stmt.as_ref(),
+                    native_classes,
+                    local_names,
+                    local_ids,
+                );
             }
             for s in body {
-                scan_stmt_for_native_instances(s, local_names, local_ids);
+                scan_stmt_for_native_instances(s, native_classes, local_names, local_ids);
             }
         }
         Stmt::Try {
@@ -798,16 +861,16 @@ pub fn scan_stmt_for_native_instances(
             ..
         } => {
             for s in body {
-                scan_stmt_for_native_instances(s, local_names, local_ids);
+                scan_stmt_for_native_instances(s, native_classes, local_names, local_ids);
             }
             if let Some(catch_clause) = catch {
                 for s in &catch_clause.body {
-                    scan_stmt_for_native_instances(s, local_names, local_ids);
+                    scan_stmt_for_native_instances(s, native_classes, local_names, local_ids);
                 }
             }
             if let Some(finally_stmts) = finally {
                 for s in finally_stmts {
-                    scan_stmt_for_native_instances(s, local_names, local_ids);
+                    scan_stmt_for_native_instances(s, native_classes, local_names, local_ids);
                 }
             }
         }
@@ -1242,6 +1305,7 @@ pub fn fix_native_instance_expr_with_locals(
 /// Returns Some((module_name, class_name)) if it is
 pub fn detect_native_instance_creation_with_context(
     expr: &Expr,
+    native_classes: &HashMap<String, (String, String)>,
     local_ids: &HashMap<LocalId, (String, String)>,
 ) -> Option<(String, String)> {
     match expr {
@@ -1342,21 +1406,14 @@ pub fn detect_native_instance_creation_with_context(
             }
             None
         }
-        Expr::New { class_name, .. } => {
-            // new Database(...) → better-sqlite3 Database instance. A
-            // node:sqlite DatabaseSync is an ordinary object (#11919).
-            match class_name.as_str() {
-                "Database" if !crate::bs3_owner() => {
-                    Some(("better-sqlite3".to_string(), "Database".to_string()))
-                }
-                "BunSqliteDatabase" => Some(("bun:sqlite".to_string(), "Database".to_string())),
-                "Transpiler" => Some(("bun".to_string(), "Transpiler".to_string())),
-                _ => None,
-            }
+        // Lowering makes this name itself, so no class of the program has it.
+        Expr::New { class_name, .. } if class_name == "BunSqliteDatabase" => {
+            Some(("bun:sqlite".to_string(), "Database".to_string()))
         }
+        Expr::New { class_name, .. } => native_classes.get(class_name).cloned(),
         Expr::Await(inner, _) => {
             // Async creation: await mysql.createConnection() or await pool.getConnection() or await fetch()
-            detect_native_instance_creation_with_context(inner, local_ids)
+            detect_native_instance_creation_with_context(inner, native_classes, local_ids)
         }
         _ => None,
     }
