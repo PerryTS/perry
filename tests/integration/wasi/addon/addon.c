@@ -1,5 +1,5 @@
 /* A minimal Node-API addon for the WASI static-addon fixture
- * (scripts/wasi_addon/run.py). Built twice: every global symbol, entry
+ * (tests/integration/wasi/addon/run.py). Built twice: every global symbol, entry
  * included, is defined by both copies, which must stay isolated. */
 #include <stddef.h>
 #include <stdint.h>

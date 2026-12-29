@@ -1,4 +1,4 @@
-# Triaged expected-red cells for scripts/gc_repsel_matrix.sh.
+# Triaged expected-red cells for scripts/gc/gc_repsel_matrix.sh.
 #
 # Format:  <test basename> | <arm id> | <reason, with an issue number>
 #

@@ -22,7 +22,7 @@ fn pem_encoding_preserves_der_without_inventory_substitutes() {
         .filter(|line| !line.starts_with("-----"))
         .collect();
     assert_eq!(
-        perry_base64::engine::general_purpose::STANDARD
+        perry_codec::base64::engine::general_purpose::STANDARD
             .decode(base64)
             .unwrap(),
         body
@@ -38,7 +38,7 @@ fn native_inventory_pem_preserves_selected_certificates() {
             .lines()
             .filter(|line| !line.starts_with("-----"))
             .collect();
-        let decoded = perry_base64::engine::general_purpose::STANDARD
+        let decoded = perry_codec::base64::engine::general_purpose::STANDARD
             .decode(body)
             .unwrap();
         assert_eq!(decoded, der);

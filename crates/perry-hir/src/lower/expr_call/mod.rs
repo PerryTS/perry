@@ -522,15 +522,14 @@ fn lower_call_inner(
     // Runs after the `Function('return this')()` fold; before the Phase 0
     // refusal so const-foldable sites compile instead of being classified.
     if let Some(expr) = super::const_fold_fn::try_eval_function_member_call_fold(ctx, call)? {
+        crate::eval_refusal::compiled(call.span);
         return Ok(expr);
     }
     if let Some(expr) = super::const_fold_fn::try_eval_function_call_fold(ctx, call)? {
+        crate::eval_refusal::compiled(call.span);
         return Ok(expr);
     }
-    // #1678/#5206: classify `Function(...)` / `eval(...)`. In strict-eval
-    // mode bails on the runtime-unknown bucket; by default compiles that
-    // bucket to a throw-on-reach value (returned here); otherwise falls
-    // through.
+    // What is left of `Function(...)` / `eval(...)` goes to the interpreter.
     if let Some(expr) = check_eval_function_call(ctx, call)? {
         return Ok(expr);
     }
@@ -739,11 +738,11 @@ fn lower_call_inner(
                 // Nested 3-level Member dispatch: process.hrtime.bigint(),
                 // crypto.subtle.<method>(), util.types.<method>(), and
                 // path.posix/win32.<method>().
-                args = match try_process_hrtime_bigint(expr, args) {
+                args = match try_process_hrtime_bigint(ctx, expr, args) {
                     Ok(e) => return Ok(e),
                     Err(a) => a,
                 };
-                args = match try_process_memory_usage_rss(expr, args) {
+                args = match try_process_memory_usage_rss(ctx, expr, args) {
                     Ok(e) => return Ok(e),
                     Err(a) => a,
                 };

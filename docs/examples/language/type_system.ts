@@ -1,5 +1,5 @@
-// demonstrates: TypeScript subset shown in docs/src/language/type-system.md
-// docs: docs/src/language/type-system.md
+// demonstrates: TypeScript subset shown in docs/src/language/supported-features.md
+// docs: docs/src/language/supported-features.md
 // platforms: macos, linux, windows
 
 // Each ANCHOR block below is the exact code that the type-system docs

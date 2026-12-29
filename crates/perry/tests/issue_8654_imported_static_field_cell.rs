@@ -51,6 +51,7 @@ fn ensure_runtime_archive() {
         command
             .current_dir(workspace_root())
             .arg("build")
+            .arg("--profile=dev")
             .arg("-p")
             .arg("perry-runtime-static")
             .arg("-p")

@@ -129,10 +129,21 @@ Builds and starts the program, and does it again whenever a file changes.
 
 ```bash
 perry dev src/main.ts
+perry dev src/server.ts -- --port 3000       # arguments for the program
+perry dev src/app.ts --watch shared/         # watch one more directory
 ```
 
-`--watch <DIR>` watches one more directory, and `-o` sets the output (default:
-`.perry-dev/<name>`). See [Watch mode](dev.md).
+Perry watches the project directory, which is the nearest one with a `package.json` or
+`perry.toml`, for changes of `.ts`, `.tsx`, `.mts`, `.cts`, `.json` and `.toml` files. It leaves out
+`node_modules`, `target`, `.git`, `dist`, `build`, `.perry-dev` and `.perry-cache`. If a build fails, it
+waits for the next change. The builds are [debug builds](flags.md#debug-builds), and `-o` sets the
+output (default: `.perry-dev/<name>`).
+
+A `perry/ui` `State` with a number or a boolean that a widget reads keeps its value across a
+restart. Other values start fresh. Perry finds a state by the order in which the program creates
+them, so a new one can give later ones a wrong value; start `perry dev` again then.
+
+[Environment variables](environment.md#perry-dev) lists more settings.
 
 ## target
 
@@ -176,8 +187,6 @@ perry check src/ --fix
 | `--fix-unsafe` | Include fixes that Perry is less sure of |
 | `--target harmonyos` | Also warn about calls that do nothing on HarmonyOS |
 
-`--all` and `--deep-deps` have no effect.
-
 ## doctor
 
 Checks the linker, Perry's runtime library and the project configuration, and looks for
@@ -187,7 +196,7 @@ a new version.
 perry doctor
 ```
 
-`--quiet` shows only the checks that fail.
+`--quiet` shows only the checks that fail. `-v` adds details for people who work on Perry.
 [Compatibility reports](telemetry.md) have two flags here: `--show-pending-reports` and
 `--clear-report-cache`.
 
@@ -217,7 +226,7 @@ perry audit src/ --fail-on B
 | `--sbom` | List the Node APIs each package uses, from the last compile, and scan nothing |
 
 `--sbom` works without the network. See
-[Which APIs a package uses](perry-audit-sbom.md).
+[Which APIs a package uses](security.md#sbom).
 
 ## verify
 
@@ -228,7 +237,7 @@ perry verify ./app
 perry verify --attest ./app      # compare with ./app.attest.json, without the network
 ```
 
-See [Attestation](emit-attest.md) for the second form.
+See [Attestation](security.md#emit-attest) for the second form.
 
 ## lock
 
@@ -304,7 +313,7 @@ perry login
 ## updater
 
 Signs updates for an app that updates itself with `@perry/updater`. See
-[Update checks in your apps](app-updates.md).
+[Update checks in your apps](../updater/overview.md).
 
 ```bash
 perry updater keygen -o keys.json

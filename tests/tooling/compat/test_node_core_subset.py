@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 
-SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "node_core_subset.py"
+SCRIPT = Path(__file__).resolve().parents[3] / "scripts/test" / "node_core_subset.py"
 SPEC = importlib.util.spec_from_file_location("node_core_subset", SCRIPT)
 MODULE = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None

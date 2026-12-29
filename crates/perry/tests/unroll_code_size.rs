@@ -20,7 +20,6 @@ fn compile(dir: &Path, name: &str, source: &str) -> PathBuf {
         .args([
             "--no-cache",
             "--no-auto-optimize",
-            "--strict-eval",
             "--strict-dynamic-import",
             "--strict-unimplemented",
         ])

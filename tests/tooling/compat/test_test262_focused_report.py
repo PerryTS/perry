@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SCRIPT_PATH = REPO_ROOT / "scripts" / "test262_focused_report.py"
+SCRIPT_PATH = REPO_ROOT / "scripts/test" / "test262_focused_report.py"
 
 SPEC = importlib.util.spec_from_file_location("test262_focused_report", SCRIPT_PATH)
 assert SPEC is not None

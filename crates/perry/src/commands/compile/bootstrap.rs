@@ -1011,7 +1011,7 @@ pub(super) fn enforce_lockdown_policy(ctx: &CompilationContext) -> Result<()> {
 /// Validate --min-windows-version. Accepted: "7", "8", "10". Anything
 /// else is a hard error so typos like `--min-windows-version=11` fail
 /// loudly instead of silently behaving like the default. See issue #303
-/// and `docs/src/platforms/windows-7.md`.
+/// and `docs/src/platforms/windows.md`.
 pub(super) fn validate_min_windows_version(
     args: &CompileArgs,
     ctx: &mut CompilationContext,
@@ -1023,7 +1023,7 @@ pub(super) fn validate_min_windows_version(
         other => {
             anyhow::bail!(
                 "--min-windows-version: expected '7', '8', or '10', got '{}'. \
-                 See docs/src/platforms/windows-7.md for the trade-offs.",
+                 See docs/src/platforms/windows.md for the trade-offs.",
                 other
             );
         }
@@ -1309,7 +1309,7 @@ pub(super) fn run_post_collect_preflight(
             }
             IntentsFormat::Markdown => tools_markdown(tools),
             #[cfg(feature = "backend-swiftui")]
-            IntentsFormat::Swift => perry_codegen_swiftui::emit_app_intents(tools)
+            IntentsFormat::Swift => perry_codegen_widget::swiftui::emit_app_intents(tools)
                 .map_err(|e| anyhow::anyhow!("--intents-format swift: {e}"))?,
             #[cfg(not(feature = "backend-swiftui"))]
             IntentsFormat::Swift => anyhow::bail!(

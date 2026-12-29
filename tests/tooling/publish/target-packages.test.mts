@@ -1,6 +1,6 @@
 /**
  * @file Tests for the per-target and per-host ext npm packages: the publish
- *   order, the staged package shape (stage-target.mts), and stage-npm.sh's
+ *   order, the staged package shape (stage-target.mts), and stage_npm.sh's
  *   refusal to stage a release with a missing or tampered cross bundle or a
  *   listed host without its ext archives. Run with
  *   `node --test tests/tooling/publish/target-packages.test.mts`.
@@ -39,9 +39,9 @@ import {
   extPackageName,
   npmPackageDir,
   targetPackageName,
-} from '../../../scripts/publish/constants.mts'
-import { archiveKind, stageHost } from '../../../scripts/publish/archive-kind.mts'
-import { isStrippableHostArchive, isStrippableUiArchive, stageExt, stageTarget, stageKind } from '../../../scripts/publish/stage-target.mts'
+} from '../../../scripts/release/publish/constants.mts'
+import { archiveKind, stageHost } from '../../../scripts/release/publish/archive-kind.mts'
+import { isStrippableHostArchive, isStrippableUiArchive, stageExt, stageTarget, stageKind } from '../../../scripts/release/publish/stage-target.mts'
 
 const VERSION = '0.5.1700'
 const REVISION = 'a'.repeat(40)
@@ -122,7 +122,7 @@ test('the one triple list is the file perry compiles in', () => {
   )
   assert.match(rust, /include_str!\("\.\.\/\.\.\/\.\.\/\.\.\/\.\.\/npm\/packaged-triples\.json"\)/)
   for (const flag of ['--print-targets', '--print-ext']) {
-    const run = spawnSync(process.execPath, [path.join(REPO_ROOT, 'scripts/publish/constants.mts'), flag], {
+    const run = spawnSync(process.execPath, [path.join(REPO_ROOT, 'scripts/release/publish/constants.mts'), flag], {
       encoding: 'utf8',
     })
     assert.equal(run.status, 0, run.stderr)
@@ -140,7 +140,7 @@ test('the wrapper depends on the hosts only, never on a target or ext package', 
 
 test('the size budget covers every target and ext tarball', () => {
   // prepare-ci-packages.mts packs and sizes every ALL_PACKAGES entry.
-  const src = readFileSync(path.join(REPO_ROOT, 'scripts/publish/prepare-ci-packages.mts'), 'utf8')
+  const src = readFileSync(path.join(REPO_ROOT, 'scripts/release/publish/prepare-ci-packages.mts'), 'utf8')
   assert.match(src, /for \(const name of ALL_PACKAGES\)/)
   assert.match(src, /size > budget/)
   for (const name of [...TARGET_PACKAGES, ...EXT_PACKAGES, ...UI_PACKAGES, ...WASM_HOST_PACKAGES]) assert.ok(ALL_PACKAGES.includes(name))
@@ -294,13 +294,13 @@ test('stageExt: every ext archive of the release archive, hashed into target.jso
   })
 })
 
-// --- stage-npm.sh end to end on a fixture repo ------------------------------
+// --- stage_npm.sh end to end on a fixture repo ------------------------------
 // The script derives its repo root from its own path, so a copy of it with the
 // templates and a Cargo.toml stages into the fixture, never into this tree.
 
 // The kind, and whether the release archive carries ext archives (every
 // release leg builds them: libperry_ext_*.a on Unix, perry_ext_*.lib on Windows).
-// The last column is the host triple (stage-npm.sh's PLATFORMS).
+// The last column is the host triple (stage_npm.sh's PLATFORMS).
 const PLATFORM_ARTIFACTS: Array<[string, 'unix' | 'win', boolean, string]> = [
   ['perry-macos-aarch64', 'unix', true, 'aarch64-apple-darwin'],
   ['perry-macos-x86_64', 'unix', true, 'x86_64-apple-darwin'],
@@ -322,14 +322,14 @@ function optionalArchives(artifact: string, kind: 'unix' | 'win'): string[] {
 
 function fixtureRepo(dir: string): { repo: string; artifacts: string } {
   const repo = path.join(dir, 'repo')
-  mkdirSync(path.join(repo, 'scripts/publish'), { recursive: true })
-  cpSync(path.join(REPO_ROOT, 'scripts/stage-npm.sh'), path.join(repo, 'scripts/stage-npm.sh'))
+  mkdirSync(path.join(repo, 'scripts/release/publish'), { recursive: true })
+  cpSync(path.join(REPO_ROOT, 'scripts/release/stage_npm.sh'), path.join(repo, 'scripts/release/stage_npm.sh'))
   for (const file of ['constants.mts', 'stage-target.mts', 'archive-kind.mts']) {
-    cpSync(path.join(REPO_ROOT, 'scripts/publish', file), path.join(repo, 'scripts/publish', file))
+    cpSync(path.join(REPO_ROOT, 'scripts/release/publish', file), path.join(repo, 'scripts/release/publish', file))
   }
   // The fixture archives are not real ar files: a no-op stand-in for the strip step
   // (its own test below runs the real script on real archives).
-  writeFileSync(path.join(repo, 'scripts/strip-archive-members.py'), '#!/usr/bin/env python3\n')
+  writeFileSync(path.join(repo, 'scripts/release/strip_archive_members.py'), '#!/usr/bin/env python3\n')
   // Templates and the wrapper's launcher only: no staged output of this tree.
   for (const file of [
     'npm/packaged-triples.json',
@@ -370,14 +370,14 @@ function fixtureRepo(dir: string): { repo: string; artifacts: string } {
 }
 
 function stageNpm(repo: string, artifacts: string): { status: number | null; output: string } {
-  const run = spawnSync('bash', [path.join(repo, 'scripts/stage-npm.sh'), artifacts], {
+  const run = spawnSync('bash', [path.join(repo, 'scripts/release/stage_npm.sh'), artifacts], {
     encoding: 'utf8',
     env: { ...process.env, PERRY_NPM_NO_COMPRESS: '1', SKIP_MISSING: '', PERRY_SOURCE_REVISION: REVISION },
   })
   return { status: run.status, output: `${run.stdout}${run.stderr}` }
 }
 
-test('stage-npm.sh: stages every target package from its bundle', () => {
+test('stage_npm.sh: stages every target package from its bundle', () => {
   withTemp(dir => {
     const { repo, artifacts } = fixtureRepo(dir)
     const run = stageNpm(repo, artifacts)
@@ -428,7 +428,7 @@ test('stage-npm.sh: stages every target package from its bundle', () => {
   })
 })
 
-test('stage-npm.sh: a listed ext host whose release archive has no ext archives fails the stage', () => {
+test('stage_npm.sh: a listed ext host whose release archive has no ext archives fails the stage', () => {
   withTemp(dir => {
     const { repo, artifacts } = fixtureRepo(dir)
     rmSync(path.join(artifacts, 'perry-linux-aarch64', 'libperry_ext_http.a'))
@@ -439,7 +439,7 @@ test('stage-npm.sh: a listed ext host whose release archive has no ext archives 
   })
 })
 
-test('stage-npm.sh: a missing target bundle fails the stage (no wrapper without its targets)', () => {
+test('stage_npm.sh: a missing target bundle fails the stage (no wrapper without its targets)', () => {
   withTemp(dir => {
     const { repo, artifacts } = fixtureRepo(dir)
     rmSync(path.join(artifacts, 'perry-cross-x86_64-linux-android'), { recursive: true })
@@ -449,7 +449,7 @@ test('stage-npm.sh: a missing target bundle fails the stage (no wrapper without 
   })
 })
 
-test('stage-npm.sh: a bundle file that differs from its manifest fails the stage', () => {
+test('stage_npm.sh: a bundle file that differs from its manifest fails the stage', () => {
   withTemp(dir => {
     const { repo, artifacts } = fixtureRepo(dir)
     const triple = 'wasm32-wasip2'

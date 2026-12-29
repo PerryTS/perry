@@ -13,7 +13,7 @@ if [ -n "${PERRY:-}" ]; then
   PERRY_PROVIDED=1
 else
   PERRY="$SCRIPT_DIR/../../target/release/perry"
-  [ ! -f "$PERRY" ] && PERRY="$SCRIPT_DIR/../../target/debug/perry"
+  [ ! -f "$PERRY" ] && PERRY="$SCRIPT_DIR/../../target/perry-dev/perry"
   if [ ! -f "$PERRY" ]; then
     echo "SKIP: perry binary not found (build with cargo build --release)"
     exit 0

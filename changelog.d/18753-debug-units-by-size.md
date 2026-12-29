@@ -1,0 +1,1 @@
+- Debug builds split every module into codegen units of about 2 MiB of IR, so an edit in a large module recompiles a small part of it.

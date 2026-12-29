@@ -8,7 +8,7 @@
 //! prototype installer, and the payload's size, alignment and vtable. The
 //! payload itself is a `Box<T>` the binding allocates and hands over as a raw
 //! pointer; from then on it is an ordinary payload cell, with every rule of
-//! `docs/native-payload-pattern.md`.
+//! `docs/src/internals/native-payload.md`.
 //!
 //! Every entry point here forwards to the same code the in-tree families use
 //! (`native_payload.rs`), so there is one implementation of the cell, its

@@ -1,4 +1,4 @@
-// −0 tolerance (RFC §10.3 as amended, PR D): a Number may be I32 although it
+// −0 tolerance (internals/representation.md §3, PR D): a Number may be I32 although it
 // may be -0 only when no use observes the sign of a zero. Each section makes
 // -0 (`0 * negative`, `-x` of 0, `-4 % 2`) and uses it; the positive cases
 // only compare, index, mask or take Math.abs (tolerated), the negative

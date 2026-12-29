@@ -1033,7 +1033,7 @@ pub(crate) fn bounds_for_buffer_access_width(
     // index local with a bounded-pair fact nor a constant, so both routes above
     // decline and the read falls back to a per-element runtime call
     // (`js_uint8array_index_get_value`: 54 calls per pixel in
-    // benchmarks/suite/bench_int_arithmetic.ts). The interval analysis can
+    // benchmarks/language/int-arithmetic.ts). The interval analysis can
     // still bound it: every leaf is a counter with an `int_range_facts` range
     // or a compile-time constant, and `int_range_expr` composes those with
     // checked arithmetic, returning `None` the moment a leaf is unknown or a

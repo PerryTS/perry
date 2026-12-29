@@ -36,14 +36,11 @@
       "perry",
       "perry-abi",
       "perry-api-manifest",
-      "perry-base64",
+      "perry-codec",
       "perry-codegen",
       "perry-codegen-arkts",
-      "perry-codegen-glance",
-      "perry-codegen-js",
-      "perry-codegen-swiftui",
       "perry-codegen-wasm",
-      "perry-codegen-wear-tiles",
+      "perry-codegen-widget",
       "perry-component-io",
       "perry-container-compose",
       "perry-diagnostics",
@@ -62,7 +59,6 @@
       "perry-ext-zlib",
       "perry-ffi",
       "perry-gc-effects",
-      "perry-hex",
       "perry-hir",
       "perry-http-client",
       "perry-http-server",
@@ -80,8 +76,6 @@
       "perry-tls-session",
       "perry-transform",
       "perry-ui",
-      "perry-ui-model",
-      "perry-update-manifest",
       "perry-updater",
       "perry-wasm-host",
       "perry-wpfacts",
@@ -91,18 +85,14 @@
       "perry",
       "perry-abi",
       "perry-api-manifest",
-      "perry-base64",
+      "perry-codec",
       "perry-codegen",
       "perry-codegen-arkts",
-      "perry-codegen-glance",
-      "perry-codegen-js",
-      "perry-codegen-swiftui",
       "perry-codegen-wasm",
-      "perry-codegen-wear-tiles",
+      "perry-codegen-widget",
       "perry-diagnostics",
       "perry-dispatch",
       "perry-gc-effects",
-      "perry-hex",
       "perry-hir",
       "perry-http-client",
       "perry-math",
@@ -112,8 +102,6 @@
       "perry-runtime-manifest",
       "perry-tls-session",
       "perry-transform",
-      "perry-ui-model",
-      "perry-update-manifest",
       "perry-wpfacts",
       "perry-x509"
     ]
@@ -121,307 +109,372 @@
   "crates": {
     "perry": {
       "category": "product",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The CLI. It must not link perry-runtime: the object cache keys on a hash of this binary."
     },
     "perry-abi": {
       "category": "compiler-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "Value tags and layouts shared by the compiler, the runtime and every binding."
     },
     "perry-api-manifest": {
       "category": "compiler-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The list of implemented APIs, read by the compiler, the runtime and the docs generator."
     },
     "perry-audio-miniaudio": {
       "category": "platform-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The C miniaudio engine behind perry/audio. Separate because three UI backends link it and the others must not build its C code.",
+      "platforms": "Works on Linux, Windows and Android. Apple backends use their own audio code."
     },
-    "perry-base64": {
+    "perry-codec": {
       "category": "runtime-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "Strict hex and base64. A leaf because the CLI, the runtime, the stdlib and the bindings share it and the CLI links no runtime."
     },
     "perry-codegen": {
       "category": "compiler-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "HIR to LLVM."
     },
     "perry-codegen-arkts": {
       "category": "codegen-adapter",
-      "decision": "keep"
-    },
-    "perry-codegen-glance": {
-      "category": "codegen-adapter",
-      "decision": "keep"
-    },
-    "perry-codegen-js": {
-      "category": "codegen-adapter",
-      "decision": "keep"
-    },
-    "perry-codegen-swiftui": {
-      "category": "codegen-adapter",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "HIR to ArkUI pages, optional through backend-arkts.",
+      "platforms": "HarmonyOS only."
     },
     "perry-codegen-wasm": {
       "category": "codegen-adapter",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "HIR to WebAssembly plus a JavaScript bridge, and its minifier, optional through backend-wasm.",
+      "platforms": "Serves --target web-legacy only; --target web links the Preview 1 module."
     },
-    "perry-codegen-wear-tiles": {
+    "perry-codegen-widget": {
       "category": "codegen-adapter",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "perry/widget to SwiftUI, Glance and Wear OS Tiles sources, optional through backend-swiftui, backend-glance and backend-wear-tiles.",
+      "platforms": "Emits sources for iOS, watchOS, Android and Wear OS. The platform toolchain compiles them."
     },
     "perry-component-host": {
       "category": "runtime-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The Component Model engine archive. Separate because it brings Wasmtime, which only programs that load components link.",
+      "platforms": "Qualified on Linux only (docs/WASI_COMPONENTS.md). It does not compile on Windows."
     },
     "perry-component-io": {
       "category": "runtime-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "Turnloop-owned I/O tasks. Separate because the runtime uses it without Wasmtime."
     },
     "perry-container-compose": {
       "category": "tool",
-      "decision": "keep"
-    },
-    "perry-container-e2e": {
-      "category": "test-support",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The perry-compose binary and the engine behind perry/container.",
+      "platforms": "Needs a container runtime on the machine. Its live and end-to-end tests run on Linux only."
     },
     "perry-diagnostics": {
       "category": "compiler-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "Error reports of the parser and HIR, also read by the runtime's evaluator."
     },
     "perry-dispatch": {
       "category": "compiler-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The perry/ui, perry/system and media method tables and the public UI constants, shared by the compiler, the runtime and perry-ui."
     },
     "perry-doc-fixture-my-bindings": {
       "category": "fixture",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The native library example the documentation compiles."
     },
     "perry-doc-tests": {
       "category": "tool",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The binary that compiles and runs the documentation examples."
     },
     "perry-ext-ads": {
       "category": "binding",
       "decision": "remove",
-      "migration": "remove"
+      "migration": "remove",
+      "what": "perry/ads. Its archive is linked only by programs that import it.",
+      "platforms": "Shows no ad on any platform. Android answers no-sdk-linked, iOS too unless built with google-ads, a feature no build enables; every other platform answers unsupported-platform."
     },
     "perry-ext-argon2": {
       "category": "binding",
       "decision": "externalize",
-      "migration": "external-package"
+      "migration": "external-package",
+      "what": "npm argon2. An archive of its own, linked only by programs that import it.",
+      "platforms": "Pure Rust with no platform code."
     },
     "perry-ext-bcrypt": {
       "category": "binding",
       "decision": "externalize",
-      "migration": "external-package"
+      "migration": "external-package",
+      "what": "npm bcrypt, an optional part of the stdlib archive. Kept apart because it is to move to an external package.",
+      "platforms": "Pure Rust with no platform code."
     },
     "perry-ext-better-sqlite3": {
       "category": "binding",
       "decision": "externalize",
-      "migration": "external-package"
+      "migration": "external-package",
+      "what": "npm better-sqlite3 over bundled SQLite. An archive of its own, linked only by programs that import it.",
+      "platforms": "No platform code; needs a C compiler for the target."
     },
     "perry-ext-bun": {
       "category": "binding",
       "decision": "keep",
-      "migration": "core-runtime"
+      "migration": "core-runtime",
+      "what": "Bun.Transpiler and Bun.build. An archive of its own because it brings the SWC bundler.",
+      "platforms": "No platform code."
     },
     "perry-ext-http": {
       "category": "binding",
       "decision": "keep",
-      "migration": "core-runtime"
+      "migration": "core-runtime",
+      "what": "node:http, https and http2, a member of the stdlib archive that programs link on use."
     },
     "perry-ext-net": {
       "category": "binding",
       "decision": "keep",
-      "migration": "core-runtime"
+      "migration": "core-runtime",
+      "what": "node:net and tls, a member of the stdlib archive that programs link on use."
     },
     "perry-ext-parcel-watcher": {
       "category": "binding",
       "decision": "externalize",
-      "migration": "external-package"
+      "migration": "external-package",
+      "what": "npm @parcel/watcher over notify. An archive of its own, linked only by programs that import it.",
+      "platforms": "The package names cover macOS, Linux and Windows."
     },
     "perry-ext-pdf": {
       "category": "binding",
       "decision": "externalize",
-      "migration": "external-package"
+      "migration": "external-package",
+      "what": "@perryts/pdf: text, lines and pages. An archive of its own, linked only by programs that import it.",
+      "platforms": "Pure Rust with no platform code."
     },
     "perry-ext-sharp": {
       "category": "binding",
       "decision": "externalize",
-      "migration": "external-package"
+      "migration": "external-package",
+      "what": "npm sharp over the Rust image crates. An archive of its own, linked only by programs that import it; the Android backend bundles it.",
+      "platforms": "Pure Rust with no platform code. AVIF is written but not read."
     },
     "perry-ext-ws": {
       "category": "binding",
       "decision": "keep",
-      "migration": "core-runtime"
+      "migration": "core-runtime",
+      "what": "The WebSocket engine of the global WebSocket and of perry-ext-http, a member of the stdlib archive."
     },
     "perry-ext-zlib": {
       "category": "binding",
       "decision": "keep",
-      "migration": "core-runtime"
+      "migration": "core-runtime",
+      "what": "node:zlib, a member of the stdlib archive that programs link on use."
     },
     "perry-ffi": {
       "category": "runtime-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The interface native bindings build on, published to crates.io."
     },
     "perry-gc-effects": {
       "category": "tool",
-      "decision": "keep"
-    },
-    "perry-hex": {
-      "category": "runtime-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The analyzer that writes the .gc-effects sidecars, and their format, which the compiler reads."
     },
     "perry-hir": {
       "category": "compiler-core",
-      "decision": "keep"
-    },
-    "perry-math": {
-      "category": "runtime-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The HIR and its lowering."
     },
     "perry-http-client": {
       "category": "runtime-core",
-      "decision": "keep"
+      "decision": "merge",
+      "what": "A blocking HTTP and WebSocket client on its own turnloop loop, used by the CLI alone. It could be a module of perry."
     },
     "perry-http-server": {
       "category": "runtime-core",
-      "decision": "keep"
-    },
-    "perry-native-registration": {
-      "category": "runtime-core",
-      "decision": "keep"
-    },
-    "perry-parser": {
-      "category": "compiler-core",
-      "decision": "keep"
-    },
-    "perry-perex": {
-      "category": "runtime-core",
-      "decision": "keep"
-    },
-    "perry-realm-table": {
-      "category": "compiler-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The HTTP server core. Separate so a binding can use it without the objects of perry-ext-http."
     },
     "perry-intl-data": {
       "category": "runtime-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "About 14 MB of Unicode tables behind features. Separate so that editing the runtime does not compile them again."
+    },
+    "perry-math": {
+      "category": "runtime-core",
+      "decision": "keep",
+      "what": "Math.* as Node computes it, shared by constant folding in HIR and the runtime."
+    },
+    "perry-native-registration": {
+      "category": "runtime-core",
+      "decision": "keep",
+      "what": "Registry identities of perry-ffi, published to crates.io before it."
+    },
+    "perry-parser": {
+      "category": "compiler-core",
+      "decision": "keep",
+      "what": "The SWC wrapper, also used by the runtime's evaluator."
+    },
+    "perry-perex": {
+      "category": "runtime-core",
+      "decision": "keep",
+      "what": "Perex patterns over native memory, for the CLI, the watcher binding and the analyzer."
+    },
+    "perry-realm-table": {
+      "category": "compiler-core",
+      "decision": "keep",
+      "what": "The realm table generated from the runtime sources. A leaf because every runtime edit regenerates it and only its two readers may rebuild; inside perry-hir the whole front end would."
     },
     "perry-runtime": {
       "category": "runtime-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "Values, objects, the heap and the GC."
     },
     "perry-runtime-manifest": {
       "category": "compiler-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "Facts about the runtime archive that the compiler reads without linking the runtime."
     },
     "perry-runtime-static": {
       "category": "artifact-wrapper",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "Produces the perry_runtime archive."
     },
     "perry-stdlib": {
       "category": "runtime-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The Node and Perry builtins on top of the runtime."
     },
     "perry-stdlib-static": {
       "category": "artifact-wrapper",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "Produces the perry_stdlib archive."
     },
     "perry-tls-session": {
       "category": "runtime-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The TLS client over rustls and ring, shared by the CLI, the stdlib and the net bindings."
     },
     "perry-transform": {
       "category": "compiler-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "IR passes."
     },
     "perry-ui": {
       "category": "platform-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "What every native UI backend shares.",
+      "platforms": "A backend exports what it lacks through export_unsupported_*, which does nothing or warns; those calls are the list of its gaps."
     },
     "perry-ui-android": {
       "category": "platform-adapter",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The Android and Wear OS backend, an archive for the NDK target.",
+      "platforms": "Missing: tray, menu bar, PDF view, command palette, split frames, app groups, sharing, the OS version. AdBanner is an empty placeholder."
     },
     "perry-ui-apple": {
       "category": "platform-adapter",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "What the five Apple backends share.",
+      "platforms": "macOS, iOS, tvOS, visionOS and watchOS."
     },
     "perry-ui-geisterhand": {
       "category": "test-support",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The input fuzzer, an archive linked only by --enable-geisterhand."
     },
     "perry-ui-gtk4": {
       "category": "platform-adapter",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The Linux backend, an archive over GTK4.",
+      "platforms": "Missing: tables, QR codes, PDF view, tab bar, accessibility beyond the label, location, photos, deep links, sharing, remote and scheduled notifications."
     },
     "perry-ui-ios": {
       "category": "platform-adapter",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The iOS backend, an archive.",
+      "platforms": "Missing: tables, toolbars, sheets, tray, menu bar and window controls."
     },
     "perry-ui-macos": {
       "category": "platform-adapter",
-      "decision": "keep"
-    },
-    "perry-ui-model": {
-      "category": "platform-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The macOS backend, an archive.",
+      "platforms": "The most complete backend. Missing: camera, tab bar, split frames and scroll refresh."
     },
     "perry-ui-test": {
       "category": "test-support",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The FFI parity matrix of the UI backends and its test. Separate because it builds without the runtime, which the tests of perry-ui link."
     },
     "perry-ui-tvos": {
       "category": "platform-adapter",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The tvOS backend, an archive. Small because the widgets live in perry-ui-apple.",
+      "platforms": "Missing: camera, date pickers, image gallery, PDF view, QR codes, rich text, web view, location, notifications, sharing and the desktop parts."
     },
     "perry-ui-visionos": {
       "category": "platform-adapter",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The visionOS backend, an archive. Small because the widgets live in perry-ui-apple.",
+      "platforms": "2D windows only. Missing: location, photos, deep links, notifications, sharing and the desktop parts."
     },
     "perry-ui-watchos": {
       "category": "platform-adapter",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The watchOS backend, an archive that a fixed SwiftUI app draws.",
+      "platforms": "A subset of the widgets: also without charts, web view, camera, PDF view, location and sharing."
     },
     "perry-ui-windows": {
       "category": "platform-adapter",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The Win32 backend, an archive.",
+      "platforms": "Missing: camera, tab bar, split frames, accessibility beyond the label, location, photos, deep links, sharing, remote and scheduled notifications."
     },
     "perry-ui-windows-winui": {
       "category": "platform-adapter",
-      "decision": "keep"
-    },
-    "perry-update-manifest": {
-      "category": "compiler-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The WinUI 3 backend of --target windows-winui, an archive over vendored windows-rs sources.",
+      "platforms": "Opt-in on Windows. Draws the core widgets; the rest comes from perry-ui-windows."
     },
     "perry-updater": {
       "category": "runtime-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "perry/updater for desktop apps. Links perry-runtime, so the CLI keeps its own manifest code.",
+      "platforms": "macOS, Linux and Windows. Phones update through their store."
     },
     "perry-wasi": {
       "category": "runtime-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The WASI providers of the component host, derived from Wasmtime and kept apart with their provenance file.",
+      "platforms": "Used by perry-component-host alone, with its platforms."
     },
     "perry-wasm-host": {
       "category": "runtime-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The wasmi WebAssembly engine archive, linked only by programs that use WebAssembly."
     },
     "perry-wasm-host-native": {
       "category": "runtime-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The WebAssembly engine for native renderers that embed the runtime."
     },
     "perry-wit": {
       "category": "runtime-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "The WIT reader and binding generator. Has a binary of its own that needs no Wasmtime."
     },
     "perry-wpfacts": {
       "category": "compiler-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "Whole-program value facts."
     },
     "perry-x509": {
       "category": "runtime-core",
-      "decision": "keep"
+      "decision": "keep",
+      "what": "OpenSSL's issuer rules. Separate because the runtime uses it without rustls and ring."
     }
   }
 }

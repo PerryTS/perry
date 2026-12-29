@@ -32,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 // found in user32.dll" before any Rust code runs. For #303 we need the binary
 // to start on Win7, so the Win10 DPI APIs are resolved lazily via
 // LoadLibraryW + GetProcAddress in `crate::dpi_compat`. See
-// `docs/src/platforms/windows-7.md`.
+// `docs/src/platforms/windows.md`.
 
 /// Timer ID fired when `PERRY_UI_TEST_MODE=1` — writes a screenshot (if configured)
 /// and exits cleanly so doc-example programs can be verified in CI without a human.

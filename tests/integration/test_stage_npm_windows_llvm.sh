@@ -13,19 +13,19 @@ ARTIFACTS="$WORK/artifacts"
 WIN_ARTIFACT="$ARTIFACTS/perry-windows-x86_64"
 
 mkdir -p \
-  "$FIXTURE_REPO/scripts/publish" \
+  "$FIXTURE_REPO/scripts/release/publish" \
   "$FIXTURE_REPO/npm/perry/bin" \
   "$FIXTURE_REPO/npm/perry-win32-x64" \
   "$WIN_ARTIFACT"
 
-cp "$REPO_ROOT/scripts/stage-npm.sh" "$FIXTURE_REPO/scripts/stage-npm.sh"
+cp "$REPO_ROOT/scripts/release/stage_npm.sh" "$FIXTURE_REPO/scripts/release/stage_npm.sh"
 # stage-target.mts strips LLVM bitcode from each ext archive with this script.
-cp "$REPO_ROOT/scripts/strip-archive-members.py" "$FIXTURE_REPO/scripts/strip-archive-members.py"
+cp "$REPO_ROOT/scripts/release/strip_archive_members.py" "$FIXTURE_REPO/scripts/release/strip_archive_members.py"
 # Staging reads published triples and archive ownership from the same sources
 # as the compiler (SKIP_MISSING=1 skips absent host/cross inputs).
-cp "$REPO_ROOT/scripts/publish/constants.mts" "$REPO_ROOT/scripts/publish/stage-target.mts" \
-  "$REPO_ROOT/scripts/publish/archive-kind.mts" \
-  "$FIXTURE_REPO/scripts/publish/"
+cp "$REPO_ROOT/scripts/release/publish/constants.mts" "$REPO_ROOT/scripts/release/publish/stage-target.mts" \
+  "$REPO_ROOT/scripts/release/publish/archive-kind.mts" \
+  "$FIXTURE_REPO/scripts/release/publish/"
 cp "$REPO_ROOT/npm/packaged-triples.json" "$REPO_ROOT/npm/archive-kinds.rules" "$FIXTURE_REPO/npm/"
 cp "$REPO_ROOT/npm/perry/package.json.tmpl" "$FIXTURE_REPO/npm/perry/package.json.tmpl"
 cp "$REPO_ROOT/npm/perry/bin/perry.js" "$FIXTURE_REPO/npm/perry/bin/perry.js"
@@ -51,7 +51,7 @@ printf 'archive perry_runtime.lib 8 sha256:0\narchive perry_stdlib.lib 8 sha256:
 export PERRY_SOURCE_REVISION="$(printf 'a%.0s' $(seq 40))"
 
 SKIP_MISSING=1 PERRY_NPM_NO_COMPRESS=1 \
-  "$FIXTURE_REPO/scripts/stage-npm.sh" "$ARTIFACTS" > "$WORK/stage.out"
+  "$FIXTURE_REPO/scripts/release/stage_npm.sh" "$ARTIFACTS" > "$WORK/stage.out"
 
 cmp "$WIN_ARTIFACT/perry.exe" \
   "$FIXTURE_REPO/npm/perry-win32-x64/bin/perry.exe"
@@ -63,7 +63,7 @@ cmp "$WIN_ARTIFACT/LLVM-C.dll" \
 printf 'archive perry_runtime.lib 8 sha256:0\narchive perry_stdlib.lib 9 sha256:0\n' \
   > "$WIN_ARTIFACT/perry_runtime.lib.gc-effects"
 if SKIP_MISSING=1 PERRY_NPM_NO_COMPRESS=1 \
-    "$FIXTURE_REPO/scripts/stage-npm.sh" "$ARTIFACTS" \
+    "$FIXTURE_REPO/scripts/release/stage_npm.sh" "$ARTIFACTS" \
     > "$WORK/stale.out" 2> "$WORK/stale.err"; then
   echo "stage-npm accepted a stdlib its GC effects sidecar does not describe" >&2
   exit 1
@@ -77,7 +77,7 @@ printf 'archive perry_runtime.lib 8 sha256:0\narchive perry_stdlib.lib 8 sha256:
 # not silently produce an npm package whose perry.exe dies with 0xC0000135.
 rm "$WIN_ARTIFACT/LLVM-C.dll"
 if SKIP_MISSING=1 PERRY_NPM_NO_COMPRESS=1 \
-    "$FIXTURE_REPO/scripts/stage-npm.sh" "$ARTIFACTS" \
+    "$FIXTURE_REPO/scripts/release/stage_npm.sh" "$ARTIFACTS" \
     > "$WORK/missing.out" 2> "$WORK/missing.err"; then
   echo "stage-npm accepted a Windows artifact without LLVM-C.dll" >&2
   exit 1

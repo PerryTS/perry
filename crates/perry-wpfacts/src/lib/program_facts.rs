@@ -120,7 +120,7 @@ impl ProgramFacts {
         dump::dump_text(self)
     }
 
-    /// The constraint relations for `scripts/wpfacts_recompute.py`.
+    /// The constraint relations for `tests/integration/facts/wpfacts_recompute.py`.
     pub fn relations_text(&self) -> Option<String> {
         dump::relations_text(self)
     }

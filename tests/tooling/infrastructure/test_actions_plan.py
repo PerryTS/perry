@@ -9,7 +9,7 @@ import unittest
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts/ci'))
 
 from actions_plan import load_catalog, path_matches, select
 
@@ -67,7 +67,7 @@ class CategoryRoutingTests(unittest.TestCase):
         self.assertEqual(selected("ci", "workflow_dispatch", {}, suite="wasi-hosts"), ["wasi-hosts"])
         event = {"action": "synchronize", "pull_request": {"base": {"ref": "main"}}}
         self.assertNotIn("wasi-hosts", selected("ci", "pull_request", event,
-                         paths=["scripts/wasi_host_qualification.py"]))
+                         paths=["scripts/wasi/wasi_host_qualification.py"]))
 
     def test_native_host_summary_rejects_every_non_success(self):
         import os
@@ -187,7 +187,7 @@ class CategoryRoutingTests(unittest.TestCase):
             for build_only, held_exit in (("1", "0"), ("1", "1"), ("0", "0"), ("0", "1")):
                 calls = root / "target/calls"
                 calls.write_text("")
-                result = subprocess.run(["bash", "scripts/component_check.sh"], capture_output=True,
+                result = subprocess.run(["bash", "scripts/wasi/component_check.sh"], capture_output=True,
                                         text=True, env=dict(env, PERRY_INSTR_BUILD_ONLY=build_only, HELD_EXIT=held_exit))
                 self.assertEqual(result.returncode == 0, held_exit == "0", result.stdout + result.stderr)
                 self.assertEqual(calls.read_text().splitlines(), ["sidecars", "held"])
@@ -199,11 +199,11 @@ class CategoryRoutingTests(unittest.TestCase):
                      "crates/perry-component-host/src/resources.rs",
                      "crates/perry-abi/src/component_guest.rs",
                      "tests/integration/wasi/components/values/world.wit",
-                     "scripts/component_check.sh",
-                     "scripts/component_guest_acceptance.py",
-                     "scripts/component_reader_acceptance.py",
-                     "scripts/component_producer_acceptance.py",
-                     "scripts/wasi_run.py", "tests/tooling/infrastructure/test_wasi_run.py",
+                     "scripts/wasi/component_check.sh",
+                     "tests/integration/wasi/component_acceptance/component_guest_acceptance.py",
+                     "tests/integration/wasi/component_acceptance/component_reader_acceptance.py",
+                     "tests/integration/wasi/component_acceptance/component_producer_acceptance.py",
+                     "scripts/wasi/wasi_run.py", "tests/tooling/infrastructure/test_wasi_run.py",
                      "tests/integration/wasi/acceptance/tcp.ts"]:
             with self.subTest(path=path):
                 self.assertIn("wasi-check", selected("compatibility", "pull_request", event, paths=[path]))
@@ -280,7 +280,7 @@ class CategoryRoutingTests(unittest.TestCase):
             self.assertNotIn("continue-on-error", download)
         commands = "\n".join(step.get("run", "") for step in steps)
         for step in steps:
-            if "cargo build" in step.get("run", "") or "build_instr_runtime.sh" in step.get("run", ""):
+            if "cargo build" in step.get("run", "") or "instr_runtime.sh" in step.get("run", ""):
                 self.assertEqual(step["if"], "steps.scope.outputs.build_source == 'local'")
         self.assertLess(commands.index("chmod +x target/release/perry"), commands.index("scripts/parity.py run"))
         self.assertIn("--mode auto", commands)
@@ -316,7 +316,7 @@ class CategoryRoutingTests(unittest.TestCase):
                 stub = """
                 python3() {
                   case "$1" in
-                    scripts/ci_pr_files.py) echo "crates/perry-runtime/src/$SUBJECT/mod.rs";;
+                    scripts/ci/ci_pr_files.py) echo "crates/perry-runtime/src/$SUBJECT/mod.rs";;
                     *) [[ "${2:-}" == --self-test ]] || command python3 "$@";;
                   esac
                 }
@@ -330,7 +330,7 @@ class CategoryRoutingTests(unittest.TestCase):
         self.assertTrue(any("Free up disk space" in s.get("name", "") for s in local))
         commands = "\n".join(s.get("run", "") for s in local)
         self.assertIn("cargo build-perry --release", commands)
-        self.assertIn("scripts/build_instr_runtime.sh", commands)
+        self.assertIn("scripts/build/instr_runtime.sh", commands)
 
     def test_scoped_parity_retry_analyzes_both_variants_once(self):
         import os
@@ -368,7 +368,7 @@ done
             analyzer.chmod(0o755)
             for build_only, held_exit in (("0", "0"), ("1", "17")):
                 work = root / build_only
-                for script in ("scripts/build_instr_runtime.sh", "scripts/gc_call_effects/sidecars.sh"):
+                for script in ("scripts/build/instr_runtime.sh", "scripts/gc_call_effects/sidecars.sh"):
                     (work / script).parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(script, work / script)
                 env = dict(PATH=tmp + os.pathsep + os.environ["PATH"], GC_EFFECTS_BIN=str(analyzer),
@@ -515,7 +515,7 @@ done
         }
         sha256sum() { cat; }
         tar() { :; }
-        source scripts/wasi_toolchain.sh
+        source scripts/wasi/wasi_toolchain.sh
         """
         for args in ([], ["--sdk-only"]):
             with tempfile.TemporaryDirectory() as tmp:
@@ -805,7 +805,7 @@ done
     def test_documentation_push_does_not_start_retired_run_cleanup(self):
         for paths, want in [(['docs/src/index.md'], 'false'),
                             (['.github/workflows/maintenance.yml'], 'true'),
-                            (['scripts/delete_retired_workflow_runs.py'], 'true')]:
+                            (['scripts/ci/delete_retired_workflow_runs.py'], 'true')]:
             result = select('maintenance', 'push', {'ref':'refs/heads/main'}, changed_paths=paths)
             self.assertEqual(result['cleanup'], want)
         self.assertEqual(select('maintenance', 'push', {'ref':'refs/tags/v1.2.3'},
