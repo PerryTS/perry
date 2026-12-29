@@ -123,7 +123,15 @@ impl Model {
             } => {
                 let star = self.atom(crate::STAR_KEY);
                 let num_class = self.atoms[key as usize] == NUM_KEY;
-                for &t in toks {
+                // Beside an unseen module ⊤ may be a built-in prototype
+                // (P-N1 holds for the whole program alone): the lookups that
+                // reach one run the accessor with their receiver (10.1.8.1
+                // step 8, 10.1.9.2 step 7), so it is installed on
+                // `ObjectProto` too, which stands for every one of them.
+                let foreign = toks.contains(&TOP) && self.foreign_code();
+                let op = foreign.then(|| self.tok(TokKind::ObjectProto));
+                let holders = (toks.iter().map(|&t| (t, false))).chain(op.map(|t| (t, true)));
+                for (t, of_top) in holders {
                     // Rule R-MAP-KEYS: an accessor of the numeric class
                     // (`NUM_KEY`) is one under a numeric name of unknown
                     // value; on a holder other than a program object or
@@ -276,7 +284,9 @@ impl Model {
                         if !self.is_chain_proto(t) {
                             continue;
                         }
-                        if builtins::add_locked_proto(self, t) {
+                        // For ⊤ it stays every key: the holder may be a
+                        // prototype that takes new ones.
+                        if !of_top && builtins::add_locked_proto(self, t) {
                             key = self.atom("constructor");
                         }
                         // A native member, class or bound function under a

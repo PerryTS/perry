@@ -471,3 +471,47 @@ fn other_accesses_run_the_accessors_their_key_may_name() {
         key_table(hole, "Array.prototype", |_| look.into(), index);
     }
 }
+
+/// Beside an unseen module the prototype may arrive as the unknown value
+/// alone: the lookups that reach a built-in prototype run a known getter or
+/// setter installed on it too.
+#[test]
+fn an_accessor_on_an_unknown_holder_runs_beside_an_unseen_module() {
+    let ext = "import { ext } from \"foreign\";\n";
+    let get = "get(this: any) { this.a = unknown(); return 1; }";
+    let set = "set(this: any, x: any) { this.a = unknown(); }";
+    let elem = "get(this: any) { this[0] = unknown(); return 1; }";
+    let (a, e) = ("o.a.witness()", "o[0].witness()");
+    let read = "console.log(o.constructor);";
+    for (holder, k, half, birth, lookup, end) in [
+        ("Object", "\"constructor\"", get, O, read, a),
+        ("Object", "key(\"constr\", \"uctor\")", get, O, read, a),
+        ("Object", "\"constructor\"", set, O, "o.constructor = 5;", a),
+        ("Array", "\"zork\"", elem, ARR, "console.log(o.zork);", e),
+        ("Array", "unknown()", elem, ARR, "console.log(o.zork);", e),
+        (
+            "Array",
+            "\"zork\"",
+            elem,
+            ARR,
+            "console.log(o[unknown()]);",
+            e,
+        ),
+    ] {
+        let define = format!(
+            "Object.defineProperty({holder}.prototype, {k}, {{ {half}, configurable: true }});"
+        );
+        lost(
+            &format!("{ext}{define}"),
+            birth,
+            lookup,
+            &format!("console.log({end});"),
+        );
+    }
+    // Nothing asks for the key: the facts stay.
+    let src = format!(
+        "{ext}{CELL}{O} Object.defineProperty(Object.prototype, \"constructor\", {{ {get}, configurable: true }});
+        console.log({a});"
+    );
+    assert!(proven(&src));
+}
