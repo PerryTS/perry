@@ -112,14 +112,12 @@ pub extern "C" fn js_native_abi_check_optional_f64(value: f64) -> f64 {
 /// shared or resizable backing) reaches no program value.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_bytes_result(value: f64) -> f64 {
-    if let Some(addr) = byte_cell(value) {
-        if crate::buffer::is_uint8array_buffer(addr) {
-            if let Ok(copy) =
-                crate::buffer::bytes::copy_value(crate::buffer::bytes::Brand::Uint8Array, value)
-            {
-                return copy;
-            }
-        }
+    if let Some(addr) = byte_cell(value)
+        && crate::buffer::is_uint8array_buffer(addr)
+        && let Ok(copy) =
+            crate::buffer::bytes::copy_value(crate::buffer::bytes::Brand::Uint8Array, value)
+    {
+        return copy;
     }
     throw_type_error("Native library function declared to return bytes did not return a Uint8Array")
 }

@@ -225,9 +225,7 @@ pub(crate) fn array_ptr_from_value(value: f64) -> Option<*mut crate::array::Arra
     }
     unsafe {
         let gc = crate::value::addr_class::try_read_gc_header(raw)?;
-        if crate::gc_type_is_array!((*gc).obj_type)
-            || (*gc).obj_type == crate::gc::GC_TYPE_LAZY_ARRAY
-        {
+        if crate::gc_type_is_array!(gc.obj_type) || gc.obj_type == crate::gc::GC_TYPE_LAZY_ARRAY {
             Some(raw as *mut crate::array::ArrayHeader)
         } else {
             None
@@ -468,73 +466,70 @@ pub(crate) fn own_set_descriptor(target: f64, key: f64) -> Option<OwnSetDescript
             _ => None,
         }
     };
-    if let Some(indexed_owner) = indexed_owner {
-        if let Some(shape) = unsafe {
+    if let Some(indexed_owner) = indexed_owner
+        && let Some(shape) = unsafe {
             crate::object::shapes::object_shape_descriptor(
                 indexed_owner as *const crate::ObjectHeader,
             )
+        }
+        && shape.object_kind.is_ordinary_layout()
+    {
+        let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+        if let Some(bytes) = unsafe {
+            crate::string::js_string_key_bytes(
+                crate::JSValue::from_bits(key.to_bits()),
+                &mut scratch,
+            )
         } {
-            if shape.object_kind.is_ordinary_layout() {
-                let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-                if let Some(bytes) = unsafe {
-                    crate::string::js_string_key_bytes(
-                        crate::JSValue::from_bits(key.to_bits()),
-                        &mut scratch,
-                    )
-                } {
-                    let keys = shape.keys as usize as *const crate::ArrayHeader;
-                    use crate::object::shapes::KeysIndexVerdict;
-                    let verdict = if keys.is_null() {
-                        // Keyless dictionary shapes do not answer own absence;
-                        // the descriptor path below reads their receiver keys.
-                        KeysIndexVerdict::Unindexed
+            let keys = shape.keys as usize as *const crate::ArrayHeader;
+            use crate::object::shapes::KeysIndexVerdict;
+            let verdict = if keys.is_null() {
+                // Keyless dictionary shapes do not answer own absence;
+                // the descriptor path below reads their receiver keys.
+                KeysIndexVerdict::Unindexed
+            } else {
+                unsafe {
+                    let hash = crate::object::key_bytes_hash(bytes.as_ptr(), bytes.len());
+                    let verdict = crate::object::shapes::shape_slot_lookup_verdict(
+                        shape.keys_view(),
+                        bytes,
+                        hash,
+                        shape.logical_key_count,
+                        true,
+                    );
+                    // A shortened mutable key list retires its old
+                    // index. Rebuild before claiming absence.
+                    if matches!(verdict, KeysIndexVerdict::Unindexed) {
+                        crate::object::shapes::shape_slot_lookup_verdict(
+                            shape.keys_view(),
+                            bytes,
+                            hash,
+                            shape.logical_key_count,
+                            true,
+                        )
                     } else {
-                        unsafe {
-                            let hash = crate::object::key_bytes_hash(bytes.as_ptr(), bytes.len());
-                            let verdict = crate::object::shapes::shape_slot_lookup_verdict(
-                                shape.keys_view(),
-                                bytes,
-                                hash,
-                                shape.logical_key_count,
-                                true,
-                            );
-                            // A shortened mutable key list retires its old
-                            // index. Rebuild before claiming absence.
-                            if matches!(verdict, KeysIndexVerdict::Unindexed) {
-                                crate::object::shapes::shape_slot_lookup_verdict(
-                                    shape.keys_view(),
-                                    bytes,
-                                    hash,
-                                    shape.logical_key_count,
-                                    true,
-                                )
-                            } else {
-                                verdict
-                            }
-                        }
-                    };
-                    match verdict {
-                        KeysIndexVerdict::Absent => return None,
-                        KeysIndexVerdict::Unindexed => {}
-                        KeysIndexVerdict::Found(slot) => {
-                            let entry = unsafe { crate::object::key_attrs::keys_entry(keys, slot) };
-                            if crate::object::key_attrs::entry_is_private(entry) {
-                                return None;
-                            }
-                            if entry & crate::object::key_attrs::ENTRY_ACCESSOR != 0 {
-                                let acc = crate::object::get_accessor_descriptor_bytes(
-                                    indexed_owner,
-                                    bytes,
-                                )?;
-                                return Some(OwnSetDescriptor::Accessor {
-                                    setter_bits: acc.set,
-                                });
-                            }
-                            return Some(OwnSetDescriptor::Data {
-                                writable: entry & crate::object::key_attrs::ENTRY_NON_WRITABLE == 0,
-                            });
-                        }
+                        verdict
                     }
+                }
+            };
+            match verdict {
+                KeysIndexVerdict::Absent => return None,
+                KeysIndexVerdict::Unindexed => {}
+                KeysIndexVerdict::Found(slot) => {
+                    let entry = unsafe { crate::object::key_attrs::keys_entry(keys, slot) };
+                    if crate::object::key_attrs::entry_is_private(entry) {
+                        return None;
+                    }
+                    if entry & crate::object::key_attrs::ENTRY_ACCESSOR != 0 {
+                        let acc =
+                            crate::object::get_accessor_descriptor_bytes(indexed_owner, bytes)?;
+                        return Some(OwnSetDescriptor::Accessor {
+                            setter_bits: acc.set,
+                        });
+                    }
+                    return Some(OwnSetDescriptor::Data {
+                        writable: entry & crate::object::key_attrs::ENTRY_NON_WRITABLE == 0,
+                    });
                 }
             }
         }
@@ -707,12 +702,12 @@ pub(crate) fn own_set_descriptor(target: f64, key: f64) -> Option<OwnSetDescript
             if key_name == "prototype" && crate::object::function_would_have_own_prototype(target) {
                 // An unborn lazy builtin family's constructor: its birth gives
                 // `prototype` the builtin's attributes.
-                if unsafe { crate::object::birth_unborn_family_of(obj_ptr) } {
-                    if let Some(attrs) = crate::object::get_property_attrs(obj_ptr, &key_name) {
-                        return Some(OwnSetDescriptor::Data {
-                            writable: attrs.writable(),
-                        });
-                    }
+                if unsafe { crate::object::birth_unborn_family_of(obj_ptr) }
+                    && let Some(attrs) = crate::object::get_property_attrs(obj_ptr, &key_name)
+                {
+                    return Some(OwnSetDescriptor::Data {
+                        writable: attrs.writable(),
+                    });
                 }
                 crate::object::set_builtin_property_attrs(
                     obj_ptr,
@@ -1471,7 +1466,8 @@ pub(crate) fn ordinary_set_with_receiver(target: f64, key: f64, value: f64, rece
                                     addr as *const crate::ObjectHeader,
                                 )
                                 && interned != 0;
-                            let verdict = if plan_eligible
+
+                            if plan_eligible
                                 && crate::object::prop_plan::store_plan_check(
                                     LayoutWord(
                                         (crate::object::shapes::object_shape_stamp(
@@ -1480,7 +1476,8 @@ pub(crate) fn ordinary_set_with_receiver(target: f64, key: f64, value: f64, rece
                                         .0,
                                     ),
                                     interned,
-                                ) {
+                                )
+                            {
                                 true
                             } else {
                                 let clear = !crate::object::class_instance_set_may_intercept(
@@ -1498,8 +1495,7 @@ pub(crate) fn ordinary_set_with_receiver(target: f64, key: f64, value: f64, rece
                                     );
                                 }
                                 clear
-                            };
-                            verdict
+                            }
                         };
                         // #6943: the store itself takes the refreshed receiver,
                         // KEY and payload — all three were rooted across
@@ -1533,25 +1529,24 @@ pub(crate) fn ordinary_set_with_receiver(target: f64, key: f64, value: f64, rece
                 let module_name = unsafe { crate::object::get_module_name_from_namespace(target) };
                 if let (false, Some(prop)) =
                     (module_name.is_empty(), property_key_to_rust_string(key))
+                    && prop != "__module__"
                 {
-                    if prop != "__module__" {
-                        if module_name == "buffer.Buffer" && prop == "poolSize" {
-                            crate::object::set_buffer_pool_size(value);
-                        } else {
-                            crate::object::nm_namespace_hooks::interp_refuse_nm_member(
-                                obj as usize,
-                                &module_name,
-                                &prop,
-                                false,
-                            );
-                            crate::object::native_namespace_prop_override_store(
-                                &module_name,
-                                &prop,
-                                value,
-                            );
-                        }
-                        return true;
+                    if module_name == "buffer.Buffer" && prop == "poolSize" {
+                        crate::object::set_buffer_pool_size(value);
+                    } else {
+                        crate::object::nm_namespace_hooks::interp_refuse_nm_member(
+                            obj as usize,
+                            &module_name,
+                            &prop,
+                            false,
+                        );
+                        crate::object::native_namespace_prop_override_store(
+                            &module_name,
+                            &prop,
+                            value,
+                        );
                     }
+                    return true;
                 }
             }
         }

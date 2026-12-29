@@ -496,8 +496,7 @@ impl Model {
         if implsrc_on() {
             let kind = format!("{:?}", self.toks[t as usize]);
             eprintln!(
-                "perry: wpfacts implsrc: tok={t} marker={} done={} proto={proto:?} reason={:?} name={:?} kind={}",
-                false,
+                "perry: wpfacts implsrc: tok={t} marker=false done={} proto={proto:?} reason={:?} name={:?} kind={}",
                 self.implicit_done.contains_key(&(t, proto)),
                 self.reasons[reason as usize],
                 self.tok_name(t),

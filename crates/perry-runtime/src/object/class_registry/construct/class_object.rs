@@ -49,12 +49,12 @@ unsafe fn construct_class_object_entry(
     crate::gc::collection_point("construct.class_object.birth");
     // GetPrototypeFromConstructor runs before the body. A returned object is
     // left alone; only the provisional receiver inherits newTarget.prototype.
-    if new_target.get_nanbox_f64().to_bits() != class_handle.get_nanbox_f64().to_bits() {
-        if let Some(proto) = new_target_custom_object_prototype(new_target.get_nanbox_f64()) {
-            inst_handle.with_mut_ptr::<ObjectHeader, _>(|inst| {
-                super::super::prototype_chain::object_set_static_prototype(inst as usize, proto)
-            });
-        }
+    if new_target.get_nanbox_f64().to_bits() != class_handle.get_nanbox_f64().to_bits()
+        && let Some(proto) = new_target_custom_object_prototype(new_target.get_nanbox_f64())
+    {
+        inst_handle.with_mut_ptr::<ObjectHeader, _>(|inst| {
+            super::super::prototype_chain::object_set_static_prototype(inst as usize, proto)
+        });
     }
 
     // The linked birth shape already names this exact evaluation before

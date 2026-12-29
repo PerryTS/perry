@@ -79,7 +79,6 @@ pub extern "C" fn js_stdlib_register_feature_installer(installer: extern "C" fn(
 pub(crate) fn run_feature_installer() {
     if let Some(installer) = FEATURE_INSTALLER.get() {
         installer();
-        return;
     }
     #[cfg(test)]
     js_stdlib_install_compiled();

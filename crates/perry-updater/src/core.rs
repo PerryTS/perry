@@ -365,10 +365,10 @@ pub extern "C" fn perry_updater_write_sentinel(
         None => return 0,
     };
 
-    if let Some(parent) = std::path::Path::new(&path).parent() {
-        if !parent.as_os_str().is_empty() {
-            let _ = std::fs::create_dir_all(parent);
-        }
+    if let Some(parent) = std::path::Path::new(&path).parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = std::fs::create_dir_all(parent);
     }
 
     let tmp = format!("{}.tmp", path);

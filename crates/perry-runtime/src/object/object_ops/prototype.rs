@@ -254,15 +254,13 @@ pub extern "C" fn js_object_get_prototype_of(obj_value: f64) -> f64 {
     if value.is_pointer() {
         let addr = value.as_pointer::<u8>() as usize;
         unsafe {
-            if let Some(header) = crate::value::addr_class::try_read_gc_header(addr) {
-                if crate::gc_type_is_object!(header.obj_type)
-                    && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
-                    && header._reserved & crate::gc::OBJ_FLAG_TYPED_ARRAY_PROTO == 0
-                {
-                    if let Some(proto) = default_link_prototype(addr as *const ObjectHeader) {
-                        return proto;
-                    }
-                }
+            if let Some(header) = crate::value::addr_class::try_read_gc_header(addr)
+                && crate::gc_type_is_object!(header.obj_type)
+                && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
+                && header._reserved & crate::gc::OBJ_FLAG_TYPED_ARRAY_PROTO == 0
+                && let Some(proto) = default_link_prototype(addr as *const ObjectHeader)
+            {
+                return proto;
             }
         }
     }
@@ -475,10 +473,10 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                 // Arrays, closures, handles, class and exotic identities
                 // decline without consulting their registries on this arm.
                 let id = unsafe { (*addr).shape_word() };
-                if crate::codegen_abi::is_ordinary_record_word(id) {
-                    if let Some(proto) = unsafe { shape_link_prototype(addr, false) } {
-                        return proto;
-                    }
+                if crate::codegen_abi::is_ordinary_record_word(id)
+                    && let Some(proto) = unsafe { shape_link_prototype(addr, false) }
+                {
+                    return proto;
                 }
             }
         }
@@ -625,12 +623,12 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
             return Some(f64::from_bits(proto));
         }
         let object = addr as *const ObjectHeader;
-        if let Some(header) = unsafe { crate::value::addr_class::try_read_gc_header(addr) } {
-            if crate::gc_type_is_object!(header.obj_type) {
-                let cid = unsafe { (*object).class_id };
-                if super::super::is_class_id_registered(cid) {
-                    return Some(super::class_decl_prototype_value(cid));
-                }
+        if let Some(header) = unsafe { crate::value::addr_class::try_read_gc_header(addr) }
+            && crate::gc_type_is_object!(header.obj_type)
+        {
+            let cid = unsafe { (*object).class_id };
+            if super::super::is_class_id_registered(cid) {
+                return Some(super::class_decl_prototype_value(cid));
             }
         }
         {
@@ -832,17 +830,16 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                 // A promise cell inherits from the realm's `%Promise.prototype%`
                 // (a relinked one returned above), never from whatever the
                 // `constructor` probe below finds under `globalThis.Promise`.
-                if (*gc).obj_type == crate::gc::GC_TYPE_PROMISE {
-                    if let Some(proto) = promise_intrinsic_prototype() {
-                        return proto;
-                    }
+                if (*gc).obj_type == crate::gc::GC_TYPE_PROMISE
+                    && let Some(proto) = promise_intrinsic_prototype()
+                {
+                    return proto;
                 }
-                if crate::gc_type_is_array!((*gc).obj_type) {
-                    if let Some(proto) =
+                if crate::gc_type_is_array!((*gc).obj_type)
+                    && let Some(proto) =
                         super::super::array_get_prototype_of_addr(raw_addr as usize)
-                    {
-                        return proto;
-                    }
+                {
+                    return proto;
                 }
                 // #489 / #2145: a function/constructor receiver has no
                 // walkable [[Prototype]] in Perry's model UNLESS its
@@ -909,14 +906,12 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                 if crate::gc_type_is_object!((*gc).obj_type)
                     && instance_class_id != 0
                     && super::super::shapes::receiver_has_class_identity(obj)
-                {
-                    if let Some(proto) =
+                    && let Some(proto) =
                         super::super::class_registry::class_decl_prototype_value_for_instance_class(
                             (*obj).class_id,
                         )
-                    {
-                        return proto;
-                    }
+                {
+                    return proto;
                 }
                 // #10478: `Object.create(proto)` (and a plain-function `new
                 // F()`) records the exact `[[Prototype]]` object under the
@@ -949,10 +944,9 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                 // `instanceof` hop.
                 if crate::gc_type_is_object!((*gc).obj_type)
                     && ((*obj).class_id == 0 || super::super::shapes::object_is_plain_record(obj))
+                    && let Some(proto) = default_link_prototype(obj)
                 {
-                    if let Some(proto) = default_link_prototype(obj) {
-                        return proto;
-                    }
+                    return proto;
                 }
                 // A module's namespace object (`require("path")` etc.) is an
                 // ordinary object whose [[Prototype]] is %Object.prototype% (or
@@ -997,15 +991,14 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                     {
                         return proto;
                     }
-                    if super::super::shapes::receiver_has_class_identity(obj) {
-                        if let Some(proto) =
+                    if super::super::shapes::receiver_has_class_identity(obj)
+                        && let Some(proto) =
                             super::super::class_registry::class_decl_prototype_value_for_instance_class(
                                 (*obj).class_id,
                             )
                         {
                             return proto;
                         }
-                    }
                     // #3986: `Object.create(proto)` and `new F()` (a plain
                     // function ctor, whose instances carry a synthetic
                     // function-prototype class id) record the actual
@@ -1096,15 +1089,15 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                     return proto;
                 }
             }
-            if (*gc).obj_type == crate::gc::GC_TYPE_PROMISE {
-                if let Some(proto) = promise_intrinsic_prototype() {
-                    return proto;
-                }
+            if (*gc).obj_type == crate::gc::GC_TYPE_PROMISE
+                && let Some(proto) = promise_intrinsic_prototype()
+            {
+                return proto;
             }
-            if crate::gc_type_is_array!((*gc).obj_type) {
-                if let Some(proto) = super::super::array_get_prototype_of_addr(bits as usize) {
-                    return proto;
-                }
+            if crate::gc_type_is_array!((*gc).obj_type)
+                && let Some(proto) = super::super::array_get_prototype_of_addr(bits as usize)
+            {
+                return proto;
             }
             // #489 / #2145: function/constructor receiver — see the
             // 0x7FFD branch above. Return the recorded static
@@ -1149,14 +1142,13 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                 {
                     return proto;
                 }
-                if super::super::shapes::receiver_has_class_identity(obj) {
-                    if let Some(proto) =
+                if super::super::shapes::receiver_has_class_identity(obj)
+                    && let Some(proto) =
                         super::super::class_registry::class_decl_prototype_value_for_instance_class(
                             (*obj).class_id,
                         )
-                    {
-                        return proto;
-                    }
+                {
+                    return proto;
                 }
                 // #3986: `Object.create(proto)` and `new F()` (a plain
                 // function ctor, whose instances carry a synthetic

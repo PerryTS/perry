@@ -116,128 +116,123 @@ pub(crate) fn infer_decl_type(
                     return inferred;
                 }
                 // Fall back to TypeScript's resolved types if available
-                if !constructs_live_global(ctx, init_expr.as_ref()) {
-                    if let Some(resolved) = ctx.resolved_types.as_ref() {
-                        if let Some(resolved_ty) = resolved.get(&(ident.id.span.lo.0)) {
-                            return resolved_ty.clone();
-                        }
-                    }
+                if !constructs_live_global(ctx, init_expr.as_ref())
+                    && let Some(resolved) = ctx.resolved_types.as_ref()
+                    && let Some(resolved_ty) = resolved.get(&(ident.id.span.lo.0))
+                {
+                    return resolved_ty.clone();
                 }
             }
             Type::Any
         });
 
     // If no type annotation, infer from new Set<T>() or new Map<K, V>() or new URLSearchParams() expressions
-    if matches!(ty, Type::Any) {
-        if let Some(init_expr) = &decl.init {
-            if let ast::Expr::New(new_expr) = init_expr.as_ref() {
-                if let ast::Expr::Ident(class_ident) = new_expr.callee.as_ref() {
-                    let class_name = class_ident.sym.as_ref();
-                    // #6233: a USER class of this name lexically shadows the
-                    // same-named built-in (`class Map { get(){…} }` … `const m
-                    // = new Map()`), so the user-class arm must win — typing
-                    // the binding as the built-in would route its method calls
-                    // (`m.get(...)`) to the native intrinsic fast paths. For a
-                    // built-in-colliding name the type stays `Named` even with
-                    // explicit type args: `Generic { base: "Map", .. }` is
-                    // exactly what the collection fast-path recognizers key
-                    // on, so a generic user `class Map<T>` must not produce
-                    // it.
-                    if ctx.classes_index.contains_key(class_name) {
-                        let type_args: Vec<Type> = new_expr
-                            .type_args
-                            .as_ref()
-                            .map(|ta| ta.params.iter().map(|t| extract_ts_type(t)).collect())
-                            .unwrap_or_default();
-                        if type_args.is_empty()
-                            || crate::lower_types::builtin_constructor_inference_name(class_name)
-                        {
-                            ty = Type::Named(class_name.to_string());
-                        } else {
-                            ty = Type::Generic {
-                                base: class_name.to_string(),
-                                type_args,
-                            };
-                        }
-                    } else if crate::lower_types::builtin_constructor_inference_name(class_name)
-                        && ctx.shadows_unqualified_global(class_name)
-                    {
-                        // #6233 (review follow-up): a NON-class user binding —
-                        // a local, `function Map() {}`, an import — also
-                        // shadows the built-in (mirrors the construction-side
-                        // guard in expr_new.rs). Leave `ty` as inferred (Any)
-                        // so none of the builtin arms below claims the binding
-                        // for an intrinsic fast path. Scoped to the same
-                        // conservative name set as the infer_type_from_expr
-                        // guard: module-export names that legitimately arrive
-                        // through local bindings (`Buffer`, the stream and
-                        // event classes) keep their arms.
-                    } else if class_name == "Map"
-                        || crate::lower::constructs_written_global(ctx, new_expr)
-                    {
-                        // #11869: the live global Map binding is the
-                        // constructor, so its result has no Map brand proof.
-                        // Keep the conservative Any inferred above instead
-                        // of making calls on an alternate constructor's
-                        // result take Map-only fast paths.
-                    } else if class_name == "Set" {
-                        // Extract type arguments from new Set<T>()
-                        let type_args: Vec<Type> = new_expr
-                            .type_args
-                            .as_ref()
-                            .map(|ta| ta.params.iter().map(|t| extract_ts_type(t)).collect())
-                            .unwrap_or_default();
-                        ty = Type::Generic {
-                            base: class_name.to_string(),
-                            type_args,
-                        };
-                    } else if crate::lower::native_host_builds_web_object(ctx, &new_expr.callee) {
-                        // NH-NEW-BRAND: under a native host this `new`
-                        // constructs with the host realm's constructor. The
-                        // host's Web classes (URLSearchParams, TextEncoder,
-                        // events, DOMException, ...) are not Perry's, so the
-                        // binding stays Any. The ECMA-262 intrinsics (Set
-                        // above, the typed arrays below) are Perry's own in
-                        // every realm and keep their types.
-                    } else if class_name == "URLSearchParams" {
-                        ty = Type::Named("URLSearchParams".to_string());
-                    } else if class_name == "TextEncoder" {
-                        ty = Type::Named("TextEncoder".to_string());
-                    } else if class_name == "TextDecoder" {
-                        ty = Type::Named("TextDecoder".to_string());
-                    } else if matches!(
-                        class_name,
-                        "EventTarget"
-                            | "Event"
-                            | "CustomEvent"
-                            | "MessageEvent"
-                            | "CloseEvent"
-                            | "ErrorEvent"
-                            | "DOMException"
-                    ) {
-                        ty = Type::Named(class_name.to_string());
-                    } else if matches!(
-                        class_name,
-                        "Readable" | "Writable" | "Duplex" | "Transform" | "PassThrough"
-                    ) {
-                        ty = Type::Named(class_name.to_string());
-                    } else if class_name == "Uint8Array" || class_name == "Buffer" {
-                        ty = Type::Named("Uint8Array".to_string());
-                    } else if matches!(
-                        class_name,
-                        "Int8Array"
-                            | "Int16Array"
-                            | "Uint16Array"
-                            | "Int32Array"
-                            | "Uint32Array"
-                            | "Float16Array"
-                            | "Float32Array"
-                            | "Float64Array"
-                    ) {
-                        ty = Type::Named(class_name.to_string());
-                    }
-                }
+    if matches!(ty, Type::Any)
+        && let Some(init_expr) = &decl.init
+        && let ast::Expr::New(new_expr) = init_expr.as_ref()
+        && let ast::Expr::Ident(class_ident) = new_expr.callee.as_ref()
+    {
+        let class_name = class_ident.sym.as_ref();
+        // #6233: a USER class of this name lexically shadows the
+        // same-named built-in (`class Map { get(){…} }` … `const m
+        // = new Map()`), so the user-class arm must win — typing
+        // the binding as the built-in would route its method calls
+        // (`m.get(...)`) to the native intrinsic fast paths. For a
+        // built-in-colliding name the type stays `Named` even with
+        // explicit type args: `Generic { base: "Map", .. }` is
+        // exactly what the collection fast-path recognizers key
+        // on, so a generic user `class Map<T>` must not produce
+        // it.
+        if ctx.classes_index.contains_key(class_name) {
+            let type_args: Vec<Type> = new_expr
+                .type_args
+                .as_ref()
+                .map(|ta| ta.params.iter().map(|t| extract_ts_type(t)).collect())
+                .unwrap_or_default();
+            if type_args.is_empty()
+                || crate::lower_types::builtin_constructor_inference_name(class_name)
+            {
+                ty = Type::Named(class_name.to_string());
+            } else {
+                ty = Type::Generic {
+                    base: class_name.to_string(),
+                    type_args,
+                };
             }
+        } else if crate::lower_types::builtin_constructor_inference_name(class_name)
+            && ctx.shadows_unqualified_global(class_name)
+        {
+            // #6233 (review follow-up): a NON-class user binding —
+            // a local, `function Map() {}`, an import — also
+            // shadows the built-in (mirrors the construction-side
+            // guard in expr_new.rs). Leave `ty` as inferred (Any)
+            // so none of the builtin arms below claims the binding
+            // for an intrinsic fast path. Scoped to the same
+            // conservative name set as the infer_type_from_expr
+            // guard: module-export names that legitimately arrive
+            // through local bindings (`Buffer`, the stream and
+            // event classes) keep their arms.
+        } else if class_name == "Map" || crate::lower::constructs_written_global(ctx, new_expr) {
+            // #11869: the live global Map binding is the
+            // constructor, so its result has no Map brand proof.
+            // Keep the conservative Any inferred above instead
+            // of making calls on an alternate constructor's
+            // result take Map-only fast paths.
+        } else if class_name == "Set" {
+            // Extract type arguments from new Set<T>()
+            let type_args: Vec<Type> = new_expr
+                .type_args
+                .as_ref()
+                .map(|ta| ta.params.iter().map(|t| extract_ts_type(t)).collect())
+                .unwrap_or_default();
+            ty = Type::Generic {
+                base: class_name.to_string(),
+                type_args,
+            };
+        } else if crate::lower::native_host_builds_web_object(ctx, &new_expr.callee) {
+            // NH-NEW-BRAND: under a native host this `new`
+            // constructs with the host realm's constructor. The
+            // host's Web classes (URLSearchParams, TextEncoder,
+            // events, DOMException, ...) are not Perry's, so the
+            // binding stays Any. The ECMA-262 intrinsics (Set
+            // above, the typed arrays below) are Perry's own in
+            // every realm and keep their types.
+        } else if class_name == "URLSearchParams" {
+            ty = Type::Named("URLSearchParams".to_string());
+        } else if class_name == "TextEncoder" {
+            ty = Type::Named("TextEncoder".to_string());
+        } else if class_name == "TextDecoder" {
+            ty = Type::Named("TextDecoder".to_string());
+        } else if matches!(
+            class_name,
+            "EventTarget"
+                | "Event"
+                | "CustomEvent"
+                | "MessageEvent"
+                | "CloseEvent"
+                | "ErrorEvent"
+                | "DOMException"
+        ) {
+            ty = Type::Named(class_name.to_string());
+        } else if matches!(
+            class_name,
+            "Readable" | "Writable" | "Duplex" | "Transform" | "PassThrough"
+        ) {
+            ty = Type::Named(class_name.to_string());
+        } else if class_name == "Uint8Array" || class_name == "Buffer" {
+            ty = Type::Named("Uint8Array".to_string());
+        } else if matches!(
+            class_name,
+            "Int8Array"
+                | "Int16Array"
+                | "Uint16Array"
+                | "Int32Array"
+                | "Uint32Array"
+                | "Float16Array"
+                | "Float32Array"
+                | "Float64Array"
+        ) {
+            ty = Type::Named(class_name.to_string());
         }
     }
 
@@ -248,52 +243,44 @@ pub(crate) fn infer_decl_type(
     // binds (`typeof reader.read === "function"`) for the Any-typed
     // local. Safe: the call path (lower/expr_call/static_and_instance.rs)
     // dispatches via the native-instance registry, not this declared type.
-    if matches!(ty, Type::Any) {
-        if let Some(init_expr) = &decl.init {
-            if crate::lower_types::is_web_readable_stream_from_call(ctx, init_expr) {
-                ty = Type::Named("ReadableStream".to_string());
+    if matches!(ty, Type::Any)
+        && let Some(init_expr) = &decl.init
+    {
+        if crate::lower_types::is_web_readable_stream_from_call(ctx, init_expr) {
+            ty = Type::Named("ReadableStream".to_string());
+        }
+        if let ast::Expr::Call(call) = init_expr.as_ref()
+            && let ast::Callee::Expr(callee) = &call.callee
+            && let ast::Expr::Member(m) = callee.as_ref()
+            && let ast::MemberProp::Ident(prop) = &m.prop
+        {
+            // Peel `as T` / `!` / `as const` / parens on
+            // the receiver (`(rs as any).getReader(...)`).
+            let mut obj_inner: &ast::Expr = m.obj.as_ref();
+            loop {
+                obj_inner = match obj_inner {
+                    ast::Expr::TsAs(x) => &x.expr,
+                    ast::Expr::TsNonNull(x) => &x.expr,
+                    ast::Expr::TsSatisfies(x) => &x.expr,
+                    ast::Expr::TsTypeAssertion(x) => &x.expr,
+                    ast::Expr::TsConstAssertion(x) => &x.expr,
+                    ast::Expr::Paren(x) => &x.expr,
+                    _ => break,
+                };
             }
-            if let ast::Expr::Call(call) = init_expr.as_ref() {
-                if let ast::Callee::Expr(callee) = &call.callee {
-                    if let ast::Expr::Member(m) = callee.as_ref() {
-                        if let ast::MemberProp::Ident(prop) = &m.prop {
-                            // Peel `as T` / `!` / `as const` / parens on
-                            // the receiver (`(rs as any).getReader(...)`).
-                            let mut obj_inner: &ast::Expr = m.obj.as_ref();
-                            loop {
-                                obj_inner = match obj_inner {
-                                    ast::Expr::TsAs(x) => &x.expr,
-                                    ast::Expr::TsNonNull(x) => &x.expr,
-                                    ast::Expr::TsSatisfies(x) => &x.expr,
-                                    ast::Expr::TsTypeAssertion(x) => &x.expr,
-                                    ast::Expr::TsConstAssertion(x) => &x.expr,
-                                    ast::Expr::Paren(x) => &x.expr,
-                                    _ => break,
-                                };
-                            }
-                            if let ast::Expr::Ident(obj_id) = obj_inner {
-                                let method = prop.sym.as_ref();
-                                let recv_class = ctx
-                                    .lookup_native_instance(obj_id.sym.as_ref())
-                                    .map(|(_, c)| c.to_string());
-                                if method == "getReader"
-                                    && recv_class.as_deref() == Some("ReadableStream")
-                                {
-                                    ty = Type::Named("ReadableStreamDefaultReader".to_string());
-                                } else if method == "getWriter"
-                                    && recv_class.as_deref() == Some("WritableStream")
-                                {
-                                    ty = Type::Named("WritableStreamDefaultWriter".to_string());
-                                } else if method == "from"
-                                    && obj_id.sym.as_ref() == "ReadableStream"
-                                {
-                                    ty = Type::Named("ReadableStream".to_string());
-                                } else if method == "from" && obj_id.sym.as_ref() == "Readable" {
-                                    ty = Type::Named("Readable".to_string());
-                                }
-                            }
-                        }
-                    }
+            if let ast::Expr::Ident(obj_id) = obj_inner {
+                let method = prop.sym.as_ref();
+                let recv_class = ctx
+                    .lookup_native_instance(obj_id.sym.as_ref())
+                    .map(|(_, c)| c.to_string());
+                if method == "getReader" && recv_class.as_deref() == Some("ReadableStream") {
+                    ty = Type::Named("ReadableStreamDefaultReader".to_string());
+                } else if method == "getWriter" && recv_class.as_deref() == Some("WritableStream") {
+                    ty = Type::Named("WritableStreamDefaultWriter".to_string());
+                } else if method == "from" && obj_id.sym.as_ref() == "ReadableStream" {
+                    ty = Type::Named("ReadableStream".to_string());
+                } else if method == "from" && obj_id.sym.as_ref() == "Readable" {
+                    ty = Type::Named("Readable".to_string());
                 }
             }
         }

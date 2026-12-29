@@ -60,10 +60,10 @@ pub(super) fn default_numbering_system(locale: &str) -> String {
         }
     }
     #[cfg(feature = "intl-namespace")]
-    if let Some(ns) = super::number_symbols::default_numbering_system(locale) {
-        if is_supported_numbering_system(&ns) {
-            return ns;
-        }
+    if let Some(ns) = super::number_symbols::default_numbering_system(locale)
+        && is_supported_numbering_system(&ns)
+    {
+        return ns;
     }
     let _ = locale;
     "latn".to_string()

@@ -226,10 +226,10 @@ pub(super) fn intern_class_method_name_bytes(class_id: u32, method_name: &[u8]) 
     let interner =
         crate::once_init::get_or_init(&CLASS_METHOD_NAME_INTERNER, || RwLock::new(HashMap::new()));
     let key = (class_id, method_name.to_vec());
-    if let Ok(guard) = interner.read() {
-        if let Some(bytes) = guard.get(&key).copied() {
-            return bytes;
-        }
+    if let Ok(guard) = interner.read()
+        && let Some(bytes) = guard.get(&key).copied()
+    {
+        return bytes;
     }
     let mut guard = interner
         .write()

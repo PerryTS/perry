@@ -735,10 +735,10 @@ fn make_request_handle(
     // #4909 — `options.timeout` arms the inactivity timer as soon as the
     // socket exists in Node, not at `end()`; a request that is never
     // dispatched (or whose server never answers) still gets `'timeout'`.
-    if let Some(ms) = timeout_ms {
-        if ms > 0 {
-            client_outgoing::arm_client_timeout(handle, ms);
-        }
+    if let Some(ms) = timeout_ms
+        && ms > 0
+    {
+        client_outgoing::arm_client_timeout(handle, ms);
     }
     handle
 }

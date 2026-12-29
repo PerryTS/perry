@@ -705,10 +705,10 @@ pub(crate) unsafe fn publish_key_add_edge(
             super::shapes::publish_object_live_slot_count_rep(obj, slot + 1, Some(rep))
         });
     } else {
-        if slot_rep(rep, slot) == field_rep::REP_F64 {
-            if let Some(bits) = value_bits.and_then(field_rep::f64_slot_bits) {
-                super::slot_store::store_object_field_slot(obj, slot as usize, bits);
-            }
+        if slot_rep(rep, slot) == field_rep::REP_F64
+            && let Some(bits) = value_bits.and_then(field_rep::f64_slot_bits)
+        {
+            super::slot_store::store_object_field_slot(obj, slot as usize, bits);
         }
         let live = super::object_live_slot_count(obj);
         super::set_object_keys_with_live_rep(obj, new_keys, live, rep);
@@ -790,7 +790,7 @@ unsafe fn publish_key_add_rep(
             d.summary,
             rep,
             infos.as_slice(),
-            &d.brands().to_vec(),
+            d.brands(),
             None,
             d.integrity_flags,
         ),
@@ -851,7 +851,7 @@ pub(crate) unsafe fn private_field_lanes_target(
             d.summary,
             rep,
             &[],
-            &d.brands().to_vec(),
+            d.brands(),
             None,
             d.integrity_flags,
         ),
@@ -1013,13 +1013,11 @@ pub(crate) unsafe fn assert_field_rep_lanes(
             field_rep::REP_SPECIAL if record.special_constfn_mask() & (1 << slot) != 0 => {
                 assert_constfn_slot_body(obj, record, slot, bits);
             }
-            field_rep::REP_SPECIAL => {
-                if !crate::layout_slot::is_i32_word(bits) {
-                    panic!(
-                        "field-rep invariant: I32 slot {slot} of {obj:p} (shape {:#x}, rep {rep:#x}) holds {bits:#018x}, not an I32 word",
-                        object_shape_stamp(obj)
-                    );
-                }
+            field_rep::REP_SPECIAL if !crate::layout_slot::is_i32_word(bits) => {
+                panic!(
+                    "field-rep invariant: I32 slot {slot} of {obj:p} (shape {:#x}, rep {rep:#x}) holds {bits:#018x}, not an I32 word",
+                    object_shape_stamp(obj)
+                );
             }
             _ => {} // The reserved optional NoPointer producer remains disabled.
         }
@@ -1109,7 +1107,7 @@ pub(crate) fn normalized_shape(mut id: LayoutWord) -> LayoutWord {
             d.summary,
             rep,
             &infos,
-            &d.brands().to_vec(),
+            d.brands(),
             // A re-intern of a live record's facts under another rep names
             // no static id.
             None,

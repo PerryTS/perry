@@ -102,10 +102,10 @@ pub fn create(width: f64, height: f64) -> i64 {
 /// process teardown.
 pub fn get_native_handle(handle: i64) -> i64 {
     // Return the window we already built for this view, if any.
-    if let Ok(cache) = BLOOM_WINDOWS.lock() {
-        if let Some(&(_, win)) = cache.iter().find(|&&(h, _)| h == handle) {
-            return win;
-        }
+    if let Ok(cache) = BLOOM_WINDOWS.lock()
+        && let Some(&(_, win)) = cache.iter().find(|&&(h, _)| h == handle)
+    {
+        return win;
     }
     let Some(view_ref) = super::get_widget(handle) else {
         return 0;
@@ -165,10 +165,10 @@ pub fn get_native_handle(handle: i64) -> i64 {
         // Cache the window so the next poll reuses this reference instead of
         // acquiring a fresh one (only on success — keep retrying while not ready).
         if let Some(win) = result {
-            if let Ok(mut cache) = BLOOM_WINDOWS.lock() {
-                if !cache.iter().any(|&(h, _)| h == handle) {
-                    cache.push((handle, win));
-                }
+            if let Ok(mut cache) = BLOOM_WINDOWS.lock()
+                && !cache.iter().any(|&(h, _)| h == handle)
+            {
+                cache.push((handle, win));
             }
             return win;
         }

@@ -22,10 +22,10 @@ use perry_runtime::StringHeader;
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_get_exe_path() -> *mut StringHeader {
     // AppImage detection (Linux): $APPIMAGE points at the actual file on disk.
-    if let Ok(app_image) = std::env::var("APPIMAGE") {
-        if !app_image.is_empty() {
-            return alloc_string(&app_image);
-        }
+    if let Ok(app_image) = std::env::var("APPIMAGE")
+        && !app_image.is_empty()
+    {
+        return alloc_string(&app_image);
     }
 
     let exe = match std::env::current_exe() {
@@ -117,15 +117,15 @@ pub extern "C" fn perry_updater_get_sentinel_path() -> *mut StringHeader {
 }
 
 fn app_id() -> String {
-    if let Ok(id) = std::env::var("PERRY_APP_ID") {
-        if !id.is_empty() {
-            return id;
-        }
+    if let Ok(id) = std::env::var("PERRY_APP_ID")
+        && !id.is_empty()
+    {
+        return id;
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(stem) = exe.file_stem() {
-            return stem.to_string_lossy().to_string();
-        }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(stem) = exe.file_stem()
+    {
+        return stem.to_string_lossy().to_string();
     }
     "perry-app".to_string()
 }

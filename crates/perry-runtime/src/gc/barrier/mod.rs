@@ -222,10 +222,10 @@ pub(super) unsafe fn scan_dirty_object_slots<const DIAGNOSTICS: bool>(
                         {
                             continue;
                         }
-                        if let Some(layout_kind) = layout_kind {
-                            if DIAGNOSTICS {
-                                record_layout_child_slot_read(layout_kind);
-                            }
+                        if let Some(layout_kind) = layout_kind
+                            && DIAGNOSTICS
+                        {
+                            record_layout_child_slot_read(layout_kind);
                         }
                         stats.dirty_slots_scanned += 1;
                         visit_slot(GcMutableSlot::new(slot, layout_kind), external, stats);
@@ -1255,11 +1255,9 @@ pub(super) fn write_barrier_decoded_parent(
     // the parent's own block descriptor (`arena::remembered_slots`). A slot
     // whose bit is already set (a repeated store into one old slot) answers
     // from the bit alone, before the child's classification.
-    if !external_slot {
-        if let Some(bits) = crate::arena::remembered_bits_for_old(parent_addr) {
-            old_arena_parent_store(bits, parent_addr, slot_addr, child_addr);
-            return;
-        }
+    if !external_slot && let Some(bits) = crate::arena::remembered_bits_for_old(parent_addr) {
+        old_arena_parent_store(bits, parent_addr, slot_addr, child_addr);
+        return;
     }
     write_barrier_parent_without_bits(parent_addr, slot_addr, child_addr, external_slot);
 }

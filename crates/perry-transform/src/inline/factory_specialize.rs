@@ -52,10 +52,10 @@ pub(super) fn specialize_captured_class_factories(
     // local (`x` / `o`). Statements that read it (e.g. `PropertySet` on
     // sub-properties for prototype mutation) are allowed.
     fn resolve_factory_return_class<'a>(body: &'a [Stmt], classes: &'a [Class]) -> Option<String> {
-        if let [Stmt::Return(Some(expr), _)] = body {
-            if let Some(c) = classref_name(expr) {
-                return Some(c);
-            }
+        if let [Stmt::Return(Some(expr), _)] = body
+            && let Some(c) = classref_name(expr)
+        {
+            return Some(c);
         }
         if body.len() < 2 {
             return None;
@@ -211,38 +211,37 @@ pub(super) fn specialize_captured_class_factories(
     for f in &module.functions {
         let param_ids: Vec<LocalId> = f.params.iter().map(|p| p.id).collect();
 
-        if let Some(target) = resolve_factory_return_class(&f.body, &module.classes) {
-            if let Some(&ci) = class_index.get(&target) {
-                let class = &module.classes[ci];
-                if class_needs_specialization(class, &param_ids) {
-                    factory_targets.insert(
-                        f.id,
-                        FactoryTarget {
-                            target_name: target,
-                            param_ids: param_ids.clone(),
-                        },
-                    );
-                }
+        if let Some(target) = resolve_factory_return_class(&f.body, &module.classes)
+            && let Some(&ci) = class_index.get(&target)
+        {
+            let class = &module.classes[ci];
+            if class_needs_specialization(class, &param_ids) {
+                factory_targets.insert(
+                    f.id,
+                    FactoryTarget {
+                        target_name: target,
+                        param_ids: param_ids.clone(),
+                    },
+                );
             }
         }
 
         if let Some((target, inner_param_ids)) =
             resolve_curried_factory_return_class(&f.body, &module.classes)
+            && let Some(&ci) = class_index.get(&target)
         {
-            if let Some(&ci) = class_index.get(&target) {
-                let class = &module.classes[ci];
-                let mut combined_param_ids = param_ids.clone();
-                combined_param_ids.extend(inner_param_ids.iter().copied());
-                if class_needs_specialization(class, &combined_param_ids) {
-                    curried_factory_targets.insert(
-                        f.id,
-                        CurriedFactoryTarget {
-                            target_name: target,
-                            outer_param_ids: param_ids,
-                            inner_param_ids,
-                        },
-                    );
-                }
+            let class = &module.classes[ci];
+            let mut combined_param_ids = param_ids.clone();
+            combined_param_ids.extend(inner_param_ids.iter().copied());
+            if class_needs_specialization(class, &combined_param_ids) {
+                curried_factory_targets.insert(
+                    f.id,
+                    CurriedFactoryTarget {
+                        target_name: target,
+                        outer_param_ids: param_ids,
+                        inner_param_ids,
+                    },
+                );
             }
         }
     }
@@ -794,26 +793,26 @@ pub(super) fn specialize_captured_class_factories(
             }
             _ => return,
         };
-        if let Some((fn_id, outer_args, inner_args)) = curried_call {
-            if let Some(target) = curried_factory_targets.get(&fn_id) {
-                let mut param_ids = target.outer_param_ids.clone();
-                param_ids.extend(target.inner_param_ids.iter().copied());
-                let mut call_args = outer_args;
-                call_args.extend(inner_args);
-                if rewrite_to_specialized_class(
-                    expr,
-                    &target.target_name,
-                    &param_ids,
-                    &call_args,
-                    classes,
-                    new_classes,
-                    next_class_counter,
-                    next_local_id,
-                    class_ids,
-                    base_class_counter_seed,
-                ) {
-                    return;
-                }
+        if let Some((fn_id, outer_args, inner_args)) = curried_call
+            && let Some(target) = curried_factory_targets.get(&fn_id)
+        {
+            let mut param_ids = target.outer_param_ids.clone();
+            param_ids.extend(target.inner_param_ids.iter().copied());
+            let mut call_args = outer_args;
+            call_args.extend(inner_args);
+            if rewrite_to_specialized_class(
+                expr,
+                &target.target_name,
+                &param_ids,
+                &call_args,
+                classes,
+                new_classes,
+                next_class_counter,
+                next_local_id,
+                class_ids,
+                base_class_counter_seed,
+            ) {
+                return;
             }
         }
 
@@ -953,58 +952,58 @@ pub(super) fn specialize_captured_class_factories(
         // Filter out the capture ctor params + matching synthetic fields +
         // ctor-body assignments. Substitute the captured-param LocalGets
         // with the bound arg expression throughout the class body.
-        if !subst.is_empty() {
-            if let Some(ctor) = cloned.constructor.as_mut() {
-                // Identify the synthetic ctor param ids and the names we need
-                // to drop from fields and ctor body.
-                let cap_param_ids: HashSet<LocalId> = ctor
-                    .params
-                    .iter()
-                    .filter(|p| perry_hir::cap_fields::is_cap_field_name(&p.name))
-                    .map(|p| p.id)
-                    .collect();
-                let cap_field_names: HashSet<String> = ctor
-                    .params
-                    .iter()
-                    .filter(|p| perry_hir::cap_fields::is_cap_field_name(&p.name))
-                    .map(|p| p.name.clone())
-                    .collect();
-                // Drop the capture ctor params.
-                ctor.params.retain(|p| !cap_param_ids.contains(&p.id));
-                // Substitute remaining body refs to those param ids.
-                substitute_locals_in_stmts(&mut ctor.body, &subst, next_local_id);
-                // Drop ctor body statements that were the synthesized
-                // assignment `this.__perry_cap_<outer> = LocalGet(...)`. After
-                // substitution above those LocalGets are gone, so the assign
-                // would write a useless value to a field we're about to
-                // remove — drop them to keep the ctor body minimal.
-                ctor.body.retain(|s| match s {
-                    Stmt::Expr(Expr::PropertySet { property, .. }) => {
-                        !cap_field_names.contains(property)
-                    }
-                    _ => true,
-                });
-                // Drop the synthetic capture fields.
-                cloned.fields.retain(|f| !cap_field_names.contains(&f.name));
-                // Substitute remaining field inits / key exprs.
-                for field in cloned.fields.iter_mut() {
-                    if let Some(init) = field.init.as_mut() {
-                        substitute_locals(init, &subst, next_local_id);
-                    }
-                    if let Some(key) = field.key_expr.as_mut() {
-                        substitute_locals(key, &subst, next_local_id);
-                    }
+        if !subst.is_empty()
+            && let Some(ctor) = cloned.constructor.as_mut()
+        {
+            // Identify the synthetic ctor param ids and the names we need
+            // to drop from fields and ctor body.
+            let cap_param_ids: HashSet<LocalId> = ctor
+                .params
+                .iter()
+                .filter(|p| perry_hir::cap_fields::is_cap_field_name(&p.name))
+                .map(|p| p.id)
+                .collect();
+            let cap_field_names: HashSet<String> = ctor
+                .params
+                .iter()
+                .filter(|p| perry_hir::cap_fields::is_cap_field_name(&p.name))
+                .map(|p| p.name.clone())
+                .collect();
+            // Drop the capture ctor params.
+            ctor.params.retain(|p| !cap_param_ids.contains(&p.id));
+            // Substitute remaining body refs to those param ids.
+            substitute_locals_in_stmts(&mut ctor.body, &subst, next_local_id);
+            // Drop ctor body statements that were the synthesized
+            // assignment `this.__perry_cap_<outer> = LocalGet(...)`. After
+            // substitution above those LocalGets are gone, so the assign
+            // would write a useless value to a field we're about to
+            // remove — drop them to keep the ctor body minimal.
+            ctor.body.retain(|s| match s {
+                Stmt::Expr(Expr::PropertySet { property, .. }) => {
+                    !cap_field_names.contains(property)
                 }
-                // Substitute in methods/getters/setters.
-                for m in cloned.methods.iter_mut() {
-                    substitute_locals_in_stmts(&mut m.body, &subst, next_local_id);
+                _ => true,
+            });
+            // Drop the synthetic capture fields.
+            cloned.fields.retain(|f| !cap_field_names.contains(&f.name));
+            // Substitute remaining field inits / key exprs.
+            for field in cloned.fields.iter_mut() {
+                if let Some(init) = field.init.as_mut() {
+                    substitute_locals(init, &subst, next_local_id);
                 }
-                for (_, g) in cloned.getters.iter_mut() {
-                    substitute_locals_in_stmts(&mut g.body, &subst, next_local_id);
+                if let Some(key) = field.key_expr.as_mut() {
+                    substitute_locals(key, &subst, next_local_id);
                 }
-                for (_, s) in cloned.setters.iter_mut() {
-                    substitute_locals_in_stmts(&mut s.body, &subst, next_local_id);
-                }
+            }
+            // Substitute in methods/getters/setters.
+            for m in cloned.methods.iter_mut() {
+                substitute_locals_in_stmts(&mut m.body, &subst, next_local_id);
+            }
+            for (_, g) in cloned.getters.iter_mut() {
+                substitute_locals_in_stmts(&mut g.body, &subst, next_local_id);
+            }
+            for (_, s) in cloned.setters.iter_mut() {
+                substitute_locals_in_stmts(&mut s.body, &subst, next_local_id);
             }
         }
         // Avoid `aliases` pointing at the original class — the clone is a
@@ -1020,10 +1019,11 @@ pub(super) fn specialize_captured_class_factories(
         // running when a child like `ParseError` is constructed. With no
         // ctor at all the parent walk continues up to the first user-
         // written ancestor ctor.
-        if let Some(ctor) = cloned.constructor.as_ref() {
-            if ctor.params.is_empty() && ctor.body.is_empty() {
-                cloned.constructor = None;
-            }
+        if let Some(ctor) = cloned.constructor.as_ref()
+            && ctor.params.is_empty()
+            && ctor.body.is_empty()
+        {
+            cloned.constructor = None;
         }
         // Assign a FRESH, unique class id. `class.clone()` above copied the
         // template's id, and codegen keys the runtime class registry (methods,
@@ -1097,24 +1097,22 @@ pub(super) fn specialize_captured_class_factories(
             class_name,
             parent_expr,
         }) = stmt
+            && let Some(ref parent_name) = classref_name(parent_expr.as_ref())
+            && let Some(child) = module.classes.iter_mut().find(|c| &c.name == class_name)
         {
-            if let Some(ref parent_name) = classref_name(parent_expr.as_ref()) {
-                if let Some(child) = module.classes.iter_mut().find(|c| &c.name == class_name) {
-                    child.extends_name = Some(parent_name.clone());
-                    if let Some(parent_cls) = new_classes
+            child.extends_name = Some(parent_name.clone());
+            if let Some(parent_cls) = new_classes
+                .iter()
+                .find(|c| &c.name == parent_name)
+                .map(|c| c.id)
+                .or_else(|| {
+                    classes_snapshot
                         .iter()
                         .find(|c| &c.name == parent_name)
                         .map(|c| c.id)
-                        .or_else(|| {
-                            classes_snapshot
-                                .iter()
-                                .find(|c| &c.name == parent_name)
-                                .map(|c| c.id)
-                        })
-                    {
-                        child.extends = Some(parent_cls);
-                    }
-                }
+                })
+            {
+                child.extends = Some(parent_cls);
             }
         }
     }

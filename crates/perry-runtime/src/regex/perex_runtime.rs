@@ -1042,11 +1042,11 @@ where
         }
         let found = loop {
             let found = dfa::find(program, input, start, &mut *cache, budget);
-            if let Ok(dfa::Found::Declined(why)) = found {
-                if let Some(storage) = storage_for(program, cache, why) {
-                    cache = storage;
-                    continue;
-                }
+            if let Ok(dfa::Found::Declined(why)) = found
+                && let Some(storage) = storage_for(program, cache, why)
+            {
+                cache = storage;
+                continue;
             }
             break found;
         };
@@ -1120,11 +1120,11 @@ fn capture_pass<'mem>(
     let output = Slots::put(captures, memory, program.capture_count())?;
     let found = loop {
         let found = dfa::captures(program, input, start, &mut *cache, budget, output);
-        if let Ok(dfa::Found::Declined(why)) = found {
-            if let Some(storage) = storage_for(program, cache, why) {
-                cache = storage;
-                continue;
-            }
+        if let Ok(dfa::Found::Declined(why)) = found
+            && let Some(storage) = storage_for(program, cache, why)
+        {
+            cache = storage;
+            continue;
         }
         break found;
     };

@@ -144,18 +144,12 @@ pub extern "C" fn js_object_set_field_by_name(
     // `length` in its store: no index key ever becomes a shape property.
     if let Some((backed_obj, elements)) =
         unsafe { crate::array::subclass_elements::backed(obj as usize) }
+        && let Some(elements_key) = unsafe { crate::array::subclass_elements::key_of_header(key) }
     {
-        if let Some(elements_key) = unsafe { crate::array::subclass_elements::key_of_header(key) } {
-            unsafe {
-                crate::array::subclass_elements::set_by_key(
-                    backed_obj,
-                    elements,
-                    elements_key,
-                    value,
-                )
-            };
-            return;
-        }
+        unsafe {
+            crate::array::subclass_elements::set_by_key(backed_obj, elements, elements_key, value)
+        };
+        return;
     }
     // A plain object's index key lives in its elements store (or takes one):
     // no index key becomes a layout property beside a store.
@@ -303,8 +297,8 @@ pub extern "C" fn js_object_set_field_by_name(
                         )
                     {
                         let prev_shape_id = super::shapes::object_shape_stamp(o);
-                        if prev_shape_id != LayoutWord(0) {
-                            if let Some(edge) = transition_cache_lookup(prev_shape_id, key)
+                        if prev_shape_id != LayoutWord(0)
+                            && let Some(edge) = transition_cache_lookup(prev_shape_id, key)
                                 .and_then(|hit| {
                                     super::constfn_key_add::admit_or_store(
                                         o,
@@ -313,50 +307,44 @@ pub extern "C" fn js_object_set_field_by_name(
                                         value.to_bits(),
                                     )
                                 })
-                            {
-                                let Some((next_keys, slot_idx, target_shape_id)) =
-                                    edge.transition()
-                                else {
-                                    return;
-                                };
-                                // Same store semantics as the in-body fast
-                                // path: strip a raw-null POINTER_TAG value,
-                                // transition the keys array, note the dynamic
-                                // shape, then write inline or overflow.
-                                let vbits = value.to_bits();
-                                let vbits = if (vbits >> 48) == 0x7FFD
-                                    && (vbits & 0x0000_FFFF_FFFF_FFFF) == 0
-                                {
-                                    crate::value::TAG_UNDEFINED
-                                } else {
-                                    vbits
-                                };
-                                if !super::shapes::install_cached_object_shape_transition(
-                                    o,
-                                    prev_shape_id,
-                                    target_shape_id,
-                                    next_keys,
-                                ) {
-                                    set_object_keys(o, next_keys);
-                                }
-                                // #8113: one bound probe, reused.
-                                let live_slots = crate::object::object_live_slot_count(o);
-                                let alloc_limit = crate::object::object_inline_capacity(o) as usize;
-                                if (slot_idx as usize) < alloc_limit {
-                                    if slot_idx >= live_slots {
-                                        set_object_live_slot_count(o, slot_idx + 1);
-                                    }
-                                    // The funnel (charter step 5 store check).
-                                    crate::object::store_object_field_slot(
-                                        o,
-                                        slot_idx as usize,
-                                        vbits,
-                                    );
-                                } else {
-                                    overflow_set(o as usize, slot_idx as usize, vbits);
-                                }
+                        {
+                            let Some((next_keys, slot_idx, target_shape_id)) = edge.transition()
+                            else {
                                 return;
+                            };
+                            // Same store semantics as the in-body fast
+                            // path: strip a raw-null POINTER_TAG value,
+                            // transition the keys array, note the dynamic
+                            // shape, then write inline or overflow.
+                            let vbits = value.to_bits();
+                            let vbits = if (vbits >> 48) == 0x7FFD
+                                && (vbits & 0x0000_FFFF_FFFF_FFFF) == 0
+                            {
+                                crate::value::TAG_UNDEFINED
+                            } else {
+                                vbits
+                            };
+                            if !super::shapes::install_cached_object_shape_transition(
+                                o,
+                                prev_shape_id,
+                                target_shape_id,
+                                next_keys,
+                            ) {
+                                set_object_keys(o, next_keys);
                             }
+                            // #8113: one bound probe, reused.
+                            let live_slots = crate::object::object_live_slot_count(o);
+                            let alloc_limit = crate::object::object_inline_capacity(o) as usize;
+                            if (slot_idx as usize) < alloc_limit {
+                                if slot_idx >= live_slots {
+                                    set_object_live_slot_count(o, slot_idx + 1);
+                                }
+                                // The funnel (charter step 5 store check).
+                                crate::object::store_object_field_slot(o, slot_idx as usize, vbits);
+                            } else {
+                                overflow_set(o as usize, slot_idx as usize, vbits);
+                            }
+                            return;
                         }
                     }
                 }
@@ -372,12 +360,13 @@ pub extern "C" fn js_object_set_field_by_name(
     // even when the gauntlet below is skipped.
     {
         let raw = (obj as u64 & 0x0000_FFFF_FFFF_FFFF) as usize;
-        if crate::array::object_prototype_addr_matches(raw) && !key.is_null() {
-            if let Some(name) = unsafe { super::has_own_helpers::str_from_string_header(key) } {
-                if !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()) {
-                    crate::array::note_object_prototype_index_write(raw);
-                }
-            }
+        if crate::array::object_prototype_addr_matches(raw)
+            && !key.is_null()
+            && let Some(name) = unsafe { super::has_own_helpers::str_from_string_header(key) }
+            && !name.is_empty()
+            && name.bytes().all(|b| b.is_ascii_digit())
+        {
+            crate::array::note_object_prototype_index_write(raw);
         }
     }
     // #6809: header-first receiver classification. A receiver whose GC
@@ -458,19 +447,15 @@ pub extern "C" fn js_object_set_field_by_name(
         // stripped POINTER_TAG already. Decode its payload, never a JS number.
         if crate::value::addr_class::is_stream_id_band(normalized_obj as usize) {
             let addr = normalized_obj as usize;
-            if !key.is_null() {
-                if let (Some(probe), Some(setter)) = (
+            if !key.is_null()
+                && let (Some(probe), Some(setter)) = (
                     crate::object::stream_handle_probe(),
                     crate::object::stream_expando_set(),
-                ) {
-                    if unsafe { probe(addr) } {
-                        if let Some(name) =
-                            unsafe { super::has_own_helpers::str_from_string_header(key) }
-                        {
-                            unsafe { setter(addr, name.as_ptr(), name.len(), value) };
-                        }
-                    }
-                }
+                )
+                && unsafe { probe(addr) }
+                && let Some(name) = unsafe { super::has_own_helpers::str_from_string_header(key) }
+            {
+                unsafe { setter(addr, name.as_ptr(), name.len(), value) };
             }
             // A stream-band address is a reserved handle id, never a real
             // `ObjectHeader`. Stop unconditionally — even when the expando
@@ -650,28 +635,27 @@ pub extern "C" fn js_object_set_field_by_name(
             } else {
                 0
             };
-            if addr != 0 {
-                if let Some(kind) = super::exotic_expando::exotic_expando_kind(addr) {
-                    if !key.is_null() {
-                        unsafe {
-                            let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-                            if let Some(name_bytes) = crate::string::js_string_key_bytes(
-                                crate::value::JSValue::string_ptr(key as *mut _),
-                                &mut sso,
-                            ) {
-                                if let Ok(name) = std::str::from_utf8(name_bytes) {
-                                    let receiver = f64::from_bits(
-                                        crate::value::JSValue::pointer(addr as *const u8).bits(),
-                                    );
-                                    let _ = super::exotic_expando::exotic_set_property(
-                                        addr, kind, name, value, receiver,
-                                    );
-                                }
-                            }
+            if addr != 0
+                && let Some(kind) = super::exotic_expando::exotic_expando_kind(addr)
+            {
+                if !key.is_null() {
+                    unsafe {
+                        let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+                        if let Some(name_bytes) = crate::string::js_string_key_bytes(
+                            crate::value::JSValue::string_ptr(key as *mut _),
+                            &mut sso,
+                        ) && let Ok(name) = std::str::from_utf8(name_bytes)
+                        {
+                            let receiver = f64::from_bits(
+                                crate::value::JSValue::pointer(addr as *const u8).bits(),
+                            );
+                            let _ = super::exotic_expando::exotic_set_property(
+                                addr, kind, name, value, receiver,
+                            );
                         }
                     }
-                    return;
                 }
+                return;
             }
         }
     }
@@ -689,15 +673,15 @@ pub extern "C" fn js_object_set_field_by_name(
                 // Handle-band id (up to HANDLE_BAND_MAX, e.g. a POINTER-tagged fetch (0x40000+) or zlib
                 // id): it is not memory, so it must not reach the raw GcHeader deref below. Dispatch
                 // to the registered handle property setter.
-                if let Some(dispatch) = handle_property_set_dispatch() {
-                    if !key.is_null() {
-                        unsafe {
-                            let name_ptr =
-                                (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
-                            let name_len = (*key).byte_len as usize;
-                            if !set_special_handle_property(raw as i64, key, value) {
-                                dispatch(raw as i64, name_ptr, name_len, value);
-                            }
+                if let Some(dispatch) = handle_property_set_dispatch()
+                    && !key.is_null()
+                {
+                    unsafe {
+                        let name_ptr =
+                            (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
+                        let name_len = (*key).byte_len as usize;
+                        if !set_special_handle_property(raw as i64, key, value) {
+                            dispatch(raw as i64, name_ptr, name_len, value);
                         }
                     }
                 }
@@ -711,17 +695,16 @@ pub extern "C" fn js_object_set_field_by_name(
     if obj.is_null() || crate::value::addr_class::is_small_handle(obj as usize) {
         // Handle-band value (full band, not the old `< 0x10000` — see above)
         // or a stripped handle after ensure_i64 removed the NaN-box tag.
-        if !obj.is_null() && (obj as usize) > 0 {
-            if let Some(dispatch) = handle_property_set_dispatch() {
-                if !key.is_null() {
-                    unsafe {
-                        let name_ptr =
-                            (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
-                        let name_len = (*key).byte_len as usize;
-                        if !set_special_handle_property(obj as i64, key, value) {
-                            dispatch(obj as i64, name_ptr, name_len, value);
-                        }
-                    }
+        if !obj.is_null()
+            && (obj as usize) > 0
+            && let Some(dispatch) = handle_property_set_dispatch()
+            && !key.is_null()
+        {
+            unsafe {
+                let name_ptr = (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
+                let name_len = (*key).byte_len as usize;
+                if !set_special_handle_property(obj as i64, key, value) {
+                    dispatch(obj as i64, name_ptr, name_len, value);
                 }
             }
         }

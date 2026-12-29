@@ -128,10 +128,11 @@ pub(super) fn parse_cached<'a>(
         // Tier 4.5 eviction: enforce the configured cap before
         // inserting a brand-new path. Same-path re-inserts (above) bypass
         // eviction since the entry count is unchanged.
-        if !was_present && cache.entries.len() >= cache.max_entries {
-            if let Some(victim) = cache.order.pop_front() {
-                cache.entries.remove(&victim);
-            }
+        if !was_present
+            && cache.entries.len() >= cache.max_entries
+            && let Some(victim) = cache.order.pop_front()
+        {
+            cache.entries.remove(&victim);
         }
         if !was_present {
             cache.order.push_back(path_buf.clone());

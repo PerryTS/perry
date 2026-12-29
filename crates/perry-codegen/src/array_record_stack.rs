@@ -203,24 +203,24 @@ pub(crate) fn bind_field(
         if let Some(init) = init {
             let _ = lower_expr(ctx, init)?;
         }
-    } else if id == r.source {
-        if let Some(init) = init {
-            let declared_map = crate::type_analysis::is_map_expr(ctx, init)
-                || crate::type_analysis::is_declared_map_expr(ctx, init);
-            let records = ctx.array_stack_records.values_mut();
-            for slots in records
-                .filter(|other| other.source == id)
-                .filter_map(|record| record.collection.as_mut())
-            {
-                slots.declared_map = declared_map;
-            }
-            let view = crate::view_record::View::called_by(init);
-            if let (Some(slots), Some((_, receiver))) = (&r.collection, view) {
-                crate::view_record::lower_source(ctx, &r, slots, receiver, init)?;
-            } else {
-                let value = lower_expr(ctx, init)?;
-                ctx.block().store_volatile(DOUBLE, &value, &r.fields[0]);
-            }
+    } else if id == r.source
+        && let Some(init) = init
+    {
+        let declared_map = crate::type_analysis::is_map_expr(ctx, init)
+            || crate::type_analysis::is_declared_map_expr(ctx, init);
+        let records = ctx.array_stack_records.values_mut();
+        for slots in records
+            .filter(|other| other.source == id)
+            .filter_map(|record| record.collection.as_mut())
+        {
+            slots.declared_map = declared_map;
+        }
+        let view = crate::view_record::View::called_by(init);
+        if let (Some(slots), Some((_, receiver))) = (&r.collection, view) {
+            crate::view_record::lower_source(ctx, &r, slots, receiver, init)?;
+        } else {
+            let value = lower_expr(ctx, init)?;
+            ctx.block().store_volatile(DOUBLE, &value, &r.fields[0]);
         }
     }
 
@@ -242,14 +242,13 @@ pub(crate) fn read_local(ctx: &mut FnCtx<'_>, id: u32) -> Option<String> {
     // Consume its promotable box just as an ordinary receiver binding does.
     // The record remains rooted, and the poll reloads the descriptor from this
     // payload home after evacuation; cold edges read the record directly.
-    if field == 0 {
-        if let Some(slot) = ctx
+    if field == 0
+        && let Some(slot) = ctx
             .receiver_descriptors
             .rooted_box_slot(id)
             .map(str::to_owned)
-        {
-            return Some(ctx.block().load(DOUBLE, &slot));
-        }
+    {
+        return Some(ctx.block().load(DOUBLE, &slot));
     }
     Some(ctx.block().load_volatile(DOUBLE, &r.fields[field]))
 }
@@ -415,7 +414,7 @@ pub(crate) fn generator_resume(
     };
     let result = match bodies.as_deref() {
         Some([b]) if b.closure => {
-            let sym = crate::fn_info::closure_body_symbol(&ctx.strings.module_prefix(), b.func_id);
+            let sym = crate::fn_info::closure_body_symbol(ctx.strings.module_prefix(), b.func_id);
             call_body(ctx, crate::expr::body_call::JsBody::Symbol(&sym), b.params)
         }
         _ => {
@@ -619,36 +618,36 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, method: &str, args: &[Expr]) -> Result<
             }
         }
         "iteratorNextMethod" => {
-            if let Some(Expr::LocalGet(id)) = args.first() {
-                if let Some(r) = ctx.array_stack_records.get(id).cloned() {
-                    return Ok(Some(ctx.block().load_volatile(DOUBLE, &r.fields[1])));
-                }
+            if let Some(Expr::LocalGet(id)) = args.first()
+                && let Some(r) = ctx.array_stack_records.get(id).cloned()
+            {
+                return Ok(Some(ctx.block().load_volatile(DOUBLE, &r.fields[1])));
             }
         }
         "iteratorStep" => {
-            if let Some(Expr::LocalGet(id)) = args.first() {
-                if let Some(r) = ctx.array_stack_records.get(id).cloned() {
-                    let (done, value) = if r.generator {
-                        crate::facts_consumed::used();
-                        generator_step(ctx, &r)
-                    } else {
-                        let done = dispatch(ctx, &r, perry_abi::RECORD_OP_STEP);
-                        (done, ctx.block().load_volatile(DOUBLE, &r.fields[5]))
-                    };
-                    let Expr::LocalSet(value_id, output_expr) = &args[2] else {
-                        anyhow::bail!("stack record Step needs its output binding");
-                    };
-                    debug_assert_eq!(*value_id, r.value);
-                    // Transfer the protocol result to the normal binding. The
-                    // one user body keeps its usual SSA rooting on both arms;
-                    // the fast indexed value never touches a record field.
-                    crate::expr::invalidate_local_write_facts(ctx, *value_id);
-                    crate::expr::bind_lowered_value_to_local(ctx, *value_id, &value, output_expr)?;
-                    let absent =
-                        crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-                    ctx.block().store_volatile(DOUBLE, &absent, &r.fields[5]);
-                    return Ok(Some(done));
-                }
+            if let Some(Expr::LocalGet(id)) = args.first()
+                && let Some(r) = ctx.array_stack_records.get(id).cloned()
+            {
+                let (done, value) = if r.generator {
+                    crate::facts_consumed::used();
+                    generator_step(ctx, &r)
+                } else {
+                    let done = dispatch(ctx, &r, perry_abi::RECORD_OP_STEP);
+                    (done, ctx.block().load_volatile(DOUBLE, &r.fields[5]))
+                };
+                let Expr::LocalSet(value_id, output_expr) = &args[2] else {
+                    anyhow::bail!("stack record Step needs its output binding");
+                };
+                debug_assert_eq!(*value_id, r.value);
+                // Transfer the protocol result to the normal binding. The
+                // one user body keeps its usual SSA rooting on both arms;
+                // the fast indexed value never touches a record field.
+                crate::expr::invalidate_local_write_facts(ctx, *value_id);
+                crate::expr::bind_lowered_value_to_local(ctx, *value_id, &value, output_expr)?;
+                let absent =
+                    crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+                ctx.block().store_volatile(DOUBLE, &absent, &r.fields[5]);
+                return Ok(Some(done));
             }
         }
         "arrayRecordFinish" | "arrayRecordAbrupt" => {

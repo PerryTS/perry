@@ -68,10 +68,10 @@ pub(crate) fn note_ambient_globals(ctx: &mut super::LoweringContext, decl: &ast:
 /// declaration from constant folding, so `__platform__` read `undefined`.
 pub(crate) fn restore_compile_time_constant_shape(stmts: &mut [Stmt]) {
     for stmt in stmts {
-        if let Stmt::Let { init, .. } = stmt {
-            if matches!(init, Some(crate::ir::Expr::Undefined)) {
-                *init = None;
-            }
+        if let Stmt::Let { init, .. } = stmt
+            && matches!(init, Some(crate::ir::Expr::Undefined))
+        {
+            *init = None;
         }
     }
 }

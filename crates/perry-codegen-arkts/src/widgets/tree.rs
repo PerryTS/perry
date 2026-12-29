@@ -118,14 +118,14 @@ pub(crate) fn build_tree_node(
         }
     };
     let mut children: Vec<TreeViewNode> = Vec::new();
-    if let Some(lid) = target_local {
-        if let Some(entries) = mutations.get(&lid) {
-            for entry in entries {
-                if let Mutation::TreeAddChild(child_expr) = &entry.mutation {
-                    if let Some(c) = build_tree_node(child_expr, bindings, mutations, depth + 1) {
-                        children.push(c);
-                    }
-                }
+    if let Some(lid) = target_local
+        && let Some(entries) = mutations.get(&lid)
+    {
+        for entry in entries {
+            if let Mutation::TreeAddChild(child_expr) = &entry.mutation
+                && let Some(c) = build_tree_node(child_expr, bindings, mutations, depth + 1)
+            {
+                children.push(c);
             }
         }
     }

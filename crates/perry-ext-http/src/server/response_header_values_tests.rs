@@ -27,8 +27,8 @@ fn original_header_array_is_an_owner_edge_after_release() {
                 value::js_nanbox_pointer(a as i64)
             });
             headers::set(handle(&response), "X-Test", v);
-            let weak = weakref::js_weakref_new(v);
-            weak
+
+            weakref::js_weakref_new(v)
         };
         let weak = scope.root_nanbox_f64(value::js_nanbox_pointer(weak as i64));
         if close_first {

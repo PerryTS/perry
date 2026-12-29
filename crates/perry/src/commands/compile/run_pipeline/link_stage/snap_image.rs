@@ -32,7 +32,7 @@ pub(super) fn verify(
     image_prep: &mut Option<super::super::super::snap_image_emit::Prepared>,
 ) -> Result<()> {
     if let Some(p) = image_prep.take() {
-        match super::super::super::snap_image_emit::verify(&exe_path, &p) {
+        match super::super::super::snap_image_emit::verify(exe_path, &p) {
             Ok(report) => {
                 let _ = fs::write(format!("{}.snapimg.txt", exe_path.display()), report);
             }
@@ -78,11 +78,9 @@ pub(super) fn prepare(
         && cfg!(all(target_os = "linux", target_arch = "x86_64"))
     {
         let b0 = PathBuf::from(format!("{}.b0", exe_path.display()));
-        let (hold_obj, hold_arg) = super::super::super::snap_image_emit::placeholder(
-            &object_output_dir,
-            target.as_deref(),
-        )
-        .map_err(|e| anyhow::anyhow!("snap image: {e}"))?;
+        let (hold_obj, hold_arg) =
+            super::super::super::snap_image_emit::placeholder(object_output_dir, target.as_deref())
+                .map_err(|e| anyhow::anyhow!("snap image: {e}"))?;
         let mut b0_objs = obj_paths.clone();
         let mut b0_fps = obj_fingerprints.clone();
         b0_objs.push(hold_obj);
@@ -90,17 +88,17 @@ pub(super) fn prepare(
         let b0_args = ExtraLinkArgs::append(&hold_arg);
         let b0_link = build_and_run_link(
             &args.input,
-            &ctx,
+            ctx,
             target.as_deref(),
             &b0_objs,
             &b0_fps,
-            &compiled_features,
-            &runtime_lib,
-            &stdlib_lib,
+            compiled_features,
+            runtime_lib,
+            stdlib_lib,
             geisterhand_libs.as_ref(),
             &optimized_libs.well_known_libs,
             optimized_libs.prefer_well_known_before_stdlib,
-            &wasm_host_lib,
+            wasm_host_lib,
             &b0,
             format,
             args.debug_symbols,
@@ -111,7 +109,7 @@ pub(super) fn prepare(
         b0_link?;
         match super::super::super::snap_image_emit::prepare(
             &b0,
-            &object_output_dir,
+            object_output_dir,
             target.as_deref(),
         ) {
             Ok(p) => {

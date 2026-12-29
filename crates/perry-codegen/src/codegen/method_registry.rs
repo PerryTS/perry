@@ -126,7 +126,7 @@ pub(crate) fn build_method_names(
             let ctor_method_name = format!("{}_constructor", c.name);
             method_names.insert(
                 (c.name.clone(), ctor_method_name.clone()),
-                crate::symbol_names::constructor(&class_prefix, &mangle_class_name),
+                crate::symbol_names::constructor(class_prefix, mangle_class_name),
             );
         }
         // Getters: register under the property name with a `__get_`
@@ -185,7 +185,7 @@ pub(crate) fn build_method_names(
             // `perry_method_<source_prefix>__<class>__<method>`.
             // Use the canonical class name (ic.name) for the symbol
             // since that's how the source module mangled it.
-            let llvm_fn = crate::symbol_names::method(&src, &ic.name, &method_name);
+            let llvm_fn = crate::symbol_names::method(src, &ic.name, method_name);
             method_names
                 .entry((effective_name.clone(), method_name.clone()))
                 .or_insert_with(|| llvm_fn.clone());
@@ -266,7 +266,7 @@ pub(crate) fn build_method_names(
         // ctor `return chalkFactory(opts)`) yielded the empty instance instead of
         // the factory. The dispatch in `lower_new` applies `js_ctor_return_override`
         // to this value.
-        let ctor_fn = crate::symbol_names::constructor(&src, &ic.name);
+        let ctor_fn = crate::symbol_names::constructor(src, &ic.name);
         let mut ctor_params: Vec<crate::types::LlvmType> = vec![DOUBLE];
         for _ in 0..ic.constructor_param_count {
             ctor_params.push(DOUBLE);
@@ -280,7 +280,7 @@ pub(crate) fn build_method_names(
             let llvm_fn = if let Some(source_class_id) = ic.source_class_id {
                 scoped_static_method_name(src, source_class_id, &ic.name, sm)
             } else {
-                crate::symbol_names::static_member(&src, &ic.name, &sm)
+                crate::symbol_names::static_member(src, &ic.name, sm)
             };
             method_names
                 .entry((effective_name.clone(), static_method_registry_key(sm)))

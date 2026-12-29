@@ -559,14 +559,13 @@ fn verify_redaction_invariants(s: &str) -> Result<(), RedactionError> {
             // only reject upper-case idents that are NOT in the preserved list.
             // Also: starts-with-upper-case (PascalCase) idents not in the
             // preserved list are most likely user types.
-            if !is_preserved_ident(ident) {
-                if let Some(first) = ident.chars().next() {
-                    if first.is_ascii_uppercase() {
-                        return Err(RedactionError::UpperCaseIdentifierSurvived(
-                            ident.to_string(),
-                        ));
-                    }
-                }
+            if !is_preserved_ident(ident)
+                && let Some(first) = ident.chars().next()
+                && first.is_ascii_uppercase()
+            {
+                return Err(RedactionError::UpperCaseIdentifierSurvived(
+                    ident.to_string(),
+                ));
             }
             continue;
         }
@@ -758,10 +757,10 @@ pub fn has_report_sink() -> bool {
 /// Called from the diagnostic emission chokepoint. No-op when no sink is
 /// installed (which is the common case — only the `perry` CLI installs one).
 pub fn enqueue_report(pending: PendingReport) {
-    if let Ok(guard) = sink_slot().lock() {
-        if let Some(sink) = guard.as_ref() {
-            sink.submit(pending);
-        }
+    if let Ok(guard) = sink_slot().lock()
+        && let Some(sink) = guard.as_ref()
+    {
+        sink.submit(pending);
     }
 }
 

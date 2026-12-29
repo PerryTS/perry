@@ -596,19 +596,18 @@ unsafe fn set_http_server_status(handle: i64, property_name: &str, value: f64) -
     if matches!(
         property_name,
         "statusCode" | "statusMessage" | "sendDate" | "strictContentLength"
-    ) {
-        if unsafe { js_ext_http_server_response_is_handle(handle) } != 0 {
-            unsafe {
-                js_ext_http_server_response_dispatch_property_set(
-                    handle,
-                    property_name.as_ptr(),
-                    property_name.len(),
-                    value,
-                );
-            }
-            // Claimed by the typed setter — don't also write a stale expando copy.
-            return true;
+    ) && unsafe { js_ext_http_server_response_is_handle(handle) } != 0
+    {
+        unsafe {
+            js_ext_http_server_response_dispatch_property_set(
+                handle,
+                property_name.as_ptr(),
+                property_name.len(),
+                value,
+            );
         }
+        // Claimed by the typed setter — don't also write a stale expando copy.
+        return true;
     }
     false
 }
@@ -626,18 +625,17 @@ unsafe fn set_http_agent(handle: i64, property_name: &str, value: f64) -> bool {
             | "keepAliveMsecs"
             | "agentKeepAliveTimeoutBuffer"
             | "keepAlive"
-    ) {
-        if unsafe { js_ext_http_agent_is_handle(handle) } != 0 {
-            unsafe {
-                js_ext_http_agent_dispatch_property_set(
-                    handle,
-                    property_name.as_ptr(),
-                    property_name.len(),
-                    value,
-                );
-            }
-            return true;
+    ) && unsafe { js_ext_http_agent_is_handle(handle) } != 0
+    {
+        unsafe {
+            js_ext_http_agent_dispatch_property_set(
+                handle,
+                property_name.as_ptr(),
+                property_name.len(),
+                value,
+            );
         }
+        return true;
     }
     false
 }
@@ -646,18 +644,18 @@ unsafe fn set_http_agent(handle: i64, property_name: &str, value: f64) -> bool {
 unsafe fn set_http_server_socket(handle: i64, property_name: &str, value: f64) -> bool {
     // #4904: `req.connection = v` / `req.socket = v` on an IncomingMessage —
     // Node's `connection` accessor writes `this.socket`.
-    if matches!(property_name, "socket" | "connection") {
-        if unsafe { js_ext_http_incoming_message_is_handle(handle) } != 0 {
-            unsafe {
-                js_ext_http_incoming_message_dispatch_property_set(
-                    handle,
-                    property_name.as_ptr(),
-                    property_name.len(),
-                    value,
-                );
-            }
-            return true;
+    if matches!(property_name, "socket" | "connection")
+        && unsafe { js_ext_http_incoming_message_is_handle(handle) } != 0
+    {
+        unsafe {
+            js_ext_http_incoming_message_dispatch_property_set(
+                handle,
+                property_name.as_ptr(),
+                property_name.len(),
+                value,
+            );
         }
+        return true;
     }
     false
 }

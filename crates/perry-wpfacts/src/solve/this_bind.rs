@@ -198,18 +198,16 @@ impl Model {
                 } else {
                     self.reason("receiver of a call of an unknown function value")
                 };
-                if self.keysnap.is_some() {
-                    if let Some(&c) = calls.first() {
-                        self.keysnap_note(c, t, origin);
-                    }
+                if self.keysnap.is_some()
+                    && let Some(&c) = calls.first()
+                {
+                    self.keysnap_note(c, t, origin);
                 }
                 self.escape(origin, r);
             }
             TokKind::Func(..) if self.generator_object(t) => {}
-            TokKind::Func(f, _) => {
-                if !self.funcs[f as usize].lexical_this {
-                    self.this_lookup(t, origin);
-                }
+            TokKind::Func(f, _) if !self.funcs[f as usize].lexical_this => {
+                self.this_lookup(t, origin);
             }
             _ => {}
         }
@@ -218,14 +216,13 @@ impl Model {
     /// The instance half of `this_to`: each call bound through the method
     /// node binds its instance of `t` with this receiver.
     pub(super) fn this_calls(&mut self, t: Tok, origin: Tok, calls: &[CallId]) {
-        if let TokKind::Func(f, _) = self.toks[t as usize] {
-            if !self.funcs[f as usize].lexical_this
-                && self.summarized(f)
-                && !self.generator_object(t)
-            {
-                for &call in calls {
-                    self.this_into(call, t, Some(origin));
-                }
+        if let TokKind::Func(f, _) = self.toks[t as usize]
+            && !self.funcs[f as usize].lexical_this
+            && self.summarized(f)
+            && !self.generator_object(t)
+        {
+            for &call in calls {
+                self.this_into(call, t, Some(origin));
             }
         }
     }

@@ -56,7 +56,7 @@ pub(super) struct ObjectArrayWriteLoop {
     /// loop writes into. The guard receives a `u32::MAX` sentinel, validates
     /// the array first, resolves the scan length from the header (rejecting
     /// > 16M so the fast nest can never outrun the proven prefix), and the
-    /// emitter loads the length register after guard-ok.
+    /// > emitter loads the length register after guard-ok.
     pub(super) inner_bound_from_length: bool,
     pub(super) array_id: u32,
     pub(super) properties: Vec<String>,
@@ -306,7 +306,7 @@ pub(super) fn match_object_array_write_loop(
         properties: Vec<String>,
         values: Vec<ObjectArrayWriteNumber>,
     }
-    fn alias_split<'a>(stmts: &'a [Stmt], inner_counter_id: u32) -> Option<(u32, u32, &'a [Stmt])> {
+    fn alias_split(stmts: &[Stmt], inner_counter_id: u32) -> Option<(u32, u32, &[Stmt])> {
         let Some((
             Stmt::Let {
                 id: alias_id,
@@ -443,76 +443,71 @@ pub(super) fn match_object_array_write_loop(
                 ..
             } = key.as_ref()
             {
-                if let Expr::LocalGet(table_id) = table_obj.as_ref() {
-                    if properties.is_empty()
-                        && values.is_empty()
-                        && groups.is_empty()
-                        && key_table.is_none()
-                        && t2.is_empty()
-                        && dyn_len_source.is_none()
-                        && *table_id != outer_counter_id
-                        && *table_id != inner_counter_id
-                        && *table_id != alias_id
-                        && *table_id != array_id
-                        && !ctx.boxed_vars.contains(table_id)
-                        && !ctx.module_globals.contains_key(table_id)
-                        && ctx.locals.contains_key(table_id)
-                        && !ctx.scalar_replaced.contains_key(table_id)
-                        && !ctx.pod_records.contains_key(table_id)
+                if let Expr::LocalGet(table_id) = table_obj.as_ref()
+                    && properties.is_empty()
+                    && values.is_empty()
+                    && groups.is_empty()
+                    && key_table.is_none()
+                    && t2.is_empty()
+                    && dyn_len_source.is_none()
+                    && *table_id != outer_counter_id
+                    && *table_id != inner_counter_id
+                    && *table_id != alias_id
+                    && *table_id != array_id
+                    && !ctx.boxed_vars.contains(table_id)
+                    && !ctx.module_globals.contains_key(table_id)
+                    && ctx.locals.contains_key(table_id)
+                    && !ctx.scalar_replaced.contains_key(table_id)
+                    && !ctx.pod_records.contains_key(table_id)
+                {
+                    let idx = match_object_array_write_number(
+                        table_idx,
+                        outer_counter_id,
+                        inner_counter_id,
+                        &temps,
+                    );
+                    if let Some(idx) = idx
+                        && object_array_write_number_node_count(&idx)
+                            <= MAX_OBJECT_ARRAY_WRITE_NUMBER_NODES
+                        && object_array_write_number_integer_valued(&idx)
+                        && let Some((idx_lo, idx_hi)) = object_array_write_number_finite_range(
+                            &idx,
+                            outer_start,
+                            outer_bound,
+                            inner_start,
+                            inner_bound,
+                        )
+                        && idx_lo >= 0.0
+                        && idx_hi <= 3.0
                     {
-                        let idx = match_object_array_write_number(
-                            table_idx,
+                        let value = match_object_array_write_number(
+                            value,
                             outer_counter_id,
                             inner_counter_id,
                             &temps,
-                        );
-                        if let Some(idx) = idx {
-                            if object_array_write_number_node_count(&idx)
-                                <= MAX_OBJECT_ARRAY_WRITE_NUMBER_NODES
-                                && object_array_write_number_integer_valued(&idx)
-                            {
-                                if let Some((idx_lo, idx_hi)) =
-                                    object_array_write_number_finite_range(
-                                        &idx,
-                                        outer_start,
-                                        outer_bound,
-                                        inner_start,
-                                        inner_bound,
-                                    )
-                                {
-                                    if idx_lo >= 0.0 && idx_hi <= 3.0 {
-                                        let value = match_object_array_write_number(
-                                            value,
-                                            outer_counter_id,
-                                            inner_counter_id,
-                                            &temps,
-                                        )?;
-                                        if object_array_write_number_node_count(&value)
-                                            > MAX_OBJECT_ARRAY_WRITE_NUMBER_NODES
-                                        {
-                                            return None;
-                                        }
-                                        object_array_write_number_finite_range(
-                                            &value,
-                                            outer_start,
-                                            outer_bound,
-                                            inner_start,
-                                            inner_bound,
-                                        )?;
-                                        key_table = Some(KeyTableLane {
-                                            table_id: *table_id,
-                                            index: idx,
-                                            required_len: idx_hi as u32 + 1,
-                                        });
-                                        values.push(value);
-                                        cursor = t2;
-                                        continue;
-                                    }
-                                }
-                            }
+                        )?;
+                        if object_array_write_number_node_count(&value)
+                            > MAX_OBJECT_ARRAY_WRITE_NUMBER_NODES
+                        {
+                            return None;
                         }
-                        return None;
+                        object_array_write_number_finite_range(
+                            &value,
+                            outer_start,
+                            outer_bound,
+                            inner_start,
+                            inner_bound,
+                        )?;
+                        key_table = Some(KeyTableLane {
+                            table_id: *table_id,
+                            index: idx,
+                            required_len: idx_hi as u32 + 1,
+                        });
+                        values.push(value);
+                        cursor = t2;
+                        continue;
                     }
+                    return None;
                 }
                 return None;
             }
@@ -560,10 +555,10 @@ pub(super) fn match_object_array_write_loop(
     // and only the classic single-group body qualifies (the sentinel guard
     // resolves the scan length from ITS OWN array's header; a second group's
     // guard would resolve a different length).
-    if let Some(len_source) = dyn_len_source {
-        if groups.len() > 1 || len_source != groups[0].array_id {
-            return None;
-        }
+    if let Some(len_source) = dyn_len_source
+        && (groups.len() > 1 || len_source != groups[0].array_id)
+    {
+        return None;
     }
 
     // v1: a key-table lane is exclusive — single group, sole store. Its

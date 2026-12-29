@@ -180,16 +180,14 @@ fn resumable_body_ids(
             is_generator,
             ..
         } = e
-        {
-            if *is_async
+            && (*is_async
                 || *is_generator
                 || step_closures.contains(func_id)
-                || generator_funcs.contains(func_id)
-            {
-                out.extend(captures.iter().copied());
-                out.extend(mutable_captures.iter().copied());
-                body_ids(params, body, &mut out);
-            }
+                || generator_funcs.contains(func_id))
+        {
+            out.extend(captures.iter().copied());
+            out.extend(mutable_captures.iter().copied());
+            body_ids(params, body, &mut out);
         }
     });
     out

@@ -181,10 +181,10 @@ pub(super) fn cjs_this_reads(module: &ast::Module) -> HashSet<u32> {
     });
     if top.clone().any(binds_this) {
         module.visit_with(&mut receiver);
-    } else if let Some(body) = top.find_map(factory_body) {
-        if body.stmts.iter().any(binds_this) {
-            body.visit_with(&mut receiver);
-        }
+    } else if let Some(body) = top.find_map(factory_body)
+        && body.stmts.iter().any(binds_this)
+    {
+        body.visit_with(&mut receiver);
     }
     receiver.this
 }

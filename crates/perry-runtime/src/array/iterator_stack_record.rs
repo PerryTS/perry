@@ -159,11 +159,11 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
                 write!(payload, payload.get_nanbox_f64());
                 write!(next, auxiliary.get_nanbox_f64());
             }
-            return f64::from_bits(if done != 0 {
+            f64::from_bits(if done != 0 {
                 crate::value::TAG_TRUE
             } else {
                 crate::value::TAG_FALSE
-            });
+            })
         }
         RECORD_OP_FINISH | RECORD_OP_FINISH_THROW => {
             let flags = u32::from(protocol != 0.0)
@@ -171,7 +171,7 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
                 | (u32::from(op == RECORD_OP_FINISH_THROW) << 2);
             // Completion's result is the operation's result: the pending
             // error for a throw completion, which the caller rethrows.
-            return super::iterator_record_cleanup::js_array_record_finish(
+            super::iterator_record_cleanup::js_array_record_finish(
                 payload.get_nanbox_f64(),
                 index,
                 if op == RECORD_OP_FINISH_THROW {
@@ -180,7 +180,7 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
                     f64::from_bits(TAG_UNDEFINED)
                 },
                 flags,
-            );
+            )
         }
         RECORD_OP_NEXT => {
             let raw = crate::value::js_nanbox_get_pointer(payload.get_nanbox_f64())
@@ -204,7 +204,7 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
                 // iterator to close.
                 write!(next, 0.0);
             }
-            return f64::from_bits(crate::value::TAG_FALSE);
+            f64::from_bits(crate::value::TAG_FALSE)
         }
         RECORD_OP_READ => {
             let value = super::js_array_get_f64(
@@ -217,7 +217,7 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
                 payload,
                 super::iterator_step::record_current_head(payload.get_nanbox_f64(), false)
             );
-            return value;
+            value
         }
         RECORD_OP_ABRUPT => super::iterator_record_cleanup::js_array_record_abrupt(
             payload.get_nanbox_f64(),

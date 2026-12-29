@@ -35,16 +35,16 @@ pub(crate) unsafe fn call_on_native_backing(
         let backing_owns_method = body_method
             || crate::object::fetch_handle_kind_probe()
                 .is_some_and(|probe| matches!(probe(id as usize), 3..=5));
-        if backing_owns_method {
-            if let Some(dispatch) = super::super::class_handles::handle_method_dispatch() {
-                return Some(dispatch(
-                    id,
-                    method_name.as_ptr(),
-                    method_name.len(),
-                    args.as_ptr(),
-                    args.len(),
-                ));
-            }
+        if backing_owns_method
+            && let Some(dispatch) = super::super::class_handles::handle_method_dispatch()
+        {
+            return Some(dispatch(
+                id,
+                method_name.as_ptr(),
+                method_name.len(),
+                args.as_ptr(),
+                args.len(),
+            ));
         }
     }
     if let Some(cell) = crate::temporal::hooked::subclass_cell(raw) {

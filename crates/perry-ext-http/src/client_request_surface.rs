@@ -978,13 +978,13 @@ fn dispatch_method(handle: Handle, method: &str, args: &[f64]) -> Option<f64> {
             let cb = client_outgoing::callback_from_bits(arg_bits(1));
             if !event.is_empty() && cb != 0 {
                 with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-                    if let Some(listeners) = req.listeners.get_mut(&event) {
-                        if let Some(position) = listeners.iter().rposition(|listener| {
+                    if let Some(listeners) = req.listeners.get_mut(&event)
+                        && let Some(position) = listeners.iter().rposition(|listener| {
                             listener.callback == cb || listener.raw_wrapper == cb
-                        }) {
-                            listeners.remove(position);
-                            return;
-                        }
+                        })
+                    {
+                        listeners.remove(position);
+                        return;
                     }
                     if event == "response"
                         && (req.response_callback == cb || req.response_raw_wrapper == cb)

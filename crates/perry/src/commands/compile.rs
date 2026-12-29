@@ -257,12 +257,12 @@ pub fn run(
     let result = run_with_parse_cache(args, Some(&mut parse_cache), format, use_color, verbose)?;
     // Batch builds retain a parse cache too. Report their object-cache
     // statistics here, as dev does for its separate long-lived parse cache.
-    if std::env::var("PERRY_DEV_VERBOSE").ok().as_deref() == Some("1") {
-        if let Some((hits, misses, _, _)) = result.codegen_cache_stats {
-            let total = hits + misses;
-            if total > 0 {
-                eprintln!("  • codegen cache: {hits}/{total} hit ({misses} miss)");
-            }
+    if std::env::var("PERRY_DEV_VERBOSE").ok().as_deref() == Some("1")
+        && let Some((hits, misses, _, _)) = result.codegen_cache_stats
+    {
+        let total = hits + misses;
+        if total > 0 {
+            eprintln!("  • codegen cache: {hits}/{total} hit ({misses} miss)");
         }
     }
     Ok(result)

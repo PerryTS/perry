@@ -67,12 +67,10 @@ pub extern "C" fn js_object_delete_field(
     // leaves a hole (its layout names no index key).
     if let Some(view) = unsafe { crate::array::subclass_elements::own_elements(obj as usize) }
         .filter(|view| view.plain)
-    {
-        if let Some(elements_key @ crate::array::subclass_elements::ElementsKey::Index(_)) =
+        && let Some(elements_key @ crate::array::subclass_elements::ElementsKey::Index(_)) =
             unsafe { crate::array::subclass_elements::key_of_header(key) }
-        {
-            return unsafe { crate::array::subclass_elements::delete_key(view, elements_key) };
-        }
+    {
+        return unsafe { crate::array::subclass_elements::delete_key(view, elements_key) };
     }
     if let Some(result) = crate::web_storage::storage_delete_field(obj, key) {
         return result;
@@ -146,10 +144,10 @@ pub extern "C" fn js_object_delete_field(
         // through to the ObjectHeader keys-array walk.
         if crate::buffer::is_registered_buffer(obj as usize) {
             if let Some(name) = super::has_own_helpers::str_from_string_header(key) {
-                if let Some(attrs) = get_property_attrs(obj as usize, name) {
-                    if !attrs.configurable() {
-                        return 0;
-                    }
+                if let Some(attrs) = get_property_attrs(obj as usize, name)
+                    && !attrs.configurable()
+                {
+                    return 0;
                 }
                 crate::buffer::buffer_delete_own_prop(obj as usize, name);
                 super::clear_accessor_descriptor(obj as usize, name);
@@ -221,10 +219,10 @@ pub extern "C" fn js_object_delete_field(
                     if name == "length" {
                         return 0;
                     }
-                    if let Some(attrs) = get_property_attrs(obj as usize, name) {
-                        if !attrs.configurable() {
-                            return 0;
-                        }
+                    if let Some(attrs) = get_property_attrs(obj as usize, name)
+                        && !attrs.configurable()
+                    {
+                        return 0;
                     }
                     if let Some(index) = super::canonical_array_index(name) {
                         return crate::array::js_array_delete(
@@ -257,15 +255,13 @@ pub extern "C" fn js_object_delete_field(
             // proved an object, never on the raw receiver word.
             if crate::gc_type_is_object!((*gc_header).obj_type)
                 && (*obj).class_id == super::deferred_namespace::DEFERRED_NAMESPACE_CLASS_ID
+                && let Some((target, key)) = super::deferred_namespace::string_key_target(obj, key)
             {
-                if let Some((target, key)) = super::deferred_namespace::string_key_target(obj, key)
-                {
-                    return js_object_delete_field(
-                        JSValue::from_bits(target.to_bits()).as_pointer::<ObjectHeader>()
-                            as *mut ObjectHeader,
-                        key,
-                    );
-                }
+                return js_object_delete_field(
+                    JSValue::from_bits(target.to_bits()).as_pointer::<ObjectHeader>()
+                        as *mut ObjectHeader,
+                    key,
+                );
             }
         }
         // #3655: `delete fn.name` / `delete fn.userProp`. Functions/closures
@@ -303,10 +299,10 @@ pub extern "C" fn js_object_delete_field(
                 // which #3655 registers as `{configurable:false}` — can't be
                 // deleted: leave it intact and report failure (strict mode
                 // throws on the `false` return; sloppy mode no-ops).
-                if let Some(attrs) = get_property_attrs(obj as usize, name) {
-                    if !attrs.configurable() {
-                        return 0;
-                    }
+                if let Some(attrs) = get_property_attrs(obj as usize, name)
+                    && !attrs.configurable()
+                {
+                    return 0;
                 }
                 crate::closure::closure_delete_own_dynamic_prop(obj as usize, name);
                 crate::closure::closure_mark_key_deleted(obj as usize, name);
@@ -341,10 +337,10 @@ pub extern "C" fn js_object_delete_field(
             let name = crate::string::OwnedStringBytes::copy_of_key(key);
             let name = name.as_bytes();
             if super::get_accessor_descriptor_bytes(obj as usize, name).is_some() {
-                if let Some(attrs) = super::get_property_attrs_bytes(obj as usize, name) {
-                    if !attrs.configurable() {
-                        return 0;
-                    }
+                if let Some(attrs) = super::get_property_attrs_bytes(obj as usize, name)
+                    && !attrs.configurable()
+                {
+                    return 0;
                 }
                 super::clear_accessor_descriptor_bytes(obj as usize, name);
                 super::clear_property_attrs_bytes(obj as usize, name);
@@ -369,49 +365,44 @@ pub extern "C" fn js_object_delete_field(
         // hasOwnProperty keeps finding the method via `own_key_present` and
         // verifyProperty fails "m descriptor should be configurable" (#5441,
         // ~760 generated language/{statements,expressions}/class tests).
-        if !stable_plain_data {
-            if let Some(cid) =
+        if !stable_plain_data
+            && let Some(cid) =
                 super::class_registry::class_id_for_decl_prototype_object(obj as usize)
+            && let Some(name) = super::has_own_helpers::str_from_string_header(key)
+        {
+            // #10480: a ClassBody accessor redefined non-configurable
+            // (S2: its attributes live with its physical key).
+            if super::key_attrs::object_key_entry(obj, name.as_bytes())
+                & super::key_attrs::ENTRY_NON_CONFIGURABLE
+                != 0
             {
-                if let Some(name) = super::has_own_helpers::str_from_string_header(key) {
-                    // #10480: a ClassBody accessor redefined non-configurable
-                    // (S2: its attributes live with its physical key).
-                    if super::key_attrs::object_key_entry(obj, name.as_bytes())
-                        & super::key_attrs::ENTRY_NON_CONFIGURABLE
+                return 0;
+            }
+            // An evaluation owns physical keys on this object. It
+            // must not query or materialize the canonical holder of
+            // its template merely to delete one of those keys.
+            if super::field_get_set::class_evaluation_prototype_class_id(obj as usize).is_none()
+                && (name == "constructor"
+                    || super::key_attrs::object_key_entry(obj, name.as_bytes())
+                        & super::key_attrs::ENTRY_ACCESSOR
                         != 0
-                    {
-                        return 0;
-                    }
-                    // An evaluation owns physical keys on this object. It
-                    // must not query or materialize the canonical holder of
-                    // its template merely to delete one of those keys.
-                    if super::field_get_set::class_evaluation_prototype_class_id(obj as usize)
-                        .is_none()
-                        && (name == "constructor"
-                            || super::key_attrs::object_key_entry(obj, name.as_bytes())
-                                & super::key_attrs::ENTRY_ACCESSOR
-                                != 0
-                            || super::native_module::class_has_own_method(cid, name))
-                    {
-                        // The member's storage is this object's key (removed
-                        // by the scan below) plus, for a runtime prototype
-                        // assignment, its dispatch entry: remove both. One
-                        // evaluation's prototype (`ClassExprFresh`) owns its
-                        // members alone: the template's records belong to
-                        // every evaluation, so they stay.
-                        // The shared class may itself be the first
-                        // evaluation (#11759 c′). Its live key is deleted,
-                        // but later evaluations still start from ClassBody.
-                        if !super::class_value::class_value_is_first_evaluation(cid) {
-                            super::class_registry::invalidate_class_string_member_order(
-                                cid, name, false,
-                            );
-                        }
-                        crate::typed_feedback::invalidate_method_change(cid);
-                        // Methods and (S2) accessors are physical keys: fall
-                        // through so the scan below removes the key.
-                    }
+                    || super::native_module::class_has_own_method(cid, name))
+            {
+                // The member's storage is this object's key (removed
+                // by the scan below) plus, for a runtime prototype
+                // assignment, its dispatch entry: remove both. One
+                // evaluation's prototype (`ClassExprFresh`) owns its
+                // members alone: the template's records belong to
+                // every evaluation, so they stay.
+                // The shared class may itself be the first
+                // evaluation (#11759 c′). Its live key is deleted,
+                // but later evaluations still start from ClassBody.
+                if !super::class_value::class_value_is_first_evaluation(cid) {
+                    super::class_registry::invalidate_class_string_member_order(cid, name, false);
                 }
+                crate::typed_feedback::invalidate_method_change(cid);
+                // Methods and (S2) accessors are physical keys: fall
+                // through so the scan below removes the key.
             }
         }
         let bytes = crate::string::OwnedStringBytes::copy_of_key(key);
@@ -806,12 +797,11 @@ pub extern "C" fn js_object_delete_dynamic(obj: *mut ObjectHeader, key: f64) -> 
     {
         return result;
     }
-    if let Some(view) = unsafe { crate::array::subclass_elements::own_elements(obj as usize) } {
-        if let Some(elements_key) = crate::array::subclass_elements::key_of_value(key)
+    if let Some(view) = unsafe { crate::array::subclass_elements::own_elements(obj as usize) }
+        && let Some(elements_key) = crate::array::subclass_elements::key_of_value(key)
             .filter(|k| view.admits(*k) && !unsafe { view.keyed(*k) })
-        {
-            return unsafe { crate::array::subclass_elements::delete_key(view, elements_key) };
-        }
+    {
+        return unsafe { crate::array::subclass_elements::delete_key(view, elements_key) };
     }
     // Proxy receiver (small registered id) — route through the proxy
     // `deleteProperty` trap before any key coercion that would deref the fake
@@ -832,20 +822,19 @@ pub extern "C" fn js_object_delete_dynamic(obj: *mut ObjectHeader, key: f64) -> 
         }
     }
     let key_val = JSValue::from_bits(key.to_bits());
-    if key_val.is_short_string() {
-        if let Some(result) = unsafe { try_delete_stable_sso(obj, key_val) } {
-            return result;
-        }
+    if key_val.is_short_string()
+        && let Some(result) = unsafe { try_delete_stable_sso(obj, key_val) }
+    {
+        return result;
     }
 
     // An ordinary bag with an overflow table: the key's atom names the
     // entry, as for a keyed read (`layout_probe::probe_delete_keyed`).
-    if key_val.is_any_string() {
-        if let Some(deleted) =
+    if key_val.is_any_string()
+        && let Some(deleted) =
             unsafe { super::shapes::layout_probe::probe_delete_keyed(obj, key.to_bits()) }
-        {
-            return i32::from(deleted);
-        }
+    {
+        return i32::from(deleted);
     }
 
     // If the key is a string, use js_object_delete_field. #1781: accept

@@ -178,9 +178,7 @@ pub(crate) fn run_feature_installer() {
             ran = true;
         }
     }
-    if ran {
-        return;
-    }
+
     #[cfg(test)]
     js_runtime_install_compiled();
 }

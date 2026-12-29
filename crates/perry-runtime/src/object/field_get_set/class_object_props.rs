@@ -206,38 +206,37 @@ pub(crate) unsafe fn finish_class_evaluation_prototype(
 
     // Every evaluation after the template's first in this agent is born in
     // the shape that one reached (`class_object_template`).
-    if let Some(parent_proto) = &parent_proto {
-        if let Some(proto) = class.with_mut_ptr::<ObjectHeader, _>(|class| {
+    if let Some(parent_proto) = &parent_proto
+        && let Some(proto) = class.with_mut_ptr::<ObjectHeader, _>(|class| {
             super::class_object_template::prototype_from_template(
                 &scope,
                 class,
                 class_id,
                 parent_proto.get_nanbox_u64(),
             )
-        }) {
-            CLASS_EVALUATION_PROTOTYPES_MATERIALIZED
-                .store(true, std::sync::atomic::Ordering::Relaxed);
-            let proto_value = proto
-                .with_mut_ptr::<ObjectHeader, _>(|p| crate::value::js_nanbox_pointer(p as i64));
-            proto.with_mut_ptr::<ObjectHeader, _>(|p| {
-                crate::object::class_registry::install_prototype_symbol_members(
-                    p,
-                    class_id,
-                    class.with_const_ptr::<ObjectHeader, _>(|c| {
-                        crate::value::js_nanbox_pointer(c as i64)
-                    }),
-                )
-            });
-            class.with_mut_ptr::<ObjectHeader, _>(|class| {
-                super::class_object_template::class_object_add_internal_for(
-                    class,
-                    super::class_object_template::InternalKey::EvaluationPrototype,
-                    proto_value,
-                )
-            });
-            return proto
-                .with_mut_ptr::<ObjectHeader, _>(|p| crate::value::js_nanbox_pointer(p as i64));
-        }
+        })
+    {
+        CLASS_EVALUATION_PROTOTYPES_MATERIALIZED.store(true, std::sync::atomic::Ordering::Relaxed);
+        let proto_value =
+            proto.with_mut_ptr::<ObjectHeader, _>(|p| crate::value::js_nanbox_pointer(p as i64));
+        proto.with_mut_ptr::<ObjectHeader, _>(|p| {
+            crate::object::class_registry::install_prototype_symbol_members(
+                p,
+                class_id,
+                class.with_const_ptr::<ObjectHeader, _>(|c| {
+                    crate::value::js_nanbox_pointer(c as i64)
+                }),
+            )
+        });
+        class.with_mut_ptr::<ObjectHeader, _>(|class| {
+            super::class_object_template::class_object_add_internal_for(
+                class,
+                super::class_object_template::InternalKey::EvaluationPrototype,
+                proto_value,
+            )
+        });
+        return proto
+            .with_mut_ptr::<ObjectHeader, _>(|p| crate::value::js_nanbox_pointer(p as i64));
     }
 
     // Inline room for `constructor` and every declared member (see
@@ -816,12 +815,12 @@ pub(super) unsafe fn instance_constructor_value(
         // accessor-receiver override and registry probes cost ~3000
         // instructions per read. Skipped when an accessor owns the key, which
         // must run through the walk to fire with the right receiver.
-        if get_accessor_descriptor(synthetic_proto as usize, "constructor").is_none() {
-            if let Some(value) = own_data_field_by_name(synthetic_proto, key) {
-                if !value.is_undefined() && !value.is_null() {
-                    return Some(value);
-                }
-            }
+        if get_accessor_descriptor(synthetic_proto as usize, "constructor").is_none()
+            && let Some(value) = own_data_field_by_name(synthetic_proto, key)
+            && !value.is_undefined()
+            && !value.is_null()
+        {
+            return Some(value);
         }
         let receiver = f64::from_bits(crate::value::js_nanbox_pointer(obj as i64).to_bits());
         return Some(

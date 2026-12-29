@@ -171,10 +171,10 @@ pub(super) unsafe fn store_callbacks(cell: *mut NativeHandleHeader, value: f64) 
 }
 
 pub(super) fn sync_callbacks(owner: f64, family: &NativePayloadFamily, key: &[u8], value: f64) {
-    if key == b"callbacks" {
-        if let Ok(cell) = payload_cell(owner, family.class_id) {
-            unsafe { store_callbacks(cell, value) };
-        }
+    if key == b"callbacks"
+        && let Ok(cell) = payload_cell(owner, family.class_id)
+    {
+        unsafe { store_callbacks(cell, value) };
     }
 }
 

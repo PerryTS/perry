@@ -68,11 +68,11 @@ fn stream(url: &str, path: &str) -> i32 {
                 println!("FAIL expected exactly one head, got {}", sink.heads);
                 return 1;
             }
-            if let Some(declared) = sink.declared {
-                if declared != sink.written {
-                    println!("FAIL declared {declared} but wrote {}", sink.written);
-                    return 1;
-                }
+            if let Some(declared) = sink.declared
+                && declared != sink.written
+            {
+                println!("FAIL declared {declared} but wrote {}", sink.written);
+                return 1;
             }
             0
         }

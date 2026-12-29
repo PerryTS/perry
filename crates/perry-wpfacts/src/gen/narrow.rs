@@ -1237,10 +1237,10 @@ fn assigned(ids: &crate::pts::FxHashSet<u32>, body: &[Stmt]) -> crate::pts::FxHa
     let mut out = crate::pts::FxHashSet::default();
     for s in body {
         let _ = stmt_has(s, &mut |e| {
-            if let Expr::LocalSet(l, _) | Expr::Update { id: l, .. } = e {
-                if ids.contains(l) {
-                    out.insert(*l);
-                }
+            if let Expr::LocalSet(l, _) | Expr::Update { id: l, .. } = e
+                && ids.contains(l)
+            {
+                out.insert(*l);
             }
             false
         });
@@ -1520,7 +1520,7 @@ impl<'a> Gen<'a> {
         } else {
             Default::default()
         };
-        let saved_mapped = std::mem::replace(&mut self.mapped_params, Some((f, mapped)));
+        let saved_mapped = self.mapped_params.replace((f, mapped));
         // Rule PARAM-ENTRY: ECMA-262 10.2.11 FunctionDeclarationInstantiation
         // binds each parameter to its argument (steps 24-26) before the
         // body's first statement runs, so a parameter is a `let p = arg;`
@@ -2370,9 +2370,9 @@ fn search_call(e: &Expr, includes: bool) -> Option<(&Expr, &Expr, Option<&Expr>)
 /// Rule R-IDX-MEMBER: `c` decided `positive` says the search found the
 /// value: `(A, x, from, includes)`. `indexOf` returns an integral Number
 /// >= -1 (ECMA-262 23.1.3.17 steps 4, 10.b, 11), so the index is found
-/// exactly where `!== -1` / `!= -1` / `> -1` / `>= 0` is true, `=== -1` /
-/// `== -1` / `<= -1` / `< 0` is false, and `~i` is truthy (13.5.6: `~-1` is
-/// 0, no other index gives 0); `includes` returns the Boolean itself.
+/// > exactly where `!== -1` / `!= -1` / `> -1` / `>= 0` is true, `=== -1` /
+/// > `== -1` / `<= -1` / `< 0` is false, and `~i` is truthy (13.5.6: `~-1` is
+/// > 0, no other index gives 0); `includes` returns the Boolean itself.
 fn member_test(c: &Expr, positive: bool) -> Option<(&Expr, &Expr, Option<&Expr>, bool)> {
     use perry_hir::UnaryOp;
     fn num(e: &Expr) -> Option<f64> {

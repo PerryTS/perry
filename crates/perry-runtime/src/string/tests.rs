@@ -1846,8 +1846,8 @@ fn ascii_prefix_with_trailing_lone_surrogate_preserves_flag_and_bytes() {
     assert!(!string_as_bytes_for_test(s).is_ascii());
 
     for (out, expect_ascii) in [
-        (js_string_to_lower_case(s), [b'a', b'b', b'c']),
-        (js_string_to_upper_case(s), [b'A', b'B', b'C']),
+        (js_string_to_lower_case(s), *b"abc"),
+        (js_string_to_upper_case(s), *b"ABC"),
     ] {
         let out_bytes = string_as_bytes_for_test(out);
         assert_eq!(&out_bytes[..3], &expect_ascii);

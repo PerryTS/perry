@@ -102,10 +102,10 @@ impl Visit for ConstKeys<'_> {
     fn visit_var_decl(&mut self, d: &ast::VarDecl) {
         if d.kind == ast::VarDeclKind::Const {
             for decl in &d.decls {
-                if let (ast::Pat::Ident(name), Some(init)) = (&decl.name, &decl.init) {
-                    if let Some(keys) = self.of(init) {
-                        self.declare(&name.id, None, keys);
-                    }
+                if let (ast::Pat::Ident(name), Some(init)) = (&decl.name, &decl.init)
+                    && let Some(keys) = self.of(init)
+                {
+                    self.declare(&name.id, None, keys);
                 }
             }
         }

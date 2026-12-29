@@ -230,10 +230,8 @@ fn link_cell_with_callbacks(
             crate::gc::satb_pre_store(std::ptr::addr_of!((*cell).owner) as *const u64);
             // GC_STORE_AUDIT(BARRIERED): malloc cell -> nursery owner.
             (*cell).owner = owner;
-            if owner_callbacks {
-                if let Some(state) = raw_js_state(obj) {
-                    store_callbacks(cell, raw_field(state, b"callbacks"));
-                }
+            if owner_callbacks && let Some(state) = raw_js_state(obj) {
+                store_callbacks(cell, raw_field(state, b"callbacks"));
             }
             #[cfg(test)]
             if callback_sabotage("barrier") {

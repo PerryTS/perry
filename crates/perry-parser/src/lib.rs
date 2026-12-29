@@ -74,7 +74,7 @@ pub fn parse_typescript_with_cache(
     let mut diagnostics = Diagnostics::new();
 
     let (mut module, errors) =
-        parse_source_file_with_typescript_fallback(&source_file, filename, &parse_source).map_err(
+        parse_source_file_with_typescript_fallback(&source_file, filename, parse_source).map_err(
             |e| {
                 // Convert SWC error to our diagnostic
                 let span = normalized.perry_span(e.span(), source_file.start_pos, file_id);
@@ -406,13 +406,13 @@ fn file_is_in_esm_package_context(filename: &str) -> bool {
     let mut current = Path::new(filename).parent();
     while let Some(dir) = current {
         let package_json = dir.join("package.json");
-        if package_json.ask_exists() {
-            if let Ok(content) = reads::read_to_string(&package_json) {
-                // Node stops at the nearest package scope. A nested
-                // `{ "type": "commonjs" }` must not fall through to an
-                // ancestor package that declares ESM.
-                return package_json_declares_esm_context(&content, dir, path);
-            }
+        if package_json.ask_exists()
+            && let Ok(content) = reads::read_to_string(&package_json)
+        {
+            // Node stops at the nearest package scope. A nested
+            // `{ "type": "commonjs" }` must not fall through to an
+            // ancestor package that declares ESM.
+            return package_json_declares_esm_context(&content, dir, path);
         }
         current = dir.parent();
     }
@@ -857,10 +857,7 @@ fn scan_swc_class_syntax(source: &str) -> NormalizedSource {
     let mut masked_boundaries = masked.char_indices().map(|(i, _)| i).collect::<Vec<_>>();
     masked_boundaries.push(masked.len());
     let mut source_offset_for_masked = vec![0usize; masked.len() + 1];
-    for (masked_offset, source_offset) in masked_boundaries
-        .into_iter()
-        .zip(source_boundaries.into_iter())
-    {
+    for (masked_offset, source_offset) in masked_boundaries.into_iter().zip(source_boundaries) {
         source_offset_for_masked[masked_offset] = source_offset;
     }
     let bytes = masked.as_bytes();
@@ -1869,10 +1866,10 @@ class C {
                     continue;
                 };
                 for decl in &var.decls {
-                    if let Some(init) = decl.init.as_deref() {
-                        if let swc_ecma_ast::Expr::Lit(swc_ecma_ast::Lit::Regex(re)) = init {
-                            seen = Some(re.exp.to_string());
-                        }
+                    if let Some(init) = decl.init.as_deref()
+                        && let swc_ecma_ast::Expr::Lit(swc_ecma_ast::Lit::Regex(re)) = init
+                    {
+                        seen = Some(re.exp.to_string());
                     }
                 }
             }

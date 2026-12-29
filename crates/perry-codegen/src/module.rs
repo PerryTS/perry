@@ -1137,7 +1137,7 @@ impl LlModule {
         });
         let known = global_symbol_name(&line)
             .is_some_and(|name| self.may_be_declared_external(name.trim_start_matches('@')));
-        if !defined && !(known && self.globals.iter().any(|existing| *existing == line)) {
+        if !defined && !(known && self.globals.contains(&line)) {
             self.globals.push(line);
         }
     }
@@ -1233,37 +1233,38 @@ impl LlModule {
     }
 
     fn push_global_definition(&self, ir: &mut String, line: &str) {
-        if let Some((name, rhs)) = line.split_once(" = ") {
-            if self.comdat_globals.contains(name) && !rhs.starts_with("external ") {
-                ir.push_str(&format!("${} = comdat any\n", &name[1..]));
-                // Wasm section bounds do not keep otherwise-unreferenced
-                // COMDAT atoms. Iteration is a real use; this directive marks
-                // the resolved symbol live without adding linear-memory data.
-                if self.target_triple.contains("wasm")
-                    && rhs
-                        .split_once(", section \"")
-                        .is_some_and(|(_, attrs)| attrs.starts_with("perry_atoms\""))
-                {
-                    ir.push_str(&format!("module asm \".no_dead_strip {}\"\n", &name[1..]));
-                }
-                // COFF section bounds do not retain unreferenced COMDATs.
-                // Atom iteration is a real use: retain one resolved symbol
-                // with a linker directive, without adding runtime data.
-                let image_atom = rhs.starts_with("weak_odr constant ")
-                    && rhs
-                        .split_once(", section \"")
-                        .is_some_and(|(_, attrs)| attrs.starts_with(".perryatm$m\""));
-                if self.target_triple.contains("windows")
-                    && (rhs.starts_with("weak_odr global ") || image_atom)
-                {
-                    ir.push_str(&format!(
-                        concat!(
-                            "module asm \".section .drectve,\\22yni\\22\\0A.ascii ",
-                            "\\22 /INCLUDE:{}\\22\\0A.text\"\n"
-                        ),
-                        &name[1..]
-                    ));
-                }
+        if let Some((name, rhs)) = line.split_once(" = ")
+            && self.comdat_globals.contains(name)
+            && !rhs.starts_with("external ")
+        {
+            ir.push_str(&format!("${} = comdat any\n", &name[1..]));
+            // Wasm section bounds do not keep otherwise-unreferenced
+            // COMDAT atoms. Iteration is a real use; this directive marks
+            // the resolved symbol live without adding linear-memory data.
+            if self.target_triple.contains("wasm")
+                && rhs
+                    .split_once(", section \"")
+                    .is_some_and(|(_, attrs)| attrs.starts_with("perry_atoms\""))
+            {
+                ir.push_str(&format!("module asm \".no_dead_strip {}\"\n", &name[1..]));
+            }
+            // COFF section bounds do not retain unreferenced COMDATs.
+            // Atom iteration is a real use: retain one resolved symbol
+            // with a linker directive, without adding runtime data.
+            let image_atom = rhs.starts_with("weak_odr constant ")
+                && rhs
+                    .split_once(", section \"")
+                    .is_some_and(|(_, attrs)| attrs.starts_with(".perryatm$m\""));
+            if self.target_triple.contains("windows")
+                && (rhs.starts_with("weak_odr global ") || image_atom)
+            {
+                ir.push_str(&format!(
+                    concat!(
+                        "module asm \".section .drectve,\\22yni\\22\\0A.ascii ",
+                        "\\22 /INCLUDE:{}\\22\\0A.text\"\n"
+                    ),
+                    &name[1..]
+                ));
             }
         }
         ir.push_str(line);
@@ -1911,10 +1912,10 @@ impl LlModule {
                     continue;
                 }
                 for nm in &global_refs[gi] {
-                    if let Some(&next) = global_index.get(nm.as_str()) {
-                        if need.insert(next) {
-                            work.push(next);
-                        }
+                    if let Some(&next) = global_index.get(nm.as_str())
+                        && need.insert(next)
+                    {
+                        work.push(next);
                     }
                 }
             }
@@ -1971,10 +1972,10 @@ impl LlModule {
         // must be in one object, or each object would hold a different group
         // of the same name and the linker would keep only one of them.
         for gi in 0..all_globals.len() {
-            if let Some(leader) = comdat_leader(all_globals[gi]) {
-                if let Some(&li) = global_index.get(leader.as_str()) {
-                    global_owners[gi] = global_owners[li];
-                }
+            if let Some(leader) = comdat_leader(all_globals[gi])
+                && let Some(&li) = global_index.get(leader.as_str())
+            {
+                global_owners[gi] = global_owners[li];
             }
         }
         // A function record (`crate::fn_record`) is tied to its body's own
@@ -1996,10 +1997,10 @@ impl LlModule {
             bucket_needs[bi].insert(gi);
             while let Some(gj) = work.pop() {
                 for nm in &global_refs[gj] {
-                    if let Some(&next) = global_index.get(nm.as_str()) {
-                        if bucket_needs[bi].insert(next) {
-                            work.push(next);
-                        }
+                    if let Some(&next) = global_index.get(nm.as_str())
+                        && bucket_needs[bi].insert(next)
+                    {
+                        work.push(next);
                     }
                 }
             }
@@ -2017,10 +2018,10 @@ impl LlModule {
             .collect();
         while let Some(gi) = work.pop() {
             for nm in &global_refs[gi] {
-                if let Some(&next) = global_index.get(nm.as_str()) {
-                    if bucket_needs[0].insert(next) {
-                        work.push(next);
-                    }
+                if let Some(&next) = global_index.get(nm.as_str())
+                    && bucket_needs[0].insert(next)
+                {
+                    work.push(next);
                 }
             }
         }

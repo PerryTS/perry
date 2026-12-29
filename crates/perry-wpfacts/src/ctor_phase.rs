@@ -938,10 +938,10 @@ impl<'a> W<'a> {
                 }
                 // No case matched and there is no `default`: the switch is
                 // left with the dispatch's keys.
-                if !cases.iter().any(|c| c.test.is_none()) {
-                    if let Some(e) = exits.as_mut() {
-                        e.push(st.assigned.clone());
-                    }
+                if !cases.iter().any(|c| c.test.is_none())
+                    && let Some(e) = exits.as_mut()
+                {
+                    e.push(st.assigned.clone());
                 }
                 st.open = open;
                 st.join_order(&through);
@@ -1185,11 +1185,11 @@ impl<'a> W<'a> {
                 && matches!(receiver.as_ref(), Expr::This)
                 && matches!(key.as_ref(), Expr::String(_)) =>
             {
-                if let Expr::String(k) = key.as_ref() {
-                    if self.setter_key(st, k) {
-                        self.setter_store(st, e, k, value);
-                        return;
-                    }
+                if let Expr::String(k) = key.as_ref()
+                    && self.setter_key(st, k)
+                {
+                    self.setter_store(st, e, k, value);
+                    return;
                 }
                 self.expr(st, value);
                 if let Expr::String(k) = key.as_ref() {

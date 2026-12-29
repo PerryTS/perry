@@ -16,7 +16,7 @@ pub(super) fn run(
     // DCE layer 2: modules only unreachable `import()` sites load.
     let mut roots = vec![entry_canonical.clone()];
     roots.extend(
-        super::super::program_facts::module_roots(&ctx)
+        super::super::program_facts::module_roots(ctx)
             .into_iter()
             .map(PathBuf::from),
     );

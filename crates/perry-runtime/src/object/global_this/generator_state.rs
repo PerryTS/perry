@@ -697,18 +697,18 @@ pub extern "C-unwind" fn js_generator_resume_executing() -> f64 {
 /// existing metadata facts before asking the general allocating mark path.
 unsafe fn prototype_identity(value: f64) -> Option<u64> {
     let addr = (value.to_bits() & crate::value::POINTER_MASK) as usize;
-    if let Some(header) = crate::value::addr_class::try_read_gc_header(addr) {
-        if crate::object_has_meta_word!(header.obj_type) {
-            let meta = crate::meta_read!(crate::meta_obj_from_type!(
-                addr as *const ObjectHeader as *mut _,
-                header.obj_type,
-            ));
-            if !meta.is_null()
-                && (*meta).flags & crate::object::OBJECT_META_FLAG_IS_PROTOTYPE != 0
-                && (*meta).proto_serial != 0
-            {
-                return Some((*meta).proto_serial);
-            }
+    if let Some(header) = crate::value::addr_class::try_read_gc_header(addr)
+        && crate::object_has_meta_word!(header.obj_type)
+    {
+        let meta = crate::meta_read!(crate::meta_obj_from_type!(
+            addr as *const ObjectHeader as *mut _,
+            header.obj_type,
+        ));
+        if !meta.is_null()
+            && (*meta).flags & crate::object::OBJECT_META_FLAG_IS_PROTOTYPE != 0
+            && (*meta).proto_serial != 0
+        {
+            return Some((*meta).proto_serial);
         }
     }
     crate::object::proto_validity::mark_object_as_prototype(addr)

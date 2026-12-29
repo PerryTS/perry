@@ -446,13 +446,12 @@ impl Walk {
     /// observes what its value mentions, any other statement what it
     /// mentions.
     fn observed(&self, defined: &BTreeSet<&str>, s: &Stmt, seen: &mut BTreeSet<String>) {
-        if let Stmt::Expr(e) = s {
-            if let Some((k, _, v)) = this_push(e) {
-                if self.cands.iter().any(|c| c.field == k && !c.sealed) {
-                    seen.extend(uses_of_expr(defined, v).mentions);
-                    return;
-                }
-            }
+        if let Stmt::Expr(e) = s
+            && let Some((k, _, v)) = this_push(e)
+            && self.cands.iter().any(|c| c.field == k && !c.sealed)
+        {
+            seen.extend(uses_of_expr(defined, v).mentions);
+            return;
         }
         if let (true, Stmt::If { then_branch, .. }) = (self.sabotage, s) {
             // The negative control: a conditional append is a fill push.

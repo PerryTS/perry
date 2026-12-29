@@ -610,15 +610,13 @@ pub unsafe fn object_prototype_to_string(value: f64) -> f64 {
             // class_id), so look them up by module name. Node tags
             // `performance` as "Performance" — wire that up here so
             // `Object.prototype.toString.call(performance)` matches.
-            if tag_str.is_none() && class_id == crate::object::native_module::NATIVE_MODULE_CLASS_ID
-            {
-                if let Some(module_name) =
+            if tag_str.is_none()
+                && class_id == crate::object::native_module::NATIVE_MODULE_CLASS_ID
+                && let Some(module_name) =
                     crate::object::native_module::read_native_module_name(obj_ptr)
-                {
-                    if let Some(tag) = native_module_to_string_tag(&module_name) {
-                        tag_str = Some(tag.to_string());
-                    }
-                }
+                && let Some(tag) = native_module_to_string_tag(&module_name)
+            {
+                tag_str = Some(tag.to_string());
             }
         }
     }

@@ -431,19 +431,24 @@ fn batch_prune_orphans_children_before_reusing_ids() {
     // A live child keeps its own identity: its node still validates for
     // exactly its `(backing, count)`, and a reused id never answers for it.
     assert_eq!(
-        validated_node(&table, 2 as *const ArrayHeader, 2, child),
+        validated_node(&table, std::ptr::dangling::<ArrayHeader>(), 2, child),
         Some(child)
     );
     assert_eq!(
-        validated_node(&table, 4 as *const ArrayHeader, 2, sibling),
+        validated_node(&table, std::ptr::dangling::<ArrayHeader>(), 2, sibling),
         Some(sibling)
     );
     assert_eq!(
-        validated_node(&table, 3 as *const ArrayHeader, 2, reused_child),
+        validated_node(&table, std::ptr::dangling::<ArrayHeader>(), 2, reused_child),
         None
     );
     assert_eq!(
-        validated_node(&table, 1 as *const ArrayHeader, 1, reused_parent),
+        validated_node(
+            &table,
+            std::ptr::dangling::<ArrayHeader>(),
+            1,
+            reused_parent
+        ),
         None
     );
     table.free_nodes(&[child, sibling, grandchild, reused_child, reused_parent]);

@@ -484,10 +484,10 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
         if let Some((ph, scratch)) = self.placeholders.remove(name) {
             rauw(name, ph, v)?;
             if let Some(inst) = ph.as_instruction_value() {
-                let _ = inst.erase_from_basic_block();
+                inst.erase_from_basic_block();
             }
             if let Some(inst) = scratch.as_instruction_value() {
-                let _ = inst.erase_from_basic_block();
+                inst.erase_from_basic_block();
             }
         }
         self.vals.insert(name.to_string(), v);
@@ -945,10 +945,10 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
         // Validate the whole prefix as a return type before committing to
         // this branch: an ordinary quoted callee or operand may itself
         // contain the substring ` asm `.
-        if let Some((ret_tok, asm_rest)) = rest.split_once(" asm ") {
-            if ret_tok == "void" || basic_type(self.ctx, ret_tok).is_ok() {
-                return self.call_asm(dst, ret_tok, asm_rest, preserve_none);
-            }
+        if let Some((ret_tok, asm_rest)) = rest.split_once(" asm ")
+            && (ret_tok == "void" || basic_type(self.ctx, ret_tok).is_ok())
+        {
+            return self.call_asm(dst, ret_tok, asm_rest, preserve_none);
         }
 
         // Return type is the first top-level token; everything from the

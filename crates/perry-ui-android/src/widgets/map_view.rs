@@ -37,8 +37,8 @@ unsafe fn call_bridge_static_object<'a>(
             let msg = format!("PerryBridge.{} failed: {:?}\0", name, e);
             __android_log_print(6, b"PerryMap\0".as_ptr(), b"%s\0".as_ptr(), msg.as_ptr());
             if env.exception_check() {
-                let _ = env.exception_describe();
-                let _ = env.exception_clear();
+                env.exception_describe();
+                env.exception_clear();
             }
             None
         }
@@ -59,8 +59,8 @@ unsafe fn call_bridge_static_void(env: &mut jni::Env, name: &str, sig: &str, arg
         let msg = format!("PerryBridge.{} failed: {:?}\0", name, e);
         __android_log_print(6, b"PerryMap\0".as_ptr(), b"%s\0".as_ptr(), msg.as_ptr());
         if env.exception_check() {
-            let _ = env.exception_describe();
-            let _ = env.exception_clear();
+            env.exception_describe();
+            env.exception_clear();
         }
     }
 }

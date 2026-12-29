@@ -120,10 +120,10 @@ pub unsafe fn dispatch_bound_method(
     // instance of a subclass initializes that instance.
     let info = (*closure).info;
     let constructor = std::ptr::eq(info, &crate::closure::BOUND_NATIVE_CONSTRUCTOR_INFO);
-    if constructor {
-        if let Some(result) = init_bound_native_receiver(closure, namespace_obj, this, args) {
-            return result;
-        }
+    if constructor
+        && let Some(result) = init_bound_native_receiver(closure, namespace_obj, this, args)
+    {
+        return result;
     }
     if constructor || std::ptr::eq(info, &crate::closure::BOUND_NATIVE_EXPORT_INFO) {
         return crate::object::call_bound_native_export(closure, args);
@@ -158,68 +158,61 @@ pub unsafe fn dispatch_bound_method(
     // `PrivateMethodOrAccessorAdd` installs the shared function; calling it does
     // no brand check). The canonical closure captures the owner class's
     // prototype object in slot 0, which names the owner id.
-    if method_name_len > 0 && !method_name_ptr.is_null() {
-        if let Ok(name) = std::str::from_utf8(std::slice::from_raw_parts(
+    if method_name_len > 0
+        && !method_name_ptr.is_null()
+        && let Ok(name) = std::str::from_utf8(std::slice::from_raw_parts(
             method_name_ptr as *const u8,
             method_name_len,
-        )) {
-            if name.starts_with('#') {
-                if let Some(owner_id) = owner_prototype_id {
-                    if let Some((func_ptr, param_count, has_synth_args, has_rest)) =
-                        crate::object::class_method_slot_target(owner_id, name)
-                    {
-                        // The call-time `this` is the receiver the private
-                        // method body runs against — for `f.call(o)` it is
-                        // `o`, for a bare `f()` it is undefined.
-                        let call_this = this.as_f64();
-                        crate::object::enter_borrowed_method(
-                            owner_id,
-                            func_ptr,
-                            private_brand,
-                            call_this,
-                        );
-                        return if let Some(brand) = private_brand {
-                            crate::object::note_borrowed_receiver(call_this, brand);
-                            crate::object::call_vtable_method_with_private_brand(
-                                func_ptr,
-                                call_this.to_bits() as i64,
-                                args.as_ptr(),
-                                args.len(),
-                                param_count,
-                                has_synth_args,
-                                has_rest,
-                                brand,
-                            )
-                        } else {
-                            crate::object::call_vtable_method(
-                                func_ptr,
-                                call_this.to_bits() as i64,
-                                args.as_ptr(),
-                                args.len(),
-                                param_count,
-                                has_synth_args,
-                                has_rest,
-                            )
-                        };
-                    }
-                }
-                if owner_prototype_id.is_none() {
-                    if let (Some(owner_id), Some(brand)) =
-                        (crate::object::class_ref_id(namespace_obj), private_brand)
-                    {
-                        let call_this = this.as_f64();
-                        if let Some(result) = crate::object::call_private_static_method_for_owner(
-                            owner_id,
-                            name,
-                            call_this,
-                            brand,
-                            args.as_ptr(),
-                            args.len(),
-                        ) {
-                            return result;
-                        }
-                    }
-                }
+        ))
+        && name.starts_with('#')
+    {
+        if let Some(owner_id) = owner_prototype_id
+            && let Some((func_ptr, param_count, has_synth_args, has_rest)) =
+                crate::object::class_method_slot_target(owner_id, name)
+        {
+            // The call-time `this` is the receiver the private
+            // method body runs against — for `f.call(o)` it is
+            // `o`, for a bare `f()` it is undefined.
+            let call_this = this.as_f64();
+            crate::object::enter_borrowed_method(owner_id, func_ptr, private_brand, call_this);
+            return if let Some(brand) = private_brand {
+                crate::object::note_borrowed_receiver(call_this, brand);
+                crate::object::call_vtable_method_with_private_brand(
+                    func_ptr,
+                    call_this.to_bits() as i64,
+                    args.as_ptr(),
+                    args.len(),
+                    param_count,
+                    has_synth_args,
+                    has_rest,
+                    brand,
+                )
+            } else {
+                crate::object::call_vtable_method(
+                    func_ptr,
+                    call_this.to_bits() as i64,
+                    args.as_ptr(),
+                    args.len(),
+                    param_count,
+                    has_synth_args,
+                    has_rest,
+                )
+            };
+        }
+        if owner_prototype_id.is_none()
+            && let (Some(owner_id), Some(brand)) =
+                (crate::object::class_ref_id(namespace_obj), private_brand)
+        {
+            let call_this = this.as_f64();
+            if let Some(result) = crate::object::call_private_static_method_for_owner(
+                owner_id,
+                name,
+                call_this,
+                brand,
+                args.as_ptr(),
+                args.len(),
+            ) {
+                return result;
             }
         }
     }
@@ -252,34 +245,27 @@ pub unsafe fn dispatch_bound_method(
     } else {
         namespace_obj
     };
-    if method_name_len > 0 && !method_name_ptr.is_null() {
-        if let Some(owner_id) = owner_prototype_id {
-            if let Ok(name) = std::str::from_utf8(std::slice::from_raw_parts(
-                method_name_ptr as *const u8,
-                method_name_len,
-            )) {
-                if let Some((func_ptr, param_count, has_synth_args, has_rest)) =
-                    crate::object::class_method_slot_target(owner_id, name)
-                {
-                    crate::object::enter_borrowed_method(
-                        owner_id,
-                        func_ptr,
-                        private_brand,
-                        call_receiver,
-                    );
-                    return crate::object::call_vtable_method_value(
-                        func_ptr,
-                        call_receiver,
-                        args.as_ptr(),
-                        args.len(),
-                        param_count,
-                        has_synth_args,
-                        has_rest,
-                        private_brand,
-                    );
-                }
-            }
-        }
+    if method_name_len > 0
+        && !method_name_ptr.is_null()
+        && let Some(owner_id) = owner_prototype_id
+        && let Ok(name) = std::str::from_utf8(std::slice::from_raw_parts(
+            method_name_ptr as *const u8,
+            method_name_len,
+        ))
+        && let Some((func_ptr, param_count, has_synth_args, has_rest)) =
+            crate::object::class_method_slot_target(owner_id, name)
+    {
+        crate::object::enter_borrowed_method(owner_id, func_ptr, private_brand, call_receiver);
+        return crate::object::call_vtable_method_value(
+            func_ptr,
+            call_receiver,
+            args.as_ptr(),
+            args.len(),
+            param_count,
+            has_synth_args,
+            has_rest,
+            private_brand,
+        );
     }
 
     namespace_obj = call_receiver;
@@ -406,10 +392,10 @@ unsafe fn dispatch_bound_function_args(closure: *const ClosureHeader, args: &[f6
     let slots = crate::closure::closure_capture_slots_mut(closure as *mut ClosureHeader);
     // Resolved call/apply adapters have an immutable info of their own. Inline
     // argument binds can also have six slots, so slot count is not authority.
-    if !std::ptr::eq((*closure).info, &BOUND_FUNCTION_INFO) {
-        if let Some(result) = super::bound_intrinsic::dispatch(closure, args) {
-            return result;
-        }
+    if !std::ptr::eq((*closure).info, &BOUND_FUNCTION_INFO)
+        && let Some(result) = super::bound_intrinsic::dispatch(closure, args)
+    {
+        return result;
     }
     let target = f64::from_bits(*slots);
     let bound_this = f64::from_bits(*slots.add(1));
@@ -1180,12 +1166,12 @@ unsafe fn function_bind_observable(
             len_bits,
         ]);
         captures.extend(partial_handles.iter().map(|h| h.get_nanbox_f64().to_bits()));
-        let bound = crate::closure::js_closure_alloc_init_boxed(
+
+        crate::closure::js_closure_alloc_init_boxed(
             &crate::closure::BOUND_FUNCTION_INFO,
             crate::codegen_abi::checked_closure_capture_count(captures.len()),
             captures.as_ptr(),
-        ) as *mut ClosureHeader;
-        bound
+        ) as *mut ClosureHeader
     };
     // Installing fresh captures cannot collect. The only remaining
     // allocation is the exceptional own length property, so only that arm

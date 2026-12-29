@@ -310,29 +310,29 @@ impl UnitEntry {
         if !shared.keep || object.is_empty() || crate::debug_units::names_retained_unit(object) {
             return Ok(());
         }
-        if shared.check {
-            if let Some(stored) = self.load() {
-                if stored == object {
-                    return Ok(());
-                }
-                let at = stored
-                    .iter()
-                    .zip(object)
-                    .position(|(a, b)| a != b)
-                    .unwrap_or_else(|| stored.len().min(object.len()));
-                let other = self.path.with_extension("differs.o");
-                let _ = std::fs::write(&other, object);
-                bail!(
-                    "PERRY_CHECK_UNIT_CACHE: {}, unit {unit}: the same LLVM input gave another object \
+        if shared.check
+            && let Some(stored) = self.load()
+        {
+            if stored == object {
+                return Ok(());
+            }
+            let at = stored
+                .iter()
+                .zip(object)
+                .position(|(a, b)| a != b)
+                .unwrap_or_else(|| stored.len().min(object.len()));
+            let other = self.path.with_extension("differs.o");
+            let _ = std::fs::write(&other, object);
+            bail!(
+                "PERRY_CHECK_UNIT_CACHE: {}, unit {unit}: the same LLVM input gave another object \
                      ({} bytes stored, {} bytes now, first difference at {at}). Stored: {} (after a \
                      {HEADER}-byte header), now: {}",
-                    self.store.owner,
-                    stored.len(),
-                    object.len(),
-                    self.path.display(),
-                    other.display()
-                );
-            }
+                self.store.owner,
+                stored.len(),
+                object.len(),
+                self.path.display(),
+                other.display()
+            );
         }
         self.write(object);
         Ok(())

@@ -166,10 +166,10 @@ impl Model {
                 if let Some(m) = merged {
                     self.edge(a, m);
                 }
-                if let Some(mf) = merged_front {
-                    if !exact || i == first {
-                        self.edge(a, mf);
-                    }
+                if let Some(mf) = merged_front
+                    && (!exact || i == first)
+                {
+                    self.edge(a, mf);
                 }
             }
         }

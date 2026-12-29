@@ -258,14 +258,14 @@ pub(in crate::derive) fn judge(
                     continue;
                 }
                 if !tf.prefix_stable {
-                    if !s.is_call {
-                        if let Some(slot) = private_own_slot(m, tf, t, key, s.key) {
-                            slots.push(Some(slot));
-                            not_definite_slot = true;
-                            // This proves one slot, not a fixed full layout.
-                            fixed_shape = false;
-                            continue;
-                        }
+                    if !s.is_call
+                        && let Some(slot) = private_own_slot(m, tf, t, key, s.key)
+                    {
+                        slots.push(Some(slot));
+                        not_definite_slot = true;
+                        // This proves one slot, not a fixed full layout.
+                        fixed_shape = false;
+                        continue;
                     }
                     // OWNABS1: a layout that is not stable only through HARD
                     // marks (no escape, a stable chain) still answers the
@@ -742,11 +742,11 @@ pub(in crate::derive) fn judge(
         if prim & !(NULL | UNDEF) == 0 {
             verdict.get_or_insert(Verdict::Throws);
         }
-        if !s.is_call {
-            if let Some(r) = prim_absent(m, key, s.key, toks, prim) {
-                receivers.extend(r);
-                verdict.get_or_insert(Verdict::OwnDataOrAbsent);
-            }
+        if !s.is_call
+            && let Some(r) = prim_absent(m, key, s.key, toks, prim)
+        {
+            receivers.extend(r);
+            verdict.get_or_insert(Verdict::OwnDataOrAbsent);
         }
         // R9READ10 with no object beside the primitives: a call on a
         // String, Number or Boolean whose family lacks the key
@@ -755,11 +755,11 @@ pub(in crate::derive) fn judge(
         // so not `Throws`; a nullish one throws in ToObject (7.1.18). Each
         // kind is its TypeError arm, as beside an object: PerKind
         // (count-only, no claim).
-        if s.is_call {
-            if let Ok((r, _)) = beside_prims(m, key, s.key, prim, true) {
-                receivers.extend(r);
-                verdict.get_or_insert(Verdict::PerKind);
-            }
+        if s.is_call
+            && let Ok((r, _)) = beside_prims(m, key, s.key, prim, true)
+        {
+            receivers.extend(r);
+            verdict.get_or_insert(Verdict::PerKind);
         }
         verdict.get_or_insert(Verdict::No("primitive receiver".into()));
     }

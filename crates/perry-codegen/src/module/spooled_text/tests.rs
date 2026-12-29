@@ -146,7 +146,7 @@ fn spooled_late_leaf_fixed_point_pruning_and_eh_finish_match() {
         unused.linkage = "internal".into();
         unused.create_block("entry").ret_void();
         let f = m.define_function("exceptional", VOID, vec![]);
-        f.personality = Some("ptr @__gxx_personality_v0".into());
+        f.personality = Some("ptr @__gxx_personality_v0");
         f.create_block("entry");
         let ok = f.create_block("ok");
         ok.ret_void();

@@ -29,15 +29,13 @@ pub(super) fn scan_http_roots(visitor: &mut GcRootVisitor<'_>) {
             }
         }
     }
-    if full_mark {
-        if let Ok(inflight) = CLIENT_REQUESTS_INFLIGHT.lock() {
-            named.extend(
-                inflight
-                    .iter()
-                    .filter(|(owner, _)| *owner == agent)
-                    .map(|&(_, request)| client_payloads::handle_word(request)),
-            );
-        }
+    if full_mark && let Ok(inflight) = CLIENT_REQUESTS_INFLIGHT.lock() {
+        named.extend(
+            inflight
+                .iter()
+                .filter(|(owner, _)| *owner == agent)
+                .map(|&(_, request)| client_payloads::handle_word(request)),
+        );
     }
     let skipped = |id| full_mark && !perry_ffi::handle_lifecycle::payload_edges_are_rooted(id);
     iter_handle_entries_of_mut::<ClientRequestHandle, _>(|id, req| {

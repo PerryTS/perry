@@ -40,10 +40,10 @@ fn blocks(ir: &str) -> Blocks {
     for line in function.lines() {
         if !line.starts_with(char::is_whitespace) && line.ends_with(':') {
             out.push((line.trim_end_matches(':').into(), Vec::new()));
-        } else if let Some((_, body)) = out.last_mut() {
-            if !line.trim().is_empty() {
-                body.push(line.trim().into());
-            }
+        } else if let Some((_, body)) = out.last_mut()
+            && !line.trim().is_empty()
+        {
+            body.push(line.trim().into());
         }
     }
     out

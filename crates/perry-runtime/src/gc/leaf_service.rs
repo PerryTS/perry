@@ -39,10 +39,9 @@ impl LeafVerdict {
     fn word(&mut self, bits: u64) {
         if (bits & crate::value::POINTER_MASK) as usize & (crate::arena::GENERATION_PAGE_SIZE - 1)
             == GC_HEADER_SIZE
+            && let Some(word) = decode_root_word(bits)
         {
-            if let Some(word) = decode_root_word(bits) {
-                self.addr(word.addr());
-            }
+            self.addr(word.addr());
         }
     }
     #[inline]
@@ -316,12 +315,12 @@ pub(crate) unsafe fn repair_promoted_leaf_edges(h: *mut GcHeader) {
     }
     visit_gc_rewrite_slots_shared::<false>(h, |slot| {
         let bits = slot.read();
-        if let Some(word) = decode_root_word(bits) {
-            if barrier::remembered_child_needs_tracking(word.addr()) {
-                let mut sticky = StickyRememberedSet::default();
-                remember_mutable_old_to_young_slot(&mut sticky, h, slot);
-                sticky.restore();
-            }
+        if let Some(word) = decode_root_word(bits)
+            && barrier::remembered_child_needs_tracking(word.addr())
+        {
+            let mut sticky = StickyRememberedSet::default();
+            remember_mutable_old_to_young_slot(&mut sticky, h, slot);
+            sticky.restore();
         }
     });
 }

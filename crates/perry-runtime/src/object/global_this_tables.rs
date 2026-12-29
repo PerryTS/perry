@@ -623,7 +623,7 @@ pub(crate) mod realm_info_export_tests {
     fn image_export_spells_compound_builders_as_tokens() {
         let info = crate::fn_info!(export crate::object::global_this_tables::realm_info_export_tests::compound_flags_body, 0;
             with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR),
-            with_length({ let length = 3; length }), plain()
+            with_length({  3 }), plain()
         );
         unsafe extern "C" {
             #[link_name = "perry_fn_info_perry-runtime::crate::object::global_this_tables::realm_info_export_tests::compound_flags_body::0::with_flags(crate :: closure :: FN_BUILTIN | crate :: closure :: FN_NON_CONSTRUCTOR );with_length({ let length = 3 ; length } );plain();"]

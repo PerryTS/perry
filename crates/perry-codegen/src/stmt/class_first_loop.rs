@@ -394,10 +394,10 @@ fn hoistable_guard(ctx: &FnCtx<'_>, stmt: &Stmt) -> Option<(u32, String)> {
         visit_expr(e, &mut |e| match e {
             Expr::Closure { .. } | Expr::ClassExprFresh { .. } => defines_code = true,
             Expr::Conditional { condition, .. } if guard.is_none() => {
-                if let Expr::ClassIsFirstEvaluation { value, template } = condition.as_ref() {
-                    if let Expr::LocalGet(id) = value.as_ref() {
-                        guard = Some((*id, template.clone()));
-                    }
+                if let Expr::ClassIsFirstEvaluation { value, template } = condition.as_ref()
+                    && let Expr::LocalGet(id) = value.as_ref()
+                {
+                    guard = Some((*id, template.clone()));
                 }
             }
             _ => {}

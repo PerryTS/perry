@@ -706,17 +706,17 @@ fn native_instanceof(
             }
             return false_val;
         }
-        if let Some(id) = crate::object::stream_handle_id(value) {
-            if let Some(probe) = crate::object::stream_handle_kind_probe() {
-                let kind = unsafe { probe(id) };
-                let want = match class_id {
-                    CLASS_ID_READABLE_STREAM => 1,
-                    CLASS_ID_WRITABLE_STREAM => 2,
-                    _ => 5, // CLASS_ID_TRANSFORM_STREAM
-                };
-                if kind == want {
-                    return true_val;
-                }
+        if let Some(id) = crate::object::stream_handle_id(value)
+            && let Some(probe) = crate::object::stream_handle_kind_probe()
+        {
+            let kind = unsafe { probe(id) };
+            let want = match class_id {
+                CLASS_ID_READABLE_STREAM => 1,
+                CLASS_ID_WRITABLE_STREAM => 2,
+                _ => 5, // CLASS_ID_TRANSFORM_STREAM
+            };
+            if kind == want {
+                return true_val;
             }
         }
         return false_val;
@@ -753,13 +753,13 @@ fn native_instanceof(
             CLASS_ID_BLOB => 4,
             _ => 5, // CLASS_ID_FILE
         };
-        if let Some(handle) = small_native_handle_id(value) {
-            if let Some(probe) = crate::object::fetch_handle_kind_probe() {
-                let kind = unsafe { probe(handle as usize) };
-                // File inherits Blob, so a File handle satisfies both brands.
-                if kind == want || (class_id == CLASS_ID_BLOB && kind == 5) {
-                    return true_val;
-                }
+        if let Some(handle) = small_native_handle_id(value)
+            && let Some(probe) = crate::object::fetch_handle_kind_probe()
+        {
+            let kind = unsafe { probe(handle as usize) };
+            // File inherits Blob, so a File handle satisfies both brands.
+            if kind == want || (class_id == CLASS_ID_BLOB && kind == 5) {
+                return true_val;
             }
         }
         // `class X extends Request/Response` instance: a heap object that
@@ -768,12 +768,12 @@ fn native_instanceof(
         // Request` is true, matching a bare handle.
         if jsval.is_pointer() {
             let raw = jsval.as_pointer::<u8>() as usize;
-            if let Some(id) = unsafe { crate::object::fetch_subclass_handle_id(raw) } {
-                if let Some(probe) = crate::object::fetch_handle_kind_probe() {
-                    let kind = unsafe { probe(id as usize) };
-                    if kind == want || (class_id == CLASS_ID_BLOB && kind == 5) {
-                        return true_val;
-                    }
+            if let Some(id) = unsafe { crate::object::fetch_subclass_handle_id(raw) }
+                && let Some(probe) = crate::object::fetch_handle_kind_probe()
+            {
+                let kind = unsafe { probe(id as usize) };
+                if kind == want || (class_id == CLASS_ID_BLOB && kind == 5) {
+                    return true_val;
                 }
             }
         }
@@ -897,14 +897,13 @@ fn native_instanceof(
             // can end the chain before `Object.prototype`.
             if let Some(header) =
                 unsafe { crate::value::addr_class::try_read_gc_header(value_addr(value)) }
+                && crate::gc_type_is_object!(header.obj_type)
             {
-                if crate::gc_type_is_object!(header.obj_type) {
-                    let obj = value_addr(value) as *const ObjectHeader;
-                    let answer = unsafe {
-                        super::shape_ancestry::class_shape_reaches(obj, CLASS_ID_OBJECT, true)
-                    };
-                    return if answer { true_val } else { false_val };
-                }
+                let obj = value_addr(value) as *const ObjectHeader;
+                let answer = unsafe {
+                    super::shape_ancestry::class_shape_reaches(obj, CLASS_ID_OBJECT, true)
+                };
+                return if answer { true_val } else { false_val };
             }
             // An ordinary object whose chain ends in null before it reaches
             // `Object.prototype` (`Object.create(null)`) is not an instance.
@@ -1002,12 +1001,11 @@ fn native_instanceof(
                     | crate::error::CLASS_ID_URI_ERROR
                     | crate::error::CLASS_ID_AGGREGATE_ERROR
             );
-            if error_family {
-                if let Some(matches) =
+            if error_family
+                && let Some(matches) =
                     recorded_prototype_instanceof_builtin(rooted_value, binding, constructor)
-                {
-                    return if matches { true_val } else { false_val };
-                }
+            {
+                return if matches { true_val } else { false_val };
             }
             return match class_id {
                 crate::error::CLASS_ID_ERROR => true_val,

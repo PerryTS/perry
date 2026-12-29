@@ -623,10 +623,10 @@ fn on_connect(engine: &mut Engine, conn_id: i64) {
 
 /// Produce the TLS first flight and put it on the socket.
 fn start_tls(engine: &mut Engine, conn_id: i64) {
-    if let Some(conn) = engine.conns.get_mut(&conn_id) {
-        if let Some(session) = conn.tls.as_mut() {
-            session.pump();
-        }
+    if let Some(conn) = engine.conns.get_mut(&conn_id)
+        && let Some(session) = conn.tls.as_mut()
+    {
+        session.pump();
     }
     flush_tls_only(engine, conn_id);
 }
@@ -884,11 +884,11 @@ fn on_data(engine: &mut Engine, conn_id: i64, bytes: &[u8]) {
         buffer.extend_from_slice(&plaintext);
     }
     let consumed = feed(engine, conn_id, &buffer);
-    if let Some(conn) = engine.conns.get_mut(&conn_id) {
-        if !conn.closing {
-            buffer.drain(..consumed.min(buffer.len()));
-            conn.input = buffer;
-        }
+    if let Some(conn) = engine.conns.get_mut(&conn_id)
+        && !conn.closing
+    {
+        buffer.drain(..consumed.min(buffer.len()));
+        conn.input = buffer;
     }
 }
 
@@ -1033,10 +1033,10 @@ fn feed(engine: &mut Engine, conn_id: i64, input: &[u8]) -> usize {
                 }
             }
             Produced::End => {
-                if let Some(id) = engine.conns.get(&conn_id).and_then(|c| c.request) {
-                    if let Some(req) = engine.requests.get_mut(&id) {
-                        req.body_end = true;
-                    }
+                if let Some(id) = engine.conns.get(&conn_id).and_then(|c| c.request)
+                    && let Some(req) = engine.requests.get_mut(&id)
+                {
+                    req.body_end = true;
                 }
                 continue;
             }
@@ -1131,10 +1131,10 @@ pub(super) fn resume(engine: &mut Engine, conn_id: i64) {
         }
         let input = std::mem::take(&mut engine.conns.get_mut(&conn_id).unwrap().input);
         let consumed = feed(engine, conn_id, &input);
-        if let Some(conn) = engine.conns.get_mut(&conn_id) {
-            if !conn.closing {
-                conn.input.extend_from_slice(&input[consumed..]);
-            }
+        if let Some(conn) = engine.conns.get_mut(&conn_id)
+            && !conn.closing
+        {
+            conn.input.extend_from_slice(&input[consumed..]);
         }
         if engine
             .requests
@@ -1144,10 +1144,10 @@ pub(super) fn resume(engine: &mut Engine, conn_id: i64) {
             return;
         }
     }
-    if engine.conns.get(&conn_id).is_some_and(|c| !c.closing) {
-        if let Err(err) = tl::read_once(conn_id) {
-            fail_conn(engine, conn_id, from_node_error(err.code, err.syscall));
-        }
+    if engine.conns.get(&conn_id).is_some_and(|c| !c.closing)
+        && let Err(err) = tl::read_once(conn_id)
+    {
+        fail_conn(engine, conn_id, from_node_error(err.code, err.syscall));
     }
 }
 
@@ -1190,26 +1190,27 @@ fn on_head(engine: &mut Engine, conn_id: i64, head: http1::Head) -> Result<(), C
             .map_err(|e| ClientError::new(e.code, e.message))?
     };
     if !will_follow {
-        if req.request.method != "HEAD" && !matches!(head.status, 204 | 205 | 304) {
-            if let Some(encoding) = head.get("content-encoding") {
-                let value = String::from_utf8_lossy(encoding);
-                match ContentDecoder::for_header(
-                    &value,
-                    if req.sink.capacity.is_some() {
-                        usize::MAX
-                    } else {
-                        BODY_LIMIT
-                    },
-                ) {
-                    Ok(Some(decoder)) => {
-                        DECODED.fetch_add(1, Ordering::Relaxed);
-                        req.decoder = Some(Box::new(decoder));
-                    }
-                    // A coding undici does not decode (or `identity`): the body is
-                    // delivered as received, as Node does.
-                    Ok(None) => {}
-                    Err(error) => return Err(error),
+        if req.request.method != "HEAD"
+            && !matches!(head.status, 204 | 205 | 304)
+            && let Some(encoding) = head.get("content-encoding")
+        {
+            let value = String::from_utf8_lossy(encoding);
+            match ContentDecoder::for_header(
+                &value,
+                if req.sink.capacity.is_some() {
+                    usize::MAX
+                } else {
+                    BODY_LIMIT
+                },
+            ) {
+                Ok(Some(decoder)) => {
+                    DECODED.fetch_add(1, Ordering::Relaxed);
+                    req.decoder = Some(Box::new(decoder));
                 }
+                // A coding undici does not decode (or `identity`): the body is
+                // delivered as received, as Node does.
+                Ok(None) => {}
+                Err(error) => return Err(error),
             }
         }
         if req.sink.on_head.is_some() {
@@ -1462,10 +1463,10 @@ fn arm_idle_timer(engine: &mut Engine, conn_id: i64, idle: Duration) {
 }
 
 fn cancel_idle_timer(engine: &mut Engine, conn_id: i64) {
-    if let Some(conn) = engine.conns.get_mut(&conn_id) {
-        if let Some(timer_id) = conn.idle_timer.take() {
-            let _ = tl::timer_cancel(timer_id);
-        }
+    if let Some(conn) = engine.conns.get_mut(&conn_id)
+        && let Some(timer_id) = conn.idle_timer.take()
+    {
+        let _ = tl::timer_cancel(timer_id);
     }
 }
 
@@ -1559,10 +1560,10 @@ fn on_eof(engine: &mut Engine, conn_id: i64) {
         .is_some_and(|req| req.head.is_some());
     let ended = conn.http.eof().is_ok();
     if had_head && ended {
-        if let Some(id) = conn.request {
-            if let Some(req) = requests.get_mut(&id) {
-                req.body_end = true;
-            }
+        if let Some(id) = conn.request
+            && let Some(req) = requests.get_mut(&id)
+        {
+            req.body_end = true;
         }
         // End-of-input is retained in the request if decoding pauses. The
         // HTTP codec is terminal, and won't rearm a read after completion.
@@ -1613,16 +1614,14 @@ fn fail_request(engine: &mut Engine, req_id: u64, mut error: ClientError) {
     // resolve, and callers match on that text. The socket layer reports the
     // code and the syscall; the host is the request's, so it is appended here
     // rather than threaded through `turnloop_net`'s error table.
-    if error.code == "ENOTFOUND" {
-        if let Some(host) = engine
+    if error.code == "ENOTFOUND"
+        && let Some(host) = engine
             .requests
             .get(&req_id)
             .and_then(|req| req.request.url.host_str())
-        {
-            if !error.message.ends_with(host) {
-                error.message = format!("{} {host}", error.message);
-            }
-        }
+        && !error.message.ends_with(host)
+    {
+        error.message = format!("{} {host}", error.message);
     }
     deliver(engine, req_id, Outcome::Err(error));
 }

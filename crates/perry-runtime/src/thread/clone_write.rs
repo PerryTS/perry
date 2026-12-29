@@ -582,10 +582,10 @@ impl Writer<'_> {
             }
             return SerializedValue::MessagePort(index as u32);
         }
-        if let Some(refuse) = self.uncloneable {
-            if refuse(bits) {
-                return self.unsupported("object");
-            }
+        if let Some(refuse) = self.uncloneable
+            && refuse(bits)
+        {
+            return self.unsupported("object");
         }
         // SharedArrayBuffer storage is process-global and never freed, so it
         // crosses by address and both threads see the same bytes (#4913).

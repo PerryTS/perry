@@ -143,8 +143,8 @@ fn result_array(value: f64) -> *mut ArrayHeader {
 fn invalid_arg_type_error(message: &str) -> perry_runtime::error::CoreError {
     let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
     perry_runtime::node_submodules::register_error_code_pub(msg, "ERR_INVALID_ARG_TYPE");
-    let err = perry_runtime::error::CoreError::type_error(msg);
-    err
+
+    perry_runtime::error::CoreError::type_error(msg)
 }
 
 fn throw_invalid_arg_type(message: &str) -> ! {

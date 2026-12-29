@@ -87,10 +87,10 @@ pub(in crate::stmt::loops) fn match_strided_tagged_fill_loop(
         },
         _ => return None,
     };
-    if let Expr::Integer(v) = &step {
-        if *v <= 0 {
-            return None;
-        }
+    if let Expr::Integer(v) = &step
+        && *v <= 0
+    {
+        return None;
     }
 
     // Body: exactly one store of a non-pointer constant at the counter.

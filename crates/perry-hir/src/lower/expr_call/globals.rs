@@ -903,14 +903,14 @@ pub(super) fn try_global_builtins(
             // arm above (line ~3060) uses, so both call shapes
             // share one codegen path.
             if module_name == "crypto" {
-                if super::crypto::is_passthrough_method(func_name) {
-                    if let Some(expr) = super::crypto::lower_crypto_passthrough(
+                if super::crypto::is_passthrough_method(func_name)
+                    && let Some(expr) = super::crypto::lower_crypto_passthrough(
                         func_name,
                         std::mem::take(&mut args),
                         call.span.lo.0,
-                    ) {
-                        return Ok(Ok(expr));
-                    }
+                    )
+                {
+                    return Ok(Ok(expr));
                 }
                 match func_name {
                     // `createSecretKey(key, encoding?)` from a named
@@ -989,25 +989,26 @@ pub(super) fn try_global_builtins(
         // either `(listener)` or `(options, listener)`; mirror the
         // dotted-form positional handling: 1 arg → listener-only,
         // 2+ args → first is options, second is listener.
-        if let Some((module_name, Some(method_name))) = ctx.lookup_native_module(func_name) {
-            if module_name == "net" && method_name == "createServer" {
-                let (options, connection_listener) = if args.len() >= 2 {
-                    let mut args_iter = args.into_iter();
-                    let opts = args_iter.next().map(Box::new);
-                    let listener = args_iter.next().map(Box::new);
-                    (opts, listener)
-                } else {
-                    // 0 or 1 args — treat the single arg (if any) as
-                    // the connection listener. Matches Node's
-                    // `net.createServer(connectionListener)` shorthand.
-                    let listener = args.into_iter().next().map(Box::new);
-                    (None, listener)
-                };
-                return Ok(Ok(Expr::NetCreateServer {
-                    options,
-                    connection_listener,
-                }));
-            }
+        if let Some((module_name, Some(method_name))) = ctx.lookup_native_module(func_name)
+            && module_name == "net"
+            && method_name == "createServer"
+        {
+            let (options, connection_listener) = if args.len() >= 2 {
+                let mut args_iter = args.into_iter();
+                let opts = args_iter.next().map(Box::new);
+                let listener = args_iter.next().map(Box::new);
+                (opts, listener)
+            } else {
+                // 0 or 1 args — treat the single arg (if any) as
+                // the connection listener. Matches Node's
+                // `net.createServer(connectionListener)` shorthand.
+                let listener = args.into_iter().next().map(Box::new);
+                (None, listener)
+            };
+            return Ok(Ok(Expr::NetCreateServer {
+                options,
+                connection_listener,
+            }));
         }
 
         // Check if this is a direct call on an aliased named import

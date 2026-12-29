@@ -184,12 +184,11 @@ fn has_file_with_prefix(dir: &Path, prefixes: &[&str]) -> bool {
             continue;
         };
         for prefix in prefixes {
-            if name.starts_with(prefix) {
-                if let Ok(meta) = entry.metadata() {
-                    if meta.is_file() {
-                        return true;
-                    }
-                }
+            if name.starts_with(prefix)
+                && let Ok(meta) = entry.metadata()
+                && meta.is_file()
+            {
+                return true;
             }
         }
     }

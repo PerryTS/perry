@@ -221,13 +221,12 @@ pub(crate) fn classify_for_counter_range<F: CounterRangeFacts + ?Sized>(
     // degenerate enclosing-loop fact — and the first two are unassignable by
     // ECMAScript, while the third is itself produced by this function, whose
     // counter guard above already rejects closure-writable counters.
-    if let Expr::LocalGet(bound_id) = right.as_ref() {
-        if expr_mutates_local(cond, *bound_id)
+    if let Expr::LocalGet(bound_id) = right.as_ref()
+        && (expr_mutates_local(cond, *bound_id)
             || update.is_some_and(|expr| expr_mutates_local(expr, *bound_id))
-            || stmts_mutate_local(body, *bound_id)
-        {
-            return None;
-        }
+            || stmts_mutate_local(body, *bound_id))
+    {
+        return None;
     }
     let bound_range = facts.int_range(right)?;
     if bound_range.min != bound_range.max {
@@ -239,12 +238,11 @@ pub(crate) fn classify_for_counter_range<F: CounterRangeFacts + ?Sized>(
 
     // A non-literal stride is re-read every iteration, so the compile-time
     // "non-negative integer" fact has to still hold on iteration N.
-    if let CounterStep::Add(stride) = step {
-        if !is_nonnegative_integer_valued(facts, stride)
-            || !operands_are_loop_invariant(facts, stride, cond, update, body)
-        {
-            return None;
-        }
+    if let CounterStep::Add(stride) = step
+        && (!is_nonnegative_integer_valued(facts, stride)
+            || !operands_are_loop_invariant(facts, stride, cond, update, body))
+    {
+        return None;
     }
 
     // Lower bound: monotone steps keep the counter at or above its initial

@@ -105,16 +105,17 @@ pub(super) enum Target {
 /// pool, which changes with every edited string of the CGU.
 fn target_section_name(name: &str) -> String {
     for prefix in [".text.unlikely.", ".text.hot.", ".text."] {
-        if let Some(rest) = name.strip_prefix(prefix) {
-            if !rest.is_empty() && !rest.starts_with(".L") {
-                return format!("{prefix}{}", super::hot_text_order::symbol_key(rest));
-            }
+        if let Some(rest) = name.strip_prefix(prefix)
+            && !rest.is_empty()
+            && !rest.starts_with(".L")
+        {
+            return format!("{prefix}{}", super::hot_text_order::symbol_key(rest));
         }
     }
-    if let Some((kind, rest)) = split_name(name) {
-        if !rest.starts_with(".L") {
-            return format!("{kind}:{}", super::hot_text_order::symbol_key(rest));
-        }
+    if let Some((kind, rest)) = split_name(name)
+        && !rest.starts_with(".L")
+    {
+        return format!("{kind}:{}", super::hot_text_order::symbol_key(rest));
     }
     name.find("..L").map_or(name, |at| &name[..at]).to_string()
 }

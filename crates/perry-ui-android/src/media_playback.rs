@@ -303,7 +303,7 @@ pub fn set_now_playing(
         ) {
             Ok(b) => b,
             Err(_) => {
-                let _ = env.exception_clear();
+                env.exception_clear();
                 unsafe {
                     let _ = jni_bridge::pop_local_frame(env, &JObject::null());
                 }
@@ -318,14 +318,14 @@ pub fn set_now_playing(
             let k = match env.new_string(key) {
                 Ok(s) => s,
                 Err(_) => {
-                    let _ = env.exception_clear();
+                    env.exception_clear();
                     return;
                 }
             };
             let v = match env.new_string(val) {
                 Ok(s) => s,
                 Err(_) => {
-                    let _ = env.exception_clear();
+                    env.exception_clear();
                     return;
                 }
             };
@@ -335,25 +335,24 @@ pub fn set_now_playing(
                 jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Landroid/support/v4/media/MediaMetadataCompat$Builder;"),
                 &[JValue::Object(&k.into()), JValue::Object(&v.into())],
             );
-            let _ = env.exception_clear();
+            env.exception_clear();
         };
 
         put_string(env, "android.media.metadata.TITLE", &title);
         put_string(env, "android.media.metadata.ARTIST", &artist);
         put_string(env, "android.media.metadata.ALBUM", &album);
 
-        if !artwork.is_empty() {
-            if let Some(bitmap) = decode_artwork(env, &artwork) {
-                if let Ok(key) = env.new_string("android.media.metadata.ART") {
-                    let _ = env.call_method(
+        if !artwork.is_empty()
+            && let Some(bitmap) = decode_artwork(env, &artwork)
+            && let Ok(key) = env.new_string("android.media.metadata.ART")
+        {
+            let _ = env.call_method(
                         &builder,
                         jni::jni_str!("putBitmap"),
                         jni::jni_sig!("(Ljava/lang/String;Landroid/graphics/Bitmap;)Landroid/support/v4/media/MediaMetadataCompat$Builder;"),
                         &[JValue::Object(&key.into()), JValue::Object(&bitmap)],
                     );
-                    let _ = env.exception_clear();
-                }
-            }
+            env.exception_clear();
         }
 
         let metadata = match env.call_method(
@@ -372,7 +371,7 @@ pub fn set_now_playing(
                 }
             },
             Err(_) => {
-                let _ = env.exception_clear();
+                env.exception_clear();
                 unsafe {
                     let _ = jni_bridge::pop_local_frame(env, &JObject::null());
                 }
@@ -386,7 +385,7 @@ pub fn set_now_playing(
             jni::jni_sig!("(Landroid/support/v4/media/MediaMetadataCompat;)V"),
             &[JValue::Object(&metadata)],
         );
-        let _ = env.exception_clear();
+        env.exception_clear();
 
         unsafe {
             let _ = jni_bridge::pop_local_frame(env, &JObject::null());
@@ -453,10 +452,10 @@ pub fn pump_tick() {
 fn ensure_session() -> Option<GlobalRef> {
     let cell = MEDIA_SESSION.get_or_init(|| Mutex::new(None));
     {
-        if let Ok(slot) = cell.lock() {
-            if let Some(ref s) = *slot {
-                return Some(s.clone());
-            }
+        if let Ok(slot) = cell.lock()
+            && let Some(ref s) = *slot
+        {
+            return Some(s.clone());
         }
     }
 
@@ -467,7 +466,7 @@ fn ensure_session() -> Option<GlobalRef> {
         let tag = match env.new_string("perry-media") {
             Ok(s) => s,
             Err(_) => {
-                let _ = env.exception_clear();
+                env.exception_clear();
                 unsafe {
                     let _ = jni_bridge::pop_local_frame(env, &JObject::null());
                 }
@@ -482,7 +481,7 @@ fn ensure_session() -> Option<GlobalRef> {
         ) {
             Ok(o) => o,
             Err(_) => {
-                let _ = env.exception_clear();
+                env.exception_clear();
                 unsafe {
                     let _ = jni_bridge::pop_local_frame(env, &JObject::null());
                 }
@@ -496,7 +495,7 @@ fn ensure_session() -> Option<GlobalRef> {
             jni::jni_sig!("(Z)V"),
             &[JValue::Bool(true)],
         );
-        let _ = env.exception_clear();
+        env.exception_clear();
 
         // Wire the headphone/media-button callback. The Java helper class
         // PerryMediaSessionCallback extends MediaSessionCompat.Callback and
@@ -513,12 +512,12 @@ fn ensure_session() -> Option<GlobalRef> {
                 jni::jni_sig!("(Landroid/support/v4/media/session/MediaSessionCompat$Callback;)V"),
                 &[JValue::Object(&callback)],
             );
-            let _ = env.exception_clear();
+            env.exception_clear();
         } else {
             // The Java helper class isn't compiled into this APK — the
             // session still works for metadata / state, but headphone keys
             // will fall back to system defaults.
-            let _ = env.exception_clear();
+            env.exception_clear();
         }
 
         let global = match jni_bridge::new_global_ref(env, &session) {
@@ -565,7 +564,7 @@ fn decode_artwork<'a>(env: &mut jni::Env<'a>, url: &str) -> Option<JObject<'a>> 
         ) {
             Ok(v) => v.l().ok()?,
             Err(_) => {
-                let _ = env.exception_clear();
+                env.exception_clear();
                 return None;
             }
         };
@@ -577,12 +576,12 @@ fn decode_artwork<'a>(env: &mut jni::Env<'a>, url: &str) -> Option<JObject<'a>> 
         ) {
             Ok(v) => v.l().ok()?,
             Err(_) => {
-                let _ = env.exception_clear();
+                env.exception_clear();
                 return None;
             }
         };
         let _ = env.call_method(&stream, jni::jni_str!("close"), jni::jni_sig!("()V"), &[]);
-        let _ = env.exception_clear();
+        env.exception_clear();
         if bitmap.is_null() { None } else { Some(bitmap) }
     } else {
         let path = url.strip_prefix("file://").unwrap_or(url);
@@ -595,7 +594,7 @@ fn decode_artwork<'a>(env: &mut jni::Env<'a>, url: &str) -> Option<JObject<'a>> 
         ) {
             Ok(v) => v.l().ok()?,
             Err(_) => {
-                let _ = env.exception_clear();
+                env.exception_clear();
                 return None;
             }
         };
@@ -640,7 +639,7 @@ fn push_playback_state(state: MediaState, position_seconds: f64) {
         ) {
             Ok(b) => b,
             Err(_) => {
-                let _ = env.exception_clear();
+                env.exception_clear();
                 unsafe {
                     let _ = jni_bridge::pop_local_frame(env, &JObject::null());
                 }
@@ -657,14 +656,14 @@ fn push_playback_state(state: MediaState, position_seconds: f64) {
                 JValue::Float(1.0),
             ],
         );
-        let _ = env.exception_clear();
+        env.exception_clear();
         let _ = env.call_method(
             &builder,
             jni::jni_str!("setActions"),
             jni::jni_sig!("(J)Landroid/support/v4/media/session/PlaybackStateCompat$Builder;"),
             &[JValue::Long(actions)],
         );
-        let _ = env.exception_clear();
+        env.exception_clear();
         let built = match env.call_method(
             &builder,
             jni::jni_str!("build"),
@@ -673,7 +672,7 @@ fn push_playback_state(state: MediaState, position_seconds: f64) {
         ) {
             Ok(v) => v.l().ok(),
             Err(_) => {
-                let _ = env.exception_clear();
+                env.exception_clear();
                 None
             }
         };
@@ -684,7 +683,7 @@ fn push_playback_state(state: MediaState, position_seconds: f64) {
                 jni::jni_sig!("(Landroid/support/v4/media/session/PlaybackStateCompat;)V"),
                 &[JValue::Object(&ps)],
             );
-            let _ = env.exception_clear();
+            env.exception_clear();
         }
         unsafe {
             let _ = jni_bridge::pop_local_frame(env, &JObject::null());

@@ -49,13 +49,13 @@ fn compose(args: &[String]) -> Result<()> {
         &["item"]
     };
     for name in aliases {
-        let alias = graph.alias_instance_export(foreign, *name)?;
-        graph.set_instantiation_argument(guest, *name, alias)?;
-        graph.set_instantiation_argument(caller, *name, alias)?;
+        let alias = graph.alias_instance_export(foreign, name)?;
+        graph.set_instantiation_argument(guest, name, alias)?;
+        graph.set_instantiation_argument(caller, name, alias)?;
     }
     for name in INTERNAL {
-        let function = graph.alias_instance_export(guest, *name)?;
-        graph.set_instantiation_argument(caller, *name, function)?;
+        let function = graph.alias_instance_export(guest, name)?;
+        graph.set_instantiation_argument(caller, name, function)?;
     }
     let exercise = graph.alias_instance_export(caller, "exercise")?;
     graph.export(exercise, "exercise")?;

@@ -176,10 +176,10 @@ impl Model {
                 }
             }
         }
-        if let Key::Named(a) = key {
-            if let ChainAct::Store(src, region) = act {
-                self.realm_setter_hit(origin, holder, a, src, region);
-            }
+        if let Key::Named(a) = key
+            && let ChainAct::Store(src, region) = act
+        {
+            self.realm_setter_hit(origin, holder, a, src, region);
         }
         if let (Key::Any(_), ChainAct::Store(src, region)) = (key, act) {
             for a in self.with_b(|m| builtins::realm_proto_setter_keys(m, holder)) {
@@ -727,10 +727,10 @@ impl Model {
                 dst,
                 setter: wanted,
             } = act
+                && wanted == setter
+                && (wildcard || self.acc_key_admits(query, key))
             {
-                if wanted == setter && (wildcard || self.acc_key_admits(query, key)) {
-                    self.add_tok(dst, f);
-                }
+                self.add_tok(dst, f);
             }
         }
     }

@@ -118,10 +118,10 @@ fn block_function_shadows_a_parameter_in_both_strictness_modes() {
 /// statements included; closure bodies are other functions).
 fn let_ids(stmts: &[Stmt], name: &str) -> std::collections::BTreeSet<crate::types::LocalId> {
     fn walk(s: &Stmt, name: &str, out: &mut std::collections::BTreeSet<crate::types::LocalId>) {
-        if let Stmt::Let { id, name: n, .. } = s {
-            if n == name {
-                out.insert(*id);
-            }
+        if let Stmt::Let { id, name: n, .. } = s
+            && n == name
+        {
+            out.insert(*id);
         }
         crate::walker::stmt_for_each_child(s, &mut |c| walk(c, name, out));
     }

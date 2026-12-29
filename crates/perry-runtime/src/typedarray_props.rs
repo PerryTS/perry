@@ -1487,25 +1487,25 @@ pub(crate) unsafe fn typed_array_get_own_property_descriptor(
             };
             let attrs = crate::object::get_property_attrs(owner, name)
                 .unwrap_or(crate::object::PropertyAttrs::new(prop.is_data, true, true));
-            if !prop.is_data {
-                if let Some(acc) = crate::object::get_accessor_descriptor(owner, name) {
-                    let get = if acc.get == 0 {
-                        f64::from_bits(crate::value::TAG_UNDEFINED)
-                    } else {
-                        f64::from_bits(acc.get)
-                    };
-                    let set = if acc.set == 0 {
-                        f64::from_bits(crate::value::TAG_UNDEFINED)
-                    } else {
-                        f64::from_bits(acc.set)
-                    };
-                    return crate::object::build_accessor_descriptor(
-                        get,
-                        set,
-                        attrs.enumerable(),
-                        attrs.configurable(),
-                    );
-                }
+            if !prop.is_data
+                && let Some(acc) = crate::object::get_accessor_descriptor(owner, name)
+            {
+                let get = if acc.get == 0 {
+                    f64::from_bits(crate::value::TAG_UNDEFINED)
+                } else {
+                    f64::from_bits(acc.get)
+                };
+                let set = if acc.set == 0 {
+                    f64::from_bits(crate::value::TAG_UNDEFINED)
+                } else {
+                    f64::from_bits(acc.set)
+                };
+                return crate::object::build_accessor_descriptor(
+                    get,
+                    set,
+                    attrs.enumerable(),
+                    attrs.configurable(),
+                );
             }
             crate::object::build_data_descriptor(
                 prop.value,
@@ -1535,10 +1535,10 @@ pub(crate) unsafe fn typed_array_delete_own_property(
             if !typed_array_has_ordinary_own_prop(owner, name) {
                 return 1;
             }
-            if let Some(attrs) = crate::object::get_property_attrs(owner, name) {
-                if !attrs.configurable() {
-                    return 0;
-                }
+            if let Some(attrs) = crate::object::get_property_attrs(owner, name)
+                && !attrs.configurable()
+            {
+                return 0;
             }
             remove_typed_array_own_prop(owner, name);
             crate::object::clear_accessor_descriptor(owner, name);

@@ -174,11 +174,11 @@ impl Parser {
                 return Some(A::C(c));
             }
             let e = p.peek()?;
-            if e <= 0x7F {
-                if let Some(k) = class_escape(e as u8) {
-                    p.i += 1;
-                    return Some(A::K(k));
-                }
+            if e <= 0x7F
+                && let Some(k) = class_escape(e as u8)
+            {
+                p.i += 1;
+                return Some(A::K(k));
             }
             p.char_escape(true).map(A::C)
         };
@@ -448,7 +448,7 @@ impl Model {
             TokKind::Obj(tm, _) => self
                 .regexp_source_of
                 .get(&tm)
-                .map_or(true, |p| has_group_name(p)),
+                .is_none_or(|p| has_group_name(p)),
             _ => true,
         }
     }

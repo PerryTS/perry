@@ -166,13 +166,13 @@ impl<'c, 's> Walk<'c, 's> {
 
     fn returns(&mut self, f: usize) {
         // A parameter's value returned: the call's value.
-        if let Some(&(g, caller, s, c)) = self.ctx.last() {
-            if g == f {
-                let saved = self.ctx.pop();
-                self.value(caller, s, c);
-                self.ctx.extend(saved);
-                return;
-            }
+        if let Some(&(g, caller, s, c)) = self.ctx.last()
+            && g == f
+        {
+            let saved = self.ctx.pop();
+            self.value(caller, s, c);
+            self.ctx.extend(saved);
+            return;
         }
         let name = self.cx.fs[f].name.clone();
         if self.holders.insert(name.clone()) {
@@ -301,13 +301,12 @@ impl<'c, 's> Walk<'c, 's> {
         }
         if p == "=>" && matches!(n, "," | "}") {
             // A match arm's value: the match's value.
-            if let Some(o) = enclosing(ts, b0, a) {
-                if let Some(m) = (b0..o).rev().find(|&j| ts[j].text == "match") {
-                    if find0(ts, m + 1, o, |t| t == "{").is_none() {
-                        let c = close(ts, o).unwrap_or(b1);
-                        return self.value(f, m, c);
-                    }
-                }
+            if let Some(o) = enclosing(ts, b0, a)
+                && let Some(m) = (b0..o).rev().find(|&j| ts[j].text == "match")
+                && find0(ts, m + 1, o, |t| t == "{").is_none()
+            {
+                let c = close(ts, o).unwrap_or(b1);
+                return self.value(f, m, c);
             }
             return self.read(f, a, "match arm");
         }
@@ -422,10 +421,11 @@ impl<'c, 's> Walk<'c, 's> {
         if self.params.insert((g, j, f, call_start)) {
             // A slot cell passed beside P stays P's slot in the callee.
             for (k, &(x, y)) in args.iter().enumerate() {
-                if y == x + 1 && self.slot_vars.contains(&(f, ts[x].text.to_string())) {
-                    if let Some(p) = self.cx.fs[g].params.get(k) {
-                        self.slot_vars.insert((g, p.name.clone()));
-                    }
+                if y == x + 1
+                    && self.slot_vars.contains(&(f, ts[x].text.to_string()))
+                    && let Some(p) = self.cx.fs[g].params.get(k)
+                {
+                    self.slot_vars.insert((g, p.name.clone()));
                 }
             }
             let gts = self.ts(g);

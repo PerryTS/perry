@@ -408,7 +408,7 @@ pub(crate) fn round_integer_to_place(int_part: &str, place: usize) -> String {
         } else {
             Vec::new()
         };
-        out.extend(std::iter::repeat(b'0').take(place));
+        out.extend(std::iter::repeat_n(b'0', place));
         return strip_leading_zeros(String::from_utf8(out).unwrap());
     }
     let keep = int_part.len() - place;
@@ -418,7 +418,7 @@ pub(crate) fn round_integer_to_place(int_part: &str, place: usize) -> String {
     if rounding_up(last_kept, &dropped) {
         increment_decimal(&mut kept);
     }
-    kept.extend(std::iter::repeat(b'0').take(place));
+    kept.extend(std::iter::repeat_n(b'0', place));
     strip_leading_zeros(String::from_utf8(kept).unwrap())
 }
 
@@ -1482,10 +1482,10 @@ fn unwrap_legacy_constructed(value: f64) -> Option<f64> {
     // proxy `get` trap (intl-legacy-constructed-symbol-on-unwrap).
     if crate::proxy_hooks::proxy_is_proxy(value) == 0 {
         // A direct, already-initialized instance never needs unwrapping.
-        if let Some(obj) = object_ptr_from_value(value) {
-            if get_string_field(slot_holder(obj), KEY_KIND).is_some() {
-                return None;
-            }
+        if let Some(obj) = object_ptr_from_value(value)
+            && get_string_field(slot_holder(obj), KEY_KIND).is_some()
+        {
+            return None;
         }
     }
     let fallback_sym = crate::symbol::intl_legacy_constructed_symbol();

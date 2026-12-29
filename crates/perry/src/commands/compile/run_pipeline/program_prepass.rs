@@ -106,7 +106,7 @@ pub(super) fn run(
 
     // Propagate enum re-exports: when module A has `export * from "./B"`,
     // all enums exported from B should also be accessible via A's path.
-    cross_module_types::propagate_enum_reexports(&ctx, &mut exported_enums);
+    cross_module_types::propagate_enum_reexports(ctx, &mut exported_enums);
 
     // Fix imported enum references in all modules BEFORE building exported_classes
     // (exported_classes holds references into ctx.native_modules, so we need to do
@@ -160,7 +160,7 @@ pub(super) fn run(
     // dropped now, before the object-cache key hashes each module's HIR (its
     // text is part of it).
     let source_need_started = Instant::now();
-    let need = super::super::source_need::compute(&ctx, args.output_type != "executable");
+    let need = super::super::source_need::compute(ctx, args.output_type != "executable");
     let dropped_source = super::super::source_need::drop_unread_source(ctx, &need);
     let source_need_seconds = source_need_started.elapsed().as_secs_f64();
 
@@ -194,10 +194,10 @@ pub(super) fn run(
     let host = super::host_surface_guard::load(&host_surfaces, args.target.as_deref())?;
     let program_facts = super::super::program_facts::run(
         &ctx.native_modules,
-        super::super::program_facts::export_sources(&ctx),
+        super::super::program_facts::export_sources(ctx),
         // The dyn-eval interpreter is installed (E14 possible): the same
         // condition that selects `perry-runtime/dyn-eval` for the installer.
-        optimized_libs::installs_dyn_eval(&ctx),
+        optimized_libs::installs_dyn_eval(ctx),
         // A computed data-URL import (interpreted at no site of the model;
         // every other source site runs where its body runs, DECISIONS 235).
         ctx.uses_data_url_dynamic_import,

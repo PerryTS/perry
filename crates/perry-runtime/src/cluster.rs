@@ -1139,13 +1139,12 @@ fn build_fork_options(settings: f64, env_arg: f64) -> *mut ObjectHeader {
     // doubles as argv[1], matching Node's worker argv convention.
     if JSValue::from_bits(get_field(settings.get_nanbox_f64(), b"execPath").to_bits())
         .is_undefined()
+        && let Some(exec) = value_to_string(get_field(settings.get_nanbox_f64(), b"exec"))
     {
-        if let Some(exec) = value_to_string(get_field(settings.get_nanbox_f64(), b"exec")) {
-            let is_self = crate::process::process_exec_path_string() == exec;
-            if is_self {
-                let exec = box_string(&exec);
-                set_field(opts.get_nanbox_f64(), b"execPath", exec);
-            }
+        let is_self = crate::process::process_exec_path_string() == exec;
+        if is_self {
+            let exec = box_string(&exec);
+            set_field(opts.get_nanbox_f64(), b"execPath", exec);
         }
     }
 

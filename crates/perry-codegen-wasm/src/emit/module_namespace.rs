@@ -47,17 +47,16 @@ pub(super) fn resolve_export_to_class(
                             imported,
                             local: il,
                         } = spec
+                            && il == local
                         {
-                            if il == local {
-                                let si = resolve_source_module_idx(modules, import, name_to_idx)?;
-                                return resolve_export_to_class(
-                                    modules,
-                                    name_to_idx,
-                                    si,
-                                    imported,
-                                    depth - 1,
-                                );
-                            }
+                            let si = resolve_source_module_idx(modules, import, name_to_idx)?;
+                            return resolve_export_to_class(
+                                modules,
+                                name_to_idx,
+                                si,
+                                imported,
+                                depth - 1,
+                            );
                         }
                     }
                 }

@@ -304,7 +304,7 @@ fn assert_versioned_loop_lowered(ir: &str, what: &str) {
             "{what}: legacy tier remains `{label}`"
         );
     }
-    let fast = fast_tier_text(&ir);
+    let fast = fast_tier_text(ir);
     assert!(
         fast.contains("load double")
             && fast.contains("fadd double")

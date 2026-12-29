@@ -234,11 +234,11 @@ pub(crate) unsafe fn bind_node_sqlite_params(
     let args = node_args_from_array(args_arr);
     let mut positional_start = 0usize;
     let mut named_params: Option<f64> = None;
-    if let Some(first) = args.first().copied() {
-        if is_named_parameter_object(first) {
-            named_params = Some(first);
-            positional_start = 1;
-        }
+    if let Some(first) = args.first().copied()
+        && is_named_parameter_object(first)
+    {
+        named_params = Some(first);
+        positional_start = 1;
     }
 
     let param_count = ffi::sqlite3_bind_parameter_count(raw_stmt);
@@ -271,15 +271,14 @@ pub(crate) unsafe fn bind_node_sqlite_params(
                     continue;
                 };
                 let bare = strip_sqlite_parameter_prefix(&key).to_string();
-                if allow_bare {
-                    if let Some(fulls) = bare_names.get(&bare) {
-                        if fulls.len() > 1 {
-                            return Err(BindError::InvalidState(format!(
-                                "Cannot create bare named parameter '{}' because of conflicting names '{}' and '{}'.",
-                                bare, fulls[0], fulls[1]
-                            )));
-                        }
-                    }
+                if allow_bare
+                    && let Some(fulls) = bare_names.get(&bare)
+                    && fulls.len() > 1
+                {
+                    return Err(BindError::InvalidState(format!(
+                        "Cannot create bare named parameter '{}' because of conflicting names '{}' and '{}'.",
+                        bare, fulls[0], fulls[1]
+                    )));
                 }
                 let index = if has_sqlite_parameter_prefix(&key) {
                     named_indices.get(&key).copied()

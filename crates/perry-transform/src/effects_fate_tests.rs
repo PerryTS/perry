@@ -47,10 +47,10 @@ impl FateProof for TestProof {
         None
     }
     fn targets(&self, func: FnKey, callee: &Expr) -> Option<(Vec<FnKey>, Proof)> {
-        if let Expr::PropertyGet { property, .. } = callee {
-            if let Some((_, f)) = self.methods.iter().find(|(k, _)| k == property) {
-                return Some((vec![u64::from(*f)], Proof::Proven));
-            }
+        if let Expr::PropertyGet { property, .. } = callee
+            && let Some((_, f)) = self.methods.iter().find(|(k, _)| k == property)
+        {
+            return Some((vec![u64::from(*f)], Proof::Proven));
         }
         direct_target(func, callee)
     }

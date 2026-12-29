@@ -15,7 +15,7 @@ struct SheetState {
 
 thread_local! {
     static SHEETS: RefCell<HashMap<i64, SheetState>> = RefCell::new(HashMap::new());
-    static NEXT_SHEET_ID: RefCell<i64> = RefCell::new(1);
+    static NEXT_SHEET_ID: RefCell<i64> = const { RefCell::new(1) };
 }
 
 /// Create a sheet whose contents are `body_handle`. #1033: signature is
@@ -57,47 +57,47 @@ pub fn set_body(sheet_handle: i64, widget_handle: i64) {
 pub fn present(sheet_handle: i64) {
     let body = SHEETS.with(|s| s.borrow().get(&sheet_handle).and_then(|st| st.body_handle));
 
-    if let Some(body_handle) = body {
-        if let Some(view_ref) = crate::widgets::get_widget(body_handle) {
-            jni_bridge::with_env(|env| {
-                let _ = jni_bridge::push_local_frame(env, 32);
+    if let Some(body_handle) = body
+        && let Some(view_ref) = crate::widgets::get_widget(body_handle)
+    {
+        jni_bridge::with_env(|env| {
+            let _ = jni_bridge::push_local_frame(env, 32);
 
-                let activity = crate::widgets::get_activity(env);
+            let activity = crate::widgets::get_activity(env);
 
-                // Create Dialog
-                let dialog = env
-                    .new_object(
-                        jni::jni_str!("android/app/Dialog"),
-                        jni::jni_sig!("(Landroid/content/Context;)V"),
-                        &[JValue::Object(&activity)],
-                    )
-                    .expect("Failed to create Dialog");
+            // Create Dialog
+            let dialog = env
+                .new_object(
+                    jni::jni_str!("android/app/Dialog"),
+                    jni::jni_sig!("(Landroid/content/Context;)V"),
+                    &[JValue::Object(&activity)],
+                )
+                .expect("Failed to create Dialog");
 
-                // Set content view
-                let _ = env.call_method(
-                    &dialog,
-                    jni::jni_str!("setContentView"),
-                    jni::jni_sig!("(Landroid/view/View;)V"),
-                    &[JValue::Object(view_ref.as_obj())],
-                );
+            // Set content view
+            let _ = env.call_method(
+                &dialog,
+                jni::jni_str!("setContentView"),
+                jni::jni_sig!("(Landroid/view/View;)V"),
+                &[JValue::Object(view_ref.as_obj())],
+            );
 
-                // Show
-                let _ = env.call_method(&dialog, jni::jni_str!("show"), jni::jni_sig!("()V"), &[]);
+            // Show
+            let _ = env.call_method(&dialog, jni::jni_str!("show"), jni::jni_sig!("()V"), &[]);
 
-                let global =
-                    jni_bridge::new_global_ref(env, dialog).expect("Failed to create global ref");
-                SHEETS.with(|s| {
-                    let mut sheets = s.borrow_mut();
-                    if let Some(state) = sheets.get_mut(&sheet_handle) {
-                        state.dialog_ref = Some(global);
-                    }
-                });
-
-                unsafe {
-                    let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
+            let global =
+                jni_bridge::new_global_ref(env, dialog).expect("Failed to create global ref");
+            SHEETS.with(|s| {
+                let mut sheets = s.borrow_mut();
+                if let Some(state) = sheets.get_mut(&sheet_handle) {
+                    state.dialog_ref = Some(global);
                 }
-            })
-        }
+            });
+
+            unsafe {
+                let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
+            }
+        })
     }
 }
 

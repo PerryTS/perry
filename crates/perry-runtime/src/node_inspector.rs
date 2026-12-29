@@ -211,8 +211,8 @@ fn node_error_value(message: &str, code: &'static str) -> f64 {
 fn node_error(message: &str, code: &'static str) -> crate::error::CoreError {
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
     crate::node_submodules::register_error_code_pub(msg, code);
-    let err = crate::error::CoreError::error(msg);
-    err
+
+    crate::error::CoreError::error(msg)
 }
 
 fn node_type_error_value(message: &str, code: &'static str) -> f64 {
@@ -860,39 +860,39 @@ fn runtime_evaluate(session: f64, expression: &str, params: f64) -> Result<f64, 
         }
         value if value.contains('*') => {
             let parts: Vec<_> = value.split('*').collect();
-            if parts.len() == 2 {
-                if let (Ok(left), Ok(right)) = (
+            if parts.len() == 2
+                && let (Ok(left), Ok(right)) = (
                     parts[0].trim().parse::<f64>(),
                     parts[1].trim().parse::<f64>(),
-                ) {
-                    let result = left * right;
-                    return Ok(evaluate_result(remote(
-                        "number",
-                        &[
-                            ("value", result),
-                            ("description", str_value(&result.to_string())),
-                        ],
-                    )));
-                }
+                )
+            {
+                let result = left * right;
+                return Ok(evaluate_result(remote(
+                    "number",
+                    &[
+                        ("value", result),
+                        ("description", str_value(&result.to_string())),
+                    ],
+                )));
             }
             Ok(evaluate_result_undefined())
         }
         value if value.contains('+') => {
             let parts: Vec<_> = value.split('+').collect();
-            if parts.len() == 2 {
-                if let (Ok(left), Ok(right)) = (
+            if parts.len() == 2
+                && let (Ok(left), Ok(right)) = (
                     parts[0].trim().parse::<f64>(),
                     parts[1].trim().parse::<f64>(),
-                ) {
-                    let result = left + right;
-                    return Ok(evaluate_result(remote(
-                        "number",
-                        &[
-                            ("value", result),
-                            ("description", str_value(&result.to_string())),
-                        ],
-                    )));
-                }
+                )
+            {
+                let result = left + right;
+                return Ok(evaluate_result(remote(
+                    "number",
+                    &[
+                        ("value", result),
+                        ("description", str_value(&result.to_string())),
+                    ],
+                )));
             }
             Ok(evaluate_result_undefined())
         }

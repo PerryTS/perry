@@ -163,10 +163,10 @@ fn lower(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<String> {
     if let Expr::Integer(n) = e {
         return Ok((*n as i32).to_string());
     }
-    if super::rest_fields::is_int32_read(ctx, e) {
-        if let Some(word) = crate::try_lower!(ctx, super::rest_fields::try_lower_i32(ctx, e))? {
-            return Ok(word);
-        }
+    if super::rest_fields::is_int32_read(ctx, e)
+        && let Some(word) = crate::try_lower!(ctx, super::rest_fields::try_lower_i32(ctx, e))?
+    {
+        return Ok(word);
     }
     if let Some(word) = super::int32_shadow::load(ctx, e) {
         return Ok(word);
@@ -174,10 +174,9 @@ fn lower(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<String> {
     if let Expr::Binary {
         op, left, right, ..
     } = e
+        && admitted(ctx, *op, left, right)
     {
-        if admitted(ctx, *op, left, right) {
-            return lower_bitwise(ctx, *op, left, right);
-        }
+        return lower_bitwise(ctx, *op, left, right);
     }
     let value = super::lower_expr(ctx, e)?;
     witness(ctx, &value);

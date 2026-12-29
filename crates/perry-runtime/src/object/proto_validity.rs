@@ -285,12 +285,11 @@ pub(crate) unsafe fn mark_exotic_read_receiver_then(
 /// `obj` is a live heap address, or 0.
 #[inline]
 pub(crate) unsafe fn object_is_exotic_read_receiver(obj: usize) -> bool {
-    if let Some(header) = crate::value::addr_class::try_read_gc_header(obj) {
-        if crate::object_has_meta_word!(header.obj_type)
-            && header._reserved & crate::gc::OBJ_FLAG_ARGUMENTS != 0
-        {
-            return true;
-        }
+    if let Some(header) = crate::value::addr_class::try_read_gc_header(obj)
+        && crate::object_has_meta_word!(header.obj_type)
+        && header._reserved & crate::gc::OBJ_FLAG_ARGUMENTS != 0
+    {
+        return true;
     }
     meta_flag_is_set(obj, crate::object::OBJECT_META_FLAG_EXOTIC_READ_RECEIVER)
 }

@@ -142,36 +142,6 @@ fn take_request_event_listeners(request: &mut ClientRequestHandle, event: &str) 
     take_client_event_listener_entries(listeners)
 }
 
-#[cfg(test)]
-mod listener_order_tests {
-    use super::*;
-
-    #[test]
-    fn mixed_persistent_and_once_listeners_keep_registration_order() {
-        let mut listeners = vec![
-            ClientEventListener::persistent(11),
-            ClientEventListener {
-                callback: 22,
-                raw_wrapper: 222,
-                once: true,
-            },
-            ClientEventListener::persistent(33),
-        ];
-
-        assert_eq!(
-            take_client_event_listener_entries(&mut listeners),
-            vec![11, 22, 33]
-        );
-        assert_eq!(
-            listeners
-                .iter()
-                .map(|listener| listener.callback)
-                .collect::<Vec<_>>(),
-            vec![11, 33]
-        );
-    }
-}
-
 /// Call the listeners of one event the client emits, in order. A throw is an
 /// uncaught exception, and the listeners after it are not called, as in an
 /// `emit` out of a socket callback; the exchange goes on in the caller. The
@@ -950,4 +920,34 @@ pub(crate) unsafe fn handle_informational_event(
 pub(crate) fn request_gone(request_handle: Handle) -> bool {
     get_handle::<ClientRequestHandle>(request_handle)
         .is_none_or(|req| req.close_emitted || req.surface.destroyed)
+}
+
+#[cfg(test)]
+mod listener_order_tests {
+    use super::*;
+
+    #[test]
+    fn mixed_persistent_and_once_listeners_keep_registration_order() {
+        let mut listeners = vec![
+            ClientEventListener::persistent(11),
+            ClientEventListener {
+                callback: 22,
+                raw_wrapper: 222,
+                once: true,
+            },
+            ClientEventListener::persistent(33),
+        ];
+
+        assert_eq!(
+            take_client_event_listener_entries(&mut listeners),
+            vec![11, 22, 33]
+        );
+        assert_eq!(
+            listeners
+                .iter()
+                .map(|listener| listener.callback)
+                .collect::<Vec<_>>(),
+            vec![11, 33]
+        );
+    }
 }

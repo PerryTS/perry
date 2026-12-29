@@ -41,10 +41,10 @@ pub fn resolve_entry_file(input: Option<&Path>) -> Result<PathBuf> {
     };
 
     // Try perry.toml
-    if let Some(entry) = read_perry_toml_entry(project_dir) {
-        if entry.exists() {
-            return Ok(entry);
-        }
+    if let Some(entry) = read_perry_toml_entry(project_dir)
+        && entry.exists()
+    {
+        return Ok(entry);
     }
 
     // Fallback: src/main.ts, then main.ts
@@ -67,11 +67,11 @@ fn read_perry_toml_entry(project_dir: &Path) -> Option<PathBuf> {
     let toml_str = std::fs::read_to_string(project_dir.join("perry.toml")).ok()?;
     for line in toml_str.lines() {
         let trimmed = line.trim();
-        if trimmed.starts_with("entry") {
-            if let Some(eq_pos) = trimmed.find('=') {
-                let value = trimmed[eq_pos + 1..].trim().trim_matches('"');
-                return Some(project_dir.join(value));
-            }
+        if trimmed.starts_with("entry")
+            && let Some(eq_pos) = trimmed.find('=')
+        {
+            let value = trimmed[eq_pos + 1..].trim().trim_matches('"');
+            return Some(project_dir.join(value));
         }
     }
     None

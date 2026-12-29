@@ -93,7 +93,7 @@ mod tests {
 
     #[test]
     fn context_setters_paint_srgb() {
-        let [r, g, b, a] = CYAN;
+        let [_r, _g, _b, _a] = CYAN;
         let rect = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(1.0, 1.0));
         let color = CgColor::new(CYAN);
         let expected = paint(|ctx| unsafe {

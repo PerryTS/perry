@@ -193,7 +193,7 @@ fn drift<T: SortWord>(
     }
     // Powersort node depth of the boundary between two runs: the first bit
     // in which the scaled midpoints of the runs differ.
-    let scale = ((1u64 << 62) + len as u64 - 1) / len as u64;
+    let scale = (1u64 << 62).div_ceil(len as u64);
     let depth = |left: usize, mid: usize, right: usize| {
         let x = (left + mid) as u64;
         let y = (mid + right) as u64;
@@ -203,7 +203,7 @@ fn drift<T: SortWord>(
         (len - len / 2).min(64)
     } else {
         // 2^(ceil(log2 n) / 2), then one Newton step towards sqrt(n).
-        let shift = (1 + (len | 1).ilog2()) / 2;
+        let shift = (len | 1).ilog2().div_ceil(2);
         ((1 << shift) + (len >> shift)) / 2
     };
     // Depths on the stack strictly increase and are below 64, so 66 entries

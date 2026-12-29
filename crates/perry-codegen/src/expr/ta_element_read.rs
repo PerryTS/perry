@@ -219,7 +219,7 @@ pub(crate) fn prepare_loop_accesses(ctx: &mut FnCtx<'_>, body: &[perry_hir::Stmt
         }
         let Some(kind) = receiver_kind(ctx, &Expr::LocalGet(id)).or_else(|| {
             (!ctx.reassigned_locals.contains(&id)
-                && !ctx.receiver_descriptors.contains_buffer_view(&id)
+                && !ctx.receiver_descriptors.contains_buffer_view(id)
                 && super::u8_buffer_read::u8_inline_read_enabled()
                 && declared.get(&id).is_some_and(byte_type))
             .then_some(1)
@@ -359,12 +359,11 @@ pub(crate) fn try_lower_want(
     // R-TA-SITE-DECL: the facts prove every receiver value of this site an
     // owner of one kind: the single proven path (no hoisted twin, no owner
     // test) replaces this declaration-selected tier.
-    if super::typed_element::taken_site_kind(ctx, element_offset).is_some() {
-        if let Some(read) =
+    if super::typed_element::taken_site_kind(ctx, element_offset).is_some()
+        && let Some(read) =
             super::typed_element::try_lower_read_want(ctx, object, index, element_offset, want)?
-        {
-            return Ok(Some(read));
-        }
+    {
+        return Ok(Some(read));
     }
     let Some(kind) = receiver_kind(ctx, object) else {
         return Ok(None);
@@ -552,7 +551,7 @@ fn emit_admission(
     let width: u32 = match kind {
         0 | 1 | 8 => 1,
         2 | 3 | 11 => 2,
-        4 | 5 | 6 => 4,
+        4..=6 => 4,
         _ => 8,
     };
     let off = ctx
@@ -783,7 +782,7 @@ pub(crate) fn emit_element(
     let ty = match kind {
         0 | 1 | 8 => I8,
         2 | 3 | 11 => I16,
-        4 | 5 | 6 => I32,
+        4..=6 => I32,
         _ => I64,
     };
     let lane = super::byte_cell::lane_load(blk, mem, ty, ptr);
@@ -930,7 +929,8 @@ mod tests {
                     .find(|l| l.contains("; bytes.hoist.roots "))
                     .expect("one owner/receiver hoist");
                 let roots = crate::testing::root_slots::bound_slots(body);
-                for field in ["receiver="] {
+                {
+                    let field = "receiver=";
                     let slot = marker
                         .split(field)
                         .nth(1)

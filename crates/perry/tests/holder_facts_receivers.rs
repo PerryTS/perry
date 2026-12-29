@@ -353,7 +353,8 @@ console.log(acc);
 #[test]
 fn a_field_of_one_class_is_a_proven_receiver() {
     let (w, _d) = both(&[("main.ts", SINGLE)], "508500");
-    for b in [&w] {
+    {
+        let b = &w;
         assert!(b.field_receiver_elisions("step") > 0, "{}", b.elisions);
         let ir = b.ir("main");
         assert_no_probe(&ir, "perry_method_main_ts__Sched__step");
@@ -367,7 +368,8 @@ fn a_field_of_one_class_is_a_proven_receiver() {
 #[test]
 fn a_field_of_a_union_of_classes_switches_over_them() {
     let (w, _d) = both(&[("main.ts", UNION)], "1005997");
-    for b in [&w] {
+    {
+        let b = &w;
         assert!(b.field_receiver_elisions("step") > 0, "{}", b.elisions);
         let ir = b.ir("main");
         let step = body(&ir, "perry_method_main_ts__Sched__step");
@@ -386,7 +388,8 @@ fn a_field_of_a_union_of_classes_switches_over_them() {
 #[test]
 fn a_nullable_field_keeps_the_receiver_test() {
     let (w, _d) = both(&[("main.ts", NULLABLE)], "true\n1498500");
-    for b in [&w] {
+    {
+        let b = &w;
         assert!(
             b.elisions.lines().any(|l| l.contains("__Sched__step")
                 && l.contains("recv=field current ")
@@ -407,7 +410,8 @@ fn a_nullable_field_keeps_the_receiver_test() {
 #[test]
 fn a_field_written_top_has_no_fact() {
     let (w, _d) = both(&[("main.ts", TOP)], "81\n1005000");
-    for b in [&w] {
+    {
+        let b = &w;
         // The guard's input held: the field is ⊤ in the facts.
         assert!(
             b.facts
@@ -426,7 +430,8 @@ fn a_field_written_top_has_no_fact() {
 #[test]
 fn a_function_in_the_field_has_no_fact() {
     let (w, _d) = both(&[("main.ts", FUNC)], "1005015");
-    for b in [&w] {
+    {
+        let b = &w;
         assert!(b.field_elisions("stepOk", "ok") > 0, "{}", b.elisions);
         assert_eq!(b.field_receiver_elisions("step"), 0, "{}", b.elisions);
         assert_probe(&b.ir("main"), "perry_method_main_ts__Sched__step");
@@ -438,7 +443,8 @@ fn a_function_in_the_field_has_no_fact() {
 #[test]
 fn interpreted_code_leaves_no_fact() {
     let (w, _d) = both(&[("main.ts", INTERP)], "505502");
-    for b in [&w] {
+    {
+        let b = &w;
         assert_eq!(b.field_receiver_elisions("step"), 0, "{}", b.elisions);
     }
 }
@@ -448,7 +454,8 @@ fn a_declared_field_observed_before_the_constructor_assigns_it_is_nullable() {
     // `current: Task;` is declared: the key exists (undefined) from the
     // start, so a read before the assignment sees undefined: nullable.
     let (w, _d) = both(&[("main.ts", EARLY)], "505500\ntrue");
-    for b in [&w] {
+    {
+        let b = &w;
         assert!(
             b.elisions.lines().any(|l| l.contains("__Sched__step")
                 && l.contains("recv=field current ")
@@ -472,7 +479,8 @@ fn a_reserved_key_gives_no_field_class_fact() {
     // be read unset (reserved: known slot, presence unknown, the read goes on
     // to the prototype chain). No read of it is a proven receiver.
     let (w, _d) = both(&[("main.js", RESERVED)], "505500\ntrue");
-    for b in [&w] {
+    {
+        let b = &w;
         assert!(
             !b.elisions
                 .lines()
@@ -491,10 +499,12 @@ fn another_modules_writer_is_in_the_field_classes() {
         ("other.ts", XMOD_OTHER),
     ];
     let (w, _d) = both(&files, "4424156");
-    for b in [&w] {
+    {
+        let b = &w;
         assert!(b.field_elisions("stepOk", "ok") > 0, "{}", b.elisions);
     }
-    for b in [&w] {
+    {
+        let b = &w;
         assert!(
             !b.elisions
                 .lines()

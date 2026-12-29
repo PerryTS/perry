@@ -290,17 +290,16 @@ pub(super) fn expr_preserves_array_length(
             // we accept, and only under a strict `i < arr.length`
             // guard. With `i <= arr.length`, `i == length` can extend
             // the array and invalidate a hoisted length.
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if aliases.local_may_be(ctx, arr_id, *id) {
-                    if has_strict_bound {
-                        if let Expr::LocalGet(idx_id) = index.as_ref() {
-                            if *idx_id == bounded_idx_id {
-                                return walk(value);
-                            }
-                        }
-                    }
-                    return false;
+            if let Expr::LocalGet(id) = object.as_ref()
+                && aliases.local_may_be(ctx, arr_id, *id)
+            {
+                if has_strict_bound
+                    && let Expr::LocalGet(idx_id) = index.as_ref()
+                    && *idx_id == bounded_idx_id
+                {
+                    return walk(value);
                 }
+                return false;
             }
             !aliases.store_may_reach(ctx, arr_id, object)
                 && walk(object)
@@ -317,12 +316,13 @@ pub(super) fn expr_preserves_array_length(
             let target_is_arr = matches!(target.as_ref(), Expr::LocalGet(id) if aliases.local_may_be(ctx, arr_id, *id));
             let receiver_is_arr = matches!(receiver.as_ref(), Expr::LocalGet(id) if aliases.local_may_be(ctx, arr_id, *id));
             if target_is_arr || receiver_is_arr {
-                if target_is_arr && receiver_is_arr && has_strict_bound {
-                    if let Expr::LocalGet(idx_id) = key.as_ref() {
-                        if *idx_id == bounded_idx_id {
-                            return walk(value);
-                        }
-                    }
+                if target_is_arr
+                    && receiver_is_arr
+                    && has_strict_bound
+                    && let Expr::LocalGet(idx_id) = key.as_ref()
+                    && *idx_id == bounded_idx_id
+                {
+                    return walk(value);
                 }
                 return false;
             }

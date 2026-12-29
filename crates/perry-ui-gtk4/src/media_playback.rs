@@ -145,10 +145,10 @@ impl NativePlayer {
         let Some(position) = self.pipeline.query_position::<gstreamer::ClockTime>() else {
             return;
         };
-        if let Some(rate) = self.next_rate.take() {
-            if self.seek_at_rate(position, rate) {
-                self.rate.set(rate);
-            }
+        if let Some(rate) = self.next_rate.take()
+            && self.seek_at_rate(position, rate)
+        {
+            self.rate.set(rate);
         }
     }
 }

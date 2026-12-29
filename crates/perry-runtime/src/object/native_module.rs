@@ -495,16 +495,16 @@ pub(crate) fn native_namespace_user_value(module: &str, prop: &str) -> Option<f6
     if !native_namespace_member_written(module, namespace, prop) {
         return None;
     }
-    if let Some(bits) = namespace {
-        if let Some(value) = unsafe {
+    if let Some(bits) = namespace
+        && let Some(value) = unsafe {
             super::field_get_set::own_accessor_get_by_bytes(
                 (bits & crate::value::POINTER_MASK) as *const ObjectHeader,
                 prop.as_bytes(),
                 f64::from_bits(bits),
             )
-        } {
-            return Some(f64::from_bits(value.bits()));
         }
+    {
+        return Some(f64::from_bits(value.bits()));
     }
     if let Some(value) = native_namespace_prop_override_get(module, prop) {
         return Some(value);
@@ -1348,10 +1348,10 @@ unsafe fn installed_property_by_name(
     // `vt_get_own_field`, which the generic object-by-name read path uses; the
     // codegen `NativeModuleRef` fast-path landed here without consulting the
     // side-table, so writes via `PutValueSet` didn't round-trip on reads.
-    if consult_overrides {
-        if let Some(value) = native_namespace_user_value(module_name, property_name) {
-            return value;
-        }
+    if consult_overrides
+        && let Some(value) = native_namespace_user_value(module_name, property_name)
+    {
+        return value;
     }
     if module_name == "process.namespace" && property_name == "default" {
         return cjs_default_export_value("process")
@@ -1365,10 +1365,10 @@ unsafe fn installed_property_by_name(
     if native_namespace_member_absent(module_name, property_name) {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
-    if matches!(module_name, "process" | "process.default") {
-        if let Some(value) = crate::process::process_ipc_property(property_name) {
-            return value;
-        }
+    if matches!(module_name, "process" | "process.default")
+        && let Some(value) = crate::process::process_ipc_property(property_name)
+    {
+        return value;
     }
     if matches!(module_name, "perf_hooks" | "perf_hooks.default") && property_name == "constants" {
         // Its OWN tag. Sharing the `perf_hooks` tag made every read of the
@@ -1459,15 +1459,15 @@ unsafe fn installed_property_by_name(
             _ => {}
         }
     }
-    if module_name == "crypto.webcrypto" {
-        if let Some(value) = super::global_this::webcrypto_method_value(property_name) {
-            return value;
-        }
+    if module_name == "crypto.webcrypto"
+        && let Some(value) = super::global_this::webcrypto_method_value(property_name)
+    {
+        return value;
     }
-    if module_name == "crypto.subtle" {
-        if let Some(value) = super::global_this::subtle_crypto_method_value(property_name) {
-            return value;
-        }
+    if module_name == "crypto.subtle"
+        && let Some(value) = super::global_this::subtle_crypto_method_value(property_name)
+    {
+        return value;
     }
 
     // #3687: `node:cluster` is a singleton EventEmitter. Its EventEmitter
@@ -1545,10 +1545,8 @@ fn export_value_of(module: &str, property: &str, observe_namespace_writes: bool)
         || (observe_namespace_writes
             && matches!(module, "process" | "process.namespace" | "process.default")
             && property == "title");
-    if !live {
-        if let Some(value) = native_esm_export_cell(module, property) {
-            return value;
-        }
+    if !live && let Some(value) = native_esm_export_cell(module, property) {
+        return value;
     }
     let value = unsafe {
         native_module_property_by_name_impl(
@@ -1730,15 +1728,15 @@ pub extern "C" fn js_native_module_bind_method(
     let namespace = scope.root_nanbox_f64(namespace_obj);
     let module_name = unsafe { get_module_name_from_namespace(namespace.get_nanbox_f64()) };
 
-    if module_name == "crypto.webcrypto" {
-        if let Some(value) = super::global_this::webcrypto_method_value(property_name) {
-            return value;
-        }
+    if module_name == "crypto.webcrypto"
+        && let Some(value) = super::global_this::webcrypto_method_value(property_name)
+    {
+        return value;
     }
-    if module_name == "crypto.subtle" {
-        if let Some(value) = super::global_this::subtle_crypto_method_value(property_name) {
-            return value;
-        }
+    if module_name == "crypto.subtle"
+        && let Some(value) = super::global_this::subtle_crypto_method_value(property_name)
+    {
+        return value;
     }
 
     // Check for known constant properties first

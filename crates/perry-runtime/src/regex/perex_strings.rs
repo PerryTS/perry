@@ -284,13 +284,13 @@ impl<'a, 's> SpanCopies<'a, 's> {
         budget: &mut Budget,
     ) -> Result<f64, EngineError> {
         let span = Span::new(start, end).ok_or(EngineError::InvalidSpan)?;
-        if let Some(subject) = self.ascii {
-            if let Some(value) = short_ascii_span(subject, span, budget)? {
-                // The scalar value owns its bytes before a poll may move the
-                // subject. Keep the same piece stride as heap copies.
-                self.stride.tick(span.len())?;
-                return Ok(value);
-            }
+        if let Some(subject) = self.ascii
+            && let Some(value) = short_ascii_span(subject, span, budget)?
+        {
+            // The scalar value owns its bytes before a poll may move the
+            // subject. Keep the same piece stride as heap copies.
+            self.stride.tick(span.len())?;
+            return Ok(value);
         }
         self.copy(start, end, budget)
             .map(|text| crate::value::js_nanbox_string(text as i64))
@@ -384,11 +384,12 @@ pub(super) fn copy_span_value_near(
     quantum: usize,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
 ) -> Result<f64, EngineError> {
-    if span.len() <= max_output_bytes && quantum != 0 {
-        if let Some(value) = short_ascii_span(subject, span, budget)? {
-            poll()?;
-            return Ok(value);
-        }
+    if span.len() <= max_output_bytes
+        && quantum != 0
+        && let Some(value) = short_ascii_span(subject, span, budget)?
+    {
+        poll()?;
+        return Ok(value);
     }
     copy_span_near(subject, span, near, budget, max_output_bytes, quantum, poll)
         .map(|text| crate::value::js_nanbox_string(text as i64))

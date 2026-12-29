@@ -1437,12 +1437,12 @@ impl ShapeTable {
         let banded = band
             .map(|band| band.family_nodes)
             .filter(|nodes| nodes[0] != 0);
-        if let Some(nodes) = banded {
-            if keys.node() != nodes[0] || ctor_keys.node() != nodes[1] {
-                crate::object::canonical_keys::broken_seed_image(
-                    "the function family key lists are not on the band's family nodes",
-                );
-            }
+        if let Some(nodes) = banded
+            && (keys.node() != nodes[0] || ctor_keys.node() != nodes[1])
+        {
+            crate::object::canonical_keys::broken_seed_image(
+                "the function family key lists are not on the band's family nodes",
+            );
         }
         let verify = banded.is_some() && crate::object::canonical_keys::seed_image_verifies();
         let mut inner = self.inner.borrow_mut();
@@ -1452,12 +1452,10 @@ impl ShapeTable {
             let keys = if ctor { ctor_keys } else { keys };
             if banded.is_some() {
                 let keyed = row.summary | perry_abi::builtin_records::family_keys_summary(ctor);
-                if verify {
-                    if let Some(what) = keyed_family_differs(&inner, row, keys, keyed) {
-                        crate::object::canonical_keys::broken_seed_image(&format!(
-                            "a band-keyed family record differs from the computed one: {what}"
-                        ));
-                    }
+                if verify && let Some(what) = keyed_family_differs(&inner, row, keys, keyed) {
+                    crate::object::canonical_keys::broken_seed_image(&format!(
+                        "a band-keyed family record differs from the computed one: {what}"
+                    ));
                 }
                 self.key_banded_function_shape(&mut inner, row, keys, keyed);
             } else {
@@ -1686,10 +1684,10 @@ const _: () = assert!(SHAPE_ID_KIND_MIXED << SHAPE_ID_KIND_SHIFT == SHAPE_ID_KIN
 /// One granule of each kind.
 const SHAPE_ID_KIND_GROUP: u32 = 4 << SHAPE_ID_KIND_SHIFT;
 const _: () = assert!(STATIC_SHAPE_ID_END - SHAPE_ID_BASE <= 1 << SHAPE_ID_KIND_SHIFT);
-const _: () = assert!(SHAPE_ID_BASE % SHAPE_ID_KIND_GROUP == 0);
-const _: () = assert!(SITE_SHAPE_ID_END % SHAPE_ID_KIND_GROUP == 0);
-const _: () = assert!(EXOTIC_SHAPE_ID_BASE % SHAPE_ID_KIND_GROUP == 0);
-const _: () = assert!(SHAPE_ID_END % SHAPE_ID_KIND_GROUP == 0);
+const _: () = assert!(SHAPE_ID_BASE.is_multiple_of(SHAPE_ID_KIND_GROUP));
+const _: () = assert!(SITE_SHAPE_ID_END.is_multiple_of(SHAPE_ID_KIND_GROUP));
+const _: () = assert!(EXOTIC_SHAPE_ID_BASE.is_multiple_of(SHAPE_ID_KIND_GROUP));
+const _: () = assert!(SHAPE_ID_END.is_multiple_of(SHAPE_ID_KIND_GROUP));
 
 /// May ShapeId `id` hold a record of identity `proto_id`? The id's kind is
 /// the identity's for every kind a reader trusts without the record (plain,
@@ -2157,7 +2155,7 @@ pub(crate) fn shape_descriptor_kind_twin(
         d.proto_id,
         d.summary,
         d.rep,
-        &d.brands().to_vec(),
+        d.brands(),
         // A twin re-kinds an existing record: never a static-id request.
         None,
         d.integrity_flags,
@@ -4470,11 +4468,11 @@ pub(crate) unsafe fn publish_object_live_slot_count_rep(
         return LayoutWord(0);
     }
     let predecessor = object_shape_descriptor(obj);
-    if let Some(current) = predecessor {
-        if current.live_inline_slot_count == live_inline_slot_count {
-            debug_assert_object_shape_parity(obj);
-            return LayoutWord(object_shape_stamp(obj).0);
-        }
+    if let Some(current) = predecessor
+        && current.live_inline_slot_count == live_inline_slot_count
+    {
+        debug_assert_object_shape_parity(obj);
+        return LayoutWord(object_shape_stamp(obj).0);
     }
     match predecessor {
         // Charter step 5: a bound change moves no slot, so the predecessor's
@@ -4935,10 +4933,7 @@ pub(crate) unsafe fn learn_object_constfn_lanes(
     let mut added = false;
     for slot in 0..lanes {
         let bits = read(slot);
-        let existing = current
-            .constfn_infos()
-            .iter()
-            .find(|i| u32::from(i.slot) == slot);
+        let existing = current.constfn_infos().iter().find(|i| i.slot == slot);
         let info = super::field_rep_store::constfn_store_info(bits);
         match (existing, info) {
             (Some(e), Some(info)) if e.info == info => infos.push(*e),
@@ -6270,10 +6265,10 @@ unsafe fn consult_shape_index(
             continue;
         }
         let v = crate::JSValue::from_bits((*slots.add(i as usize)).to_bits());
-        if let Some(stored) = crate::string::js_string_key_bytes(v, &mut sso) {
-            if stored == key_bytes {
-                found = Some(found.map_or(i, |prev| prev.max(i)));
-            }
+        if let Some(stored) = crate::string::js_string_key_bytes(v, &mut sso)
+            && stored == key_bytes
+        {
+            found = Some(found.map_or(i, |prev| prev.max(i)));
         }
     }
     if let Some(i) = found {

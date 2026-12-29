@@ -1086,10 +1086,11 @@ fn compile_target(
         let result = module_job::compile_module_job(&module_job_env, path, owned_hir, opts);
         // The summary of all failures waits for the last module; a large
         // program reaches it long after this one.
-        if let Err(error) = &result {
-            if codegen_progress_enabled && total_codegen_modules > 1 {
-                eprintln!("[perry] codegen: module {} FAILED: {error}", path.display());
-            }
+        if let Err(error) = &result
+            && codegen_progress_enabled
+            && total_codegen_modules > 1
+        {
+            eprintln!("[perry] codegen: module {} FAILED: {error}", path.display());
         }
         result
     };

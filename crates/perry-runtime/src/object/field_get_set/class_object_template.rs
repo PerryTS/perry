@@ -129,7 +129,7 @@ impl TemplateCell {
     /// The cell at `ptr`, when it is one: non-null, with a length that holds
     /// its fixed words.
     pub(crate) unsafe fn from_ptr(ptr: *const u64) -> Option<Self> {
-        if ptr.is_null() || (ptr as usize) % std::mem::align_of::<AtomicU64>() != 0 {
+        if ptr.is_null() || !(ptr as usize).is_multiple_of(std::mem::align_of::<AtomicU64>()) {
             return None;
         }
         let cell = TemplateCell(ptr as *const AtomicU64);
@@ -549,19 +549,19 @@ fn class_evaluation_object_impl(
 ) -> i64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let parent = scope.root_nanbox_f64(parent);
-    if let (Some(cell), Some((final_shape, fills, has_parent))) = (cell, template) {
-        if has_parent == (parent.get_nanbox_f64().to_bits() != crate::value::TAG_UNDEFINED) {
-            return unsafe {
-                class_object_in_template_shape(
-                    template_class_id,
-                    field_count,
-                    LayoutWord(final_shape),
-                    cell,
-                    fills,
-                    parent.get_nanbox_f64(),
-                )
-            } as i64;
-        }
+    if let (Some(cell), Some((final_shape, fills, has_parent))) = (cell, template)
+        && has_parent == (parent.get_nanbox_f64().to_bits() != crate::value::TAG_UNDEFINED)
+    {
+        return unsafe {
+            class_object_in_template_shape(
+                template_class_id,
+                field_count,
+                LayoutWord(final_shape),
+                cell,
+                fills,
+                parent.get_nanbox_f64(),
+            )
+        } as i64;
     }
     let obj = crate::object::js_object_alloc(template_class_id, field_count);
     // Named while still an ordinary object: an own-key add to a class object
@@ -1233,18 +1233,16 @@ pub(crate) unsafe fn evaluation_chain_lost_method(
     let Some(name) = crate::string::header_str_checked(key) else {
         return false;
     };
-    if let (Some(cell), Some(facts), Some(template)) = (template_cell, template_facts, template) {
-        if let Some(slot) = crate::object::keys_find_slot_by_bytes_resolved(
+    if let (Some(cell), Some(facts), Some(template)) = (template_cell, template_facts, template)
+        && let Some(slot) = crate::object::keys_find_slot_by_bytes_resolved(
             template.keys_view(),
             template.logical_key_count,
             name.as_bytes(),
-        ) {
-            if (slot as usize) < facts.2
-                && matches!(cell.proto_fill(slot as usize), ProtoFill::Method(_))
-            {
-                return true;
-            }
-        }
+        )
+        && (slot as usize) < facts.2
+        && matches!(cell.proto_fill(slot as usize), ProtoFill::Method(_))
+    {
+        return true;
     }
     // Only an existing canonical holder can prove a template-chain method.
     // Building one would re-evaluate a user superclass prototype getter.

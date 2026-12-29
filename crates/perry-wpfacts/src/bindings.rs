@@ -1815,10 +1815,10 @@ pub(crate) fn collect(g: &Gen, verify: bool) -> Vec<ModuleBindings> {
                 continue;
             }
             let params: Vec<_> = f.params.iter().map(|p| p.id).collect();
-            if let [perry_hir::Stmt::Return(Some(e), _)] = f.body.as_slice() {
-                if pure(e, &params) {
-                    out[mi].numeric_functions.push((f.id, params, e.clone()));
-                }
+            if let [perry_hir::Stmt::Return(Some(e), _)] = f.body.as_slice()
+                && pure(e, &params)
+            {
+                out[mi].numeric_functions.push((f.id, params, e.clone()));
             }
         }
     }

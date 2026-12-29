@@ -484,7 +484,7 @@ pub(in crate::builtins) fn bobj_method(
         (
             "BoxedNumber" | "BoxedString" | "BoxedBoolean" | "BoxedSymbol" | "BoxedBigInt",
             Some(n),
-        ) => wrapper_method(m, t, &what, n, call),
+        ) => wrapper_method(m, t, what, n, call),
         ("RegExp", Some(n)) if string_methods::regexp_described(n) => {
             string_methods::regexp_method(m, t, n, call)
         }
@@ -505,14 +505,14 @@ pub(in crate::builtins) fn bobj_method(
         // member its prototype does not own (`onUpdate`, `then`) is
         // `Object.prototype`'s or absent, and the absent call throws before
         // any argument is used.
-        ("URL" | "URLSearchParams", Some(n)) if members::url_inherited(&what, n).is_some() => {
-            let p = members::url_inherited(&what, n).expect("inherited");
+        ("URL" | "URLSearchParams", Some(n)) if members::url_inherited(what, n).is_some() => {
+            let p = members::url_inherited(what, n).expect("inherited");
             realm_born_method(m, t, p, n, call, &format!("argument of {what}.{n}"))
         }
         // A member its chain declares as an accessor or a primitive
         // (`view.length()`): EvaluateCall (13.3.6.2) reads it and calls
         // what the read gave.
-        (_, Some(n)) if members::declared_value_member(&what, n) => {
+        (_, Some(n)) if members::declared_value_member(what, n) => {
             let recv = m.node_l("member-value-receiver");
             let read = m.node_l("member-value");
             let key = Key::Named(m.atom(n));
@@ -529,8 +529,8 @@ pub(in crate::builtins) fn bobj_method(
             m.add_tok(recv, t);
         }
         // The same for a view, a TextEncoder, a TextDecoder and a Timeout.
-        (_, Some(n)) if members::object_proto_inherited(&what, n).is_some() => {
-            let p = members::object_proto_inherited(&what, n).expect("inherited");
+        (_, Some(n)) if members::object_proto_inherited(what, n).is_some() => {
+            let p = members::object_proto_inherited(what, n).expect("inherited");
             realm_born_method(m, t, p, n, call, &format!("argument of {what}.{n}"))
         }
         (
@@ -549,7 +549,7 @@ pub(in crate::builtins) fn bobj_method(
             if what == "RegExp" && regexp_species(n) {
                 regexp_species_constructor(m, t, call);
             }
-            match (&*what, n) {
+            match (what, n) {
                 // 22.2.6.17: the source and the flags, joined.
                 ("RegExp", "toString") => ret_prim(m, call, prim::STR),
                 // B.2.4.1 step 4: RegExpInitialize returns the receiver.
@@ -691,9 +691,9 @@ pub(in crate::builtins) fn bobj_method(
         // for a Date: `Object.prototype.toLocaleString` (20.1.3.5) invokes
         // `this.toString()` and uses no argument.
         ("DataView" | "ArrayBuffer" | "SharedArrayBuffer", Some(n))
-            if members::ownless_inherited(&what, n).is_some() =>
+            if members::ownless_inherited(what, n).is_some() =>
         {
-            let p = members::ownless_inherited(&what, n).expect("inherited");
+            let p = members::ownless_inherited(what, n).expect("inherited");
             realm_born_method(m, t, p, n, call, &format!("argument of {what}.{n}"))
         }
         // A method the buffer's or DataView's prototype chain declares

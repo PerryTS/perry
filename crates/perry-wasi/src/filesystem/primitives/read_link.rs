@@ -27,10 +27,10 @@ pub fn read_link(start: &fs::File, path: &Path) -> io::Result<PathBuf> {
     // absolute paths in any case. However, it is useful to enforce this
     // restriction to avoid leaking information about the host filesystem
     // outside the sandbox.
-    if let Ok(path) = &result {
-        if path.has_root() {
-            return Err(errors::escape_attempt());
-        }
+    if let Ok(path) = &result
+        && path.has_root()
+    {
+        return Err(errors::escape_attempt());
     }
 
     result

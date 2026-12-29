@@ -199,12 +199,11 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // An instance method's own home binding: the class's prototype.
             if let (Expr::LocalGet(id), Expr::String(method), Expr::This) =
                 (home.as_ref(), key.as_ref(), receiver.as_ref())
+                && ctx.method_home_local.map(|(h, _)| h) == Some(*id)
             {
-                if ctx.method_home_local.map(|(h, _)| h) == Some(*id) {
-                    match super_target(ctx, method) {
-                        Ok(target) => return lower_proven_super_call(ctx, method, args, target),
-                        Err(reason) => record_super_site(ctx, method, "super_generic", reason),
-                    }
+                match super_target(ctx, method) {
+                    Ok(target) => return lower_proven_super_call(ctx, method, args, target),
+                    Err(reason) => record_super_site(ctx, method, "super_generic", reason),
                 }
             }
             let name = constant_key(ctx, key);

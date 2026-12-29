@@ -251,12 +251,12 @@ impl InfoExports {
             };
             let symbol = image_info_symbol(&ts, body_start, package)
                 .map_err(|e| format!("{path}: {body}: {e}"))?;
-            if let Some((previous, owner)) = self.0.insert(key, (symbol.clone(), path.into())) {
-                if previous != symbol || owner != path {
-                    return Err(format!(
-                        "{path}: duplicate owning info export {symbol}, previously {previous} at {owner}"
-                    ));
-                }
+            if let Some((previous, owner)) = self.0.insert(key, (symbol.clone(), path.into()))
+                && (previous != symbol || owner != path)
+            {
+                return Err(format!(
+                    "{path}: duplicate owning info export {symbol}, previously {previous} at {owner}"
+                ));
             }
         }
         Ok(())

@@ -493,15 +493,15 @@ fn async_from_sync_call_raw(iter: f64, method: &[u8], args: &[f64]) -> Result<Op
             }
         }
     });
-    let result = match outcome {
+
+    match outcome {
         Some(value) => Ok(Some(value)),
         None => {
             let exc = crate::exception::js_get_exception();
             crate::exception::js_clear_exception();
             Err(exc)
         }
-    };
-    result
+    }
 }
 
 /// Invoke a pre-fetched method value with `this` = `iter`. Mirrors
@@ -536,15 +536,15 @@ fn async_from_sync_call_cached_raw(
             )
         }
     });
-    let result = match outcome {
+
+    match outcome {
         Some(value) => Ok(Some(value)),
         None => {
             let exc = crate::exception::js_get_exception();
             crate::exception::js_clear_exception();
             Err(exc)
         }
-    };
-    result
+    }
 }
 
 fn async_from_sync_close(iter: f64) {

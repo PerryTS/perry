@@ -48,7 +48,7 @@ pub(crate) fn is_jni_crate_symbol(sym: &str) -> bool {
             let next = sym[at + ident.len()..].chars().next();
             // `3jni` must not be the head of `7jni_sys` or a longer ident run.
             matches!(prev, Some('C') | Some('_'))
-                && next.map_or(true, |c| !c.is_ascii_lowercase() && c != '_')
+                && next.is_none_or(|c| !c.is_ascii_lowercase() && c != '_')
         })
     })
 }
@@ -101,7 +101,7 @@ fn try_localize(stdlib_lib: &Path, tool_dir: Option<&Path>) -> Result<PathBuf> {
         .and_then(|f| f.to_str())
         .unwrap_or("libperry_stdlib.a");
     let tmp = strip_tmp_base();
-    std::fs::create_dir_all(&tmp)?;
+    std::fs::create_dir_all(tmp)?;
     let list = tmp.join(format!("_{lib_name}_jni_localize.txt"));
     let out_lib = tmp.join(format!("_{lib_name}_jni_localized.a"));
     std::fs::write(&list, syms.join("\n"))?;

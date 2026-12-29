@@ -192,15 +192,13 @@ fn input(source: Option<f64>, proto: f64, opts: f64, previous: Option<Birth>) ->
         if !plain_chain(proto.to_bits(), FIELDS, true) {
             return None;
         }
-        if let Some(s) = source {
-            if !unsafe { plain_fields(object_ptr_from_value(s)?, FIELDS, true) } {
-                return None;
-            }
+        if let Some(s) = source
+            && !unsafe { plain_fields(object_ptr_from_value(s)?, FIELDS, true) }
+        {
+            return None;
         }
-        if options != LayoutWord(0) {
-            if !plain_chain(opts.to_bits(), OPTIONS, false) {
-                return None;
-            }
+        if options != LayoutWord(0) && !plain_chain(opts.to_bits(), OPTIONS, false) {
+            return None;
         }
     }
     // Abort attachment can call user hooks before the body finishes. It must
@@ -248,13 +246,11 @@ fn proven_data_value(
     key: crate::runtime_state_key::NamedStateKey,
 ) -> f64 {
     let _no_move = crate::gc::GcSuppressScope::new();
-    if let Some(source) = source {
-        if let Some(obj) = crate::object::field_get_set::runtime_read_site::object_receiver(source)
-        {
-            if let Some(value) = unsafe { key.read_own(obj) } {
-                return value;
-            }
-        }
+    if let Some(source) = source
+        && let Some(obj) = crate::object::field_get_set::runtime_read_site::object_receiver(source)
+        && let Some(value) = unsafe { key.read_own(obj) }
+    {
+        return value;
     }
     let mut bits = proto.to_bits();
     for _ in 0..8 {
@@ -345,24 +341,24 @@ fn begin(
         opts.get_nanbox_f64(),
         previous,
     )?;
-    if let Some(b) = previous.filter(|b| matches_input(b.input, proof)) {
-        if let Some(shape) = crate::object::shapes::shape_descriptor_for_word(b.shape) {
-            let obj = object_ptr_from_value(stream.get_nanbox_f64()).unwrap();
-            if unsafe {
-                crate::object::shapes::install_cached_object_shape_transition(
-                    obj,
-                    proof.source,
-                    b.shape,
-                    shape.keys_view(),
-                )
-            } {
-                crate::object::reserve_object_spill(obj as usize, b.count);
-                seed_new_count(
-                    stream.get_nanbox_f64(),
-                    proto.get_nanbox_f64(),
-                    Some(proof.source),
-                );
-            }
+    if let Some(b) = previous.filter(|b| matches_input(b.input, proof))
+        && let Some(shape) = crate::object::shapes::shape_descriptor_for_word(b.shape)
+    {
+        let obj = object_ptr_from_value(stream.get_nanbox_f64()).unwrap();
+        if unsafe {
+            crate::object::shapes::install_cached_object_shape_transition(
+                obj,
+                proof.source,
+                b.shape,
+                shape.keys_view(),
+            )
+        } {
+            crate::object::reserve_object_spill(obj as usize, b.count);
+            seed_new_count(
+                stream.get_nanbox_f64(),
+                proto.get_nanbox_f64(),
+                Some(proof.source),
+            );
         }
     }
     Some(proof)

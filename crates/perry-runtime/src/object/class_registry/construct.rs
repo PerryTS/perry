@@ -265,12 +265,11 @@ pub(super) unsafe fn construct_function_impl(
         {
             return value;
         }
-        if module == "perf_hooks" {
-            if let Some(result) =
+        if module == "perf_hooks"
+            && let Some(result) =
                 crate::perf_hook_slots::construct_perf_hooks_class(&method, args_ptr, args_len)
-            {
-                return result;
-            }
+        {
+            return result;
         }
         if module == "perf_histogram"
             && matches!(method.as_str(), "RecordableHistogram" | "ELDHistogram")
@@ -297,10 +296,10 @@ pub(super) unsafe fn construct_function_impl(
         // unimported module's constructors are referenced only via that install
         // symbol, so they dead-strip. `None` falls through to the dynamic-
         // dispatch ctors below (http/events/zlib) and the global-name match.
-        if let Some(ctor) = crate::object::nm_ctor_lookup(&module) {
-            if let Some(result) = ctor(&module, &method, args_ptr, args_len) {
-                return result;
-            }
+        if let Some(ctor) = crate::object::nm_ctor_lookup(&module)
+            && let Some(result) = ctor(&module, &method, args_ptr, args_len)
+        {
+            return result;
         }
         // #4904: `new http.Agent(opts)` / `new http.ClientRequest(opts)` /
         // `new http.IncomingMessage(socket)` / `new http.ServerResponse(req)`
@@ -1298,13 +1297,12 @@ unsafe fn new_function_construct_with_new_target_impl(
     // is called, and its state goes onto the instance.
     if let Some((module, method)) =
         bound_native_callable_module_and_method(func_handle.get_nanbox_f64())
+        && module == "v8"
     {
-        if module == "v8" {
-            let instance = nt_scope.root_nanbox_f64(nan_boxed);
-            let args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
-            if crate::object::nm_v8_subclass_init(&method, nan_boxed, args.as_ptr(), args.len()) {
-                return instance.get_nanbox_f64();
-            }
+        let instance = nt_scope.root_nanbox_f64(nan_boxed);
+        let args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
+        if crate::object::nm_v8_subclass_init(&method, nan_boxed, args.as_ptr(), args.len()) {
+            return instance.get_nanbox_f64();
         }
     }
 

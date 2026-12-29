@@ -204,11 +204,8 @@ fn observe_pointer(addr: usize) {
     }
 
     let tracked = unsafe { crate::value::addr_class::try_read_tracked_gc_header(addr) };
-    if tracked.is_none() {
-        if crate::symbol::is_registered_symbol(addr) {
-            mark_old(ReceiverReprFamily::SymbolGlobal);
-        }
-        return;
+    if tracked.is_none() && crate::symbol::is_registered_symbol(addr) {
+        mark_old(ReceiverReprFamily::SymbolGlobal);
     }
 
     // Debug-only trust-the-tag audit. The ownership-derived header makes the
@@ -228,7 +225,7 @@ fn observe_pointer(addr: usize) {
 #[inline]
 fn maybe_dump() {
     let event = EVENTS.fetch_add(1, Ordering::Relaxed);
-    if event != 0 && event % SNAPSHOT_EVERY != 0 {
+    if event != 0 && !event.is_multiple_of(SNAPSHOT_EVERY) {
         return;
     }
     let mut last = LAST_DUMP.lock().unwrap();

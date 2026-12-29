@@ -405,7 +405,7 @@ pub(super) fn prepare_from_raw(
             &source,
             inputs.compile_packages,
             canonical.parent().unwrap_or_else(|| Path::new(".")),
-            &canonical,
+            canonical,
             inputs.bunfs_root,
             !was_cjs_wrapped,
         )
@@ -1035,10 +1035,10 @@ impl SourcePrefetch {
                     if state.finished {
                         return;
                     }
-                    if state.ready_bytes <= READY_BYTES_LIMIT {
-                        if let Some(next) = state.next() {
-                            break next;
-                        }
+                    if state.ready_bytes <= READY_BYTES_LIMIT
+                        && let Some(next) = state.next()
+                    {
+                        break next;
                     }
                     state = self
                         .changed

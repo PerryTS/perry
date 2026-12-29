@@ -352,7 +352,7 @@ fn set_int32_param_without_native_i32_proof_uses_generic_helpers() {
     }
     let entry_ir = function_ir_section(&ir, symbol);
     assert!(
-        guards_i32_arg(&entry_ir)
+        guards_i32_arg(entry_ir)
             && entry_ir.contains(&format!("@{symbol}$spec_i32(i32 "))
             && entry_ir.contains(&format!("@{symbol}$generic(double ")),
         "the public entry must guard before the clone and keep the generic fallback:\n{entry_ir}"

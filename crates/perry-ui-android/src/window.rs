@@ -88,51 +88,51 @@ pub extern "C" fn show(window_handle: i64) {
             .unwrap_or((None, String::new()))
     });
 
-    if let Some(body_handle) = body {
-        if crate::widgets::get_widget(body_handle).is_some() {
-            jni_bridge::with_env(|env| {
-                let _ = jni_bridge::push_local_frame(env, 32);
+    if let Some(body_handle) = body
+        && crate::widgets::get_widget(body_handle).is_some()
+    {
+        jni_bridge::with_env(|env| {
+            let _ = jni_bridge::push_local_frame(env, 32);
 
-                let activity = crate::widgets::get_activity(env);
+            let activity = crate::widgets::get_activity(env);
 
-                let dialog = env
-                    .new_object(
-                        jni::jni_str!("android/app/Dialog"),
-                        jni::jni_sig!("(Landroid/content/Context;)V"),
-                        &[JValue::Object(&activity)],
-                    )
-                    .expect("Failed to create Dialog");
+            let dialog = env
+                .new_object(
+                    jni::jni_str!("android/app/Dialog"),
+                    jni::jni_sig!("(Landroid/content/Context;)V"),
+                    &[JValue::Object(&activity)],
+                )
+                .expect("Failed to create Dialog");
 
-                // Set title
-                if !title.is_empty() {
-                    let jtitle = env.new_string(&title).expect("Failed to create JNI string");
-                    let _ = env.call_method(
-                        &dialog,
-                        jni::jni_str!("setTitle"),
-                        jni::jni_sig!("(Ljava/lang/CharSequence;)V"),
-                        &[JValue::Object(&jtitle)],
-                    );
+            // Set title
+            if !title.is_empty() {
+                let jtitle = env.new_string(&title).expect("Failed to create JNI string");
+                let _ = env.call_method(
+                    &dialog,
+                    jni::jni_str!("setTitle"),
+                    jni::jni_sig!("(Ljava/lang/CharSequence;)V"),
+                    &[JValue::Object(&jtitle)],
+                );
+            }
+
+            // Set content
+            set_content(env, &dialog, body_handle);
+
+            let _ = env.call_method(&dialog, jni::jni_str!("show"), jni::jni_sig!("()V"), &[]);
+
+            let global =
+                jni_bridge::new_global_ref(env, dialog).expect("Failed to create global ref");
+            WINDOWS.with(|w| {
+                let mut windows = w.borrow_mut();
+                if let Some(state) = windows.get_mut(&window_handle) {
+                    state.dialog_ref = Some(global);
                 }
+            });
 
-                // Set content
-                set_content(env, &dialog, body_handle);
-
-                let _ = env.call_method(&dialog, jni::jni_str!("show"), jni::jni_sig!("()V"), &[]);
-
-                let global =
-                    jni_bridge::new_global_ref(env, dialog).expect("Failed to create global ref");
-                WINDOWS.with(|w| {
-                    let mut windows = w.borrow_mut();
-                    if let Some(state) = windows.get_mut(&window_handle) {
-                        state.dialog_ref = Some(global);
-                    }
-                });
-
-                unsafe {
-                    let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
-                }
-            })
-        }
+            unsafe {
+                let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
+            }
+        })
     }
 }
 

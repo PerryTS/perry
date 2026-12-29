@@ -978,27 +978,27 @@ pub fn try_lower_extern_func_call(
     //
     // Issue #6087: gated on the *import source*, not the bare name — see
     // `callee_is_from_perry_module`.
-    if callee_is_from_perry_module(ctx, name, "perry/system") {
-        if let Some(sig) = perry_system_table_lookup(name) {
-            return Ok(Some(lower_perry_ui_table_call(ctx, sig, args)?));
-        }
+    if callee_is_from_perry_module(ctx, name, "perry/system")
+        && let Some(sig) = perry_system_table_lookup(name)
+    {
+        return Ok(Some(lower_perry_ui_table_call(ctx, sig, args)?));
     }
     // perry/updater dispatch: same shape as perry/system. Imports from
     // `perry/updater` arrive as ExternFuncRef; route by name to the
     // perry_updater_* runtime symbols in `perry-updater`.
-    if callee_is_from_perry_module(ctx, name, "perry/updater") {
-        if let Some(sig) = perry_updater_table_lookup(name) {
-            return Ok(Some(lower_perry_ui_table_call(ctx, sig, args)?));
-        }
+    if callee_is_from_perry_module(ctx, name, "perry/updater")
+        && let Some(sig) = perry_updater_table_lookup(name)
+    {
+        return Ok(Some(lower_perry_ui_table_call(ctx, sig, args)?));
     }
     // perry/background dispatch (issue #538): registerTask / schedule /
     // cancel from `perry/background`. Backed by perry_background_* in
     // libperry_ui_*.a (real impls on iOS + Android, no-op stubs
     // elsewhere). Same calling convention as perry/system.
-    if callee_is_from_perry_module(ctx, name, "perry/background") {
-        if let Some(sig) = perry_background_table_lookup(name) {
-            return Ok(Some(lower_perry_ui_table_call(ctx, sig, args)?));
-        }
+    if callee_is_from_perry_module(ctx, name, "perry/background")
+        && let Some(sig) = perry_background_table_lookup(name)
+    {
+        return Ok(Some(lower_perry_ui_table_call(ctx, sig, args)?));
     }
     // Built-in runtime extern functions (`js_weakmap_set`,
     // `js_regexp_exec`, etc.) that start with `js_` are resolved
@@ -1621,7 +1621,7 @@ pub fn try_lower_extern_func_call(
     // (`render`). Look up the actual origin suffix before forming the
     // extern.
     let origin_suffix = crate::expr::import_origin_suffix(ctx.import_function_origin_names, name);
-    let fname = crate::symbol_names::function(&source_prefix, &origin_suffix);
+    let fname = crate::symbol_names::function(&source_prefix, origin_suffix);
     // The module records the symbol for a `declare` line once the function
     // borrow is released, deduplicated by name.
     let callee = super::imported_call::ImportedCallee::named(ctx, name, fname);

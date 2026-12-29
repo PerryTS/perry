@@ -107,11 +107,11 @@ pub(crate) fn data_tag(locale: &str) -> String {
     let _ = expander.maximize(&mut bare);
     let mut tag = lang.to_string();
     let script = id.script.or(full.script);
-    if let Some(script) = script {
-        if Some(script) != bare.script {
-            tag.push('-');
-            tag.push_str(script.as_str());
-        }
+    if let Some(script) = script
+        && Some(script) != bare.script
+    {
+        tag.push('-');
+        tag.push_str(script.as_str());
     }
     if let Some(region) = id.region {
         tag.push('-');

@@ -213,10 +213,10 @@ pub extern "C" fn js_util_promisify(fn_value: f64) -> f64 {
     // off to the child_process-specific wrapper.
     if let Some((module, method)) =
         unsafe { crate::object::bound_native_callable_module_and_method(fn_value) }
+        && module == "child_process"
+        && (method == "exec" || method == "execFile")
     {
-        if module == "child_process" && (method == "exec" || method == "execFile") {
-            return crate::child_process::make_promisified_child_process(&method);
-        }
+        return crate::child_process::make_promisified_child_process(&method);
     }
 
     register_thunks_once();

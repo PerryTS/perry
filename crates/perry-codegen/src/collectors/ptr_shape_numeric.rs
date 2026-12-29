@@ -207,7 +207,7 @@ pub(super) fn prove_numeric_fields(
                         } else {
                             method_calls
                                 .and_then(|mc| mc.get(name))
-                                .map(|v| v.clone())
+                                .cloned()
                                 .unwrap_or_default()
                         };
                         ParamEnv::Sites {
@@ -466,10 +466,10 @@ pub(super) fn retain_unwritten_literal_arrays(
             } if property == "length" => object,
             _ => return,
         };
-        if let Expr::LocalGet(id) = read.as_ref() {
-            if candidates.contains(id) {
-                uses.entry(*id).or_default().1 += 1;
-            }
+        if let Expr::LocalGet(id) = read.as_ref()
+            && candidates.contains(id)
+        {
+            uses.entry(*id).or_default().1 += 1;
         }
     };
     perry_hir::tdz_check::for_each_stmts_expr(stmts, &mut visit);
@@ -1008,7 +1008,7 @@ fn expr_numeric_by_construction_with_region(
             else_expr,
             ..
         } => rec(then_expr) && rec(else_expr),
-        Expr::Sequence(es) => es.last().map(|x| rec(x)).unwrap_or(false),
+        Expr::Sequence(es) => es.last().map(rec).unwrap_or(false),
         // `i++` / `--i` as a VALUE: `ToNumeric(old)` (± the adjustment),
         // which is a Number unless `old` is a BigInt — exactly the
         // not-BigInt fact. (The WRITE side is judged by

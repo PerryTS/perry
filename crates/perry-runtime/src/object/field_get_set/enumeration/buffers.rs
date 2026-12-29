@@ -55,12 +55,12 @@ pub(crate) fn registered_buffer_own_value(addr: usize, key: &str) -> f64 {
     if let Some(v) = crate::buffer::buffer_read_own_prop(addr, key) {
         return v;
     }
-    if crate::buffer::is_byte_indexed_buffer(addr) {
-        if let Some(idx) = canonical_array_index(key) {
-            let buf = addr as *const crate::buffer::BufferHeader;
-            if (idx as i32) < crate::buffer::js_buffer_length(buf) {
-                return f64::from(crate::buffer::js_buffer_get(buf, idx as i32));
-            }
+    if crate::buffer::is_byte_indexed_buffer(addr)
+        && let Some(idx) = canonical_array_index(key)
+    {
+        let buf = addr as *const crate::buffer::BufferHeader;
+        if (idx as i32) < crate::buffer::js_buffer_length(buf) {
+            return f64::from(crate::buffer::js_buffer_get(buf, idx as i32));
         }
     }
     f64::from_bits(crate::value::TAG_UNDEFINED)

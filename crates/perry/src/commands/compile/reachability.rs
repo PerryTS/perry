@@ -137,12 +137,11 @@ pub(super) fn tree_shake(ctx: &mut CompilationContext, entry_canonical: &Path) -
     let before = ctx.native_modules.len();
     ctx.native_modules.retain(|p, _| !pruned.contains(p));
     let removed = before - ctx.native_modules.len();
-    if removed > 0 {
-        if let Ok(v) = std::env::var("PERRY_TREE_SHAKE_DIAG") {
-            if v != "0" {
-                eprintln!("[tree-shake] pruned {removed} unreachable node_modules module(s)");
-            }
-        }
+    if removed > 0
+        && let Ok(v) = std::env::var("PERRY_TREE_SHAKE_DIAG")
+        && v != "0"
+    {
+        eprintln!("[tree-shake] pruned {removed} unreachable node_modules module(s)");
     }
 
     let surviving: HashSet<PathBuf> = ctx.native_modules.keys().cloned().collect();
@@ -392,11 +391,11 @@ fn follow_export_binding(
     // 2. not an explicit export — could come from a star export.
     let mut had_star = false;
     for exp in &rm.exports {
-        if matches!(exp.kind, ExpKind::Star | ExpKind::NamespaceStar) {
-            if let Some(target) = &exp.target {
-                had_star = true;
-                demand_root(state, work, target);
-            }
+        if matches!(exp.kind, ExpKind::Star | ExpKind::NamespaceStar)
+            && let Some(target) = &exp.target
+        {
+            had_star = true;
+            demand_root(state, work, target);
         }
     }
     if !had_star {
@@ -635,6 +634,17 @@ fn parse_side_effects(pkg_json: &Path) -> SideEffects {
     }
 }
 
+/// The graph module a resolved import path names, if any (no resolver call).
+pub(super) fn resolve_edge_cached(
+    key_set: &HashSet<PathBuf>,
+    resolved_path: Option<&str>,
+) -> Option<PathBuf> {
+    let rp = resolved_path?;
+    let canon = PathBuf::from(rp);
+    let canon = canon.ask_canonicalize().unwrap_or(canon);
+    key_set.contains(&canon).then_some(canon)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -818,15 +828,4 @@ mod tests {
             "non-barrel binding pulls whole module"
         );
     }
-}
-
-/// The graph module a resolved import path names, if any (no resolver call).
-pub(super) fn resolve_edge_cached(
-    key_set: &HashSet<PathBuf>,
-    resolved_path: Option<&str>,
-) -> Option<PathBuf> {
-    let rp = resolved_path?;
-    let canon = PathBuf::from(rp);
-    let canon = canon.ask_canonicalize().unwrap_or(canon);
-    key_set.contains(&canon).then_some(canon)
 }

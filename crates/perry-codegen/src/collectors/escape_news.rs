@@ -129,10 +129,10 @@ fn constructor_chain_declares(
     let mut current = Some(class);
     let mut depth = 0usize;
     while let Some(c) = current {
-        if let Some(ctor) = &c.constructor {
-            if declares(&ctor.body, id) {
-                return true;
-            }
+        if let Some(ctor) = &c.constructor
+            && declares(&ctor.body, id)
+        {
+            return true;
         }
         depth += 1;
         if depth > 64 {
@@ -332,11 +332,11 @@ fn collect_used_new_fields_in_expr(
         | Expr::PropertyUpdate {
             object, property, ..
         } => {
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if non_escaping_news.contains_key(id) {
-                    used.entry(*id).or_default().insert(property.clone());
-                    return;
-                }
+            if let Expr::LocalGet(id) = object.as_ref()
+                && non_escaping_news.contains_key(id)
+            {
+                used.entry(*id).or_default().insert(property.clone());
+                return;
             }
             collect_used_new_fields_in_expr(object, non_escaping_news, used);
         }
@@ -349,12 +349,12 @@ fn collect_used_new_fields_in_expr(
             // #9460: a WRITE reserves the field's slot — see this function's
             // doc comment. Without it the store lowering finds no slot and
             // dereferences the dummy `ctx.locals[id]` alloca.
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if non_escaping_news.contains_key(id) {
-                    used.entry(*id).or_default().insert(property.clone());
-                    collect_used_new_fields_in_expr(value, non_escaping_news, used);
-                    return;
-                }
+            if let Expr::LocalGet(id) = object.as_ref()
+                && non_escaping_news.contains_key(id)
+            {
+                used.entry(*id).or_default().insert(property.clone());
+                collect_used_new_fields_in_expr(value, non_escaping_news, used);
+                return;
             }
             collect_used_new_fields_in_expr(object, non_escaping_news, used);
             collect_used_new_fields_in_expr(value, non_escaping_news, used);
@@ -374,12 +374,12 @@ fn collect_used_new_fields_in_expr(
         } => {
             if let (Expr::LocalGet(id), Expr::LocalGet(receiver_id), Expr::String(property)) =
                 (target.as_ref(), receiver.as_ref(), key.as_ref())
+                && id == receiver_id
+                && non_escaping_news.contains_key(id)
             {
-                if id == receiver_id && non_escaping_news.contains_key(id) {
-                    used.entry(*id).or_default().insert(property.clone());
-                    collect_used_new_fields_in_expr(value, non_escaping_news, used);
-                    return;
-                }
+                used.entry(*id).or_default().insert(property.clone());
+                collect_used_new_fields_in_expr(value, non_escaping_news, used);
+                return;
             }
             collect_used_new_fields_in_expr(target, non_escaping_news, used);
             collect_used_new_fields_in_expr(key, non_escaping_news, used);
