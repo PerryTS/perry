@@ -158,3 +158,23 @@ fn a_bound_that_starts_in_the_middle_of_a_solve_loses_no_value() {
     }
     assert!(between > 0, "no run met the bound between two parts");
 }
+
+/// A rest array holds the arguments of its run, so each site keeps its own in a
+/// large solve too.
+#[test]
+fn in_a_large_solve_rest_arrays_stay_apart() {
+    let rests = |work: u64| {
+        let calls: String = (0..100)
+            .map(|i| format!("const r{i} = f({{ n{i}: 1 }}); console.log(r{i}.length);\n"))
+            .collect();
+        let m = solved(
+            &format!("function f(...xs: any[]): any {{ return xs; }}\n{calls}"),
+            work,
+        );
+        let rest = |t: &TokKind| matches!(t, TokKind::Obj(tm, c) if *c != NO_CTX && m.rest_param_tmpls.contains(tm));
+        (0..m.toks.len()).filter(|&t| rest(&m.toks[t])).count()
+    };
+    let apart = rests(0);
+    assert!(apart >= 100, "{apart}");
+    assert_eq!(rests(MADE_WORK), apart);
+}
