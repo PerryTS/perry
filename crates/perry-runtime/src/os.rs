@@ -667,6 +667,26 @@ pub(crate) fn allocate_process_argv(capacity: u32) -> *mut ArrayHeader {
     }
 }
 
+/// Node's argv shape: `[execPath, entry, ...user args]`. `args` is the host
+/// command line (`args[0]` the launch name). Both leading entries are present
+/// even when the host passed nothing, as for the Android and HarmonyOS shared
+/// library entries, which are called without argc/argv (#17133). A WASI host
+/// that grants no arguments gets none: a component must not see any.
+fn node_argv(args: &[String], exec_path: String, entry: Option<&str>) -> Vec<String> {
+    if args.is_empty() && cfg!(target_family = "wasm") {
+        return Vec::new();
+    }
+    let entry = entry
+        .or(args.first().map(String::as_str))
+        .unwrap_or(&exec_path)
+        .to_string();
+    let mut out = Vec::with_capacity(args.len().max(1) + 1);
+    out.push(exec_path);
+    out.push(entry);
+    out.extend(args.iter().skip(1).cloned());
+    out
+}
+
 /// `process.argv`: the one array of this thread, built at the first read
 /// (see `process::argv_once`), so identity and mutations hold like in node.
 #[unsafe(no_mangle)]
@@ -687,41 +707,18 @@ fn build_process_argv() -> *mut ArrayHeader {
 
             // #9401: never `std::env::args()` — it panics on a non-UTF-8 argument.
             let args: Vec<String> = crate::process::process_args_lossy().collect();
-            // Match Node.js behavior: argv[0] = binary path (like node path),
-            // argv[1] = source entry path (like script path), argv[2+] = user args.
-            // Node.js: ["/usr/bin/node", "/path/to/script.js", ...user_args]
-            // Compiled: ["/path/to/binary", "/path/to/entry.ts", ...user_args]
-            // If an older/foreign codegen does not seed the entry path, retain the
-            // historical binary-path fallback while keeping user args at index 2+.
-            let arr = allocate_process_argv((args.len() + 1) as u32);
-
-            let mut result = arr;
-            if let Some(binary_path) = args.first() {
-                // Node exposes execPath here; argv0 separately retains the launch name.
-                let exec_path = crate::process::process_exec_path_string();
-                let bytes = exec_path.as_bytes();
-                let str_ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-                let nanboxed = js_nanbox_string(str_ptr as i64);
-                result = js_array_push_f64(result, nanboxed);
-                // argv[1]: compiler-seeded source entry path.
-                let configured_entry = crate::agent_state::entry_path();
-                let entry_path = configured_entry
-                    .as_deref()
-                    .or_else(|| PROCESS_ENTRY_PATH.get().map(String::as_str))
-                    .unwrap_or(binary_path);
-                let entry_bytes = entry_path.as_bytes();
-                let str_ptr2 = js_string_from_bytes(entry_bytes.as_ptr(), entry_bytes.len() as u32);
-                let nanboxed2 = js_nanbox_string(str_ptr2 as i64);
-                result = js_array_push_f64(result, nanboxed2);
+            let entry =
+                crate::agent_state::entry_path().or_else(|| PROCESS_ENTRY_PATH.get().cloned());
+            let items = node_argv(
+                &args,
+                crate::process::process_exec_path_string(),
+                entry.as_deref(),
+            );
+            let mut result = allocate_process_argv(items.len() as u32);
+            for item in &items {
+                let str_ptr = js_string_from_bytes(item.as_ptr(), item.len() as u32);
+                result = js_array_push_f64(result, js_nanbox_string(str_ptr as i64));
             }
-            // argv[2+]: user arguments
-            for arg in args.iter().skip(1) {
-                let bytes = arg.as_bytes();
-                let str_ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-                let nanboxed = js_nanbox_string(str_ptr as i64);
-                result = js_array_push_f64(result, nanboxed);
-            }
-
             result
         });
     }
@@ -735,41 +732,18 @@ fn build_process_argv() -> *mut ArrayHeader {
 
             // #9401: never `std::env::args()` — it panics on a non-UTF-8 argument.
             let args: Vec<String> = crate::process::process_args_lossy().collect();
-            // Match Node.js behavior: argv[0] = binary path (like node path),
-            // argv[1] = source entry path (like script path), argv[2+] = user args.
-            // Node.js: ["/usr/bin/node", "/path/to/script.js", ...user_args]
-            // Compiled: ["/path/to/binary", "/path/to/entry.ts", ...user_args]
-            // If an older/foreign codegen does not seed the entry path, retain the
-            // historical binary-path fallback while keeping user args at index 2+.
-            let arr = allocate_process_argv((args.len() + 1) as u32);
-
-            let mut result = arr;
-            if let Some(binary_path) = args.first() {
-                // Node exposes execPath here; argv0 separately retains the launch name.
-                let exec_path = crate::process::process_exec_path_string();
-                let bytes = exec_path.as_bytes();
-                let str_ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-                let nanboxed = js_nanbox_string(str_ptr as i64);
-                result = js_array_push_f64(result, nanboxed);
-                // argv[1]: compiler-seeded source entry path.
-                let configured_entry = crate::agent_state::entry_path();
-                let entry_path = configured_entry
-                    .as_deref()
-                    .or_else(|| PROCESS_ENTRY_PATH.get().map(String::as_str))
-                    .unwrap_or(binary_path);
-                let entry_bytes = entry_path.as_bytes();
-                let str_ptr2 = js_string_from_bytes(entry_bytes.as_ptr(), entry_bytes.len() as u32);
-                let nanboxed2 = js_nanbox_string(str_ptr2 as i64);
-                result = js_array_push_f64(result, nanboxed2);
+            let entry =
+                crate::agent_state::entry_path().or_else(|| PROCESS_ENTRY_PATH.get().cloned());
+            let items = node_argv(
+                &args,
+                crate::process::process_exec_path_string(),
+                entry.as_deref(),
+            );
+            let mut result = allocate_process_argv(items.len() as u32);
+            for item in &items {
+                let str_ptr = js_string_from_bytes(item.as_ptr(), item.len() as u32);
+                result = js_array_push_f64(result, js_nanbox_string(str_ptr as i64));
             }
-            // argv[2+]: user arguments
-            for arg in args.iter().skip(1) {
-                let bytes = arg.as_bytes();
-                let str_ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-                let nanboxed = js_nanbox_string(str_ptr as i64);
-                result = js_array_push_f64(result, nanboxed);
-            }
-
             result
         }
     }
@@ -1669,6 +1643,30 @@ fn js_os_user_info_impl(buffer_encoding: bool) -> *mut ObjectHeader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #17133: a host that hands over no arguments (the Android and
+    /// HarmonyOS library entries) still gets execPath and the entry path.
+    #[test]
+    fn node_argv_keeps_exec_path_and_entry_without_host_args() {
+        let exec = "/system/bin/app_process64".to_string();
+        assert_eq!(
+            node_argv(&[], exec.clone(), Some("/app/main.ts")),
+            [exec.as_str(), "/app/main.ts"]
+        );
+        assert_eq!(
+            node_argv(&[], exec.clone(), None),
+            [exec.as_str(), exec.as_str()]
+        );
+        let args = ["/bin/app".to_string(), "x".to_string()];
+        assert_eq!(
+            node_argv(&args, exec.clone(), Some("/app/main.ts")),
+            [exec.as_str(), "/app/main.ts", "x"]
+        );
+        assert_eq!(
+            node_argv(&args, exec.clone(), None),
+            [exec.as_str(), "/bin/app", "x"]
+        );
+    }
 
     /// #9403: the shared exit sequence must publish the status only on the
     /// paths where Node does. On natural drain and a bare `process.exit()`,
