@@ -1,7 +1,7 @@
 //! Small pure helpers split out of `collect_modules.rs`.
 //!
 //! Extracted only to keep that file under the 2000-line cap enforced by
-//! `scripts/check_file_size.sh`; these three functions are self-contained
+//! `scripts/check/check_file_size.sh`; these three functions are self-contained
 //! (no shared state with the collection walk) so the split is behaviour-free.
 
 use std::collections::HashSet;
@@ -126,10 +126,10 @@ pub(super) fn file_loader_import_sources(module: &swc_ecma_ast::Module) -> HashS
                         })
                         .or(Some(options))
                 });
-                if let (Some(source), Some(attributes)) = (source, attributes) {
-                    if requests_asset_path(attributes) {
-                        self.0.insert(source.to_string());
-                    }
+                if let (Some(source), Some(attributes)) = (source, attributes)
+                    && requests_asset_path(attributes)
+                {
+                    self.0.insert(source.to_string());
                 }
             }
             call.visit_children_with(self);

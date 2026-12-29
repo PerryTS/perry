@@ -103,10 +103,10 @@ pub(crate) fn view_get(obj: *const ObjectHeader, key: *const crate::StringHeader
         let key_bytes = unsafe {
             std::slice::from_raw_parts(crate::string::string_data(key), (*key).byte_len as usize)
         };
-        if let Ok(name) = std::str::from_utf8(key_bytes) {
-            if let Some(v) = crate::buffer::buffer_read_own_prop(addr, name) {
-                return JSValue::from_bits(v.to_bits());
-            }
+        if let Ok(name) = std::str::from_utf8(key_bytes)
+            && let Some(v) = crate::buffer::buffer_read_own_prop(addr, name)
+        {
+            return JSValue::from_bits(v.to_bits());
         }
     }
     let scope = crate::gc::RuntimeHandleScope::new();

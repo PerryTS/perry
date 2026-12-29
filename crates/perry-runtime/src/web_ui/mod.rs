@@ -5,7 +5,7 @@ use crate::ui_text_registry::{
     js_register_widget_hidden_handler,
 };
 use crate::{StringHeader, array, builtins, closure, gc, value, web_state};
-use perry_ui_model::control_size::ControlSize;
+use perry_dispatch::ui_model::control_size::ControlSize;
 use std::collections::BTreeMap;
 
 pub(crate) mod app;
@@ -287,7 +287,6 @@ pub extern "C" fn perry_ui_widget_set_height(widget: i64, height: f64) {
 
 /// As on macOS, a `direction` below 0.5 runs top to bottom, any other left to right.
 #[cfg_attr(not(test), unsafe(no_mangle))]
-#[allow(clippy::too_many_arguments)]
 pub extern "C" fn perry_ui_widget_set_background_gradient(
     widget: i64,
     r1: f64,
@@ -310,7 +309,6 @@ pub extern "C" fn perry_ui_widget_set_background_gradient(
 
 /// `gradient.angle`: the CSS angle itself, 0 bottom to top, 90 left to right.
 #[cfg_attr(not(test), unsafe(no_mangle))]
-#[allow(clippy::too_many_arguments)]
 pub extern "C" fn perry_ui_widget_set_background_gradient_angle(
     widget: i64,
     r1: f64,
@@ -767,7 +765,6 @@ pub extern "C" fn perry_ui_text_set_text_alignment(text: i64, alignment: i64) {
 macro_rules! ignored_appearance_color {
     ($($name:ident),*) => {$(
         #[cfg_attr(not(test), unsafe(no_mangle))]
-        #[allow(clippy::too_many_arguments)]
         pub extern "C" fn $name(
             _widget: i64,
             _r1: f64,

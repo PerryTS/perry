@@ -95,7 +95,7 @@ pub(crate) fn set_conservative_stack_scan_override(
 /// ★ #7148: engaging this guard is *expensive*, not merely imprecise — the
 /// conservative scan makes the copying minor ineligible
 /// (`CopiedMinorFallbackReason::ConservativeStack`), so the cycle it covers
-/// runs no copying minor at all (`benchmarks/gc_ratchet/README.md`:
+/// runs no copying minor at all (`benchmarks/gates/gc_ratchet/README.md`:
 /// `heap_used_bytes` +364%..+5371%, `minor_cycles` → 0 on all eight probes).
 /// Every callsite therefore declares which of the six sites it is and is
 /// counted in `super::scan_fallback`, so "this never fires in practice" is a
@@ -164,14 +164,14 @@ pub(crate) fn resolve_conservative_stack_scan_mode(
     // Kept rather than deleted (CLAUDE.md's kill-policy default) because
     // `=full` is load-bearing *outside* the test build: it is the ratchet's
     // validated sensitivity arm — the run that produced the 60 regression rows
-    // proving `gc-ratchet` can actually fail (`benchmarks/gc_ratchet/README.md`).
+    // proving `gc-ratchet` can actually fail (`benchmarks/gates/gc_ratchet/README.md`).
     // Deleting the mode would delete a gate's only end-to-end proof. The suite is
     // green under `=full`.
     #[cfg(test)]
-    if matches!(env_mode, Some(ConservativeStackScanMode::Full)) {
-        if let Some(pinned) = pinned {
-            return pinned;
-        }
+    if matches!(env_mode, Some(ConservativeStackScanMode::Full))
+        && let Some(pinned) = pinned
+    {
+        return pinned;
     }
 
     if let Some(mode) = env_mode {

@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts/wasi'))
 
 import wasi_imports_check
 import wasi_run

@@ -1,0 +1,1 @@
+On Windows, a `catch` no longer resumes with wrong values or crashes, endless recursion throws a `RangeError`, a dynamic call with more than 16 arguments works, the garbage collector no longer reads a page that was given back, `perry update` works, and `__dirname` and `__filename` are plain paths.

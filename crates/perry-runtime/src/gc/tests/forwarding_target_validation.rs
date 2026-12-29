@@ -41,7 +41,7 @@ fn a_real_forwarding_pointer_is_still_followed() {
     let nursery_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let valid_ptrs = build_valid_pointer_set();
     let old_user = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-    let hdr = unsafe { header_from_user_ptr(nursery_user) as *mut GcHeader };
+    let hdr = unsafe { header_from_user_ptr(nursery_user) };
 
     let sources = refused_forwarding_source_count();
     let targets = refused_forwarding_target_count();
@@ -81,7 +81,7 @@ fn a_nan_boxed_forwarding_target_is_refused() {
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let nursery_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let valid_ptrs = build_valid_pointer_set();
-    let hdr = unsafe { header_from_user_ptr(nursery_user) as *mut GcHeader };
+    let hdr = unsafe { header_from_user_ptr(nursery_user) };
 
     // PREMISE: 48-bit masking produces a plausible heap address, so silent acceptance
     // is not obviously wrong at the call site.
@@ -190,7 +190,7 @@ fn a_forwarding_target_must_be_an_object_start() {
 }
 
 /// The #8174 registry itself: `gc::dead_owner::fan_out` iterates this array
-/// instead of naming its prunes inline, and `scripts/gc_rekeyed_key_tables.py`
+/// instead of naming its prunes inline, and `scripts/check/gc_rekeyed_key_tables.py`
 /// reads it to adjudicate every `dead_owner:` verdict. A prune silently dropped
 /// from it would take a rekeyed table's death story with it — which is exactly
 /// how #8040 happened — so assert the shape the gate depends on.

@@ -246,7 +246,7 @@ fn meta_home_delete_by_bytes_creates_no_table_and_refuses_non_configurable() {
             o,
             a,
             3f64.to_bits(),
-            crate::object::key_attrs::ENTRY_NON_CONFIGURABLE as u8,
+            crate::object::key_attrs::ENTRY_NON_CONFIGURABLE,
         );
         assert!(
             !delete_in::<true>(o, b"mh_dl_a"),

@@ -14,7 +14,7 @@ fn sign(key_id: &str, issuer_id: &str, pem: &str, now: u64) -> anyhow::Result<St
         ecdsa::{Signature, SigningKey, signature::Signer},
         pkcs8::DecodePrivateKey,
     };
-    use perry_base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+    use perry_codec::base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
     let header = serde_json::json!({"alg": "ES256", "kid": key_id, "typ": "JWT"});
     let claims = serde_json::json!({"iss": issuer_id, "iat": now, "exp": now.checked_add(1200).context("JWT expiry overflow")?, "aud": "appstoreconnect-v1"});
     let key = SigningKey::from_pkcs8_pem(pem).map_err(|e| {
@@ -35,7 +35,7 @@ mod tests {
         ecdsa::{Signature, SigningKey, signature::Verifier},
         pkcs8::{EncodePrivateKey, LineEnding},
     };
-    use perry_base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+    use perry_codec::base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
     #[test]
     fn apple_claims_and_raw_es256_signature() {
         let key = SigningKey::from_slice(&[1; 32]).unwrap();

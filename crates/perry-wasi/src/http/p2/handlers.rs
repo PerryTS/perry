@@ -262,10 +262,10 @@ impl types::HostOutgoingRequest for WasiHttpCtxView<'_> {
     ) -> wasmtime::Result<Result<(), ()>> {
         let req = self.table.get_mut(&request)?;
 
-        if let Method::Other(s) = &method {
-            if http::Method::from_str(s).is_err() {
-                return Ok(Err(()));
-            }
+        if let Method::Other(s) = &method
+            && http::Method::from_str(s).is_err()
+        {
+            return Ok(Err(()));
         }
 
         req.method = method;
@@ -287,10 +287,10 @@ impl types::HostOutgoingRequest for WasiHttpCtxView<'_> {
     ) -> wasmtime::Result<Result<(), ()>> {
         let req = self.table.get_mut(&request)?;
 
-        if let Some(s) = path_with_query.as_ref() {
-            if http::uri::PathAndQuery::from_str(s).is_err() {
-                return Ok(Err(()));
-            }
+        if let Some(s) = path_with_query.as_ref()
+            && http::uri::PathAndQuery::from_str(s).is_err()
+        {
+            return Ok(Err(()));
         }
 
         req.path_with_query = path_with_query;
@@ -312,10 +312,10 @@ impl types::HostOutgoingRequest for WasiHttpCtxView<'_> {
     ) -> wasmtime::Result<Result<(), ()>> {
         let req = self.table.get_mut(&request)?;
 
-        if let Some(types::Scheme::Other(s)) = scheme.as_ref() {
-            if http::uri::Scheme::from_str(s.as_str()).is_err() {
-                return Ok(Err(()));
-            }
+        if let Some(types::Scheme::Other(s)) = scheme.as_ref()
+            && http::uri::Scheme::from_str(s.as_str()).is_err()
+        {
+            return Ok(Err(()));
         }
 
         req.scheme = scheme;
@@ -337,10 +337,10 @@ impl types::HostOutgoingRequest for WasiHttpCtxView<'_> {
     ) -> wasmtime::Result<Result<(), ()>> {
         let req = self.table.get_mut(&request)?;
 
-        if let Some(s) = authority.as_ref() {
-            if http::uri::Authority::from_str(s.as_str()).is_err() {
-                return Ok(Err(()));
-            }
+        if let Some(s) = authority.as_ref()
+            && http::uri::Authority::from_str(s.as_str()).is_err()
+        {
+            return Ok(Err(()));
         }
 
         req.authority = authority;

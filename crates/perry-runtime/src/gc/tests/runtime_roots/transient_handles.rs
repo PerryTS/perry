@@ -18,23 +18,11 @@ fn test_transient_runtime_handle_slots_mark_and_rewrite() {
     let old_raw_string = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_STRING);
     let old_heap_word = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
     unsafe {
-        set_forwarding_address(
-            header_from_user_ptr(nanbox_f64_user) as *mut GcHeader,
-            old_nanbox_f64,
-        );
-        set_forwarding_address(
-            header_from_user_ptr(nanbox_u64_user) as *mut GcHeader,
-            old_nanbox_u64,
-        );
-        set_forwarding_address(header_from_user_ptr(raw_user) as *mut GcHeader, old_raw);
-        set_forwarding_address(
-            header_from_user_ptr(raw_string_user) as *mut GcHeader,
-            old_raw_string,
-        );
-        set_forwarding_address(
-            header_from_user_ptr(heap_word_user) as *mut GcHeader,
-            old_heap_word,
-        );
+        set_forwarding_address(header_from_user_ptr(nanbox_f64_user), old_nanbox_f64);
+        set_forwarding_address(header_from_user_ptr(nanbox_u64_user), old_nanbox_u64);
+        set_forwarding_address(header_from_user_ptr(raw_user), old_raw);
+        set_forwarding_address(header_from_user_ptr(raw_string_user), old_raw_string);
+        set_forwarding_address(header_from_user_ptr(heap_word_user), old_heap_word);
     }
 
     let scope = RuntimeHandleScope::new();
@@ -94,7 +82,7 @@ fn test_transient_runtime_handle_scope_drop_removes_roots() {
     clear_mark_seeds();
 
     let user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let header = unsafe { header_from_user_ptr(user) as *mut GcHeader };
+    let header = unsafe { header_from_user_ptr(user) };
     let valid_ptrs = build_valid_pointer_set();
 
     {
@@ -128,10 +116,7 @@ fn test_set_gc_field_rewrite_reindexes_elements() {
     let old_user = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
     let old_bits = ptr_bits(old_user as usize);
     unsafe {
-        set_forwarding_address(
-            header_from_user_ptr(nursery_user) as *mut GcHeader,
-            old_user,
-        );
+        set_forwarding_address(header_from_user_ptr(nursery_user), old_user);
     }
 
     let valid_ptrs = build_valid_pointer_set();
@@ -440,8 +425,7 @@ fn test_transient_runtime_handle_array_push_gc() {
     let grown = grown_root.get_raw_const_ptr::<crate::array::ArrayHeader>();
     unsafe {
         assert_eq!((*grown).length, 200_001);
-        let elements =
-            crate::array::array_elements_ptr(grown as *const crate::ArrayHeader) as *const u64;
+        let elements = crate::array::array_elements_ptr(grown) as *const u64;
         let stored = *elements.add(200_000);
         assert_eq!(stored & TAG_MASK, STRING_TAG);
         let stored_ptr = (stored & POINTER_MASK) as *const crate::StringHeader;
@@ -672,7 +656,7 @@ fn test_spill_store_past_length_ignores_tail_garbage_11550() {
         // The allocator's state: high-water mark just past the last written
         // key, and leftover pointer bits in the uninitialized tail.
         (*spill).length = tail_index as u32;
-        let elements = crate::array::array_elements_ptr(spill) as *mut u64;
+        let elements = crate::array::array_elements_ptr(spill);
         elements
             .add(tail_index)
             .write(string_bits(garbage as usize));

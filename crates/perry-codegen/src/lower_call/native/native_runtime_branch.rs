@@ -1,7 +1,11 @@
 {
     if module == "__perry_runtime" && class_name.is_none() && object.is_none() {
-        if let Some(result) = crate::array_record_stack::lower(ctx, method, args)? { return Ok(result); }
-        if let Some(result) = crate::expr::private_resume_frame::lower(ctx, method, args)? { return Ok(result); }
+        if let Some(result) = crate::array_record_stack::lower(ctx, method, args)? {
+            return Ok(result);
+        }
+        if let Some(result) = crate::expr::private_resume_frame::lower(ctx, method, args)? {
+            return Ok(result);
+        }
         // VR-4b: the record-array intrinsics.
         if let Some(result) = crate::codegen::record_array::try_lower_value(ctx, method, args)? {
             return Ok(result);
@@ -37,13 +41,20 @@
                     buffer
                 };
                 // The callee roots the whole argument pack before allocating.
-                let array = ctx.block().call(DOUBLE, "js_array_record_literal",
-                    &[(crate::types::PTR, &buffer), (I32, &values.len().to_string())]);
+                let array = ctx.block().call(
+                    DOUBLE,
+                    "js_array_record_literal",
+                    &[
+                        (crate::types::PTR, &buffer),
+                        (I32, &values.len().to_string()),
+                    ],
+                );
                 roots.release(ctx);
                 return Ok(array);
             }
             "arrayRecordPayload" => {
-                let (Expr::LocalGet(source), Expr::LocalSet(payload, _)) = (&args[0], &args[1]) else {
+                let (Expr::LocalGet(source), Expr::LocalSet(payload, _)) = (&args[0], &args[1])
+                else {
                     anyhow::bail!("record payload requires its private source and destination");
                 };
                 let result = lower_expr(ctx, &args[1])?;
@@ -55,20 +66,36 @@
             }
             "arrayRecordNeedsIterator" if matches!(args.first(), Some(Expr::LocalSet(..))) => {
                 let Expr::LocalSet(source_id, source_expr) = &args[0] else {
-                    return Err(anyhow::anyhow!("arrayRecordEnter requires its private source binding"));
+                    return Err(anyhow::anyhow!(
+                        "arrayRecordEnter requires its private source binding"
+                    ));
                 };
-                let (values, roots) = super::lower_call_args_rooted(ctx, std::slice::from_ref(source_expr.as_ref()))?;
+                let (values, roots) =
+                    super::lower_call_args_rooted(ctx, std::slice::from_ref(source_expr.as_ref()))?;
                 let slot = ctx.func.alloca_entry(DOUBLE);
                 // A counted consumer also asks for the packed-f64 admission of
                 // the live head the proof resolves (bit 1); its loop consumes
                 // that bit instead of classifying the receiver again.
                 let counted = matches!(args.get(1), Some(Expr::Bool(true)));
                 let writable = crate::expr::array_iteration_facts(&ctx.wpfacts).to_string();
-                let verdict = ctx.block().call(I32,
-                    if counted { "js_array_record_enter_counted" } else { "js_array_record_enter" },
-                    &[(DOUBLE, &values[0]), (crate::types::PTR, &slot), (I32, &writable)]);
+                let verdict = ctx.block().call(
+                    I32,
+                    if counted {
+                        "js_array_record_enter_counted"
+                    } else {
+                        "js_array_record_enter"
+                    },
+                    &[
+                        (DOUBLE, &values[0]),
+                        (crate::types::PTR, &slot),
+                        (I32, &writable),
+                    ],
+                );
                 let needs = if counted {
-                    let admission = ctx.record_packed_admissions.get(source_id).cloned()
+                    let admission = ctx
+                        .record_packed_admissions
+                        .get(source_id)
+                        .cloned()
                         .unwrap_or_else(|| ctx.func.alloca_entry(crate::types::I1));
                     let bit = ctx.block().and(I32, &verdict, "2");
                     let admitted = ctx.block().icmp_ne(I32, &bit, "0");
@@ -85,28 +112,45 @@
                 return Ok(crate::expr::i32_bool_to_nanbox(ctx.block(), &needs));
             }
             "arrayRecordForUpdate" => {
-                return lower_expr(ctx, &Expr::Conditional { byte_offset: 0 /*HPOS*/,
-                    condition: Box::new(args[0].clone()),
-                    then_expr: Box::new(Expr::Number(0.0)),
-                    else_expr: Box::new(args[1].clone()),
-                });
+                return lower_expr(
+                    ctx,
+                    &Expr::Conditional {
+                        byte_offset: 0, /*HPOS*/
+                        condition: Box::new(args[0].clone()),
+                        then_expr: Box::new(Expr::Number(0.0)),
+                        else_expr: Box::new(args[1].clone()),
+                    },
+                );
             }
             "arrayRecordForValue" => {
-                return lower_expr(ctx, &Expr::Conditional { byte_offset: 0 /*HPOS*/,
-                    condition: Box::new(args[0].clone()),
-                    then_expr: Box::new(args[1].clone()), else_expr: Box::new(args[2].clone()),
-                });
+                return lower_expr(
+                    ctx,
+                    &Expr::Conditional {
+                        byte_offset: 0, /*HPOS*/
+                        condition: Box::new(args[0].clone()),
+                        then_expr: Box::new(args[1].clone()),
+                        else_expr: Box::new(args[2].clone()),
+                    },
+                );
             }
             "arrayRecordForBound" => {
-                return lower_expr(ctx, &Expr::Sequence(vec![args[4].clone(), Expr::Conditional { byte_offset: 0 /*HPOS*/,
-                    condition: Box::new(args[0].clone()),
-                    then_expr: Box::new(Expr::Conditional { byte_offset: 0 /*HPOS*/,
-                        condition: Box::new(args[3].clone()),
-                        then_expr: Box::new(args[2].clone()),
-                        else_expr: Box::new(Expr::Number(f64::INFINITY)),
-                    }),
-                    else_expr: Box::new(args[1].clone()),
-                }]));
+                return lower_expr(
+                    ctx,
+                    &Expr::Sequence(vec![
+                        args[4].clone(),
+                        Expr::Conditional {
+                            byte_offset: 0, /*HPOS*/
+                            condition: Box::new(args[0].clone()),
+                            then_expr: Box::new(Expr::Conditional {
+                                byte_offset: 0, /*HPOS*/
+                                condition: Box::new(args[3].clone()),
+                                then_expr: Box::new(args[2].clone()),
+                                else_expr: Box::new(Expr::Number(f64::INFINITY)),
+                            }),
+                            else_expr: Box::new(args[1].clone()),
+                        },
+                    ]),
+                );
             }
             "arrayRecordFinish" | "arrayRecordAbrupt" => {
                 let abrupt = method == "arrayRecordAbrupt";
@@ -114,28 +158,47 @@
                 let (values, roots) = super::lower_call_args_rooted(ctx, &args[..count])?;
                 // Save the operands in native roots before releasing the
                 // record's locals on the escaping exception path.
-                for release in &args[count..] { let _ = lower_expr(ctx, release)?; }
-                let values = values.iter().map(|v| (DOUBLE, v.as_str())).collect::<Vec<_>>();
+                for release in &args[count..] {
+                    let _ = lower_expr(ctx, release)?;
+                }
+                let values = values
+                    .iter()
+                    .map(|v| (DOUBLE, v.as_str()))
+                    .collect::<Vec<_>>();
                 // Both completions use the same single payload. Older HIR
                 // shapes remain legal; its strict mode predicate selects the
                 // original receiver before crossing the runtime boundary.
                 let mode_bits = ctx.block().bitcast_double_to_i64(values[0].1);
-                let mode = ctx.block().icmp_eq(I64, &mode_bits, crate::nanbox::TAG_TRUE_I64);
-                let payload = ctx.block().select(crate::types::I1, &mode, DOUBLE, values[3].1, values[1].1);
+                let mode = ctx
+                    .block()
+                    .icmp_eq(I64, &mode_bits, crate::nanbox::TAG_TRUE_I64);
+                let payload =
+                    ctx.block()
+                        .select(crate::types::I1, &mode, DOUBLE, values[3].1, values[1].1);
                 let mode_flag = ctx.block().zext(crate::types::I1, &mode, I32);
                 if abrupt {
-                    ctx.block().call_void("js_array_record_abrupt",
-                        &[(DOUBLE, &payload), (DOUBLE, values[2].1), (DOUBLE, values[4].1), (I32, &mode_flag)]);
+                    ctx.block().call_void(
+                        "js_array_record_abrupt",
+                        &[
+                            (DOUBLE, &payload),
+                            (DOUBLE, values[2].1),
+                            (DOUBLE, values[4].1),
+                            (I32, &mode_flag),
+                        ],
+                    );
                     ctx.block().unreachable();
                     return Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
                 }
                 let done = if crate::type_analysis::is_bool_expr(ctx, &args[4]) {
                     let done_bits = ctx.block().bitcast_double_to_i64(values[4].1);
-                    ctx.block().icmp_eq(I64, &done_bits, crate::nanbox::TAG_TRUE_I64)
+                    ctx.block()
+                        .icmp_eq(I64, &done_bits, crate::nanbox::TAG_TRUE_I64)
                 } else {
                     // IteratorClose consumes ToBoolean(done). Only an actual
                     // constructed Boolean permits the strict tag shortcut.
-                    let truth = ctx.block().call(I32, "js_is_truthy", &[(DOUBLE, values[4].1)]);
+                    let truth = ctx
+                        .block()
+                        .call(I32, "js_is_truthy", &[(DOUBLE, values[4].1)]);
                     ctx.block().icmp_ne(I32, &truth, "0")
                 };
                 let done_flag = ctx.block().zext(crate::types::I1, &done, I32);
@@ -144,45 +207,70 @@
                 let throwing = matches!(args[6], Expr::Bool(true));
                 let flags = if throwing {
                     ctx.block().or(I32, &flags, "4")
-                } else { flags };
+                } else {
+                    flags
+                };
                 // #13645: with no `return` on the array iterator chain the
                 // array arm's IteratorClose is unobservable: only the
                 // protocol arm reaches the runtime.
                 let result = if ctx.wpfacts.array_iterator_close_unwritten.get() {
-                    crate::verify_facts::consumed(crate::verify_facts::Fact::IteratorClose,
-                        || serde_json::json!({}));
-                    let skipped = if throwing { values[5].1.to_owned() } else {
+                    crate::verify_facts::consumed(crate::verify_facts::Fact::IteratorClose, || {
+                        serde_json::json!({})
+                    });
+                    let skipped = if throwing {
+                        values[5].1.to_owned()
+                    } else {
                         double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
                     };
                     let close_idx = ctx.new_block("arec.close");
                     let join_idx = ctx.new_block("arec.closed");
-                    let (close_label, join_label) = (ctx.block_label(close_idx), ctx.block_label(join_idx));
+                    let (close_label, join_label) =
+                        (ctx.block_label(close_idx), ctx.block_label(join_idx));
                     let skip_pred = ctx.block().label.clone();
                     ctx.block().cond_br(&mode, &close_label, &join_label);
                     ctx.current_block = close_idx;
-                    let closed = ctx.block().call(DOUBLE, "js_array_record_finish",
-                        &[(DOUBLE, &payload), (DOUBLE, values[2].1), (DOUBLE, values[5].1), (I32, &flags)]);
+                    let closed = ctx.block().call(
+                        DOUBLE,
+                        "js_array_record_finish",
+                        &[
+                            (DOUBLE, &payload),
+                            (DOUBLE, values[2].1),
+                            (DOUBLE, values[5].1),
+                            (I32, &flags),
+                        ],
+                    );
                     let close_pred = ctx.block().label.clone();
                     ctx.block().br(&join_label);
                     ctx.current_block = join_idx;
-                    ctx.block().phi(DOUBLE, &[(&closed, &close_pred), (&skipped, &skip_pred)])
+                    ctx.block()
+                        .phi(DOUBLE, &[(&closed, &close_pred), (&skipped, &skip_pred)])
                 } else {
-                    ctx.block().call(DOUBLE, "js_array_record_finish",
-                        &[(DOUBLE, &payload), (DOUBLE, values[2].1), (DOUBLE, values[5].1), (I32, &flags)])
+                    ctx.block().call(
+                        DOUBLE,
+                        "js_array_record_finish",
+                        &[
+                            (DOUBLE, &payload),
+                            (DOUBLE, values[2].1),
+                            (DOUBLE, values[5].1),
+                            (I32, &flags),
+                        ],
+                    )
                 };
 
                 roots.release(ctx);
                 return Ok(result);
             }
             "arrayRecordCloseAbsent" if ctx.wpfacts.array_iterator_close_unwritten.get() => {
-                crate::verify_facts::consumed(crate::verify_facts::Fact::IteratorClose,
-                    || serde_json::json!({}));
+                crate::verify_facts::consumed(crate::verify_facts::Fact::IteratorClose, || {
+                    serde_json::json!({})
+                });
                 return Ok(double_literal(f64::from_bits(crate::nanbox::TAG_TRUE)));
             }
             // The array arm of IteratorClose: nothing to observe (#13645).
             "arrayRecordClose" if ctx.wpfacts.array_iterator_close_unwritten.get() => {
-                crate::verify_facts::consumed(crate::verify_facts::Fact::IteratorClose,
-                    || serde_json::json!({}));
+                crate::verify_facts::consumed(crate::verify_facts::Fact::IteratorClose, || {
+                    serde_json::json!({})
+                });
                 if matches!(args.get(4), Some(Expr::Bool(true))) {
                     return lower_expr(ctx, &args[3]);
                 }
@@ -194,7 +282,10 @@
             }
             "arrayRecordClose" => {
                 let (values, roots) = super::lower_call_args_rooted(ctx, args)?;
-                let values = values.iter().map(|v| (DOUBLE, v.as_str())).collect::<Vec<_>>();
+                let values = values
+                    .iter()
+                    .map(|v| (DOUBLE, v.as_str()))
+                    .collect::<Vec<_>>();
                 let result = ctx.block().call(DOUBLE, "js_array_record_close", &values);
                 roots.release(ctx);
                 return Ok(result);
@@ -202,14 +293,18 @@
             "arrayRecordLength" => {
                 // The entry proof owns the ordinary-array length fact.
                 // Use the existing guarded property lowering and its shared cold body.
-return crate::lower_array_record_length::lower(ctx, &args[0]);
+                return crate::lower_array_record_length::lower(ctx, &args[0]);
             }
             "arrayRecordIndex" => return lower_expr(ctx, &args[0]),
             "iteratorRestAppend" => {
                 let (values, roots) = super::lower_call_args_rooted(ctx, args)?;
                 let bits = ctx.block().bitcast_double_to_i64(&values[0]);
                 let array = ctx.block().and(I64, &bits, POINTER_MASK_I64);
-                let next = ctx.block().call(I64, "js_array_push_f64", &[(I64, &array), (DOUBLE, &values[1])]);
+                let next = ctx.block().call(
+                    I64,
+                    "js_array_push_f64",
+                    &[(I64, &array), (DOUBLE, &values[1])],
+                );
                 let tagged = ctx.block().or(I64, &next, crate::nanbox::POINTER_TAG_I64);
                 let boxed = ctx.block().bitcast_i64_to_double(&tagged);
                 roots.release(ctx);
@@ -217,7 +312,9 @@ return crate::lower_array_record_length::lower(ctx, &args[0]);
             }
             "iteratorNextMethod" => {
                 let iter = lower_expr(ctx, &args[0])?;
-                return Ok(ctx.block().call(DOUBLE, "js_iterator_next_method", &[(DOUBLE, &iter)]));
+                return Ok(ctx
+                    .block()
+                    .call(DOUBLE, "js_iterator_next_method", &[(DOUBLE, &iter)]));
             }
             // A step of a for-of whose payload local holds only proven
             // sync generators (`ElisionFacts::generator_sources`; a for-of
@@ -234,7 +331,9 @@ return crate::lower_array_record_length::lower(ctx, &args[0]);
                     unreachable!("matched above");
                 };
                 let Expr::LocalSet(value_id, output_expr) = &args[2] else {
-                    return Err(anyhow::anyhow!("iteratorStep requires a compiler-owned output binding"));
+                    return Err(anyhow::anyhow!(
+                        "iteratorStep requires a compiler-owned output binding"
+                    ));
                 };
                 let undefined = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
                 let g = lower_expr(ctx, &args[0])?;
@@ -247,7 +346,11 @@ return crate::lower_array_record_length::lower(ctx, &args[0]);
                 ctx.block().store_volatile(DOUBLE, &undefined, &home);
                 // A step whose value is not read binds `undefined`, as the
                 // runtime step with a null output does.
-                let value = if matches!(args.get(3), Some(Expr::Bool(false))) { undefined } else { value };
+                let value = if matches!(args.get(3), Some(Expr::Bool(false))) {
+                    undefined
+                } else {
+                    value
+                };
                 crate::expr::invalidate_local_write_facts(ctx, *value_id);
                 crate::expr::bind_lowered_value_to_local(ctx, *value_id, &value, output_expr)?;
                 return Ok(done);
@@ -257,14 +360,26 @@ return crate::lower_array_record_length::lower(ctx, &args[0]);
                 let iter = &values[0];
                 let next = &values[1];
                 let Expr::LocalSet(value_id, output_expr) = &args[2] else {
-                    return Err(anyhow::anyhow!("iteratorStep requires a compiler-owned output binding"));
+                    return Err(anyhow::anyhow!(
+                        "iteratorStep requires a compiler-owned output binding"
+                    ));
                 };
                 let slot = ctx.func.alloca_entry(DOUBLE);
-                let out = if matches!(args.get(3), Some(Expr::Bool(false))) { "null" } else { &slot };
+                let out = if matches!(args.get(3), Some(Expr::Bool(false))) {
+                    "null"
+                } else {
+                    &slot
+                };
                 let done = ctx.block().call(
-                    I32, "js_iterator_step", &[(DOUBLE, iter), (DOUBLE, next), (crate::types::PTR, out)],
+                    I32,
+                    "js_iterator_step",
+                    &[(DOUBLE, iter), (DOUBLE, next), (crate::types::PTR, out)],
                 );
-                let value = if out == "null" { double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)) } else { ctx.block().load(DOUBLE, &slot) };
+                let value = if out == "null" {
+                    double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
+                } else {
+                    ctx.block().load(DOUBLE, &slot)
+                };
                 roots.release(ctx);
                 crate::expr::invalidate_local_write_facts(ctx, *value_id);
                 // Value can carry a heap edge. The regular local writer owns
@@ -288,9 +403,7 @@ return crate::lower_array_record_length::lower(ctx, &args[0]);
             // resolved (bit 1); the walk's counted loop over `t` consumes bit
             // 1 (`record_packed_admissions`) in place of its own guard call.
             // `t` is rebound to the resolved head, as the record entry does.
-            "arrayRecordNeedsIterator"
-                if matches!(args, [Expr::LocalGet(_), Expr::Bool(true)]) =>
-            {
+            "arrayRecordNeedsIterator" if matches!(args, [Expr::LocalGet(_), Expr::Bool(true)]) => {
                 let Expr::LocalGet(source_id) = &args[0] else {
                     unreachable!("matched above");
                 };
@@ -317,7 +430,11 @@ return crate::lower_array_record_length::lower(ctx, &args[0]);
             "arrayDestructureNeedsIterator" | "arrayRecordNeedsIterator" => {
                 if method == "arrayRecordNeedsIterator" && args.is_empty() {
                     let writable = crate::expr::array_iteration_facts(&ctx.wpfacts).to_string();
-                    let needs = ctx.block().call(I32, "js_array_record_literal_needs_iterator", &[(I32, &writable)]);
+                    let needs = ctx.block().call(
+                        I32,
+                        "js_array_record_literal_needs_iterator",
+                        &[(I32, &writable)],
+                    );
                     return Ok(crate::expr::i32_bool_to_nanbox(ctx.block(), &needs));
                 }
                 let source = args.first().map_or_else(
@@ -327,16 +444,32 @@ return crate::lower_array_record_length::lower(ctx, &args[0]);
                 let blk = ctx.block();
                 let needs = blk.call(
                     I32,
-                    if method == "arrayRecordNeedsIterator" { "js_array_record_needs_iterator" } else { "js_array_destructure_needs_iterator" },
+                    if method == "arrayRecordNeedsIterator" {
+                        "js_array_record_needs_iterator"
+                    } else {
+                        "js_array_destructure_needs_iterator"
+                    },
                     &[(DOUBLE, &source)],
                 );
                 return Ok(crate::expr::i32_bool_to_nanbox(blk, &needs));
             }
             "iteratorCloseIfNotDone" | "iteratorCloseOnThrow" => {
-                let count = if method == "iteratorCloseOnThrow" { 3 } else { 2 };
-                let (values, roots) = super::lower_call_args_rooted(ctx, &args[..args.len().min(count)])?;
-                let values = values.iter().map(|v| (DOUBLE, v.as_str())).collect::<Vec<_>>();
-                let name = if count == 3 { "js_iterator_close_on_throw" } else { "js_iterator_close_if_not_done" };
+                let count = if method == "iteratorCloseOnThrow" {
+                    3
+                } else {
+                    2
+                };
+                let (values, roots) =
+                    super::lower_call_args_rooted(ctx, &args[..args.len().min(count)])?;
+                let values = values
+                    .iter()
+                    .map(|v| (DOUBLE, v.as_str()))
+                    .collect::<Vec<_>>();
+                let name = if count == 3 {
+                    "js_iterator_close_on_throw"
+                } else {
+                    "js_iterator_close_if_not_done"
+                };
                 let result = ctx.block().call(DOUBLE, name, &values);
                 roots.release(ctx);
                 return Ok(result);
@@ -353,11 +486,11 @@ return crate::lower_array_record_length::lower(ctx, &args[0]);
                 // `at <file>:<line>` for THIS destructure rather than the stale
                 // last-tracked call (which can be in an unrelated module). No-op
                 // in the default build (offset arg absent / locations disabled).
-                if ctx.strings.debug_locations_enabled() {
-                    if let Some(Expr::Number(off)) = args.get(1) {
-                        let byte_offset = *off as u32;
-                        crate::expr::calls::emit_call_location_at(ctx, byte_offset);
-                    }
+                if ctx.strings.debug_locations_enabled()
+                    && let Some(Expr::Number(off)) = args.get(1)
+                {
+                    let byte_offset = *off as u32;
+                    crate::expr::calls::emit_call_location_at(ctx, byte_offset);
                 }
                 // The third arg words the TypeError; only the throw reads it.
                 if let Some(Expr::String(text)) = args.get(2) {
@@ -376,10 +509,17 @@ return crate::lower_array_record_length::lower(ctx, &args[0]);
                 ));
             }
             "iteratorRestToArray" => {
-                let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(3)])?;
-                let iter = arg_values.first().cloned().unwrap_or_else(|| double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
-                let next = arg_values.get(1).cloned().unwrap_or_else(|| double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
-                let done = arg_values.get(2).cloned().unwrap_or_else(|| double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
+                let (arg_values, arg_group) =
+                    super::lower_call_args_rooted(ctx, &args[..args.len().min(3)])?;
+                let iter = arg_values.first().cloned().unwrap_or_else(|| {
+                    double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
+                });
+                let next = arg_values.get(1).cloned().unwrap_or_else(|| {
+                    double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
+                });
+                let done = arg_values.get(2).cloned().unwrap_or_else(|| {
+                    double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
+                });
                 let result = ctx.block().call(
                     DOUBLE,
                     "js_iterator_step_rest_to_array",
@@ -402,9 +542,14 @@ return crate::lower_array_record_length::lower(ctx, &args[0]);
             }
             // require.resolve node_modules subpath fallback.
             "requireResolveNodeModules" => {
-                let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
-                let from = arg_values.first().cloned().unwrap_or_else(|| double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
-                let specifier = arg_values.get(1).cloned().unwrap_or_else(|| double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
+                let (arg_values, arg_group) =
+                    super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
+                let from = arg_values.first().cloned().unwrap_or_else(|| {
+                    double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
+                });
+                let specifier = arg_values.get(1).cloned().unwrap_or_else(|| {
+                    double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
+                });
                 let result = ctx.block().call(
                     DOUBLE,
                     "js_require_resolve_node_modules",
@@ -417,7 +562,8 @@ return crate::lower_array_record_length::lower(ctx, &args[0]);
             // requires see its current exports, including replacements. The
             // factory goes to the runtime's path entry for a reload.
             "registerPathModulePartial" => {
-                let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(3)])?;
+                let (arg_values, arg_group) =
+                    super::lower_call_args_rooted(ctx, &args[..args.len().min(3)])?;
                 let undefined = || double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
                 let path = arg_values.first().cloned().unwrap_or_else(undefined);
                 let record = arg_values.get(1).cloned().unwrap_or_else(undefined);
@@ -431,7 +577,8 @@ return crate::lower_array_record_length::lower(ctx, &args[0]);
             }
             // The CommonJS support module's one runtime handoff.
             "cjsInstall" => {
-                let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
+                let (arg_values, arg_group) =
+                    super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
                 let undefined = || double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
                 let cache = arg_values.first().cloned().unwrap_or_else(undefined);
                 let main = arg_values.get(1).cloned().unwrap_or_else(undefined);
@@ -460,11 +607,13 @@ return crate::lower_array_record_length::lower(ctx, &args[0]);
                 // by `require`, not by `import()` (instrumented compiles only).
                 let census = crate::expr::snap_env_site::census_compile();
                 if census {
-                    ctx.block().call_void("js_snap_require_edge", &[(crate::types::I32, "1")]);
+                    ctx.block()
+                        .call_void("js_snap_require_edge", &[(crate::types::I32, "1")]);
                 }
                 ctx.block().call_void(&init_fn, &[]);
                 if census {
-                    ctx.block().call_void("js_snap_require_edge", &[(crate::types::I32, "0")]);
+                    ctx.block()
+                        .call_void("js_snap_require_edge", &[(crate::types::I32, "0")]);
                 }
                 return lower_expr(ctx, &args[0]);
             }
@@ -475,18 +624,22 @@ return crate::lower_array_record_length::lower(ctx, &args[0]);
                     || Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))),
                     |arg| lower_expr(ctx, arg),
                 )?;
-                return Ok(ctx
-                    .block()
-                    .call(DOUBLE, "js_typed_array_for_of_admits", &[(DOUBLE, &value)]));
+                return Ok(ctx.block().call(
+                    DOUBLE,
+                    "js_typed_array_for_of_admits",
+                    &[(DOUBLE, &value)],
+                ));
             }
             "isBuiltin" => {
                 let specifier = args.first().map_or_else(
                     || Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))),
                     |arg| lower_expr(ctx, arg),
                 )?;
-                return Ok(ctx
-                    .block()
-                    .call(DOUBLE, "js_module_is_builtin", &[(DOUBLE, &specifier)]));
+                return Ok(ctx.block().call(
+                    DOUBLE,
+                    "js_module_is_builtin",
+                    &[(DOUBLE, &specifier)],
+                ));
             }
             // Resolved by the program's closed-world pass before codegen.
             "cjsOpen" => {
@@ -506,9 +659,14 @@ return crate::lower_array_record_length::lower(ctx, &args[0]);
             }
             // Next.js wall 54: publish the final exports by absolute path.
             "registerPathModule" => {
-                let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
-                let path = arg_values.first().cloned().unwrap_or_else(|| double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
-                let exports = arg_values.get(1).cloned().unwrap_or_else(|| double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
+                let (arg_values, arg_group) =
+                    super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
+                let path = arg_values.first().cloned().unwrap_or_else(|| {
+                    double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
+                });
+                let exports = arg_values.get(1).cloned().unwrap_or_else(|| {
+                    double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
+                });
                 ctx.block().call_void(
                     "js_register_path_module",
                     &[(DOUBLE, &path), (DOUBLE, &exports)],
@@ -565,10 +723,12 @@ return crate::lower_array_record_length::lower(ctx, &args[0]);
     // Without this case, the receiver-less early-out below would
     // discard the I18nString and return `double 0.0`, which prints
     // as `0` instead of the translated text.
-    if module == "perry/i18n" && method == "t" && object.is_none() {
-        if let Some(first) = args.first() {
-            return lower_expr(ctx, first);
-        }
+    if module == "perry/i18n"
+        && method == "t"
+        && object.is_none()
+        && let Some(first) = args.first()
+    {
+        return lower_expr(ctx, first);
     }
 
     // Node util.types predicate calls lower to a receiver-less
@@ -760,9 +920,10 @@ return crate::lower_array_record_length::lower(ctx, &args[0]);
         if let Some(fname) = v8_hook {
             // #11789 sweep: the callback is held across the surplus arguments.
             let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, args)?;
-            let arg = arg_values.first().cloned().unwrap_or_else(|| {
-                double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-            });
+            let arg = arg_values
+                .first()
+                .cloned()
+                .unwrap_or_else(|| double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
             let result = ctx.block().call(DOUBLE, fname, &[(DOUBLE, &arg)]);
             arg_group.release(ctx);
             return Ok(result);
@@ -771,20 +932,21 @@ return crate::lower_array_record_length::lower(ctx, &args[0]);
         // #3142: named-import GCProfiler instances lower their method calls to
         // NativeMethodCall with `class_name == "GCProfiler"`. Route those to
         // the same small runtime state machine as namespace-member calls.
-        if class_name == Some("GCProfiler") && matches!(method, "start" | "stop") {
-            if let Some(object) = object {
-                // #11789 sweep: the profiler is held across the (ignored)
-                // arguments' evaluation.
-                let (recv, _extras, arg_group) = super::lower_operands_rooted(ctx, object, args)?;
-                let fname = if method == "start" {
-                    "js_v8_gc_profiler_start"
-                } else {
-                    "js_v8_gc_profiler_stop"
-                };
-                let result = ctx.block().call(DOUBLE, fname, &[(DOUBLE, &recv)]);
-                arg_group.release(ctx);
-                return Ok(result);
-            }
+        if class_name == Some("GCProfiler")
+            && matches!(method, "start" | "stop")
+            && let Some(object) = object
+        {
+            // #11789 sweep: the profiler is held across the (ignored)
+            // arguments' evaluation.
+            let (recv, _extras, arg_group) = super::lower_operands_rooted(ctx, object, args)?;
+            let fname = if method == "start" {
+                "js_v8_gc_profiler_start"
+            } else {
+                "js_v8_gc_profiler_stop"
+            };
+            let result = ctx.block().call(DOUBLE, fname, &[(DOUBLE, &recv)]);
+            arg_group.release(ctx);
+            return Ok(result);
         }
     }
 
@@ -798,9 +960,10 @@ return crate::lower_array_record_length::lower(ctx, &args[0]);
         let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, args)?;
         let lowered: Vec<String> = (0..5)
             .map(|i| {
-                arg_values.get(i).cloned().unwrap_or_else(|| {
-                    double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-                })
+                arg_values
+                    .get(i)
+                    .cloned()
+                    .unwrap_or_else(|| double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)))
             })
             .collect();
         let blk = ctx.block();
@@ -841,4 +1004,3 @@ return crate::lower_array_record_length::lower(ctx, &args[0]);
         return Ok(ctx.block().call(DOUBLE, runtime, &[(DOUBLE, &input)]));
     }
 }
-

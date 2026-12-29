@@ -36,9 +36,8 @@ fn call(id: u32) -> Expr {
     }
 }
 
-/// Options for a target that emits stack checks. The host target would not do
-/// on Windows, whose runtime publishes no stack limit (`emit_check` emits none
-/// there), so the assertions below would fail on a Windows host.
+/// Options for one target, so that the assertions read the same IR on every
+/// host.
 fn guarded_opts() -> crate::CompileOptions {
     crate::CompileOptions {
         target: Some("aarch64-apple-darwin".into()),
@@ -177,7 +176,11 @@ fn a_call_on_one_branch_moves_the_check_in_front_of_its_block() {
 #[cfg(feature = "llvm-inprocess")]
 #[test]
 fn the_dominated_check_pass_reads_the_emitted_check_on_each_target() {
-    for target in ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] {
+    for target in [
+        "aarch64-apple-darwin",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-pc-windows-msvc",
+    ] {
         let mut m = Module::new("stack_guard_leaf.ts");
         m.functions = vec![
             function(1, "leaf", vec![Stmt::Return(Some(Expr::Number(1.0)), 0)]),

@@ -20,10 +20,10 @@ fn expr_uses_global_crypto_namespace(expr: &Expr) -> bool {
     // The shared expression walker intentionally does not enter closure
     // bodies; global crypto reads inside closures still need stdlib crypto
     // linked for runtime-dispatched calls such as `c.randomUUID()`.
-    if let Expr::Closure { body, .. } = expr {
-        if stmts_use_global_crypto_namespace(body) {
-            return true;
-        }
+    if let Expr::Closure { body, .. } = expr
+        && stmts_use_global_crypto_namespace(body)
+    {
+        return true;
     }
 
     let mut found = false;

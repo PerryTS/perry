@@ -7,7 +7,6 @@
 //! allocations in that realm and NaN-boxed arguments that are valid JS values.
 //! An export that needs more states it in its own `# Safety` section.
 #![deny(unsafe_op_in_unsafe_fn)]
-#![allow(clippy::missing_safety_doc)]
 use perry_ffi::{JsValue, StringHeader, TransientRootScope, alloc_string};
 mod bun_tcp;
 mod ip;
@@ -203,30 +202,6 @@ pub unsafe extern "C" fn js_net_socket_method_connect(
     payload_socket::connect(payload_transport::boxed_addr(handle), arg1, arg2, arg3);
 }
 
-#[cfg(test)]
-mod static_record_layout_tests {
-    #[test]
-    fn static_layout_binding_records_keep_all_declared_properties() {
-        let _serial = crate::test_serial();
-        perry_ffi::initialize_runtime_fixture();
-        let roots = perry_ffi::TransientRootScope::enter();
-        let record =
-            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F20_0::alloc_record() as i64);
-        for slot in 0..4 {
-            assert_eq!(
-                unsafe {
-                    perry_ffi::js_object_get_field(
-                        record.get() as *const perry_ffi::ObjectHeader,
-                        slot,
-                    )
-                }
-                .bits(),
-                perry_ffi::JsValue::UNDEFINED.bits()
-            );
-        }
-    }
-}
-
 /// The unit tests count process-wide descriptors and share the socket-cell
 /// registry, so they cannot overlap: each takes this lock first. It also runs
 /// what a linked `net` program installs before main: payload prototypes come
@@ -246,4 +221,28 @@ pub(crate) fn test_serial() -> std::sync::MutexGuard<'static, ()> {
     SERIAL
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(test)]
+mod static_record_layout_tests {
+    #[test]
+    fn static_layout_binding_records_keep_all_declared_properties() {
+        let _serial = crate::test_serial();
+        perry_ffi::initialize_runtime_fixture();
+        let roots = perry_ffi::TransientRootScope::enter();
+        let record =
+            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F20_0.alloc_record() as i64);
+        for slot in 0..4 {
+            assert_eq!(
+                unsafe {
+                    perry_ffi::js_object_get_field(
+                        record.get() as *const perry_ffi::ObjectHeader,
+                        slot,
+                    )
+                }
+                .bits(),
+                perry_ffi::JsValue::UNDEFINED.bits()
+            );
+        }
+    }
 }

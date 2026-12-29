@@ -491,35 +491,35 @@ pub unsafe extern "C" fn js_events_on(
         }
     }
 
-    if let Some(signal) = &signal {
-        if object_ptr_from_value(signal.get_nanbox_f64()).is_some() {
-            let abort_listener = scope.root_raw_mut_ptr(js_closure_alloc(
-                perry_runtime::fn_info!(events_on_abort_listener, 0),
-                1,
-            ));
-            perry_runtime::closure::closure_set_capture_ref(
-                abort_listener.get_raw_mut_ptr(),
-                0,
-                state.get_raw_mut_ptr::<ArrayHeader>() as i64,
-            );
-            events_on_state_set(
-                state.get_raw_mut_ptr(),
-                EVENTS_ON_SIGNAL,
-                signal.get_nanbox_f64(),
-            );
-            events_on_state_set(
-                state.get_raw_mut_ptr(),
-                EVENTS_ON_ABORT_LISTENER,
+    if let Some(signal) = &signal
+        && object_ptr_from_value(signal.get_nanbox_f64()).is_some()
+    {
+        let abort_listener = scope.root_raw_mut_ptr(js_closure_alloc(
+            perry_runtime::fn_info!(events_on_abort_listener, 0),
+            1,
+        ));
+        perry_runtime::closure::closure_set_capture_ref(
+            abort_listener.get_raw_mut_ptr(),
+            0,
+            state.get_raw_mut_ptr::<ArrayHeader>() as i64,
+        );
+        events_on_state_set(
+            state.get_raw_mut_ptr(),
+            EVENTS_ON_SIGNAL,
+            signal.get_nanbox_f64(),
+        );
+        events_on_state_set(
+            state.get_raw_mut_ptr(),
+            EVENTS_ON_ABORT_LISTENER,
+            js_nanbox_pointer(abort_listener.get_raw_mut_ptr::<ClosureHeader>() as i64),
+        );
+        let abort_event = scope.root_nanbox_f64(abort_event_value());
+        if let Some(signal_ptr) = object_ptr_from_value(signal.get_nanbox_f64()) {
+            perry_runtime::event_target_hook_slots::js_abort_signal_add_listener(
+                signal_ptr,
+                abort_event.get_nanbox_f64(),
                 js_nanbox_pointer(abort_listener.get_raw_mut_ptr::<ClosureHeader>() as i64),
             );
-            let abort_event = scope.root_nanbox_f64(abort_event_value());
-            if let Some(signal_ptr) = object_ptr_from_value(signal.get_nanbox_f64()) {
-                perry_runtime::event_target_hook_slots::js_abort_signal_add_listener(
-                    signal_ptr,
-                    abort_event.get_nanbox_f64(),
-                    js_nanbox_pointer(abort_listener.get_raw_mut_ptr::<ClosureHeader>() as i64),
-                );
-            }
         }
     }
 

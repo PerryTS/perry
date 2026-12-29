@@ -63,9 +63,7 @@ fn late_constants_run_their_clauses_only() {
     let c = recv(&pf, "p");
     let l = recv(&pf, "length");
     assert!(
-        !c.contains(&"B".to_string())
-            && c.contains(&"A".to_string())
-            && c.contains(&"D".to_string()),
+        !c.iter().any(|i| i == "B") && c.iter().any(|i| i == "A") && c.iter().any(|i| i == "D"),
         "{c:?}"
     );
     assert!(!has_array(&l), "{l:?}");
@@ -78,9 +76,7 @@ fn late_constants_with_typed_array_construct() {
     let c = recv(&pf, "p");
     let l = recv(&pf, "length");
     assert!(
-        !c.contains(&"B".to_string())
-            && c.contains(&"A".to_string())
-            && c.contains(&"D".to_string()),
+        !c.iter().any(|i| i == "B") && c.iter().any(|i| i == "A") && c.iter().any(|i| i == "D"),
         "{c:?}"
     );
     assert!(!has_array(&l), "{l:?}");
@@ -93,9 +89,7 @@ fn constant_of_the_array_clause_runs_it() {
     let c = recv(&pf, "p");
     let l = recv(&pf, "length");
     assert!(
-        c.contains(&"B".to_string())
-            && c.contains(&"D".to_string())
-            && !c.contains(&"A".to_string()),
+        c.iter().any(|i| i == "B") && c.iter().any(|i| i == "D") && !c.iter().any(|i| i == "A"),
         "{c:?}"
     );
     assert!(has_array(&l), "{l:?}");
@@ -120,18 +114,14 @@ fn fallthrough_from_s_runs_b() {
     let c = recv(&pf, "p");
     // c is A ('q') or B ('s' falls into 'b'); e is D only from 's'.
     assert!(
-        c.contains(&"A".to_string())
-            && c.contains(&"B".to_string())
-            && c.contains(&"D".to_string()),
+        c.iter().any(|i| i == "A") && c.iter().any(|i| i == "B") && c.iter().any(|i| i == "D"),
         "{c:?}"
     );
     let pf = facts(&src(FALL, &["'b'", "'q'"], ""));
     let c = recv(&pf, "p");
     // No 's': e is never stored, c never D (default unreached).
     assert!(
-        c.contains(&"A".to_string())
-            && c.contains(&"B".to_string())
-            && !c.contains(&"D".to_string()),
+        c.iter().any(|i| i == "A") && c.iter().any(|i| i == "B") && !c.iter().any(|i| i == "D"),
         "{c:?}"
     );
 }
@@ -146,7 +136,7 @@ fn later_unknown_string_rebinds() {
         "class Z { T = process.argv[2]; }\nconst z: any = mk(new Z()); console.log(z.c.p, z.b.length);",
     ));
     let c = recv(&pf, "p");
-    assert!(c.contains(&"B".to_string()), "{c:?}");
+    assert!(c.iter().any(|i| i == "B"), "{c:?}");
     assert!(has_array(&recv(&pf, "length")));
 }
 
@@ -185,9 +175,7 @@ fn prototype_assigned_names_run_their_clauses_only() {
     let c = recv(&pf, "p");
     let l = recv(&pf, "length");
     assert!(
-        !c.contains(&"B".to_string())
-            && c.contains(&"A".to_string())
-            && c.contains(&"D".to_string()),
+        !c.iter().any(|i| i == "B") && c.iter().any(|i| i == "A") && c.iter().any(|i| i == "D"),
         "{c:?}"
     );
     assert!(!has_array(&l), "{l:?}");
@@ -199,9 +187,7 @@ fn undefined_runs_the_default_only() {
     let pf = facts(&src(LIT, &["undefined", "'q'"], ""));
     let c = recv(&pf, "p");
     assert!(
-        !c.contains(&"B".to_string())
-            && c.contains(&"A".to_string())
-            && c.contains(&"D".to_string()),
+        !c.iter().any(|i| i == "B") && c.iter().any(|i| i == "A") && c.iter().any(|i| i == "D"),
         "{c:?}"
     );
     assert!(!has_array(&recv(&pf, "length")));
@@ -213,9 +199,7 @@ fn undefined_and_the_array_constant() {
     let pf = facts(&src(LIT, &["undefined", "'s'"], ""));
     let c = recv(&pf, "p");
     assert!(
-        c.contains(&"B".to_string())
-            && c.contains(&"D".to_string())
-            && !c.contains(&"A".to_string()),
+        c.iter().any(|i| i == "B") && c.iter().any(|i| i == "D") && !c.iter().any(|i| i == "A"),
         "{c:?}"
     );
 }
@@ -243,9 +227,7 @@ fn undefined_falls_from_middle_default() {
     // c: A ('q') or B (only through the default falling into 's': no
     // argument is 's'); never D ('b' unreached; e is never stored).
     assert!(
-        c.contains(&"A".to_string())
-            && c.contains(&"B".to_string())
-            && !c.contains(&"D".to_string()),
+        c.iter().any(|i| i == "A") && c.iter().any(|i| i == "B") && !c.iter().any(|i| i == "D"),
         "{c:?}"
     );
 }

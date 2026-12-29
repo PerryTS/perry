@@ -572,13 +572,12 @@ fn rewrite_member_references(
         ));
         let mut exported = HashSet::new();
         for item in &body.body {
-            if let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportDecl(export)) = item {
-                if let ast::Decl::Var(var_decl) = &export.decl {
-                    if !var_decl.declare {
-                        for decl in &var_decl.decls {
-                            binding_ids(&decl.name, &mut exported);
-                        }
-                    }
+            if let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportDecl(export)) = item
+                && let ast::Decl::Var(var_decl) = &export.decl
+                && !var_decl.declare
+            {
+                for decl in &var_decl.decls {
+                    binding_ids(&decl.name, &mut exported);
                 }
             }
         }
@@ -590,31 +589,30 @@ fn rewrite_member_references(
         };
         let mut items = Vec::with_capacity(body.body.len());
         for mut item in body.body {
-            if let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportDecl(export)) = &mut item {
-                if let ast::Decl::Var(var_decl) = &mut export.decl {
-                    if !var_decl.declare {
-                        for decl in std::mem::take(&mut var_decl.decls) {
-                            let Some(mut init) = decl.init else {
-                                continue;
-                            };
-                            let mut target = decl.name;
-                            target.visit_mut_with(&mut rewrite);
-                            init.visit_mut_with(&mut rewrite);
-                            let left = ast::AssignTarget::try_from(target)
-                                .expect("an exported binding pattern is an assignment target");
-                            items.push(ast::ModuleItem::Stmt(ast::Stmt::Expr(ast::ExprStmt {
-                                span: decl.span,
-                                expr: Box::new(ast::Expr::Assign(ast::AssignExpr {
-                                    span: decl.span,
-                                    op: ast::AssignOp::Assign,
-                                    left,
-                                    right: init,
-                                })),
-                            })));
-                        }
+            if let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportDecl(export)) = &mut item
+                && let ast::Decl::Var(var_decl) = &mut export.decl
+                && !var_decl.declare
+            {
+                for decl in std::mem::take(&mut var_decl.decls) {
+                    let Some(mut init) = decl.init else {
                         continue;
-                    }
+                    };
+                    let mut target = decl.name;
+                    target.visit_mut_with(&mut rewrite);
+                    init.visit_mut_with(&mut rewrite);
+                    let left = ast::AssignTarget::try_from(target)
+                        .expect("an exported binding pattern is an assignment target");
+                    items.push(ast::ModuleItem::Stmt(ast::Stmt::Expr(ast::ExprStmt {
+                        span: decl.span,
+                        expr: Box::new(ast::Expr::Assign(ast::AssignExpr {
+                            span: decl.span,
+                            op: ast::AssignOp::Assign,
+                            left,
+                            right: init,
+                        })),
+                    })));
                 }
+                continue;
             }
             item.visit_mut_with(&mut rewrite);
             items.push(item);
@@ -717,25 +715,25 @@ impl VisitMut for MemberReferences<'_> {
     }
 
     fn visit_mut_object_pat_prop(&mut self, prop: &mut ast::ObjectPatProp) {
-        if let ast::ObjectPatProp::Assign(assign) = prop {
-            if self.is_member(&assign.key.id) {
-                let target = self.member_pat(&assign.key.id);
-                let value = match assign.value.take() {
-                    Some(default) => ast::Pat::Assign(ast::AssignPat {
-                        span: assign.span,
-                        left: Box::new(target),
-                        right: default,
-                    }),
-                    None => target,
-                };
-                *prop = ast::ObjectPatProp::KeyValue(ast::KeyValuePatProp {
-                    key: ast::PropName::Ident(ast::IdentName::new(
-                        assign.key.id.sym.clone(),
-                        assign.key.id.span,
-                    )),
-                    value: Box::new(value),
-                });
-            }
+        if let ast::ObjectPatProp::Assign(assign) = prop
+            && self.is_member(&assign.key.id)
+        {
+            let target = self.member_pat(&assign.key.id);
+            let value = match assign.value.take() {
+                Some(default) => ast::Pat::Assign(ast::AssignPat {
+                    span: assign.span,
+                    left: Box::new(target),
+                    right: default,
+                }),
+                None => target,
+            };
+            *prop = ast::ObjectPatProp::KeyValue(ast::KeyValuePatProp {
+                key: ast::PropName::Ident(ast::IdentName::new(
+                    assign.key.id.sym.clone(),
+                    assign.key.id.span,
+                )),
+                value: Box::new(value),
+            });
         }
         prop.visit_mut_children_with(self);
     }

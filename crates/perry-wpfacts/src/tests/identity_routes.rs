@@ -1,6 +1,7 @@
 //! VR-0: every identity route of the program is a
 //! `Cons::Identity` on the compared values, only with value records on.
-use crate::model::{Cons, IdentityRoute, Model, TokKind};
+use crate::model::{Cons, IdentityRoute, Model, Tok, TokKind};
+use std::collections::BTreeMap;
 
 fn model(src: &str, on: bool) -> Model {
     let ast = perry_parser::parse_typescript(src, "t.ts").unwrap();
@@ -8,6 +9,8 @@ fn model(src: &str, on: bool) -> Model {
     let mut g = crate::r#gen::Gen::new(vec![("t.ts", &hir)], false, false);
     g.m.max_work = 50_000_000;
     g.m.value_records = on;
+    // Names the node each slot of a run was made from.
+    g.m.diagnostic = Some(Default::default());
     g.register_all();
     g.link_exports();
     g.walk_all();
@@ -31,10 +34,10 @@ fn routes(m: &Model) -> Vec<IdentityRoute> {
             continue;
         }
         for c in n.cons.iter() {
-            if let Cons::Identity { route } = c {
-                if !out.contains(route) {
-                    out.push(*route);
-                }
+            if let Cons::Identity { route } = c
+                && !out.contains(route)
+            {
+                out.push(*route);
             }
         }
     }
@@ -136,14 +139,36 @@ fn the_identity_constraint_does_not_change_the_solve() {
     let on = model(src, true);
     let off = model(src, false);
     assert!(on.nodes.len() >= off.nodes.len());
-    let label = |m: &Model, i: usize| m.labels[i];
-    for i in 0..off.nodes.len() {
-        if label(&on, i) != label(&off, i) {
-            continue;
+    // A run leaves out a slot nothing reads, and the constraint is a reader:
+    // the runs' nodes are matched by the node a slot was made from, those
+    // before the first run by their place. Tokens are compared by what they
+    // are: the numbers of those made in the solve follow its order.
+    let held = |m: &Model| {
+        let runs = &m.diagnostic.as_ref().unwrap().inst_orig;
+        let first = *runs.keys().next().unwrap();
+        let mut out: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for (i, n) in (0..).zip(&m.nodes) {
+            let from = match runs.get(&i) {
+                Some(&o) => o,
+                None if i < first => i,
+                None => continue,
+            };
+            let kind = |t: Tok| format!("{:?}", m.toks[t as usize]);
+            let mut toks: Vec<_> = n.pts.to_sorted().into_iter().map(kind).collect();
+            toks.sort();
+            out.entry((from, m.labels[i as usize]))
+                .or_default()
+                .push((toks, n.prim));
         }
-        let a = on.nodes[i].pts.to_sorted();
-        let b = off.nodes[i].pts.to_sorted();
-        assert_eq!(a, b, "node {i}");
-        assert_eq!(on.nodes[i].prim, off.nodes[i].prim, "node {i}");
+        (first, out)
+    };
+    let ((n, mut with), (without_n, without)) = (held(&on), held(&off));
+    assert_eq!(n, without_n);
+    for (key, values) in without {
+        let same = with.get_mut(&key).unwrap_or_else(|| panic!("{key:?}"));
+        for v in values {
+            let at = same.iter().position(|x| *x == v);
+            same.swap_remove(at.unwrap_or_else(|| panic!("{key:?}: {v:?} not in {same:?}")));
+        }
     }
 }

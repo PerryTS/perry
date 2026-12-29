@@ -11,13 +11,11 @@ const attempt = (label: string, call: () => unknown) => {
     console.log(label, error.name, error.message);
   }
 };
-attempt("typed", () => db.function("one", () => 1));
+attempt("typed", () => db.table("one", {} as any));
 
 const database: any = db;
 attempt(typeof database.explain, () => database.explain("SELECT 1"));
 attempt(typeof database.backup, () => database.backup("no-directory/x.db"));
-attempt(typeof database.function, () => database.function("one", () => 1));
-attempt(typeof database.aggregate, () => database.aggregate("one", {}));
 attempt(typeof database.table, () => database.table("one", {}));
 
 database.table = () => "own";

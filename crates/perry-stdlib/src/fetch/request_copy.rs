@@ -228,10 +228,10 @@ pub unsafe extern "C" fn js_request_new_from_input(input: f64, init: f64) -> f64
         } else {
             bytes
         };
-        if let Some(content_type) = content_type {
-            if !request.headers.has("content-type") {
-                request.headers.set("content-type", &content_type);
-            }
+        if let Some(content_type) = content_type
+            && !request.headers.has("content-type")
+        {
+            request.headers.set("content-type", &content_type);
         }
     } else if from_request && request.body.is_some() {
         // Transfer only after validation. An override body leaves the input's

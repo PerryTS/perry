@@ -184,10 +184,10 @@ pub(crate) fn check_beta_consent(command: &str) -> bool {
     let mut config = load_config();
 
     // Already acknowledged — nothing to do
-    if let Some(ref beta) = config.beta {
-        if beta.acknowledged {
-            return true;
-        }
+    if let Some(ref beta) = config.beta
+        && beta.acknowledged
+    {
+        return true;
     }
 
     // Non-interactive: proceed without prompting (errors won't be reported)

@@ -160,7 +160,7 @@ console.log("checksum:", checksum);
     run_command.current_dir(dir.path());
     remove_gc_env_overrides(&mut run_command);
     let run = run_command
-        // 8 MB is the pressure setting `scripts/gc_repsel_matrix.sh` uses, and
+        // 8 MB is the pressure setting `scripts/gc/gc_repsel_matrix.sh` uses, and
         // the one on which the copying minor was measured to never run.
         .env("PERRY_GC_HEAP_LIMIT", "8")
         .env("PERRY_GC_DIAG", "1")

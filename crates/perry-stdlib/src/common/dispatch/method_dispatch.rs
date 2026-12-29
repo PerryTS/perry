@@ -367,7 +367,7 @@ unsafe fn arm_streams(handle: i64, method_name: &str, args: &[f64]) -> Option<f6
     // type the codegen lost (`src.pipeThrough(ts).getReader()`, `ts.readable
     // .getReader()`, `const r = rs.getReader(); r.read()`, …).
     let stream = crate::streams::stream_value(handle as usize);
-    if let Some(v) = crate::streams::dispatch_stream_method(stream, method_name, &args) {
+    if let Some(v) = crate::streams::dispatch_stream_method(stream, method_name, args) {
         return Some(v);
     }
     if crate::streams::js_stream_handle_kind(handle as usize) == 0 {
@@ -414,13 +414,13 @@ unsafe fn arm_crypto(handle: i64, method_name: &str, args: &[f64]) -> Option<f64
     if matches!(method_name, "update" | "write" | "end" | "sign")
         && with_handle::<crate::crypto::SignHandle, bool, _>(handle, |_| true).unwrap_or(false)
     {
-        return Some(crate::crypto::dispatch_sign(handle, method_name, &args));
+        return Some(crate::crypto::dispatch_sign(handle, method_name, args));
     }
 
     if matches!(method_name, "update" | "write" | "end" | "verify")
         && with_handle::<crate::crypto::VerifyHandle, bool, _>(handle, |_| true).unwrap_or(false)
     {
-        return Some(crate::crypto::dispatch_verify(handle, method_name, &args));
+        return Some(crate::crypto::dispatch_verify(handle, method_name, args));
     }
 
     if matches!(
@@ -435,7 +435,7 @@ unsafe fn arm_crypto(handle: i64, method_name: &str, args: &[f64]) -> Option<f64
             | "dhComputeSecret"
     ) && with_handle::<crate::crypto::EcdhHandle, bool, _>(handle, |_| true).unwrap_or(false)
     {
-        return Some(crate::crypto::dispatch_ecdh(handle, method_name, &args));
+        return Some(crate::crypto::dispatch_ecdh(handle, method_name, args));
     }
 
     if let Some(exists) = crate::crypto::diffie_hellman_method(handle, method_name) {
@@ -450,7 +450,7 @@ unsafe fn arm_crypto(handle: i64, method_name: &str, args: &[f64]) -> Option<f64
         return Some(crate::crypto::dispatch_diffie_hellman(
             handle,
             method_name,
-            &args,
+            args,
         ));
     }
 
@@ -470,7 +470,7 @@ unsafe fn arm_crypto(handle: i64, method_name: &str, args: &[f64]) -> Option<f64
         return Some(crate::crypto::dispatch_x509_method(
             handle,
             method_name,
-            &args,
+            args,
         ));
     }
 
@@ -484,7 +484,7 @@ unsafe fn arm_crypto(handle: i64, method_name: &str, args: &[f64]) -> Option<f64
 ))]
 unsafe fn arm_tls(handle: i64, method_name: &str, args: &[f64]) -> Option<f64> {
     if crate::tls::should_dispatch_tls_handle(handle, method_name) {
-        return Some(crate::tls::dispatch_tls_handle(handle, method_name, &args));
+        return Some(crate::tls::dispatch_tls_handle(handle, method_name, args));
     }
     None
 }
@@ -515,7 +515,7 @@ unsafe fn arm_sqlite(handle: i64, method_name: &str, args: &[f64]) -> Option<f64
     }
     if matches!(method_name, "raw" | "all" | "get" | "run") && js_sqlite_is_stmt_handle(handle) != 0
     {
-        let result = dispatch_sqlite_stmt(handle, method_name, &args);
+        let result = dispatch_sqlite_stmt(handle, method_name, args);
         if result.to_bits() != perry_runtime::JSValue::undefined().bits() {
             return Some(result);
         }
@@ -537,7 +537,7 @@ unsafe fn arm_sqlite(handle: i64, method_name: &str, args: &[f64]) -> Option<f64
     // #488 / #643. Method-gated to avoid claiming small handles owned
     // by other registries (SignHandle, FastifyApp, etc.).
     if matches!(method_name, "prepare" | "exec" | "close") && js_sqlite_is_db_handle(handle) != 0 {
-        let result = dispatch_sqlite_db(handle, method_name, &args);
+        let result = dispatch_sqlite_db(handle, method_name, args);
         if result.to_bits() != perry_runtime::JSValue::undefined().bits() {
             return Some(result);
         }
@@ -548,13 +548,13 @@ unsafe fn arm_sqlite(handle: i64, method_name: &str, args: &[f64]) -> Option<f64
 #[cfg(feature = "external-http-client-pump")]
 unsafe fn arm_http_client(handle: i64, method_name: &str, args: &[f64]) -> Option<f64> {
     if let Some(value) = unsafe {
-        super::super::dispatch_http::dispatch_client_request_method(handle, method_name, &args)
+        super::super::dispatch_http::dispatch_client_request_method(handle, method_name, args)
     } {
         return Some(value);
     }
 
     if let Some(value) = unsafe {
-        super::super::dispatch_http::dispatch_client_incoming_method(handle, method_name, &args)
+        super::super::dispatch_http::dispatch_client_incoming_method(handle, method_name, args)
     } {
         return Some(value);
     }
@@ -825,19 +825,19 @@ unsafe fn arm_external_net(handle: i64, method_name: &str, args: &[f64]) -> Opti
     // but routes through extern "C" symbols perry-ext-net provides.
     {
         if unsafe { js_ext_net_is_socket_handle(handle) } != 0 {
-            return Some(dispatch_external_net_socket(handle, method_name, &args));
+            return Some(dispatch_external_net_socket(handle, method_name, args));
         }
         if let Some(v) = crate::common::net_method_values::dispatch_external_server_method(
             handle,
             method_name,
-            &args,
+            args,
         ) {
             return Some(v);
         }
         if let Some(v) = crate::common::net_method_values::dispatch_external_block_list_method(
             handle,
             method_name,
-            &args,
+            args,
         ) {
             return Some(v);
         }
@@ -861,20 +861,18 @@ unsafe fn arm_fetch(handle: i64, method_name: &str, args: &[f64]) -> Option<f64>
         // does `raw[key]()` (computed key) on the underlying Request, which loses
         // the static type and lands here. Fetch-family ids are unified, so the
         // registry-membership gate inside distinguishes a Request from a Response.
-        if let Some(v) = crate::fetch::dispatch_request_method(handle as usize, method_name, &args)
+        if let Some(v) = crate::fetch::dispatch_request_method(handle as usize, method_name, args) {
+            return Some(v);
+        }
+        if let Some(v) = crate::fetch::dispatch_response_method(handle as usize, method_name, args)
         {
             return Some(v);
         }
-        if let Some(v) = crate::fetch::dispatch_response_method(handle as usize, method_name, &args)
+        if let Some(v) = crate::fetch::dispatch_form_data_method(handle as usize, method_name, args)
         {
             return Some(v);
         }
-        if let Some(v) =
-            crate::fetch::dispatch_form_data_method(handle as usize, method_name, &args)
-        {
-            return Some(v);
-        }
-        if let Some(v) = crate::fetch::dispatch_blob_method(handle as usize, method_name, &args) {
+        if let Some(v) = crate::fetch::dispatch_blob_method(handle as usize, method_name, args) {
             return Some(v);
         }
     }

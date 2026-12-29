@@ -49,7 +49,7 @@ fn reactor_kill_terminates_live_child() {
     let handle = cp_get_field(cp, b"__cpHandle") as u64;
     assert!(handle_is_live(handle));
     cp_reactor_pump();
-    assert!(cp_live_kill(handle, cp_undefined()));
+    assert!(cp_live_kill_signal(handle, CP_SIGTERM));
     let deadline = std::time::Instant::now() + Duration::from_secs(15);
     while handle_is_live(handle) {
         assert!(std::time::Instant::now() < deadline);
@@ -65,5 +65,5 @@ fn reactor_kill_terminates_live_child() {
         cp_value_to_string(cp_get_field(cp, b"signalCode")).as_deref(),
         Some("SIGTERM")
     );
-    assert!(!cp_live_kill(handle, cp_undefined()));
+    assert!(!cp_live_kill_signal(handle, CP_SIGTERM));
 }

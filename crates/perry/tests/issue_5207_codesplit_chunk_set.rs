@@ -15,7 +15,7 @@
 //!   * a shared chunk imported statically by the entry AND by the route chunks
 //!     (dedup), and
 //!   * a cross-chunk re-export (`export { … } from "./chunk-runtime.js"`).
-//! The compiled binary's output must match Node's byte-for-byte.
+//!     The compiled binary's output must match Node's byte-for-byte.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -50,6 +50,7 @@ fn ensure_runtime_archive() {
         let build = Command::new(cargo)
             .current_dir(workspace_root())
             .arg("build")
+            .arg("--profile=dev")
             .arg("-p")
             .arg("perry-runtime-static")
             .arg("-p")

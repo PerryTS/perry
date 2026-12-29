@@ -15,7 +15,7 @@
 //
 // The controls are the other half: a class with no unmodeled base must STILL
 // scalar-replace — that is a real perf win (see
-// scripts/run_issue_945_scalar_method_ir_guard.sh), so the disqualifier has to
+// scripts/test/run_scalar_method_ir_guard.sh), so the disqualifier has to
 // be precise rather than a blanket disable.
 
 import { EventEmitter } from "node:events";

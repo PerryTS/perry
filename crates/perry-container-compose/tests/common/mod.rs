@@ -36,13 +36,13 @@ impl ContainerBackend for MockBackend {
         let mut state = self.state.lock().unwrap();
         let name = spec.name.clone().unwrap_or_else(|| "unnamed".to_string());
 
-        if let Some(fail_name) = &state.fail_on_run {
-            if name.contains(fail_name) || spec.image.contains(fail_name) {
-                return Err(ComposeError::ServiceStartupFailed {
-                    service: name,
-                    message: "Mock failure".to_string(),
-                });
-            }
+        if let Some(fail_name) = &state.fail_on_run
+            && (name.contains(fail_name) || spec.image.contains(fail_name))
+        {
+            return Err(ComposeError::ServiceStartupFailed {
+                service: name,
+                message: "Mock failure".to_string(),
+            });
         }
 
         state.actions.push(format!("run:{}", name));
@@ -218,7 +218,7 @@ impl ContainerBackend for MockBackend {
 
     async fn inspect_network(&self, _name: &str) -> Result<()> {
         let state = self.state.lock().unwrap();
-        if state.networks.contains(&_name.to_string()) {
+        if state.networks.iter().any(|i| i == _name) {
             Ok(())
         } else {
             Err(ComposeError::NotFound(_name.to_string()))
@@ -227,7 +227,7 @@ impl ContainerBackend for MockBackend {
 
     async fn inspect_volume(&self, _name: &str) -> Result<()> {
         let state = self.state.lock().unwrap();
-        if state.volumes.contains(&_name.to_string()) {
+        if state.volumes.iter().any(|i| i == _name) {
             Ok(())
         } else {
             Err(ComposeError::NotFound(_name.to_string()))

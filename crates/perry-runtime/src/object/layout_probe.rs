@@ -639,10 +639,10 @@ pub(crate) unsafe fn agent_row_colours(
     let words = crate::array::array_elements_ptr(list) as *const u64;
     let mut held = [0u64; 2];
     for s in 0..count.min(256) {
-        if let Some((bit, slot)) = agent_key_colour(*words.add(s as usize)) {
-            if slot == s {
-                held[(bit / 64) as usize] |= 1u64 << (bit % 64);
-            }
+        if let Some((bit, slot)) = agent_key_colour(*words.add(s as usize))
+            && slot == s
+        {
+            held[(bit / 64) as usize] |= 1u64 << (bit % 64);
         }
     }
     held
@@ -662,10 +662,10 @@ pub(crate) unsafe fn agent_list_colours(
     let words = crate::array::array_elements_ptr(list) as *const u64;
     let mut held = [0u64; 2];
     for s in 0..count.min(256) {
-        if let Some((bit, slot)) = agent_key_colour(*words.add(s as usize)) {
-            if slot == crate::object::key_attrs::key_storage_slot(list, s) {
-                held[(bit / 64) as usize] |= 1u64 << (bit % 64);
-            }
+        if let Some((bit, slot)) = agent_key_colour(*words.add(s as usize))
+            && slot == crate::object::key_attrs::key_storage_slot(list, s)
+        {
+            held[(bit / 64) as usize] |= 1u64 << (bit % 64);
         }
     }
     held
@@ -860,20 +860,20 @@ unsafe fn colour_masks(rec: &ShapeRecord) -> ([u64; 2], [u64; 2]) {
         };
         // The per-position rule the driver's seed image rows share
         // (`perry_abi::facts::colour_position`).
-        let (read, write) = perry_abi::facts::colour_position(
+        let (read, write) = perry_abi::facts::colour_position(perry_abi::facts::KeyPosition {
             bit,
             slot,
             storage,
             inline,
-            rec.lane(storage),
-            rec.lane_is_constfn(storage),
-            entry
+            lane: rec.lane(storage),
+            lane_constfn: rec.lane_is_constfn(storage),
+            data: entry
                 & (crate::object::key_attrs::ENTRY_ACCESSOR_MASK
                     | crate::object::key_attrs::ENTRY_PRIVATE)
                 == 0,
-            entry & crate::object::key_attrs::ENTRY_NON_WRITABLE == 0,
+            writable: entry & crate::object::key_attrs::ENTRY_NON_WRITABLE == 0,
             store_layout,
-        );
+        });
         if read {
             mask[(bit / 64) as usize] |= 1u64 << (bit % 64);
         }
@@ -1321,7 +1321,7 @@ pub unsafe extern "C" fn perry_probe_get_length(
     if (*r).kind_is(super::ShapeObjectKind::Arguments)
         || (*r).kind_is(super::ShapeObjectKind::ArgumentsStrict)
     {
-        return crate::object::arguments::arguments_born_length(obj).unwrap_or_else(|| hole());
+        return crate::object::arguments::arguments_born_length(obj).unwrap_or_else(hole);
     }
     // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
@@ -1667,10 +1667,10 @@ unsafe fn own_absent<const ABSENT: bool>(
     key_bits: u64,
     hash: u64,
 ) -> f64 {
-    if (*obj).parent_class_id & crate::object::overflow::SHADOW_BIT != 0 {
-        if let Some(v) = overflow_get(obj, key_bits, hash) {
-            return v;
-        }
+    if (*obj).parent_class_id & crate::object::overflow::SHADOW_BIT != 0
+        && let Some(v) = overflow_get(obj, key_bits, hash)
+    {
+        return v;
     }
     inherited_get::<ABSENT>(dir, obj, r, key_bits, hash)
 }
@@ -2291,15 +2291,14 @@ pub(crate) unsafe fn own_set<const COMPUTED: bool>(
             let bits = store_bits(value);
             if crate::object::overflow::holds_own_value(t, i)
                 && crate::gc::barrier_scalar_child_skips(bits)
+                && let Some(address) = crate::object::overflow::own_writable_value(t, i)
             {
-                if let Some(address) = crate::object::overflow::own_writable_value(t, i) {
-                    // GCCONC slice 3: the value word may hold a pointer the
-                    // snapshot reaches, which the scalar drops.
-                    crate::gc::satb_pre_store(address);
-                    // GC_STORE_AUDIT(POINTER_FREE): a scalar word the barrier skips; the table owns this value word.
-                    *address = bits;
-                    return OwnSet::Stored;
-                }
+                // GCCONC slice 3: the value word may hold a pointer the
+                // snapshot reaches, which the scalar drops.
+                crate::gc::satb_pre_store(address);
+                // GC_STORE_AUDIT(POINTER_FREE): a scalar word the barrier skips; the table owns this value word.
+                *address = bits;
+                return OwnSet::Stored;
             }
             if let Some(slot) = crate::object::overflow::fixed_slot_of(t, i) {
                 if !crate::object::key_attrs::entry_is_plain_writable_data(

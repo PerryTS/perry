@@ -199,10 +199,10 @@ impl LoopTag {
 
 impl BranchMeta {
     fn render(&self, out: &mut impl Sink) {
-        if let Some(tag) = &self.loop_tag {
-            if tag.id != 0 {
-                put!(out, ", !llvm.loop !", tag.id);
-            }
+        if let Some(tag) = &self.loop_tag
+            && tag.id != 0
+        {
+            put!(out, ", !llvm.loop !", tag.id);
         }
         if self.byte_view_version {
             out.text(", !perry.byte_view.version !{}");

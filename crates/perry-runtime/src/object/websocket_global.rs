@@ -435,7 +435,7 @@ pub(super) extern "C" fn web_socket_close_thunk(
         }
         scope.root_nanbox_f64(crate::value::js_nanbox_string(text as i64))
     };
-    let id = obj.with_mut_ptr(|ptr| connection_id(ptr));
+    let id = obj.with_mut_ptr(connection_id);
     let op = CLOSE_OP.load(Ordering::Acquire);
     if ready_state_of(id) < CLOSING && !op.is_null() {
         let op: CloseOp = unsafe { std::mem::transmute(op) };
@@ -486,7 +486,7 @@ fn set_handler(this: crate::closure::JsThis, slot: u32, event: &[u8], value: f64
         event.as_ptr(),
         event.len() as u32,
     ));
-    let listener = |value: f64| crate::value::js_nanbox_get_pointer(value) as i64;
+    let listener = |value: f64| crate::value::js_nanbox_get_pointer(value);
     if crate::proxy::is_callable_function(previous.get_nanbox_f64()) {
         target.with_mut_ptr(|ptr| unsafe {
             crate::event_target_hook_slots::js_event_target_remove_event_listener(

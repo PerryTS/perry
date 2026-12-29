@@ -1,18 +1,18 @@
 # Databases
 
-Perry natively implements clients for MySQL, PostgreSQL, SQLite, MongoDB, and Redis.
+This page shows how a program talks to SQLite, PostgreSQL, MySQL, MongoDB and Redis. SQLite is part
+of the program; for the others you need a server.
 
-## MySQL
+| Database | Import | Where it comes from |
+|---|---|---|
+| SQLite | `better-sqlite3` | Perry's own version, nothing to install |
+| SQLite | `node:sqlite` | as in Node.js |
+| PostgreSQL | `pg` or `@perryts/postgres` | npm |
+| MySQL | `mysql2/promise` or `@perryts/mysql` | npm |
+| MongoDB | `mongodb` or `@perryts/mongodb` | npm |
+| Redis | `ioredis` or `@perryts/redis` | npm |
 
-```typescript
-{{#include ../../examples/stdlib/database/snippets.ts:mysql}}
-```
-
-## PostgreSQL
-
-```typescript
-{{#include ../../examples/stdlib/database/snippets.ts:postgres}}
-```
+Packages from npm are compiled into your program, see [npm packages](../packages/porting.md).
 
 ## SQLite
 
@@ -20,16 +20,7 @@ Perry natively implements clients for MySQL, PostgreSQL, SQLite, MongoDB, and Re
 {{#include ../../examples/stdlib/database/snippets.ts:sqlite}}
 ```
 
-The CommonJS export of `better-sqlite3` is its database constructor. Its local
-binding does not need to be named `Database`:
-
-```js
-const Better = require("better-sqlite3");
-const db = new Better(":memory:");
-db.close();
-```
-
-### Opening a better-sqlite3 database
+### Options
 
 `new Database(filename, options)` checks its options as `better-sqlite3` does,
 and throws when the database cannot be opened as asked.
@@ -105,58 +96,37 @@ them off.
 database file. Write it to a file to open it: `new Database()` does not take a
 `Buffer`. `db.loadExtension(path)` loads a compiled SQLite extension.
 
+`db.function(name, options, fn)` adds a function to the SQL of a connection, and
+`db.aggregate(name, { start, step, inverse, result })` an aggregate; with
+`inverse` it is also a window function. What they throw leaves the call that ran
+the SQL. They cannot use the same database: it is busy until they return.
+
+```js
+db.function("slug", { deterministic: true }, (text) => text.toLowerCase());
+db.aggregate("total", { start: 0, step: (sum, value) => sum + value });
+db.prepare("SELECT slug(name), total(age) FROM users GROUP BY name").all();
+```
+
 These methods of a database are not implemented, and a call throws `TypeError`:
-`explain`, `backup`, `function`, `aggregate` and `table`.
+`explain`, `backup` and `table`.
 
-### Experimental better-sqlite3 classes
+`PERRY_BS3_OWNER=1` while compiling chooses another version of the module, in which `Database` can be
+extended by a class. It has only `prepare`, `exec` and `close`, and `run`, `get`, `all`, `columns`,
+`raw` and `safeIntegers` on statements.
 
-Set `PERRY_BS3_OWNER=1` when running `perry compile` to use the stdlib classes
-throughout that program. The default import and CommonJS export share a
-constructor. Instances support subclassing, ordinary method overrides and
-the named `SqliteError` export. Each call to `prepare` creates a separate
-SQLite statement. Reuse that object for repeated queries.
+## PostgreSQL
 
-This opt-in path implements `prepare`, `exec` and `close` on databases and
-`run`, `get`, `all`, `columns`, `raw` and `safeIntegers` on statements.
-The default remains the typed extension. The setting leaves `node:sqlite`
-and `bun:sqlite` unchanged.
+```typescript
+{{#include ../../examples/stdlib/database/snippets.ts:postgres}}
+```
 
-### better-sqlite3 statement reuse
+## MySQL
 
-The legacy stdlib better-sqlite3 provider uses the connection-owned rusqlite statement
-cache for SQL validation and `run`, `get`, and `all`. The default capacity is
-16 compiled statements per connection. SQL whose Rust whitespace trimming
-would remove more than SQLite's ASCII whitespace is prepared uncached with
-its original bytes, preserving SQLite validation and Unicode identifiers
-(including trailing Unicode inside aliases or comments). Such SQL does not
-promise compilation reuse. SQL handles retain their own raw-mode
-flag and bind parameters separately on every call. Returning a statement to
-the cache clears its bindings. Closing the connection drops its cache.
-
-Reuse is bounded, not a permanent compiled statement per JavaScript handle.
-Eviction, schema changes, and overlapping statement leases can require a new
-compilation. SQLite recompiles changed schemas when stepping; result column
-names and counts are read after that step, including empty query completion.
-Metadata-only `columns()` reads use a fresh preparation without executing SQL.
-These guarantees describe compilation reuse, not a measured latency speedup.
-
-`run()` accepts statement shapes whose results are not used: a row-returning
-statement such as `INSERT ... RETURNING` is stepped to completion, its rows are
-discarded, and the reported change count comes from the connection. A step
-error makes the call fail instead of reporting a completed run, and `get()` /
-`all()` fail rather than returning the rows read before the error.
-
-For a prepared statement, `reader` means the SQL has result columns, even if
-a query returns no rows. It is independent of `readonly`: an
-`INSERT ... RETURNING` statement has `reader === true` and `readonly === false`.
-Reading either property does not execute the statement.
+```typescript
+{{#include ../../examples/stdlib/database/snippets.ts:mysql}}
+```
 
 ## MongoDB
-
-`mongodb` has no native binding: `import { MongoClient } from "mongodb"`
-compiles the real npm `mongodb` driver (and `bson`) from source, so the whole
-driver API — cursors, `bulkWrite`, sessions and transactions, change streams —
-behaves as it does on Node.
 
 ```typescript
 {{#include ../../examples/stdlib/database/snippets.ts:mongodb}}
@@ -167,8 +137,3 @@ behaves as it does on Node.
 ```typescript
 {{#include ../../examples/stdlib/database/snippets.ts:redis}}
 ```
-
-## Next Steps
-
-- [Cryptography](crypto.md)
-- [Overview](overview.md) — All stdlib modules

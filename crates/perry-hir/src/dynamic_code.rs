@@ -69,7 +69,7 @@ impl DynamicCodeReach {
 }
 
 /// The spellings of the global object.
-fn is_global_object_name(name: &str) -> bool {
+pub(crate) fn is_global_object_name(name: &str) -> bool {
     matches!(name, "globalThis" | "global" | "window" | "self")
 }
 
@@ -78,7 +78,7 @@ fn site_name(kind: &str, path: &str, span: swc_common::Span) -> String {
     format!("{kind} @ {path} (byte {})", span.lo.0)
 }
 
-fn peel(mut e: &ast::Expr) -> &ast::Expr {
+pub(crate) fn peel(mut e: &ast::Expr) -> &ast::Expr {
     loop {
         match e {
             ast::Expr::Paren(p) => e = &p.expr,

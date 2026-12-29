@@ -269,10 +269,10 @@ pub(crate) fn number_object_to_radix(
     radix_value: f64,
 ) -> *mut crate::string::StringHeader {
     const CLASS_ID_BOXED_NUMBER: u32 = 0xFFFF_00D0;
-    if let Some((cid, payload)) = crate::builtins::boxed_primitive_payload(value) {
-        if cid == CLASS_ID_BOXED_NUMBER {
-            return number_to_radix_string(payload, checked_radix(radix_value));
-        }
+    if let Some((cid, payload)) = crate::builtins::boxed_primitive_payload(value)
+        && cid == CLASS_ID_BOXED_NUMBER
+    {
+        return number_to_radix_string(payload, checked_radix(radix_value));
     }
     if value.to_bits() == crate::object::builtin_prototype_value("Number").to_bits() {
         return number_to_radix_string(0.0, checked_radix(radix_value));

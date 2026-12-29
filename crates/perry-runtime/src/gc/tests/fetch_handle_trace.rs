@@ -13,6 +13,9 @@ fn handle_bits(id: usize) -> u64 {
 }
 
 extern "C" fn phase(_: u32) {}
+extern "C" fn everything_live(_: u64) -> bool {
+    true
+}
 extern "C" fn observe(bits: u64, mark: extern "C" fn(u64, *mut c_void), ctx: *mut c_void) -> bool {
     if bits != handle_bits(crate::value::addr_class::FETCH_HANDLE_BAND_START) {
         return false;
@@ -52,7 +55,7 @@ fn a_handle_dropped_during_incremental_marking_reaches_the_provider() {
     let valid = build_valid_pointer_set();
     EDGE.with(|slot| slot.set(ptr_bits(edge as usize)));
     OBSERVED.with(|seen| seen.set(false));
-    perry_ffi_gc_register_fetch_trace(phase, observe);
+    perry_ffi_gc_register_fetch_trace(phase, observe, everything_live);
     begin_full_trace();
     let active = IncrementalMarkBarrierTestGuard::new(&valid);
     unsafe {
@@ -91,7 +94,7 @@ fn a_handle_dropped_during_incremental_marking_reaches_the_provider() {
 fn only_fetch_band_words_reach_the_provider() {
     let _guard = GcTestIsolationGuard::new();
     let valid = build_valid_pointer_set();
-    perry_ffi_gc_register_fetch_trace(phase, counting_observe);
+    perry_ffi_gc_register_fetch_trace(phase, counting_observe, everything_live);
     begin_full_trace();
     CALLS.with(|calls| calls.set(0));
     let heap = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
@@ -275,7 +278,7 @@ fn provider_edges_obey_the_precise_jsvalue_contract() {
     clear_mark_seeds();
     let target = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let valid = build_valid_pointer_set();
-    perry_ffi_gc_register_fetch_trace(phase, observe);
+    perry_ffi_gc_register_fetch_trace(phase, observe, everything_live);
     let handle = handle_bits(crate::value::addr_class::FETCH_HANDLE_BAND_START);
     for (edge, should_mark) in [(target as u64, false), (ptr_bits(target as usize), true)] {
         EDGE.with(|slot| slot.set(edge));

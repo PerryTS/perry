@@ -56,15 +56,15 @@ unsafe fn read_constructor(original: f64) -> f64 {
     // test262 {map,filter,splice,concat}/create-ctor-poisoned).
     {
         let raw = crate::value::js_nanbox_get_pointer(original) as usize;
-        if raw != 0 {
-            if let Some(acc) = crate::object::get_accessor_descriptor(raw, "constructor") {
-                if acc.get != 0 {
-                    return f64::from_bits(
-                        crate::object::invoke_accessor_getter(acc.get, original).bits(),
-                    );
-                }
-                return f64::from_bits(TAG_UNDEFINED);
+        if raw != 0
+            && let Some(acc) = crate::object::get_accessor_descriptor(raw, "constructor")
+        {
+            if acc.get != 0 {
+                return f64::from_bits(
+                    crate::object::invoke_accessor_getter(acc.get, original).bits(),
+                );
             }
+            return f64::from_bits(TAG_UNDEFINED);
         }
     }
     let key = crate::string::static_key_atom(b"constructor");
@@ -153,10 +153,8 @@ unsafe fn resolve_species(original: f64, method_owner: Option<f64>) -> SpeciesCh
     // C = Get(C, @@species); a null species → undefined.
     let mut c = read_constructor(original);
     #[cfg(feature = "native-host-objects")]
-    if native {
-        if let Some(choice) = native_foreign_intrinsic_array(&mut c, method_owner) {
-            return choice;
-        }
+    if native && let Some(choice) = native_foreign_intrinsic_array(&mut c, method_owner) {
+        return choice;
     }
     let _ = method_owner;
     if is_object_value(c) {

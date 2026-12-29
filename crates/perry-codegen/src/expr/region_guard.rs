@@ -1,5 +1,5 @@
 //! The region guard's shared pieces (#10884): the per-region state word and
-//! its bounded attempt counter, the kill switch, and the census.
+//! its bounded attempt counter, and the census.
 //!
 //! A region is a single-entry run of accesses over which one receiver's
 //! `(unmasked pointer, ShapeId)` pair is held, entered through ONE shape
@@ -33,13 +33,6 @@ thread_local! {
     static READS_EXPR: Cell<u64> = const { Cell::new(0) };
     static REGIONS_STMT: Cell<u64> = const { Cell::new(0) };
     static READS_STMT: Cell<u64> = const { Cell::new(0) };
-}
-
-/// `PERRY_REGION_READS=0` — the kill switch both slices honour, so an A/B can
-/// switch the feature off in ONE compiler instead of comparing two builds
-/// (§L7.6.2: two builds of the same program differ by ~1.2% on tsc).
-pub(crate) fn disabled() -> bool {
-    !perry_hir::fact_flags::switch_on("PERRY_REGION_READS")
 }
 
 /// One region's state: the learned word and its bounded attempt counter.

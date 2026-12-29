@@ -102,6 +102,7 @@ fn use_of(m: &Model, c: &Cons, reads: &FxHashSet<NodeId>) -> Option<String> {
         | Cons::NotObjectProto { .. }
         | Cons::NotInstance { .. }
         | Cons::MemberOf { .. }
+        | Cons::Meet { .. }
         | Cons::NotRegExp { .. }
         | Cons::NotNull { .. }
         | Cons::RecordEntry { .. }
@@ -185,7 +186,7 @@ impl Holds {
             return Vec::new();
         }
         self.buf.clear();
-        node.pts.members_into(&mut self.buf);
+        node.pts.sorted_into(&mut self.buf);
         let mut out: Vec<TmplId> = self
             .buf
             .iter()

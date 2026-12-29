@@ -312,13 +312,11 @@ fn scan_expr_handle_uses(e: &Expr, out: &mut HashSet<LocalId>) {
         args,
         ..
     } = e
+        && module == "perry/ui"
+        && is_handle_based_state_api(method)
+        && let Some(Expr::LocalGet(id)) = args.first().map(perry_hir::tdz_check::without_checks)
     {
-        if module == "perry/ui" && is_handle_based_state_api(method) {
-            if let Some(Expr::LocalGet(id)) = args.first().map(perry_hir::tdz_check::without_checks)
-            {
-                out.insert(*id);
-            }
-        }
+        out.insert(*id);
     }
     use perry_hir::walker::walk_expr_children;
     walk_expr_children(e, &mut |child| scan_expr_handle_uses(child, out));
@@ -340,8 +338,7 @@ fn collect_state_bindings(init: &[Stmt]) -> HashMap<LocalId, StateBinding> {
             init: Some(call_expr),
             ..
         } = stmt
-        {
-            if let Expr::NativeMethodCall {
+            && let Expr::NativeMethodCall {
                 module,
                 method,
                 object: None,
@@ -349,30 +346,26 @@ fn collect_state_bindings(init: &[Stmt]) -> HashMap<LocalId, StateBinding> {
                 byte_offset,
                 ..
             } = call_expr
-            {
-                // `state<T>(initial)` and the capital `State<T>(initial)`
-                // alias declared in `types/perry/ui/index.d.ts:458` both
-                // come through here as `NativeMethodCall` rows. Without
-                // accepting both spellings, the issue #612 repro (which
-                // uses `State<string>(...)`) bypassed every state rewrite
-                // — `__state_init` never fired, the NavStack(state, routes)
-                // pattern stayed as a 2-arg NativeMethodCall, and the
-                // codegen catch-all silently dropped the routes.
-                if module == "perry/ui"
-                    && (method == "state" || method == "State")
-                    && args.len() == 1
-                {
-                    let synth_id = format!("__state_{}", counter);
-                    counter += 1;
-                    map.insert(
-                        *id,
-                        StateBinding {
-                            synth_id,
-                            initial: args[0].clone(),
-                            byte_offset: *byte_offset,
-                        },
-                    );
-                }
+        {
+            // `state<T>(initial)` and the capital `State<T>(initial)`
+            // alias declared in `types/perry/ui/index.d.ts:458` both
+            // come through here as `NativeMethodCall` rows. Without
+            // accepting both spellings, the issue #612 repro (which
+            // uses `State<string>(...)`) bypassed every state rewrite
+            // — `__state_init` never fired, the NavStack(state, routes)
+            // pattern stayed as a 2-arg NativeMethodCall, and the
+            // codegen catch-all silently dropped the routes.
+            if module == "perry/ui" && (method == "state" || method == "State") && args.len() == 1 {
+                let synth_id = format!("__state_{}", counter);
+                counter += 1;
+                map.insert(
+                    *id,
+                    StateBinding {
+                        synth_id,
+                        initial: args[0].clone(),
+                        byte_offset: *byte_offset,
+                    },
+                );
             }
         }
     }
@@ -1012,28 +1005,22 @@ fn try_rewrite_state_access(e: &Expr, bindings: &HashMap<LocalId, StateBinding>)
         byte_offset,
         ..
     } = e
-    {
-        if let Expr::PropertyGet {
+        && let Expr::PropertyGet {
             object, property, ..
         } = callee.as_ref()
-        {
-            if let Expr::LocalGet(state_id) = object.as_ref() {
-                if let Some(binding) = bindings.get(state_id) {
-                    return match property.as_str() {
-                        "get" if args.is_empty() => {
-                            Some(state_get_call(&binding.synth_id, *byte_offset))
-                        }
-                        "set" if args.len() == 1 => Some(state_set_call(
-                            &binding.synth_id,
-                            args[0].clone(),
-                            *byte_offset,
-                        )),
-                        "text" if args.is_empty() => Some(state_text_call(binding, *byte_offset)),
-                        _ => None,
-                    };
-                }
-            }
-        }
+        && let Expr::LocalGet(state_id) = object.as_ref()
+        && let Some(binding) = bindings.get(state_id)
+    {
+        return match property.as_str() {
+            "get" if args.is_empty() => Some(state_get_call(&binding.synth_id, *byte_offset)),
+            "set" if args.len() == 1 => Some(state_set_call(
+                &binding.synth_id,
+                args[0].clone(),
+                *byte_offset,
+            )),
+            "text" if args.is_empty() => Some(state_text_call(binding, *byte_offset)),
+            _ => None,
+        };
     }
     if let Expr::PropertyGet {
         object,
@@ -1041,14 +1028,11 @@ fn try_rewrite_state_access(e: &Expr, bindings: &HashMap<LocalId, StateBinding>)
         byte_offset,
         ..
     } = e
+        && property == "value"
+        && let Expr::LocalGet(state_id) = object.as_ref()
+        && let Some(binding) = bindings.get(state_id)
     {
-        if property == "value" {
-            if let Expr::LocalGet(state_id) = object.as_ref() {
-                if let Some(binding) = bindings.get(state_id) {
-                    return Some(state_get_call(&binding.synth_id, *byte_offset));
-                }
-            }
-        }
+        return Some(state_get_call(&binding.synth_id, *byte_offset));
     }
     // HIR's "perry/ui state class" lowering routes `state.set(v)` /
     // `state.value` / `state.get()` / `state.text()` through
@@ -1071,23 +1055,23 @@ fn try_rewrite_state_access(e: &Expr, bindings: &HashMap<LocalId, StateBinding>)
         // come through with `class_name: None`. Accept either as long
         // as the receiver resolves to one of our bindings.
         let class_ok = class_name.is_none() || class_name.as_deref() == Some("State");
-        if module == "perry/ui" && class_ok {
-            if let Expr::LocalGet(state_id) = obj.as_ref() {
-                if let Some(binding) = bindings.get(state_id) {
-                    return match method.as_str() {
-                        "get" | "value" if args.is_empty() => {
-                            Some(state_get_call(&binding.synth_id, *byte_offset))
-                        }
-                        "set" if args.len() == 1 => Some(state_set_call(
-                            &binding.synth_id,
-                            args[0].clone(),
-                            *byte_offset,
-                        )),
-                        "text" if args.is_empty() => Some(state_text_call(binding, *byte_offset)),
-                        _ => None,
-                    };
+        if module == "perry/ui"
+            && class_ok
+            && let Expr::LocalGet(state_id) = obj.as_ref()
+            && let Some(binding) = bindings.get(state_id)
+        {
+            return match method.as_str() {
+                "get" | "value" if args.is_empty() => {
+                    Some(state_get_call(&binding.synth_id, *byte_offset))
                 }
-            }
+                "set" if args.len() == 1 => Some(state_set_call(
+                    &binding.synth_id,
+                    args[0].clone(),
+                    *byte_offset,
+                )),
+                "text" if args.is_empty() => Some(state_text_call(binding, *byte_offset)),
+                _ => None,
+            };
         }
     }
     None

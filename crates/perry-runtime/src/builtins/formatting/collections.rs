@@ -18,8 +18,8 @@ use crate::string::StringHeader;
 /// uses the normal `format_jsvalue` rendering.
 fn format_member(value: f64, depth: usize) -> String {
     if crate::validators::is_string(value) {
-        let text = super::jsvalue_string_content(value).unwrap_or_default();
-        super::array_layout::inspect_string_value(&text, depth + 1)
+        let text = super::jsvalue_string_wtf8(value).unwrap_or_default();
+        super::array_layout::inspect_wtf8_value(&text, depth + 1)
     } else {
         format_jsvalue(value, depth + 1)
     }

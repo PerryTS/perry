@@ -138,82 +138,79 @@ impl VisitMut for Substitute<'_> {
             _ => {}
         }
         expr.visit_mut_children_with(self);
-        if let ast::Expr::Unary(unary) = expr {
-            if unary.op == ast::UnaryOp::TypeOf {
-                let kind = match unary.arg.as_ref() {
-                    ast::Expr::Lit(ast::Lit::Str(_)) => Some("string"),
-                    ast::Expr::Lit(ast::Lit::Bool(_)) => Some("boolean"),
-                    ast::Expr::Lit(ast::Lit::Num(_)) => Some("number"),
-                    ast::Expr::Lit(ast::Lit::Null(_)) => Some("object"),
-                    value @ (ast::Expr::Object(_) | ast::Expr::Array(_))
-                        if valid_json_value(value) =>
-                    {
-                        Some("object")
-                    }
-                    ast::Expr::Ident(id)
-                        if id.sym == "undefined"
-                            && (id.ctxt == self.unresolved
-                                || id.ctxt == SyntaxContext::empty()) =>
-                    {
-                        Some("undefined")
-                    }
-                    _ => None,
-                };
-                if let Some(kind) = kind {
-                    *expr = ast::Expr::Lit(ast::Lit::Str(ast::Str {
-                        span: unary.span,
-                        value: kind.into(),
-                        raw: None,
-                    }));
+        if let ast::Expr::Unary(unary) = expr
+            && unary.op == ast::UnaryOp::TypeOf
+        {
+            let kind = match unary.arg.as_ref() {
+                ast::Expr::Lit(ast::Lit::Str(_)) => Some("string"),
+                ast::Expr::Lit(ast::Lit::Bool(_)) => Some("boolean"),
+                ast::Expr::Lit(ast::Lit::Num(_)) => Some("number"),
+                ast::Expr::Lit(ast::Lit::Null(_)) => Some("object"),
+                value @ (ast::Expr::Object(_) | ast::Expr::Array(_)) if valid_json_value(value) => {
+                    Some("object")
                 }
+                ast::Expr::Ident(id)
+                    if id.sym == "undefined"
+                        && (id.ctxt == self.unresolved || id.ctxt == SyntaxContext::empty()) =>
+                {
+                    Some("undefined")
+                }
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                *expr = ast::Expr::Lit(ast::Lit::Str(ast::Str {
+                    span: unary.span,
+                    value: kind.into(),
+                    raw: None,
+                }));
             }
         }
-        if let ast::Expr::Bin(binary) = expr {
-            if matches!(binary.op, ast::BinaryOp::EqEqEq | ast::BinaryOp::NotEqEq) {
-                let equal = match (binary.left.as_ref(), binary.right.as_ref()) {
-                    (ast::Expr::Lit(ast::Lit::Str(a)), ast::Expr::Lit(ast::Lit::Str(b))) => {
-                        Some(a.value == b.value)
-                    }
-                    (ast::Expr::Lit(ast::Lit::Bool(a)), ast::Expr::Lit(ast::Lit::Bool(b))) => {
-                        Some(a.value == b.value)
-                    }
-                    (ast::Expr::Lit(ast::Lit::Num(a)), ast::Expr::Lit(ast::Lit::Num(b))) => {
-                        Some(a.value == b.value)
-                    }
-                    _ => None,
-                };
-                if let Some(equal) = equal {
-                    *expr = ast::Expr::Lit(ast::Lit::Bool(ast::Bool {
-                        span: binary.span,
-                        value: if binary.op == ast::BinaryOp::EqEqEq {
-                            equal
-                        } else {
-                            !equal
-                        },
-                    }));
+        if let ast::Expr::Bin(binary) = expr
+            && matches!(binary.op, ast::BinaryOp::EqEqEq | ast::BinaryOp::NotEqEq)
+        {
+            let equal = match (binary.left.as_ref(), binary.right.as_ref()) {
+                (ast::Expr::Lit(ast::Lit::Str(a)), ast::Expr::Lit(ast::Lit::Str(b))) => {
+                    Some(a.value == b.value)
                 }
+                (ast::Expr::Lit(ast::Lit::Bool(a)), ast::Expr::Lit(ast::Lit::Bool(b))) => {
+                    Some(a.value == b.value)
+                }
+                (ast::Expr::Lit(ast::Lit::Num(a)), ast::Expr::Lit(ast::Lit::Num(b))) => {
+                    Some(a.value == b.value)
+                }
+                _ => None,
+            };
+            if let Some(equal) = equal {
+                *expr = ast::Expr::Lit(ast::Lit::Bool(ast::Bool {
+                    span: binary.span,
+                    value: if binary.op == ast::BinaryOp::EqEqEq {
+                        equal
+                    } else {
+                        !equal
+                    },
+                }));
             }
         }
-        if let ast::Expr::Cond(conditional) = expr {
-            if let ast::Expr::Lit(ast::Lit::Bool(test)) = conditional.test.as_ref() {
-                *expr = *if test.value {
-                    conditional.cons.clone()
-                } else {
-                    conditional.alt.clone()
-                };
-            }
+        if let ast::Expr::Cond(conditional) = expr
+            && let ast::Expr::Lit(ast::Lit::Bool(test)) = conditional.test.as_ref()
+        {
+            *expr = *if test.value {
+                conditional.cons.clone()
+            } else {
+                conditional.alt.clone()
+            };
         }
     }
 
     fn visit_mut_prop(&mut self, prop: &mut ast::Prop) {
-        if let ast::Prop::Shorthand(ident) = prop {
-            if let Some(value) = self.replacement(&ast::Expr::Ident(ident.clone())) {
-                *prop = ast::Prop::KeyValue(ast::KeyValueProp {
-                    key: ast::PropName::Ident(ident.clone().into()),
-                    value,
-                });
-                return;
-            }
+        if let ast::Prop::Shorthand(ident) = prop
+            && let Some(value) = self.replacement(&ast::Expr::Ident(ident.clone()))
+        {
+            *prop = ast::Prop::KeyValue(ast::KeyValueProp {
+                key: ast::PropName::Ident(ident.clone().into()),
+                value,
+            });
+            return;
         }
         prop.visit_mut_children_with(self);
     }

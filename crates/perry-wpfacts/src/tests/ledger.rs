@@ -112,6 +112,7 @@ fn every_seed_text_has_a_cause() {
             ("let why = ", 120, false),
             ("reason(\"", 10, true),
             ("to_sink(", 120, true),
+            ("unknown_method(", 40, true),
             ("reason(&format!(\"", 24, true),
         ] {
             for (at, _) in s.match_indices(needle) {

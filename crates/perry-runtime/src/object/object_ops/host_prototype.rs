@@ -12,7 +12,7 @@
 //! `native_module::constructor_shapes` already chains that prototype to its
 //! parent (`fs.ReadStream.prototype` > `Readable.prototype` > `Stream.prototype`
 //! > `EventEmitter.prototype` > `Object.prototype`), so no per-object link has
-//! to be created or kept alive.
+//! > to be created or kept alive.
 
 use crate::fs::{
     CLASS_ID_FS_DIR, CLASS_ID_FS_DIRENT, CLASS_ID_FS_READ_STREAM, CLASS_ID_FS_UTF8_STREAM,

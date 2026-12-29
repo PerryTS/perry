@@ -99,7 +99,7 @@ pub(super) fn fact_tree_leaves<'e>(
 /// fast fold may take it from such a value; every other value yields NaN
 /// there and the tree's generic arm reads `.length` with ordinary property
 /// semantics.
-
+///
 /// Candidate reads inside a Number-consuming expression. The planner's
 /// exact bare-access set filters these by freshness after the walk.
 ///
@@ -272,12 +272,11 @@ impl Planner<'_, '_> {
         // reads and the locals they feed), so an expression it walked without
         // staling its facts runs no JS. Only its stale points touch the
         // loop's facts.
-        if self.in_inner {
-            if let Some((_, _, istale)) = self.inner {
-                if !istale.contains(&(e as *const Expr as usize)) {
-                    return;
-                }
-            }
+        if self.in_inner
+            && let Some((_, _, istale)) = self.inner
+            && !istale.contains(&(e as *const Expr as usize))
+        {
+            return;
         }
         if st.as_ref().is_some_and(|m| !m.is_empty())
             && std::env::var("PERRY_REGION_DIAG").as_deref() == Ok("5")
@@ -309,15 +308,11 @@ impl Planner<'_, '_> {
     }
 
     /// A planned-bare element read of a dense region array.
-
     /// A planned-bare element read of a VIEW receiver: a Number (every
     /// proven view kind holds Numbers; a float lane is canonicalised).
-
     /// A bare VIEW access at `index` of `r`, with the facts fresh?
-
     /// After its operands: is the element store `e` bare? Else the facts
     /// are stale.
-
     fn covered(&self, r: Recv, key: &str) -> bool {
         self.keys
             .get(&r)
@@ -361,19 +356,19 @@ impl Planner<'_, '_> {
 
     fn expr(&mut self, e: &Expr, mut st: St) -> St {
         st.as_ref()?;
-        if self.in_inner {
-            if let Some((ibare, itrees, _)) = self.inner {
-                let key = e as *const Expr as usize;
-                if itrees.contains(&key) {
-                    dirty(&mut st);
-                    return st;
+        if self.in_inner
+            && let Some((ibare, itrees, _)) = self.inner
+        {
+            let key = e as *const Expr as usize;
+            if itrees.contains(&key) {
+                dirty(&mut st);
+                return st;
+            }
+            if ibare.contains(&key) {
+                if let Expr::PutValueSet { value, .. } | Expr::PropertySet { value, .. } = e {
+                    return self.expr(value, st);
                 }
-                if ibare.contains(&key) {
-                    if let Expr::PutValueSet { value, .. } | Expr::PropertySet { value, .. } = e {
-                        return self.expr(value, st);
-                    }
-                    return st;
-                }
+                return st;
             }
         }
         match e {
@@ -498,29 +493,28 @@ impl Planner<'_, '_> {
                 let covered = |r: Recv, k: &str| {
                     cands.contains(&r) && keys.get(&r).is_some_and(|l| l.iter().any(|x| x == k))
                 };
-                if !self.in_store_rhs {
-                    if let Some((r, reads)) = fact_tree_leaves(e, &covered) {
-                        if st.as_ref().is_some_and(|m| m.get(&r) == Some(&FRESH)) {
-                            if self.record {
-                                self.trees.insert(e as *const Expr as usize);
-                                for l in reads {
-                                    let ptr = l as *const Expr as usize;
-                                    self.bare.insert(ptr);
-                                    if let Expr::PropertyGet {
-                                        object, property, ..
-                                    } = l
-                                    {
-                                        self.bare_keys.insert(property.clone());
-                                        if let Some(r) = Recv::of(object) {
-                                            self.bare_reads.push((ptr, r, property.clone()));
-                                        }
-                                    }
+                if !self.in_store_rhs
+                    && let Some((r, reads)) = fact_tree_leaves(e, &covered)
+                    && st.as_ref().is_some_and(|m| m.get(&r) == Some(&FRESH))
+                {
+                    if self.record {
+                        self.trees.insert(e as *const Expr as usize);
+                        for l in reads {
+                            let ptr = l as *const Expr as usize;
+                            self.bare.insert(ptr);
+                            if let Expr::PropertyGet {
+                                object, property, ..
+                            } = l
+                            {
+                                self.bare_keys.insert(property.clone());
+                                if let Some(r) = Recv::of(object) {
+                                    self.bare_reads.push((ptr, r, property.clone()));
                                 }
                             }
-                            dirty(&mut st);
-                            return st;
                         }
                     }
+                    dirty(&mut st);
+                    return st;
                 }
                 st = self.expr(left, st);
                 st = self.expr(right, st);
@@ -624,13 +618,13 @@ impl Planner<'_, '_> {
         for s in ss {
             let before = if self.mark_dirty { st.clone() } else { None };
             st = self.stmt(s, st);
-            if let (Some(b), Some(a)) = (&before, &st) {
-                if b.keys().any(|r| !a.contains_key(r)) {
-                    if self.record || self.record_dirty {
-                        self.dirty_after.insert(s as *const Stmt as usize);
-                    }
-                    st = Some(b.keys().map(|r| (*r, DIRTY)).collect());
+            if let (Some(b), Some(a)) = (&before, &st)
+                && b.keys().any(|r| !a.contains_key(r))
+            {
+                if self.record || self.record_dirty {
+                    self.dirty_after.insert(s as *const Stmt as usize);
                 }
+                st = Some(b.keys().map(|r| (*r, DIRTY)).collect());
             }
         }
         st
@@ -1012,10 +1006,10 @@ pub(super) fn accesses(ss: &[Stmt]) -> Vec<(Recv, String, bool, usize, Option<&E
                 value,
                 ..
             } => {
-                if let (Some(r), Expr::String(k)) = (Recv::of(target), key.as_ref()) {
-                    if Recv::of(receiver) == Some(r) {
-                        out.push((r, k.clone(), true, e as *const Expr as usize, Some(value)));
-                    }
+                if let (Some(r), Expr::String(k)) = (Recv::of(target), key.as_ref())
+                    && Recv::of(receiver) == Some(r)
+                {
+                    out.push((r, k.clone(), true, e as *const Expr as usize, Some(value)));
                 }
             }
             Expr::PropertySet {
@@ -1055,15 +1049,13 @@ pub(super) fn accesses(ss: &[Stmt]) -> Vec<(Recv, String, bool, usize, Option<&E
             else_expr,
             ..
         } = e
-        {
-            if crate::lower_call::lookup_first::optional_member_call(
+            && crate::lower_call::lookup_first::optional_member_call(
                 condition, then_expr, else_expr,
             )
             .is_some()
-            {
-                e_walk(else_expr, out);
-                return;
-            }
+        {
+            e_walk(else_expr, out);
+            return;
         }
         perry_hir::walker::walk_expr_children(e, &mut |c| e_walk(c, out));
     }
@@ -1332,13 +1324,12 @@ fn plan_once<'p, 'a>(
         }
         // Object model step 1: a literal family's added key has a slot the
         // compiler names; its access is not a region key.
-        if let Recv::Local(id) = r {
-            if ctx
+        if let Recv::Local(id) = r
+            && ctx
                 .ptr_shape_class_of_local(id)
                 .is_some_and(|class| crate::layout_desc::family_add(class, &k).is_some())
-            {
-                continue;
-            }
+        {
+            continue;
         }
         // A learned word addresses MAX_KEYS keys; a receiver whose class
         // the compiler names takes its slots from the static birth shape
@@ -1485,10 +1476,11 @@ fn plan_once<'p, 'a>(
     // be inline for the word to be published.
     let mut stored: HashMap<Recv, u32> = HashMap::new();
     for (r, k, is_store, _, _) in accesses(tail) {
-        if is_store && cands.contains(&r) {
-            if let Some(i) = keys[&r].iter().position(|x| *x == k) {
-                *stored.entry(r).or_default() |= 1 << i;
-            }
+        if is_store
+            && cands.contains(&r)
+            && let Some(i) = keys[&r].iter().position(|x| *x == k)
+        {
+            *stored.entry(r).or_default() |= 1 << i;
         }
     }
     // A store RHS may use loop-carried locals discharged by the same 5L
@@ -1510,10 +1502,9 @@ fn plan_once<'p, 'a>(
             let r_mask = bare_reads.iter().fold(0u32, |mask, (ptr, nr, key)| {
                 if *nr == r
                     && (flow_reads.contains(ptr) || number_reads.iter().any(|(p, _, _)| p == ptr))
+                    && let Some(i) = keys[&r].iter().position(|k| k == key)
                 {
-                    if let Some(i) = keys[&r].iter().position(|k| k == key) {
-                        return mask | (1 << i);
-                    }
+                    return mask | (1 << i);
                 }
                 mask
             });

@@ -381,15 +381,14 @@ pub(crate) fn try_lower_static_dispatch(
             let mut field_owner: Option<String> = None;
             let mut fc = Some(cls_name.clone());
             while let Some(c) = fc {
-                if let Some(ci) = ctx.classes.get(&c) {
-                    if ci
+                if let Some(ci) = ctx.classes.get(&c)
+                    && ci
                         .static_fields
                         .iter()
                         .any(|f| f.key_expr.is_none() && f.name == *property)
-                    {
-                        field_owner = Some(c.clone());
-                        break;
-                    }
+                {
+                    field_owner = Some(c.clone());
+                    break;
                 }
                 fc = ctx.classes.get(&c).and_then(|cc| cc.extends_name.clone());
             }

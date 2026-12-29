@@ -190,7 +190,10 @@ fn subtle_crypto_dispatch_rest(this: crate::closure::JsThis, method_name: &str, 
     let args = global_this_rest_array_values(rest);
     let ptr = crate::value::JS_NATIVE_WEBCRYPTO_DISPATCH.load(Ordering::SeqCst);
     if ptr.is_null() {
-        return f64::from_bits(crate::value::TAG_UNDEFINED);
+        return super::super::native_module_dispatch::missing_provider(
+            "crypto.subtle",
+            method_name,
+        );
     }
     let dispatch: unsafe extern "C" fn(*const u8, usize, *const f64, usize) -> f64 =
         unsafe { std::mem::transmute(ptr) };
@@ -1061,45 +1064,39 @@ pub(crate) fn install_builtin_species_accessor(ctor: *mut crate::closure::Closur
 
 /// The `global-url` constructor statics, installed by `web_hooks`.
 pub(super) fn web_url_statics(name: &str, s: &mut ConstructorStatics) {
-    match name {
-        "URL" => {
-            s.method(
-                "parse",
-                crate::fn_info!(#[realm(URL.parse)] export crate::object::global_this::install_static::url_parse_thunk, 2; with_name("parse"), with_declared(1)),
-                1,
-            );
-            s.method(
-                "canParse",
-                crate::fn_info!(#[realm(URL.canParse)] export crate::object::global_this::install_static::url_can_parse_thunk, 2; with_name("canParse"), with_declared(1)),
-                1,
-            );
-            s.method(
-                "createObjectURL",
-                crate::fn_info!(#[realm(URL.createObjectURL, births = [TypeError], effects = { reads(arg(0)); coerce(arg(0), ShallowInspect); returns(prim(str)) })] export crate::object::global_this::install_static::url_create_object_url_thunk, 1; with_name("createObjectURL"), with_length(1)),
-                1,
-            );
-            s.method(
-                "revokeObjectURL",
-                crate::fn_info!(#[realm(URL.revokeObjectURL, effects = { reads(arg(0)); returns(prim(undefined)) })] export crate::object::global_this::install_static::url_revoke_object_url_thunk, 1; with_name("revokeObjectURL"), with_length(1)),
-                1,
-            );
-        }
-        _ => {}
+    if name == "URL" {
+        s.method(
+            "parse",
+            crate::fn_info!(#[realm(URL.parse)] export crate::object::global_this::install_static::url_parse_thunk, 2; with_name("parse"), with_declared(1)),
+            1,
+        );
+        s.method(
+            "canParse",
+            crate::fn_info!(#[realm(URL.canParse)] export crate::object::global_this::install_static::url_can_parse_thunk, 2; with_name("canParse"), with_declared(1)),
+            1,
+        );
+        s.method(
+            "createObjectURL",
+            crate::fn_info!(#[realm(URL.createObjectURL, births = [TypeError], effects = { reads(arg(0)); coerce(arg(0), ShallowInspect); returns(prim(str)) })] export crate::object::global_this::install_static::url_create_object_url_thunk, 1; with_name("createObjectURL"), with_length(1)),
+            1,
+        );
+        s.method(
+            "revokeObjectURL",
+            crate::fn_info!(#[realm(URL.revokeObjectURL, effects = { reads(arg(0)); returns(prim(undefined)) })] export crate::object::global_this::install_static::url_revoke_object_url_thunk, 1; with_name("revokeObjectURL"), with_length(1)),
+            1,
+        );
     }
 }
 
 /// The `global-webcrypto` constructor statics, installed by `web_hooks`.
 pub(super) fn web_webcrypto_statics(name: &str, s: &mut ConstructorStatics) {
-    match name {
-        "SubtleCrypto" => {
-            s.method_with_attrs(
-                "supports",
-                crate::fn_info!(#[realm(SubtleCrypto.supports, spec = {length = 2}, emit = metadata(realm_subtlecrypto_supports_metadata))] export crate::object::global_this::install_static::subtle_crypto_supports_thunk, 1; with_rest(0)),
-                realm_subtlecrypto_supports_metadata!(length),
-                super::super::PropertyAttrs::new(true, true, true),
-            );
-        }
-        _ => {}
+    if name == "SubtleCrypto" {
+        s.method_with_attrs(
+            "supports",
+            crate::fn_info!(#[realm(SubtleCrypto.supports, spec = {length = 2}, emit = metadata(realm_subtlecrypto_supports_metadata))] export crate::object::global_this::install_static::subtle_crypto_supports_thunk, 1; with_rest(0)),
+            realm_subtlecrypto_supports_metadata!(length),
+            super::super::PropertyAttrs::new(true, true, true),
+        );
     }
 }
 

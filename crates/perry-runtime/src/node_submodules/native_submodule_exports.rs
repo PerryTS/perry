@@ -1,7 +1,6 @@
 //! The existing submodule export declarations, shared with codegen.
 //! Runtime callbacks consume the body metadata; compiler callbacks consume
 //! only the declaration names. There is no second export inventory.
-#[macro_export]
 macro_rules! native_submodule_exports {
     ($consumer:ident) => {
         $consumer! {
@@ -9,12 +8,12 @@ macro_rules! native_submodule_exports {
             (js_node_export_vm_createContext, "createContext", unsafe { &*crate::fn_info!(thunk_vm_create_context, 2;with_declared(0)) }),
         ]),
         (SUBMOD_TIMERS, "timers", "timers", Timers, [
-            (js_node_export_timers_setTimeout, "setTimeout", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::timers::timers_ns_set_timeout, 3;with_rest(2)); realm { "node:timers.default.setTimeout", provider = closure_alloc; } }),
-            (js_node_export_timers_setInterval, "setInterval", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::timers::timers_ns_set_interval, 3;with_rest(2)); realm { "node:timers.default.setInterval", provider = closure_alloc; } }),
-            (js_node_export_timers_setImmediate, "setImmediate", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::timers::timers_ns_set_immediate, 2;with_rest(1)); realm { "node:timers.default.setImmediate", provider = closure_alloc; } }),
-            (js_node_export_timers_clearTimeout, "clearTimeout", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::timers::timers_ns_clear_timeout, 1;with_declared(1)); realm { "node:timers.default.clearTimeout", provider = closure_alloc; } }),
-            (js_node_export_timers_clearInterval, "clearInterval", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::timers::timers_ns_clear_interval, 1;with_declared(1)); realm { "node:timers.default.clearInterval", provider = closure_alloc; } }),
-            (js_node_export_timers_clearImmediate, "clearImmediate", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::timers::timers_ns_clear_immediate, 1;with_declared(1)); realm { "node:timers.default.clearImmediate", provider = closure_alloc; } }),
+            (js_node_export_timers_setTimeout, "setTimeout", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::timers::timers_ns_set_timeout, 3;with_name("setTimeout"), with_rest(2)); realm { "node:timers.default.setTimeout", provider = closure_alloc; } }),
+            (js_node_export_timers_setInterval, "setInterval", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::timers::timers_ns_set_interval, 3;with_name("setInterval"), with_rest(2)); realm { "node:timers.default.setInterval", provider = closure_alloc; } }),
+            (js_node_export_timers_setImmediate, "setImmediate", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::timers::timers_ns_set_immediate, 2;with_name("setImmediate"), with_rest(1)); realm { "node:timers.default.setImmediate", provider = closure_alloc; } }),
+            (js_node_export_timers_clearTimeout, "clearTimeout", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::timers::timers_ns_clear_timeout, 1;with_name("clearTimeout"), with_declared(1)); realm { "node:timers.default.clearTimeout", provider = closure_alloc; } }),
+            (js_node_export_timers_clearInterval, "clearInterval", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::timers::timers_ns_clear_interval, 1;with_name("clearInterval"), with_declared(1)); realm { "node:timers.default.clearInterval", provider = closure_alloc; } }),
+            (js_node_export_timers_clearImmediate, "clearImmediate", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::timers::timers_ns_clear_immediate, 1;with_name("clearImmediate"), with_declared(1)); realm { "node:timers.default.clearImmediate", provider = closure_alloc; } }),
         ]),
         (SUBMOD_TIMERS_PROMISES, "timers/promises", "timers_promises", TimersPromises, [
             (js_node_export_timers_promises_setTimeout, "setTimeout", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::timers::timers_promises_set_timeout, 3;with_declared(3)); realm { "node:timers/promises.setTimeout", provider = closure_alloc; } }),
@@ -155,25 +154,4 @@ macro_rules! native_submodule_exports {
         ]),
         }
     };
-}
-macro_rules! declaration_names {
-    ($(($spec:ident, $module:literal, $key:literal, $bucket:ident,
-        [$(($getter:ident, $name:literal, $($info:tt)*)),* $(,)?])),* $(,)?) => {
-        /// Public and internal export declarations with their linker symbols.
-        pub const SUBMODULE_EXPORTS: &[(&str, &str, &[(&str, &str)])] = &[
-            $(($module, $key, &[$(($name, stringify!($getter))),*])),*
-        ];
-    };
-}
-native_submodule_exports!(declaration_names);
-
-pub fn export_value_symbol(module: &str, property: &str) -> Option<&'static str> {
-    let module = module.strip_prefix("node:").unwrap_or(module);
-    let (_, _, exports) = SUBMODULE_EXPORTS
-        .iter()
-        .find(|(name, _, _)| *name == module)?;
-    exports
-        .iter()
-        .find(|(name, _)| *name == property)
-        .map(|(_, symbol)| *symbol)
 }

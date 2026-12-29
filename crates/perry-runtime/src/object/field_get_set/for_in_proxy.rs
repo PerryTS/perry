@@ -67,7 +67,7 @@ pub(super) fn push_proxy_own_keys(
         return;
     }
     let own_arr = scope.root_raw_const_ptr(own_ptr);
-    let n = own_arr.with_const_ptr(|keys| crate::array::js_array_length(keys));
+    let n = own_arr.with_const_ptr(crate::array::js_array_length);
     for i in 0..n {
         let kv = own_arr.with_const_ptr(|keys| crate::array::js_array_get(keys, i));
         if !kv.is_any_string() {

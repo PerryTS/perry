@@ -82,11 +82,12 @@ pub(super) fn try_define_new_class_field(receiver: f64, key: f64, value: f64) ->
         // Custom prototype and branding require the general define route.
         // The own shape entry below decides the property attributes.
         let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
-        if !meta.is_null() {
-            if (*meta).prototype != 0 || (*meta).flags != 0 || (*meta).private_evaluation_brand != 0
-            {
-                return false;
-            }
+        if !meta.is_null()
+            && ((*meta).prototype != 0
+                || (*meta).flags != 0
+                || (*meta).private_evaluation_brand != 0)
+        {
+            return false;
         }
         // The shape-authoritative definition already declined at the entry.
         // The shape's key list names every own key, inline or overflow, data or
@@ -132,11 +133,7 @@ pub(super) fn try_define_new_class_field(receiver: f64, key: f64, value: f64) ->
                 return false;
             }
         }
-        crate::object::object_ops::define_property_force_store_value(
-            obj,
-            key_str as *const crate::StringHeader,
-            value,
-        );
+        crate::object::object_ops::define_property_force_store_value(obj, key_str, value);
         true
     }
 }

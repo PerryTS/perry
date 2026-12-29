@@ -22,9 +22,9 @@
 //! `GcHeader`, and a coincidental `GC_FLAG_FORWARDED` byte makes the next
 //! cycle's rewrite pass follow a garbage forwarding pointer (#8040: a `TypeError:
 //! value is not a function` in an unrelated function). [`DEAD_KEY_PRUNES`] below is
-//! the list `fan_out` iterates, and `scripts/gc_rekeyed_key_tables.py` reads it: every
+//! the list `fan_out` iterates, and `scripts/check/gc_rekeyed_key_tables.py` reads it: every
 //! rekey site in the tree needs a written verdict in
-//! `scripts/gc_rekeyed_key_tables.json`, a `dead_owner:` verdict must name a
+//! `scripts/check/baselines/gc_rekeyed_key_tables.json`, a `dead_owner:` verdict must name a
 //! prune that is actually in this array, and an exemption that matches nothing
 //! fails too. Adding a rekeyed table without a prune is a build failure.
 //!
@@ -144,10 +144,10 @@ impl PostTraceProbe {
     /// * otherwise only membership in this thread's malloc-tracked header
     ///   list proves both ownership and liveness-of-the-mapping (the sweep
     ///   deregisters before dealloc).
-    /// Anything else — other threads' heaps, `Box`-leaked pseudo-objects,
-    /// handles, stale already-freed malloc addresses — returns `None` (skip).
-    /// A malloc owner this cycle's malloc sweep frees (copied minor: its
-    /// from-space predicate never sees malloc owners).
+    ///   Anything else — other threads' heaps, `Box`-leaked pseudo-objects,
+    ///   handles, stale already-freed malloc addresses — returns `None` (skip).
+    ///   A malloc owner this cycle's malloc sweep frees (copied minor: its
+    ///   from-space predicate never sees malloc owners).
     fn malloc_owner_is_dead(&self, addr: usize) -> bool {
         self.malloc_swept
             && matches!(
@@ -268,41 +268,6 @@ pub(crate) fn died_in_this_minor(
     flags & GC_FLAG_ARENA != 0 && flags & (GC_FLAG_MARKED | GC_FLAG_FORWARDED | GC_FLAG_PINNED) == 0
 }
 
-/// Test twins for [`died_in_this_minor`]: each restores one wrong answer the
-/// weak-death tests (`gc::tests::weak_dead`) must catch.
-#[cfg(test)]
-pub(crate) mod died_sabotage {
-    use std::cell::Cell;
-    /// A promoted block is never in the set (the rule before the traced
-    /// promotion joined it).
-    pub(crate) const PROMOTED_LEFT_OUT: u8 = 1;
-    /// An untraced promotion counts as traced.
-    pub(crate) const UNTRACED_COUNTS: u8 = 2;
-    /// An unmarked TENURED object is kept.
-    pub(crate) const TENURED_KEEPS: u8 = 4;
-    /// A weak consumer ignores the mark bit: every object of the set is
-    /// dead to it (`CopyingPointerSet::died_in_this_minor`).
-    pub(crate) const MARK_IGNORED: u8 = 8;
-    thread_local! {
-        static MODE: Cell<u8> = const { Cell::new(0) };
-    }
-    pub(crate) fn is(mode: u8) -> bool {
-        MODE.with(Cell::get) & mode != 0
-    }
-    /// Arms `mode` for the life of the guard.
-    pub(crate) struct Guard(u8);
-    impl Guard {
-        pub(crate) fn arm(mode: u8) -> Self {
-            Self(MODE.with(|m| m.replace(mode)))
-        }
-    }
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            MODE.with(|m| m.set(self.0));
-        }
-    }
-}
-
 #[inline]
 fn owner_type_matches(header: &GcHeader, expected_obj_type: Option<u8>) -> bool {
     match expected_obj_type {
@@ -341,10 +306,9 @@ pub(super) fn prune_dead_owner_side_tables_post_trace(
     malloc_swept: bool,
 ) {
     debug_assert!(!synchronous_full_trace || full_trace);
-    if full_trace {
-        if let Some(settle) = object_door!(SETTLE_SHAPES, settle_shapes_after_full_trace) {
-            settle(synchronous_full_trace);
-        }
+    if full_trace && let Some(settle) = object_door!(SETTLE_SHAPES, settle_shapes_after_full_trace)
+    {
+        settle(synchronous_full_trace);
     }
     let probe = PostTraceProbe::new(full_trace, malloc_swept);
     // The atom table names no young string (atoms are minted old), so only a
@@ -440,7 +404,7 @@ pub(super) enum DeadKeyOwner {
 /// One address-keyed side table whose dead keys this pass drops.
 #[derive(Clone, Copy)]
 pub(super) struct DeadKeyPrune {
-    /// The declaration this prunes, as `scripts/gc_rekeyed_key_tables.py`
+    /// The declaration this prunes, as `scripts/check/gc_rekeyed_key_tables.py`
     /// names it. Several prunes cover more than one table; the label lists
     /// them so the registry reads as an inventory rather than a call list.
     /// Read by that script and by `gc::tests::dead_owner_side_tables`, neither
@@ -465,8 +429,8 @@ pub(super) type DeadKeyPruneFn = fn(&dyn Fn(usize) -> bool);
 /// THE REGISTRY (#8174).
 ///
 /// `fan_out` iterates this instead of naming a dozen prunes inline, and
-/// `scripts/gc_rekeyed_key_tables.py` reads it: a `dead_owner:<fn>` verdict in
-/// `scripts/gc_rekeyed_key_tables.json` must name a prune that is in here, so
+/// `scripts/check/gc_rekeyed_key_tables.py` reads it: a `dead_owner:<fn>` verdict in
+/// `scripts/check/baselines/gc_rekeyed_key_tables.json` must name a prune that is in here, so
 /// deleting an entry fails the gate rather than silently reopening #8040.
 ///
 /// A table that is REKEYED (`RuntimeRootVisitor::visit_metadata_*` rewrites its
@@ -543,7 +507,7 @@ pub(super) const DEAD_KEY_PRUNES: &[DeadKeyPrune] = &[
     // #8190/#8191/#8192/#8194: four more REKEYED tables that the #8174 audit
     // found had no death story at all. Each is the #8040 shape — see this
     // module's doc — and each entry is what
-    // `scripts/gc_rekeyed_key_tables.json` now points its verdict at.
+    // `scripts/check/baselines/gc_rekeyed_key_tables.json` now points its verdict at.
     DeadKeyPrune {
         table: "TRANSITION_CACHE_GLOBAL",
         owner: DeadKeyOwner::Any,
@@ -632,6 +596,41 @@ fn fan_out(
             use std::fmt::Write;
             write!(detail, " {:?}:{}", entry.table, start.elapsed().as_micros())
                 .expect("writing dead-owner diagnostics to a String cannot fail");
+        }
+    }
+}
+
+/// Test twins for [`died_in_this_minor`]: each restores one wrong answer the
+/// weak-death tests (`gc::tests::weak_dead`) must catch.
+#[cfg(test)]
+pub(crate) mod died_sabotage {
+    use std::cell::Cell;
+    /// A promoted block is never in the set (the rule before the traced
+    /// promotion joined it).
+    pub(crate) const PROMOTED_LEFT_OUT: u8 = 1;
+    /// An untraced promotion counts as traced.
+    pub(crate) const UNTRACED_COUNTS: u8 = 2;
+    /// An unmarked TENURED object is kept.
+    pub(crate) const TENURED_KEEPS: u8 = 4;
+    /// A weak consumer ignores the mark bit: every object of the set is
+    /// dead to it (`CopyingPointerSet::died_in_this_minor`).
+    pub(crate) const MARK_IGNORED: u8 = 8;
+    thread_local! {
+        static MODE: Cell<u8> = const { Cell::new(0) };
+    }
+    pub(crate) fn is(mode: u8) -> bool {
+        MODE.with(Cell::get) & mode != 0
+    }
+    /// Arms `mode` for the life of the guard.
+    pub(crate) struct Guard(u8);
+    impl Guard {
+        pub(crate) fn arm(mode: u8) -> Self {
+            Self(MODE.with(|m| m.replace(mode)))
+        }
+    }
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            MODE.with(|m| m.set(self.0));
         }
     }
 }

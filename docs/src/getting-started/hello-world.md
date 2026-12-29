@@ -1,95 +1,97 @@
-# Hello World
+# Your first program
 
-## Your First Program
+This page takes you from one line of TypeScript to a program with a window. It assumes
+that [Perry is installed](installation.md).
 
-Create a file called `hello.ts`:
+## Compile and run
+
+Save this as `hello.ts`:
 
 ```typescript
 {{#include ../../examples/getting-started/hello.ts}}
 ```
-
-Compile and run it:
 
 ```bash
 perry hello.ts -o hello
 ./hello
 ```
 
-Output:
+`hello` is a native program. You can copy it to another computer with the same system,
+and it runs without Node.js or Perry.
 
-```
-Hello, Perry!
-```
+`perry run hello.ts` compiles and runs in one step, and `perry dev hello.ts` does it again
+each time you save a file.
 
-That's it. Perry compiled your TypeScript to a native executable — no Node.js, no bundler, no runtime.
-
-## A Slightly Bigger Example
-
-```typescript
-{{#include ../../examples/getting-started/fibonacci.ts}}
-```
-
-```bash
-perry fib.ts -o fib
-./fib
-```
-
-This runs about 2x faster than Node.js because Perry compiles to native machine code with integer specialization.
-
-## Using Variables and Functions
+## Ordinary TypeScript
 
 ```typescript
 {{#include ../../examples/getting-started/snippets.ts:variables-functions}}
 ```
 
-## Async Code
+`async` and `await`, `fetch` and the [Node.js modules](../stdlib/node-modules.md) work as
+in Node.js:
 
 ```typescript
 {{#include ../../examples/getting-started/async_fetch.ts}}
 ```
 
-```bash
-perry fetch.ts -o fetch
-./fetch
-```
+## All processor cores
 
-Perry compiles async/await to native code driven by its own event loop (turnloop).
-
-## Multi-Threading
-
-Perry can do something no JavaScript runtime can — run your code on multiple CPU cores:
+`perry/thread` runs a function on several threads:
 
 ```typescript
 {{#include ../../examples/getting-started/multi_threading.ts}}
 ```
 
-This is real OS-level parallelism, not web workers or separate isolates. See [Multi-Threading](../threading/overview.md) for details.
+See [Threads](../threading/overview.md).
 
-## What the Compiler Produces
+## A window
 
-When you run `perry file.ts -o output`, Perry:
+```typescript
+{{#include ../../examples/ui/counter.ts}}
+```
 
-1. Parses your TypeScript with SWC
-2. Lowers the AST to an intermediate representation (HIR)
-3. Applies optimizations (inlining, async lowering, etc.)
-4. Generates native machine code with LLVM
-5. Links with your system's C compiler
+```bash
+perry counter.ts -o counter
+./counter
+```
 
-The result is a standalone executable with no external dependencies.
+A window opens with a label and a button, both controls of your system.
 
-### Binary Size
+- `State(0)` holds a value. A `Text` that reads `count.value` in a template string changes
+  when you call `count.set(...)`.
+- `VStack(16, [...])` puts widgets below each other, 16 points apart.
+- `App({...})` opens the window.
 
-| Program | Binary Size |
-|---------|-------------|
-| Hello world | ~300KB |
-| CLI with fs/path | ~3MB |
-| UI app | ~3MB |
-| Full app with stdlib | ~48MB |
+The same file builds for a phone or for the web:
 
-Perry automatically detects which runtime features you use and only links what's needed.
+```bash
+perry counter.ts -o counter --target ios-simulator
+perry counter.ts -o counter --target android
+perry run web counter.ts
+```
 
-## Next Steps
+## Colors and sizes
 
-- [Build a native UI app](first-app.md)
-- [Configure your project](project-config.md)
-- [Explore supported TypeScript features](../language/supported-features.md)
+Functions change how a widget looks. The first argument is the widget, and colors are red,
+green, blue and opacity from 0 to 1.
+
+```typescript
+{{#include ../../examples/getting-started/styled_counter.ts}}
+```
+
+## A list
+
+```typescript
+{{#include ../../examples/ui/state/todo_app.ts}}
+```
+
+`ForEach(count, render)` calls `render` with each index from 0. Keep the items in one
+state and their number in another.
+
+## Next
+
+- [Projects](project-config.md): more than one file, npm packages, settings
+- [Native UI](../ui/overview.md): all widgets
+- [What works](../language/supported-features.md) and
+  [what does not](../language/limitations.md)

@@ -234,11 +234,11 @@ fn program_of(mods: &[(&str, &str)]) -> Vec<(String, perry_hir::Module)> {
                 super::foreign_bare(perry_hir::lower_module(&module, name, &path).expect("lowers"));
             let mut specs = Vec::new();
             perry_hir::for_each_dynamic_import_mut(&mut hir, &mut |e| {
-                if let perry_hir::Expr::DynamicImport { paths, arg, .. } = e {
-                    if let perry_hir::Expr::String(s) = arg.as_ref() {
-                        *paths = vec![s.clone()];
-                        specs.push(s.clone());
-                    }
+                if let perry_hir::Expr::DynamicImport { paths, arg, .. } = e
+                    && let perry_hir::Expr::String(s) = arg.as_ref()
+                {
+                    *paths = vec![s.clone()];
+                    specs.push(s.clone());
                 }
             });
             for s in specs {

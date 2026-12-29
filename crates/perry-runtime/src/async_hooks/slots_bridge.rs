@@ -28,7 +28,7 @@ pub(crate) unsafe fn run_resource_scope(
     ids: AsyncResourceIds,
     context: *mut (),
     callback: Callback,
-) -> () {
+) {
     super::run_resource_scope(ids, || {
         callback(context);
     })

@@ -186,7 +186,7 @@ fn top_masked_slot_child_survives(sabotaged: bool) -> bool {
         // whose only bit is the top slot. Without it the collection below takes
         // the general arm and proves nothing about the walk.
         let word = unsafe {
-            let header = header_from_user_ptr(obj as *const u8) as *mut GcHeader;
+            let header = header_from_user_ptr(obj as *const u8);
             let mut slots = crate::gc::layout::gc_child_slots(header);
             slots.take_prefix_child_slot();
             slots.take_meta_child_slot();

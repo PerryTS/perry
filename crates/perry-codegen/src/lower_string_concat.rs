@@ -1,7 +1,7 @@
 //! String CONCATENATION and self-append lowering.
 //!
 //! Split out of `lower_string_method.rs` (#7615 slice 8). That file was 1,957
-//! lines against `scripts/check_file_size.sh`'s 2,000-line cap, and the Layer 1
+//! lines against `scripts/check/check_file_size.sh`'s 2,000-line cap, and the Layer 1
 //! rooting migration has to add closure scopes to five of the functions here —
 //! `with_operands_rooted` and `with_rooted_accumulator` both re-indent the body
 //! they own, which is line growth on a file with 43 lines of headroom.
@@ -363,10 +363,10 @@ pub(crate) fn str_operand_handle_tag_dispatched(
     use crate::nanbox::POINTER_MASK_I64;
     // A literal: the pool's heap string of its text, whose value may be its
     // inline string (the same text). One load, no call.
-    if let Expr::String(s) = object {
-        if crate::expr::short_string::canonical_literal(s).is_some() {
-            return crate::expr::short_string::literal_pool_handle(ctx, s);
-        }
+    if let Expr::String(s) = object
+        && crate::expr::short_string::canonical_literal(s).is_some()
+    {
+        return crate::expr::short_string::literal_pool_handle(ctx, s);
     }
     if crate::expr::static_string_lowering_enabled() && proven_heap_string_operand(ctx, object) {
         let bits = ctx.block().bitcast_double_to_i64(recv_box);
@@ -425,7 +425,7 @@ pub(crate) fn str_operand_handle_tag_dispatched(
 /// - **both strings, SSO involved**: `js_string_concat_box(box, box)` —
 ///   SSO-aware pairwise concat, assembles ≤5-byte ASCII results inline and
 ///   never mutates in place. No per-op heap materialization of SSO bits
-///   (RFC §4 "short-string values stay by-value").
+///   (`internals/representation.md` §14).
 /// - **anything else** (a lying `string` annotation):
 ///   `js_dynamic_string_or_number_add`, without any prior ToString coercion.
 fn lower_tag_dispatched_str_self_append(
@@ -684,7 +684,6 @@ pub(crate) fn lower_string_coerce_concat(
 /// indentation — and so the ONE place that still needs a nested scope (the
 /// both-non-string fallback, whose left coercion has to survive the right
 /// coercion) reads as the exception it is.
-#[allow(clippy::too_many_arguments)]
 fn coerce_concat_body(
     ctx: &mut FnCtx<'_>,
     left: &Expr,
@@ -745,20 +744,21 @@ fn coerce_concat_body(
         // and UTF-16 length go to the runtime as constants, so the call skips
         // the prefix validation, ASCII scan and header reads (JST slice 3).
         // Same answers and the same memo consultation as the fused call below.
-        if let Expr::String(prefix) = left {
-            if !prefix.is_empty() && prefix.is_ascii() && prefix.len() < (1 << 31) {
-                if let Some(literal) = chain_literal_part(ctx, left) {
-                    return Ok(ctx.block().call(
-                        DOUBLE,
-                        "js_string_concat_lit_value_box",
-                        &[
-                            (I64, &literal_address_operand(&literal)),
-                            (I64, &literal_value_meta_operand(&literal)),
-                            (DOUBLE, r_box),
-                        ],
-                    ));
-                }
-            }
+        if let Expr::String(prefix) = left
+            && !prefix.is_empty()
+            && prefix.is_ascii()
+            && prefix.len() < (1 << 31)
+            && let Some(literal) = chain_literal_part(ctx, left)
+        {
+            return Ok(ctx.block().call(
+                DOUBLE,
+                "js_string_concat_lit_value_box",
+                &[
+                    (I64, &literal_address_operand(&literal)),
+                    (I64, &literal_value_meta_operand(&literal)),
+                    (DOUBLE, r_box),
+                ],
+            ));
         }
         // Issue #214: SSO-safe unbox; repsel Phase 3a: inline `bitcast+and`
         // for proven-heap operands (string literals — the `"user_" + i`
@@ -1246,11 +1246,11 @@ pub(crate) fn lower_string_concat_chain(ctx: &mut FnCtx<'_>, parts: &[&Expr]) ->
                             emit_symbol_check_tested(ctx, &value);
                         }
                     }
-                } else if i > 1 {
-                    if let (true, Some(root)) = (may_be_symbol[i], converted[i]) {
-                        let value = group.reread_emitted(ctx, root);
-                        emit_symbol_check_tested(ctx, &value);
-                    }
+                } else if i > 1
+                    && let (true, Some(root)) = (may_be_symbol[i], converted[i])
+                {
+                    let value = group.reread_emitted(ctx, root);
+                    emit_symbol_check_tested(ctx, &value);
                 }
             }
             let mut lowered = Vec::with_capacity(parts.len());

@@ -106,7 +106,7 @@ pub(crate) fn packed_f64_loop_offset_read(
 ///
 /// The bare-local cases belong to `foreign_packed_loop_read` and the clone's
 /// own counter path; this is `a[i * size + k]`.
-
+///
 /// Conservative magnitude bound of an affine index tree, with every leaf at
 /// its i32 extreme. `None` means a node outside the affine grammar.
 ///
@@ -120,7 +120,7 @@ pub(crate) fn packed_f64_loop_offset_read(
 /// computed in i128 at match time, so admission costs nothing at run time:
 /// a tree whose worst case fits i63 cannot wrap, and anything else declines
 /// to the generic path.
-
+///
 /// How many times the counter appears in an affine tree. A tree LINEAR in
 /// the counter (exactly one occurrence, and only under Add/Sub/Mul with
 /// invariant co-factors) takes its extreme values at the loop's endpoints,
@@ -239,10 +239,10 @@ pub(crate) fn emit_affine_index_i64_with(
         Expr::Integer(v) => Some(v.to_string()),
         Expr::Number(n) => Some(format!("{}", *n as i64)),
         Expr::LocalGet(id) => {
-            if *id == counter_id {
-                if let Some(value) = counter_override {
-                    return Some(value.to_string());
-                }
+            if *id == counter_id
+                && let Some(value) = counter_override
+            {
+                return Some(value.to_string());
             }
             let slot = ctx.i32_counter_slots.get(id)?.clone();
             let narrow = ctx.block().load(I32, &slot);

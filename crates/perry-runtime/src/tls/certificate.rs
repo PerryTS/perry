@@ -352,10 +352,10 @@ impl PublicKey {
                     info.algorithm.oid = RSA_ENCRYPTION;
                     info.algorithm.parameters = None;
                 }
-                let hex = perry_hex::encode(exponent.as_bytes());
+                let hex = perry_codec::hex::encode(exponent.as_bytes());
                 let leading_zeros = modulus.as_bytes().first()?.leading_zeros();
                 Some(Self {
-                    modulus: Some(perry_hex::encode_upper(modulus.as_bytes())),
+                    modulus: Some(perry_codec::hex::encode_upper(modulus.as_bytes())),
                     exponent: Some(format!("0x{}", hex.trim_start_matches('0'))),
                     encoded: info.to_der().ok(),
                     bits: Some((modulus.as_bytes().len() * 8) as f64 - f64::from(leading_zeros)),
@@ -588,7 +588,7 @@ fn directory_name(name: &Name) -> String {
             Some(_) if is_text => escaped_value(&attribute_value(attribute)),
             _ => {
                 let der = attribute.value.to_der().unwrap_or_default();
-                format!("#{}", perry_hex::encode_upper(&der))
+                format!("#{}", perry_codec::hex::encode_upper(&der))
             }
         };
         format!("{}={value}", attribute_short_name(&oid))
@@ -628,10 +628,8 @@ pub fn attribute_value(attribute: &AttributeTypeAndValue) -> String {
     let bytes = attribute.value.value();
     match attribute.value.tag() {
         Tag::BmpString => {
-            let units = bytes.chunks_exact(2);
-            let units: Vec<_> = units
-                .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
-                .collect();
+            let units = bytes.as_chunks::<2>().0;
+            let units: Vec<_> = units.iter().map(|&pair| u16::from_be_bytes(pair)).collect();
             String::from_utf16_lossy(&units)
         }
         // OpenSSL reads one byte of these as one character, also above 0x7f.
@@ -676,8 +674,8 @@ pub fn serial_number(bytes: &[u8]) -> String {
     let zeros = magnitude.iter().take_while(|byte| **byte == 0).count();
     match &magnitude[zeros..] {
         [] => "0".into(),
-        number if negative => format!("-{}", perry_hex::encode_upper(number)),
-        number => perry_hex::encode_upper(number),
+        number if negative => format!("-{}", perry_codec::hex::encode_upper(number)),
+        number => perry_codec::hex::encode_upper(number),
     }
 }
 
@@ -776,9 +774,10 @@ fn general_name(name: &AnyRef<'_>, quote: bool) -> Option<String> {
         GeneralName::IpAddress(address) => match *address.as_bytes() {
             [a, b, c, d] => format!("IP Address:{a}.{b}.{c}.{d}"),
             ref bytes if bytes.len() == 16 => {
-                let groups = bytes.chunks_exact(2);
+                let groups = bytes.as_chunks::<2>().0;
                 let groups: Vec<_> = groups
-                    .map(|pair| format!("{:X}", u16::from_be_bytes([pair[0], pair[1]])))
+                    .iter()
+                    .map(|&pair| format!("{:X}", u16::from_be_bytes(pair)))
                     .collect();
                 format!("IP Address:{}", groups.join(":"))
             }

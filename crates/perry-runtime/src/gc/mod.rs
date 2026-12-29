@@ -154,7 +154,7 @@ mod barrier_arming;
 use barrier_arming::*;
 /// #7645: `GC_FLAG_PINNED` custody + the young-pin latch the copying minor's
 /// eligibility preflight is skipped on. Every write of the bit goes through
-/// `pin::pin_object`; `scripts/gc_pin_sites.py` enforces that in `lint`.
+/// `pin::pin_object`; `scripts/check/gc_pin_sites.py` enforces that in `lint`.
 pub(crate) mod never_move;
 mod pin;
 #[cfg(test)]
@@ -735,7 +735,6 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
 }
 
 #[inline]
-
 pub fn gen_gc_enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
@@ -1060,10 +1059,10 @@ fn gc_collect_emergency_full() -> GcCollectOutcome {
 ///
 /// It is instead made *measurable* (`ConservativeScanSite::EmergencyReclaim`
 /// + a `PERRY_GC_DIAG` line), so "emergency reclaim never fires in practice"
-/// stops being an assumption. The long-term plan for this site is the
-/// statepoint work: with native stack maps a precise root set exists at *any* mapped PC, so an OOM-time
-/// collection would not need the scan at all. That is the only mechanism that
-/// removes this site, and it is not a deferral.
+///   stops being an assumption. The long-term plan for this site is the
+///   statepoint work: with native stack maps a precise root set exists at *any* mapped PC, so an OOM-time
+///   collection would not need the scan at all. That is the only mechanism that
+///   removes this site, and it is not a deferral.
 pub(crate) fn gc_try_emergency_reclaim() -> bool {
     thread_local! {
         static IN_EMERGENCY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -1540,7 +1539,7 @@ fn emit_gc_time_share_diag() {
 ///   reported separately so a heap-sized pause cannot hide inside the general
 ///   maximum.
 /// * `weak_records` / `weak_max_records_per_step` — FinalizationRegistry
-/// records scanned, and the worst single step's share of them (#7903).
+///   records scanned, and the worst single step's share of them (#7903).
 /// * `weak_steps_sliced` — steps that ended PARTWAY THROUGH a registry. **This
 ///   is the subject-was-live counter**: a run reporting zero has not exercised
 ///   the sliced path, whatever else it reports. A NONZERO value proves less
@@ -1630,7 +1629,7 @@ fn emit_schedule_liveness_verdict() {
 /// anything unrecognised** — a typo must not silently arm an instrument.
 ///
 /// #7991: this is the single definition of "boolean-ish GC knob". Every GC knob
-/// that is a boolean must route through it. `scripts/check_gc_env_knobs.py`
+/// that is a boolean must route through it. `scripts/check/check_gc_env_knobs.py`
 /// enforces that by rejecting presence-only reads (`var_os(..).is_some()`) of
 /// GC-family names in production code.
 pub(crate) fn env_flag_from_value(raw: Option<&str>) -> bool {
@@ -1743,9 +1742,9 @@ pub extern "C" fn js_gc_pause_stats(
 /// Stamp a freshly built, runtime-owned keys array as copy-on-write shared.
 ///
 /// The `*mut GcHeader` cast lives HERE, in `gc/`, rather than at the call site.
-/// `scripts/addr_class_inventory.py` refuses a bare `as *mut GcHeader` outside
+/// `scripts/check/addr_class_inventory.py` refuses a bare `as *mut GcHeader` outside
 /// `gc/` and `value/addr_class.rs`, and every one of the ~126 grandfathered
-/// entries in `scripts/addr_class_allowlist.txt` carries the same promise —
+/// entries in `scripts/check/baselines/addr_class_allowlist.txt` carries the same promise —
 /// "migrate to a helper in a follow-up". This is that helper for the one thing
 /// those call sites actually do: set a flag.
 ///

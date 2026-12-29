@@ -155,9 +155,10 @@ fn immutable_alias_resolves_once_without_an_identity_guard_and_keeps_the_fallbac
     );
     assert!(body.contains("i32 3"));
     assert!(body.contains("icmp ne ptr"));
-    assert!(
-        !body.contains("icmp eq i64"),
-        "an exact const alias retains the resolved parameter identity:\n{body}"
+    assert_eq!(
+        body.matches("icmp eq i64").count(),
+        1,
+        "only the fallback asks whether the value is an object:\n{body}"
     );
     assert!(
         body.lines()
@@ -184,9 +185,10 @@ fn direct_parameter_call_needs_no_alias_identity_guard() {
         1
     );
     assert!(body.contains("icmp ne ptr"));
-    assert!(
-        !body.contains("icmp eq i64"),
-        "the immutable source parameter is already the resolved identity:\n{body}"
+    assert_eq!(
+        body.matches("icmp eq i64").count(),
+        1,
+        "only the fallback asks whether the value is an object:\n{body}"
     );
     assert!(
         body.lines()

@@ -127,10 +127,10 @@ unsafe extern "system" fn image_wnd_proc(
                     // Try gradient first, then solid color
                     if !crate::widgets::paint_gradient(parent, hdc, &parent_rect) {
                         let parent_handle = crate::widgets::find_handle_by_hwnd(parent);
-                        if parent_handle > 0 {
-                            if let Some(brush) = crate::widgets::get_bg_brush(parent_handle) {
-                                FillRect(hdc, &parent_rect, brush);
-                            }
+                        if parent_handle > 0
+                            && let Some(brush) = crate::widgets::get_bg_brush(parent_handle)
+                        {
+                            FillRect(hdc, &parent_rect, brush);
                         }
                     }
                     walk = parent;

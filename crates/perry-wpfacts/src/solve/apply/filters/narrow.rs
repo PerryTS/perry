@@ -79,10 +79,8 @@ impl Model {
             self.add_s(dst, &[], bits, strs);
             self.cur_range = saved;
         }
-        if admits {
-            if let Some(frame) = self.nodes[owner as usize].cons.take_arm(index) {
-                frame.install(self);
-            }
+        if admits && let Some(frame) = self.nodes[owner as usize].cons.take_arm(index) {
+            frame.install(self);
         }
     }
 
@@ -446,7 +444,7 @@ impl Model {
             Cons::CallableValues { dst } => {
                 for &t in toks {
                     if let TokKind::Proxy(p) = self.toks[t as usize] {
-                        self.proxy_call(n, c.clone(), p);
+                        self.proxy_call(n, *c, p);
                     } else if builtins::accessor_callable(self, t) {
                         self.add_tok(dst, t);
                     }
@@ -664,6 +662,7 @@ impl Model {
                     }
                 }
             }
+            Cons::Meet { arg, part, dst } => self.meet(n, toks, arg, part, dst),
             Cons::NotRegExp { dst } => {
                 for &t in toks {
                     if !self.is_regexp_tok(t) {
@@ -683,6 +682,82 @@ impl Model {
 }
 
 impl Model {
+    /// `Cons::Meet` at `n` (`arg` or `part`), which `toks` reached. Monotone
+    /// in both: a value of `arg` passes once `part` can hold it.
+    fn meet(&mut self, n: NodeId, toks: Tokens<'_>, arg: NodeId, part: NodeId, dst: NodeId) {
+        use crate::model::{STRS_NONE, strs_unrestricted};
+        let pn = &self.nodes[part as usize];
+        if pn.prim == 0 && pn.pts.is_empty() {
+            return;
+        }
+        if n == part {
+            self.cons(arg, Cons::Meet { arg, part, dst });
+        }
+        if self.retmeet_sabotage {
+            return;
+        }
+        for &t in toks {
+            if t == TOP {
+                if self.nodes[part as usize].pts.contains_tok(t) {
+                    self.edge(arg, dst);
+                }
+                if self.nodes[arg as usize].pts.contains_tok(t) {
+                    self.edge(part, dst);
+                }
+                continue;
+            }
+            // Objects by identity, as `Cons::MemberOf`: a realm object has
+            // more than one token (`native_proto_alias`) and passes.
+            let program = matches!(
+                self.toks[t as usize],
+                TokKind::Obj(..)
+                    | TokKind::Func(..)
+                    | TokKind::ClassObj(_)
+                    | TokKind::Proto(_)
+                    | TokKind::Bound(_)
+                    | TokKind::Proxy(_)
+            );
+            if self.nodes[arg as usize].pts.contains_tok(t)
+                && (!program || self.nodes[part as usize].pts.contains_tok(t))
+            {
+                self.add_tok(dst, t);
+            }
+        }
+        let (ap, pp) = (
+            self.nodes[arg as usize].prim,
+            self.nodes[part as usize].prim,
+        );
+        if ap & !prim::ALL != 0 {
+            self.add_prim(dst, ap & !prim::ALL);
+        }
+        // Primitives by type; a Number keeps the argument's interval.
+        let m = ap & pp & prim::ALL;
+        if m & !prim::STR != 0 {
+            let syms = self.nodes[arg as usize].syms;
+            let saved = self.cur_range.replace(self.rg(arg));
+            self.add_sy(dst, &[], m & !prim::STR, STRS_NONE, syms);
+            self.cur_range = saved;
+        }
+        if m & prim::STR != 0 {
+            let any = |s: crate::model::StrSet| strs_unrestricted(s) || s == STRS_NONE;
+            let (sa, sp) = (
+                self.nodes[arg as usize].strs,
+                self.nodes[part as usize].strs,
+            );
+            let s = if any(sp) {
+                Some(sa)
+            } else if any(sa) {
+                Some(sp)
+            } else {
+                let s = self.strs_meet(sa, sp);
+                (s != STRS_NONE).then_some(s)
+            };
+            if let Some(s) = s {
+                self.add_sy(dst, &[], prim::STR, s, STRS_NONE);
+            }
+        }
+    }
+
     /// Rule EE-STORE: `t` is the runtime map an emitter's birth made
     /// (`[[EventsOwner]]`, `native_protocol::ee_events_birth`).
     pub(crate) fn ee_owned_map(&self, t: Tok) -> bool {
@@ -904,6 +979,39 @@ impl Model {
         if open {
             self.add_prim(dst, prim::UNDEF);
         }
+    }
+
+    /// The entries of the finite set `sa` that the finite set `sp` can hold:
+    /// the ones it lists, the ones one of its solver entries may stand for,
+    /// and every solver entry of `sa`. Interned sets do not change, so an
+    /// answer is kept.
+    fn strs_meet(
+        &mut self,
+        sa: crate::model::StrSet,
+        sp: crate::model::StrSet,
+    ) -> crate::model::StrSet {
+        if let Some(&s) = self.strs_met.get(&(sa, sp)) {
+            return s;
+        }
+        let part = self.str_atoms(sp);
+        let marks: Vec<crate::model::Atom> = part
+            .iter()
+            .copied()
+            .filter(|&e| self.atom_is_mark(e))
+            .collect();
+        let out: Vec<crate::model::Atom> = self
+            .str_atoms(sa)
+            .iter()
+            .copied()
+            .filter(|&a| {
+                part.binary_search(&a).is_ok()
+                    || self.atom_is_mark(a)
+                    || marks.iter().any(|&e| self.entry_may_be(e, a))
+            })
+            .collect();
+        let s = self.str_set(&out);
+        self.strs_met.insert((sa, sp), s);
+        s
     }
 
     /// May the solver String entry `x` (an atom spelled with `\u{1}`,

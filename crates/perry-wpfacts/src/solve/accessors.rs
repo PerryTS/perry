@@ -101,7 +101,9 @@ impl Model {
             }
         }
         self.numeric_index_walks(a);
-        self.deferred_walks(a);
+        if !self.acc_replay_sabotage {
+            self.deferred_walks(a);
+        }
     }
 
     /// Numeric reads registered before the first numeric accessor start
@@ -176,10 +178,10 @@ impl Model {
                 }
             }
         }
-        if let Key::Named(a) = key {
-            if let ChainAct::Store(src, region) = act {
-                self.realm_setter_hit(origin, holder, a, src, region);
-            }
+        if let Key::Named(a) = key
+            && let ChainAct::Store(src, region) = act
+        {
+            self.realm_setter_hit(origin, holder, a, src, region);
         }
         if let (Key::Any(_), ChainAct::Store(src, region)) = (key, act) {
             for a in self.with_b(|m| builtins::realm_proto_setter_keys(m, holder)) {
@@ -471,6 +473,7 @@ impl Model {
             site: 0,
             region,
             fwd_of: None,
+            own_to: None,
         });
         self.why_mint(call, None, u32::MAX);
         call
@@ -727,10 +730,10 @@ impl Model {
                 dst,
                 setter: wanted,
             } = act
+                && wanted == setter
+                && (wildcard || self.acc_key_admits(query, key))
             {
-                if wanted == setter && (wildcard || self.acc_key_admits(query, key)) {
-                    self.add_tok(dst, f);
-                }
+                self.add_tok(dst, f);
             }
         }
     }
@@ -755,6 +758,7 @@ impl Model {
         setter: bool,
         replay: bool,
     ) {
+        let replay = replay && !self.acc_replay_sabotage;
         let k = Key::Named(key);
         let wildcard = self.atoms[key as usize] == crate::STAR_KEY;
         let visits = self.visits_of_key(holder, key);

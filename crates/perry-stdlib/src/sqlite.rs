@@ -3,7 +3,7 @@
 //!
 //! `node:sqlite` (`DatabaseSync`, `StatementSync`, `StatementSyncIterator`,
 //! `SQLTagStore`, `Session`, `db.limits`) is ordinary objects that own a
-//! native payload (#11919, `docs/native-payload-pattern.md`): see
+//! native payload (#11919, `docs/src/internals/native-payload.md`): see
 //! `database_sync.rs`, `statement_sync.rs`, `sqlite_callbacks.rs`,
 //! `tag_store.rs` and `session.rs`. `bun:sqlite` and `Bun.SQL` still use the
 //! registry handles in `node_db.rs` / `bun.rs`; they register no JS callbacks.

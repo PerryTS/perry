@@ -202,6 +202,33 @@ pub extern "C" fn js_perry_net_register_sink(subsystem: i32, sink: SinkFn, alloc
     i32::from(super::register_sink(subsystem as u8, sink, alloc))
 }
 
+/// Who may use the address a listener binds.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BindOptions {
+    /// `SO_REUSEPORT`.
+    pub reuse_port: bool,
+    /// An IPv6 listener takes no IPv4 client.
+    pub ipv6_only: bool,
+}
+
+/// The value of `reuse_port`.
+impl From<bool> for BindOptions {
+    fn from(reuse_port: bool) -> Self {
+        BindOptions {
+            reuse_port,
+            ipv6_only: false,
+        }
+    }
+}
+
+/// The `options` of a listen: 1 for `SO_REUSEPORT`, 2 for IPv6 clients only.
+fn bind_options(bits: i32) -> BindOptions {
+    BindOptions {
+        reuse_port: bits & 1 != 0,
+        ipv6_only: bits & 2 != 0,
+    }
+}
+
 /// Bind and listen on `host:port`. Synchronous; a bind failure is reported
 /// here, not as a completion.
 ///
@@ -216,7 +243,7 @@ pub unsafe extern "C" fn js_perry_net_tcp_listen(
     host_len: usize,
     port: u16,
     backlog: u32,
-    reuse_port: i32,
+    options: i32,
     nodelay: i32,
     err: *mut PerryNetError,
 ) -> i32 {
@@ -239,7 +266,7 @@ pub unsafe extern "C" fn js_perry_net_tcp_listen(
         subsystem.max(0) as u8,
         addr,
         backlog,
-        reuse_port != 0,
+        bind_options(options),
         nodelay != 0,
     ) {
         Ok(_) => PERRY_NET_OK,
@@ -746,7 +773,7 @@ pub unsafe extern "C" fn js_perry_net_link_tcp_listen(
     host_len: usize,
     port: u16,
     backlog: u32,
-    reuse_port: i32,
+    options: i32,
     nodelay: i32,
     err: *mut PerryNetError,
 ) -> i32 {
@@ -771,7 +798,7 @@ pub unsafe extern "C" fn js_perry_net_link_tcp_listen(
             link_arg(link),
             addr,
             backlog,
-            reuse_port != 0,
+            bind_options(options),
             nodelay != 0,
         )
     };
@@ -788,6 +815,7 @@ pub unsafe extern "C" fn js_perry_net_link_cluster_listen(
     host_len: usize,
     port: u16,
     backlog: u32,
+    options: i32,
     token: *mut *mut c_void,
     bytes: *mut usize,
     err: *mut PerryNetError,
@@ -797,7 +825,14 @@ pub unsafe extern "C" fn js_perry_net_link_cluster_listen(
     let bind_host = if host.is_empty() { "::" } else { host };
     let result = match parse_bind_addr(bind_host, port) {
         Ok(addr) => unsafe {
-            transport::cluster_listen(core.cast(), link_arg(link), addr, !host.is_empty(), backlog)
+            transport::cluster_listen(
+                core.cast(),
+                link_arg(link),
+                addr,
+                !host.is_empty(),
+                backlog,
+                bind_options(options).ipv6_only,
+            )
         },
         Err(()) => Err(super::errors::invalid_input("listen")),
     };

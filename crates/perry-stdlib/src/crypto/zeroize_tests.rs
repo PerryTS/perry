@@ -21,7 +21,7 @@ fn derived_pbkdf2_key_is_cleared_on_drop() {
     cleared_on_drop(&key);
     // RFC 6070, c = 1.
     assert_eq!(
-        perry_hex::encode(&*key),
+        perry_codec::hex::encode(&*key),
         "0c60c80f961f0e71f3a9b524af6012062fe037a6"
     );
 }

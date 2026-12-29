@@ -1,0 +1,1 @@
+`super` in a private method or accessor of a class inside a method that uses `super` no longer reads the parent of the outer class, and `super[key]` with a computed key in a field or constructor of such a class looks on the right side, static or instance.

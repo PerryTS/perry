@@ -741,7 +741,6 @@ pub extern "C" fn js_arraylike_filter(recv: f64, cb: f64, this_arg: f64) -> f64 
 /// what a method call reaches when the receiver is not a plain array, e.g. a
 /// Proxy over one (Solid's store drafts).
 #[unsafe(no_mangle)]
-#[allow(non_snake_case)] // mirrors the JS API surface
 pub extern "C" fn js_arraylike_flatMap(recv: f64, cb: f64, this_arg: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let this_h = scope.root_nanbox_f64(this_arg);
@@ -1427,7 +1426,7 @@ pub fn plain_object_value(arr: *const ArrayHeader) -> Option<f64> {
     if !matches!(classify_pointer(recv), Some(PtrKind::Object)) {
         return None;
     }
-    let class_id = crate::object::js_object_get_class_id(arr as *const crate::object::ObjectHeader);
+    let class_id = crate::object::object_member_class_id(arr as *const crate::object::ObjectHeader);
     if class_id != 0
         && !unsafe {
             crate::object::shapes::object_is_plain_record(arr as *const crate::object::ObjectHeader)
@@ -1705,7 +1704,7 @@ fn classify_own_slot(v: f64, method: &str) -> OwnSlot {
             let receiver = crate::closure::js_closure_get_capture_f64(c, 0);
             let receiver = JSValue::from_bits(receiver.to_bits());
             if receiver.is_pointer()
-                && crate::object::js_object_get_class_id(receiver.as_pointer())
+                && crate::object::object_member_class_id(receiver.as_pointer())
                     == crate::object::native_module::NATIVE_MODULE_CLASS_ID
             {
                 return OwnSlot::UserMethod;
@@ -1780,7 +1779,7 @@ pub fn try_object_arraylike_mutator(
     // owns a registered class id; hijacking its same-named method would be a
     // regression, so leave those to the normal vtable dispatch.
     let raw = (object.to_bits() & 0x0000_FFFF_FFFF_FFFF) as *const crate::object::ObjectHeader;
-    let class_id = crate::object::js_object_get_class_id(raw);
+    let class_id = crate::object::object_member_class_id(raw);
     if class_id != 0
         && !unsafe { crate::object::shapes::object_is_plain_record(raw) }
         && !super::subclass::is_array_subclass_class_id(class_id)

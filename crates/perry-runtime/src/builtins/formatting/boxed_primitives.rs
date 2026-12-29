@@ -17,10 +17,10 @@ pub(super) unsafe fn boxed_primitive_base_for_object(
     let (class_id, payload) = boxed_primitive_payload_for_object(obj_ptr)?;
     match class_id {
         CLASS_ID_BOXED_STRING => {
-            let s = jsvalue_string_content(payload).unwrap_or_default();
+            let s = super::jsvalue_string_wtf8(payload).unwrap_or_default();
             Some(format!(
                 "[String: {}]",
-                super::array_layout::quote_inspect_string(&s)
+                super::array_layout::quote_inspect_wtf8(&s)
             ))
         }
         CLASS_ID_BOXED_NUMBER => Some(format!("[Number: {}]", format_util_number(payload))),
@@ -170,7 +170,7 @@ fn register_boxed_primitive_payload(obj: *mut crate::object::ObjectHeader, paylo
             crate::meta_obj_runtime_born!(obj),
             crate::object::MetaReason::BoxedPrimitive,
         );
-        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).boxed_primitive) as *const u64);
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).boxed_primitive));
         // GC_STORE_AUDIT(BARRIERED): private metadata child slot + exact barrier.
         (*meta).boxed_primitive = payload.to_bits();
         crate::gc::runtime_write_barrier_slot(

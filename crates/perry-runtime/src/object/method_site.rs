@@ -146,7 +146,7 @@ unsafe fn next_prototype(obj: *const ObjectHeader) -> *const ObjectHeader {
         return p.as_pointer();
     }
     let class_id = (*obj).class_id;
-    let synthetic = class_id >= 0x8000_0000
+    let synthetic = class_id >= super::class_registry::SYNTHETIC_CLASS_ID_BASE
         && class_id < super::NEXT_SYNTHETIC_CLASS_ID.load(std::sync::atomic::Ordering::Relaxed);
     if !synthetic || !super::class_decl_prototype_object(class_id).is_null() {
         return std::ptr::null();

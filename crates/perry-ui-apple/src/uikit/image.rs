@@ -81,10 +81,10 @@ pub fn create_url(url_ptr: *const u8, alt_ptr: *const u8) -> i64 {
         }
         let image_view: Retained<UIView> = Retained::retain(obj as *mut UIView).unwrap();
         let handle = super::register_widget(image_view);
-        if !url.is_empty() {
-            if let Some(view) = Retained::retain(obj) {
-                super::remote_image::load(&url, view, REMOTE_MAX_PIXELS);
-            }
+        if !url.is_empty()
+            && let Some(view) = Retained::retain(obj)
+        {
+            super::remote_image::load(&url, view, REMOTE_MAX_PIXELS);
         }
         handle
     }

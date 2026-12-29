@@ -47,7 +47,7 @@ fn the_bounded_walk_visits_only_slots_on_dirty_pages() {
     reset_remembered_set();
     unsafe {
         let (arr, elements) = alloc_old_test_array(SLOTS);
-        let header = header_from_user_ptr(arr as *const u8) as *mut GcHeader;
+        let header = header_from_user_ptr(arr as *const u8);
         let [a, _, c] = three_pages(elements);
         let page_a = crate::arena::generation_page_for_addr(elements.add(a) as usize);
         let page_c = crate::arena::generation_page_for_addr(elements.add(c) as usize);

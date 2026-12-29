@@ -794,12 +794,11 @@ pub(crate) fn try_indirect_eval_general(
         // (test262 language/eval-code/indirect/lex-env-distinct-cls expects it to
         // stay invisible). Strict eval keeps its own variable environment, which
         // the completion IIFE already models, so it skips the hoist.
-        if !eval_strict {
-            if let Some(hoisted) =
+        if !eval_strict
+            && let Some(hoisted) =
                 apply_global_eval_hoist_with_script_vars(&body_stmts, &ctx.script_var_decl_names)
-            {
-                return build_eval_completion_iife(ctx, hoisted, false, span);
-            }
+        {
+            return build_eval_completion_iife(ctx, hoisted, false, span);
         }
         // No nested function to hoist (top-level declarations only, or a strict
         // body). Still fold the body to the completion IIFE so it runs for its
@@ -831,10 +830,8 @@ pub(crate) fn try_indirect_eval_general(
         && eval_body_no_var_initializers(&body_stmts)
     {
         let eval_strict = crate::lower_decl::body_has_use_strict(&body_stmts);
-        if !eval_strict {
-            if let Some(hoisted) = apply_global_eval_hoist(&body_stmts) {
-                return build_eval_completion_iife(ctx, hoisted, false, span);
-            }
+        if !eval_strict && let Some(hoisted) = apply_global_eval_hoist(&body_stmts) {
+            return build_eval_completion_iife(ctx, hoisted, false, span);
         }
     }
     let _ = span;
@@ -1202,18 +1199,17 @@ pub(crate) fn try_eval_function_call_fold(
     }
     // `var AsyncFunction = (async function(){}).constructor; AsyncFunction(...)`
     // — a single-assignment module var recorded as a dynamic-function ctor.
-    if ctx.local_decl_scope_depth(id.sym.as_str()) == Some(0) {
-        if let Some(super::fn_ctor_env::FnCtorShape::DynCtor(kind)) =
+    if ctx.local_decl_scope_depth(id.sym.as_str()) == Some(0)
+        && let Some(super::fn_ctor_env::FnCtorShape::DynCtor(kind)) =
             ctx.fn_ctor_env.entries.get(id.sym.as_str()).cloned()
-        {
-            return try_const_fold_function_construct_kind(
-                ctx,
-                &call.args,
-                EvalSurface::FunctionCall,
-                call.span,
-                kind,
-            );
-        }
+    {
+        return try_const_fold_function_construct_kind(
+            ctx,
+            &call.args,
+            EvalSurface::FunctionCall,
+            call.span,
+            kind,
+        );
     }
     Ok(None)
 }
@@ -1594,12 +1590,12 @@ fn try_const_fold_eval(
     // survive after the eval returns. Rewrite them to global assignments before
     // folding (otherwise the completion IIFE traps them as arrow-locals). Strict
     // eval keeps its own variable environment (the IIFE already models that).
-    if !eval_strict && eval_is_module_top_global(ctx) {
-        if let Some(hoisted) =
+    if !eval_strict
+        && eval_is_module_top_global(ctx)
+        && let Some(hoisted) =
             apply_global_eval_hoist_with_script_vars(&body_stmts, &ctx.script_var_decl_names)
-        {
-            return build_eval_completion_iife(ctx, hoisted, eval_strict, span);
-        }
+    {
+        return build_eval_completion_iife(ctx, hoisted, eval_strict, span);
     }
 
     // Annex B.3.3.3 (direct eval *inside a function*): a sloppy direct eval

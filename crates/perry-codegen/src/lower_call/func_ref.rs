@@ -881,15 +881,17 @@ pub fn try_lower_func_ref_call(
     // HIR inliner leaves these calls intact (`is_clamp3`/`is_clamp_u8`
     // short-circuit `is_inlinable`). Arguments without a proof take the
     // ordinary call below: its compiled body is the source's own semantics.
-    if ctx.clamp3_functions.contains(fid) && args.len() == 3 {
-        if let Some(v) = crate::expr::clamp_calls::try_lower_clamp3_number(ctx, args)? {
-            return Ok(Some(v));
-        }
+    if ctx.clamp3_functions.contains(fid)
+        && args.len() == 3
+        && let Some(v) = crate::expr::clamp_calls::try_lower_clamp3_number(ctx, args)?
+    {
+        return Ok(Some(v));
     }
-    if ctx.clamp_u8_functions.contains(fid) && args.len() == 1 {
-        if let Some(v) = crate::expr::clamp_calls::try_lower_clamp_u8(ctx, &args[0])? {
-            return Ok(Some(ctx.block().sitofp(I32, &v, DOUBLE)));
-        }
+    if ctx.clamp_u8_functions.contains(fid)
+        && args.len() == 1
+        && let Some(v) = crate::expr::clamp_calls::try_lower_clamp_u8(ctx, &args[0])?
+    {
+        return Ok(Some(ctx.block().sitofp(I32, &v, DOUBLE)));
     }
 
     let Some(fname) = ctx.func_names.get(fid).cloned() else {

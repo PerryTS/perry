@@ -51,6 +51,7 @@ pub use open_as_blob::*;
 pub mod validate;
 pub use time::js_fs_to_unix_timestamp;
 mod fd_sync_ops;
+mod sync_request;
 pub(crate) use fd_sync_ops::{
     fchown_sync_inner, fdatasync_result, fstat_stats_value, fsync_result, js_fs_fchown_result,
     js_fs_ftruncate_result, js_fs_truncate_result,
@@ -59,6 +60,7 @@ pub use fd_sync_ops::{
     js_fs_fchmod_sync, js_fs_fchown_sync, js_fs_fdatasync_sync, js_fs_fstat_sync,
     js_fs_fstat_sync_options, js_fs_fsync_sync, js_fs_ftruncate_sync, js_fs_truncate_sync,
 };
+use sync_request::{filehandle_sync_promise, request_sync};
 
 pub(crate) const CLASS_ID_FS_DIR: u32 = 0xFFFF_0086;
 pub(crate) const CLASS_ID_FS_DIRENT: u32 = 0xFFFF_0087;
@@ -445,8 +447,8 @@ pub extern "C-unwind" fn js_fs_read_file_sync_options(
             let c_path = std::ffi::CString::new(path_str_for_log).unwrap_or_default();
             __android_log_print(
                 3,
-                b"PerryFS\0".as_ptr(),
-                b"readFileSync: path='%s'\0".as_ptr(),
+                c"PerryFS".as_ptr().cast(),
+                c"readFileSync: path='%s'".as_ptr().cast(),
                 c_path.as_ptr(),
             );
         }
@@ -471,8 +473,8 @@ pub extern "C-unwind" fn js_fs_read_file_sync_options(
                     }
                     __android_log_print(
                         3,
-                        b"PerryFS\0".as_ptr(),
-                        b"readFileSync: OK, %d bytes\0".as_ptr(),
+                        c"PerryFS".as_ptr().cast(),
+                        c"readFileSync: OK, %d bytes".as_ptr().cast(),
                         (*text).byte_len as i32,
                     );
                 }
@@ -492,8 +494,8 @@ pub extern "C-unwind" fn js_fs_read_file_sync_options(
                     let c_err = std::ffi::CString::new("read failed").unwrap_or_default();
                     __android_log_print(
                         6,
-                        b"PerryFS\0".as_ptr(),
-                        b"readFileSync: ERROR: %s\0".as_ptr(),
+                        c"PerryFS".as_ptr().cast(),
+                        c"readFileSync: ERROR: %s".as_ptr().cast(),
                         c_err.as_ptr(),
                     );
                 }

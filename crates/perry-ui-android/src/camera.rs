@@ -28,8 +28,8 @@ fn log(msg: &str) {
     unsafe {
         __android_log_print(
             3,
-            b"PerryCamera\0".as_ptr(),
-            b"%s\0".as_ptr(),
+            c"PerryCamera".as_ptr().cast(),
+            c"%s".as_ptr().cast(),
             c_msg.as_ptr(),
         );
     }
@@ -97,7 +97,7 @@ pub fn start(handle: i64) {
 
         if env.exception_check() {
             log("[camera] start: Java exception occurred");
-            let _ = env.exception_clear();
+            env.exception_clear();
         }
 
         unsafe {
@@ -124,7 +124,7 @@ pub fn stop(_handle: i64) {
         );
 
         if env.exception_check() {
-            let _ = env.exception_clear();
+            env.exception_clear();
         }
 
         unsafe {
@@ -151,7 +151,7 @@ pub fn freeze(_handle: i64) {
         );
 
         if env.exception_check() {
-            let _ = env.exception_clear();
+            env.exception_clear();
         }
 
         unsafe {
@@ -178,7 +178,7 @@ pub fn unfreeze(_handle: i64) {
         );
 
         if env.exception_check() {
-            let _ = env.exception_clear();
+            env.exception_clear();
         }
 
         unsafe {
@@ -207,7 +207,7 @@ pub fn sample_color(x: f64, y: f64) -> f64 {
         );
 
         if env.exception_check() {
-            let _ = env.exception_clear();
+            env.exception_clear();
             unsafe {
                 let _ = jni_bridge::pop_local_frame(env, &JObject::null());
             }
@@ -249,7 +249,7 @@ pub fn set_on_tap(handle: i64, callback_f64: f64) {
         );
 
         if env.exception_check() {
-            let _ = env.exception_clear();
+            env.exception_clear();
         }
 
         unsafe {

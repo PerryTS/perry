@@ -714,13 +714,7 @@ fn count_alloc_sites_in_stmts(
 }
 
 fn count_alloc_sites_in_expr(expr: &Expr, closure_id: Option<u32>, sites: &mut HashMap<u32, u32>) {
-    if let Expr::Closure {
-        func_id,
-        body,
-        params: _,
-        ..
-    } = expr
-    {
+    if let Expr::Closure { func_id, body, .. } = expr {
         sites.entry(*func_id).or_insert(0);
         // The canonical child walker visits this closure's param defaults.
         perry_hir::walker::walk_expr_children(expr, &mut |child| {
@@ -730,11 +724,11 @@ fn count_alloc_sites_in_expr(expr: &Expr, closure_id: Option<u32>, sites: &mut H
         return;
     }
 
-    if matches!(expr, Expr::New { .. }) {
-        if let Some(func_id) = closure_id {
-            let count = sites.entry(func_id).or_insert(0);
-            *count = count.saturating_add(1);
-        }
+    if matches!(expr, Expr::New { .. })
+        && let Some(func_id) = closure_id
+    {
+        let count = sites.entry(func_id).or_insert(0);
+        *count = count.saturating_add(1);
     }
     perry_hir::walker::walk_expr_children(expr, &mut |child| {
         count_alloc_sites_in_expr(child, closure_id, sites)

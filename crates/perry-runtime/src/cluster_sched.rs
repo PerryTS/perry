@@ -65,14 +65,40 @@ pub fn compute_key_id(host: &str, port: u16, address_type: i32) -> u32 {
     hash
 }
 
+/// What a worker asks of the primary's listener. On the wire and in the C ABI it
+/// is one number: 1 for `rr`, 2 for `ipv6_only`.
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+pub struct ListenMode {
+    /// The primary owns the socket and passes the connections.
+    pub rr: bool,
+    pub ipv6_only: bool,
+}
+
+#[cfg(unix)]
+impl ListenMode {
+    pub(crate) fn from_bits(bits: i32) -> Self {
+        ListenMode {
+            rr: bits & 1 != 0,
+            ipv6_only: bits & 2 != 0,
+        }
+    }
+
+    fn bits(self) -> i32 {
+        i32::from(self.rr) | i32::from(self.ipv6_only) << 1
+    }
+}
+
 /// `reqKey` echoed in the queryServer round-trip so a worker can match a reply
 /// to the exact (possibly port-0) listen it issued. The scheduling mode is part
 /// of the key so an RR query never reuses a non-RR primary entry (which would
 /// return a port but spawn no accept thread, hanging the RR worker).
 #[cfg(unix)]
-fn req_key(host: &str, req_port: i32, address_type: i32, rr: bool) -> String {
+fn req_key(host: &str, req_port: i32, address_type: i32, mode: ListenMode) -> String {
+    let ListenMode { rr, ipv6_only } = mode;
     let mode = if rr { "rr" } else { "n" };
-    format!("{address_type}:{mode}:{host}:{req_port}")
+    let only = if ipv6_only { "only" } else { "" };
+    format!("{address_type}{only}:{mode}:{host}:{req_port}")
 }
 
 // ---------------------------------------------------------------------------
@@ -138,15 +164,20 @@ pub fn worker_sched_is_rr() -> bool {
 /// on timeout/failure. `rr` selects fd-passing (primary owns the socket) vs the
 /// reuseport reservation used by SCHED_NONE and the non-injectable listeners.
 #[cfg(unix)]
-pub fn worker_query_listen(host: &str, req_port: i32, address_type: i32, rr: bool) -> Option<u16> {
-    let key = req_key(host, req_port, address_type, rr);
+pub fn worker_query_listen(
+    host: &str,
+    req_port: i32,
+    address_type: i32,
+    mode: ListenMode,
+) -> Option<u16> {
+    let key = req_key(host, req_port, address_type, mode);
     let json = format!(
         "{{\"cmd\":\"NODE_CLUSTER\",\"act\":\"queryServer\",\"reqKey\":\"{}\",\"host\":\"{}\",\"port\":{},\"addressType\":{},\"rr\":{}}}",
         key.replace('\\', "\\\\").replace('"', "\\\""),
         host.replace('\\', "\\\\").replace('"', "\\\""),
         req_port,
         address_type,
-        if rr { 1 } else { 0 }
+        mode.bits()
     );
     u16::try_from(round_trip(&key, &json).ok()?.port).ok()
 }
@@ -416,10 +447,11 @@ fn drain_json_frames(
         match acc[pos..].iter().position(|&b| b == b'\n') {
             Some(rel) => {
                 let line = &acc[pos..pos + rel];
-                if !line.is_empty() && !try_consume_query_reply(line) {
-                    if let Ok(s) = std::str::from_utf8(line) {
-                        on_message(s.to_string());
-                    }
+                if !line.is_empty()
+                    && !try_consume_query_reply(line)
+                    && let Ok(s) = std::str::from_utf8(line)
+                {
+                    on_message(s.to_string());
                 }
                 pos += rel + 1;
             }
@@ -580,8 +612,10 @@ impl<'a> FlatV8Reader<'a> {
                     return None;
                 }
                 let units = bytes
-                    .chunks_exact(2)
-                    .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&pair| u16::from_le_bytes(pair))
                     .collect::<Vec<_>>();
                 String::from_utf16(&units).ok()
             }
@@ -737,9 +771,10 @@ pub fn primary_handle_query(
     host: &str,
     req_port: i32,
     address_type: i32,
-    rr: bool,
+    mode: ListenMode,
 ) -> Option<u16> {
-    let key = req_key(host, req_port, address_type, rr);
+    let rr = mode.rr;
+    let key = req_key(host, req_port, address_type, mode);
     let mut map = primary_keys().lock().unwrap();
     if let Some(Binding::Legacy(existing)) = map.get(&key) {
         let mut inner = existing.inner.lock().unwrap();
@@ -759,7 +794,7 @@ pub fn primary_handle_query(
         "0.0.0.0"
     };
     let bind_port = req_port.max(0) as u16;
-    let listener = bind_primary_listener(bind_host, bind_port, address_type, rr)?;
+    let listener = bind_primary_listener(bind_host, bind_port, address_type, mode)?;
     let actual_port = listener.local_addr().ok()?.port();
     let key_id = compute_key_id(host, actual_port, address_type);
 
@@ -815,7 +850,7 @@ fn bind_primary_listener(
     host: &str,
     port: u16,
     address_type: i32,
-    rr: bool,
+    ListenMode { rr, ipv6_only }: ListenMode,
 ) -> Option<std::net::TcpListener> {
     use socket2::{Domain, Protocol, Socket, Type};
     use std::net::ToSocketAddrs;
@@ -839,6 +874,9 @@ fn bind_primary_listener(
         Some(Protocol::TCP),
     )
     .ok()?;
+    if ipv6_only && sock_addr.is_ipv6() {
+        socket.set_only_v6(true).ok()?;
+    }
     socket.set_reuse_address(true).ok()?;
     if !rr {
         // Reserve the port in a way that coexists with the workers' own
@@ -1001,13 +1039,14 @@ pub extern "C" fn perry_cluster_worker_sched_is_rr() -> i32 {
 }
 
 /// queryServer round-trip → resolved port, or -1 on timeout/failure/non-unix.
+/// `mode` is a [`ListenMode`].
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_cluster_worker_query_listen(
     host_ptr: *const u8,
     host_len: u32,
     port: i32,
     address_type: i32,
-    rr: i32,
+    mode: i32,
 ) -> i32 {
     #[cfg(unix)]
     {
@@ -1015,14 +1054,14 @@ pub extern "C" fn perry_cluster_worker_query_listen(
             return -1;
         }
         let host = unsafe { read_host(host_ptr, host_len) };
-        match worker_query_listen(&host, port, address_type, rr != 0) {
+        match worker_query_listen(&host, port, address_type, ListenMode::from_bits(mode)) {
             Some(p) => p as i32,
             None => -1,
         }
     }
     #[cfg(not(unix))]
     {
-        let _ = (host_ptr, host_len, port, address_type, rr);
+        let _ = (host_ptr, host_len, port, address_type, mode);
         -1
     }
 }

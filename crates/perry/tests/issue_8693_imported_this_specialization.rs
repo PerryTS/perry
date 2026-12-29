@@ -289,9 +289,7 @@ fn imported_registry_uses_published_proven_this_clones_with_fallbacks() {
         assert!(notes.contains(&"this_representation=tagged_js_value_exact_shape"));
         assert!(notes.contains(&"generic_dispatch_fallback=js_native_call_method_by_id"));
         assert!(
-            !notes
-                .iter()
-                .any(|note| *note == "typed_clone_rejected=captures_this"),
+            !notes.contains(&"typed_clone_rejected=captures_this"),
             "valid imported method must not be rejected for capturing this: {record:#}"
         );
     }

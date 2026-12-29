@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from benchmarks.gc_ratchet import check_large_eden_relocation as relocation
+from benchmarks.gates.gc_ratchet import check_large_eden_relocation as relocation
 
 
 class LargeEdenRelocationTests(unittest.TestCase):

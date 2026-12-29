@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""Hold every compiler-side restatement of a GC header bit to the runtime's own.
+
+WHY THIS EXISTS
+---------------
+`perry-codegen` does NOT depend on `perry-runtime` — its dependencies are
+perry-hir, perry-dispatch and perry-api-manifest. Yet the compiler bakes the
+collector's header layout into emitted code in two load-bearing ways:
+
+* the inline `new` path stores a packed `GcHeader` word as a COMPILE-TIME
+  constant (`target_layout::inline_alloc_gc_packed`, #8122), pre-composed per
+  class into `@perry_class_header_image_*`; and
+* every class-field / element-shape guard masks that word against a literal
+  and compares it to a literal (`expr/class_field_inline_guard.rs`,
+  `expr/element_shape_guard.rs`).
+
+Both sides therefore carry their own copy of `GC_TYPE_OBJECT`,
+`GC_FLAG_FORWARDED`, `OBJ_FLAG_HAS_DESCRIPTORS` and friends, and until this
+checker the agreement was held by a code comment naming the runtime constant.
+
+The things that LOOK like they enforce it do not:
+
+    // expr/class_field_inline_guard.rs
+    const GC_FLAG_FORWARDED_I8: &str = "-128";
+    ...
+    debug_assert_eq!(GC_FLAG_FORWARDED_I8, "-128");
+
+That compares codegen's constant to a string literal — a tautology. It is a
+useful "you edited the const, now fix the mask arithmetic below" pin, but it
+never references the runtime, so it cannot detect a renumbering there; and per
+CLAUDE.md's profile note it is compiled out of `release`, `prod`, AND `perry-dev`
+anyway. Every codegen test naming these bits asserts codegen's own constant
+appears in the emitted IR, so they pin codegen to itself and would all stay
+green.
+
+So, before this checker, renumbering a flag in `perry-runtime` compiled clean,
+passed every suite, and shipped a compiler whose inline allocator baked one bit
+layout while the collector read another — objects born with flags the GC
+misreads. CLAUDE.md describes that class of bug as surfacing cycles later as
+`TypeError: value is not a function`, nowhere near the cause.
+
+WHAT THIS DOES NOT CATCH (stated plainly, per CLAUDE.md's gate rules)
+--------------------------------------------------------------------
+* Whether a bit ASSIGNMENT is the right one. This only proves the two sides
+  agree, never that the value is well chosen.
+* Restatements that are not a `const` declaration — a bare literal inline in
+  an expression is invisible here. The registry below is the defence against
+  that: a checked constant must be DECLARED, so review has one place to look.
+* Layout contracts other than the 32-bit GC header word. String, Map and array
+  header offsets/sizes are duplicated the same way and are enumerated in
+  `OUT_OF_SCOPE` rather than silently ignored — they belong to different
+  subsystems and want their own derivation, not a second-guessing one here.
+* Field OFFSETS within `GcHeader` (obj_type @-8, gc_flags @-7, _reserved @-6).
+  Those are asserted structurally by the runtime's own layout tests.
+
+Usage:
+    python3 scripts/check/check_gc_header_constants.py             # check
+    python3 scripts/check/check_gc_header_constants.py --list      # describe
+    python3 scripts/check/check_gc_header_constants.py --self-test # prove it can fail
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+
+# ---------------------------------------------------------------------------
+# The authoritative side: where each runtime constant is DEFINED.
+# ---------------------------------------------------------------------------
+RUNTIME_SOURCES = [
+    "crates/perry-abi/src/lib.rs",
+    "crates/perry-runtime/src/gc/types.rs",
+    "crates/perry-runtime/src/gc/layout.rs",
+    "crates/perry-runtime/src/string/mod.rs",
+]
+
+# Runtime constants this checker resolves. Anything a codegen restatement
+# derives from must be listed here, so a rename on the runtime side fails loudly
+# instead of leaving a restatement unanchored.
+RUNTIME_WANTED = {
+    "GC_TYPE_ARRAY",
+    "GC_TYPE_STRING",
+    "GC_FLAG_PINNED",
+    "GC_FLAG_MARKED",
+    "GC_FLAG_INTERNED",
+    "STRING_IMAGE_MARKER",
+    "GC_TYPE_OBJECT",
+    "GC_TYPE_MAP",
+    "GC_TYPE_SET",
+    "GC_FLAG_ARENA",
+    "GC_FLAG_FORWARDED",
+    "GC_FLAG_TENURED",
+    "OBJ_FLAG_FROZEN",
+    "OBJ_FLAG_PLAIN_ORDINARY",
+    "OBJ_FLAG_STABLE_TOMBSTONES",
+    "OBJ_FLAG_HAS_DESCRIPTORS",
+    "GC_LAYOUT_STATE_MASK",
+    "GC_LAYOUT_POINTER_FREE",
+    "GC_LAYOUT_SIDE_MASK",
+}
+
+# ---------------------------------------------------------------------------
+# The registry: every codegen-side restatement, and how to re-derive it.
+#
+# `expr` is evaluated with the runtime constants in scope. A restatement whose
+# declaration has vanished FAILS — a fix must delete its entry, so this list
+# cannot rot into a description of a tree that no longer exists.
+#
+# Byte positions inside the 32-bit header word (little-endian):
+#   bits  0..7  obj_type | bits 8..15 gc_flags | bits 16..31 _reserved
+# ---------------------------------------------------------------------------
+Restatement = tuple[str, str, str, str]  # (file, const, expr, why)
+
+REGISTRY: list[Restatement] = [
+    ("crates/perry-codegen/src/codegen/string_pool/image.rs", "GC_TYPE_STRING",
+     "GC_TYPE_STRING", "image leaf kind"),
+    ("crates/perry-codegen/src/codegen/string_pool/image.rs", "IMAGE_GC_FLAGS",
+     "GC_FLAG_MARKED | GC_FLAG_PINNED | GC_FLAG_INTERNED", "immutable image literal/dispatch key shares one identity"),
+    ("crates/perry-codegen/src/codegen/string_pool/image.rs", "STRING_IMAGE_MARKER",
+     "STRING_IMAGE_MARKER", "immutable image header marker"),
+    # --- the packed GcHeader word the inline `new` path bakes (#8122) --------
+    ("crates/perry-codegen/src/target_layout.rs", "GC_FLAG_ARENA",
+     "GC_FLAG_ARENA", "byte 1 of the baked header word"),
+    ("crates/perry-codegen/src/target_layout.rs", "GC_TYPE_ARRAY",
+     "GC_TYPE_ARRAY", "inline empty array birth word: byte 0"),
+    ("crates/perry-codegen/src/target_layout.rs", "GC_LAYOUT_POINTER_FREE",
+     "GC_LAYOUT_POINTER_FREE", "inline empty array birth word: _reserved half"),
+    # `new_alloc.rs` re-derives the same word at the allocation site and
+    # cross-checks it against the per-class table; both copies are pinned.
+    # --- the class-field inline guard ---------------------------------------
+    ("crates/perry-codegen/src/expr/class_field_inline_guard.rs", "GC_FLAG_FORWARDED_I8",
+     "GC_FLAG_FORWARDED - 256", "guard: gc_flags 0x80 spelled as a signed i8"),
+
+    # --- the key-add hit (`expr/put_value_store_ic.rs`, emit_key_add_hit) ---
+    ("crates/perry-codegen/src/expr/class_field_inline_guard.rs",
+     "OBJ_FLAG_WRITE_FAST_PATH_BLOCKED",
+     "OBJ_FLAG_STABLE_TOMBSTONES | OBJ_FLAG_HAS_DESCRIPTORS"
+     " | OBJ_FLAG_FROZEN",
+     "guard: exact ShapeId refuses numeric proof; the write side adds frozen"),
+
+    # --- the element-shape guard's fused masks -------------------------------
+    ("crates/perry-codegen/src/expr/element_shape_guard.rs", "ELEM_HEADER_MASK",
+     "0xFF | (GC_FLAG_FORWARDED << 8) | (OBJ_FLAG_HAS_DESCRIPTORS << 16)",
+     "element guard: one fused 32-bit mask over all three header bytes"),
+    ("crates/perry-codegen/src/expr/element_shape_guard.rs", "ELEM_HEADER_EXPECT",
+     "GC_TYPE_OBJECT",
+     "element guard: the value ELEM_HEADER_MASK must produce"),
+
+    # --- the array-literal inline allocator's baked header word -------------
+    ("crates/perry-codegen/src/expr/array_literal.rs", "GC_TYPE_ARRAY",
+     "GC_TYPE_ARRAY", "array literal: obj_type byte of the baked header word"),
+    ("crates/perry-codegen/src/expr/array_literal.rs", "GC_FLAG_ARENA",
+     "GC_FLAG_ARENA", "array literal: gc_flags byte of the baked header word"),
+    ("crates/perry-codegen/src/expr/array_literal.rs", "GC_LAYOUT_POINTER_FREE",
+     "GC_LAYOUT_POINTER_FREE", "array literal: _reserved half of the baked header word"),
+
+    # --- the direct-method and field-layout guards' fused masks -------------
+    # 39359ae502 (2026-11-04) split the one mask in two on purpose. A
+    # METHOD-identity guard reads no attribute bit: an own key named like the
+    # method is in the key list, so the class/ShapeId word (or the family
+    # word) already misses. A FIELD-layout guard (raw slot loads and stores)
+    # keeps `OBJ_FLAG_HAS_DESCRIPTORS`. The codegen unit test
+    # `gc_header_mask_preserves_the_direct_method_contract` pins the same two
+    # values against each other; this anchors them to the runtime's bits.
+    ("crates/perry-codegen/src/lower_call/method_override.rs",
+     "GC_OBJECT_METHOD_GUARD_MASK_I32",
+     "0xFF | (GC_FLAG_FORWARDED << 8)",
+     "method-identity guard: obj_type byte and not-forwarded, no attribute bit"),
+    ("crates/perry-codegen/src/lower_call/method_override.rs",
+     "GC_OBJECT_FIELD_GUARD_MASK_I32",
+     "0xFF | (GC_FLAG_FORWARDED << 8)"
+     " | ((OBJ_FLAG_HAS_DESCRIPTORS) << 16)",
+     "field-layout guard: one fused 32-bit mask over all three header bytes"),
+
+    # --- other single-bit restatements --------------------------------------
+    ("crates/perry-codegen/src/collection_record.rs", "GC_TYPE_MAP",
+     "GC_TYPE_MAP", "for-of record over a Map: obj_type byte"),
+    ("crates/perry-codegen/src/collection_record.rs", "GC_TYPE_SET",
+     "GC_TYPE_SET", "for-of record over a Set: obj_type byte"),
+]
+
+# Declared constants this checker deliberately does not anchor, each with the
+# reason. Enumerated rather than ignored: a reader should be able to see the
+# whole duplicated surface in one place, including the parts out of scope.
+OUT_OF_SCOPE = {
+    ("crates/perry-codegen/src/target_layout.rs", "GC_HEADER_SIZE_BYTES"):
+        "a STRUCT SIZE, not a bit assignment; the runtime asserts it structurally",
+    ("crates/perry-codegen/src/lower_call/new_alloc.rs", "GC_HEADER_SIZE"):
+        "same struct size, re-derived at the allocation site",
+    ("crates/perry-codegen/src/expr/array_literal.rs", "GC_HEADER_SIZE"):
+        "same struct size, re-derived at the array-literal site",
+    ("crates/perry-codegen/src/gc_map.rs", "GC_MAP_MAGIC"):
+        "`.perry_gcmap` section format, not the object header",
+    ("crates/perry-codegen/src/gc_map.rs", "GC_MAP_VERSION"):
+        "`.perry_gcmap` section format, not the object header",
+    ("crates/perry-codegen/src/gc_map.rs", "GC_MAP_LABEL"):
+        "`.perry_gcmap` section format, not the object header",
+    ("crates/perry-codegen/src/gc_map.rs", "GC_REC_LABEL"):
+        "`.perry_gcrec` section format (v8 records), not the object header",
+}
+
+# Prefixes that make a codegen `const` look like a header restatement. A new
+# declaration matching one of these must be registered above or exempted in
+# OUT_OF_SCOPE, so the next one cannot arrive silently — the rule
+# `check_node_version_consistency.py` uses for `node-version:` literals.
+WATCHED = re.compile(r"^(GC_|OBJ_|TYPED_LAYOUT|PLAIN_ORDINARY_OBJ|STABLE_TOMBSTONES_OBJ|ELEM_HEADER)")
+
+CONST_RE = re.compile(
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?const\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*[^=]+=\s*([^;]+);"
+)
+
+
+def parse_consts(path: Path) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for line in path.read_text().splitlines():
+        m = CONST_RE.match(line)
+        if m:
+            out.setdefault(m.group(1), m.group(2).strip())
+    return out
+
+
+def literal_value(raw: str) -> int | None:
+    """The integer a declaration's right-hand side denotes, or None."""
+    text = raw.strip().strip('"').strip()
+    text = re.sub(r"_", "", text)
+    try:
+        return int(text, 0)
+    except ValueError:
+        return None
+
+
+def runtime_values(root: Path) -> tuple[dict[str, int], list[str]]:
+    values: dict[str, int] = {}
+    problems: list[str] = []
+    for rel in RUNTIME_SOURCES:
+        path = root / rel
+        if not path.exists():
+            problems.append(f"runtime source missing: {rel}")
+            continue
+        for name, raw in parse_consts(path).items():
+            if name in RUNTIME_WANTED and name not in values:
+                v = literal_value(raw)
+                if v is not None:
+                    values[name] = v
+    for name in sorted(RUNTIME_WANTED - values.keys()):
+        problems.append(
+            f"runtime constant {name} not found in {' or '.join(RUNTIME_SOURCES)} — "
+            "it was renamed or moved; update RUNTIME_SOURCES/RUNTIME_WANTED so the "
+            "restatements that derive from it stay anchored"
+        )
+    return values, problems
+
+
+def check(root: Path) -> list[str]:
+    values, problems = runtime_values(root)
+    if problems:
+        return problems
+
+    declared: dict[tuple[str, str], str] = {}
+    for rel in sorted({entry[0] for entry in REGISTRY} | {k[0] for k in OUT_OF_SCOPE}):
+        path = root / rel
+        if not path.exists():
+            problems.append(f"registered file missing: {rel}")
+            continue
+        for name, raw in parse_consts(path).items():
+            declared[(rel, name)] = raw
+
+    for rel, const, expr, why in REGISTRY:
+        raw = declared.get((rel, const))
+        if raw is None:
+            problems.append(
+                f"{rel}: registered constant {const} no longer declared "
+                f"({why}) — delete its REGISTRY entry in the same commit"
+            )
+            continue
+        got = literal_value(raw)
+        if got is None:
+            problems.append(f"{rel}:{const} = {raw!r} is not an integer literal")
+            continue
+        want = eval(expr, {"__builtins__": {}}, dict(values))  # noqa: S307 - fixed table
+        if got != want:
+            problems.append(
+                f"{rel}:{const} = {got} (0x{got:X}) but the runtime says "
+                f"{want} (0x{want:X})\n"
+                f"    derivation: {expr}\n"
+                f"    role:       {why}\n"
+                f"    The compiler bakes this into emitted code and does NOT link "
+                f"perry-runtime, so a mismatch ships a binary whose objects the "
+                f"collector misreads. Fix the compiler side, or update the "
+                f"derivation if the runtime deliberately moved the bit."
+            )
+
+    # Nothing header-shaped may arrive unregistered.
+    watched_files = {entry[0] for entry in REGISTRY} | {k[0] for k in OUT_OF_SCOPE}
+    known = {(rel, const) for rel, const, _, _ in REGISTRY} | set(OUT_OF_SCOPE)
+    for (rel, const) in sorted(declared):
+        if rel in watched_files and WATCHED.match(const) and (rel, const) not in known:
+            problems.append(
+                f"{rel}: {const} looks like a GC header restatement but is not "
+                "registered. Add it to REGISTRY with the expression that "
+                "re-derives it from perry-runtime, or to OUT_OF_SCOPE with a reason."
+            )
+    return problems
+
+
+def self_test(root: Path) -> int:
+    """Prove the checker can fail: perturb one runtime value and expect a report."""
+    values, _ = runtime_values(root)
+    saved = values["OBJ_FLAG_HAS_DESCRIPTORS"]
+    rel, const, expr, why = next(
+        e for e in REGISTRY if e[0].endswith("element_shape_guard.rs") and e[1] == "ELEM_HEADER_MASK"
+    )
+    raw = parse_consts(root / rel).get(const)
+    got = literal_value(raw)
+    perturbed = dict(values)
+    perturbed["OBJ_FLAG_HAS_DESCRIPTORS"] = saved << 1
+    want = eval(expr, {"__builtins__": {}}, perturbed)  # noqa: S307
+    if got == want:
+        print("self-test FAILED: a moved descriptors bit was not detected", file=sys.stderr)
+        return 1
+    if check(root):
+        print("self-test FAILED: the tree is already red", file=sys.stderr)
+        return 1
+    print(
+        "check_gc_header_constants self-test: OK — a one-bit move of "
+        "OBJ_FLAG_HAS_DESCRIPTORS is detected, and the tree is currently clean"
+    )
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--list", action="store_true", help="describe what is pinned")
+    ap.add_argument("--self-test", action="store_true", help="prove the checker can fail")
+    args = ap.parse_args()
+
+    if args.self_test:
+        return self_test(REPO)
+
+    if args.list:
+        values, _ = runtime_values(REPO)
+        print("Authoritative runtime values:")
+        for name in sorted(values):
+            print(f"  {name:32s} = {values[name]} (0x{values[name]:X})")
+        print(f"\nCompiler-side restatements pinned ({len(REGISTRY)}):")
+        for rel, const, expr, why in REGISTRY:
+            print(f"  {rel}\n      {const} = {expr}\n      {why}")
+        print(f"\nDeclared but out of scope ({len(OUT_OF_SCOPE)}):")
+        for (rel, const), reason in sorted(OUT_OF_SCOPE.items()):
+            print(f"  {rel}:{const} — {reason}")
+        return 0
+
+    problems = check(REPO)
+    if problems:
+        print("check_gc_header_constants: FAILED\n", file=sys.stderr)
+        for p in problems:
+            print(f"  - {p}\n", file=sys.stderr)
+        return 1
+    print(
+        f"check_gc_header_constants: OK — {len(REGISTRY)} compiler-side header "
+        f"restatements agree with perry-runtime "
+        f"({len(OUT_OF_SCOPE)} declared constants out of scope, listed with reasons)"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

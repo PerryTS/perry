@@ -1,6 +1,6 @@
 // demonstrates: threading + native-UI integration patterns shown in
-//   docs/src/threading/overview.md and docs/src/threading/spawn.md
-// docs: docs/src/threading/overview.md, docs/src/threading/spawn.md
+//   docs/src/threading/overview.md
+// docs: docs/src/threading/overview.md
 // platforms: macos, linux
 
 // The two ANCHOR blocks below are the snippets the threading docs render

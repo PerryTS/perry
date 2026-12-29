@@ -152,9 +152,8 @@ fn abort_rejects_first_pending_next_then_finishes_the_iterator() {
     let fixture = WatchFixture::new();
     let scope = crate::gc::RuntimeHandleScope::new();
     let controller = scope.root_raw_mut_ptr(crate::url::js_abort_controller_new());
-    let signal = scope.root_raw_mut_ptr(
-        controller.with_mut_ptr(|controller| crate::url::js_abort_controller_signal(controller)),
-    );
+    let signal =
+        scope.root_raw_mut_ptr(controller.with_mut_ptr(crate::url::js_abort_controller_signal));
     let iterator = scope.root_nanbox_f64(signal_iterator(
         &fixture.path,
         signal.with_mut_ptr(|p: *mut crate::object::ObjectHeader| boxed_ptr(p.cast())),
@@ -193,9 +192,8 @@ fn abort_discards_live_queued_events_and_preaborted_error_is_consumed_once() {
     let fixture = WatchFixture::new();
     let scope = crate::gc::RuntimeHandleScope::new();
     let controller = scope.root_raw_mut_ptr(crate::url::js_abort_controller_new());
-    let signal = scope.root_raw_mut_ptr(
-        controller.with_mut_ptr(|controller| crate::url::js_abort_controller_signal(controller)),
-    );
+    let signal =
+        scope.root_raw_mut_ptr(controller.with_mut_ptr(crate::url::js_abort_controller_signal));
     let signal_value =
         || signal.with_mut_ptr(|p: *mut crate::object::ObjectHeader| boxed_ptr(p.cast()));
     let iterator = scope.root_nanbox_f64(signal_iterator(&fixture.path, signal_value()));

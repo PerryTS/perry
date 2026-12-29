@@ -35,16 +35,16 @@ pub(crate) unsafe fn call_on_native_backing(
         let backing_owns_method = body_method
             || crate::object::fetch_handle_kind_probe()
                 .is_some_and(|probe| matches!(probe(id as usize), 3..=5));
-        if backing_owns_method {
-            if let Some(dispatch) = super::super::class_handles::handle_method_dispatch() {
-                return Some(dispatch(
-                    id,
-                    method_name.as_ptr(),
-                    method_name.len(),
-                    args.as_ptr(),
-                    args.len(),
-                ));
-            }
+        if backing_owns_method
+            && let Some(dispatch) = super::super::class_handles::handle_method_dispatch()
+        {
+            return Some(dispatch(
+                id,
+                method_name.as_ptr(),
+                method_name.len(),
+                args.as_ptr(),
+                args.len(),
+            ));
         }
     }
     if let Some(cell) = crate::temporal::hooked::subclass_cell(raw) {
@@ -168,7 +168,7 @@ pub(crate) unsafe fn try_dispatch_instance_method_value(
     let ptr = raw as *const ObjectHeader;
     // `js_object_get_class_id` returns 0 for anything that isn't a user class
     // instance (null/non-pointer, Set/Map/Regex headers, closures, namespaces).
-    let class_id = crate::object::js_object_get_class_id(ptr);
+    let class_id = crate::object::object_member_class_id(ptr);
     if class_id == 0 || !crate::object::shapes::receiver_has_class_identity(ptr) {
         // Literal/native-module methods follow ordinary value dispatch.
         // The receiver's identity proves no class holder needs materializing.

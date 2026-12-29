@@ -393,16 +393,19 @@ impl Model {
             if let Some(&r) = self.escaped.get(&t).or_else(|| self.held_state.get(&t)) {
                 self.cons(n, Cons::TopSink { reason: r });
             }
+            if self.is_escaped_writer(t) {
+                self.channel_top(a, n);
+            }
             return n;
         }
         let all = self.all_fields(t);
         self.edge(n, all);
         // P-PROTOKEY: a field made later joins the class constructor's
         // unknown-key read, `prototype` never (`class_any_read`).
-        if let Some(&w) = self.class_any_reads.get(&t) {
-            if self.atoms[a as usize] != "prototype" {
-                self.edge(n, w);
-            }
+        if let Some(&w) = self.class_any_reads.get(&t)
+            && self.atoms[a as usize] != "prototype"
+        {
+            self.edge(n, w);
         }
         if self.is_num_atom(a) || self.is_escaped(t) {
             self.enum_index_field(t, n);
@@ -415,10 +418,10 @@ impl Model {
             self.edge(n, any);
         }
         self.field_shaped(t, a, n);
-        if let Some(&nf) = self.num_fields.get(&t) {
-            if self.is_num_atom(a) {
-                self.edge(n, nf);
-            }
+        if let Some(&nf) = self.num_fields.get(&t)
+            && self.is_num_atom(a)
+        {
+            self.edge(n, nf);
         }
         // A key gained after a spread of `t` that a spread copies
         // (`enum_own`): the targets get it too. Another key joins when it
@@ -479,11 +482,11 @@ impl Model {
         if !self.spread_done.insert((s, d)) {
             return;
         }
-        if let Some(&tm) = self.lit_spread_site.get(&site) {
-            if self.tmpl_of(d) == Some(tm) {
-                let keys = self.spread_source_keys(s);
-                self.spread_source(tm, site, keys);
-            }
+        if let Some(&tm) = self.lit_spread_site.get(&site)
+            && self.tmpl_of(d) == Some(tm)
+        {
+            let keys = self.spread_source_keys(s);
+            self.spread_source(tm, site, keys);
         }
         if d == TOP {
             let r = self.reason("spread into a value from unmodeled code");
@@ -1029,6 +1032,8 @@ impl Model {
     /// declares every non-primitive value a producer gives it.
     /// An Error born here owns, as enumerable properties, what the program
     /// stored on it (rule ERR-OWN, `builtins::error_own_props_are_stores`).
+    /// A builtin iterator born here owns what the program stored on it
+    /// (rule R-ITER-OWN, `builtins::iterator_born_without_own_props`).
     /// Every other builtin object
     /// (Date, collections), host namespaces, builtin functions, native prototypes
     /// and TOP can have properties outside the field table.
@@ -1065,6 +1070,9 @@ impl Model {
                         || (site != u32::MAX && self.typed_array_elements(t))
                         || (site != u32::MAX && builtins::wrapper_own_props_are_stores(what))
                         || (site != u32::MAX && builtins::error_own_props_are_stores(what))
+                        || (site != u32::MAX
+                            && !self.iter_own_sabotage
+                            && builtins::iterator_born_without_own_props(what))
                 }
                 _ => true,
             },

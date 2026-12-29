@@ -368,10 +368,10 @@ pub(crate) fn facts_number_cells(
         .collect();
     if cells.iter().any(|id| defaulted_params.contains(id)) {
         perry_hir::tdz_check::for_each_stmts_expr_shallow(body, &mut |e| {
-            if let perry_hir::Expr::LocalSet(id, _) = e {
-                if defaulted_params.contains(id) {
-                    cells.remove(id);
-                }
+            if let perry_hir::Expr::LocalSet(id, _) = e
+                && defaulted_params.contains(id)
+            {
+                cells.remove(id);
             }
         });
     }

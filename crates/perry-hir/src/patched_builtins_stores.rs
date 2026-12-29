@@ -298,10 +298,10 @@ impl Visit for Bindings<'_> {
     }
 
     fn visit_pat(&mut self, p: &ast::Pat) {
-        if let ast::Pat::Expr(e) = p {
-            if let ast::Expr::Ident(id) = peel(e) {
-                self.unknown(&id.sym);
-            }
+        if let ast::Pat::Expr(e) = p
+            && let ast::Expr::Ident(id) = peel(e)
+        {
+            self.unknown(&id.sym);
         }
         p.visit_children_with(self);
     }

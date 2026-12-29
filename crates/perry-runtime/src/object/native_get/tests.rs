@@ -309,7 +309,7 @@ fn unsupported_receivers_and_private_names_decline_and_preserve_results() {
 fn regexp_expandos_are_ordinary_data_and_accessors_preserve_observability() {
     let _no_gc = crate::gc::GcSuppressScope::new();
     let regexp = crate::regex::js_regexp_new(key("x"), key("g"));
-    let regexp_obj = regexp as *mut ObjectHeader;
+    let regexp_obj = regexp;
     js_object_set_field_by_name(regexp_obj, key("value"), 67.0);
     assert_eq!(
         unsafe { try_data_get_by_name(regexp_obj, key("value")) }
@@ -584,7 +584,7 @@ fn settled_named_reads_match_the_generic_ladder_across_receiver_kinds() {
     #[cfg(feature = "regex-engine")]
     {
         let regexp = crate::regex::js_regexp_new(key("x"), key("g"));
-        settled_matches_generic(boxed(regexp as *mut ObjectHeader), "RegExp");
+        settled_matches_generic(boxed(regexp), "RegExp");
     }
 }
 
@@ -597,7 +597,7 @@ fn the_settled_miss_is_taken_only_for_plain_ordinary_receivers() {
     let plain = plain_object("a", 1.0);
     assert_eq!(settled(plain, "a"), Some(1.0f64.to_bits()));
     assert_eq!(settled(plain, "missing"), Some(undefined));
-    assert_eq!(settled(plain, "toString").is_some(), true);
+    assert!(settled(plain, "toString").is_some());
     assert_ne!(settled(plain, "toString"), Some(undefined));
     // Symbol-keyed reads stay with the generic ladder.
     assert_eq!(settled(plain, "@@iterator"), None);
@@ -646,7 +646,7 @@ fn an_anon_shape_literal_keeps_its_role_and_a_declared_class_does_not_settle() {
             declared_id as i64,
             b"run".as_ptr(),
             3,
-            0 as usize as i64,
+            0_usize as i64,
             0,
             0,
             0,

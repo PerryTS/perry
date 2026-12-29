@@ -147,10 +147,10 @@ fn defined_functions(data: &[u8]) -> anyhow::Result<HashSet<String>> {
                 continue;
             }
         }
-        if let Ok(name) = std::str::from_utf8(sym.name(endian, symbols.strings())?) {
-            if !name.is_empty() {
-                functions.insert(name.to_string());
-            }
+        if let Ok(name) = std::str::from_utf8(sym.name(endian, symbols.strings())?)
+            && !name.is_empty()
+        {
+            functions.insert(name.to_string());
         }
     }
     Ok(functions)

@@ -36,7 +36,7 @@ pub fn declare_stdlib_ffi(module: &mut LlModule) {
     declare_net_http(module);
     // PostgreSQL, SQLite, OS, Crypto, Nanoid.
     declare_data_stores(module);
-    // bcrypt/argon2, perry/ads, perry/thread, JWT, sharp, cron,
+    // bcrypt/argon2, perry/thread, JWT, sharp, cron,
     // async_hooks/AsyncLocalStorage, DisposableStack, zlib, Buffer,
     // child_process.
     declare_third_party(module);

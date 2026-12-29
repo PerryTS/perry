@@ -80,12 +80,11 @@ fn collect_declared_ids_stmts(stmts: &[Stmt], out: &mut HashSet<LocalId>) {
         if let Stmt::Let { id, .. } = s {
             out.insert(*id);
         }
-        if let Stmt::For { init, .. } = s {
-            if let Some(init_stmt) = init {
-                if let Stmt::Let { id, .. } = init_stmt.as_ref() {
-                    out.insert(*id);
-                }
-            }
+        if let Stmt::For { init, .. } = s
+            && let Some(init_stmt) = init
+            && let Stmt::Let { id, .. } = init_stmt.as_ref()
+        {
+            out.insert(*id);
         }
         each_child_stmt_list(s, &mut |list| collect_declared_ids_stmts(list, out));
     }
@@ -99,12 +98,11 @@ fn count_declared_ids_stmts(stmts: &[Stmt], out: &mut HashMap<LocalId, usize>) {
         if let Stmt::Let { id, .. } = s {
             *out.entry(*id).or_insert(0) += 1;
         }
-        if let Stmt::For { init, .. } = s {
-            if let Some(init_stmt) = init {
-                if let Stmt::Let { id, .. } = init_stmt.as_ref() {
-                    *out.entry(*id).or_insert(0) += 1;
-                }
-            }
+        if let Stmt::For { init, .. } = s
+            && let Some(init_stmt) = init
+            && let Stmt::Let { id, .. } = init_stmt.as_ref()
+        {
+            *out.entry(*id).or_insert(0) += 1;
         }
         each_child_stmt_list(s, &mut |list| count_declared_ids_stmts(list, out));
     }

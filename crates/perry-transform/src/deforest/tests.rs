@@ -460,10 +460,10 @@ fn deforests_producer_called_from_class_method() {
             Some(Expr::LocalSet(_, rhs)) => Some(rhs.as_ref()),
             other => other,
         };
-        if let Some(Expr::Call { callee, args, .. }) = init {
-            if matches!(callee.as_ref(), Expr::FuncRef(1)) {
-                arities.push(args.len());
-            }
+        if let Some(Expr::Call { callee, args, .. }) = init
+            && matches!(callee.as_ref(), Expr::FuncRef(1))
+        {
+            arities.push(args.len());
         }
     }
     assert_eq!(
@@ -822,7 +822,7 @@ fn a_producer_with_no_fuse_site_is_left_alone() {
     // rewrite would turn it into `let arr = []; arr = build(arr);` — the same
     // one array, but now behind a REASSIGNED binding, which costs every
     // representation fact keyed on a write-once local. On
-    // `benchmarks/suite/bench_numeric_array_numeric.ts` that is +2926%
+    // `benchmarks/arrays/numeric-elements.ts` that is +2926%
     // instructions and +103% peak RSS for a transform that removed nothing.
     let mut module = producer_and_plain_caller();
     // Drop the fuse site `producer_and_plain_caller` adds for the OTHER tests.
@@ -970,7 +970,7 @@ fn the_recursive_fuse_inside_a_producer_body_counts() {
 /// call-site shape that removes work (the value-binding rewrite reallocates
 /// nothing and costs the caller's binding its write-once proof — measured at
 /// +2926% instructions and +103% peak RSS on
-/// `benchmarks/suite/bench_numeric_array_numeric.ts`). Fixtures whose SUBJECT
+/// `benchmarks/arrays/numeric-elements.ts`). Fixtures whose SUBJECT
 /// is a different call-site shape therefore need one of these in the module so
 /// the producer still qualifies.
 ///

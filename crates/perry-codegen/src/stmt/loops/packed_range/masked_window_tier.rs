@@ -61,7 +61,6 @@ pub(super) fn emit_masked_window_ta_probes(
 /// data pointer (`js_typed_array_masked_window_data_ptr` — stable for the
 /// call-free copy), push per-array facts carrying the tier's element kind, and
 /// emit the loop with the shared i32 bound.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn lower_masked_window_ta_tier(
     ctx: &mut FnCtx<'_>,
     matched: &PackedF64RangeLoop,

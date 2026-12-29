@@ -278,14 +278,14 @@ fn finish(
             if block.data.is_null() || block.extent_kind != Kind::LargeObject {
                 continue;
             }
-            if let Some(snapshots) = snapshots {
-                if !snapshots.get(index).is_some_and(|s| {
+            if let Some(snapshots) = snapshots
+                && !snapshots.get(index).is_some_and(|s| {
                     s.data == block.data as usize
                         && s.size == block.size
                         && s.offset == block.offset
-                }) {
-                    continue;
-                }
+                })
+            {
+                continue;
             }
             let header = block.data.cast::<crate::gc::GcHeader>();
             let alive = live.map_or_else(

@@ -1066,8 +1066,8 @@ fn an_unbound_state_is_reached_through_the_runtime() {
 #[test]
 fn set_text_reaches_the_text_with_that_id() {
     setup(&PLAIN);
-    let id = || string_ptr("text_ids_total") as *const u8;
-    let value = || string_ptr("5") as *const u8;
+    let id = || string_ptr("text_ids_total");
+    let value = || string_ptr("5");
     unsafe {
         set_text_by_id(id(), value());
         assert!(take_log().is_empty(), "no text has the id yet");

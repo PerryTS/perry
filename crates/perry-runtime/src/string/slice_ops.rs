@@ -62,7 +62,7 @@ fn slice_bounds(s: *const StringHeader, start: i32, end: i32) -> Option<(u32, u3
 /// Get a substring (similar to slice but different behavior)
 /// - Negative indices are treated as 0
 /// - If start > end, arguments are swapped
-/// start/end are in UTF-16 code unit indices (JS semantics).
+///   start/end are in UTF-16 code unit indices (JS semantics).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_substring(
     s: *const StringHeader,
@@ -441,11 +441,9 @@ fn case_convert(s: *const StringHeader, upper: bool) -> *mut StringHeader {
         return js_string_from_ascii_bytes(out.as_ptr(), len);
     }
 
-    if !upper {
-        if let Some(text) = unsafe { header_str_checked(s) } {
-            let out = text.to_lowercase();
-            return js_string_from_str(&out);
-        }
+    if !upper && let Some(text) = unsafe { header_str_checked(s) } {
+        let out = text.to_lowercase();
+        return js_string_from_str(&out);
     }
 
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());

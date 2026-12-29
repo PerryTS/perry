@@ -308,9 +308,11 @@ pub fn tcp_listen(
     subsystem: u8,
     addr: SocketAddr,
     backlog: u32,
-    reuse_port: bool,
+    options: impl Into<abi::BindOptions>,
     nodelay: bool,
 ) -> NetResult<SocketAddr> {
+    // An IPv6 socket of WASI takes no IPv4 client in any case.
+    let reuse_port = options.into().reuse_port;
     initialize();
     STATE.with(|state| {
         let mut state = state.borrow_mut();
@@ -917,26 +919,26 @@ extern "C" fn pump() -> i32 {
                     NetCompletion::wrote(id, w.user, w.bytes.len(), h.queued()),
                 );
             }
-            if h.writes.is_empty() {
-                if let Some(user) = h.shutdown.take() {
-                    let result = unsafe { perry_wasi_socket_shutdown(h.fd) };
-                    completion(
-                        events,
-                        h.subsystem,
-                        h.owner.as_ref(),
-                        if result < 0 {
-                            NetCompletion::error(
-                                id,
-                                user,
-                                0,
-                                errors::from_os(-result, "shutdown"),
-                                true,
-                            )
-                        } else {
-                            NetCompletion::shutdown(id, user)
-                        },
-                    );
-                }
+            if h.writes.is_empty()
+                && let Some(user) = h.shutdown.take()
+            {
+                let result = unsafe { perry_wasi_socket_shutdown(h.fd) };
+                completion(
+                    events,
+                    h.subsystem,
+                    h.owner.as_ref(),
+                    if result < 0 {
+                        NetCompletion::error(
+                            id,
+                            user,
+                            0,
+                            errors::from_os(-result, "shutdown"),
+                            true,
+                        )
+                    } else {
+                        NetCompletion::shutdown(id, user)
+                    },
+                );
             }
             if h.reading {
                 for _ in 0..32 {

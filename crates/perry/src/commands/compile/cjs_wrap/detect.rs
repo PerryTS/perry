@@ -127,8 +127,9 @@ pub(in crate::commands::compile) fn is_commonjs_file(source: &str, path: &std::p
             || !declared_module_format_is_esm(path)
                 .unwrap_or_else(|| has_top_level_await(source, path));
     }
-    // The last question parses the source. It looks for `return` in `source`:
-    // `stripped` can lose code behind a regular expression with a quote.
+    // The last questions parse the source. They look for `return` and `this`
+    // in `source`: `stripped` can lose code behind a regular expression with a
+    // quote.
     !has_top_level_esm(&stripped)
         && !has_import_meta(&stripped)
         && declared_module_format_is_esm(path) != Some(true)
@@ -136,7 +137,47 @@ pub(in crate::commands::compile) fn is_commonjs_file(source: &str, path: &std::p
         && (reads_free_wrapper_binding(&stripped)
             || super::flat::redeclares_path_binding(source, path)
             || (source.contains("return")
-                && super::flat::top_level_return(source, path) == Some(true)))
+                && super::flat::top_level_return(source, path) == Some(true))
+            || (source.contains("this")
+                && declared_or_installed_commonjs(path)
+                && is_script_reading_this(source, path)))
+}
+
+/// Is the file declared CommonJS, or part of an installed package that declares
+/// nothing? A top-level `this` alone selects only such a file: a script of the
+/// program keeps the lowering's own object for it.
+fn declared_or_installed_commonjs(path: &std::path::Path) -> bool {
+    match declared_module_format_is_esm(path) {
+        Some(esm) => !esm,
+        None => path.components().any(|c| c.as_os_str() == "node_modules"),
+    }
+}
+
+/// Does `source` read its top-level `this` and have no ES module syntax? The
+/// parse answers both: the text searches can lose an `export`.
+fn is_script_reading_this(source: &str, path: &std::path::Path) -> bool {
+    use swc_ecma_ast as ast;
+    use swc_ecma_visit::{Visit, VisitWith};
+
+    struct ImportMeta(bool);
+    impl Visit for ImportMeta {
+        fn visit_meta_prop_expr(&mut self, meta: &ast::MetaPropExpr) {
+            self.0 |= meta.kind == ast::MetaPropKind::ImportMeta;
+        }
+    }
+
+    let name = super::analysis_filename(path, "topthis");
+    perry_parser::parse_typescript(source, &name).is_ok_and(|module| {
+        let mut meta = ImportMeta(false);
+        module.visit_with(&mut meta);
+        !meta.0
+            && module
+                .body
+                .iter()
+                .all(|item| matches!(item, ast::ModuleItem::Stmt(_)))
+            && !awaits_at_top_level(&module)
+            && perry_hir::lower::top_level_this(&module).read
+    })
 }
 
 /// The format Node detects from the syntax of the file at `path`: an ES module
@@ -356,9 +397,7 @@ fn skip_js_trivia(mut source: &str) -> &str {
     loop {
         source = source.trim_start();
         if let Some(comment) = source.strip_prefix("//") {
-            let Some(end) =
-                comment.find(|ch: char| matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
-            else {
+            let Some(end) = comment.find(['\n', '\r', '\u{2028}', '\u{2029}']) else {
                 return "";
             };
             source = &comment[end..];

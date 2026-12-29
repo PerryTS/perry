@@ -116,7 +116,7 @@ fn batched_unregister_leaves_the_same_index_and_metadata_as_per_object_removal()
         }
         assert!(
             per_object.1.iter().any(|(p, m)| *p == emptied_page
-                && m.map_or(true, |m| m.object_count == 0 && m.allocated_bytes == 0)),
+                && m.is_none_or(|m| m.object_count == 0 && m.allocated_bytes == 0)),
             "the chosen page must be emptied, or the reset path went unexercised"
         );
     });

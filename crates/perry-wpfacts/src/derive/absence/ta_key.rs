@@ -70,8 +70,50 @@ pub(crate) fn ta_key_miss(m: &Model, recv: NodeId, idx: NodeId) -> Result<bool, 
         return Err("key:name-unknown");
     };
     let toks = r.pts.to_sorted();
+    typed_chain_kept(m, &toks, a)?;
+    // The values of a copy of keys the model does not name (`Object.assign`
+    // from a source with computed or unknown keys, `Model::spread_into`) sit
+    // on the token's any-key nodes (`Model::any_key_node`), as the named
+    // key's own field would.
+    let holds = |n: Option<&NodeId>| {
+        n.is_some_and(|&n| {
+            let nd = &m.nodes[n as usize];
+            nd.dropped() || !nd.pts.is_empty() || nd.prim != 0
+        })
+    };
+    if toks
+        .iter()
+        .any(|t| holds(m.fields.get(&(*t, a))) || holds(m.named_any.get(t)))
+    {
+        return Err("own:unnamed-key-write");
+    }
+    if toks
+        .iter()
+        .any(|&t| !crate::builtins::typed_array_chain_absent(m, t, "undefined"))
+    {
+        return Err("chain:declares-the-name");
+    }
+    if !object_proto_unwritten(m, a) {
+        return Err("chain:written");
+    }
+    Ok(true)
+}
+
+/// The conditions of R-TA-KEY-MISS and R-TA-MEMBER (a method call on typed
+/// arrays, [`native_member`]) that are about the program, for receivers
+/// `toks` and key `a`: every receiver is a typed array the realm made, holds
+/// no own property that may be named `a`, and has the chain it was born with
+/// (kind prototype, `%TypedArray%.prototype`, `Object.prototype`), no object
+/// of which was relinked or written under a key that may be `a`. What the
+/// realm itself puts under `a` is the caller's question. `Err`: the
+/// condition that refuses.
+pub(in crate::derive) fn typed_chain_kept(
+    m: &Model,
+    toks: &[Tok],
+    a: Atom,
+) -> Result<(), &'static str> {
     let mut protos: Vec<&'static str> = Vec::new();
-    for &t in &toks {
+    for &t in toks {
         let TokKind::Obj(tm, _) = m.toks[t as usize] else {
             return Err("receiver:not-typed-array");
         };
@@ -87,22 +129,6 @@ pub(crate) fn ta_key_miss(m: &Model, recv: NodeId, idx: NodeId) -> Result<bool, 
         }
         if !native_own_free(m, NativeFamily::TypedArray, t, a) {
             return Err("own:may-hold-the-name");
-        }
-        // A copy of keys the model does not name (`Object.assign` from a
-        // source with computed or unknown keys, `Model::spread_into`) is no
-        // recorded store: its values sit on the token's any-key nodes
-        // (`Model::any_key_node`), as the named key's own field would.
-        let holds = |n: Option<&NodeId>| {
-            n.is_some_and(|&n| {
-                let nd = &m.nodes[n as usize];
-                nd.dropped() || !nd.pts.is_empty() || nd.prim != 0
-            })
-        };
-        if holds(m.fields.get(&(t, a))) || holds(m.named_any.get(&t)) {
-            return Err("own:unnamed-key-write");
-        }
-        if !crate::builtins::typed_array_chain_absent(m, t, "undefined") {
-            return Err("chain:declares-the-name");
         }
         for p in crate::ta_protos::typed_array_protos(m, t) {
             if !protos.contains(&p) {
@@ -121,12 +147,15 @@ pub(crate) fn ta_key_miss(m: &Model, recv: NodeId, idx: NodeId) -> Result<bool, 
                 _ => false,
             }
     };
-    if m.super_relink.iter().copied().any(holder) || m.native_given.iter().any(|&(h, _)| holder(h))
+    let relinked =
+        |h: Tok| holder(h) && !m.ta_member_off(if toks.contains(&h) { "5" } else { "5a" });
+    if m.super_relink.iter().copied().any(relinked)
+        || m.native_given.iter().any(|&(h, _)| relinked(h))
     {
         return Err("chain:relinked");
     }
-    if builtin_protos_unwritten_for(m, Some(NativeFamily::TypedArray), &toks, a).is_err()
-        || !object_proto_unwritten(m, a)
+    if !m.ta_member_off("4")
+        && builtin_protos_unwritten_for(m, Some(NativeFamily::TypedArray), toks, a).is_err()
     {
         return Err("chain:written");
     }
@@ -135,17 +164,21 @@ pub(crate) fn ta_key_miss(m: &Model, recv: NodeId, idx: NodeId) -> Result<bool, 
     let names = |ka: Atom| {
         ka == a || m.atoms[ka as usize].as_str() == crate::STAR_KEY || m.atom_is_mark(ka)
     };
+    if m.ta_member_off("4a") {
+        return Ok(());
+    }
+    let asked = |h: Tok| holder(h) && !(toks.contains(&h) && m.ta_member_off("3"));
     if m.native_writes
         .iter()
-        .any(|(&(h, ka), _)| holder(h) && ka.is_none_or(names))
+        .any(|(&(h, ka), _)| asked(h) && ka.is_none_or(names))
     {
         return Err("chain:native-write");
     }
     if m.accessors
         .iter()
-        .any(|(&(h, ka), _)| holder(h) && names(ka))
+        .any(|(&(h, ka), _)| asked(h) && names(ka))
     {
         return Err("chain:accessor");
     }
-    Ok(true)
+    Ok(())
 }

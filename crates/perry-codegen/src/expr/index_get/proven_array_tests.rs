@@ -851,10 +851,10 @@ fn holder_ir(rep: FactsArrRep, thread_agents: bool) -> String {
         }
     }
     for s in &m.init {
-        if let perry_hir::Stmt::Let { id, name, .. } = s {
-            if name == "g" {
-                elision.local_reps.insert(*id, FactsRep::Arr(rep));
-            }
+        if let perry_hir::Stmt::Let { id, name, .. } = s
+            && name == "g"
+        {
+            elision.local_reps.insert(*id, FactsRep::Arr(rep));
         }
     }
     let class = m.classes.iter().find(|c| c.name == "Bag").expect("Bag");
@@ -1060,7 +1060,7 @@ fn a_field_heal_lowers_its_holder_once() {
             .lines()
             .filter_map(|l| l.split_once("= load i64, ptr "))
             .map(|(_, p)| p.trim().to_string())
-            .last()
+            .next_back()
             .expect("the holder's word is loaded");
         assert!(
             w.contains(&format!("ptrtoint ptr {slot_ptr} to i64")),

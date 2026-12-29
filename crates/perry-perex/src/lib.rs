@@ -225,15 +225,18 @@ impl Regex {
         *stats = SearchStats::default();
         let before = budget.remaining();
         let memory = Memory::new(limits.scratch_bytes);
-        let result = self.find_inner(
-            subject,
-            start,
-            captures,
-            limits,
-            budget,
-            &memory,
-            &mut stats.growths,
-        );
+        let result = input_budget(subject, limits, budget)
+            .and_then(|()| bind_subject(subject))
+            .and_then(|subject| {
+                self.find_bound(
+                    &subject,
+                    start,
+                    captures,
+                    budget,
+                    &memory,
+                    &mut stats.growths,
+                )
+            });
         stats.scratch_peak_bytes = memory.peak();
         stats.scratch_final_bytes = memory.live();
         stats.work_used = before - budget.remaining();
@@ -273,22 +276,6 @@ impl Regex {
         stats.work_used = before - budget.remaining();
         debug_assert_eq!(stats.scratch_final_bytes, 0);
         result
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn find_inner(
-        &self,
-        subject: &[u8],
-        start: usize,
-        captures: Option<&mut [Option<Span>]>,
-        limits: Limits,
-        budget: &mut Budget,
-        memory: &Memory,
-        growths: &mut usize,
-    ) -> Result<bool, Error> {
-        input_budget(subject, limits, budget)?;
-        let subject = bind_subject(subject)?;
-        self.find_bound(&subject, start, captures, budget, memory, growths)
     }
 
     fn find_bound(

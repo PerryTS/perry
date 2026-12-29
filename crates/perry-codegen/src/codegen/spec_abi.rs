@@ -1,5 +1,5 @@
-//! Representation-selection Phase 2 (RFC `docs/representation-selection-rfc.md`
-//! §5.4): the specialized calling convention — bounded monomorphization.
+//! Representation-selection Phase 2 (`internals/representation.md`
+//! §4): the specialized calling convention — bounded monomorphization.
 //!
 //! Generalizes the existing three-symbol typed_abi scheme in three directions:
 //!
@@ -56,32 +56,6 @@ pub(crate) fn spec_abi_enabled() -> bool {
         crate::linker::builds_for_speed()
             && perry_hir::fact_flags::switch_on("PERRY_SPECIALIZED_ABI")
     })
-}
-
-/// `PERRY_SPEC_PRESERVE_NONE` gate (#8175). Default on; `0`/`off`/`false`
-/// keeps specialized entries on the default C convention.
-///
-/// This is a BISECTION knob, not a mode: it exists so both arms of an A/B
-/// come from ONE compiler binary (flip the guard, not the artifact — the
-/// #8175 corpus table's control arm is exactly `=0`), and it is keyed into
-/// both the build cache and the object cache so arms never share objects.
-/// Kill-policy accounting: the OFF state is not an untested branch — it is
-/// the registry-empty configuration that
-/// `a_non_recursive_clone_keeps_the_default_convention` and
-/// `unsupported_targets_keep_the_default_convention` compile end-to-end in
-/// CI, and the parse itself is pinned by `preserve_none_env_parse` below.
-pub(crate) fn spec_preserve_none_enabled() -> bool {
-    use std::sync::OnceLock;
-    static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| {
-        preserve_none_env_allows(std::env::var("PERRY_SPEC_PRESERVE_NONE").ok().as_deref())
-    })
-}
-
-/// Pure parse seam for [`spec_preserve_none_enabled`] — the `OnceLock` above
-/// caches per process, so the OFF spelling can only be unit-tested here.
-fn preserve_none_env_allows(value: Option<&str>) -> bool {
-    !matches!(value, Some("0") | Some("off") | Some("false"))
 }
 
 /// Whether `preserve_nonecc` is usable on this target (#8175).
@@ -429,20 +403,6 @@ mod tests {
             !forged.contains('$'),
             "encode_identifier must escape `$` out of user names: {forged}"
         );
-    }
-
-    #[test]
-    fn preserve_none_env_parse() {
-        use super::preserve_none_env_allows as allows;
-        // Default ON: unset or any unrecognized spelling.
-        assert!(allows(None));
-        assert!(allows(Some("1")));
-        assert!(allows(Some("on")));
-        assert!(allows(Some("")));
-        // The three OFF spellings, same family as PERRY_SPECIALIZED_ABI.
-        assert!(!allows(Some("0")));
-        assert!(!allows(Some("off")));
-        assert!(!allows(Some("false")));
     }
 
     #[test]

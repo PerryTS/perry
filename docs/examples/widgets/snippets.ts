@@ -1,6 +1,5 @@
 // demonstrates: home-screen widget declarations from docs/src/widgets/*.md
-// docs: docs/src/widgets/overview.md, creating-widgets.md, components.md,
-//       configuration.md, data-fetching.md, watchos.md, wearos.md
+// docs: docs/src/widgets/overview.md, components.md, data-fetching.md, platforms.md
 // platforms: macos, linux
 // Windows excluded: this complete-file example uses try/catch, which the
 // default Windows RS4GC pipeline intentionally refuses until WinEH funclet

@@ -293,18 +293,37 @@ fn array_body(
 /// node `strEscape` + `addQuotes`: single quotes unless the text holds one;
 /// then double quotes, or backticks when it also holds a double quote.
 pub(crate) fn quote_inspect_string(s: &str) -> String {
+    quote_inspect(s.as_bytes(), s.chars().map(u32::from))
+}
+
+/// [`quote_inspect_string`] over a WTF-8 payload: a lone surrogate is
+/// escaped as `\udXXX`, as node's `strEscape` does (#17149).
+pub(crate) fn quote_inspect_wtf8(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => quote_inspect_string(text),
+        Err(_) => quote_inspect(
+            bytes,
+            crate::string::wtf8::Wtf8Str::from_wtf8_bytes(bytes).code_points(),
+        ),
+    }
+}
+
+fn quote_inspect(bytes: &[u8], codes: impl Iterator<Item = u32>) -> String {
     let mut quote = '\'';
-    if s.contains('\'') {
-        if !s.contains('"') {
+    if bytes.contains(&b'\'') {
+        if !bytes.contains(&b'"') {
             quote = '"';
-        } else if !s.contains('`') && !s.contains("${") {
+        } else if !bytes.contains(&b'`') && !bytes.windows(2).any(|w| w == b"${") {
             quote = '`';
         }
     }
-    let mut out = String::with_capacity(s.len() + 2);
+    let mut out = String::with_capacity(bytes.len() + 2);
     out.push(quote);
-    for c in s.chars() {
-        let code = c as u32;
+    for code in codes {
+        let Some(c) = char::from_u32(code) else {
+            out.push_str(&format!("\\u{code:x}"));
+            continue;
+        };
         match c {
             '\'' if quote == '\'' => out.push_str("\\'"),
             '\\' => out.push_str("\\\\"),
@@ -326,9 +345,9 @@ pub(crate) fn quote_inspect_string(s: &str) -> String {
 /// A string as an inspected value at nesting `depth` (node `formatPrimitive`):
 /// a string longer than 16 that does not fit the line is printed as one
 /// quoted piece per source line, joined with ` +`.
-pub(crate) fn inspect_string_value(s: &str, depth: usize) -> String {
+pub(crate) fn inspect_wtf8_value(bytes: &[u8], depth: usize) -> String {
     let break_length = super::settings::break_length();
-    inspect_string_pieces(s, depth, break_length as f64)
+    inspect_wtf8_pieces(bytes, depth, break_length as f64)
         .into_iter()
         .map(|piece| styled(piece, "string"))
         .collect::<Vec<_>>()
@@ -337,15 +356,23 @@ pub(crate) fn inspect_string_value(s: &str, depth: usize) -> String {
 
 pub(super) const STRING_PIECE_SEPARATOR: &str = " +\n  ";
 
-/// The quoted pieces of [`inspect_string_value`] under a given `breakLength`;
+/// The quoted pieces of [`inspect_wtf8_value`] under a given `breakLength`;
 /// node styles each one on its own.
 pub(super) fn inspect_string_pieces(s: &str, depth: usize, break_length: f64) -> Vec<String> {
-    let len = utf16_len(s);
+    inspect_wtf8_pieces(s.as_bytes(), depth, break_length)
+}
+
+fn inspect_wtf8_pieces(bytes: &[u8], depth: usize, break_length: f64) -> Vec<String> {
+    // A lone surrogate is one UTF-16 unit, as the U+FFFD in its place is.
+    let len = utf16_len(&crate::util_usv::printable_text(bytes));
     let indentation = indentation_for_depth(depth);
     if len > MIN_LINE_LENGTH && (len + indentation + 4) as f64 > break_length {
-        return s.split_inclusive('\n').map(quote_inspect_string).collect();
+        return bytes
+            .split_inclusive(|b| *b == b'\n')
+            .map(quote_inspect_wtf8)
+            .collect();
     }
-    vec![quote_inspect_string(s)]
+    vec![quote_inspect_wtf8(bytes)]
 }
 
 #[cfg(test)]
@@ -420,15 +447,17 @@ mod tests {
         assert_eq!(quote_inspect_string("it's"), "\"it's\"");
         assert_eq!(quote_inspect_string("it's \"x\""), "`it's \"x\"`");
         assert_eq!(quote_inspect_string("a\nb\u{1}"), "'a\\nb\\x01'");
+        assert_eq!(quote_inspect_wtf8(b"\xED\xA0\x80a"), "'\\ud800a'");
+        assert_eq!(quote_inspect_wtf8(b"x\xED\xB0\x80'"), "\"x\\udc00'\"");
     }
 
     #[test]
     fn long_multi_line_strings_split_after_each_newline() {
         let s = format!("{}\n{}", "x".repeat(50), "y".repeat(40));
         assert_eq!(
-            inspect_string_value(&s, 1),
+            inspect_wtf8_value(s.as_bytes(), 1),
             format!("'{}\\n' +\n  '{}'", "x".repeat(50), "y".repeat(40))
         );
-        assert_eq!(inspect_string_value("short\nline", 1), "'short\\nline'");
+        assert_eq!(inspect_wtf8_value(b"short\nline", 1), "'short\\nline'");
     }
 }

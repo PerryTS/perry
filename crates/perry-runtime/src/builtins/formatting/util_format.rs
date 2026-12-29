@@ -122,8 +122,8 @@ unsafe fn object_has_a_user_to_string(val: f64) -> bool {
 
 fn inspect_format_arg(val: f64) -> String {
     if crate::validators::is_string(val) {
-        let s = jsvalue_string_content(val).unwrap_or_default();
-        styled(super::array_layout::quote_inspect_string(&s), "string")
+        let s = super::jsvalue_string_wtf8(val).unwrap_or_default();
+        styled(super::array_layout::quote_inspect_wtf8(&s), "string")
     } else {
         format_jsvalue(val, 0)
     }
@@ -485,8 +485,8 @@ pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
     };
     let _settings = InspectSettingsGuard::with_options(settings, options);
     let out = if crate::validators::is_string(value) {
-        let s = jsvalue_string_content(value).unwrap_or_default();
-        styled(super::array_layout::quote_inspect_string(&s), "string")
+        let s = super::jsvalue_string_wtf8(value).unwrap_or_default();
+        styled(super::array_layout::quote_inspect_wtf8(&s), "string")
     } else {
         format_jsvalue(value, 0)
     };

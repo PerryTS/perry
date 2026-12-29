@@ -284,7 +284,6 @@ pub(crate) fn reset_host_realm_pristine_for_test() {
     HOST_REALM_PRISTINE.with(|state| state.set(0));
 }
 
-#[allow(dead_code)]
 const _: () = assert!(BuiltinProto::String as usize == 3);
 
 #[cfg(test)]

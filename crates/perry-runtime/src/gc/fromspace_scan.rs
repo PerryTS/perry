@@ -371,8 +371,7 @@ pub(crate) fn scan_heap_for_fromspace_refs() -> FromSpaceScanReport {
     }
 
     // --- malloc-tracked objects --------------------------------------------
-    let malloc_headers: Vec<*mut GcHeader> =
-        MALLOC_STATE.with(|s| s.borrow().objects.iter().copied().collect());
+    let malloc_headers: Vec<*mut GcHeader> = MALLOC_STATE.with(|s| s.borrow().objects.to_vec());
     for header in malloc_headers {
         if header.is_null() {
             continue;
@@ -592,5 +591,5 @@ pub(super) fn run_fromspace_scan(snapshot: &super::RememberedDirtySnapshot) {
 
 thread_local! {
     static SNAPSHOT_PAGES: std::cell::RefCell<crate::fast_hash::PtrHashSet<usize>> =
-        std::cell::RefCell::new(crate::fast_hash::new_ptr_hash_set());
+        const { std::cell::RefCell::new(crate::fast_hash::new_ptr_hash_set()) };
 }

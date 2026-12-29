@@ -1110,7 +1110,7 @@ mod descriptor_tests_8067 {
 #[test]
 fn shape_facts_hash_folds_every_field() {
     use crate::fast_hash::FastKeyHasher;
-    use std::hash::{BuildHasher, Hash, Hasher};
+    use std::hash::{BuildHasher, Hash};
 
     #[derive(Clone, Copy, Hash)]
     struct ShapeFacts {
@@ -1123,9 +1123,7 @@ fn shape_facts_hash_folds_every_field() {
     }
 
     fn h(f: &ShapeFacts) -> u64 {
-        let mut hasher = FastKeyHasher.build_hasher();
-        f.hash(&mut hasher);
-        hasher.finish()
+        FastKeyHasher.hash_one(f)
     }
 
     let base = ShapeFacts {
@@ -1406,7 +1404,7 @@ mod prototype_identity_tests {
         let c1 = class_proto_id(12);
         let c2 = class_proto_id(13);
         assert_ne!(c1, c2);
-        assert!(c1 >= PROTO_ID_CLASS && c1 < PROTO_ID_MIXED);
+        assert!((PROTO_ID_CLASS..PROTO_ID_MIXED).contains(&c1));
         assert_eq!(class_proto_id(0), PROTO_ID_DEFAULT);
         let u1 = fresh_unique_proto_id();
         let u2 = fresh_unique_proto_id();

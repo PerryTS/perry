@@ -87,7 +87,7 @@ fn argument_of_two_function_values_keeps_the_shared_run() {
     let v = per_read(&pf);
     assert!(
         v.iter()
-            .any(|r| r.contains(&"A".to_string()) && r.contains(&"B".to_string())),
+            .any(|r| r.iter().any(|i: &String| i == "A") && r.iter().any(|i: &String| i == "B")),
         "{v:?}"
     );
 }

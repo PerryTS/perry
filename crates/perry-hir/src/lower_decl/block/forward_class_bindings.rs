@@ -91,10 +91,10 @@ pub(crate) fn take_forward_class_binding(
         .remove(&class_decl.ident.span.lo.0)?;
     ctx.pending_forward_class_bindings.remove(&id);
     let name = class_decl.ident.sym.as_ref();
-    if let Some(index) = ctx.lookup_local_index(name) {
-        if ctx.locals[index].1 == id {
-            ctx.locals.remove(index);
-        }
+    if let Some(index) = ctx.lookup_local_index(name)
+        && ctx.locals[index].1 == id
+    {
+        ctx.locals.remove(index);
     }
     Some(id)
 }

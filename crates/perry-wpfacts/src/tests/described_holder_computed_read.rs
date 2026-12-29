@@ -104,7 +104,8 @@ fn a_holder_handed_to_unknown_code_stays_unknown() {
 fn an_unknown_store_into_the_chain_stays_unknown() {
     // String, Map and Function prototypes are final under DEC 250 (an
     // unknown-key store there is refused at run time); the array's is not.
-    for (holder, proto) in [("const o: any = [1, 2];", "Array.prototype")] {
+    {
+        let (holder, proto) = ("const o: any = [1, 2];", "Array.prototype");
         let b = format!(
             "{holder}\n(({proto}) as any)[process.argv[4]] = new Function(process.argv[3]);\n{}",
             &body("")[1..]

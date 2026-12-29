@@ -297,8 +297,9 @@ mod tests {
         let target = root.join("t.mjs");
         std::fs::write(&target, "export default 1;").unwrap();
         let import = import_statement(&target, "m", "'./t.mjs'");
-        let specifier = import.split('"').nth(1).unwrap();
-        assert_eq!(facade_target(specifier), Some(target.as_path()));
+        let literal = import.split('"').nth(1).unwrap();
+        let specifier: String = serde_json::from_str(&format!("\"{literal}\"")).unwrap();
+        assert_eq!(facade_target(&specifier), Some(target.as_path()));
         let facade = write_facade(&root.join("cache"), &target).unwrap();
         assert_eq!(
             std::fs::read_to_string(&facade).unwrap(),

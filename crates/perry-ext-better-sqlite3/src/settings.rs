@@ -6,12 +6,12 @@ use std::sync::atomic::Ordering;
 
 use perry_ffi::bytes::{Brand, from_slice};
 use perry_ffi::{Handle, TransientRootScope};
-use rusqlite::{config::DbConfig, ffi};
+use rusqlite::ffi;
 
 use crate::database::Options;
 use crate::error::Failure;
 use crate::statement::{check_idle, switch};
-use crate::{NOT_A_STRING, SqliteDbHandle, bits, js, with_connection};
+use crate::{NOT_A_STRING, SqliteDbHandle, bits, js, shared, with_connection};
 
 /// The mode of the statements prepared later. It needs no open connection.
 pub(crate) fn default_safe_integers(db_handle: Handle, args: &[f64]) -> Result<(), Failure> {
@@ -25,14 +25,16 @@ pub(crate) fn default_safe_integers(db_handle: Handle, args: &[f64]) -> Result<(
 /// Whether statements can write during an iteration, and SQL can change
 /// SQLite's own tables.
 pub(crate) fn unsafe_mode(db_handle: Handle, args: &[f64]) -> Result<(), Failure> {
-    with_connection(db_handle, |conn| {
-        let on = switch(args)?;
-        conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, !on)?;
-        perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| {
-            db.unsafe_mode.store(on, Ordering::Relaxed);
-        });
-        Ok(())
-    })
+    let shared = shared(db_handle)?;
+    let on = switch(args)?;
+    let (setting, defensive) = (ffi::SQLITE_DBCONFIG_DEFENSIVE, c_int::from(!on));
+    let result = std::ptr::null_mut::<c_int>();
+    // SAFETY: the connection is open.
+    unsafe { ffi::sqlite3_db_config(shared.raw, setting, defensive, result) };
+    perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| {
+        db.unsafe_mode.store(on, Ordering::Relaxed);
+    });
+    Ok(())
 }
 
 /// The bytes of a database, in memory of SQLite.

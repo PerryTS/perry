@@ -67,7 +67,7 @@ pub(super) fn collect(
     // out of its eager init call sequence; non-entry modules
     // ignore it. Empty when no module in the program is
     // Deferred (i.e. no dynamic `import()` sites).
-    let deferred_module_prefixes = std::sync::Arc::clone(&program_deferred_module_prefixes);
+    let deferred_module_prefixes = std::sync::Arc::clone(program_deferred_module_prefixes);
     // Next.js wall 54 (part 2): `(absolute_path, prefix)` for every
     // `.next/server/**` runtime module so the entry's `main` can record
     // its `__init` by path (a row of `js_register_path_module_table`). Only the
@@ -193,12 +193,11 @@ pub(super) fn collect(
                 perry_hir::Export::NamespaceReExport { source, .. } => Some(source.clone()),
                 perry_hir::Export::Named { .. } => None,
             };
-            if let Some(src) = src {
-                if let Some((resolved_path, _)) = env.edges.resolve(&src, path) {
-                    if let Some(src_mod) = ctx.native_modules.get(&resolved_path) {
-                        push_dep(&mut deps, &mut seen, sanitize_name(&src_mod.name));
-                    }
-                }
+            if let Some(src) = src
+                && let Some((resolved_path, _)) = env.edges.resolve(&src, path)
+                && let Some(src_mod) = ctx.native_modules.get(&resolved_path)
+            {
+                push_dep(&mut deps, &mut seen, sanitize_name(&src_mod.name));
             }
         }
         // Drop init-call back-edges (#6463). `topo_sort_non_entry_modules`
@@ -245,28 +244,27 @@ pub(super) fn collect(
         // Eager ordering #6463 fixed: a module statically imported by an
         // Eager module is itself statically reachable from the entry, so
         // it is Eager, so this arm never fires for it.
-        if !program_has_tla {
-            if let Some(&self_pos) = init_pos.get(&sanitize_name(&hir_module.name)) {
-                deps.retain(|dep| {
-                    deferred_module_prefixes.contains(dep)
-                        || init_pos.get(dep).map_or(true, |&p| p < self_pos)
-                });
-            }
+        if !program_has_tla && let Some(&self_pos) = init_pos.get(&sanitize_name(&hir_module.name))
+        {
+            deps.retain(|dep| {
+                deferred_module_prefixes.contains(dep)
+                    || init_pos.get(dep).is_none_or(|&p| p < self_pos)
+            });
         }
         if program_has_tla {
             // A `defer` request is not an evaluation dependency: the
             // scheduler must not run the provider before this body. The
             // readiness walk still sees the edge.
-            let mut ordered = super::super::super::init_order::static_evaluation_paths(&ctx, path);
+            let mut ordered = super::super::super::init_order::static_evaluation_paths(ctx, path);
             // The open CommonJS cache exists before any user module runs.
             // This is the same support edge the synchronous eager driver seeds.
-            if is_entry && !ctx.cjs_closed {
-                if let Some(support) = &ctx.cjs_support_path {
-                    if ctx.native_modules.contains_key(support) {
-                        ordered.retain(|p| p != support);
-                        ordered.insert(0, support.clone());
-                    }
-                }
+            if is_entry
+                && !ctx.cjs_closed
+                && let Some(support) = &ctx.cjs_support_path
+                && ctx.native_modules.contains_key(support)
+            {
+                ordered.retain(|p| p != support);
+                ordered.insert(0, support.clone());
             }
             deps = ordered
                 .iter()

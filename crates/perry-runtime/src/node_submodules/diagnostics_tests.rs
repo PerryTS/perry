@@ -1,6 +1,5 @@
 //! Tests split out of `diagnostics.rs` for the 2,000-line file gate.
 
-#[allow(unused_imports)]
 use super::*;
 
 #[cfg(test)]

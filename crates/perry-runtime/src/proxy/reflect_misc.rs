@@ -135,37 +135,6 @@ pub(super) extern "C" fn proxy_revoke_trampoline(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::object::property_ops::reflect_misc::array_from_args;
-
-    extern "C" fn weighted_six(
-        _: *const crate::closure::ClosureHeader,
-        _this: crate::closure::JsThis,
-        a0: f64,
-        a1: f64,
-        a2: f64,
-        a3: f64,
-        a4: f64,
-        a5: f64,
-    ) -> f64 {
-        a0 + 10.0 * a1 + 100.0 * a2 + 1_000.0 * a3 + 10_000.0 * a4 + 100_000.0 * a5
-    }
-
-    /// #10425: `Reflect.apply` dispatched every list of four or more arguments
-    /// through `js_closure_call4`, so the body read whatever the fifth and sixth
-    /// argument registers held.
-    #[test]
-    fn reflect_apply_forwards_every_argument() {
-        let closure = crate::closure::js_closure_alloc(crate::fn_info!(weighted_six, 6), 0);
-        let f = crate::value::js_nanbox_pointer(closure as i64);
-        let args = array_from_args(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
-        let result = js_reflect_apply(f, f64::from_bits(TAG_UNDEFINED), args);
-        assert_eq!(result, 654_321.0);
-    }
-}
-
 pub(crate) fn proxy_is_extensible(target: f64) -> f64 {
     let id = lookup(target).expect("Proxy receiver");
 
@@ -204,7 +173,7 @@ pub(crate) fn proxy_is_extensible(target: f64) -> f64 {
         }
         return nanbox_bool(booleanized);
     }
-    return crate::object::js_object_is_extensible(inner);
+    crate::object::js_object_is_extensible(inner)
 }
 
 pub(crate) fn proxy_prevent_extensions(target: f64) -> f64 {
@@ -247,7 +216,7 @@ pub(crate) fn proxy_prevent_extensions(target: f64) -> f64 {
         return nanbox_bool(booleanized);
     }
     crate::object::js_object_prevent_extensions(inner);
-    return nanbox_bool(true);
+    nanbox_bool(true)
 }
 
 pub use crate::object::property_ops::reflect_misc::{
@@ -255,3 +224,34 @@ pub use crate::object::property_ops::reflect_misc::{
     js_reflect_get_prototype_of, js_reflect_is_extensible, js_reflect_own_keys,
     js_reflect_prevent_extensions,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::object::property_ops::reflect_misc::array_from_args;
+
+    extern "C" fn weighted_six(
+        _: *const crate::closure::ClosureHeader,
+        _this: crate::closure::JsThis,
+        a0: f64,
+        a1: f64,
+        a2: f64,
+        a3: f64,
+        a4: f64,
+        a5: f64,
+    ) -> f64 {
+        a0 + 10.0 * a1 + 100.0 * a2 + 1_000.0 * a3 + 10_000.0 * a4 + 100_000.0 * a5
+    }
+
+    /// #10425: `Reflect.apply` dispatched every list of four or more arguments
+    /// through `js_closure_call4`, so the body read whatever the fifth and sixth
+    /// argument registers held.
+    #[test]
+    fn reflect_apply_forwards_every_argument() {
+        let closure = crate::closure::js_closure_alloc(crate::fn_info!(weighted_six, 6), 0);
+        let f = crate::value::js_nanbox_pointer(closure as i64);
+        let args = array_from_args(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        let result = js_reflect_apply(f, f64::from_bits(TAG_UNDEFINED), args);
+        assert_eq!(result, 654_321.0);
+    }
+}

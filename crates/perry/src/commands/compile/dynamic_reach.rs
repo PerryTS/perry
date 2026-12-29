@@ -78,6 +78,7 @@ pub(super) fn module_edges(
 pub(super) fn prune(
     ctx: &mut CompilationContext,
     roots: &[PathBuf],
+    target: Option<&str>,
 ) -> Result<Option<perry_wpfacts::Activation>> {
     if matches!(
         std::env::var("PERRY_DYNAMIC_REACH").as_deref(),
@@ -145,9 +146,11 @@ pub(super) fn prune(
         &ctx.patched_builtins.dynamic_code_reach,
         roots.iter().map(|p| p.display().to_string()).collect(),
         !ctx.native_addons.is_empty(),
-        super::program_facts::native_externs(&ctx.native_libraries),
+        super::program_facts::native_functions(ctx)?,
         &ctx.cache_dir,
-    ) else {
+        target,
+    )?
+    else {
         return Ok(None);
     };
     let Some(live) = activation.live_dynamic_imports() else {

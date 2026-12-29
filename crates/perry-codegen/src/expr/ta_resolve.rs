@@ -252,7 +252,9 @@ fn give_back(block: &mut LlBlock, r: &Resolved) {
             let label = matches!(block.insts().get(at + 1),
                 Some(LlInst::Raw(next)) if next.trim_end().ends_with(':'));
             let behind = at + 1 + usize::from(label);
-            block.emit_before(behind, |b| b.keep_byte_owners(&[r.home.clone()]));
+            block.emit_before(behind, |b| {
+                b.keep_byte_owners(std::slice::from_ref(&r.home))
+            });
         }
         if code().any(|t| words(t).any(|w| w == r.data_slot)) {
             block.emit_before(at, |b| r.compute(b));

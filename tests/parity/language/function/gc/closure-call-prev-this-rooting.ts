@@ -14,7 +14,7 @@
 //
 // #7214 fixed the callee, the receiver and every argument of this same lowering
 // and deliberately left this one, measured but unfixed. It was invisible to
-// scripts/gc_root_dominance_check.py at both ends: `js_implicit_this_set` was
+// scripts/gc/gc_root_dominance_check.py at both ends: `js_implicit_this_set` was
 // NONCOLLECTING but not a root READ, so the register had no recognised
 // heap-value source, and the restore is not a fatal sink. Both ends are now
 // classified, so this shape stays gated as well as fixed.

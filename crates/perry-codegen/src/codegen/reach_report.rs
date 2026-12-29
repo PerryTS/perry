@@ -152,28 +152,27 @@ impl<'a> Build<'a> {
             params,
             ..
         } = expr
+            && self.seen_closures.insert(expr as *const Expr as usize)
         {
-            if self.seen_closures.insert(expr as *const Expr as usize) {
-                let symbol = format!(
-                    "perry_closure_{}__{}",
-                    sanitize(&self.modules[mi].1.name),
-                    func_id
-                );
-                let n = if let Some(&n) = self.funcs.get(&(mi, *func_id)) {
-                    n
-                } else {
-                    let n = self.node(mi, format!("closure#{func_id}"), Some(symbol.clone()));
-                    self.funcs.insert((mi, *func_id), n);
-                    n
-                };
-                self.bases.insert(symbol, n);
-                self.bodies.push(Body {
-                    node: n,
-                    module: mi,
-                    stmts: body,
-                    defaults: params.iter().filter_map(|p| p.default.as_ref()).collect(),
-                });
-            }
+            let symbol = format!(
+                "perry_closure_{}__{}",
+                sanitize(&self.modules[mi].1.name),
+                func_id
+            );
+            let n = if let Some(&n) = self.funcs.get(&(mi, *func_id)) {
+                n
+            } else {
+                let n = self.node(mi, format!("closure#{func_id}"), Some(symbol.clone()));
+                self.funcs.insert((mi, *func_id), n);
+                n
+            };
+            self.bases.insert(symbol, n);
+            self.bodies.push(Body {
+                node: n,
+                module: mi,
+                stmts: body,
+                defaults: params.iter().filter_map(|p| p.default.as_ref()).collect(),
+            });
         }
         perry_hir::walker::walk_expr_children(expr, &mut |e| self.closures(mi, e));
     }
@@ -257,11 +256,11 @@ impl<'a> Build<'a> {
             self.edge(from, n, reason, false);
             return;
         }
-        if let Some((class, _)) = name.split_once('.') {
-            if let Some(&n) = self.classes.get(&(mi, class.to_owned())) {
-                self.edge(from, n, reason, false);
-                return;
-            }
+        if let Some((class, _)) = name.split_once('.')
+            && let Some(&n) = self.classes.get(&(mi, class.to_owned()))
+        {
+            self.edge(from, n, reason, false);
+            return;
         }
         // Imported names, including namespace-qualified members. Whole-namespace
         // retention is deliberate when the compiler's lowered reference cannot
@@ -312,15 +311,14 @@ impl<'a> Build<'a> {
     }
 
     fn expr_kind(&mut self, mi: usize, from: usize, expr: &Expr, eval_scope: bool) {
-        if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = expr {
-            if matches!(callee.as_ref(), Expr::ExternFuncRef { name, .. } if name == "js_eval_in_scope")
-            {
-                self.expr(mi, from, callee);
-                for (i, arg) in args.iter().enumerate() {
-                    self.expr_kind(mi, from, arg, i == 1 || i == 2);
-                }
-                return;
+        if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = expr
+            && matches!(callee.as_ref(), Expr::ExternFuncRef { name, .. } if name == "js_eval_in_scope")
+        {
+            self.expr(mi, from, callee);
+            for (i, arg) in args.iter().enumerate() {
+                self.expr_kind(mi, from, arg, i == 1 || i == 2);
             }
+            return;
         }
         match expr {
             Expr::FuncRef(fid) => {
@@ -525,18 +523,18 @@ impl Census {
             let mut changed = false;
             for (mi, (_, m)) in modules.iter().enumerate() {
                 for e in &m.exports {
-                    if let perry_hir::Export::ExportAll { source } = e {
-                        if let Some(target) = b.target(mi, source) {
-                            let names: Vec<_> = b.module_exports[target]
-                                .iter()
-                                .map(|&n| b.nodes[n].label[7..].to_owned())
-                                .filter(|n| n != "default")
-                                .collect();
-                            for name in names {
-                                if !b.exports.contains_key(&(mi, name.clone())) {
-                                    b.exported(mi, &name);
-                                    changed = true;
-                                }
+                    if let perry_hir::Export::ExportAll { source } = e
+                        && let Some(target) = b.target(mi, source)
+                    {
+                        let names: Vec<_> = b.module_exports[target]
+                            .iter()
+                            .map(|&n| b.nodes[n].label[7..].to_owned())
+                            .filter(|n| n != "default")
+                            .collect();
+                        for name in names {
+                            if !b.exports.contains_key(&(mi, name.clone())) {
+                                b.exported(mi, &name);
+                                changed = true;
                             }
                         }
                     }
@@ -596,10 +594,9 @@ impl Census {
                 if let perry_hir::Export::ReExport { source, .. }
                 | perry_hir::Export::NamespaceReExport { source, .. }
                 | perry_hir::Export::ExportAll { source } = e
+                    && let Some(target) = b.target(mi, source)
                 {
-                    if let Some(target) = b.target(mi, source) {
-                        b.edge(b.inits[mi], b.inits[target], "re-export-evaluation", false);
-                    }
+                    b.edge(b.inits[mi], b.inits[target], "re-export-evaluation", false);
                 }
                 match e {
                     perry_hir::Export::Named { local, exported } => {
@@ -642,10 +639,8 @@ impl Census {
                                     } => exported == &name,
                                     _ => false,
                                 });
-                                if !explicit {
-                                    if let Some(&t) = b.exports.get(&(target, name)) {
-                                        b.edge(n, t, "observed-star-binding", false);
-                                    }
+                                if !explicit && let Some(&t) = b.exports.get(&(target, name)) {
+                                    b.edge(n, t, "observed-star-binding", false);
                                 }
                             }
                         }
@@ -888,14 +883,14 @@ impl Census {
         for f in llmod.diagnostic_functions() {
             let mut metadata = HashMap::new();
             for span in spans.iter().filter(|s| s.function == f.name) {
-                if let Some(&owner) = self.namespace_nodes.get(&span.module) {
-                    if let Some(block) = f.blocks().iter().find(|b| b.label == span.block) {
-                        for inst in &block.insts()[span.start..span.end] {
-                            let mut text = String::new();
-                            inst.render_into(&mut text);
-                            for line in text.lines() {
-                                metadata.insert(line.trim().to_owned(), owner);
-                            }
+                if let Some(&owner) = self.namespace_nodes.get(&span.module)
+                    && let Some(block) = f.blocks().iter().find(|b| b.label == span.block)
+                {
+                    for inst in &block.insts()[span.start..span.end] {
+                        let mut text = String::new();
+                        inst.render_into(&mut text);
+                        for line in text.lines() {
+                            metadata.insert(line.trim().to_owned(), owner);
                         }
                     }
                 }
@@ -1032,11 +1027,12 @@ impl Census {
                 }
                 seen[i] = true;
                 for s in self.expanded_references(&machines[i].precise_references) {
-                    if let Some(n) = self.node_for_symbol(&s) {
-                        if self.verdicts[n].reachable && !live[n] {
-                            live[n] = true;
-                            nodes.push_back(n);
-                        }
+                    if let Some(n) = self.node_for_symbol(&s)
+                        && self.verdicts[n].reachable
+                        && !live[n]
+                    {
+                        live[n] = true;
+                        nodes.push_back(n);
                     }
                     if let Some(targets) = by_symbol.get(s.as_str()) {
                         funcs.extend(targets.iter().copied());
@@ -1055,13 +1051,13 @@ impl Census {
                 continue;
             }
             for target in self.expanded_references(&f.references) {
-                if let Some(n) = self.node_for_symbol(&target) {
-                    if !self.verdicts[n].reachable {
-                        errors.insert(format!(
-                            "{} -> {} ({})",
-                            f.symbol, target, self.nodes[n].module
-                        ));
-                    }
+                if let Some(n) = self.node_for_symbol(&target)
+                    && !self.verdicts[n].reachable
+                {
+                    errors.insert(format!(
+                        "{} -> {} ({})",
+                        f.symbol, target, self.nodes[n].module
+                    ));
                 }
             }
         }

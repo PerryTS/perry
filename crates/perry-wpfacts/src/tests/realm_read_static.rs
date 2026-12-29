@@ -337,7 +337,7 @@ fn an_inspect_style_runs_inside_inspect() {
         format!("(util as any)[k].styles.number = {f};"),
         format!("Object.assign(inspect.styles, {{ number: {f} }});"),
         format!("Object.defineProperty(inspect.styles, \"number\", {{ value: {f} }});"),
-        format!("Object.defineProperty(inspect.styles, \"number\", {{ get() {{ delete (n as any).v; return \"red\"; }} }});"),
+        "Object.defineProperty(inspect.styles, \"number\", { get() { delete (n as any).v; return \"red\"; } });".to_string(),
         format!("Object.defineProperty(inspect.styles, k, {{ value: {f} }});"),
         format!("Object.defineProperties(inspect.styles, {{ number: {{ value: {f} }} }});"),
         format!("Reflect.set(inspect.styles, \"number\", {f});"),

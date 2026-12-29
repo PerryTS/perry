@@ -221,10 +221,10 @@ fn inert(expr: &Expr, initialized: &HashSet<LocalId>) -> bool {
 }
 
 fn rewrite_reads(expr: &mut Expr, aliases: &HashMap<LocalId, LocalId>) {
-    if let Expr::LocalGet(id) = expr {
-        if let Some(src) = aliases.get(id) {
-            *id = *src;
-        }
+    if let Expr::LocalGet(id) = expr
+        && let Some(src) = aliases.get(id)
+    {
+        *id = *src;
     }
     walk_expr_children_mut(expr, &mut |e| rewrite_reads(e, aliases));
 }

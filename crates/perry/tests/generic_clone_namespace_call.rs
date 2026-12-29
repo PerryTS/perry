@@ -26,11 +26,10 @@ fn workspace_root() -> PathBuf {
 }
 
 fn profile() -> &'static str {
-    if cfg!(debug_assertions) {
-        "debug"
-    } else {
-        "release"
-    }
+    Path::new(env!("CARGO_BIN_EXE_perry"))
+        .parent()
+        .and_then(|dir| dir.file_name()?.to_str())
+        .expect("Perry binary directory")
 }
 
 fn runtime_dir() -> PathBuf {
@@ -75,9 +74,11 @@ fn ensure_runtime_archive() {
                 "-p",
                 "perry-stdlib-static",
             ]);
-            if profile() == "release" {
-                command.arg("--release");
-            }
+            let profile = profile();
+            command.args([
+                "--profile",
+                if profile == "debug" { "dev" } else { profile },
+            ]);
             if cfg!(windows) {
                 command.args(["--target", "x86_64-pc-windows-msvc"]);
             }

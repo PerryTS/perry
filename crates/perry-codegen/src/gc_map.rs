@@ -471,7 +471,7 @@ fn parse_block(lines: &[&str], word_width: usize) -> Result<RawBlock, String> {
             } else {
                 value as usize
             };
-            while align > 1 && bytes.len() % align != 0 {
+            while align > 1 && !bytes.len().is_multiple_of(align) {
                 bytes.push(0);
             }
             continue;
@@ -723,7 +723,7 @@ fn decode_v3(block: &RawBlock) -> Result<Vec<FunctionMap>, String> {
                     Some(start)
                         if start <= locations.len() && (locations.len() - start) % 2 == 0 =>
                     {
-                        for pair in locations[start..].chunks_exact(2) {
+                        for pair in locations[start..].as_chunks::<2>().0 {
                             let (base, derived) = (&pair[0], &pair[1]);
                             if !is_root_slot(base) || !is_root_slot(derived) {
                                 // A constant/register operand (e.g. a null
@@ -1736,7 +1736,6 @@ fn rewrite_stack_map(
 /// an empty `Ok`: "there were no roots" and "there was no map" must not be the
 /// same answer to a caller that is about to assert a root count is zero.
 #[cfg(all(test, feature = "llvm-inprocess"))]
-#[allow(clippy::type_complexity)]
 pub(crate) fn decode_stack_map_roots(
     asm: &str,
     target: &str,

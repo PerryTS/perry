@@ -380,15 +380,23 @@ fn numeric_array_to_bytes(arr: &[serde_json::Value]) -> Vec<u8> {
         .collect()
 }
 
+/// Read a function-valued option without the JSON round-trip (which drops
+/// functions). Mirrors the raw NaN-boxed field read in `agent.rs`.
+unsafe fn closure_field(obj_f64: f64, field: &str) -> i64 {
+    let value =
+        perry_ffi::object_field_by_name(perry_ffi::JsValue::from_bits(obj_f64.to_bits()), field);
+    crate::client_outgoing::callback_from_bits(value.bits() as i64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use perry_base64::Engine;
+    use perry_codec::base64::Engine;
     use serde_json::json;
 
     fn fixture(encoded: &str) -> Vec<u8> {
         let compact: String = encoded.split_whitespace().collect();
-        perry_base64::engine::general_purpose::STANDARD
+        perry_codec::base64::engine::general_purpose::STANDARD
             .decode(compact)
             .expect("checked-in TLS fixture is valid base64")
     }
@@ -633,12 +641,4 @@ mod tests {
         assert!(verify(vec![ca2], "example.com").is_err());
         assert!(verify(Vec::new(), "agent3").is_err());
     }
-}
-
-/// Read a function-valued option without the JSON round-trip (which drops
-/// functions). Mirrors the raw NaN-boxed field read in `agent.rs`.
-unsafe fn closure_field(obj_f64: f64, field: &str) -> i64 {
-    let value =
-        perry_ffi::object_field_by_name(perry_ffi::JsValue::from_bits(obj_f64.to_bits()), field);
-    crate::client_outgoing::callback_from_bits(value.bits() as i64)
 }

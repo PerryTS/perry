@@ -129,7 +129,7 @@ impl TemplateCell {
     /// The cell at `ptr`, when it is one: non-null, with a length that holds
     /// its fixed words.
     pub(crate) unsafe fn from_ptr(ptr: *const u64) -> Option<Self> {
-        if ptr.is_null() || (ptr as usize) % std::mem::align_of::<AtomicU64>() != 0 {
+        if ptr.is_null() || !(ptr as usize).is_multiple_of(std::mem::align_of::<AtomicU64>()) {
             return None;
         }
         let cell = TemplateCell(ptr as *const AtomicU64);
@@ -549,19 +549,19 @@ fn class_evaluation_object_impl(
 ) -> i64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let parent = scope.root_nanbox_f64(parent);
-    if let (Some(cell), Some((final_shape, fills, has_parent))) = (cell, template) {
-        if has_parent == (parent.get_nanbox_f64().to_bits() != crate::value::TAG_UNDEFINED) {
-            return unsafe {
-                class_object_in_template_shape(
-                    template_class_id,
-                    field_count,
-                    LayoutWord(final_shape),
-                    cell,
-                    fills,
-                    parent.get_nanbox_f64(),
-                )
-            } as i64;
-        }
+    if let (Some(cell), Some((final_shape, fills, has_parent))) = (cell, template)
+        && has_parent == (parent.get_nanbox_f64().to_bits() != crate::value::TAG_UNDEFINED)
+    {
+        return unsafe {
+            class_object_in_template_shape(
+                template_class_id,
+                field_count,
+                LayoutWord(final_shape),
+                cell,
+                fills,
+                parent.get_nanbox_f64(),
+            )
+        } as i64;
     }
     let obj = crate::object::js_object_alloc(template_class_id, field_count);
     // Named while still an ordinary object: an own-key add to a class object
@@ -1007,9 +1007,9 @@ pub(crate) unsafe fn prototype_from_template<'s>(
 ) -> Option<crate::gc::RuntimeHandle<'s>> {
     let cell = class_object_template_cell(class)?;
     let (field_count, final_shape, fills, proto_id) = cell.proto_template()?;
-    if crate::object::shapes::stable_declared_linked_proto_id(class_id, parent_proto)
-        != Some(proto_id)
-    {
+    // The prototype object is no instance of the class: its link has the
+    // class-less identity.
+    if crate::object::shapes::stable_function_link_identity(parent_proto) != Some(proto_id) {
         return None;
     }
     #[cfg(test)]
@@ -1018,7 +1018,10 @@ pub(crate) unsafe fn prototype_from_template<'s>(
     // returned, and a handle cannot outlive the scope that rooted it.
     let class = out.root_raw_mut_ptr(class);
     let parent = out.root_nanbox_u64(parent_proto);
-    let proto = out.root_raw_mut_ptr(crate::object::js_object_alloc(class_id, field_count));
+    let proto = out.root_raw_mut_ptr(crate::object::js_object_alloc(
+        crate::object::class_registry::holder_id(class_id),
+        field_count,
+    ));
     // The links `class_evaluation_prototype_value` makes, written into the
     // prototype's meta record directly: its evaluation (lexical owner) and its
     // [[Prototype]], whose identity the final shape already names.
@@ -1033,14 +1036,14 @@ pub(crate) unsafe fn prototype_from_template<'s>(
     let owner =
         class.with_const_ptr::<ObjectHeader, _>(|c| crate::value::js_nanbox_pointer(c as i64));
     let parent_bits = parent.get_nanbox_u64();
-    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).private_evaluation_brand) as *const u64);
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).private_evaluation_brand));
     (*meta).private_evaluation_brand = owner.to_bits();
     crate::gc::runtime_write_barrier_slot(
         meta as usize,
         &(*meta).private_evaluation_brand as *const u64 as usize,
         owner.to_bits(),
     );
-    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).prototype) as *const u64);
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).prototype));
     (*meta).prototype = parent_bits;
     crate::gc::runtime_write_barrier_slot(
         meta as usize,
@@ -1094,9 +1097,7 @@ pub(crate) unsafe fn record_prototype_template(
     if !cell.owned() || cell.get(W_CLASS_SETTLED) == 0 || cell.get(W_PROTO_SHAPE) != 0 {
         return;
     }
-    let Some(proto_id) =
-        crate::object::shapes::stable_declared_linked_proto_id(class_id, parent_proto)
-    else {
+    let Some(proto_id) = crate::object::shapes::stable_function_link_identity(parent_proto) else {
         return;
     };
     let Some(d) = crate::object::shapes::object_shape_descriptor(proto) else {
@@ -1188,7 +1189,7 @@ pub(crate) unsafe fn evaluation_chain_lost_method(
     {
         return false;
     }
-    let class_id = (*obj).class_id;
+    let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
     // The evaluation's class object names the template: `obj`'s own brand
     // (an evaluation prototype, or an instance of one evaluation).
     let template_cell =
@@ -1223,7 +1224,7 @@ pub(crate) unsafe fn evaluation_chain_lost_method(
             let proto = proto.as_pointer::<ObjectHeader>();
             if crate::value::addr_class::try_read_gc_header(proto as usize)
                 .is_some_and(|h| crate::gc_type_is_object!(h.obj_type))
-                && (*proto).class_id == class_id
+                && (*proto).class_id == crate::object::class_registry::holder_id(class_id)
                 && intact(proto)
             {
                 return false;
@@ -1233,18 +1234,16 @@ pub(crate) unsafe fn evaluation_chain_lost_method(
     let Some(name) = crate::string::header_str_checked(key) else {
         return false;
     };
-    if let (Some(cell), Some(facts), Some(template)) = (template_cell, template_facts, template) {
-        if let Some(slot) = crate::object::keys_find_slot_by_bytes_resolved(
+    if let (Some(cell), Some(facts), Some(template)) = (template_cell, template_facts, template)
+        && let Some(slot) = crate::object::keys_find_slot_by_bytes_resolved(
             template.keys_view(),
             template.logical_key_count,
             name.as_bytes(),
-        ) {
-            if (slot as usize) < facts.2
-                && matches!(cell.proto_fill(slot as usize), ProtoFill::Method(_))
-            {
-                return true;
-            }
-        }
+        )
+        && (slot as usize) < facts.2
+        && matches!(cell.proto_fill(slot as usize), ProtoFill::Method(_))
+    {
+        return true;
     }
     // Only an existing canonical holder can prove a template-chain method.
     // Building one would re-evaluate a user superclass prototype getter.
@@ -1352,7 +1351,7 @@ pub(crate) unsafe fn class_object_set_instance_layout(obj: *mut ObjectHeader, co
     class.with_mut_ptr::<ObjectHeader, _>(|obj| {
         class_object_add_internal(obj, key, f64::from_bits(crate::value::TAG_UNDEFINED), cell)
     });
-    class.with_mut_ptr::<ObjectHeader, _>(|obj| store(obj));
+    class.with_mut_ptr::<ObjectHeader, _>(store);
 }
 
 /// The ShapeId class object `obj` (template cell `cell`) names for its

@@ -14,7 +14,7 @@
 //! stem needs a gate obliging it to bring a witness. [`VERIFIED_BARRIER_STEMS`] is that
 //! obligation, made machine-readable:
 //!
-//! * `scripts/gc_store_site_inventory.py` (the `lint` gate) scans every call
+//! * `scripts/check/gc_store_site_inventory.py` (the `lint` gate) scans every call
 //!   to the stem-taking emitters, resolves each stem literal, and requires
 //!   set-equality with this table in BOTH directions — a new stem with no
 //!   witness fails lint, and a stale table entry fails lint.
@@ -69,7 +69,7 @@ use perry_hir::{
 };
 
 /// How a stem's barrier is gated, i.e. which emitter shape its witness must
-/// match. Parsed by `scripts/gc_store_site_inventory.py` — keep entries on the
+/// match. Parsed by `scripts/check/gc_store_site_inventory.py` — keep entries on the
 /// `("<stem>", StemKind::<Kind>)` single-line form.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum StemKind {
@@ -220,15 +220,15 @@ fn branch_into_exact(ir: &str, label: &str) -> Option<(String, String)> {
             continue;
         }
         let t = line.trim();
-        if t.starts_with("br i1 ") {
-            if let Some(pos) = t.find(&needle) {
-                let after = t.as_bytes().get(pos + needle.len());
-                if matches!(after, None | Some(b',') | Some(b' ')) {
-                    // TRUE target only: the text before the needle must not
-                    // already contain another label operand.
-                    if !t[..pos].contains("label %") {
-                        return Some((t.to_string(), current_body.join("\n")));
-                    }
+        if t.starts_with("br i1 ")
+            && let Some(pos) = t.find(&needle)
+        {
+            let after = t.as_bytes().get(pos + needle.len());
+            if matches!(after, None | Some(b',') | Some(b' ')) {
+                // TRUE target only: the text before the needle must not
+                // already contain another label operand.
+                if !t[..pos].contains("label %") {
+                    return Some((t.to_string(), current_body.join("\n")));
                 }
             }
         }
@@ -285,10 +285,8 @@ fn predecessors(ir: &str, label: &str) -> Vec<String> {
                 None | Some(b',') | Some(b' ') | Some(b']')
             )
         });
-        if names {
-            if let Some(c) = current {
-                preds.push(c.to_string());
-            }
+        if names && let Some(c) = current {
+            preds.push(c.to_string());
         }
     }
     preds
@@ -421,12 +419,12 @@ fn verify_gate_instance(
     check(&pred_body, &cond).map_err(|e| format!("{stem} gate into {label}: {e}"))?;
     let body =
         block_body_exact(ir, label).ok_or_else(|| format!("{stem}: block %{label} has no body"))?;
-    if let Some(call) = require_call {
-        if !body.contains(call) {
-            return Err(format!(
-                "{stem}: block %{label} no longer makes `{call}…)` — the barrier              work was deleted or moved out of its gated block:\n{body}"
-            ));
-        }
+    if let Some(call) = require_call
+        && !body.contains(call)
+    {
+        return Err(format!(
+            "{stem}: block %{label} no longer makes `{call}…)` — the barrier              work was deleted or moved out of its gated block:\n{body}"
+        ));
     }
     Ok(pred_body)
 }
@@ -543,17 +541,17 @@ fn verify_numeric_arms(
 /// - a marking arm, `<stem>.satb_numeric.<m>` (the value test's non-pointer
 ///   edge) or `<stem>.satb_scalar.<m>` (a value proven scalar: the arm
 ///   alone), branching on `@PERRY_GC_SATB_MARKING != 0`.
-/// A layout store's marking arm (`l2s`, `l2i`) enters its site instead
-/// (`<stem>.miss.<m>`, the complete store, whose runtime slot store logs the
-/// word it drops), so a stem whose every store is scalar has no bookkeeping
-/// block at all.
-/// A bookkeeping block entered from a `satb_numeric` arm must also be entered
-/// by the value test (a bypassed value test leaves the arm alone). The slot
-/// store sits in the block the call returns to, which every path reaches, and
-/// in no block that branches into the bookkeeping.
-/// An init stem (`l2b`, R-FIELD-HOLE: a from-birth field definition fills its
-/// birth hole) has no marking arm: its value gate's non-pointer edge goes to
-/// the store (`<stem>.gc_bookkeeping.done.<m>`).
+///   A layout store's marking arm (`l2s`, `l2i`) enters its site instead
+///   (`<stem>.miss.<m>`, the complete store, whose runtime slot store logs the
+///   word it drops), so a stem whose every store is scalar has no bookkeeping
+///   block at all.
+///   A bookkeeping block entered from a `satb_numeric` arm must also be entered
+///   by the value test (a bypassed value test leaves the arm alone). The slot
+///   store sits in the block the call returns to, which every path reaches, and
+///   in no block that branches into the bookkeeping.
+///   An init stem (`l2b`, R-FIELD-HOLE: a from-birth field definition fills its
+///   birth hole) has no marking arm: its value gate's non-pointer edge goes to
+///   the store (`<stem>.gc_bookkeeping.done.<m>`).
 fn verify_obligations_function(ir: &str, stem: &str) -> Result<(), String> {
     let book = all_numbered_labels(ir, &format!("{stem}.gc_bookkeeping."));
     let has_arms = ["satb_numeric.", "satb_scalar."]

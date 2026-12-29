@@ -81,26 +81,6 @@ impl GcSuppressScope {
     }
 }
 
-/// Tests only: the collection count when the last outermost
-/// [`GcSuppressScope`] closed, read BEFORE the check it owes runs. A window's
-/// test reads it to tell "collected inside the window" from "the owed check
-/// collected as the window closed".
-#[cfg(test)]
-pub(crate) mod window_exit_probe {
-    thread_local! {
-        pub(crate) static COLLECTIONS_AT_WINDOW_EXIT: std::cell::Cell<Option<u64>> =
-            const { std::cell::Cell::new(None) };
-        /// The collection count when the current outermost window opened.
-        pub(crate) static COLLECTIONS_AT_WINDOW_ENTRY: std::cell::Cell<u64> =
-            const { std::cell::Cell::new(0) };
-        /// Set when an outermost window closes with a count other than the
-        /// one it opened with: a collection ran INSIDE that window. A test
-        /// clears it, runs builds made of several windows, and reads it.
-        pub(crate) static WINDOW_SAW_COLLECTION: std::cell::Cell<bool> =
-            const { std::cell::Cell::new(false) };
-    }
-}
-
 impl Drop for GcSuppressScope {
     fn drop(&mut self) {
         if !self.was_suppressed {
@@ -139,4 +119,24 @@ fn run_owed_trigger_check() {
         return;
     }
     gc_check_trigger();
+}
+
+/// Tests only: the collection count when the last outermost
+/// [`GcSuppressScope`] closed, read BEFORE the check it owes runs. A window's
+/// test reads it to tell "collected inside the window" from "the owed check
+/// collected as the window closed".
+#[cfg(test)]
+pub(crate) mod window_exit_probe {
+    thread_local! {
+        pub(crate) static COLLECTIONS_AT_WINDOW_EXIT: std::cell::Cell<Option<u64>> =
+            const { std::cell::Cell::new(None) };
+        /// The collection count when the current outermost window opened.
+        pub(crate) static COLLECTIONS_AT_WINDOW_ENTRY: std::cell::Cell<u64> =
+            const { std::cell::Cell::new(0) };
+        /// Set when an outermost window closes with a count other than the
+        /// one it opened with: a collection ran INSIDE that window. A test
+        /// clears it, runs builds made of several windows, and reads it.
+        pub(crate) static WINDOW_SAW_COLLECTION: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+    }
 }

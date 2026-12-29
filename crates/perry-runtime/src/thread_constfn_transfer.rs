@@ -54,7 +54,7 @@ pub(super) unsafe fn restore(
         .infos
         .iter()
         .map(|i| static_shapes::ConstFnStaticEntry {
-            slot: i.slot as u32,
+            slot: i.slot,
             info: i.info as usize as *const crate::closure::JsFunctionInfo,
         })
         .collect();

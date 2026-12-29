@@ -172,14 +172,12 @@ pub(crate) fn numeric_get_properties(
             }
             if let Some(info) =
                 super::typed_abi::typed_f64_accessor_receiver_method_info(receiver, getter, classes)
-            {
-                if info
+                && info
                     .fields
                     .iter()
                     .all(|f| fact.numeric_fields.contains(&f.name))
-                {
-                    result.insert(property.clone());
-                }
+            {
+                result.insert(property.clone());
             }
         }
         // A setter-only descriptor also shadows an ancestor getter.

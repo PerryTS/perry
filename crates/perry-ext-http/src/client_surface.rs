@@ -105,13 +105,7 @@ pub unsafe extern "C" fn js_http_client_request_listener_count(
             None => return 0.0,
         };
         with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-            let explicit = req.listeners.get(&event).map(|v| v.len()).unwrap_or(0);
-            let implicit_response = if event == "response" && req.response_callback != 0 {
-                1
-            } else {
-                0
-            };
-            (explicit + implicit_response) as f64
+            req.listeners.get(&event).map_or(0, Vec::len) as f64
         })
         .unwrap_or(0.0)
     }
@@ -181,10 +175,10 @@ pub extern "C" fn js_http_response_headers(handle: Handle) -> f64 {
     with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {
         out = build_response_headers_object(&res.headers);
     });
-    if out.to_bits() == TAG_UNDEFINED {
-        if let Some(server_out) = server_incoming_property(handle, "headers") {
-            return server_out;
-        }
+    if out.to_bits() == TAG_UNDEFINED
+        && let Some(server_out) = server_incoming_property(handle, "headers")
+    {
+        return server_out;
     }
     out
 }
@@ -199,10 +193,10 @@ pub extern "C" fn js_http_response_trailers(handle: Handle) -> f64 {
     with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {
         out = build_response_headers_object(&res.trailers);
     });
-    if out.to_bits() == TAG_UNDEFINED {
-        if let Some(server_out) = server_incoming_property(handle, "trailers") {
-            return server_out;
-        }
+    if out.to_bits() == TAG_UNDEFINED
+        && let Some(server_out) = server_incoming_property(handle, "trailers")
+    {
+        return server_out;
     }
     out
 }
@@ -262,10 +256,10 @@ pub extern "C" fn js_http_response_raw_headers(handle: Handle) -> f64 {
     with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {
         out = crate::response_headers::build_raw_headers_array(&res.headers);
     });
-    if out.to_bits() == TAG_UNDEFINED {
-        if let Some(server_out) = server_incoming_property(handle, "rawHeaders") {
-            return server_out;
-        }
+    if out.to_bits() == TAG_UNDEFINED
+        && let Some(server_out) = server_incoming_property(handle, "rawHeaders")
+    {
+        return server_out;
     }
     out
 }

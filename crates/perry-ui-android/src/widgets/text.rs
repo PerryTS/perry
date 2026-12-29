@@ -243,28 +243,26 @@ pub fn set_decoration(handle: i64, decoration: i64) {
                 jni::jni_str!("getPaint"),
                 jni::jni_sig!("()Landroid/text/TextPaint;"),
                 &[],
-            ) {
-                if let Ok(paint_obj) = paint_val.l() {
-                    if !paint_obj.is_null() {
-                        let flag: i32 = match decoration {
-                            1 => 8,
-                            2 => 16,
-                            _ => 0,
-                        };
-                        let _ = env.call_method(
-                            &paint_obj,
-                            jni::jni_str!("setFlags"),
-                            jni::jni_sig!("(I)V"),
-                            &[JValue::Int(flag)],
-                        );
-                        let _ = env.call_method(
-                            view_ref.as_obj(),
-                            jni::jni_str!("invalidate"),
-                            jni::jni_sig!("()V"),
-                            &[],
-                        );
-                    }
-                }
+            ) && let Ok(paint_obj) = paint_val.l()
+                && !paint_obj.is_null()
+            {
+                let flag: i32 = match decoration {
+                    1 => 8,
+                    2 => 16,
+                    _ => 0,
+                };
+                let _ = env.call_method(
+                    &paint_obj,
+                    jni::jni_str!("setFlags"),
+                    jni::jni_sig!("(I)V"),
+                    &[JValue::Int(flag)],
+                );
+                let _ = env.call_method(
+                    view_ref.as_obj(),
+                    jni::jni_str!("invalidate"),
+                    jni::jni_sig!("()V"),
+                    &[],
+                );
             }
             unsafe {
                 let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());

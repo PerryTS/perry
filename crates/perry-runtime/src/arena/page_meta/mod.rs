@@ -82,8 +82,11 @@ struct PageGenerationRange {
 }
 
 impl PageGenerationRange {
+    #[cfg_attr(
+        all(target_os = "linux", not(test)),
+        allow(dead_code, reason = "Linux classifies by its reservation")
+    )]
     #[inline]
-    #[allow(dead_code)] // retired page-class cache; its hot-TLS slot goes with it
     fn contains(self, addr: usize) -> bool {
         addr >= self.base && addr < self.end
     }
@@ -96,8 +99,8 @@ enum PageGenerationSlot {
 }
 
 impl PageGenerationSlot {
+    #[cfg(any(not(target_os = "linux"), test))]
     #[inline]
-    #[allow(dead_code)] // retired page-class cache; its hot-TLS slot goes with it
     fn find(&self, addr: usize) -> Option<PageGenerationRange> {
         match self {
             PageGenerationSlot::Single(range) => range.contains(addr).then_some(*range),
@@ -123,48 +126,6 @@ impl PageGenerationSlot {
         }
     }
 }
-
-#[derive(Clone, Copy)]
-#[allow(dead_code)] // retired page-class cache; its hot-TLS slot goes with it
-struct PageGenerationCache {
-    key: usize,
-    range: PageGenerationRange,
-    valid: bool,
-}
-
-impl PageGenerationCache {
-    const fn empty() -> Self {
-        Self {
-            key: 0,
-            range: PageGenerationRange {
-                base: 0,
-                end: 0,
-                generation: HeapGeneration::Unknown,
-                space: HeapSpace::Unknown,
-                object_starts: std::ptr::null_mut(),
-                large_storage: false,
-            },
-            valid: false,
-        }
-    }
-}
-
-/// Ways in the [`PageGenerationCacheSet`] below.
-///
-/// #7469: this was a **one**-entry cache, and the write barrier classifies at
-/// least two unrelated addresses per store — the child being written and the
-/// object being written into. On `churn.ts` those live in different 1 MiB
-/// generation classes, so consecutive classifications evicted each other and
-/// the "cache" missed on essentially every call: 71 self samples in the
-/// authoritative map lookup that the cache exists to avoid. Four ways covers
-/// the barrier's working set (child, parent, array payload, header) with room
-/// to spare; it is still a fixed-size array probed linearly, so a hit is a few
-/// compares off one cache line.
-// Four ways, measured: widening to 16 removed the 1.5% of misses the ECS
-// command path took (`classify_heap_generation_uncached`) but the longer
-// linear scan cost every barrier and array-receiver classification more than
-// that — an 8.6% regression on the same row (0/7 pairs). Keep the scan short.
-const PAGE_GENERATION_CACHE_WAYS: usize = 4;
 
 mod local;
 pub(crate) use local::page_generations_hot_addr;
@@ -302,8 +263,8 @@ fn hot_page_generation_cache() -> *mut PageGenerationCacheSet {
 }
 
 /// [`PAGE_GENERATIONS`] without a TLS resolution — see `crate::tls_hot`.
+#[cfg(any(not(target_os = "linux"), test))]
 #[inline(always)]
-#[allow(dead_code)] // retired page-class cache; its hot-TLS slot goes with it
 fn hot_page_generations() -> &'static RefCell<PageGenerationMap> {
     // SAFETY: as above, paired with `page_generations_hot_addr`.
     unsafe { &*(crate::tls_hot::hot().page_generations as *const RefCell<PageGenerationMap>) }
@@ -927,7 +888,6 @@ pub(crate) fn unregister_block_generation(base: usize, size: usize) {
 /// call paid its own `_tlv_get_addr`. Out-of-lining the miss lets the hit arm
 /// inline, and LLVM then CSEs the one remaining hot-TLS resolution across
 /// every classification in the barrier.
-
 #[cfg(any(not(target_os = "linux"), test))]
 #[inline(always)]
 fn legacy_classify_heap_generation(addr: usize) -> HeapGeneration {
@@ -954,7 +914,6 @@ fn legacy_classify_heap_generation(addr: usize) -> HeapGeneration {
 /// across registrations). A whole arena block is registered as one range, so
 /// this answers "what generation is this block" without classifying each
 /// object on it.
-
 #[cfg(any(not(target_os = "linux"), test))]
 fn legacy_uniform_heap_generation(base: usize, end: usize) -> Option<HeapGeneration> {
     if base == 0 || end <= base {
@@ -1013,7 +972,6 @@ pub(crate) fn classify_heap_space(addr: usize) -> HeapSpace {
 /// the cache base. This one is the copying minor's inner loop —
 /// `CopyingPointerSet::classify_arena` calls it once per visited slot — so on a
 /// promotion-heavy cycle it runs millions of times per collection.
-
 #[cfg(any(not(target_os = "linux"), test))]
 #[inline(always)]
 fn legacy_classify_heap_space_in_range(addr: usize) -> Option<(HeapSpace, usize, *mut u64)> {

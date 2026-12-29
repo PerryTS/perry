@@ -128,7 +128,7 @@ pub unsafe extern "C" fn perry_set_wake_callback(
     // Order matters: store the context first so any racing notifier that
     // observes the new cb pointer also sees a fresh ctx.
     WAKE_CONTEXT.store(ctx, Ordering::Release);
-    let cb_ptr = cb.map(|f| f as *mut ()).unwrap_or(std::ptr::null_mut());
+    let cb_ptr = cb.map(|f| f as *mut ()).unwrap_or_default();
     WAKE_CALLBACK.store(cb_ptr, Ordering::Release);
 }
 
@@ -440,7 +440,7 @@ pub fn shutdown_wait_driver() {
     {
         // Names the driver so a loop-stats run can prove which one it
         // measured. Only one is left on wasm now that the tokio-vs-turnloop
-        // A/B arm is gone, but the line stays: `turnloop_p0_loop_stats.py`
+        // A/B arm is gone, but the line stays: `turnloop_loop_stats.py`
         // parses it, and a driver named in the output is what makes a run's
         // subject checkable rather than assumed.
         static PRINTED: AtomicBool = AtomicBool::new(false);

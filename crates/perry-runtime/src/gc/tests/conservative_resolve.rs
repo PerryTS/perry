@@ -31,7 +31,7 @@ unsafe fn plant_population() -> Vec<usize> {
     let mut planted = Vec::new();
     for i in 0..9000usize {
         let payload = match i % 7 {
-            0 | 1 | 2 => 0,
+            0..=2 => 0,
             3 => 8,
             4 => 13,
             5 => 40,

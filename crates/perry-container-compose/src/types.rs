@@ -188,7 +188,7 @@ pub struct ComposeServiceVolumeImage {
 #[serde(untagged)]
 pub enum VolumeEntry {
     Short(String),
-    Long(ComposeServiceVolume),
+    Long(Box<ComposeServiceVolume>),
 }
 
 impl VolumeEntry {
@@ -287,7 +287,7 @@ impl ServiceNetworks {
 #[serde(untagged)]
 pub enum BuildSpec {
     Context(String),
-    Config(ComposeServiceBuild),
+    Config(Box<ComposeServiceBuild>),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -335,7 +335,7 @@ impl BuildSpec {
                 containerfile: None,
                 ..Default::default()
             },
-            BuildSpec::Config(b) => b.clone(),
+            BuildSpec::Config(b) => b.as_ref().clone(),
         }
     }
 }
@@ -567,13 +567,13 @@ impl ComposeService {
             .as_deref()
             .unwrap_or(&[])
             .iter()
-            .filter_map(|v| {
+            .map(|v| {
                 // Try to parse as VolumeEntry (short or long)
                 if let Ok(short) = serde_yaml::from_value::<VolumeEntry>(v.clone()) {
-                    return Some(short.to_string_form());
+                    return short.to_string_form();
                 }
                 // Fallback: string representation
-                Some(yaml_value_to_str(v))
+                yaml_value_to_str(v)
             })
             .collect()
     }

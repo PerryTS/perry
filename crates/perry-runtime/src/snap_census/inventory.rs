@@ -18,7 +18,7 @@
 //!   program), `realm` (a cell born by the runtime), `image` (linker-owned
 //!   immutable data), `tls` (the TLS block), `static` (elsewhere in the
 //!   binary), `malloc` (a pointer-shaped value outside all of those) or
-//!   `scalar`. Symbols are attached offline (`scripts/snap_inputs/check_inv.py`);
+//!   `scalar`. The rows carry addresses, not symbols;
 //! - `#total ...` lines with the sums;
 //! - with `PERRY_SNAP_INVENTORY_LIVE=1`: a reachability mark from the roots
 //!   the collector's full trace reads (stack maps, module globals, runtime

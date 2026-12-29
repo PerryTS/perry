@@ -173,10 +173,10 @@ fn run(cli: &Cli) -> Result<i32> {
 
     for ex in examples {
         let rel = pathdiff(&examples_dir, &ex.path);
-        if let Some(f) = &cli.filter {
-            if !rel.contains(f) {
-                continue;
-            }
+        if let Some(f) = &cli.filter
+            && !rel.contains(f)
+        {
+            continue;
         }
         if cli.filter_exclude.iter().any(|f| rel.contains(f)) {
             continue;
@@ -199,12 +199,14 @@ fn run(cli: &Cli) -> Result<i32> {
                 let mut report = run_one(
                     &ex,
                     &rel,
-                    &examples_dir,
-                    &perry_bin,
-                    &out_dir,
-                    cli.no_compile,
-                    host,
-                    cli.bless,
+                    &Run {
+                        examples_dir: &examples_dir,
+                        perry_bin: &perry_bin,
+                        out_dir: &out_dir,
+                        no_compile: cli.no_compile,
+                        host,
+                        bless: cli.bless,
+                    },
                 );
                 report.duration_ms = started.elapsed().as_millis();
                 if cli.verbose {
@@ -511,16 +513,25 @@ fn read_banner(path: &Path) -> Result<Banner> {
     Ok(b)
 }
 
-fn run_one(
-    ex: &Example,
-    rel: &str,
-    examples_dir: &Path,
-    perry_bin: &Path,
-    out_dir: &Path,
+/// What every example of one invocation shares.
+struct Run<'a> {
+    examples_dir: &'a Path,
+    perry_bin: &'a Path,
+    out_dir: &'a Path,
     no_compile: bool,
     host: &'static str,
     bless: bool,
-) -> ExampleReport {
+}
+
+fn run_one(ex: &Example, rel: &str, run: &Run<'_>) -> ExampleReport {
+    let &Run {
+        examples_dir,
+        perry_bin,
+        out_dir,
+        no_compile,
+        host,
+        bless,
+    } = run;
     let stem = safe_stem(rel);
     let bin_path = out_dir.join(if cfg!(windows) {
         format!("{stem}.exe")
@@ -528,16 +539,14 @@ fn run_one(
         stem.clone()
     });
 
-    if !no_compile {
-        if let Err(e) = compile(perry_bin, ex, &bin_path) {
-            return ExampleReport {
-                file: rel.to_string(),
-                kind: ex.kind,
-                status: Status::CompileFail,
-                detail: trim_detail(&e.to_string()),
-                duration_ms: 0,
-            };
-        }
+    if !no_compile && let Err(e) = compile(perry_bin, ex, &bin_path) {
+        return ExampleReport {
+            file: rel.to_string(),
+            kind: ex.kind,
+            status: Status::CompileFail,
+            detail: trim_detail(&e.to_string()),
+            duration_ms: 0,
+        };
     }
 
     // `// run: false` — compile-only examples (servers that bind ports,

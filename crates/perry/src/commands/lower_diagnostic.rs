@@ -28,27 +28,38 @@ pub fn lower_error_to_diagnostic(
     file_id: FileId,
     filename: &str,
 ) -> Diagnostic {
-    let (message, span) =
+    let (code, message, span) =
         if let Some(lower_err) = err.downcast_ref::<perry_hir::error::LowerError>() {
             let span = match lower_err.span {
-                Some(swc_span) => Span::new(file_id, swc_span.lo.0, swc_span.hi.0),
+                Some(swc_span) => source_span(file_id, swc_span),
                 None => Span::DUMMY,
             };
-            (lower_err.message.clone(), span)
+            let message = lower_err.message.clone();
+            (DiagnosticCode::UnsupportedFeature, message, span)
+        } else if let Some(syntax) = err.downcast_ref::<perry_parser::SyntaxFailure>() {
+            let span = source_span(file_id, syntax.span);
+            (DiagnosticCode::ParseError, syntax.message.clone(), span)
         } else {
             // No span info — prefix the filename so the user at least knows
             // which file produced the error.
-            (format!("{}: {}", filename, err), Span::DUMMY)
+            let message = format!("{}: {}", filename, err);
+            (DiagnosticCode::UnsupportedFeature, message, Span::DUMMY)
         };
 
-    let mut builder = Diagnostic::error(DiagnosticCode::UnsupportedFeature, message);
+    let mut builder = Diagnostic::error(code, message);
     if !span.is_dummy() {
         builder = builder.with_span(span);
     }
     builder.build()
 }
 
-/// Render a lowering error as a full terminal diagnostic string for the
+/// The span of a file parsed alone. SWC counts its bytes from 1.
+pub fn source_span(file_id: FileId, span: swc_common::Span) -> Span {
+    let offset = |at: swc_common::BytePos| at.0.saturating_sub(1);
+    Span::new(file_id, offset(span.lo), offset(span.hi))
+}
+
+/// Render a lowering or syntax error as a full terminal diagnostic string for the
 /// `compile` path (#5249).
 ///
 /// `compile` lowers each module where only that module's `source` text is in
@@ -69,9 +80,10 @@ pub fn render_compile_lower_error(
     filename: &str,
     source: &str,
 ) -> Option<String> {
-    let lower_err = err.downcast_ref::<perry_hir::error::LowerError>()?;
     // Only take over rendering when there's a span to point at.
-    lower_err.span?;
+    if !err.is::<perry_parser::SyntaxFailure>() {
+        err.downcast_ref::<perry_hir::error::LowerError>()?.span?;
+    }
 
     let mut cache = SourceCache::new();
     let file_id = cache.add_file(filename, source.to_string());
@@ -115,7 +127,7 @@ mod tests {
             "missing header: {rendered}"
         );
         assert!(
-            rendered.contains("t.ts:1:11"),
+            rendered.contains("t.ts:1:10"),
             "missing location: {rendered}"
         );
         assert!(
@@ -123,6 +135,20 @@ mod tests {
             "missing snippet: {rendered}"
         );
         assert!(rendered.contains('^'), "missing underline: {rendered}");
+    }
+
+    #[test]
+    fn a_syntax_error_names_its_line_and_what_was_expected() {
+        let source = "const a = 1;\nfunction f( {\n  return a;\n}\n";
+        let err = perry_parser::parse_typescript(source, "t.ts").unwrap_err();
+        let rendered = render_compile_lower_error(&err, "t.ts", source).unwrap();
+        for part in [
+            "error[P001]: Expected ',', got 'ident'",
+            "t.ts:3:10",
+            "  return a;",
+        ] {
+            assert!(rendered.contains(part), "{rendered}");
+        }
     }
 
     #[test]

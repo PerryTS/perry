@@ -22,7 +22,7 @@ pub fn remote_build_and_launch(
         auto_register_license, create_project_tarball_with_filters, load_config, save_config,
     };
     use crate::terminal_progress::ProgressBar;
-    use perry_base64::Engine;
+    use perry_codec::base64::Engine;
     use perry_http_client::ws::Message;
     use perry_http_client::{Form, Request, WebSocket};
     use serde::Deserialize;
@@ -162,7 +162,7 @@ pub fn remote_build_and_launch(
         std::io::stdout().flush().ok();
     }
 
-    let tarball_b64 = perry_base64::engine::general_purpose::STANDARD.encode(&tarball);
+    let tarball_b64 = perry_codec::base64::engine::general_purpose::STANDARD.encode(&tarball);
 
     // `reqwest::Client::new()` had no timeout here and a remote build upload is
     // a whole project tarball, so the budget is generous rather than default.
@@ -174,7 +174,7 @@ pub fn remote_build_and_launch(
         .text("tarball_b64", tarball_b64);
 
     let resp = client
-        .post_form(&format!("{server_url}/api/v1/build"), form)
+        .post_form(format!("{server_url}/api/v1/build"), form)
         .context("Failed to connect to build server")?;
 
     if !resp.is_success() {
@@ -341,10 +341,10 @@ pub fn remote_build_and_launch(
                 }
             }
             ServerMsg::Log { line, stream, .. } => {
-                if let Some(ref pb) = pb {
-                    if stream == "stderr" {
-                        pb.println(format!("    {}", style(&line).dim()));
-                    }
+                if let Some(ref pb) = pb
+                    && stream == "stderr"
+                {
+                    pb.println(format!("    {}", style(&line).dim()));
                 }
             }
             ServerMsg::Progress { percent, .. } => {
@@ -435,7 +435,7 @@ pub fn remote_build_and_launch(
                     || b == b'\n'
                     || b == b'\r'
             }) {
-            perry_base64::engine::general_purpose::STANDARD
+            perry_codec::base64::engine::general_purpose::STANDARD
                 .decode(&bytes)
                 .unwrap_or(bytes)
         } else {
@@ -602,31 +602,27 @@ pub fn embed_app_icon(app_dir: &Path, project_root: &Path) {
 pub fn find_icon_source(project_root: &Path) -> Option<PathBuf> {
     // Check perry.toml [project].icons.source
     let toml_path = project_root.join("perry.toml");
-    if let Ok(content) = std::fs::read_to_string(&toml_path) {
-        if let Ok(config) = toml::from_str::<toml::Value>(&content) {
-            if let Some(source) = config
-                .get("project")
-                .and_then(|p| p.get("icons"))
-                .and_then(|i| i.get("source"))
-                .and_then(|s| s.as_str())
-            {
-                return Some(project_root.join(source));
-            }
-        }
+    if let Ok(content) = std::fs::read_to_string(&toml_path)
+        && let Ok(config) = toml::from_str::<toml::Value>(&content)
+        && let Some(source) = config
+            .get("project")
+            .and_then(|p| p.get("icons"))
+            .and_then(|i| i.get("source"))
+            .and_then(|s| s.as_str())
+    {
+        return Some(project_root.join(source));
     }
 
     // Check package.json perry.icon
     let pkg_path = project_root.join("package.json");
-    if let Ok(content) = std::fs::read_to_string(&pkg_path) {
-        if let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&content) {
-            if let Some(icon) = pkg
-                .get("perry")
-                .and_then(|p| p.get("icon"))
-                .and_then(|i| i.as_str())
-            {
-                return Some(project_root.join(icon));
-            }
-        }
+    if let Ok(content) = std::fs::read_to_string(&pkg_path)
+        && let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&content)
+        && let Some(icon) = pkg
+            .get("perry")
+            .and_then(|p| p.get("icon"))
+            .and_then(|i| i.as_str())
+    {
+        return Some(project_root.join(icon));
     }
 
     None

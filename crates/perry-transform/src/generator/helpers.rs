@@ -29,10 +29,11 @@ pub fn initialize_tdz_lets_in_stmts(
     }
     for stmt in stmts.iter_mut() {
         walk_hoisting_scope_mut(stmt, &mut |stmt| {
-            if let Stmt::Let { id, init, .. } = stmt {
-                if init.is_none() && tdz_ids.contains(id) {
-                    *init = Some(Expr::Undefined);
-                }
+            if let Stmt::Let { id, init, .. } = stmt
+                && init.is_none()
+                && tdz_ids.contains(id)
+            {
+                *init = Some(Expr::Undefined);
             }
         });
     }
@@ -114,11 +115,10 @@ pub fn rewrite_hoisted_lets_in_stmt(
         init: Some(init_expr),
         ..
     } = stmt
+        && hoisted_ids.contains(id)
     {
-        if hoisted_ids.contains(id) {
-            *stmt = Stmt::Expr(Expr::LocalSet(*id, Box::new(init_expr.clone())));
-            return;
-        }
+        *stmt = Stmt::Expr(Expr::LocalSet(*id, Box::new(init_expr.clone())));
+        return;
     }
     match stmt {
         Stmt::If {

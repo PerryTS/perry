@@ -108,10 +108,9 @@ pub(super) fn captures(module: &Module, refs: &Refs, out: &mut ModuleExports) {
                 fallback: Some(f),
                 ..
             } = v.as_ref()
+                && local(f) == Some(*id)
             {
-                if local(f) == Some(*id) {
-                    ctor.insert(*id, (class_name.clone(), *index));
-                }
+                ctor.insert(*id, (class_name.clone(), *index));
             }
         }
         _ => {}

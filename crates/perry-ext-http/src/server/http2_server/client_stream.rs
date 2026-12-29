@@ -175,10 +175,10 @@ pub(crate) fn grant(handle: i64) {
     let wants = |reader: &request::IncomingMessage| {
         (state.client || reader.pulled) && reader.wants_more(READ_AHEAD)
     };
-    if request::message(exchange.request).is_none_or(wants) {
-        if let Some((target, id)) = turnloop_target_of_stream(handle) {
-            wire::grant_stream(target, id);
-        }
+    if request::message(exchange.request).is_none_or(wants)
+        && let Some((target, id)) = turnloop_target_of_stream(handle)
+    {
+        wire::grant_stream(target, id);
     }
 }
 

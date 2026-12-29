@@ -652,11 +652,12 @@ impl<'a> Proof<'a> {
                     // escape. Its generated `module = __cjs_module` alias
                     // installs require for open programs; this is not a user
                     // publication of that function into an unknown object.
-                    if name == "module" && self.module.is_commonjs_wrap() {
-                        if let Expr::LocalGet(record) = e {
-                            self.record_locals.insert(*id);
-                            self.record_locals.insert(*record);
-                        }
+                    if name == "module"
+                        && self.module.is_commonjs_wrap()
+                        && let Expr::LocalGet(record) = e
+                    {
+                        self.record_locals.insert(*id);
+                        self.record_locals.insert(*record);
                     }
                     let v = self.expr(e, f);
                     self.local(*id, v.clone());
@@ -857,17 +858,16 @@ impl PropertyOrigins<'_> {
         // cursor. Every reaching value still proves its property spelling:
         // numbers and undefined cannot name a native instance API. Unknown
         // assignments or escaped function parameters prevent this proof.
-        if let Expr::IndexGet { index, .. } | Expr::RegionOut { index, .. } = expr {
-            if let Expr::LocalGet(id) = index.as_ref() {
-                if self.0.locals.get(id).is_some_and(|value| {
-                    !value.is_empty()
-                        && value
-                            .iter()
-                            .all(|origin| matches!(origin, Origin::Numeric | Origin::Undefined))
-                }) {
-                    return true;
-                }
-            }
+        if let Expr::IndexGet { index, .. } | Expr::RegionOut { index, .. } = expr
+            && let Expr::LocalGet(id) = index.as_ref()
+            && self.0.locals.get(id).is_some_and(|value| {
+                !value.is_empty()
+                    && value
+                        .iter()
+                        .all(|origin| matches!(origin, Origin::Numeric | Origin::Undefined))
+            })
+        {
+            return true;
         }
         self.0
             .property_receivers

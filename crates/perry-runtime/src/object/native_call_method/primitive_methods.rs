@@ -61,7 +61,6 @@ pub(crate) unsafe fn class_value_method_call(
 /// The class-constructor arm of the method tower: `C.m(args)` on a class
 /// value (its function object, routed here by the function-shape arm, or the
 /// legacy INT32 / `C.prototype` immediate from `dispatch_primitive`).
-#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 unsafe fn class_receiver_arm(
     class_id: u32,
@@ -205,23 +204,22 @@ pub(super) unsafe fn dispatch_primitive(
 
     // A flagged `C.prototype` reference; constructor function objects arrive
     // through `class_value_method_call`. INT32 numbers use primitive methods.
-    if (object.to_bits() >> 48) == 0x7FFE {
-        if let Some(class_id) = crate::object::class_value::class_ref_word(object.to_bits()) {
-            if let Some(r) = class_receiver_arm(
-                class_id,
-                root_scope,
-                object_handle,
-                arg_handles,
-                object,
-                method_name,
-                method_name_ptr,
-                method_name_len,
-                args_ptr,
-                args_len,
-            ) {
-                return Some(r);
-            }
-        }
+    if (object.to_bits() >> 48) == 0x7FFE
+        && let Some(class_id) = crate::object::class_value::class_ref_word(object.to_bits())
+        && let Some(r) = class_receiver_arm(
+            class_id,
+            root_scope,
+            object_handle,
+            arg_handles,
+            object,
+            method_name,
+            method_name_ptr,
+            method_name_len,
+            args_ptr,
+            args_len,
+        )
+    {
+        return Some(r);
     }
 
     if method_name == "toString" && jsval.is_pointer() {
@@ -336,11 +334,11 @@ pub(super) unsafe fn dispatch_primitive(
                         } else {
                             None
                         };
-                        if let Some(r) = radix_arg {
-                            if !JSValue::from_bits(r.to_bits()).is_undefined() {
-                                let str_ptr = crate::value::js_jsvalue_to_string_radix(object, r);
-                                return Some(f64::from_bits(JSValue::string_ptr(str_ptr).bits()));
-                            }
+                        if let Some(r) = radix_arg
+                            && !JSValue::from_bits(r.to_bits()).is_undefined()
+                        {
+                            let str_ptr = crate::value::js_jsvalue_to_string_radix(object, r);
+                            return Some(f64::from_bits(JSValue::string_ptr(str_ptr).bits()));
                         }
                         let str_ptr = crate::string::js_number_to_string(n);
                         return Some(f64::from_bits(JSValue::string_ptr(str_ptr).bits()));
@@ -404,7 +402,7 @@ pub(super) unsafe fn dispatch_primitive(
     // when the method actually resolves in the static chain, so an own
     // function-valued static field still falls through to the generic path.
     if crate::object::class_registry::is_class_object_value(object) {
-        let class_id = crate::object::js_object_get_class_id(jsval.as_pointer::<ObjectHeader>());
+        let class_id = crate::object::object_member_class_id(jsval.as_pointer::<ObjectHeader>());
         if class_id != 0
             && unsafe {
                 crate::object::class_object_registry_serves_static(
@@ -557,19 +555,17 @@ pub(super) unsafe fn dispatch_primitive(
             super::exotic_expando::ExoticKind::Date,
             method_name,
             object,
-        ) {
-            if (v.to_bits() & crate::value::TAG_MASK) == crate::value::POINTER_TAG
-                && crate::closure::is_closure_ptr((v.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize)
-            {
-                let result = crate::closure::native_call_value_this(
-                    v,
-                    // Re-read: the own-property read above can run a getter.
-                    crate::closure::JsThis::from_f64(object_handle.get_nanbox_f64()),
-                    args_ptr,
-                    args_len,
-                );
-                return Some(result);
-            }
+        ) && (v.to_bits() & crate::value::TAG_MASK) == crate::value::POINTER_TAG
+            && crate::closure::is_closure_ptr((v.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize)
+        {
+            let result = crate::closure::native_call_value_this(
+                v,
+                // Re-read: the own-property read above can run a getter.
+                crate::closure::JsThis::from_f64(object_handle.get_nanbox_f64()),
+                args_ptr,
+                args_len,
+            );
+            return Some(result);
         }
         // The cell's own [[Prototype]], not the realm's `Date.prototype`: an
         // instance of `class D extends Date` links `D.prototype`, whose methods

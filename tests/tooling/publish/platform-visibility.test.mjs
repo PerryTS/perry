@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { platformPackages, waitForPlatforms } from "../../../scripts/publish/platform-visibility.mjs";
+import { platformPackages, waitForPlatforms } from "../../../scripts/release/publish/platform-visibility.mjs";
 
 const a = { name: "@perryts/perry-a", version: "1", sha1: "a".repeat(40) };
 const b = { ...a, name: "@perryts/perry-b" };

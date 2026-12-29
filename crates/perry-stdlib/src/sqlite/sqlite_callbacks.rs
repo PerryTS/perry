@@ -2,7 +2,7 @@
 //! functions and aggregates (class S), and for `applyChangeset`'s
 //! `filter` / `onConflict` (class C).
 //!
-//! Rules (docs/native-payload-pattern.md, "Families whose native side calls
+//! Rules (docs/src/internals/native-payload-families.md, "Families whose native side calls
 //! JS"): a trampoline never throws and never calls a throwing helper. It
 //! finds its owner with `link_owner` (no JS once the database is closing,
 //! closed or finalizing), reads the callback from the owner's `callbacks`
@@ -45,8 +45,8 @@ unsafe fn array_element(array: f64, index: u32) -> f64 {
 fn range_error_value(message: &str) -> perry_runtime::error::CoreError {
     let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
     perry_runtime::node_submodules::register_error_code_pub(msg, "ERR_OUT_OF_RANGE");
-    let err = perry_runtime::error::CoreError::range_error(msg);
-    err
+
+    perry_runtime::error::CoreError::range_error(msg)
 }
 
 fn plain_type_error_value(message: &str) -> f64 {
@@ -242,10 +242,10 @@ unsafe fn c_string_arg(scope: &RuntimeHandleScope, ptr: *const c_char) -> f64 {
 /// Mark the owner (looked up now: the GC may move it) as inside its
 /// authorizer callback.
 unsafe fn set_in_authorizer(target: Target, on: bool) {
-    if let Some(owner) = target.owner() {
-        if let Ok(db) = native_payload::payload_mut::<NodeDb>(owner, &DB_FAMILY) {
-            db.in_authorizer = on;
-        }
+    if let Some(owner) = target.owner()
+        && let Ok(db) = native_payload::payload_mut::<NodeDb>(owner, &DB_FAMILY)
+    {
+        db.in_authorizer = on;
     }
 }
 
@@ -398,10 +398,10 @@ unsafe fn agg_slot(ctx: *mut ffi::sqlite3_context, target: Target) -> Result<u32
 
 unsafe fn agg_release(ctx: *mut ffi::sqlite3_context, target: Target, slot: u32) {
     agg_set(target, slot, undefined_f64());
-    if let Some(owner) = target.owner() {
-        if let Ok(db) = native_payload::payload_mut::<NodeDb>(owner, &DB_FAMILY) {
-            db.agg_free.push(slot);
-        }
+    if let Some(owner) = target.owner()
+        && let Ok(db) = native_payload::payload_mut::<NodeDb>(owner, &DB_FAMILY)
+    {
+        db.agg_free.push(slot);
     }
     let context = ffi::sqlite3_aggregate_context(ctx, 0) as *mut u32;
     if !context.is_null() {

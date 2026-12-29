@@ -73,8 +73,7 @@ pub(super) unsafe fn allocate(
     name: &crate::gc::RuntimeHandle<'_>,
     length: u64,
 ) -> *mut ClosureHeader {
-    let bound = js_closure_alloc(resolved.info, super::bound::BOUND_FUNCTION_CAPTURES + 1)
-        as *mut ClosureHeader;
+    let bound = js_closure_alloc(resolved.info, super::bound::BOUND_FUNCTION_CAPTURES + 1);
     // The allocation may move all three roots. Read them only afterwards.
     let target = target.get_nanbox_f64().to_bits();
     let operand = operand.get_nanbox_f64().to_bits();

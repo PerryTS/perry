@@ -46,12 +46,11 @@ pub(super) fn next_deadline(now: Instant) -> Instant {
     // own clock read. Anchor it to a clock read taken AFTER it returned, so the
     // conversion can only land late (by nanoseconds), never early.
     let ms = crate::stdlib_pump::stdlib_next_wake_ms();
-    if ms >= 0.0 {
-        if let Ok(delay) = Duration::try_from_secs_f64(ms / 1000.0) {
-            if let Some(at) = Instant::now().checked_add(delay) {
-                deadline = deadline.min(at);
-            }
-        }
+    if ms >= 0.0
+        && let Ok(delay) = Duration::try_from_secs_f64(ms / 1000.0)
+        && let Some(at) = Instant::now().checked_add(delay)
+    {
+        deadline = deadline.min(at);
     }
     deadline
 }
@@ -96,12 +95,11 @@ pub(super) fn park() -> bool {
     // a zero budget either), so the loop parks straight to the deadline. The
     // verdict's remaining budget is always "the caller's deadline minus the
     // time the hook spent", which the absolute `deadline` already encodes.
-    if budget >= Duration::from_millis(1) {
-        if let crate::gc::ParkVerdict::Resume =
+    if budget >= Duration::from_millis(1)
+        && let crate::gc::ParkVerdict::Resume =
             crate::gc::idle_reclaim_park_hook(budget.as_millis() as u64)
-        {
-            return true;
-        }
+    {
+        return true;
     }
     match agent_loop::park_until(deadline) {
         agent_loop::Park::Waited => super::spin_streak_reset(),

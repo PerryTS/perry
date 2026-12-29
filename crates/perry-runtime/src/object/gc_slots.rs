@@ -119,7 +119,7 @@ pub(crate) unsafe fn rebuild_array_layout_from_slots(arr: *mut ArrayHeader) {
         return;
     }
     let len = (*arr).length as usize;
-    let slots = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut u64;
+    let slots = crate::array::array_elements_ptr(arr as *const ArrayHeader);
     crate::gc::layout_rebuild_from_slots(arr as *mut u8, slots, len);
     // The GC payload kind is not the only per-array fact a direct slot write
     // invalidates. Every caller here reached this function because it set

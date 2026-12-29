@@ -1,5 +1,5 @@
-//! Representation-selection Phase 3b (RFC `docs/representation-selection-rfc.md`
-//! §4 Object row, §5.5-§5.7): shape-proven object locals (`Ptr<Shape>`).
+//! Representation-selection Phase 3b (`internals/representation.md`
+//! §12-§14): shape-proven object locals (`Ptr<Shape>`).
 //!
 //! ## What this proves
 //!
@@ -63,10 +63,10 @@
 //!    no shape transition can have happened at any access this pass licenses.
 //!    Returns nested inside a CLOSURE body are not exempt: that value escapes
 //!    at an unbounded later time (`UseWalk::in_closure`).
-//! Named accessors on non-exported, non-nested classes without inheritance or
-//! computed members use this same proof. Each property read/write records the
-//! accessor as a method call for rule 3; field/accessor shadowing is excluded.
-//! Accessor call arguments conservatively carry no numeric parameter proof.
+//!    Named accessors on non-exported, non-nested classes without inheritance or
+//!    computed members use this same proof. Each property read/write records the
+//!    accessor as a method call for rule 3; field/accessor shadowing is excluded.
+//!    Accessor call arguments conservatively carry no numeric parameter proof.
 //!
 //! 3. **`this`-flow containment**: the constructor chain, chain field
 //!    initializers, and every method called on the local are walked with a
@@ -85,7 +85,7 @@
 //!    the module is disabled (`ModuleDispatchFacts::shape_barrier_sites`).
 //!    Rules 1-4 already bound every path to the object, so this module-wide
 //!    kill is belt-and-braces against analysis blind spots; it is the
-//!    conservative first-increment rule from the RFC §5.2 discussion and
+//!    conservative first-increment rule for the §5.2 barriers and
 //!    still covers the common barrier-free module. (`eval` needs no kill:
 //!    Perry never executes a runtime code string — see
 //!    `perry-hir/src/eval_classifier.rs`.) Phase 5a consults this same
@@ -127,7 +127,7 @@
 //! **through the bound alloca**, `gc/roots/shadow_stack.rs`). The raw pointer
 //! is region-local SSA only: every access re-derives it from the slot, and
 //! because the slot address escapes to the shadow-stack registry, LLVM cannot
-//! CSE the reload across a safepoint — rebase-after-safepoint (RFC §5.6) falls
+//! CSE the reload across a safepoint — rebase-after-safepoint (`internals/representation.md` §13) falls
 //! out of alias analysis. Raw pointers are never stored at rest.
 //!
 //! Gated by `PERRY_PTR_SHAPE_LOCALS` (default on; `0`/`off`/`false` disables —
@@ -287,7 +287,6 @@ enum CollectionPurpose {
     GuardedArgumentRoute,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn collect_shape_proven_ptr_locals_impl(
     stmts: &[Stmt],
     boxed_vars: &HashSet<u32>,
@@ -1186,10 +1185,10 @@ impl<'a> UseWalk<'a> {
             self.walk_stmt(s);
             // A completed `o.k = v;` statement dominates every later
             // statement of this list and everything nested in them.
-            if let Some(root) = self.family_store_stmt_root(s) {
-                if let Some(frame) = self.family_frames.last_mut() {
-                    frame.insert(root);
-                }
+            if let Some(root) = self.family_store_stmt_root(s)
+                && let Some(frame) = self.family_frames.last_mut()
+            {
+                frame.insert(root);
             }
         }
         self.family_frames.pop();
@@ -1247,19 +1246,17 @@ impl<'a> UseWalk<'a> {
                         else_expr,
                         ..
                     }) = init.as_ref()
-                    {
-                        if let (
+                        && let (
                             Expr::ClassIsFirstEvaluation { .. },
                             Expr::New { args, .. },
                             Expr::NewDynamic { .. },
                         ) = (condition.as_ref(), then_expr.as_ref(), else_expr.as_ref())
-                        {
-                            self.lineage_seeded.insert(*id);
-                            self.new_args.insert(*id, args.as_slice());
-                            self.walk_expr(condition);
-                            self.walk_expr(else_expr);
-                            return;
-                        }
+                    {
+                        self.lineage_seeded.insert(*id);
+                        self.new_args.insert(*id, args.as_slice());
+                        self.walk_expr(condition);
+                        self.walk_expr(else_expr);
+                        return;
                     }
                     // #7034 §4: a return-shape-seeded candidate's provenance
                     // is the CALL. It records no `new_args` — the constructor
@@ -1268,13 +1265,12 @@ impl<'a> UseWalk<'a> {
                     // loop). Walk the complete call so OTHER candidates passed
                     // as arguments still escape and a tracked method receiver
                     // records the call for pass 3's `this`-flow audit.
-                    if self.return_seeded.contains(id) {
-                        if let Some(call @ (Expr::Call { .. } | Expr::RegionCall { .. })) =
+                    if self.return_seeded.contains(id)
+                        && let Some(call @ (Expr::Call { .. } | Expr::RegionCall { .. })) =
                             init.as_ref()
-                        {
-                            self.walk_expr(call);
-                            return;
-                        }
+                    {
+                        self.walk_expr(call);
+                        return;
                     }
                     // #7034 §3: an element-read seed's provenance is the
                     // `A[i]` read. Both operands are bare `LocalGet`s of the
@@ -1347,19 +1343,18 @@ impl<'a> UseWalk<'a> {
                     // other references this walk has not bounded, and a
                     // return inside a closure body is not a terminator for
                     // the enclosing function's local.
-                    if !self.in_closure {
-                        if let Expr::LocalGet(id) = e {
-                            if let Some(root) = self.tracked_root(*id) {
-                                let class = self.classes[&self.candidates[&root]];
-                                if class.getters.is_empty() && class.setters.is_empty() {
-                                    return;
-                                }
-                                // Returning an accessor instance exposes its
-                                // class prototype to later calls of this birth.
-                                self.disq_root(root, report::ESC_RETURN);
-                                return;
-                            }
+                    if !self.in_closure
+                        && let Expr::LocalGet(id) = e
+                        && let Some(root) = self.tracked_root(*id)
+                    {
+                        let class = self.classes[&self.candidates[&root]];
+                        if class.getters.is_empty() && class.setters.is_empty() {
+                            return;
                         }
+                        // Returning an accessor instance exposes its
+                        // class prototype to later calls of this birth.
+                        self.disq_root(root, report::ESC_RETURN);
+                        return;
                     }
                     self.with_ctx(report::ESC_RETURN, |w| w.walk_expr(e));
                 }
@@ -1458,24 +1453,24 @@ impl<'a> UseWalk<'a> {
             Expr::PropertyGet {
                 object, property, ..
             } => {
-                if let Expr::LocalGet(id) = object.as_ref() {
-                    if let Some(root) = self.tracked_root(*id) {
-                        self.note_field_read(root);
-                        if self.family_add_use(root, property)
-                            && !self.candidate_chain_has_field(root, property)
-                        {
-                            self.family_reads.insert(root);
-                            if self.family_frames.iter().any(|f| f.contains(&root)) {
-                                self.family_present
-                                    .entry(root)
-                                    .or_default()
-                                    .insert(e as *const Expr as usize);
-                            }
-                        } else if !self.candidate_chain_has_field(root, property) {
-                            self.note_accessor(root, property, false);
+                if let Expr::LocalGet(id) = object.as_ref()
+                    && let Some(root) = self.tracked_root(*id)
+                {
+                    self.note_field_read(root);
+                    if self.family_add_use(root, property)
+                        && !self.candidate_chain_has_field(root, property)
+                    {
+                        self.family_reads.insert(root);
+                        if self.family_frames.iter().any(|f| f.contains(&root)) {
+                            self.family_present
+                                .entry(root)
+                                .or_default()
+                                .insert(e as *const Expr as usize);
                         }
-                        return;
+                    } else if !self.candidate_chain_has_field(root, property) {
+                        self.note_accessor(root, property, false);
                     }
+                    return;
                 }
                 self.walk_expr(object);
             }
@@ -1488,25 +1483,25 @@ impl<'a> UseWalk<'a> {
                 value,
                 ..
             } => {
-                if let Expr::LocalGet(id) = object.as_ref() {
-                    if let Some(root) = self.tracked_root(*id) {
-                        if self.family_add_use(root, property) {
-                            // A family-slot store: not a declared field.
-                            self.family_stores.entry(root).or_default().push(value);
-                        } else if !self.candidate_chain_has_field(root, property) {
-                            self.note_accessor(root, property, true);
-                        } else {
-                            self.field_stores
-                                .entry(root)
-                                .or_default()
-                                .push((property.clone(), StoreValue::Direct(value)));
-                        }
-                        // The value walk is position-aware: a field read of the
-                        // same object is safe; a BARE reference to it (e.g.
-                        // `o.self = o`) hits the LocalGet arm and escapes.
-                        self.with_ctx(report::ESC_ELEMENT, |w| w.walk_expr(value));
-                        return;
+                if let Expr::LocalGet(id) = object.as_ref()
+                    && let Some(root) = self.tracked_root(*id)
+                {
+                    if self.family_add_use(root, property) {
+                        // A family-slot store: not a declared field.
+                        self.family_stores.entry(root).or_default().push(value);
+                    } else if !self.candidate_chain_has_field(root, property) {
+                        self.note_accessor(root, property, true);
+                    } else {
+                        self.field_stores
+                            .entry(root)
+                            .or_default()
+                            .push((property.clone(), StoreValue::Direct(value)));
                     }
+                    // The value walk is position-aware: a field read of the
+                    // same object is safe; a BARE reference to it (e.g.
+                    // `o.self = o`) hits the LocalGet arm and escapes.
+                    self.with_ctx(report::ESC_ELEMENT, |w| w.walk_expr(value));
+                    return;
                 }
                 self.walk_expr(object);
                 self.walk_expr(value);
@@ -1514,18 +1509,18 @@ impl<'a> UseWalk<'a> {
             Expr::PropertyUpdate {
                 object, property, ..
             } => {
-                if let Expr::LocalGet(id) = object.as_ref() {
-                    if let Some(root) = self.tracked_root(*id) {
-                        if !self.candidate_chain_has_field(root, property) {
-                            self.disq_root(root, report::ESC_UNDECLARED_PROPERTY);
-                        } else {
-                            self.field_stores
-                                .entry(root)
-                                .or_default()
-                                .push((property.clone(), StoreValue::Update));
-                        }
-                        return;
+                if let Expr::LocalGet(id) = object.as_ref()
+                    && let Some(root) = self.tracked_root(*id)
+                {
+                    if !self.candidate_chain_has_field(root, property) {
+                        self.disq_root(root, report::ESC_UNDECLARED_PROPERTY);
+                    } else {
+                        self.field_stores
+                            .entry(root)
+                            .or_default()
+                            .push((property.clone(), StoreValue::Update));
                     }
+                    return;
                 }
                 self.walk_expr(object);
             }
@@ -1538,24 +1533,22 @@ impl<'a> UseWalk<'a> {
             } => {
                 if let (Expr::LocalGet(id), Expr::LocalGet(rid), Expr::String(property)) =
                     (target.as_ref(), receiver.as_ref(), key.as_ref())
+                    && id == rid
+                    && let Some(root) = self.tracked_root(*id)
                 {
-                    if id == rid {
-                        if let Some(root) = self.tracked_root(*id) {
-                            if self.family_add_use(root, property) {
-                                // A family-slot store: not a declared field.
-                                self.family_stores.entry(root).or_default().push(value);
-                            } else if !self.candidate_chain_has_field(root, property) {
-                                self.note_accessor(root, property, true);
-                            } else {
-                                self.field_stores
-                                    .entry(root)
-                                    .or_default()
-                                    .push((property.clone(), StoreValue::Direct(value)));
-                            }
-                            self.with_ctx(report::ESC_ELEMENT, |w| w.walk_expr(value));
-                            return;
-                        }
+                    if self.family_add_use(root, property) {
+                        // A family-slot store: not a declared field.
+                        self.family_stores.entry(root).or_default().push(value);
+                    } else if !self.candidate_chain_has_field(root, property) {
+                        self.note_accessor(root, property, true);
+                    } else {
+                        self.field_stores
+                            .entry(root)
+                            .or_default()
+                            .push((property.clone(), StoreValue::Direct(value)));
                     }
+                    self.with_ctx(report::ESC_ELEMENT, |w| w.walk_expr(value));
+                    return;
                 }
                 self.walk_expr(target);
                 self.walk_expr(key);
@@ -1570,45 +1563,45 @@ impl<'a> UseWalk<'a> {
                     object, property, ..
                 } = callee.as_ref()
                 {
-                    if let Expr::LocalGet(id) = object.as_ref() {
-                        if let Some(root) = self.tracked_root(*id) {
-                            let class_name = &self.candidates[&root];
-                            let chain = chain_classes(self.classes, class_name);
-                            let resolvable = chain_method_map(&chain).contains_key(property);
-                            if !resolvable {
-                                self.disq_root(root, report::ESC_UNRESOLVED_METHOD);
-                            } else {
-                                self.method_calls
-                                    .entry(root)
-                                    .or_default()
-                                    .entry(property.clone())
-                                    .or_default()
-                                    .push(args.as_slice());
-                            }
-                            for (param_index, a) in args.iter().enumerate() {
-                                // An audited exact-class argument clone may
-                                // preserve this position only when the tracked
-                                // argument is distinct from the receiver and
-                                // every other source argument.
-                                if resolvable
-                                    && super::proven_args::route_preserves_argument_containment(
-                                        self.module_dispatch,
-                                        self.candidates,
-                                        self.roots,
-                                        Some(root),
-                                        Some(class_name),
-                                        property,
-                                        param_index,
-                                        a,
-                                        args,
-                                    )
-                                {
-                                    continue;
-                                }
-                                self.with_ctx(report::ESC_CALL_ARGUMENT, |w| w.walk_expr(a));
-                            }
-                            return;
+                    if let Expr::LocalGet(id) = object.as_ref()
+                        && let Some(root) = self.tracked_root(*id)
+                    {
+                        let class_name = &self.candidates[&root];
+                        let chain = chain_classes(self.classes, class_name);
+                        let resolvable = chain_method_map(&chain).contains_key(property);
+                        if !resolvable {
+                            self.disq_root(root, report::ESC_UNRESOLVED_METHOD);
+                        } else {
+                            self.method_calls
+                                .entry(root)
+                                .or_default()
+                                .entry(property.clone())
+                                .or_default()
+                                .push(args.as_slice());
                         }
+                        for (param_index, a) in args.iter().enumerate() {
+                            // An audited exact-class argument clone may
+                            // preserve this position only when the tracked
+                            // argument is distinct from the receiver and
+                            // every other source argument.
+                            if resolvable
+                                && super::proven_args::route_preserves_argument_containment(
+                                    self.module_dispatch,
+                                    self.candidates,
+                                    self.roots,
+                                    Some(root),
+                                    Some(class_name),
+                                    property,
+                                    param_index,
+                                    a,
+                                    args,
+                                )
+                            {
+                                continue;
+                            }
+                            self.with_ctx(report::ESC_CALL_ARGUMENT, |w| w.walk_expr(a));
+                        }
+                        return;
                     }
 
                     // In the route-only proof, method lowering may establish
@@ -1649,12 +1642,11 @@ impl<'a> UseWalk<'a> {
             // `o.m(...xs)` hands `o` to the member as `this`, as `o.m(x)`
             // does (ECMA-262 13.3.6.2): the callee is no plain field read.
             Expr::CallSpread { callee, .. } => {
-                if let Expr::PropertyGet { object, .. } = callee.as_ref() {
-                    if let Expr::LocalGet(id) = object.as_ref() {
-                        if let Some(root) = self.tracked_root(*id) {
-                            self.disq_root(root, report::ESC_UNRESOLVED_METHOD);
-                        }
-                    }
+                if let Expr::PropertyGet { object, .. } = callee.as_ref()
+                    && let Expr::LocalGet(id) = object.as_ref()
+                    && let Some(root) = self.tracked_root(*id)
+                {
+                    self.disq_root(root, report::ESC_UNRESOLVED_METHOD);
                 }
                 perry_hir::walker::walk_expr_children(e, &mut |c| self.walk_expr(c));
             }
@@ -1676,11 +1668,11 @@ impl<'a> UseWalk<'a> {
                     Expr::PropertyGet { object, .. }
                     | Expr::IndexGet { object, .. }
                     | Expr::RegionOut { object, .. } => {
-                        if let Expr::LocalGet(id) = object.as_ref() {
-                            if self.tracked_root(*id).is_some() {
-                                self.disq(*id, report::ESC_DELETE);
-                                return;
-                            }
+                        if let Expr::LocalGet(id) = object.as_ref()
+                            && self.tracked_root(*id).is_some()
+                        {
+                            self.disq(*id, report::ESC_DELETE);
+                            return;
                         }
                     }
                     _ => {}
@@ -1688,11 +1680,11 @@ impl<'a> UseWalk<'a> {
                 self.walk_expr(inner);
             }
             Expr::ObjectFreeze(t) | Expr::ObjectSeal(t) | Expr::ObjectPreventExtensions(t) => {
-                if let Expr::LocalGet(id) = t.as_ref() {
-                    if self.tracked_root(*id).is_some() {
-                        self.disq(*id, report::ESC_FREEZE);
-                        return;
-                    }
+                if let Expr::LocalGet(id) = t.as_ref()
+                    && self.tracked_root(*id).is_some()
+                {
+                    self.disq(*id, report::ESC_FREEZE);
+                    return;
                 }
                 self.walk_expr(t);
             }
@@ -1733,10 +1725,10 @@ impl<'a> UseWalk<'a> {
                     };
                     self.element_pushes.entry(root).or_default().push(push);
                 }
-                if let Expr::LocalGet(v) = value.as_ref() {
-                    if self.element_facts.push_is_contained(*v, *array_id) {
-                        return;
-                    }
+                if let Expr::LocalGet(v) = value.as_ref()
+                    && self.element_facts.push_is_contained(*v, *array_id)
+                {
+                    return;
                 }
                 self.with_ctx(report::ESC_ELEMENT, |w| w.walk_expr(value));
             }
@@ -1760,11 +1752,8 @@ impl<'a> UseWalk<'a> {
                 });
             }
             Expr::WithSet { fallback, .. } => {
-                match fallback {
-                    perry_hir::WithSetFallback::Local(id) => {
-                        self.disq(*id, report::ESC_BARE_REFERENCE);
-                    }
-                    _ => {}
+                if let perry_hir::WithSetFallback::Local(id) = fallback {
+                    self.disq(*id, report::ESC_BARE_REFERENCE);
                 }
                 perry_hir::walker::walk_expr_children(e, &mut |c| self.walk_expr(c));
             }
