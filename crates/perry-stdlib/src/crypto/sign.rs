@@ -622,7 +622,8 @@ unsafe fn generate_key_pair(
                 let (bits, exponent) = rsa_keygen_options(options.get_nanbox_f64());
                 let key = generate_rsa_key(bits, exponent)?;
                 let public = rsa_public_key_to_pem(&RsaPublicKey::from(&key));
-                let private = rsa::pkcs8::EncodePrivateKey::to_pkcs8_pem(&key, Default::default());
+                let private =
+                    rsa::pkcs8::EncodePrivateKey::to_pkcs8_pem(&key, pkcs8::LineEnding::LF);
                 (public, private.ok().map(|pem| pem.to_string()), 1)
             }
         },

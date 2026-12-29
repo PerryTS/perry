@@ -11,4 +11,4 @@ const array = Array.prototype.slice.apply([1, 2], [0]);
 const native = path.join.apply(null, ["a", "b"]);
 const restore = process.argv[3] || "target.apply = value";
 locked(() => new Function("target", "value", restore)(Function.prototype, savedApply));
-console.log(math, dynamic, array, native);
+console.log(math, dynamic, array, native.replace("\\", "/"));

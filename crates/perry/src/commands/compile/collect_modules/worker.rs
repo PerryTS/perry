@@ -19,7 +19,11 @@ pub(super) fn resolve_candidates(
         if path.starts_with("file:") {
             *path = url::Url::parse(path)
                 .ok()
-                .and_then(|url| url.to_file_path().ok())
+                .and_then(|url| match url.path() {
+                    // A path inside the binary, which has no drive on Windows.
+                    embedded if embedded.starts_with("/$bunfs/") => Some(embedded.into()),
+                    _ => url.to_file_path().ok(),
+                })
                 .ok_or_else(|| {
                     format!(
                         "worker_threads Worker in module {module_name}: invalid file URL {path:?}"

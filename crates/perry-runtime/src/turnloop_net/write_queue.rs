@@ -174,7 +174,38 @@ fn try_send(driver: &turnloop::Loop, handle: Handle, bytes: &[u8]) -> usize {
     sent
 }
 
-#[cfg(not(unix))]
+/// The loop keeps its sockets non-blocking, and Windows has no `MSG_DONTWAIT`.
+#[cfg(windows)]
+fn with_socket<R>(
+    driver: &turnloop::Loop,
+    handle: Handle,
+    use_socket: impl FnOnce(&socket2::Socket) -> R,
+) -> Option<R> {
+    let Ok(turnloop::RawTransport::Socket(raw)) = driver.raw_transport(handle) else {
+        return None;
+    };
+    // SAFETY: the loop owns this live socket and keeps it open during the call.
+    let socket = unsafe { std::os::windows::io::BorrowedSocket::borrow_raw(raw as u64) };
+    Some(use_socket(&socket2::SockRef::from(&socket)))
+}
+
+/// [`try_send`] of Unix.
+#[cfg(windows)]
+fn try_send(driver: &turnloop::Loop, handle: Handle, bytes: &[u8]) -> usize {
+    with_socket(driver, handle, |socket| {
+        let mut sent = 0;
+        while sent < bytes.len() {
+            match socket.send(&bytes[sent..]) {
+                Ok(n) if n > 0 => sent += n,
+                _ => break,
+            }
+        }
+        sent
+    })
+    .unwrap_or(0)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn try_send(_driver: &turnloop::Loop, _handle: Handle, _bytes: &[u8]) -> usize {
     0
 }
@@ -196,7 +227,19 @@ pub(super) fn unread(driver: &turnloop::Loop, handle: Handle) -> bool {
         )
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub(super) fn unread(driver: &turnloop::Loop, handle: Handle) -> bool {
+    with_socket(driver, handle, |socket| {
+        let mut byte = [std::mem::MaybeUninit::uninit()];
+        socket.peek(&mut byte).map_or_else(
+            |error| error.kind() != std::io::ErrorKind::WouldBlock,
+            |_| true,
+        )
+    })
+    .unwrap_or(false)
+}
+
+#[cfg(not(any(unix, windows)))]
 pub(super) fn unread(_driver: &turnloop::Loop, _handle: Handle) -> bool {
     false
 }
