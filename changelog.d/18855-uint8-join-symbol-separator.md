@@ -1,0 +1,1 @@
+- `Uint8Array.prototype.join` (and `Buffer#join`) now throws a TypeError for a Symbol separator instead of rendering `Symbol(…)`, matching the other typed-array kinds (#15046).

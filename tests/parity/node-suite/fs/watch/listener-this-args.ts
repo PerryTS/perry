@@ -2,10 +2,10 @@
 // counts and kinds per event, the members return the watcher, and a second
 // watchFile on a watched path returns the same StatWatcher.
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_watch_listener_this";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
-fs.mkdirSync(ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_watch_listener_this-"));
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const seen = [];

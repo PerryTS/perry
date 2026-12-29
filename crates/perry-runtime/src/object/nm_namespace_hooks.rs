@@ -59,10 +59,11 @@ pub(crate) enum NmMember {
     ReadonlyConstant { enumerable: bool },
     /// An fs stream class or `fs.promises`: a configurable accessor.
     FsAccessor,
-    /// `fs.constants`, `process.permission`: non-writable, non-configurable data.
+    /// `fs.constants`, `os.constants`, `process.permission` and the like:
+    /// non-writable, non-configurable data.
     ReadonlyData,
-    /// Writable data (`module`, `async_hooks` and `vm` members are not
-    /// configurable).
+    /// Writable data. Not configurable: the members Node has as fixed
+    /// accessors, such as `crypto.webcrypto`.
     Data { configurable: bool },
 }
 
@@ -82,6 +83,87 @@ impl NmMember {
 /// # Safety
 /// `obj` must point to a live `ObjectHeader`.
 pub(crate) unsafe fn nm_readonly_constant(obj: *const ObjectHeader, key: f64) -> Option<bool> {
+    match nm_name(obj, key, nm_member)?? {
+        NmMember::ReadonlyConstant { enumerable } => Some(enumerable),
+        _ => None,
+    }
+}
+
+/// The attributes of `key` when `obj` is a native namespace whose tables make it
+/// a non-configurable member, and whether it is an accessor:
+/// `[[DefineOwnProperty]]` checks a definition against them. Does not allocate.
+///
+/// # Safety
+/// `obj` must point to a live `ObjectHeader`.
+pub(crate) unsafe fn nm_fixed_attrs(
+    obj: *const ObjectHeader,
+    key: f64,
+) -> Option<(super::PropertyAttrs, bool)> {
+    let exit_code = |module: &str, name: &str| {
+        matches!(module, "process" | "process.default") && name == "exitCode"
+    };
+    // A fixed accessor in Node, and no member of the table: only an assignment
+    // sets the status.
+    if nm_name(obj, key, exit_code)? {
+        return Some((super::PropertyAttrs::new(false, true, false), true));
+    }
+    let (writable, enumerable) = match nm_name(obj, key, nm_member)?? {
+        NmMember::ReadonlyConstant { enumerable } => (false, enumerable),
+        NmMember::ReadonlyData => (false, true),
+        NmMember::Data {
+            configurable: false,
+        } => (true, true),
+        _ => return None,
+    };
+    Some((
+        super::PropertyAttrs::new(writable, enumerable, false),
+        false,
+    ))
+}
+
+/// Is `key` of the namespace `obj` one of the accessors of `fs`, still as Node
+/// made it? Does not allocate.
+///
+/// # Safety
+/// `obj` must point to a live `ObjectHeader`.
+pub(crate) unsafe fn nm_is_fs_accessor(obj: *const ObjectHeader, key: f64) -> bool {
+    matches!(
+        nm_name(obj, key, nm_member).flatten(),
+        Some(NmMember::FsAccessor)
+    )
+}
+
+/// The module name under which the override table lists the accessors of `fs`
+/// that a definition or a delete replaced: an assignment leaves the accessor in
+/// place, so a stored value alone does not tell.
+pub(crate) const FS_ACCESSORS_REPLACED: &str = "fs accessors replaced";
+
+/// Makes `key`, an accessor of the namespace `fs`, a data member from now on.
+///
+/// # Safety
+/// `obj` must point to a live `ObjectHeader`.
+pub(crate) unsafe fn nm_replace_fs_accessor(obj: *const ObjectHeader, key: f64) {
+    if nm_is_fs_accessor(obj, key) {
+        nm_name(obj, key, |_, name| {
+            super::native_module::native_namespace_prop_override_store(
+                FS_ACCESSORS_REPLACED,
+                name,
+                f64::from_bits(crate::value::TAG_TRUE),
+            );
+        });
+    }
+}
+
+fn nm_member(module: &str, name: &str) -> Option<NmMember> {
+    (nm_namespace_ops()?.member)(module, name)
+}
+
+/// `ask` with the module and the name of `key` when `obj` is a native namespace.
+unsafe fn nm_name<R>(
+    obj: *const ObjectHeader,
+    key: f64,
+    ask: impl FnOnce(&str, &str) -> R,
+) -> Option<R> {
     if (*obj).class_id != super::native_module::NATIVE_MODULE_CLASS_ID {
         return None;
     }
@@ -97,13 +179,10 @@ pub(crate) unsafe fn nm_readonly_constant(obj: *const ObjectHeader, key: f64) ->
         crate::value::JSValue::from_bits(key.to_bits()),
         &mut key_buf,
     )?;
-    match (nm_namespace_ops()?.member)(
+    Some(ask(
         std::str::from_utf8(module).ok()?,
         std::str::from_utf8(name).ok()?,
-    )? {
-        NmMember::ReadonlyConstant { enumerable } => Some(enumerable),
-        _ => None,
-    }
+    ))
 }
 
 /// `[[Delete]]` of an own member of a native namespace (`delete console.log`,
@@ -111,7 +190,8 @@ pub(crate) unsafe fn nm_readonly_constant(obj: *const ObjectHeader, key: f64) ->
 /// (`delete o.k`, `delete o[k]`, `Reflect.deleteProperty` and a trap-less
 /// proxy), so a binary without one links none of it; the module tables are
 /// reached through the armed ops (a namespace exists only once they are). A
-/// member the tables describe as non-configurable is kept: `Some(0)`. A
+/// member that the tables or the program's definition of it make
+/// non-configurable is kept: `Some(0)`. A
 /// described or stored member is marked deleted in the override table, then
 /// `None`: the caller's ordinary delete drops any own field, accessor or
 /// attributes of the key and answers `true`.
@@ -154,6 +234,10 @@ pub(crate) unsafe fn nm_delete_member(obj: f64, key: f64) -> Option<i32> {
         }
         _ => {}
     }
+    if super::get_property_attrs(ptr as usize, name).is_some_and(|attrs| !attrs.configurable()) {
+        return Some(0);
+    }
+    nm_replace_fs_accessor(ptr, key);
     super::native_module::native_namespace_prop_override_delete(module, name);
     None
 }

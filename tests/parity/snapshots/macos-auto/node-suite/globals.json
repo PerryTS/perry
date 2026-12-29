@@ -56,13 +56,6 @@
       "added": "2026-12-23",
       "category": "untriaged",
       "reason": ""
-    },
-    "node-suite/globals/webdata": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
     }
   }
 }

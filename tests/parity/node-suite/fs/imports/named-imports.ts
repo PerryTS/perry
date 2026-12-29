@@ -1,6 +1,10 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, chownSync, lchownSync, link, symlink, stat, readlink, realpath, mkdtemp, openAsBlob } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_named";
+const ROOT = mkdtempSync(join(tmpdir(), "perry_node_suite_fs_named-"));
+process.on("exit", () => rmSync(ROOT, { recursive: true, force: true }));
 try { mkdirSync(ROOT); } catch (_e) {}
 writeFileSync(ROOT + "/a.txt", "alpha");
 console.log("exists imported:", existsSync(ROOT + "/a.txt"));

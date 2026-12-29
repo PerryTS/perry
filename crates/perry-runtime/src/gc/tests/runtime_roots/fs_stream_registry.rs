@@ -87,13 +87,23 @@ fn setup_moving_gc() -> (
     (guard, conservative, triggers, evacuation)
 }
 
+struct RemoveOnDrop(std::path::PathBuf);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 #[test]
 fn classic_stream_publishes_props_after_registry_borrow_and_roots_listener() {
     let (_guard, _conservative, _triggers, _evacuation) = setup_moving_gc();
     PROPERTY_HOOK_MOVED.store(false, Ordering::SeqCst);
     PROBE_CALLS.store(0, Ordering::SeqCst);
     let scope = RuntimeHandleScope::new();
-    let path = scope.root_nanbox_f64(string_value(b"/tmp/perry-stream-gc"));
+    let file =
+        RemoveOnDrop(std::env::temp_dir().join(format!("perry-stream-gc-{}", std::process::id())));
+    let path = scope.root_nanbox_f64(string_value(file.0.to_str().unwrap().as_bytes()));
     let options = scope.root_nanbox_f64(object_value(crate::object::js_object_alloc(0, 0)));
     let stream = scope.root_nanbox_f64(crate::fs::js_fs_create_write_stream(
         path.get_nanbox_f64(),

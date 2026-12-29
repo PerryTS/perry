@@ -195,6 +195,19 @@ pub(crate) unsafe fn class_family_object() -> (*mut ObjectHeader, [*const crate:
     (object, [H_A.string, H_B.string])
 }
 
+/// An object whose keys a, b, c, d live in slots 3, 2, 0, 1, holding the
+/// positions set in `present`.
+pub(crate) unsafe fn permuted_object(present: u32) -> *mut ObjectHeader {
+    crate::gc::initialize_runtime_fixture();
+    let obj = crate::object::layout_desc::perry_alloc_layout(HOLEY_PERMUTED::desc());
+    for (position, key) in [&H_A, &H_B, &H_C, &H_D].into_iter().enumerate() {
+        if present & (1 << position) != 0 {
+            js_object_set_field_by_name(obj, key.string, position as f64);
+        }
+    }
+    obj
+}
+
 const TRUE: u64 = crate::value::TAG_TRUE;
 
 unsafe fn string(value: crate::JSValue) -> String {

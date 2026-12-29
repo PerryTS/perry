@@ -107,9 +107,8 @@ code really uses several types, or whether it is a limit of Perry. It also says 
 in loops the value is, and whether it is in a callback of `map`, `sort` or the like: look
 at those first.
 
-The report goes to stderr. `--opt-report=json` has the same data for tools, and
-`PERRY_OPT_REPORT=1` or `json` does the same as the flag. `--explain-lowering` reports
-the same subject from the side of the compiled code.
+The report goes to stderr. `--opt-report=json` has the same data for tools.
+`--explain-lowering` reports the same subject from the side of the compiled code.
 
 ## Which types Perry proved (`--emit-types`)
 

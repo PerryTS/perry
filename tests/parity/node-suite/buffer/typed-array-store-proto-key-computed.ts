@@ -1,4 +1,4 @@
-// parity-env: PERRY_ALLOW_COMPUTED_PROTO_WRITES=1
+// parity-compile-argv: --allow-computed-proto-writes
 // DECISIONS 217: "__proto__" through a key the compiler cannot see stops a
 // default build (exit 70); the flag gives the Node treatment tested here.
 function put(t: any, key: string, v: any): void { t[key] = v; }

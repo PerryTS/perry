@@ -10,7 +10,7 @@
 // (see crates/perry-codegen/src/lower_call.rs: `argon2.hash` / `verify`).
 //
 // @covers
-// crates/perry-stdlib/src/argon2.rs:
+// crates/perry-ext-argon2/src/lib.rs:
 //   - js_argon2_hash
 //   - js_argon2_verify
 

@@ -1,0 +1,1 @@
+**perf(http):** a buffered `node:http` answer goes to the kernel from where it is, head and body in one call, instead of being copied up to three times. An 81 KB answer is sent about 1.5 times as fast; answers below 4 KiB are as before.

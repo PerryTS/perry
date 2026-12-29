@@ -3,10 +3,11 @@
 // the async context of its call.
 import * as fs from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_fsync_in_flight";
-fs.rmSync(ROOT, { recursive: true, force: true });
-fs.mkdirSync(ROOT);
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_fsync_in_flight-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 const p = ROOT + "/file.txt";
 const fd = fs.openSync(p, "w+");
 const context = new AsyncLocalStorage<string>();

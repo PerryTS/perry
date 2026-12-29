@@ -454,6 +454,10 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                     return Ok(result);
                 }
                 let lexical_id = super::super_constructor::lexical_class_id(ctx, class);
+                // A builtin parent takes the prototype of the instance from the
+                // ambient `new.target`. Around this call that is the class under
+                // construction, not the constructor that contains the `new`.
+                let save = crate::rooting::new_target_save_for_super(ctx);
                 let parent = ctx.block().call(
                     DOUBLE,
                     "js_class_super_parent",
@@ -473,6 +477,9 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                     "js_class_super_construct_apply",
                     &[(DOUBLE, &parent), (DOUBLE, &this), (DOUBLE, &array)],
                 );
+                if let Some(save) = save.as_ref() {
+                    crate::rooting::new_target_restore(ctx, save);
+                }
                 super::super_constructor::bind(ctx, &result)?;
                 crate::lower_call::apply_field_initializers_recursive(
                     ctx,
@@ -1821,6 +1828,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                     after_label: parent_after_label.clone(),
                     is_derived: parent_is_derived,
                     family_run: None,
+                    this_replaced: false,
                     bind_watch: None,
                 });
                 ctx.class_stack.push(effective_parent_name.clone());

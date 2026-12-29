@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 #[path = "../turnloop_net/abi.rs"]
 pub mod abi;
+pub use abi::BindOptions;
 #[path = "../event_pump/service_errors.rs"]
 pub(crate) mod errors;
 #[cfg(all(target_os = "wasi", target_env = "p1"))]

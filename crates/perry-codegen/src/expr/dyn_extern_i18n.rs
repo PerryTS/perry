@@ -899,9 +899,23 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         ctx.current_block = next_label;
                         continue;
                     } else {
-                        let blk = ctx.block();
-                        blk.call_void(&format!("{}__init", target_prefix), &[]);
-                        blk.load(DOUBLE, &format!("@__perry_ns_{}", target_prefix))
+                        // A throwing module body rejects the promise instead
+                        // of throwing out of `import()`.
+                        let init = format!("ptrtoint (ptr @{target_prefix}__init to i64)");
+                        // An instruction, not a constant: with workers the
+                        // namespace global is thread-local.
+                        let namespace = ctx
+                            .block()
+                            .ptrtoint(&format!("@__perry_ns_{target_prefix}"), I64);
+                        let promise = ctx.block().call(
+                            DOUBLE,
+                            "js_module_dynamic_import_evaluate",
+                            &[(I64, &init), (I64, &namespace)],
+                        );
+                        ctx.block().store(DOUBLE, &promise, &result_slot);
+                        ctx.block().br(&join_label);
+                        ctx.current_block = next_label;
+                        continue;
                     };
                     let blk = ctx.block();
                     let promise = blk.call(I64, "js_promise_resolved", &[(DOUBLE, &ns_val)]);

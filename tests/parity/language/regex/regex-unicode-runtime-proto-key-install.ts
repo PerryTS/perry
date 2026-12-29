@@ -1,4 +1,4 @@
-// parity-env: PERRY_ALLOW_COMPUTED_PROTO_WRITES=1
+// parity-compile-argv: --allow-computed-proto-writes
 // DECISIONS 217: this case writes "__proto__" through a computed or copied key,
 // which stops a default build (exit 70); the flag gives the Node treatment tested here.
 // A write through a run-time key equal to `__proto__` installs a RegExp prototype.

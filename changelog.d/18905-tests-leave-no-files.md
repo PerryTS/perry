@@ -1,0 +1,1 @@
+Tests leave no files on the disk: each parity run gives Node and Perry one temporary folder per case and deletes it, also when a case fails or the run is interrupted, and no case writes to a fixed `/tmp` path.

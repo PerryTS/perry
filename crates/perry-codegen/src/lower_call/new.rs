@@ -1161,6 +1161,7 @@ fn lower_new_impl_inner<'a>(
             || class.native_extends.is_some()
             || class.extends_expr.is_some(),
         family_run: None,
+        this_replaced: false,
         bind_watch: None,
     });
 
@@ -1241,31 +1242,34 @@ fn lower_new_impl_inner<'a>(
     // as a hidden backing on `this` (#6710 follow-up).
     let usp_parent_runtime =
         !has_own_ctor && !has_imported_ctor && builtin_parent == Some("URLSearchParams");
-    let inherited_ctor_class: Option<String> = if !has_own_ctor && has_extends {
-        // Walk the inheritance chain to find the closest ancestor with
-        // an explicit ctor — same logic as the body-inlining loop below.
-        let mut walker = class.extends_name.as_deref();
-        let mut found: Option<String> = None;
-        while let Some(pname) = walker {
-            if let Some(parent_class) = ctx.classes.get(pname).copied() {
-                if parent_class.constructor.is_some() {
-                    found = Some(pname.to_string());
+    // Its function runs the whole chain above it, so no body runs in place.
+    let imported_ctor_owner = super::new_helpers::imported_ctor_below_local_parent(ctx, class);
+    let inherited_ctor_class: Option<String> =
+        if !has_own_ctor && has_extends && imported_ctor_owner.is_none() {
+            // Walk the inheritance chain to find the closest ancestor with
+            // an explicit ctor — same logic as the body-inlining loop below.
+            let mut walker = class.extends_name.as_deref();
+            let mut found: Option<String> = None;
+            while let Some(pname) = walker {
+                if let Some(parent_class) = ctx.classes.get(pname).copied() {
+                    if parent_class.constructor.is_some() {
+                        found = Some(pname.to_string());
+                        break;
+                    }
+                    if parent_class.extends_expr.is_some()
+                        && !crate::expr::super_constructor::static_parent_edge(ctx, parent_class)
+                    {
+                        break;
+                    }
+                    walker = parent_class.extends_name.as_deref();
+                } else {
                     break;
                 }
-                if parent_class.extends_expr.is_some()
-                    && !crate::expr::super_constructor::static_parent_edge(ctx, parent_class)
-                {
-                    break;
-                }
-                walker = parent_class.extends_name.as_deref();
-            } else {
-                break;
             }
-        }
-        found
-    } else {
-        None
-    };
+            found
+        } else {
+            None
+        };
     // Issue #740: synthesized `__perry_cap_<id>` ctor params (added by
     // `lower_class_decl` when a class declared inside a function captures
     // outer-scope locals) must be visible to field initializers, since
@@ -1384,7 +1388,10 @@ fn lower_new_impl_inner<'a>(
         // inherited constructor and inline it. TypeScript semantics:
         // `class Child extends Parent {}` auto-forwards constructor
         // arguments to the parent constructor.
-        let mut parent_name = class.extends_name.as_deref();
+        let mut parent_name = class
+            .extends_name
+            .as_deref()
+            .filter(|_| imported_ctor_owner.is_none());
         let mut found_inherited_ctor = false;
         while let Some(pname) = parent_name {
             if let Some(parent_class) = ctx.classes.get(pname).copied() {
@@ -1453,6 +1460,7 @@ fn lower_new_impl_inner<'a>(
                         after_label: parent_after_label.clone(),
                         is_derived: parent_is_derived,
                         family_run: None,
+                        this_replaced: false,
                         bind_watch: None,
                     });
                     let mut parent_binding = None;
@@ -1820,17 +1828,15 @@ fn lower_new_impl_inner<'a>(
                 // 'type')`, or silently set `type = undefined` → the auth error
                 // was mis-categorized and the login redirect fell back to
                 // `?error=Configuration`.
-                let nt_ref = match ctx.class_ids.get(class_name).copied() {
-                    Some(cid) => crate::expr::emit_class_value_cached(ctx, cid),
-                    None => double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
-                };
-                let nt_save = crate::rooting::new_target_save(ctx, &nt_ref);
+                let nt_save = crate::rooting::new_target_save_for_imported(ctx, class_name, &ctor);
                 // Initializers, argument packing and class-value lookup may
                 // collect. The rooted this-slot also owns any replacement this.
                 let bound =
                     call_imported_parent_ctor(ctx, &ctor, lowered_args.len(), group, &this_slot)?;
                 ctx.block().store(DOUBLE, &bound, &this_slot);
-                crate::rooting::new_target_restore(ctx, &nt_save);
+                if let Some(save) = &nt_save {
+                    crate::rooting::new_target_restore(ctx, save);
+                }
             } else if let Some(ctor) = ctx.imported_class_ctors.get(class_name).cloned() {
                 // Pad missing optional args with TAG_UNDEFINED so the constructor
                 // doesn't read garbage from stale registers, and pack the rest
@@ -1854,11 +1860,7 @@ fn lower_new_impl_inner<'a>(
                 // new.target cross-module: bind the runtime cell to the leaf
                 // class ref around the imported ctor call (see the ANCESTOR arm
                 // above for why). This is the direct `new ImportedClass()` case.
-                let nt_ref = match ctx.class_ids.get(class_name).copied() {
-                    Some(cid) => crate::expr::emit_class_value_cached(ctx, cid),
-                    None => double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
-                };
-                let nt_save = crate::rooting::new_target_save(ctx, &nt_ref);
+                let nt_save = crate::rooting::new_target_save_for_imported(ctx, class_name, &ctor);
                 // Read after every collecting preparation step, immediately
                 // before dispatch; obj_box still holds the allocation address.
                 let ctor_this = ctx.block().load(DOUBLE, &this_slot);
@@ -1869,7 +1871,9 @@ fn lower_new_impl_inner<'a>(
                 let mut ctor_args = vec![(DOUBLE, ctor_this.as_str())];
                 ctor_args.extend(marshalled.iter().map(|arg| (DOUBLE, arg.as_str())));
                 let ctor_ret = ctx.block().call(DOUBLE, &ctor.symbol, &ctor_args);
-                crate::rooting::new_target_restore(ctx, &nt_save);
+                if let Some(save) = &nt_save {
+                    crate::rooting::new_target_restore(ctx, save);
+                }
                 ctx.block().store(DOUBLE, &ctor_ret, &ctor_result_slot);
                 found_inherited_ctor = true;
             }
@@ -2044,7 +2048,7 @@ fn lower_new_impl_inner<'a>(
             || (class.extends_expr.is_some() && !has_extends)
         {
             apply_field_initializers_recursive(ctx, class_name, FieldInitMode::SelfOnly)?;
-        } else if let Some(stop_at) = inherited_ctor_class {
+        } else if let Some(stop_at) = inherited_ctor_class.or(imported_ctor_owner) {
             apply_field_initializers_recursive(
                 ctx,
                 class_name,

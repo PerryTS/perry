@@ -1,6 +1,16 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const target = "/tmp/perry-process-report-writeReport.json";
+const tempDir = mkdtempSync(join(tmpdir(), "perry-write-report-"));
+const cwd = process.cwd();
+process.on("exit", () => {
+  process.chdir(cwd);
+  rmSync(tempDir, { recursive: true, force: true });
+});
+// The file name goes to stderr as it was given, so it must not name the folder.
+process.chdir(tempDir);
+const target = "report.json";
 
 try {
   rmSync(target);

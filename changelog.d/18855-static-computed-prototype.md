@@ -1,0 +1,1 @@
+- A class with `static ["prototype"]` as a method, generator, async method, getter or setter now throws a TypeError at class evaluation, like an evaluated key; the literal key was folded into a named member and defined silently (#15046).

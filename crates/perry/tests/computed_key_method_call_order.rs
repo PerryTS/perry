@@ -20,8 +20,7 @@ fn compile_and_run(source: &str, facts: &str) -> String {
     std::fs::write(&entry, source).expect("write entry");
     let compile = Command::new(perry_bin())
         .current_dir(dir.path())
-        .env("PERRY_PROGRAM_FACTS", facts)
-        .arg("compile")
+        .args(["compile", "--facts", facts])
         .arg(&entry)
         .arg("-o")
         .arg(&output)
@@ -111,10 +110,10 @@ nullish true \n\
 
 #[test]
 fn computed_key_calls_read_before_arguments_with_facts() {
-    assert_eq!(compile_and_run(SOURCE, "1"), EXPECTED);
+    assert_eq!(compile_and_run(SOURCE, "production"), EXPECTED);
 }
 
 #[test]
 fn computed_key_calls_read_before_arguments_without_facts() {
-    assert_eq!(compile_and_run(SOURCE, "0"), EXPECTED);
+    assert_eq!(compile_and_run(SOURCE, "off"), EXPECTED);
 }

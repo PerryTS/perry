@@ -99,7 +99,7 @@ pub(super) fn lower_non_class_new<'a>(
             &[(DOUBLE, &output), (DOUBLE, &options)],
         )));
     }
-    if let Some(val) = lower_builtin_new(ctx, class_name, args, group)? {
+    if let Some(val) = lower_builtin_new(ctx, class_name, class_name, args, group)? {
         return Ok(Some(val));
     }
     // Aliased built-in import: a minified bundle renames a node built-in
@@ -115,7 +115,7 @@ pub(super) fn lower_non_class_new<'a>(
     // can't shadow a real local class.
     if let Some(original) = ctx.imported_class_original_names.get(class_name).cloned()
         && original != class_name
-        && let Some(val) = lower_builtin_new(ctx, &original, args, group)?
+        && let Some(val) = lower_builtin_new(ctx, &original, class_name, args, group)?
     {
         return Ok(Some(val));
     }

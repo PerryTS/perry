@@ -180,16 +180,15 @@ unsafe fn object_with_two_buffers(first_bytes: &[u8], second_bytes: &[u8]) -> *m
     resolve_with_bits(JSValue::pointer(obj.cast()).bits())
 }
 
-/// The shared secret as a CryptoKey, for the `algorithm`, `extractable` and
-/// `keyUsages` arguments, rooted in `scope`.
+/// The shared secret as a CryptoKey with `usages`, for the `algorithm` and
+/// `extractable` arguments, rooted in `scope`.
 unsafe fn import_shared_secret_key<'scope>(
     scope: &'scope perry_runtime::gc::RuntimeHandleScope,
     key_bytes: &[u8],
-    args: &[perry_runtime::gc::RuntimeHandle<'_>],
+    algorithm: &perry_runtime::gc::RuntimeHandle<'_>,
+    extractable: &perry_runtime::gc::RuntimeHandle<'_>,
+    usages: u32,
 ) -> Result<perry_runtime::gc::RuntimeHandle<'scope>, *mut Promise> {
-    let [algorithm, extractable, key_usages] = args else {
-        unreachable!("the caller passes three arguments")
-    };
     let extractable = bool_from_jsvalue(extractable.get_nanbox_u64());
     let Some(name) = extract_algo_name(algorithm.get_nanbox_u64()) else {
         return Err(reject_with_dom_exception(
@@ -225,7 +224,7 @@ unsafe fn import_shared_secret_key<'scope>(
     let usages = match validate_key_usages(
         key_algo,
         KeyKind::Secret,
-        key_usages.get_nanbox_u64(),
+        usages,
         false,
         "Usages cannot be empty when importing a secret key.",
         "Unsupported key usage for the requested algorithm",
@@ -337,13 +336,17 @@ unsafe fn encapsulate_key(args_ptr: *const f64, args_len: usize) -> *mut Promise
         Ok(bytes) => bytes,
         Err(promise) => return promise,
     };
+    let usages = match key_usages_argument(&args[4], "encapsulateKey", "5th") {
+        Ok(usages) => usages,
+        Err(rejection) => return rejection,
+    };
     let (ciphertext, shared) = match ml_kem_encapsulate(algo, &public_bytes) {
         Some(result) => result,
         None => return reject_with_dom_exception("OperationError", "The operation failed"),
     };
     // Reading the algorithm can throw.
     let shared_key = with_key(shared, |shared| {
-        import_shared_secret_key(&scope, shared, &args[2..5])
+        import_shared_secret_key(&scope, shared, &args[2], &args[3], usages)
     });
     let shared_key = match shared_key {
         Ok(key) => key,
@@ -372,6 +375,10 @@ unsafe fn decapsulate_key(args_ptr: *const f64, args_len: usize) -> *mut Promise
         Ok(algo) => algo,
         Err(promise) => return promise,
     };
+    let usages = match key_usages_argument(&args[5], "decapsulateKey", "6th") {
+        Ok(usages) => usages,
+        Err(rejection) => return rejection,
+    };
     let private_bits = args[1].get_nanbox_u64();
     let private_bytes = match key_material_arg(
         private_bits,
@@ -392,7 +399,7 @@ unsafe fn decapsulate_key(args_ptr: *const f64, args_len: usize) -> *mut Promise
     drop(private_bytes);
     // Reading the algorithm can throw.
     let shared_key = with_key(shared, |shared| {
-        import_shared_secret_key(&scope, shared, &args[3..6])
+        import_shared_secret_key(&scope, shared, &args[3], &args[4], usages)
     });
     let shared_key = match shared_key {
         Ok(key) => key,

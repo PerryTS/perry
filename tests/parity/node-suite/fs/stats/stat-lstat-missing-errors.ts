@@ -1,10 +1,9 @@
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_stat_missing_errors";
-try {
-  fs.rmSync(ROOT, { recursive: true, force: true });
-} catch (_err) {}
-
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_stat_missing_errors-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 function probe(label: string, path: string, fn: () => any) {
   try {
     fn();
