@@ -302,6 +302,8 @@ unsafe fn derived(values: &[u64]) -> *mut ArrayHeader {
     let array = js_array_alloc_with_length(values.len() as u32);
     let elements = array_elements_ptr(array) as *mut u64;
     for (i, &bits) in values.iter().enumerate() {
+        // GC_STORE_AUDIT(INIT): a just-allocated array nothing references yet;
+        // rebuild_array_layout below records the slots.
         elements.add(i).write(bits);
     }
     rebuild_array_layout(array);
