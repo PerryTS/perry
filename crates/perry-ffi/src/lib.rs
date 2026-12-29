@@ -43,8 +43,8 @@
 //! questions" section.
 
 #![deny(missing_docs)]
-// Weak runtime-layout references (`runtime_layouts`).
-#![feature(linkage)]
+// Weak runtime-layout references (`runtime_layouts`), which COFF does not use.
+#![cfg_attr(not(target_os = "windows"), feature(linkage))]
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod runtime_state_key;

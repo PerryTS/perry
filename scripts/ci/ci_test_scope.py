@@ -52,7 +52,7 @@ def _dir_to_pkg(md):
     """Map each `crates/<dir>` directory to its cargo package name."""
     out = {}
     for p in md["packages"]:
-        mp = p["manifest_path"]
+        mp = p["manifest_path"].replace(os.sep, "/")
         if "/crates/" in mp:
             d = mp.split("/crates/", 1)[1].split("/", 1)[0]
             out[d] = p["name"]

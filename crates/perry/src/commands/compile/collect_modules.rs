@@ -747,9 +747,11 @@ fn collect_module_one(
     // robust against this — user code lives under `project_root`, library
     // imports canonicalize away from it. Files imported via `/node_modules/`
     // also keep the legacy fall-through behavior for the same reason.
+    let in_node_modules =
+        |path: &Path| (path.components()).any(|part| part.as_os_str() == "node_modules");
     let is_external_module = !canonical.starts_with(ctx.config.project_root)
-        || canonical.to_string_lossy().contains("/node_modules/")
-        || entry_path.to_string_lossy().contains("/node_modules/");
+        || in_node_modules(&canonical)
+        || in_node_modules(entry_path);
     // Refs #665: install per-thread override so HIR's `is_native_module`
     // returns false for packages the user opted into via
     // `perry.compilePackages`. Without this, the HIR lowering at

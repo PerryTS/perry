@@ -90,6 +90,10 @@ new Function(text)();          // text: "Map.prototype.foo = 1"
                                // in a compiled program
 ```
 
+The same holds for the `constructor` of a built-in prototype, which such code cannot replace,
+redefine or delete, and for `Object.setPrototypeOf` on a built-in object. Reading and calling
+`constructor` works, and so does setting it on the text's own prototypes.
+
 It can add to the global object, to the exports of a module, to its own classes and to objects of
 the program. Put a polyfill in a source file instead.
 

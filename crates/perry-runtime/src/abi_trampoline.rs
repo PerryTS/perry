@@ -10,8 +10,8 @@
 //! out at its arm count; the portable fallback below panics above its own limit.
 //!
 //! Because EVERY argument is an `f64`, the platform C ABI is fully determined:
-//! the first 8 floating-point args go in FP argument registers and the rest are
-//! spilled to a 16-byte-aligned stack area. This module implements that call
+//! the first 8 floating-point args (4 on Windows x64) go in FP argument registers
+//! and the rest are spilled to a 16-byte-aligned stack area. This module implements that call
 //! directly in assembly for the two hosted architectures (aarch64 + x86-64) —
 //! as naked functions that carry their own frame pointer and unwind
 //! description, because the unwinder has to step through them while the
@@ -40,10 +40,6 @@ pub(crate) unsafe fn call_all_f64(func_ptr: usize, args: &[f64]) -> f64 {
             stack_bytes,
         )
     }
-    // NOTE: gated to NON-Windows x86-64. The asm below is the SysV ABI (FP args
-    // in xmm0..xmm7, no shadow space). The Windows x64 ABI passes FP args in
-    // xmm0..xmm3 and requires a 32-byte shadow space, so the SysV asm would
-    // mis-pass 5+ args. Win64 falls through to the portable fallback instead.
     #[cfg(all(target_arch = "x86_64", not(target_os = "windows")))]
     {
         let (reg, stacked, stack_bytes) = split_register_and_stacked(args);
@@ -55,10 +51,19 @@ pub(crate) unsafe fn call_all_f64(func_ptr: usize, args: &[f64]) -> f64 {
             stack_bytes,
         )
     }
-    #[cfg(not(any(
-        target_arch = "aarch64",
-        all(target_arch = "x86_64", not(target_os = "windows"))
-    )))]
+    #[cfg(all(target_arch = "x86_64", target_os = "windows"))]
+    {
+        // The four register args are always loaded, so a shorter list is padded.
+        let mut padded = [0.0f64; 4];
+        let args = if args.len() < padded.len() {
+            padded[..args.len()].copy_from_slice(args);
+            &padded[..]
+        } else {
+            args
+        };
+        call_all_f64_win64(func_ptr, args.as_ptr(), args.len())
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
     {
         call_all_f64_fallback(func_ptr, args)
     }
@@ -320,9 +325,49 @@ unsafe extern "C" fn call_all_f64_x86_64(
     )
 }
 
-/// Portable fallback for non-asm targets (incl. Windows x64, whose ABI differs
-/// from the SysV asm above): fixed-arity dispatch up to 16 f64 args. No current
-/// Perry host other than SysV aarch64/x86-64 and wasm exercises high-arity
+/// Windows x64: `rcx` = callee, `rdx` = the args, `r8` = their count, at least
+/// four. Args 1-4 go in `xmm0`-`xmm3`; the ABI reserves their four stack slots
+/// all the same, so every later arg `i` lands at `[rsp + i*8]`.
+///
+/// The copy goes from the last arg down: the area can be larger than a page, and
+/// Windows grows a stack only when its pages are touched in order.
+#[cfg(all(target_arch = "x86_64", target_os = "windows"))]
+#[unsafe(naked)]
+unsafe extern "C" fn call_all_f64_win64(func_ptr: usize, args: *const f64, count: usize) -> f64 {
+    core::arch::naked_asm!(
+        ".seh_proc {this}",
+        "push rbp",
+        ".seh_pushreg rbp",
+        "mov rbp, rsp",
+        ".seh_setframe rbp, 0",
+        ".seh_endprologue",
+        "lea rax, [r8*8 + 15]",
+        "and rax, -16",
+        "sub rsp, rax",
+        "2:",
+        "cmp r8, 4",
+        "jbe 3f",
+        "dec r8",
+        "mov rax, qword ptr [rdx + r8*8]",
+        "mov qword ptr [rsp + r8*8], rax",
+        "jmp 2b",
+        "3:",
+        "movsd xmm0, qword ptr [rdx]",
+        "movsd xmm1, qword ptr [rdx + 8]",
+        "movsd xmm2, qword ptr [rdx + 16]",
+        "movsd xmm3, qword ptr [rdx + 24]",
+        "call rcx",
+        "nop",
+        "lea rsp, [rbp]",
+        "pop rbp",
+        "ret",
+        ".seh_endproc",
+        this = sym call_all_f64_win64,
+    )
+}
+
+/// Portable fallback for non-asm targets: fixed-arity dispatch up to 16 f64 args. No current
+/// Perry host other than aarch64, x86-64 and wasm exercises high-arity
 /// dynamic ctor dispatch, so this bound is sufficient there. On wasm a
 /// `call_indirect` of an all-`f64` signature with exactly N params is a correct
 /// call for any N (there is no register/stack split to reproduce), so
@@ -333,10 +378,7 @@ unsafe extern "C" fn call_all_f64_x86_64(
 /// `transmute` to a shorter signature would mis-call the fn pointer with the
 /// wrong signature (reading register/stack garbage for the missing params), the
 /// exact silent-miscompile class that motivated #5437 — so we panic instead.
-#[cfg(not(any(
-    target_arch = "aarch64",
-    all(target_arch = "x86_64", not(target_os = "windows"))
-)))]
+#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
 #[inline(never)]
 unsafe fn call_all_f64_fallback(func_ptr: usize, args: &[f64]) -> f64 {
     #[inline(always)]
@@ -425,10 +467,7 @@ mod tests {
 
     // A 70-param all-f64 callee: returns arg0*1 + arg1*2 + ... weighted sum so
     // a misplaced/garbage arg is detectable, plus marker on the last few.
-    #[cfg(any(
-        target_arch = "aarch64",
-        all(target_arch = "x86_64", not(target_os = "windows"))
-    ))]
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     extern "C" fn sum70(
         a0: f64,
         a1: f64,
@@ -516,11 +555,8 @@ mod tests {
 
     // High-arity (>16) dynamic dispatch only works on the asm targets; the
     // portable fallback fails closed (panics) above 16 args, so this test is
-    // gated to the SysV asm targets.
-    #[cfg(any(
-        target_arch = "aarch64",
-        all(target_arch = "x86_64", not(target_os = "windows"))
-    ))]
+    // gated to the asm targets.
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     #[test]
     fn trampoline_passes_70_args_in_order() {
         // args = [this=100, then 69 values 1..=69]. call_all_f64 takes the full

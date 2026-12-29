@@ -54,6 +54,7 @@ class ReleaseAssetTests(unittest.TestCase):
         self.assertEqual(rows[0][0], str(published.resolve()))
         self.assertIn(f"{NAME}@{VERSION}", npm.call_args.args[0])
 
+    @unittest.skipIf(os.name == "nt", "runs the shell steps of a Linux or macOS runner")
     def test_recovery_downloads_duplicate_named_artifacts_by_id(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/release-packages.yml").read_text())
         job = workflow["jobs"]["recover-npm-artifacts"]
@@ -121,6 +122,7 @@ else:
         with self.assertRaisesRegex(ValueError, "version does not match"):
             assets.select(self.packages, self.catalog, VERSION, False)
 
+    @unittest.skipIf(os.name == "nt", "runs the shell steps of a Linux or macOS runner")
     def test_signing_extracts_the_archive_writers_member(self):
         self.catalog.write_text(json.dumps({"targets": ["wasm32-wasip2"], "ext": [], "ui": ["x86_64-unknown-linux-gnu"]}))
         self.pack("attempt-1")

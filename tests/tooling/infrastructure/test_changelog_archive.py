@@ -22,6 +22,11 @@ SOURCE = ROOT / "scripts/release" / "release_notes_source.sh"
 ENTRIES = ("100-alpha.md", "9-beta.md", "unkeyed-slug.md")
 
 
+def remove_read_only(remove, path, _error):
+    os.chmod(path, 0o700)
+    remove(path)
+
+
 def run_script(script, args, root):
     environment = dict(os.environ, CHANGELOG_ROOT=str(root))
     return _guarded(
@@ -81,7 +86,8 @@ def git(root, *args):
 class ArchiveTest(unittest.TestCase):
     def fixture(self, entries=ENTRIES):
         root = pathlib.Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, root)
+        # git makes its objects read-only, and Windows deletes no such file.
+        self.addCleanup(shutil.rmtree, root, onerror=remove_read_only)
         (root / "changelog.d").mkdir()
         (root / "changelog.d" / "README.md").write_text("# fragments\n")
         for name in entries:

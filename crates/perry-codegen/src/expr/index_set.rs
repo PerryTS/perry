@@ -29,7 +29,9 @@ use crate::native_value::{
     NativeRep, SemanticKind,
 };
 use crate::rooting;
-use crate::type_analysis::{is_array_expr, is_numeric_expr, is_string_expr, receiver_class_name};
+use crate::type_analysis::{
+    is_array_expr, is_claimed_string_key, is_numeric_expr, is_string_expr, receiver_class_name,
+};
 use crate::types::{DOUBLE, I32, I64};
 
 use super::index_get::load_packed_loop_index_i32;
@@ -733,7 +735,8 @@ fn lower_unguarded(
             // persistent global-this singleton (see the matching IndexGet
             // arm above for context).
             if matches!(object.as_ref(), Expr::GlobalGet(_))
-                && (matches!(index.as_ref(), Expr::String(_)) || is_string_expr(ctx, index))
+                && is_string_expr(ctx, index)
+                && !is_claimed_string_key(ctx, index)
             {
                 let global_box = ctx.block().call(DOUBLE, "js_get_global_this", &[]);
                 // #7640 section A: `key_box` is a heap string by construction
@@ -1091,13 +1094,15 @@ fn lower_unguarded(
             if is_array_expr(ctx, object) && is_string_expr(ctx, index) {
                 // The raw string-key helper has a silent rejection contract.
                 // Strict writes need OrdinarySet's Throw flag even for "length".
-                if assignment_strict {
+                // It also takes a string pointer, and a claimed key may hold
+                // any value: that one goes through ToPropertyKey.
+                if assignment_strict || is_claimed_string_key(ctx, index) {
                     return lower_object_index_set_put_value(
                         ctx,
                         object,
                         index,
                         value,
-                        true,
+                        assignment_strict,
                         "array[string_index]",
                     );
                 }

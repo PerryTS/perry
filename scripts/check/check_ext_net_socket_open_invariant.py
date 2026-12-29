@@ -194,7 +194,7 @@ def main():
     if args.self_test:
         self_test()
         return 0
-    sources = {str(p.relative_to(ROOT)): p.read_text() for p in (ROOT / "crates/perry-ext-net/src").rglob("*.rs")}
+    sources = {p.relative_to(ROOT).as_posix(): p.read_text() for p in (ROOT / "crates/perry-ext-net/src").rglob("*.rs")}
     sites, errors = evaluate(sources, json.loads(EXCEPTIONS_PATH.read_text()))
     if args.list:
         print("\n".join(sites))

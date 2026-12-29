@@ -64,6 +64,12 @@ sample_succeeded() {
 }
 
 if [[ "${1:-}" == "--self-test" ]]; then
+    case "$(uname -s)" in
+        MINGW* | MSYS*)
+            echo "self-test: needs Unix, \`ps\` reports no process state here; skipped"
+            exit 0
+            ;;
+    esac
     failures=0
 
     ( exit 0 ) &
