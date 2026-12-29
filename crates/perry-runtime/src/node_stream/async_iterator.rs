@@ -711,7 +711,7 @@ fn resume_iterator_source(stream: f64) {
 }
 
 /// Its flow is in its own payload, not in node:stream's state.
-fn is_net_socket(value: f64) -> bool {
+pub(crate) fn is_net_socket(value: f64) -> bool {
     crate::native_payload::attached_family_class_id(value)
         == Some(crate::native_class_ids::NET_SOCKET)
 }
