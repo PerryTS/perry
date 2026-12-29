@@ -32,6 +32,8 @@ pub struct RuntimeHandleScope {
 
 #[inline(always)]
 fn value_handle<'scope>(word: u64) -> RuntimeHandle<'scope> {
+    #[cfg(test)]
+    live_words::add(word);
     RuntimeHandle {
         word: Cell::new(word),
         _scope: PhantomData,
@@ -113,7 +115,11 @@ impl RuntimeHandleScope {
     /// until the guard is dropped.
     #[inline(always)]
     pub(crate) unsafe fn hold_buffer(&self, first: *const f64, len: usize) -> HeldBuffer<'_> {
-        if len == 0 || crate::pheap::scan::on_this_stack(first as usize) {
+        #[cfg(test)]
+        let scanned = !crate::pheap::scan::test_visits_handles();
+        #[cfg(not(test))]
+        let scanned = true;
+        if len == 0 || (scanned && crate::pheap::scan::on_this_stack(first as usize)) {
             return HeldBuffer {
                 address: 0,
                 len: 0,
@@ -445,6 +451,8 @@ pub struct RuntimeHandle<'scope> {
 impl Drop for RuntimeHandle<'_> {
     #[inline(always)]
     fn drop(&mut self) {
+        #[cfg(test)]
+        live_words::remove(self.word.get());
         // SAFETY: no instruction; the operand only keeps the word live.
         unsafe {
             std::arch::asm!(
@@ -461,6 +469,16 @@ impl<'scope> RuntimeHandle<'scope> {
     #[inline(always)]
     pub(in crate::gc) fn of_word(word: u64) -> Self {
         value_handle(word)
+    }
+
+    #[inline(always)]
+    fn store(&self, word: u64) {
+        #[cfg(test)]
+        {
+            live_words::remove(self.word.get());
+            live_words::add(word);
+        }
+        self.word.set(word);
     }
 
     /// A second handle holding the same value. It does not follow a later
@@ -534,12 +552,12 @@ impl<'scope> RuntimeHandle<'scope> {
 
     #[inline(always)]
     pub fn set_nanbox_f64(&self, value: f64) {
-        self.word.set(value.to_bits());
+        self.store(value.to_bits());
     }
 
     #[inline(always)]
     pub fn set_nanbox_u64(&self, bits: u64) {
-        self.word.set(bits);
+        self.store(bits);
     }
 
     #[inline(always)]
@@ -549,7 +567,7 @@ impl<'scope> RuntimeHandle<'scope> {
 
     #[inline(always)]
     pub fn set_raw_mut_ptr<T>(&self, ptr: *mut T) {
-        self.word.set(ptr as usize as u64);
+        self.store(ptr as usize as u64);
     }
 
     #[inline(always)]
@@ -559,6 +577,54 @@ impl<'scope> RuntimeHandle<'scope> {
 
     #[inline(always)]
     pub fn set_raw_const_ptr<T>(&self, ptr: *const T) {
-        self.word.set(ptr as usize as u64);
+        self.store(ptr as usize as u64);
+    }
+}
+
+/// The words of this thread's live handles, for the unit tests whose
+/// collections read no stack word (`pheap::scan::test_visits_handles`).
+///
+/// Those tests assert that an object dies once nothing names it, which a scan
+/// of the stack cannot promise: it also finds stale words. A handle is a stack
+/// word, so for them the runtime-handle scanner visits this list instead: a
+/// handle roots its value from its creation to its drop, wherever it lies. A
+/// test that must show a handle is found where the program keeps it calls
+/// `test_force_scan`.
+#[cfg(test)]
+pub(super) mod live_words {
+    use super::RuntimeRootVisitor;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    thread_local! {
+        static WORDS: RefCell<HashMap<u64, usize>> = RefCell::default();
+    }
+
+    // A handle can be dropped by another thread-local's destructor, after
+    // `WORDS` is gone.
+    pub(super) fn add(word: u64) {
+        let _ = WORDS.try_with(|words| *words.borrow_mut().entry(word).or_default() += 1);
+    }
+
+    pub(super) fn remove(word: u64) {
+        let _ = WORDS.try_with(|words| {
+            let mut words = words.borrow_mut();
+            if let Some(count) = words.get_mut(&word) {
+                *count -= 1;
+                if *count == 0 {
+                    words.remove(&word);
+                }
+            }
+        });
+    }
+
+    pub(in crate::gc::roots::runtime_handles) fn visit(visitor: &mut RuntimeRootVisitor<'_>) {
+        if !crate::pheap::scan::test_visits_handles() || crate::pheap::scan::handles_dropped() {
+            return;
+        }
+        let words: Vec<u64> = WORDS.with(|words| words.borrow().keys().copied().collect());
+        for word in words {
+            visitor.visit_held_word(word);
+        }
     }
 }

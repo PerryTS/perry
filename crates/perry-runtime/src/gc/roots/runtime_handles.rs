@@ -303,6 +303,8 @@ pub(crate) fn scan_runtime_handle_roots_mut(visitor: &mut RuntimeRootVisitor<'_>
     for index in 0..stack.len() {
         visit_runtime_handle_slot(stack, index, visitor);
     }
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    scoped::live_words::visit(visitor);
 }
 
 #[derive(Default)]
@@ -332,7 +334,12 @@ pub(crate) fn scan_runtime_handle_roots_mut_step(
         state.cursor += 1;
         *remaining -= 1;
     }
-    state.cursor >= stack.len()
+    let done = state.cursor >= stack.len();
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    if done {
+        scoped::live_words::visit(visitor);
+    }
+    done
 }
 
 // ---------------------------------------------------------------------------

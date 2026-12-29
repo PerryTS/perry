@@ -462,10 +462,20 @@ pub(crate) fn handles_dropped() -> bool {
     SABOTAGE.get() & NOHANDLES != 0
 }
 
+/// Unit tests: this thread's collections read no stack word because the test
+/// chose no mode. The runtime-handle scanner then visits the live handles,
+/// which are stack words on this target.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub fn test_visits_handles() -> bool {
+    mode() == PRECISE && SABOTAGE.get() & NOSTACK == 0
+}
+
 /// Unit tests: this thread runs in scan mode, as every compiled program does.
 /// The test build's default reads no stack word, so that a test can assert an
-/// object's death; a test whose subject lives in a handle across a collection
-/// calls this first, because on this target a handle is a stack word.
+/// object's death; the live handles are visited from a list
+/// (`test_visits_handles`). A test whose subject is a plain local, or which
+/// must show that a handle is found where the program keeps it, calls this
+/// first.
 #[cfg(test)]
 pub fn test_force_scan() {
     read_env();

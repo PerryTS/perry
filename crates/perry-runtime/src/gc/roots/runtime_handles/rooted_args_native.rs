@@ -80,10 +80,8 @@ impl<'scope> RootedArgs<'scope> {
     /// on it does not reach the argument buffer).
     #[inline(always)]
     pub(crate) fn handle(self, index: usize) -> Option<RuntimeHandle<'scope>> {
-        self.get(index).map(|value| RuntimeHandle {
-            word: std::cell::Cell::new(value.to_bits()),
-            _scope: PhantomData,
-        })
+        self.get(index)
+            .map(|value| RuntimeHandle::of_word(value.to_bits()))
     }
 
     #[inline(always)]
