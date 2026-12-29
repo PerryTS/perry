@@ -1262,6 +1262,8 @@ pub extern "C" fn js_node_inspector_open(port: f64, host: f64, _wait: f64) -> f6
     let host = string_to_rust(host).unwrap_or_else(|| "127.0.0.1".to_string());
     if let Ok(mut endpoint) = INSPECTOR_ENDPOINT.lock() {
         if endpoint.active {
+            // The throw abandons this frame without dropping the guard.
+            drop(endpoint);
             throw_node_error(
                 "Inspector is already activated",
                 "ERR_INSPECTOR_ALREADY_ACTIVATED",
