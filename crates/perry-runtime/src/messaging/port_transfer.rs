@@ -105,6 +105,8 @@ pub fn serialize(
         }
     });
     drop(prepared);
+    drop(value);
+    drop(transfer);
     drop(scope);
     match outcome {
         Ok(result) => result,

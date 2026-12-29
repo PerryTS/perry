@@ -407,6 +407,8 @@ pub extern "C" fn js_structured_clone_with_options(value: f64, options: f64) -> 
                 })
             })
     });
+    drop(value);
+    drop(options);
     drop(scope);
     match outcome {
         Ok(Ok(value)) => value,
@@ -502,9 +504,8 @@ fn queue_microtask_with_type(callback: i64, type_name: &str, args: Vec<f64>) {
         crate::async_hook_slots::init_scheduled_resource(type_name, resource, None)
     });
     // The queue entry owns the job's state; keep it reachable until queued.
-    if let Some(state) = crate::async_hook_slots::resource_state::get(ids.async_id) {
-        scope.root_raw_mut_ptr(state);
-    }
+    let _state = crate::async_hook_slots::resource_state::get(ids.async_id)
+        .map(|state| scope.root_raw_mut_ptr(state));
     crate::async_context::refresh_snapshot_from_roots(&mut context, &context_roots);
     if !context.prepare_job_enqueue() {
         return;
@@ -589,9 +590,8 @@ pub(crate) fn drain_queued_microtasks_count() -> i32 {
                 let scope = crate::gc::RuntimeHandleScope::new();
                 // The popped entry no longer owns the job's state: this scope
                 // does until its destroy.
-                if let Some(state) = crate::async_hook_slots::resource_state::get(async_id) {
-                    scope.root_raw_mut_ptr(state);
-                }
+                let _state = crate::async_hook_slots::resource_state::get(async_id)
+                    .map(|state| scope.root_raw_mut_ptr(state));
                 let resource_handle = scope.root_nanbox_f64(resource);
                 let callback_handle =
                     scope.root_raw_const_ptr(cb as *const crate::closure::ClosureHeader);

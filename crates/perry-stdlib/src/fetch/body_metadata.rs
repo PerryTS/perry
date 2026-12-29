@@ -769,11 +769,11 @@ pub(super) fn form_data_for_each_with(handle: f64, form: f64, callback: f64, thi
     let this_arg = scope.root_nanbox_f64(this_arg);
     // A callback can delete entries and collect. Keep every File in this
     // native snapshot alive until its turn, even after the form drops it.
-    for (_, value) in &entries {
-        if let FormDataValue::File(id) = value {
-            let _ = scope.root_nanbox_f64(handle_to_f64(*id));
-        }
-    }
+    let _files =
+        perry_runtime::gc::PinnedValues::new(entries.iter().filter_map(|(_, value)| match value {
+            FormDataValue::File(id) => Some(handle_to_f64(*id)),
+            _ => None,
+        }));
     for (name, value) in entries {
         let inner = perry_runtime::gc::RuntimeHandleScope::new();
         let name_ptr = js_string_from_bytes(name.as_ptr(), name.len() as u32);

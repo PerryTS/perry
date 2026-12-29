@@ -1028,9 +1028,7 @@ unsafe fn array_variadic_mutator(
     // The scope must drop before the cells do.
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(this.as_f64());
-    for cell in cells {
-        scope.root_nanbox_cell(cell);
-    }
+    let _cells = scope.root_cells(cells);
     crate::array::array_proto_mutator(
         receiver.get_nanbox_f64(),
         method,

@@ -568,6 +568,7 @@ pub extern "C" fn js_array_splice_values(
     let receiver_word = || receiver.get_nanbox_f64().to_bits() as usize as *mut ArrayHeader;
     let operands_buf = [start, delete_count];
     let operands = scope.root_args(&operands_buf);
+    let _buffer = unsafe { scope.hold_buffer(items, items_count as usize) };
     let items = unsafe { scope.root_args_raw(items, items_count as usize) };
     // 23.1.3.31 step 2: an Array's length is read before an object operand's
     // `valueOf` can change it. Resolving a lazy array can collect: the receiver

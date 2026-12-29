@@ -1402,6 +1402,7 @@ extern "C" fn run_finalization_cleanup_job(
                 held.get_nanbox_f64(),
             )
         });
+        drop(held);
         drop(cell_scope);
         if returned.is_none() {
             let mut domain = crate::async_context::job_domain::current();

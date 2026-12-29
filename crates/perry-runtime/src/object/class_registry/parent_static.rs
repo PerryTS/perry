@@ -1408,6 +1408,7 @@ pub(crate) unsafe fn call_registered_static_method(
     let both = rest_flags & crate::closure::FN_REST_USER_AND_ARGUMENTS != 0;
     if both || rest_flags & crate::closure::FN_REST_SYNTHETIC_ARGUMENTS != 0 {
         let scope = crate::gc::RuntimeHandleScope::new();
+        let _buffer = unsafe { scope.hold_buffer(args_ptr, args_len) };
         let args = scope.root_args_raw(args_ptr, args_len);
         let fixed = (param_count as usize).saturating_sub(1 + usize::from(both));
         let values = |from: usize| (from..args.len()).map(|i| args.at(i)).collect::<Vec<f64>>();
@@ -1425,6 +1426,7 @@ pub(crate) unsafe fn call_registered_static_method(
         // first, and the rest and fixed values are read from their roots
         // after it.
         let scope = crate::gc::RuntimeHandleScope::new();
+        let _buffer = unsafe { scope.hold_buffer(args_ptr, args_len) };
         let args = scope.root_args_raw(args_ptr, args_len);
         let fixed = (param_count as usize).saturating_sub(1);
         // A collection in the rest array allocation happens before the array

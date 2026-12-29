@@ -1311,9 +1311,8 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     // before the context switch and the hooks, which can
                     // collect; the popped entry is no longer a scanned root.
                     let scope = crate::gc::RuntimeHandleScope::new();
-                    if let Some(state) = crate::async_hook_slots::resource_state::get(async_id) {
-                        scope.root_raw_mut_ptr(state);
-                    }
+                    let _state = crate::async_hook_slots::resource_state::get(async_id)
+                        .map(|state| scope.root_raw_mut_ptr(state));
                     let outer_handle = scope.root_raw_mut_ptr(outer);
                     let inner_handle = scope.root_nanbox_f64(inner);
                     enter_microtask_context(context);

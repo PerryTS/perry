@@ -193,6 +193,7 @@ pub(super) unsafe fn dispatch_explicit_this_call(
         // arguments, the receiver and the callee are rooted first, and each
         // argument is read from its root when it is pushed.
         let scope = crate::gc::RuntimeHandleScope::new();
+        let _buffer = unsafe { scope.hold_buffer(args_ptr, args_len) };
         let args = unsafe { scope.root_args_raw(args_ptr, args_len) };
         let callee = scope.root_nanbox_f64(func_value);
         let receiver = scope.root_nanbox_f64(this.as_f64());

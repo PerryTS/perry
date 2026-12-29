@@ -250,7 +250,7 @@ pub(crate) fn regexp_owned(
         args.reset(count + 4)?;
         // SAFETY: `args` is not reset again before `local` is dropped at the
         // end of this iteration (or by an early return).
-        unsafe { args.root(&local) };
+        let _rooted = unsafe { args.root(&local) };
         args.set(0, boxed(&matched));
         for capture in 1..=count {
             let capture_scope = RuntimeHandleScope::new();

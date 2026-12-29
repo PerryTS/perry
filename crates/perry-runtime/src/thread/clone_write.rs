@@ -277,6 +277,7 @@ unsafe fn write_value(
                 let caught = thrown.caught();
                 drop(value);
                 drop(writer);
+                drop(root);
                 drop(scope);
                 crate::exception::rethrow_caught(caught);
             }

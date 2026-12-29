@@ -275,9 +275,7 @@ pub(crate) unsafe fn with_arguments<R>(
         &many[..]
     };
     let scope = crate::gc::RuntimeHandleScope::new();
-    for cell in cells {
-        scope.root_nanbox_cell(cell);
-    }
+    let _cells = scope.root_cells(cells);
     f(cells.as_ptr().cast::<f64>())
 }
 

@@ -25,6 +25,7 @@ unsafe fn construct_class_object_entry(
     let scope = crate::gc::RuntimeHandleScope::new();
     let class_handle = scope.root_nanbox_f64(func_value);
     let new_target = scope.root_nanbox_f64(new_target);
+    let _buffer = unsafe { scope.hold_buffer(args_ptr, args_len) };
     let args = unsafe { scope.root_args_raw(args_ptr, args_len) };
     let obj = crate::value::JSValue::from_bits(class_handle.get_nanbox_f64().to_bits())
         .as_pointer::<ObjectHeader>();

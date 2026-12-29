@@ -455,6 +455,7 @@ pub extern "C" fn js_date_utc(args_ptr: *const f64, argc: i32) -> f64 {
     // Every conversion can run a `valueOf` that collects: each field is read
     // from its root right before its own conversion.
     let scope = crate::gc::RuntimeHandleScope::new();
+    let _buffer = unsafe { scope.hold_buffer(args_ptr, argc) };
     let args = unsafe { scope.root_args_raw(args_ptr, argc) };
     let get = |i: usize, default: f64| -> f64 {
         if i < argc {
@@ -606,6 +607,7 @@ pub extern "C" fn js_date_apply_setter(
     // Every conversion can run a `valueOf` that collects: the date cell and the
     // arguments are read from their roots.
     let scope = crate::gc::RuntimeHandleScope::new();
+    let _buffer = unsafe { scope.hold_buffer(args_ptr, argc) };
     let args = unsafe { scope.root_args_raw(args_ptr, argc) };
     let date = scope.root_nanbox_f64(date);
     // Spec: every `Date.prototype.set*` reads `thisTimeValue` (the receiver's

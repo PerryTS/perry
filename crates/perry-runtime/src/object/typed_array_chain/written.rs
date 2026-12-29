@@ -217,6 +217,7 @@ unsafe fn written_call(
     // `addr` stays valid: no byte cell moves, and `recv` is rooted here.
     let scope = RuntimeHandleScope::new();
     let recv = scope.root_nanbox_f64(recv);
+    let _buffer = unsafe { scope.hold_buffer(args.as_ptr(), args.len()) };
     let args = scope.root_args(args);
     let member = if own {
         Member::Read
@@ -508,6 +509,7 @@ pub(in crate::object) unsafe fn looked_up_builtin_call(
         return None;
     }
     let scope = RuntimeHandleScope::new();
-    scope.root_nanbox_f64(recv);
+    let _receiver = scope.root_nanbox_f64(recv);
+    let _buffer = unsafe { scope.hold_buffer(args_ptr, argc) };
     builtin_body(addr, name, scope.root_args_raw(args_ptr, argc))
 }

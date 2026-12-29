@@ -492,7 +492,8 @@ pub(crate) extern "C" fn buffer_prototype_to_string(
         crate::collection_iter::throw_type_error("argument must be a buffer");
     }
     let scope = crate::gc::RuntimeHandleScope::new();
-    scope.root_nanbox_f64(f64::from_bits(this.bits()));
+    let _receiver = scope.root_nanbox_f64(f64::from_bits(this.bits()));
+    let _buffer = unsafe { scope.hold_buffer(args, argc) };
     let args = unsafe { scope.root_args_raw(args, argc) };
     unsafe {
         crate::object::buffer_dispatch::buffer_to_string_call(
@@ -531,7 +532,8 @@ extern "C" fn buffer_prototype_method_thunk(
         );
     }
     let scope = crate::gc::RuntimeHandleScope::new();
-    scope.root_nanbox_f64(f64::from_bits(this.bits()));
+    let _receiver = scope.root_nanbox_f64(f64::from_bits(this.bits()));
+    let _buffer = unsafe { scope.hold_buffer(args, argc) };
     let args = unsafe { scope.root_args_raw(args, argc) };
     // The search methods keep `Buffer.prototype`'s arguments on a plain
     // `Uint8Array` receiver too.
@@ -1383,7 +1385,7 @@ extern "C" fn tls_prototype_method_thunk(
             .collect();
         let cells = crate::object::arg_cells::ArgCells::copy(args.as_ptr(), args.len());
         drop(args);
-        let _args = scope.root_arg_cells(cells.cells());
+        let _args = scope.root_cells(cells.cells());
         let handle = crate::value::js_nanbox_get_pointer(receiver.get_nanbox_f64());
         crate::object::class_handles::handle_method_result(dispatch(
             handle,

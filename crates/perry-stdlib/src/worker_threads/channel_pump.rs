@@ -4,7 +4,7 @@ use super::{
     BROADCAST_CHANNELS, CLOSING_PORTS, MESSAGE_PORTS, SerializedValue, call_callback1,
     call_message_callback1, event_object,
 };
-use perry_runtime::gc::{RuntimeHandle, RuntimeHandleScope};
+use perry_runtime::gc::RuntimeHandleScope;
 
 /// While a port dispatches, only its own queue drains; otherwise a port is due
 /// if it has messages to deliver or its peer's close to observe.

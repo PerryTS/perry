@@ -408,6 +408,7 @@ pub(crate) fn emit_process_event_from(event: &str, args: &[f64], by_host: bool) 
     // A listener can collect: the ones after it are called at their current
     // address, with the current arguments.
     let scope = crate::gc::RuntimeHandleScope::new();
+    let _buffer = unsafe { scope.hold_buffer(args.as_ptr(), args.len()) };
     let args = scope.root_args(args);
     let mut callbacks_keep = crate::gc::RootedSlice::new();
     let callbacks: Vec<_> = listeners

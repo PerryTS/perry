@@ -232,7 +232,7 @@ fn take<'s>(
 ) -> bool {
     let found = pending.iter().position(|key| equal(member, key));
     if let Some(at) = found {
-        pending.remove(at);
+        let _ = pending.remove(at);
     }
     found.is_some()
 }

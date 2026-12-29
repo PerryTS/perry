@@ -740,7 +740,8 @@ pub(crate) unsafe fn call_buffer_method(
     // The entry's roots: a conversion in a body can collect, the caller's buffer
     // is not rewritten, and a temporary receiver has no other root.
     let scope = crate::gc::RuntimeHandleScope::new();
-    scope.root_nanbox_f64(f64::from_bits(JSValue::pointer(addr as *mut u8).bits()));
+    let _kept = scope.root_nanbox_f64(f64::from_bits(JSValue::pointer(addr as *mut u8).bits()));
+    let _buffer = unsafe { scope.hold_buffer(args_ptr, args_len) };
     let args = unsafe { scope.root_args_raw(args_ptr, args_len) };
     crate::typedarray_hook_slots::buffer_dispatch()(addr, method_name, args)
         .unwrap_or_else(|| throw_member_not_a_function(key, "", method_name))
@@ -825,7 +826,7 @@ pub(crate) unsafe fn byte_view_copy_within(view: f64, target: f64, start: f64, e
     // The entry's roots: converting one index can collect, which moves the
     // others and leaves a temporary receiver without a root.
     let scope = crate::gc::RuntimeHandleScope::new();
-    scope.root_nanbox_f64(view);
+    let _kept = scope.root_nanbox_f64(view);
     unsafe { byte_view_copy_within_rooted(view, scope.root_args(&[target, start, end])) }
 }
 

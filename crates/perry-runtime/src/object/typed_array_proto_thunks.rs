@@ -1407,8 +1407,9 @@ unsafe fn brand_then_dispatch(this: crate::closure::JsThis, method: &str, args: 
     // The thunk's arguments are register values: the entry roots them, and the
     // receiver with them (a temporary has no other root).
     let scope = crate::gc::RuntimeHandleScope::new();
+    let _buffer = unsafe { scope.hold_buffer(args.as_ptr(), args.len()) };
     let args = scope.root_args(args);
-    scope.root_nanbox_f64(pointer_value(match receiver {
+    let _kept = scope.root_nanbox_f64(pointer_value(match receiver {
         TypedArrayProtoReceiver::TypedArray(ta) => ta as usize,
         TypedArrayProtoReceiver::Uint8Buffer(addr) => addr,
     }));
@@ -1635,7 +1636,8 @@ unsafe fn uint8_codec_body(
     args: &[f64],
 ) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
-    scope.root_nanbox_f64(f64::from_bits(this.bits()));
+    let _receiver = scope.root_nanbox_f64(f64::from_bits(this.bits()));
+    let _buffer = unsafe { scope.hold_buffer(args.as_ptr(), args.len()) };
     let args = scope.root_args(args);
     let addr = uint8_receiver_or_throw(this, method);
     crate::typedarray_hook_slots::uint8_codec()(addr, method, args, false)

@@ -251,7 +251,7 @@ pub unsafe extern "C" fn js_tls_server_listener_count(handle: i64, event_bits: i
 pub unsafe extern "C" fn js_tls_server_event_names(handle: i64) -> *mut perry_runtime::ArrayHeader {
     let scope = RuntimeHandleScope::new();
     let mut names = Vec::new();
-    let mut symbols = Vec::new();
+    let mut symbols = perry_runtime::gc::RootedSlice::new();
     // Node's TLS server installs a raw connection listener on its net.Server.
     if is_tls_server_handle(handle) {
         names.push(Cow::Borrowed("connection".as_bytes()));
@@ -277,7 +277,7 @@ pub unsafe extern "C" fn js_tls_server_event_names(handle: i64) -> *mut perry_ru
         let value = JSValue::string_ptr(js_string_from_bytes(name.as_ptr(), name.len() as u32));
         arr.set_raw_mut_ptr(js_array_push(arr.get_raw_mut_ptr(), value));
     }
-    for symbol in symbols {
+    for symbol in &symbols {
         let value = JSValue::from_bits(symbol.get_nanbox_f64().to_bits());
         arr.set_raw_mut_ptr(js_array_push(arr.get_raw_mut_ptr(), value));
     }

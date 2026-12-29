@@ -502,11 +502,8 @@ extern "C" fn own_static_thunk(
     // argument cells to the collector rather than copying unrooted doubles.
     let args = [a, b, c, d, e].map(std::cell::UnsafeCell::new);
     let argument_scope = crate::gc::RuntimeHandleScope::new();
-    for arg in &args {
-        unsafe {
-            argument_scope.root_nanbox_cell(arg);
-        }
-    }
+    // SAFETY: the cells outlive the guard.
+    let argument_roots = unsafe { argument_scope.root_cells(&args) };
     let result = crate::exception::catch_thrown(|| unsafe {
         let dispatch: crate::value::JsNativeNetDispatchFn = std::mem::transmute(ptr);
         dispatch(
@@ -516,6 +513,7 @@ extern "C" fn own_static_thunk(
             args.len(),
         )
     });
+    drop(argument_roots);
     drop(argument_scope);
     match result {
         Ok(value) => value,

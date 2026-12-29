@@ -157,6 +157,7 @@ unsafe fn native_call_method_value_inner(
             // allocated: either can collect.
             let scope = crate::gc::RuntimeHandleScope::new();
             let object_handle = scope.root_nanbox_f64(object);
+            let _buffer = unsafe { scope.hold_buffer(args_ptr, args_len) };
             let args = scope.root_args_raw(args_ptr, args_len);
             let field =
                 crate::object::js_object_get_index_polymorphic(receiver.to_bits() as i64, index);
@@ -290,6 +291,7 @@ unsafe fn native_call_method_value_inner(
     let scope = crate::gc::RuntimeHandleScope::new();
     let object_handle = scope.root_nanbox_f64(object);
     let key_handle = scope.root_nanbox_f64(key);
+    let _buffer = unsafe { scope.hold_buffer(args_ptr, args_len) };
     let args = scope.root_args_raw(args_ptr, args_len);
     let field = if is_symbol_key {
         // A string or Symbol receiver reads its constructor's prototype.

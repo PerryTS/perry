@@ -1454,6 +1454,7 @@ pub(crate) fn construct_derived_default(func: f64, args: &[f64], new_target: f64
     let scope = crate::gc::RuntimeHandleScope::new();
     let func = scope.root_nanbox_f64(func);
     let new_target = scope.root_nanbox_f64(new_target);
+    let _buffer = unsafe { scope.hold_buffer(args.as_ptr(), args.len()) };
     let rooted = scope.root_args(args);
     let mut array = crate::array::js_array_alloc(args.len() as u32);
     for index in 0..rooted.len() {

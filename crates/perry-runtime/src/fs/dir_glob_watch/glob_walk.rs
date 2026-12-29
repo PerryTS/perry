@@ -99,11 +99,13 @@ fn is_literal(segment: &str) -> bool {
 
 /// The segments of one brace-free pattern. `None` when one is no valid glob, or
 /// when the pattern names nothing but the cwd or its parents, which node leaves
-/// without a match.
+/// without a match. `programs` roots the segments' programs, which go onto the
+/// Rust heap.
 fn parse<'s>(
     scope: &'s RuntimeHandleScope,
     pattern: &str,
     options: &WalkOptions<'_>,
+    programs: &mut crate::gc::RootedSlice<'s>,
 ) -> Result<Option<Vec<Segment<'s>>>, f64> {
     let mut parts: Vec<&str> = Vec::new();
     for part in pattern.split('/').filter(|part| !matches!(*part, "" | ".")) {
@@ -127,6 +129,7 @@ fn parse<'s>(
             let Some(program) = glob_segment_regex(scope, part, options.ignore_case)? else {
                 return Ok(None);
             };
+            programs.push(program.root());
             let dot = options.dot || part.starts_with('.');
             Segment::Magic { program, dot }
         });
@@ -353,7 +356,8 @@ pub(super) fn walk(
     };
     for pattern in expand_braces(&pattern[if start == "." { 0 } else { start.len() }..]) {
         let scope = RuntimeHandleScope::new();
-        let Some(segments) = parse(&scope, &pattern, options)? else {
+        let mut programs = crate::gc::RootedSlice::new();
+        let Some(segments) = parse(&scope, &pattern, options, &mut programs)? else {
             continue;
         };
         // Two `**`, or one with a way back up, reach a directory by many ways.

@@ -834,6 +834,7 @@ unsafe fn construct_registered_class_ref_entry(
     // Proxy newTarget's `prototype` get runs JS, and the birth allocates. The
     // caller's buffer is read here and never again.
     let scope = crate::gc::RuntimeHandleScope::new();
+    let _buffer = unsafe { scope.hold_buffer(args_ptr, args_len) };
     let args = scope.root_args_raw(args_ptr, args_len);
     let new_target_root = scope.root_nanbox_f64(new_target);
     // GetPrototypeFromConstructor(newTarget) (ECMA-262 10.1.13) for a

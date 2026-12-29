@@ -762,7 +762,7 @@ pub unsafe fn dispatch_x509_property(handle: i64, property: &str) -> f64 {
     // `raw` allocates from the borrowed payload, and a temporary certificate has
     // no other root.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    scope.root_nanbox_f64(x509_handle_value(handle));
+    let _kept = scope.root_nanbox_f64(x509_handle_value(handle));
     let h = match get_handle_mut::<X509Handle>(handle) {
         Some(h) => h,
         None => return nanbox_undefined(),
