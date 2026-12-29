@@ -39,7 +39,7 @@ pub(super) fn hold(module: &Module<'_>, machine: &TargetMachine) -> Result<()> {
 }
 
 /// The backend selects the code of the held bodies as it does any other, for
-/// size.
+/// size also at `-O2` and `-O3`: their speed does not count.
 pub(super) fn release(module: &Module<'_>) {
     for function in marked(module) {
         function.remove_enum_attribute(AttributeLoc::Function, kind("optnone"));
