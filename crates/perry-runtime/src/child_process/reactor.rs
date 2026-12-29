@@ -838,22 +838,7 @@ fn cp_read_abort_kill_signal(opts_val: f64) -> i32 {
     if JSValue::from_bits(signal.to_bits()).is_undefined() {
         return libc_sigterm();
     }
-    cp_signal_number_from_value(signal)
-}
-
-fn cp_signal_number_from_value(signal: f64) -> i32 {
-    #[cfg(unix)]
-    {
-        cp_parse_signal(signal)
-    }
-    #[cfg(not(unix))]
-    {
-        // Windows: parse names/numbers with the shared cross-platform mapper
-        // so `killSignal: 'SIGKILL'` round-trips into the exit event's
-        // `signal` field. The number is only a reporting token — every
-        // terminating signal degrades to `TerminateProcess` at the kill site.
-        cp_signal_from_value(signal)
-    }
+    cp_signal_from_value(signal)
 }
 
 fn cp_take_abort_fields(handle: u64) -> Option<(i32, u64, u64)> {
