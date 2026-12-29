@@ -135,7 +135,7 @@ fn inspect_format_arg(val: f64) -> String {
 pub(crate) fn inspect_table_cell(value: f64, collapse: bool) -> String {
     let _settings = InspectSettingsGuard::new(InspectSettings {
         depth: 0,
-        max_array_length: Some(3),
+        max_array_length: Some(3.0),
         break_length: Some(InspectSettings::ONE_LINE),
         ..InspectSettings::DEFAULT
     });
@@ -408,6 +408,14 @@ pub extern "C" fn js_util_format_with_options(
     options: f64,
     arr_ptr: *const crate::array::ArrayHeader,
 ) -> f64 {
+    // A getter of a length runs, and can move what is used after.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options);
+    let args = scope.root_raw_const_ptr(arr_ptr);
+    let max_array_length = max_array_length_option(options.get_nanbox_f64());
+    let break_length = break_length_option(options.get_nanbox_f64());
+    let options = options.get_nanbox_f64();
+    let default_options = crate::object::util_inspect_default_options_value();
     let max_depth =
         unsafe { crate::builtins::console::decode_dir_depth_option(options) }.unwrap_or(2);
     let show_hidden =
@@ -423,14 +431,13 @@ pub extern "C" fn js_util_format_with_options(
         .map_or(Getters::None, Getters::from_option);
     let sorted = unsafe { crate::builtins::console::decode_dir_bool_option(options, "sorted") }
         .unwrap_or(false);
-    let compact = unsafe { crate::builtins::console::decode_dir_bool_option(options, "compact") }
-        .unwrap_or(true);
+    let compact = inspect_bool_option(options, default_options, "compact").unwrap_or(true);
     let colors = unsafe { crate::builtins::console::decode_dir_bool_option(options, "colors") }
         .unwrap_or(false);
     let default = InspectSettings::DEFAULT;
     let settings = InspectSettings {
-        max_array_length: length_option(options, "maxArrayLength"),
-        break_length: length_option(options, "breakLength"),
+        max_array_length,
+        break_length,
         depth: max_depth,
         colors,
         show_hidden,
@@ -439,15 +446,22 @@ pub extern "C" fn js_util_format_with_options(
         getters,
         sorted,
         compact,
-        is_compact_true: super::settings::is_compact_true(&[options]),
+        is_compact_true: super::settings::is_compact_true(&[options, default_options]),
         ..default
     };
     let _settings = InspectSettingsGuard::with_options(settings, options);
-    js_util_format(arr_ptr)
+    args.with_const_ptr(js_util_format)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
+    // A getter of a length runs, and can move what is used after.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let options = scope.root_nanbox_f64(options);
+    let max_array_length = max_array_length_option(options.get_nanbox_f64());
+    let break_length = break_length_option(options.get_nanbox_f64());
+    let (value, options) = (value.get_nanbox_f64(), options.get_nanbox_f64());
     let default_options = crate::object::util_inspect_default_options_value();
     let max_depth = unsafe { crate::builtins::console::decode_dir_depth_option(options) }
         .or_else(|| unsafe { crate::builtins::console::decode_dir_depth_option(default_options) })
@@ -469,9 +483,9 @@ pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
     let colors = inspect_bool_option(options, default_options, "colors").unwrap_or(false);
     let default = InspectSettings::DEFAULT;
     let settings = InspectSettings {
-        max_array_length: length_option(options, "maxArrayLength"),
-        break_length: length_option(options, "breakLength")
-            .or_else(|| length_option(default_options, "breakLength")),
+        max_array_length,
+        break_length: break_length
+            .or_else(|| super::settings::default_break_length(default_options)),
         depth: max_depth,
         colors,
         show_hidden,

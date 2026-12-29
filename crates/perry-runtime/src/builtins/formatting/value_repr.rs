@@ -74,10 +74,17 @@ fn empty_items_label(count: usize) -> String {
     styled(label, "undefined")
 }
 
+/// `String(count)`.
+pub(super) fn count_text(count: f64) -> String {
+    let mut text = [0; 32];
+    let length = crate::string::concat::format_number_into(count, &mut text);
+    String::from_utf8_lossy(&text[..length]).into_owned()
+}
+
 /// Node's label for the `count` items past `maxArrayLength`.
-pub(super) fn more_items_label(count: usize) -> Option<String> {
-    let items = if count == 1 { "item" } else { "items" };
-    (count != 0).then(|| format!("... {count} more {items}"))
+pub(super) fn more_items_label(count: f64) -> Option<String> {
+    let items = if count > 1.0 { "items" } else { "item" };
+    (count > 0.0).then(|| format!("... {} more {items}", count_text(count)))
 }
 
 /// One entry of a rendered array — what Node prints between the commas. A run
@@ -106,39 +113,58 @@ struct EntryRuns {
     parts: Vec<ArrayEntry>,
     next: usize,
     /// How many entries fit; the slots past them are only counted.
-    limit: usize,
+    limit: f64,
+    /// Whether a hole was met: Node then counts what the entries reached, not
+    /// what the limit leaves.
+    is_sparse: bool,
 }
 
 impl EntryRuns {
-    fn new(limit: usize) -> Self {
+    fn new(limit: f64) -> Self {
         EntryRuns {
             parts: Vec::new(),
             next: 0,
             limit,
+            is_sparse: false,
         }
     }
 
     /// Reports whether another element can follow this one.
     fn present(&mut self, index: usize, entry: impl FnOnce() -> ArrayEntry) -> bool {
-        if index > self.next && self.parts.len() < self.limit {
+        if index > self.next && self.has_room() {
+            self.is_sparse = true;
             self.parts
                 .push(ArrayEntry::new(empty_items_label(index - self.next), false));
             self.next = index;
-        }
-        if self.parts.len() < self.limit {
+            // As Node, which stops only where the count equals the limit.
+            if self.parts.len() as f64 == self.limit {
+                return false;
+            }
+            self.parts.push(entry());
+            self.next = index + 1;
+        } else if self.has_room() {
             self.parts.push(entry());
             self.next = index + 1;
         }
-        self.parts.len() < self.limit
+        self.has_room()
+    }
+
+    fn has_room(&self) -> bool {
+        (self.parts.len() as f64) < self.limit
     }
 
     fn finish(mut self, len: usize, next_is_numeric: bool) -> Vec<ArrayEntry> {
         if len > self.next {
             let rest = len - self.next;
-            if self.parts.len() < self.limit {
+            let rest_of_limit = if self.is_sparse {
+                rest as f64
+            } else {
+                len as f64 - self.limit
+            };
+            if self.has_room() || self.is_sparse && self.parts.len() as f64 != self.limit {
                 self.parts
                     .push(ArrayEntry::new(empty_items_label(rest), false));
-            } else if let Some(more) = more_items_label(rest) {
+            } else if let Some(more) = more_items_label(rest_of_limit) {
                 self.parts.push(ArrayEntry::new(more, next_is_numeric));
             }
         }
@@ -173,9 +199,10 @@ where
     let current = || rooted_array(arr);
     let len = (*current()).length as usize;
     let limit = super::settings::max_array_length();
-    if limit == super::InspectSettings::NOT_A_NUMBER {
+    if limit.is_nan() {
         return Vec::new();
     }
+    let limit = limit.clamp(0.0, len as f64);
     let mut runs = EntryRuns::new(limit);
     // The keys Node walks from the first hole on.
     let mut past_hole = None;
@@ -184,7 +211,7 @@ where
         let scope = crate::gc::RuntimeHandleScope::new();
         let elem = scope.root_nanbox_f64(elem);
         if past_hole.is_none() && index as usize > runs.next {
-            let enough = limit.saturating_add(runs.next);
+            let enough = (limit.ceil() as usize).saturating_add(runs.next);
             let keys = enumerable_indices(current, enough);
             past_hole = Some(keys.into_iter().skip(runs.next).peekable());
         }
@@ -218,7 +245,7 @@ where
     let len = len.min((*live).length as usize);
     // As Node, which aligns the columns by the value at each entry's index:
     // that of the "more items" entry is the first one not shown.
-    let next_is_numeric = u32::try_from(limit)
+    let next_is_numeric = u32::try_from(limit.ceil() as usize)
         .is_ok_and(|limit| (limit as usize) < len && holds_number_at(live, limit));
     runs.finish(len, next_is_numeric)
 }
@@ -260,7 +287,7 @@ fn array_entries_with_holes<F>(slots: &[f64], mut render: F) -> Vec<ArrayEntry>
 where
     F: FnMut(f64) -> ArrayEntry,
 {
-    let mut runs = EntryRuns::new(usize::MAX);
+    let mut runs = EntryRuns::new(f64::INFINITY);
     for (index, &elem) in slots.iter().enumerate() {
         if !is_array_hole(elem) {
             runs.present(index, || render(elem));
