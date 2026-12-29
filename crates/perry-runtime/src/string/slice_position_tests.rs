@@ -79,18 +79,6 @@ fn scanning_a_non_ascii_document_is_linear() {
     }
 }
 
-/// The byte offset `startsWith`/`endsWith` compare at: past both halves when
-/// `idx` is the low half of a pair.
-fn walked_offset(bytes: &[u8], idx: usize) -> usize {
-    let (mut byte, mut units) = (0, 0);
-    while byte < bytes.len() && units < idx {
-        let (width, count, _) = wtf8_step(bytes, byte);
-        byte = (byte + width).min(bytes.len());
-        units += count;
-    }
-    byte
-}
-
 #[test]
 fn every_position_and_needle_matches_the_model() {
     const A: u16 = b'a' as u16;
@@ -146,13 +134,17 @@ fn every_position_and_needle_matches_the_model() {
                 needle_bytes.len() as u32,
             ));
             let matches = |i: usize| units[i..].starts_with(needle);
+            let whole = hay.with_const_ptr(|hay| {
+                n.with_const_ptr(|n| (js_string_starts_with(hay, n), js_string_ends_with(hay, n)))
+            });
+            let model = (matches(0) as i32, units.ends_with(needle) as i32);
+            assert_eq!(whole, model, "{units:04x?} {needle:04x?}");
             for pos in -1..=len + 1 {
                 let at = pos.clamp(0, len) as usize;
                 let first = (at..=units.len()).find(|&i| matches(i));
                 let last = (0..=at).rev().find(|&i| matches(i));
-                let offset = walked_offset(&bytes, at);
-                let starts = bytes[offset..].starts_with(&needle_bytes);
-                let ends = bytes[..offset].ends_with(&needle_bytes);
+                let starts = matches(at);
+                let ends = units[..at].ends_with(needle);
                 let got = hay.with_const_ptr(|hay| {
                     n.with_const_ptr(|n| {
                         (
