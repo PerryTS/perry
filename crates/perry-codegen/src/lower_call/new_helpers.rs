@@ -1133,6 +1133,10 @@ pub(crate) fn ctor_chain_uses_new_target(ctx: &FnCtx<'_>, class: &Class) -> bool
 /// the runtime's answer. Skipping the call cannot lose a relocation either:
 /// `js_ctor_return_override` is in `root_reload`'s no-reload set, so no live
 /// value's address depends on having made it.
+///
+/// The enclosing body's run of family stores ends here
+/// (`InlineCtorReturn::this_replaced`). A lowering that replaces `this` after
+/// field stores of the same body must go through this function.
 pub(crate) fn emit_ctor_return_override(
     ctx: &mut FnCtx<'_>,
     obj_box: &str,
