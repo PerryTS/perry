@@ -39,8 +39,6 @@ pub(super) unsafe fn construct(
     func_value: f64,
     args: &[f64],
 ) -> Option<f64> {
-    let args_ptr = args.as_ptr();
-    let args_len = args.len();
     match name {
         BuiltinConstructorIdentity::Map
         | BuiltinConstructorIdentity::Set
@@ -57,12 +55,10 @@ pub(super) unsafe fn construct(
         // entry the literal `new Function(...)` reaches from codegen
         // (`lower_call/new.rs`). Identified by closure identity, so it holds
         // when `globalThis.Function` is reassigned. Routed here, before the
-        // generic path allocates an instance: `args_ptr` is a plain copy of
+        // generic path allocates an instance: `args` is a plain copy of
         // the arguments, not a GC root (#10424).
         BuiltinConstructorIdentity::Function => {
-            return Some(super::super::js_function_ctor_from_strings(
-                args_ptr, args_len,
-            ));
+            return Some(crate::object::function_from_value(args));
         }
         BuiltinConstructorIdentity::Crypto
         | BuiltinConstructorIdentity::CryptoKey

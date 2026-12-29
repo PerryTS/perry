@@ -394,10 +394,14 @@ impl Sites<'_> {
         let constant = args.and_then(|args| {
             crate::dynamic_code::constant_source(if eval { &args[..1] } else { args }, eval)
         });
+        match constant {
+            Some(source) => self.constant_text(kind, what, source, by_name, span),
+            None => refuse(what, self.path, self.inside.unwrap_or(span)),
+        }
+    }
+
+    fn constant_text(&self, kind: Kind, what: &str, source: String, by_name: bool, span: Span) {
         let place = self.inside.unwrap_or(span);
-        let Some(source) = constant else {
-            return refuse(what, self.path, place);
-        };
         CONSTANT.with(|constant| {
             if let Some(constant) = constant.borrow_mut().as_mut() {
                 constant.push(source.clone());
@@ -406,7 +410,7 @@ impl Sites<'_> {
         let refusals = || REFUSED.with(|refused| refused.borrow().len());
         let before = refusals();
         if let Ok(body) = perry_parser::parse_typescript(&source, "<constant text>.cjs") {
-            let outer = if eval && by_name {
+            let outer = if kind == Kind::Eval && by_name {
                 self.names.visible()
             } else {
                 HashSet::new()
@@ -442,15 +446,10 @@ impl Sites<'_> {
         let listing = CONSTANT.with(|constant| constant.borrow().is_some());
         if listing
             && member_name(&member.prop).as_deref() == Some("constructor")
-            && crate::dynamic_code::constant_source(args, false).is_some()
+            && !args.is_empty()
+            && let Some(source) = crate::dynamic_code::constant_source(args, false)
         {
-            self.text(
-                Kind::Function,
-                "`constructor(...)`",
-                Some(args),
-                false,
-                span,
-            );
+            self.constant_text(Kind::Function, "`constructor(...)`", source, false, span);
         }
     }
 

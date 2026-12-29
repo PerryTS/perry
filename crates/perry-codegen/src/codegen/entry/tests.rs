@@ -1232,3 +1232,23 @@ fn folded_imports_are_checked_at_the_start(target: &str) {
     assert!(check.contains(&format!(", {evaluated}\n")), "{check}");
     assert!(body_of(&ir, "__init_body()").contains("__import_const_owners()"));
 }
+
+/// The rule of `perry.permissions` is set before any module runs, and a
+/// program without one says nothing about it.
+#[test]
+fn the_text_rule_is_installed_only_where_there_is_one() {
+    let ir = |text_rule: Option<&str>| {
+        let mut opts = entry_opts("executable");
+        opts.non_entry_module_prefixes = vec!["lib_cjs".to_string()];
+        opts.app_metadata.text_rule = text_rule.map(str::to_string);
+        String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap()
+    };
+    assert!(!ir(None).contains("call void @js_text_rule_install("));
+    for texts in ["", "1 + 1\0(function(){\nreturn 1\n})"] {
+        let ir = ir(Some(texts));
+        let install = ir
+            .find("call void @js_text_rule_install(")
+            .expect("installed");
+        assert!(install < ir.find("call void @lib_cjs__init()").unwrap());
+    }
+}

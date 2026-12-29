@@ -4298,6 +4298,8 @@ js_text_encoder_encode_into_llvm	i64	f64,f64
 js_text_encoder_encode_llvm	i64	f64
 js_text_encoder_new	i64	
 js_text_encoder_stream_new	f64	
+js_text_mark	f64	f64,f64
+js_text_rule_install	void	ptr,usize
 js_this_coerce_sloppy	f64	f64
 js_thread_agent_slot	void	ptr,i32u,i32s
 js_thread_agent_slots	void	i64,i64

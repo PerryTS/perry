@@ -385,6 +385,29 @@ pub(super) fn static_call_prop_name(prop: &ast::MemberProp) -> Option<&str> {
 /// own snapshot, so an inner http.get's `(res)` tag is dropped when
 /// the inner call returns, re-exposing the outer createServer's
 /// `(res)` for any later use in the outer body.
+/// A call that `text_marks` put in.
+fn try_text_mark(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Result<Option<Expr>> {
+    if !matches!(&call.callee, ast::Callee::Expr(callee) if matches!(callee.as_ref(),
+        ast::Expr::Ident(name) if name.sym == crate::text_marks::MARK))
+    {
+        return Ok(None);
+    }
+    let args = call.args.iter().map(|arg| lower_expr(ctx, &arg.expr));
+    let args = args.collect::<Result<Vec<_>>>()?;
+    Ok(Some(Expr::Call {
+        byte_end: 0,
+        callee: Box::new(Expr::ExternFuncRef {
+            name: "js_text_mark".into(),
+            param_types: vec![Type::Any; 2],
+            return_type: Type::Any,
+        }),
+        args,
+        type_args: Vec::new(),
+        byte_offset: 0,
+        callee_text: None,
+    }))
+}
+
 pub(super) fn lower_call(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Result<Expr> {
     let ni_mark = ctx.native_instances.len();
     // #1723: snapshot/restore the one-shot #503 suppression flag around the
@@ -446,6 +469,9 @@ fn lower_call_inner(
     // before the callee tail (which lowers a Member, not a Call), so it never
     // clobbers an in-flight memo for the call currently being lowered.
     ctx.prelowered_member_receiver = None;
+    if let Some(expr) = try_text_mark(ctx, call)? {
+        return Ok(expr);
+    }
     #[cfg(feature = "native-frontend-host")]
     if let Some(expr) = super::native_host::lower_call(ctx, call)? {
         return Ok(expr);
