@@ -534,11 +534,14 @@ impl<'a> Gen<'a> {
                 if let Some(a) = arg(0) {
                     // `iterator.return()` runs. An array record's is a
                     // fresh array iterator over its array, at its index
-                    // (`js_array_record_close`), not the array.
+                    // (`js_array_record_close`), not the array: what the
+                    // array's intrinsic `@@iterator` returns. Rule
+                    // R-ITER-DIRECT: no such iterator is made for an Array
+                    // `Cons::RecordEntry` holds back, whose iterator has no
+                    // `return` (ECMA-262 23.1.5.2).
                     let it = if method == "arrayRecordClose" {
-                        let ek = self.m.elem_key();
-                        let el = self.load(a, ek);
-                        self.new_iter_from(fx.module, crate::builtins::ARRAY_ITERATOR_KIND, &[el])
+                        let entry = self.record_entry(a, RecordOf::Array);
+                        self.iterator_of(entry)
                     } else {
                         // The record's iterator is what GetIterator's
                         // `v[Symbol.iterator]()` returned; the payload holds

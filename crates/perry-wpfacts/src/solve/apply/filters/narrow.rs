@@ -282,7 +282,7 @@ impl Model {
             Cons::RecordEntry { dst, of } => {
                 for &t in toks {
                     if self.record_entry_holds(t, of) {
-                        if !self.record_entry_held.contains(&(t, dst, of)) {
+                        if self.record_entry_seen.insert((t, dst, of)) {
                             self.record_entry_held.push((t, dst, of));
                         }
                     } else {

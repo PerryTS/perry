@@ -2965,6 +2965,8 @@ pub struct Model {
     /// token back (`record_entry_holds`), looked at again in
     /// `settle_record_entry`.
     pub record_entry_held: Vec<(Tok, NodeId, RecordOf)>,
+    /// Each entry `record_entry_held` ever took (none is taken twice).
+    pub record_entry_seen: crate::pts::FxHashSet<(Tok, NodeId, RecordOf)>,
     /// Rules NOT-ERROR, NOT-INSTANCE: (token, constructor, hook, dst) of
     /// each `Cons::NotInstance` that dropped the token
     /// (`not_instance_drops`), looked at again in `settle_not_error`; the
@@ -4021,6 +4023,9 @@ pub struct Model {
     /// Negative control `px_iter_self` (rule PX-ITER-SELF): GetIterator
     /// keeps a Proxy as its own iterator again (`Cons::IterSelf` on a Proxy).
     pub px_iter_self_sabotage: bool,
+    /// Negative control `iterdirect` (rule R-ITER-DIRECT): every Array is
+    /// held back from the protocol, whatever its `@@iterator`.
+    pub iter_direct_sabotage: bool,
     /// Negative control `px_native_this` (rule PXNT-ARRAY): an
     /// `Array.prototype` method on a Proxy `this` it reached through a
     /// receiver node (`Cons::NativeThis`) is the escape again.

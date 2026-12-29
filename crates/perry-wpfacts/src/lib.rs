@@ -722,6 +722,7 @@ fn generate<'a>(
     g.m.ext_callee_sabotage = cfg.sabotage.as_deref() == Some("extcallee");
     g.m.nb_truthy_sabotage = cfg.sabotage.as_deref() == Some("nbtruthy");
     g.m.px_iter_self_sabotage = cfg.sabotage.as_deref() == Some("px_iter_self");
+    g.m.iter_direct_sabotage = cfg.sabotage.as_deref() == Some("iterdirect");
     g.m.px_key_num_sabotage = cfg.sabotage.as_deref() == Some("px_key_num");
     g.m.px_arm_sabotage = cfg.sabotage.as_deref() == Some("px_arm");
     g.m.px_native_this_sabotage = cfg.sabotage.as_deref() == Some("px_native_this");

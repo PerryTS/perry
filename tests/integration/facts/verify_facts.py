@@ -426,6 +426,7 @@ def main():
         # `instanceof`, @@isConcatSpreadable of a `concat` argument.
         ("inst-prototype-negative", "noinstproto", "inactive body"),
         ("concat-spreadable-negative", "noconcatget", "inactive body"),
+        ("iter-direct-negative", "iterdirect", "value kinds"),
     ]:
         source = fixtures / (name + ".ts")
         # The array arms written before PR-B (DESIGN-p4l1) test the

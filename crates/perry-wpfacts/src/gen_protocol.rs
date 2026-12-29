@@ -182,8 +182,18 @@ impl<'a> Gen<'a> {
     /// arrays/collections/primitive boxes, and for iterables the protocol:
     /// `v[Symbol.iterator]()`, then `.next()` on the result and on `v`
     /// itself, then `.value`.
+    ///
+    /// Rule R-ITER-DIRECT: only the engine holds this iterator, so the
+    /// protocol takes `v` through `Cons::RecordEntry`: an ordinary Array
+    /// whose iteration is the intrinsic one has no iterator object and no
+    /// results. Its elements are the read of `v` itself: `Get(O, k)` for each
+    /// `k` below the length at that step, a hole's `undefined` and an index
+    /// its prototypes hold included (ECMA-262 23.1.5.1), which is all that
+    /// `next()` yields. An iterator the program can name keeps its object
+    /// (`get_iterator_node`, a written `a[Symbol.iterator]()`).
     pub(crate) fn iterate(&mut self, v: NodeId) -> NodeId {
-        self.iterate_with(v, false).0
+        let entry = self.record_entry(v, crate::model::RecordOf::Array);
+        self.iterate_with(v, entry, false).0
     }
 
     /// `iterate` by a consumer that can stop before the iterator is done:
@@ -193,14 +203,19 @@ impl<'a> Gen<'a> {
     /// iterator on (`Iterator.from`), and the runtime then closes the
     /// iterator (IteratorClose, ECMA-262 7.4.11): `return` is called on it,
     /// a protocol call as the for-of record's close is (`gen/glue.rs`).
+    /// Rule R-ITER-DIRECT as in `iterate`: `%ArrayIteratorPrototype%` has no
+    /// `return` (23.1.5.2) while `Cons::RecordEntry` holds the Array back.
     pub(crate) fn iterate_closed(&mut self, v: NodeId) -> NodeId {
-        self.iterate_closed_with_iterator(v).0
+        let entry = self.record_entry(v, crate::model::RecordOf::Array);
+        let close = self.m.reach_iter_close;
+        self.iterate_with(v, entry, close).0
     }
 
-    /// `iterate_closed`, with the iterator `v[Symbol.iterator]()` returned.
+    /// `iterate_closed` with the iterator `v[Symbol.iterator]()` returned: the
+    /// iterator becomes a value, so every `v` takes the protocol.
     pub(crate) fn iterate_closed_with_iterator(&mut self, v: NodeId) -> (NodeId, NodeId) {
         let close = self.m.reach_iter_close;
-        self.iterate_with(v, close)
+        self.iterate_with(v, v, close)
     }
 
     /// What the loop or the pattern over a record's payload `v` takes: the
@@ -243,7 +258,9 @@ impl<'a> Gen<'a> {
         own
     }
 
-    fn iterate_with(&mut self, v: NodeId, close: bool) -> (NodeId, NodeId) {
+    /// The elements of `v` and what the protocol yields for `entry`, the
+    /// values of `v` GetIterator is asked for.
+    fn iterate_with(&mut self, v: NodeId, entry: NodeId, close: bool) -> (NodeId, NodeId) {
         let out = self.tmp("iterated");
         let ik = self.m.iter_key();
         self.m.cons(
@@ -254,7 +271,7 @@ impl<'a> Gen<'a> {
                 region: self.region(),
             },
         );
-        let it = self.iterator_of(v);
+        let it = self.iterator_of(entry);
         let na = self.m.atom("next");
         let r1 = self.mcall(it, Key::Named(na), vec![], vec![]);
         // Only results seen not done: `Model::yield_key`.
@@ -268,7 +285,7 @@ impl<'a> Gen<'a> {
             },
         );
         self.step_done(r1);
-        let own = self.step_itself(v, out);
+        let own = self.step_itself(entry, out);
         if close {
             // The iterator is what `v[Symbol.iterator]()` returned, or `v`
             // itself (a value the runtime finds no iterator for: `own`).
