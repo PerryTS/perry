@@ -53,7 +53,7 @@ fn node_width(text: &str, child_indent: usize) -> usize {
 
 /// node `isBelowBreakLength` with `base === ''`.
 fn is_below_break_length(output: &[String], start: usize, child_indent: usize) -> bool {
-    let break_length = super::inspect_settings().break_length;
+    let break_length = super::settings::break_length();
     let mut total = output.len() + start;
     if total + output.len() > break_length {
         return false;
@@ -76,7 +76,7 @@ fn group_array_elements(
     indentation: usize,
     pad_start: bool,
 ) -> Option<Vec<String>> {
-    let break_length = super::inspect_settings().break_length;
+    let break_length = super::settings::break_length();
     if break_length == super::InspectSettings::NOT_A_NUMBER {
         return None;
     }
@@ -345,7 +345,7 @@ fn quote_inspect(bytes: &[u8], codes: impl Iterator<Item = u32>) -> String {
 /// a string longer than 16 that does not fit the line is printed as one
 /// quoted piece per source line, joined with ` +`.
 pub(crate) fn inspect_wtf8_value(bytes: &[u8], depth: usize) -> String {
-    let break_length = super::inspect_settings().break_length;
+    let break_length = super::settings::break_length();
     inspect_wtf8_pieces(bytes, depth, break_length as f64)
         .into_iter()
         .map(|piece| styled(piece, "string"))

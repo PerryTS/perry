@@ -74,7 +74,7 @@ fn format_params(name: &str, pairs: &[(String, String)]) -> String {
     custom_inspect_params(
         || name.to_string(),
         pairs,
-        inspect_settings().break_length as f64,
+        super::settings::break_length() as f64,
         |quoted| styled(quoted, "string"),
     )
 }
