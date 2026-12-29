@@ -27989,10 +27989,6 @@ msgstr ""
 msgid "`@parcel/watcher-win32-x64`"
 msgstr ""
 
-#: src/api/reference.md:192
-msgid "`createPdf` — module"
-msgstr ""
-
 #: src/api/reference.md:198
 msgid "`__disposable__`"
 msgstr ""

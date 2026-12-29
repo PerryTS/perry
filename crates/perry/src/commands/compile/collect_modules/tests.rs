@@ -989,6 +989,47 @@ fn an_import_of_a_removed_module_says_so() {
 }
 
 #[test]
+fn an_installed_package_with_the_name_of_a_removed_module_is_compiled() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let package = root.join("node_modules/@perryts/pdf");
+    std::fs::create_dir_all(&package).expect("package dir");
+    std::fs::write(
+        package.join("package.json"),
+        r#"{"name":"@perryts/pdf","version":"1.0.0","type":"module","main":"index.js"}"#,
+    )
+    .expect("write package.json");
+    std::fs::write(
+        package.join("index.js"),
+        "export const createPdf = () => 1;\n",
+    )
+    .expect("write package");
+    let entry = root.join("entry.ts");
+    std::fs::write(
+        &entry,
+        "import { createPdf } from \"@perryts/pdf\";\nexport * from \"@perryts/pdf\";\ncreatePdf();\n",
+    )
+    .expect("write entry");
+    let mut ctx = CompilationContext::new(root.to_path_buf());
+    ctx.entry_canonical = Some(entry.canonicalize().unwrap());
+    ctx.compile_packages.insert("@perryts/pdf".to_string());
+    collect_modules(
+        &entry,
+        &mut ctx,
+        &mut HashSet::new(),
+        OutputFormat::Json,
+        None,
+        &perry_hir::ClassIds::sequential(1),
+        false,
+        &VerboseProgress::new(OutputFormat::Json, 0),
+        None,
+    )
+    .expect("the installed package answers the import");
+    let compiled = package.join("index.js").canonicalize().unwrap();
+    assert!(ctx.native_modules.contains_key(&compiled));
+}
+
+#[test]
 fn missing_generated_module_fails_with_preparation_remediation() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();

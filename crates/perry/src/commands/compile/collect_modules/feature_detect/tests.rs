@@ -223,6 +223,8 @@ fn names_of_the_fetch_surface_select_stdlib_only_as_globals() {
         "export const net = { fetch(u: string) { return u; } }; net.fetch('x');",
         "export class Net { fetch(u: string) { return u; } again() { return this.fetch('x'); } }",
         "import { Headers as H } from './m.ts'; export const h = new H();",
+        "import { Headers } from 'node-fetch'; export const h = new Headers();",
+        "import fetch, { Request as R } from 'node-fetch'; export const r = new R('u');",
         "const fetch = (u: string) => u; export const r = fetch('u');",
         "export function f(Headers: new () => object) { return new Headers(); }",
     ]
