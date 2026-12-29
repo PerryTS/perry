@@ -421,8 +421,10 @@ pub(crate) fn store_int(
 }
 
 /// Hold counter `id` in an i32 slot instead of its i64 slot, for a loop copy
-/// whose proof keeps the counter inside int32. [`widen`] ends it on every edge
-/// that leaves the copy; `None` when the local has no i64 slot.
+/// whose proof keeps the counter inside int32. [`widen`] ends it on the normal
+/// exit and before the slow copy. A `return` or a jump to an outer label leaves
+/// the i64 slot stale: the counter must be the loop's own `let`, dead there.
+/// `None` when the local has no i64 slot.
 pub(crate) fn narrow(ctx: &mut FnCtx<'_>, id: u32) -> Option<IntSlot> {
     let low = load_low32(ctx, id)?;
     let ptr = ctx.func.alloca_entry(I32);
