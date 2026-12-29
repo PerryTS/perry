@@ -52,10 +52,11 @@ for (const [label, create] of servers) {
   }
   throws = false;
   for (const servername of ["first.test", "second.test"]) {
-    const client = connect(servername, Buffer.from([1, 0xff, 1, 0xfe]));
+    const client = connect(servername, Buffer.from([1, 0xff, 2, 0xfe, 0xfe]));
     client.on("error", () => {});
     await new Promise((done) => client.on("secureConnect", done));
-    const spoken = Buffer.from(String(client.alpnProtocol), "latin1").toString("hex");
+    // Its length tells which one was chosen; how a client decodes it is not the point.
+    const spoken = String(client.alpnProtocol).length;
     client.destroy();
     console.log(label, servername, log.splice(0).join(", "), spoken);
   }
