@@ -2,6 +2,7 @@
 use super::super::native_module::native_module_namespace_default_prototype as namespace_default_prototype;
 use super::*;
 use crate::codegen_abi::LayoutWord;
+use crate::object::class_handles::PrototypeRead;
 
 /// Look up the canonical NaN-boxed value of a built-in constructor /
 /// namespace stored on `globalThis` (the singleton populated by
@@ -462,20 +463,19 @@ fn promise_intrinsic_prototype() -> Option<f64> {
 }
 
 /// The prototype of a registry handle, `null` for one without a class.
-/// `for_method_call`: see `HandlePrototypeDispatchFn`.
-pub(crate) fn handle_prototype(raw_addr: u64, for_method_call: bool) -> f64 {
+pub(crate) fn handle_prototype(raw_addr: u64, read: PrototypeRead) -> f64 {
     if let Some(proto) = provider_handle_prototype(raw_addr) {
         return proto;
     }
     // A method call finds what a replaced prototype has after the native methods.
-    if !for_method_call
+    if read == PrototypeRead::Observed
         && let Some(bits) =
             crate::object::prototype_chain::object_static_prototype(raw_addr as usize)
     {
         return f64::from_bits(bits);
     }
     if let Some(dispatch) = super::super::class_registry::handle_prototype_dispatch() {
-        let proto = unsafe { dispatch(raw_addr as i64, for_method_call) };
+        let proto = unsafe { dispatch(raw_addr as i64, read == PrototypeRead::MethodCall) };
         if proto.to_bits() != crate::value::TAG_UNDEFINED {
             return proto;
         }
@@ -614,7 +614,7 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
     let top16 = bits >> 48;
     if top16 == (crate::value::HANDLE_TAG >> 48) {
         let raw_addr = bits & 0x0000_FFFF_FFFF_FFFF;
-        return handle_prototype(raw_addr, false);
+        return handle_prototype(raw_addr, PrototypeRead::Observed);
     }
     let collection_prototype = |addr: usize| -> Option<f64> {
         if crate::map::is_registered_map(addr) {

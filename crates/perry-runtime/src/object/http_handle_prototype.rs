@@ -202,9 +202,12 @@ pub(crate) fn field(handle_id: usize, key: *const crate::StringHeader) -> Option
 /// constructor a dispatcher knows (an http server handle's, #13802) or a program
 /// stored, else the one the handle's prototype has, else the empty stub, so
 /// `data.constructor.name` duck-typing stays safe on a handle without a class.
+/// A program can store undefined too.
 pub(crate) fn constructor_or_stub(handle_id: usize, dispatched: f64) -> JSValue {
     let value = JSValue::from_bits(dispatched.to_bits());
-    if !value.is_undefined() {
+    if !value.is_undefined()
+        || super::handle_expando::handle_expando_has(handle_id as i64, "constructor")
+    {
         return value;
     }
     let handle = f64::from_bits(crate::value::HANDLE_TAG | handle_id as u64);

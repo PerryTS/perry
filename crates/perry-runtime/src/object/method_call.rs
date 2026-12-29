@@ -1197,7 +1197,10 @@ unsafe fn chain_read_code(recv: f64, name: &[u8]) -> Option<ReadCode> {
         // The internal read: `js_object_get_prototype_of` is the user-facing
         // one and publishes an exposed iterator prototype (#10086).
         let proto = if crate::value::JSValue::from_bits(b).is_handle() {
-            crate::object::object_ops::handle_prototype(b & crate::value::POINTER_MASK, true)
+            crate::object::object_ops::handle_prototype(
+                b & crate::value::POINTER_MASK,
+                crate::object::class_handles::PrototypeRead::MethodCall,
+            )
         } else {
             crate::object::object_ops::get_prototype_of_resolved(cur)
         };

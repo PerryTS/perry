@@ -45,6 +45,8 @@ console.log("secrets", ecdh.computeSecret(other.getPublicKey()).equals(other.com
 
 ecdh.constructor = "own";
 console.log("own", ecdh.constructor, ecdh instanceof classes.ECDH);
+ecdh.constructor = undefined;
+console.log("own undefined", ecdh.constructor, "constructor" in ecdh);
 
 const added = crypto.createECDH("prime256v1") as any;
 classes.ECDH.prototype.added = function (x: number) {

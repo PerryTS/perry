@@ -284,7 +284,8 @@ impl Model {
                 // `constructor` read is the handle readers' (perry-runtime
                 // ic_miss.rs, get_field_by_name_tail.rs,
                 // http_handle_prototype.rs `constructor_or_stub`): the
-                // registered constructor or dispatcher value, else the
+                // registered constructor or dispatcher value, else the one
+                // its prototype has (⊤ as the prototype is), else the
                 // realm's one empty stub object (`null_stub_value`).
                 let stub = builtins::unresolved_namespace(self);
                 self.add_tok(dst, stub);
