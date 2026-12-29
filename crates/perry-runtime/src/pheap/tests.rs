@@ -3292,6 +3292,59 @@ mod cmark_tests {
         set_poison(false);
     }
 
+    /// An old array with young children on many separate pages is one parent:
+    /// the ending collection scans it once, not once per range of dirty pages.
+    #[test]
+    fn the_end_scans_a_large_remembered_parent_once() {
+        struct Counting {
+            inner: CmHost,
+            big: usize,
+            scans: usize,
+        }
+        impl Host for Counting {
+            fn roots(&mut self, kind: Kind, visit: &mut dyn FnMut(usize)) {
+                self.inner.roots(kind, visit);
+            }
+            fn trace(
+                &mut self,
+                cell: *mut u8,
+                lo: usize,
+                hi: usize,
+                visit: &mut dyn FnMut(usize, usize),
+            ) {
+                self.scans += (cell as usize == self.big) as usize;
+                self.inner.trace(cell, lo, hi, visit);
+            }
+            fn finalize(&mut self, _: *mut u8) {}
+        }
+        const PER_PAGE: usize = PAGE / 8;
+        set_verify(false);
+        cmark::configure(true, 0, 0);
+        cmark::end_by_row_in_tests();
+        let big = born_old(16 + 8 * 20 * PER_PAGE, false);
+        let inner = CmHost { roots: vec![big] };
+        let mut h = Counting {
+            inner,
+            big,
+            scans: 0,
+        };
+        assert!(cmark::request_start());
+        collect_young(&mut h);
+        cmark::run_to_end();
+        let kids: Vec<usize> = (0..9)
+            .map(|i| {
+                let kid = super::young(TOTAL, false);
+                put(big, (2 * i + 1) * PER_PAGE, kid);
+                kid
+            })
+            .collect();
+        h.scans = 0;
+        collect_end(&mut h);
+        sweep::finish(&mut |_| {});
+        assert_eq!(h.scans, 1);
+        assert!(kids.iter().all(|&k| is_cell_start(k)));
+    }
+
     /// A large young array with a mapping of its own is named by an old cell at
     /// t0, dropped, and freed by a young collection inside the cycle. The
     /// marker takes the dropped word from the log after the mapping is gone.
