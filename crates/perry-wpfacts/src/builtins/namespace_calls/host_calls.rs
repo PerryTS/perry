@@ -135,6 +135,25 @@ pub(in crate::builtins) fn console_args(m: &mut Model, call: CallId, name: &str)
         let r = m.reason("console argument (the sorted function of console.dir)");
         m.sink_node(sorted, r);
     }
+    if name == "table" {
+        // The own properties of the table and of each of its rows are read,
+        // which runs the traps of a Proxy (console.table's `table_of_rows`).
+        let data = c.args.first().filter(|_| c.spread.is_empty());
+        for &table in data.into_iter().chain(&elems) {
+            let rows = m.node_l("console-table-rows");
+            let cells = m.node_l("console-table-cells");
+            for (from, dst) in [(table, rows), (rows, cells)] {
+                m.cons(
+                    from,
+                    Cons::OwnValues {
+                        dst,
+                        region: m.thrown,
+                    },
+                );
+                m.console_inspect(dst, r, true, c.region, floor, ambient);
+            }
+        }
+    }
     for (i, &a) in c.args.iter().enumerate() {
         let first = i == 0 && c.spread.is_empty();
         m.console_inspect(a, r, first, c.region, floor, ambient);

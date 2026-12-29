@@ -32,8 +32,9 @@ console.log(empty);
 console.log(new ReadableStream({ type: "bytes", start: (c) => c.close() }));
 
 // The fields are read before the hook of the first one runs.
-const hooked: any = new WritableStream();
-const released = hooked.getWriter();
+const hooked: any = new ReadableStream();
+const released = hooked.getReader();
+released.read().catch(() => {});
 hooked[inspect.custom] = () => (released.releaseLock(), "changed");
 const shown = inspect(released);
-console.log(shown.includes("stream: changed"), shown.includes("desiredSize: 1"));
+console.log(shown.includes("stream: changed"), shown.includes("readRequests: 1"));

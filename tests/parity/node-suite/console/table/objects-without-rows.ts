@@ -14,3 +14,5 @@ const once = new Proxy({ first: { a: 1 }, second: 2 } as any, {
 });
 console.table(once);
 console.log(looks);
+console.table([new Proxy({ a: 1 }, { ownKeys: (target) => (looks++, Reflect.ownKeys(target)) })]);
+console.log(looks);
