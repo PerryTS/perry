@@ -3,7 +3,7 @@
 What CI runs on a pull request, after a merge and before a release. Read it to understand a red
 check, or before you add a job.
 
-Everything is in one workflow, `.github/workflows/test.yml`. Its first job asks
+Everything is in one workflow, `.github/workflows/test.yml`. Its first job, `plan`, asks
 `scripts/ci/ci_plan.py` which jobs to run:
 
 | Tier | When | Its result |
@@ -18,56 +18,55 @@ macOS.
 
 ## Which jobs run
 
-| job | pr | sweep | full |
-|---|:-:|:-:|:-:|
+| Jobs | On a pull request | sweep | full |
+|---|---|:-:|:-:|
 | `lint` | always | yes | yes |
-| `check` | yes | yes | yes |
-| `warnings` | yes | yes | yes |
-| `cargo-test` | yes | yes | yes |
-| `cargo-test-perry` |  |  | yes |
-| `gap-suite` | 12x, compiler paths only | 12x | 12x |
-| `wasi-execution` | yes | yes | yes |
-| `web-runtime-browser` | yes | yes | yes |
-| `web-doc-examples` | yes | yes | yes |
-| `gc-call-effects` | yes | yes | yes |
-| `gc-stress` | 1x pr | 4x all | 4x all |
-| `e2e-scoped` | yes |  |  |
-| `parity-scoped` | yes |  |  |
-| `security-audit` | deps only | yes | yes |
-| `apple-ui-check` | UIKit paths only | yes | yes |
-| `windows-build` |  | yes | yes |
-| `windows-arm64-build` |  | yes | yes |
-| `compiler-output-regression` |  | yes | yes |
-| `repsel-census` |  | yes | yes |
-| `harmonyos-smoke` |  | yes | yes |
-| `binary-size` |  |  | yes |
-| `parity` |  |  | yes |
-| `test262` |  |  | yes |
-| `compile-smoke` |  |  | yes |
-| `native-abi-evidence-packet` |  |  | yes |
-| `drizzle-mysql-smoke` |  |  | yes |
-| `ink-link-smoke` |  |  | yes |
-| `effect-basic-smoke` |  |  | yes |
-| `doc-tests` |  |  | yes |
+| `docs` | `README.md`, `docs/*`, `scripts/check/check_docs.py`, `crates/perry-doc-tests/*` | yes |  |
+| `zizmor` | `.github/*` | yes |  |
+| `security-audit`, `security-audit-soak`, `security-audit-config` | `Cargo.lock`, `Cargo.toml`, `*/Cargo.toml`, `deny.toml`, `rust-toolchain.toml`, `package.json`, `package-lock.json`, `.npmrc`, `external-tools.json`, `.github/dependabot.yml`, `.github/workflows/*`, `.github/actions/*`, `scripts/deps/*`, `scripts/check/dependency-soak-is-current.mts`, `scripts/check/external-tools-are-valid.mts`, `npm/*`, `.claude/*` |  | yes |
+| `check` | what `perry`, `perry-stdlib` is built from; `docs/api/*`, `docs/src/api/*`, `scripts/regen_api_docs.sh` | yes | yes |
+| `clippy` | any crate that builds on Linux; `scripts/check/check_auto_optimize_features.sh` | yes | yes |
+| `warnings` | any crate that builds on Linux | yes | yes |
+| `windows-check` | what `perry-runtime`, `perry-stdlib` is built from | yes | yes |
+| `cargo-test` | changed crates and their users | yes | yes |
+| `e2e-scoped` | changed suites of `crates/*/tests/` |  |  |
+| `parity-scoped` | folders of `test_owners.py` |  |  |
+| `gap-suite-build`, `gap-suite-build-instr` | when a job below links it | yes | yes |
+| `gap-suite` | compiler folders of `test_owners.py` | 12x | 12x |
+| `gc-stress` | what `perry`, `perry-runtime-static`, `perry-stdlib-static` is built from; `scripts/gc/*` | 4x | 4x |
+| `gc-call-effects-linux` | what `perry-runtime-static`, `perry-stdlib-static`, `perry-gc-effects` is built from; `scripts/gc_call_effects/*` | yes | yes |
+| `gc-call-effects` | `crates/perry-gc-effects/*`, `scripts/gc_call_effects/*` | yes | yes |
+| `wasi-execution-p1`, `web-runtime-browser`, `web-doc-examples` | what `perry`, `perry-runtime-static`, `perry-stdlib-static` is built from; `crates/*wasi*`, `crates/*wasm*`, `crates/*component*`, `crates/perry-wit/*`, `scripts/wasi/*`, `tests/integration/wasi/*`, `tests/integration/wasm/*`, `tests/integration/harnesses/wasi*`, `tests/web-runtime/*`, `tests/web-doc-examples/*`, `docs/examples/*`, `scripts/check/web_runtime_size_budget.py` | yes | yes |
+| `wasi-native`, `wasi-component-units`, `wasi-execution`, `wasi-components`, `wasi-p1-host` | `crates/*wasi*`, `crates/*wasm*`, `crates/*component*`, `crates/perry-wit/*`, `scripts/wasi/*`, `tests/integration/wasi/*`, `tests/integration/wasm/*`, `tests/integration/harnesses/wasi*` | yes | yes |
+| `apple-ui-check` | what `perry-ui-ios`, `perry-ui-tvos`, `perry-ui-visionos`, `perry-ui-watchos` is built from; `crates/perry-ui-macos/*` | yes | yes |
+| `ui-check` | `crates/perry-ui/*`, `crates/perry-ui-android/*`, `crates/perry-ui-gtk4/*` | yes | yes |
+| `windows-build` | `crates/perry-ui-windows*` | yes | yes |
+| `windows-arm64-build`, `compiler-output-regression`, `repsel-census`, `harmonyos-smoke` | no | yes | yes |
+| `cargo-test-perry` | no |  | 8x |
+| `parity`, `test262` | no |  | 16x |
+| `compile-smoke`, `native-abi-evidence-packet`, `drizzle-mysql-smoke`, `ink-link-smoke`, `effect-basic-smoke`, `doc-tests`, `binary-size` | no |  | yes |
 
 This table is printed by `python3 scripts/ci/ci_plan.py --table`, and `lint` fails when the copy is
-old. The first check of all, `tokio-ban`, runs on every pull request.
+old. In a path, `*` also matches `/`.
 
-The files that you change make the **pr** tier smaller:
+On a pull request the changed files decide:
 
-- **Only documentation, benchmarks or packaging** (`NON_CORE_GLOBS` in `ci_plan.py`): only `lint`
-  runs. `docs/examples/` does not count as documentation, because those are programs.
-- **Anything that can change the compiler, the runtime or a test:** all jobs, without the ones
-  below.
-- **A manifest or lock file:** also `security-audit`.
-- **What the UIKit backends are built from:** also `apple-ui-check`.
+- **A crate** runs the jobs that build it, as `cargo metadata` knows them. `cargo-test` runs its unit
+  tests and those of the crates that use it. Nobody keeps a list.
 - **Program cases:** `parity-scoped` runs the ones you changed and those of the source you changed,
   by the table in `scripts/ci/test_owners.py`. Source that belongs to no subject, such as the
   compiler or the heap, runs all of `language/` and `typescript/` in `gap-suite`.
-- **Rust tests:** `cargo-test` runs the unit tests of the changed crates, and of `perry-stdlib` when
-  the runtime changes. `e2e-scoped` runs the suites under `crates/*/tests/` that your diff names.
+- **Rust suites:** `e2e-scoped` runs the ones under `crates/*/tests/` that your diff names.
+- **Documentation, benchmarks, scripts and tooling** build no Perry (`QUIET` in `ci_plan.py`). `lint`
+  tests the scripts, and `docs` checks the links and the code fences.
+- **A file that no rule knows** runs every job that builds a crate. So does an unreadable list of
+  files. If the plan fails, the gate fails.
 
-If the list of files cannot be read, everything runs. If the plan fails, the gate fails.
+To see what your branch runs:
+
+```bash
+git diff --name-only origin/main | python3 scripts/ci/ci_plan.py --event pull_request --changed-files -
+```
 
 ## Running more
 
@@ -84,8 +83,8 @@ The workflows are **CI** (`test.yml`), **GC** (`gc.yml`), **Extended Tests**
 The list of suites of each is in its file. The expensive ones run on a schedule: see [Scheduled
 suites](ci-gate-scheduling.md).
 
-Job names start with the name of their suite, as in `docs-check / build-and-validation`. Scripts
-find jobs by these names, so do not rename them; `scripts/ci/check_actions_topology.py` checks it.
+A job has the name of its suite, or starts with it, as in `gc-ratchet-report`. The two monitors of
+[Scheduled suites](ci-gate-scheduling.md) find jobs by these names, so change them there too.
 
 ## Re-baselining the snapshots
 
@@ -119,7 +118,7 @@ cp -R /tmp/win-snap/. tests/parity/snapshots/
 
 ## Rules for a job
 
-- **Add it to `ci_plan.py`**, with its tiers. Branch protection does not change: `pr-gate` fails
+- **Add it to `ci_plan.py`**, with its tiers and what it builds, and to `needs` of `gate`. Branch protection does not change: `pr-gate` fails
   when a planned job failed, was cancelled, was skipped or is missing.
 - **A job must be able to fail.** [AGENTS.md](https://github.com/PerryTS/perry/blob/main/AGENTS.md)
   lists four ways in which it cannot.
@@ -145,7 +144,7 @@ pull request can only read what `main` saved, which gives these rules:
   standard library otherwise.
 - **No sccache archives.** They filled the whole cache.
 
-`tests/tooling/infrastructure/test_actions_plan.py` checks these rules.
+`tests/tooling/infrastructure/test_workflows.py` checks these rules.
 `gh api repos/PerryTS/perry/actions/cache/usage` shows the size.
 
 ## Speed reports

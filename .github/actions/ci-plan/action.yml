@@ -1,0 +1,53 @@
+name: CI plan
+description: Decide which jobs of this run execute (scripts/ci/ci_plan.py)
+inputs:
+  workflow:
+    description: File name of the calling workflow.
+    required: true
+  suite:
+    description: The `suite` input of a dispatch.
+    default: ""
+  tier:
+    description: The `tier` input of a dispatch.
+    default: ""
+outputs:
+  jobs:
+    description: JSON list of the jobs to run.
+    value: ${{ steps.plan.outputs.jobs }}
+  plan:
+    description: JSON object with the jobs, their shards and their packages.
+    value: ${{ steps.plan.outputs.plan }}
+  tier:
+    description: pr, sweep or full; empty outside the main CI run.
+    value: ${{ steps.plan.outputs.tier }}
+runs:
+  using: composite
+  steps:
+    - id: plan
+      shell: bash
+      env:
+        WORKFLOW: ${{ inputs.workflow }}
+        SUITE: ${{ inputs.suite }}
+        TIER: ${{ inputs.tier }}
+        EVENT: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+        SCHEDULE: ${{ github.event.schedule }}
+        LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        GH_TOKEN: ${{ github.token }}
+        # `cargo metadata` of the runner's own cargo: the pinned nightly takes a minute to install.
+        RUSTUP_TOOLCHAIN: stable
+        RUSTC_BOOTSTRAP: "1"
+      run: |
+        set -euo pipefail
+        args=(--workflow "$WORKFLOW" --event "$EVENT" --ref "$REF" --labels "$LABELS"
+              --suite "$SUITE" --tier "$TIER" --schedule "$SCHEDULE")
+        if [[ "$EVENT" == pull_request ]]; then
+          # A listing that fails stops here. An empty one runs everything.
+          python3 scripts/ci/ci_pr_files.py "$GITHUB_REPOSITORY" "$PR_NUMBER" \
+            --expected-head "$PR_HEAD_SHA" > "$RUNNER_TEMP/changed-files.txt"
+          cat "$RUNNER_TEMP/changed-files.txt"
+          args+=(--changed-files "$RUNNER_TEMP/changed-files.txt")
+        fi
+        python3 scripts/ci/ci_plan.py "${args[@]}"

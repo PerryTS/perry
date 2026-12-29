@@ -11,11 +11,9 @@ Selection rules:
     that (transitively) depends on it — a reverse-dependency closure, so a change
     to a foundational crate (perry-runtime, perry-hir, …) still fans out to its
     dependents.
-  * Infra changes (`.github/`, `scripts/`, `rust-toolchain*`) or any unrecognized
-    top-level path force the FULL workspace (conservative — unknown blast radius).
-  * Metadata-only changes (`CHANGELOG.md`, `CLAUDE.md`, any `*.md`, `docs/`, the
-    root `Cargo.toml`/`Cargo.lock`) select nothing — a version-bump / changelog
-    PR runs no tests and is instantly green.
+  * A path that no rule of ci_plan.py knows forces the FULL workspace.
+  * `*.md`, the root `Cargo.toml`/`Cargo.lock` (a version bump) and the paths that
+    ci_plan.py calls QUIET select nothing.
   * `--full` (release tags, nightly cron, workflow_dispatch) selects every
     testable workspace member.
 
@@ -38,22 +36,6 @@ from workspace_architecture import excluded_members, load_policy
 # One source of truth shared with Clippy and coverage. The test scope adds the
 # documentation fixture because the fixture has no product tests of its own.
 EXCLUDED = excluded_members(load_policy(), "linux-test")
-
-INFRA_PREFIXES = (".github/", "scripts/", "rust-toolchain")
-
-# Top-level files with no effect on which crates to test.
-IGNORABLE_EXACT = {"Cargo.toml", "Cargo.lock", "CHANGELOG.md", "CLAUDE.md", "AGENTS.md", "LICENSE"}
-
-
-def _is_ignorable(path: str) -> bool:
-    if path in IGNORABLE_EXACT:
-        return True
-    if path.endswith(".md"):
-        return True
-    if path.startswith("docs/"):
-        return True
-    return False
-
 
 def _load_metadata():
     raw = subprocess.check_output(
@@ -154,8 +136,8 @@ def _has_lib_mode() -> int:
 _TEST_ATTR = re.compile(r"#\[\s*(?:tokio::)?test\b")
 
 
-def _with_tests_mode(targets=False) -> int:
-    """Print the subset of stdin package names whose source contains unit tests.
+def with_tests(names, md) -> list[str]:
+    """The subset of `names` whose source contains unit tests.
 
     The per-PR fast path serializes test-binary links to avoid OOM (each crate's
     test binary statically links the whole runtime); building a test binary for a
@@ -164,8 +146,7 @@ def _with_tests_mode(targets=False) -> int:
     which are zero-test FFI shims) under the time budget. Conservative: a crate is
     kept if any `.rs` under its dir has a `#[test]` / `#[tokio::test]` attribute.
     """
-    names = set(sys.stdin.read().split())
-    md = _load_metadata()
+    found = []
     for p in md["packages"]:
         if p["name"] not in names:
             continue
@@ -190,10 +171,16 @@ def _with_tests_mode(targets=False) -> int:
             if has_test:
                 break
         if has_test:
-            if targets:
-                print(p["name"], "--lib --bins" if _has_lib(p) else "--bins")
-            else:
-                print(p["name"])
+            found.append(p["name"])
+    return found
+
+
+def _with_tests_mode(targets=False) -> int:
+    names = set(sys.stdin.read().split())
+    md = _load_metadata()
+    has_lib = {p["name"]: _has_lib(p) for p in md["packages"]}
+    for name in with_tests(names, md):
+        print(name, *(["--lib --bins" if has_lib[name] else "--bins"] if targets else []))
     return 0
 
 
@@ -213,43 +200,34 @@ def unit_shard(package: str) -> str:
     return "libraries"
 
 
+def select(changed, md):
+    """The packages whose unit tests `changed` can break."""
+    import ci_plan  # it imports this module
+
+    testable = _testable_members(md)
+    dir_to_pkg = _dir_to_pkg(md)
+    seeds = set()
+    for path in changed:
+        if path.endswith(".md") or path in ("Cargo.toml", "Cargo.lock"):
+            continue
+        parts = path.split("/")
+        package = dir_to_pkg.get(parts[1]) if parts[0] == "crates" and len(parts) > 2 else None
+        if package:
+            seeds.add(package)
+        elif parts[0] == "crates" or ci_plan.is_unknown(path):
+            return testable
+    return _reverse_dep_closure(md, _runtime_link_augment(seeds)) & testable
+
+
 def main() -> int:
     if "--has-lib" in sys.argv:
         return _has_lib_mode()
     if "--with-tests" in sys.argv:
         return _with_tests_mode(targets="--targets" in sys.argv)
 
-    full = "--full" in sys.argv
     changed = [line.strip() for line in sys.stdin if line.strip()]
-
     md = _load_metadata()
-    testable = _testable_members(md)
-
-    if not full:
-        dir_to_pkg = _dir_to_pkg(md)
-        seeds = set()
-        for f in changed:
-            if f.startswith(INFRA_PREFIXES):
-                full = True
-            elif f.startswith("crates/"):
-                d = f.split("/", 2)[1]
-                pkg = dir_to_pkg.get(d)
-                if pkg is not None:
-                    seeds.add(pkg)
-                else:
-                    # File under crates/ that isn't a known package dir — be safe.
-                    full = True
-            elif _is_ignorable(f):
-                continue
-            else:
-                # Unrecognized top-level path (build config, etc.) — be safe.
-                full = True
-
-    if full:
-        selected = testable
-    else:
-        seeds = _runtime_link_augment(seeds)
-        selected = _reverse_dep_closure(md, seeds) & testable
+    selected = _testable_members(md) if "--full" in sys.argv else select(changed, md)
 
     shard = sys.argv[sys.argv.index("--shard") + 1] if "--shard" in sys.argv else None
     if shard is not None and shard not in {"runtime", "compiler", "libraries", "analysis", "extensions", "components", "stdlib"}:
