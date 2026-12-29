@@ -17,21 +17,11 @@
 //!   `arena_alloc_gc_no_collect`, the old-gen births, the longlived arena —
 //!   decrements a per-thread countdown (one relaxed atomic load when the
 //!   sampler is off, the only cost the default build pays);
-//! * the codegen inline bump allocator never enters the runtime, so while
-//!   sampling is on the mirrored `InlineArenaState.size` is capped at
-//!   `offset + <bytes left until the next sample>` ([`inline_limit`]), and
-//!   every site that writes the inline offset back to its block charges the
-//!   inline bytes allocated since the last sync to the SAME countdown
-//!   ([`note_inline_sync`]). One countdown for both paths is what makes the
-//!   weighting exact: capping at `offset + interval` on every resync (the
-//!   first cut) let a loop that interleaves runtime and inline allocations
-//!   push the cap ahead forever — 29 samples for 29 MB of inline objects.
-//!   The birth that crossed the cap is charged by the slow entry itself
-//!   ([`inline_slow_alloc`]): it is the sample. Without that charge the burst
-//!   stayed below the bytes left, the cap fell below one object, and every
-//!   later inline birth took the slow entry uncharged (no inline samples at
-//!   all until a runtime allocation drained the countdown).
-//!   Inert when off — the cap is the real block size.
+//! * compiled births bump a run of a page without a call, so while sampling is
+//!   on every run is ONE cell ([`every_birth_enters`]): each birth takes the
+//!   slow or the refill entry, which charges it to the same countdown
+//!   ([`inline_birth`], [`inline_run`]). A birth that crosses the point is the
+//!   sample. When the sampler is off a run is the whole free run.
 //! * the cap composes with R-ASSIST-QUANTUM's (`inline::allocation_limit`
 //!   takes the min of both): while the sampler caps, the quantum's point is
 //!   kept across the sampler's refreshes ([`quantum_point`]) and a trip is
@@ -359,6 +349,60 @@ fn type_name(t: usize) -> &'static str {
 pub(crate) fn placed(header: *mut u8, total: usize, obj_type: u8) {
     if super::alloc_life::on() {
         super::alloc_life::placed(header as usize, total, obj_type);
+    }
+}
+
+/// LIFE I2 A: the compiled inline path's slow call handed out `size` bytes
+/// at `raw` (its caller writes the header); charged to the countdown here.
+/// The sampler: the birth itself is charged here (the burst before it was
+/// charged at the write-back); when it crosses the sample point it is the
+/// sample, and the resync after it sets the next point.
+#[cfg(perry_gc_instruments)]
+pub(crate) fn inline_slow_alloc(raw: *mut u8, size: usize) {
+    if super::alloc_life::on() {
+        super::alloc_life::slow_alloc(raw as usize, size);
+        return;
+    }
+    let interval = current_interval();
+    #[cfg(test)]
+    if TEST_SABOTAGE.with(Cell::get) == 2 {
+        return;
+    }
+    if interval != 0 && countdown(size, interval) {
+        sample(size, crate::gc::GC_TYPE_OBJECT, true);
+    }
+}
+
+/// While sampling (or LIFE I2 A) every run of a page is one cell, so no birth
+/// of compiled code bypasses the runtime: each one is charged by the entry
+/// that hands its cell out ([`inline_birth`], [`inline_run`]). A constant
+/// false without the instrument.
+#[inline(always)]
+pub(crate) fn every_birth_enters() -> bool {
+    #[cfg(test)]
+    if TEST_SABOTAGE.with(Cell::get) == 1 {
+        return false;
+    }
+    current_interval() != 0
+}
+
+/// The slow entry of compiled births handed out `size` bytes at `raw`.
+#[inline(always)]
+pub(crate) fn inline_birth(raw: *mut u8, size: usize) {
+    #[cfg(perry_gc_instruments)]
+    if current_interval() != 0 {
+        inline_slow_alloc(raw, size);
+    }
+    let _ = (raw, size);
+}
+
+/// The refill entry of compiled births opened a run (one cell, see
+/// [`every_birth_enters`]); the emitted arm takes it without another call.
+#[inline(always)]
+pub(crate) fn inline_run(state: &crate::pheap::ClassState) {
+    if every_birth_enters() && state.offset < state.limit {
+        let raw = state.data.wrapping_add(state.offset);
+        inline_birth(raw, state.limit - state.offset);
     }
 }
 

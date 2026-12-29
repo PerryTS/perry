@@ -594,6 +594,14 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
     ),
     (
+        "PERRY_BASE_REWRITE_PIPELINE_CHILD",
+        "Marks the child process of a unit test; no compile reads it.",
+    ),
+    (
+        "PERRY_LOOP_REDUCE_CHILD",
+        "Marks the child process of a unit test; no compile reads it.",
+    ),
+    (
         "PERRY_GUARD_BIND_TEST_CHILD",
         "Marks the child process of a unit test; no compile reads it.",
     ),

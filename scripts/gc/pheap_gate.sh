@@ -224,6 +224,14 @@ small_env() {
   esac
 }
 
+# The young window of a program whose live data grows with every round: the collector widens the
+# window then, and at full size only three young collections were left.
+window_env() {
+  case "$1" in
+    minor_in_full_uaf) echo "PHEAP_YOUNG=1" ;;
+  esac
+}
+
 programs=0
 for source in "$root"/benchmarks/gates/gc_ratchet/probes/*.ts "$root"/tests/fixtures/gc_stress/*.ts; do
   [ -f "$source" ] || continue
@@ -250,11 +258,13 @@ for source in "$root"/benchmarks/gates/gc_ratchet/probes/*.ts "$root"/tests/fixt
     continue
   fi
 
+  window=$(window_env "$name")
+
   # shellcheck disable=SC2086
   run_checked "$name verify" verify "$expected_small" "$work/$name.verify.out" "$work/$name.verify.err" 0 \
     -- PHEAP_VERIFY=1 $small "$bin"
   run_checked "$name poison" poison "$work/$name.expected" "$work/$name.poison.out" "$work/$name.poison.err" "$stress" \
-    -- PHEAP_POISON=1 "$bin"
+    -- PHEAP_POISON=1 $window "$bin"
 
   if [ "$stress" = 1 ]; then
     run_off "$name off" "$work/$name.expected" "$work/$name.off.out" "$work/$name.off.err" -- "$bin"
