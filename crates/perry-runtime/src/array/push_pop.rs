@@ -471,20 +471,12 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         // handles, synthetic pointers, and unrelated allocations are rejected
         // before a header dereference.
         let installed =
-            install_array_growth_forwarding_with(arr as usize, new_ptr as *mut u8, |addr| {
-                if matches!(
-                    crate::arena::classify_heap_generation(arr as usize),
-                    crate::arena::HeapGeneration::Unknown
-                ) {
-                    // The resolver has a native-storage exception; keep the
-                    // ownership classifier when no R2 region proved this head.
-                    value::addr_class::try_read_tracked_gc_header(addr)
-                } else {
-                    // R2 proved ownership, and any collecting allocation
-                    // refreshed the source through its handle.
-                    std::ptr::NonNull::new(old_header)
-                }
-            });
+            // The canonical tracked-header read proves ownership for every source.
+            install_array_growth_forwarding_with(
+                arr as usize,
+                new_ptr as *mut u8,
+                |addr| value::addr_class::try_read_tracked_gc_header(addr),
+            );
         // The installer admits by the source's shape (`growth_stub_source`):
         // an arena cell or an image cell; anything else is not an Array this
         // runtime births, so a refusal here is a broken invariant.
