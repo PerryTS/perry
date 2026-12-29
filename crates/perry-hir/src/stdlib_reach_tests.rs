@@ -86,7 +86,8 @@ fn a_module_that_goes_elsewhere_needs_all_of_it() {
 /// module that it generates for the builtin.
 #[test]
 fn the_generated_module_of_a_builtin_counts_as_the_builtin() {
-    let file = "/repo/.cache/synthetic-modules/native-esm-6673.ts";
+    let file = std::path::Path::new("/repo/.cache").join(generated_file("fs"));
+    let file = file.to_str().unwrap().replace('\\', "/");
     let all = BTreeSet::from(["fs:read", "fs:write"]);
     for (source, expected) in [
         ("import * as fs from 'FILE'; use(fs);", all.clone()),
@@ -100,8 +101,10 @@ fn the_generated_module_of_a_builtin_counts_as_the_builtin() {
             BTreeSet::from(["fs:write"]),
         ),
     ] {
-        assert_eq!(needs(&source.replace("FILE", file)), expected, "{source}");
+        assert_eq!(needs(&source.replace("FILE", &file)), expected, "{source}");
     }
+    let own = "export * from './fixtures/native-esm-6673.ts';";
+    assert_eq!(needs(own), BTreeSet::new());
 }
 
 #[test]

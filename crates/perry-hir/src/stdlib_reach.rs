@@ -132,11 +132,24 @@ fn scan_into(module: &ast::Module, wrapper_lines: u32, uses: &mut BTreeSet<Stdli
     });
 }
 
-/// The builtin behind the generated module that a namespace import and
-/// `export *` of it read (`native_esm_namespace.rs` of the driver).
+/// Where the driver puts the modules that it generates.
+const GENERATED: &str = "synthetic-modules";
+
+/// The file that the driver generates for the builtin `module`, below its cache
+/// directory. A namespace import and `export *` of the builtin read this file.
+pub fn generated_file(module: &str) -> std::path::PathBuf {
+    let hex: String = module.bytes().map(|byte| format!("{byte:02x}")).collect();
+    std::path::Path::new(GENERATED).join(format!("native-esm-{hex}.ts"))
+}
+
+/// The builtin of a [`generated_file`].
 fn generated_for(specifier: &str) -> Option<String> {
-    let name = specifier.rsplit(['/', '\\']).next()?;
+    let mut parts = specifier.rsplit(['/', '\\']);
+    let name = parts.next()?;
     let hex = name.strip_prefix("native-esm-")?.strip_suffix(".ts")?;
+    if parts.next() != Some(GENERATED) {
+        return None;
+    }
     let bytes = (0..hex.len()).step_by(2);
     let bytes = bytes.map(|at| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok());
     String::from_utf8(bytes.collect::<Option<_>>()?).ok()
