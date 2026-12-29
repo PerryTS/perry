@@ -363,7 +363,7 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
                 // The young birth declined because a collection may be owed:
                 // ask here, then keep a source that is still young young.
                 gc::gc_check_trigger();
-                if source_is_image || young_growth_source(source.get_raw_mut_ptr()) {
+                if source_is_image || source.with_mut_ptr(|arr| young_growth_source(arr)) {
                     target =
                         crate::arena::arena_alloc_gc_young_owing(new_size, 8, gc::GC_TYPE_ARRAY);
                 }
