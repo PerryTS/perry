@@ -57,6 +57,8 @@ pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
         verify_marks_after_trace();
     }
     keep_unmarked_pins();
+    #[cfg(perry_gc_instruments)]
+    super::diagnostic_hooks::life_sweep(false);
     let mut dead_objects = 0u64;
     crate::pheap::for_each_dead_finalizable(&mut |cell| unsafe {
         #[cfg(feature = "pheap-audit")]
@@ -477,6 +479,8 @@ fn finish_young(dead_owners_pruned: bool) -> PagedFullStats {
         // an old cell that names a young cell the trace did not reach.
         verify_marks_after_trace();
     }
+    #[cfg(perry_gc_instruments)]
+    super::diagnostic_hooks::life_sweep(true);
     let mut dead_objects = 0u64;
     crate::pheap::for_each_dead_finalizable(&mut |cell| unsafe {
         #[cfg(feature = "pheap-audit")]
