@@ -1229,7 +1229,8 @@ impl Model {
 
     /// The token `new` at `call` gives template `tm`: one per birth site and
     /// maker, and in a large solve one per birth site alone once the template
-    /// has `MADE_TOKENS`. A context that has its token keeps it. A
+    /// has `MADE_TOKENS`. A context that has its token keeps it. The shared
+    /// token's context is the site, so a walk over makers ends at it. A
     /// template-wide mark already on the template's own token holds for it.
     pub(crate) fn site_tok(&mut self, tm: TmplId, call: CallId) -> Tok {
         let k = TokKind::Obj(tm, call);

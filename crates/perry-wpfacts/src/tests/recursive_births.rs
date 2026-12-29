@@ -107,35 +107,54 @@ fn parts_of_two_wholes_stay_apart() {
     assert_eq!(birth_runs(src), 4);
 }
 
+/// The program of 100 wholes with one part each, solved after `work` units: the
+/// tokens of the parts, the values they hold, and the work at the end.
+fn parts_of_a_hundred_wholes(work: u64) -> (usize, usize, u64) {
+    let news = sites(100, " new W({ n#: 1 });");
+    let m = solved(
+        &format!(
+            "class P {{ v: any; constructor(v: any) {{ this.v = v; }} }}\n\
+             class W {{ p: P; constructor(v: any) {{ this.p = new P(v); }} }}\n{news}"
+        ),
+        work,
+    );
+    let v = m.atom_index["v"];
+    let mut held: Vec<u32> = Vec::new();
+    let mut toks = 0;
+    for t in 0..m.toks.len() as u32 {
+        if let TokKind::Obj(tm, c) = m.toks[t as usize]
+            && c != NO_CTX
+            && m.tmpls[tm as usize].display.ends_with('P')
+        {
+            toks += 1;
+            held.extend(m.nodes[m.fields[&(t, v)] as usize].pts.to_sorted());
+        }
+    }
+    held.sort_unstable();
+    held.dedup();
+    (toks, held.len(), m.work.get())
+}
+
 /// In a large solve a part keeps one token per whole up to `MADE_TOKENS`; the parts
 /// of the wholes after that share the token of their birth site. No value is lost.
 #[test]
 fn in_a_large_solve_the_parts_of_many_wholes_share_a_token() {
-    let parts = |work: u64| {
-        let news = sites(100, " new W({ n#: 1 });");
-        let m = solved(
-            &format!(
-                "class P {{ v: any; constructor(v: any) {{ this.v = v; }} }}\n\
-             class W {{ p: P; constructor(v: any) {{ this.p = new P(v); }} }}\n{news}"
-            ),
-            work,
-        );
-        let v = m.atom_index["v"];
-        let mut held: Vec<u32> = Vec::new();
-        let mut toks = 0;
-        for t in 0..m.toks.len() as u32 {
-            if let TokKind::Obj(tm, c) = m.toks[t as usize]
-                && c != NO_CTX
-                && m.tmpls[tm as usize].display.ends_with('P')
-            {
-                toks += 1;
-                held.extend(m.nodes[m.fields[&(t, v)] as usize].pts.to_sorted());
-            }
-        }
-        held.sort_unstable();
-        held.dedup();
-        (toks, held.len())
-    };
-    assert_eq!(parts(0), (100, 100));
-    assert_eq!(parts(MADE_WORK), (MADE_TOKENS + 1, 100));
+    let (toks, held, _) = parts_of_a_hundred_wholes(0);
+    assert_eq!((toks, held), (100, 100));
+    let (toks, held, _) = parts_of_a_hundred_wholes(MADE_WORK);
+    assert_eq!((toks, held), (MADE_TOKENS + 1, 100));
+}
+
+/// The bound that starts in the middle of a solve leaves the tokens there are,
+/// and the parts after it lose no value.
+#[test]
+fn a_bound_that_starts_in_the_middle_of_a_solve_loses_no_value() {
+    let (_, _, whole) = parts_of_a_hundred_wholes(0);
+    let mut between = 0;
+    for tenth in 1..10 {
+        let (toks, held, _) = parts_of_a_hundred_wholes(MADE_WORK - whole * tenth / 10);
+        assert_eq!(held, 100, "{tenth} tenths before the bound");
+        between += usize::from(toks > MADE_TOKENS + 1 && toks < 100);
+    }
+    assert!(between > 0, "no run met the bound between two parts");
 }
