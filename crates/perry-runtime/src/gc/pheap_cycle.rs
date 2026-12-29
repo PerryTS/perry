@@ -207,12 +207,19 @@ fn old_parents() -> Vec<*mut GcHeader> {
     parents
 }
 
-/// `PHEAP_VERIFY`, before a young collection reads the list: every slot of an
+/// `PHEAP_VERIFY`, before a young collection marks anything: every slot of an
 /// old parent that names a young cell is one the collection is going to read.
+/// Not later: a survivor is old as soon as it is marked, and it is listed only
+/// when it is traced, so the root scan leaves old parents that are not listed
+/// yet. Until the barrier is armed there is no list to check: `young_roots`
+/// rebuilds it from the heap.
 /// The check after the trace misses a lost record whose child is reached
 /// another way. A word of a shape record has no parent of its own (the shape
 /// table is a root), so only slots inside the parent are asked for.
-fn verify_remembered() {
+pub(super) fn verify_remembered() {
+    if !crate::pheap::verify_enabled() || !super::barrier_arming::remembered_set_reconstructed() {
+        return;
+    }
     for header in old_parents() {
         let parent = header as usize;
         unsafe {
@@ -281,9 +288,6 @@ pub(super) fn young_roots(valid_ptrs: &super::mark::ValidPointerSet) {
     // The list is read below: the barrier is armed and the stores it did not
     // record are recovered first (once per thread).
     super::barrier_arming::arm_and_reconstruct_remembered_set_if_unarmed::<false>();
-    if crate::pheap::verify_enabled() {
-        verify_remembered();
-    }
     // A pinned young cell is held from outside the collector's view: reached
     // here (marked AND traced, so a promoted one is repaired), whether or not
     // the pinned-root scanner is registered.
