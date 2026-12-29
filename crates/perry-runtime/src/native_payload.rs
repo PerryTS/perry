@@ -922,6 +922,8 @@ unsafe fn mint_birth_record(
         // GC_STORE_AUDIT(POINTER_FREE): a class id and a ShapeId, never a heap
         // reference.
         (*meta).instance_birth = u64::from(class_id) | u64::from(shape_id.0) << 32;
+        // The birth word is a second carrier, on a record that may be young.
+        crate::object::shapes::log_stamped_shape_keys(shape_id.0);
         crate::object::shapes::note_old_generation_carrier(
             crate::object::shapes::shape_record_for_word(shape_id),
         );

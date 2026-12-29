@@ -3154,6 +3154,15 @@ pub(crate) fn debug_assert_keyless_stamp(id: u32) {
     );
 }
 
+/// A raw birth stamp of a keyless row that nothing else need carry. The
+/// newborn is young and the end of a marking cycle reads no young cell, so
+/// the row is noted at the stamp while a cycle is open.
+#[inline(always)]
+pub(crate) unsafe fn note_keyless_stamp(id: u32) {
+    debug_assert_keyless_stamp(id);
+    log_stamped_shape_keys(id);
+}
+
 /// How a stamp publishes the layout word's shadow bit.
 #[derive(Clone, Copy)]
 enum Publish {
