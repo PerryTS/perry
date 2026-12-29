@@ -148,6 +148,26 @@ mod lazy_shadow_tests {
         assert_eq!(keys, vec!["deep_only".to_string()]);
     }
 
+    /// Each level gives its own order (integer keys first), and a name is given
+    /// only at the closest level that owns it.
+    #[test]
+    fn three_levels_keep_their_order_and_give_each_name_once() {
+        let mut parent = None;
+        let levels: [&[&'static str]; 3] = [&["1", "y", "0"], &["z", "y", "3"], &["z", "2", "1"]];
+        for names in levels {
+            let object = crate::object::js_object_alloc(0, 0);
+            for &name in names {
+                crate::object::js_object_set_field_by_name(object, s(name), 1.0);
+            }
+            if let Some(proto) = parent {
+                crate::object::object_ops::js_object_set_prototype_of(obj_value(object), proto);
+            }
+            parent = Some(obj_value(object));
+        }
+        let keys = keys_of(for_in_keys_with(parent.unwrap(), false));
+        assert_eq!(keys, ["1", "2", "z", "3", "y", "0"]);
+    }
+
     /// A NON-enumerable own property still shadows the same name on the
     /// prototype (12.6.4-2). The deferred set only marks all-own-names for a
     /// level once it goes live, so this is exactly where a wrong deferral would
