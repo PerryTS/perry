@@ -1,5 +1,5 @@
 //! V8-interop no-op stubs and AOT no-op stubs for unconditionally-declared
-//! FFI symbols (lodash, argon2, sharp, ratelimit).
+//! FFI symbols (lodash, sharp, ratelimit).
 
 // V8 interop no-op stubs. Perry ships no runtime JS engine, so these stubs are the *only*
 // definitions of `js_load_module`/`js_call_function`/etc. — every build links them, and
@@ -236,10 +236,6 @@ pub extern "C" fn js_await_js_promise(_promise: f64) -> f64 {
 // AOT stubs for unconditionally-declared extern functions
 // =============================================================================
 
-#[unsafe(no_mangle)]
-pub extern "C" fn js_argon2_hash_options() -> i64 {
-    0
-}
 #[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_negate() -> i64 {
     0

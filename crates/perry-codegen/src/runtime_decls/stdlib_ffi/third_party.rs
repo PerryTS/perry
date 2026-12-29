@@ -8,9 +8,9 @@ use crate::types::{DOUBLE, I32, I64, PTR, VOID};
 
 pub(crate) fn declare_third_party(module: &mut LlModule) {
     // ========== bcrypt / argon2 ==========
-    module.declare_function("js_argon2_hash", I64, &[I64]);
-    module.declare_function("js_argon2_hash_options", I64, &[I64, I64]);
-    module.declare_function("js_argon2_verify", I64, &[I64, I64]);
+    module.declare_function("js_argon2_hash", I64, &[I64, I64]);
+    module.declare_function("js_argon2_needs_rehash", DOUBLE, &[I64, I64]);
+    module.declare_function("js_argon2_verify", I64, &[I64, I64, I64]);
     module.declare_function("js_bcrypt_compare", I64, &[I64, I64]);
     module.declare_function("js_bcrypt_compare_sync", DOUBLE, &[I64, I64]);
     module.declare_function("js_bcrypt_gen_salt", I64, &[DOUBLE]);

@@ -16,10 +16,6 @@ console.log("test_ffi_surface_stdlib_integrations: ok");
 
 /*
 @covers
-crates/perry-stdlib/src/argon2.rs:
-  - js_argon2_hash_sync
-  - js_argon2_needs_rehash
-  - js_argon2_verify_sync
 crates/perry-stdlib/src/bcrypt.rs:
   - js_bcrypt_compare
   - js_bcrypt_compare_sync

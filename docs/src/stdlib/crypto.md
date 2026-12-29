@@ -18,6 +18,10 @@ from npm.
 {{#include ../../examples/stdlib/crypto/snippets.ts:bcrypt}}
 ```
 
+`argon2` has `hash`, `verify` and `needsRehash`, with the options, defaults and limits of the npm
+package. Two things differ: `associatedData` may have 32 bytes at most, and a cost that is no whole
+number is refused.
+
 ## JSON Web Tokens
 
 Install `jsonwebtoken` from npm:
