@@ -165,10 +165,12 @@ fn malloc_named(word: u64) -> Option<*mut GcHeader> {
     let boxed = crate::value::is_heap_ref_bits(word);
     let a = if boxed {
         crate::value::heap_ref_addr(word)
-    } else if (0x1000..1u64 << 48).contains(&word) {
-        word as usize
     } else {
-        return None;
+        let raw = scan::raw_address(word);
+        if !(0x1000..1u64 << 48).contains(&raw) {
+            return None;
+        }
+        raw as usize
     };
     if a >= GC_HEADER_SIZE + 0x1000 {
         let header = (a - GC_HEADER_SIZE) as *mut GcHeader;
