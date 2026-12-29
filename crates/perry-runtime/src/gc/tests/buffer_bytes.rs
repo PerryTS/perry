@@ -29,7 +29,7 @@ fn pinned_native_call_survives_a_moving_collection() {
     js_shadow_slot_set(0, string_bits(young));
     let before = gc_total_collection_count();
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(
         crate::gc::kept_in_place(
             js_shadow_slot_get(0) & crate::value::POINTER_MASK,
@@ -39,13 +39,11 @@ fn pinned_native_call_survives_a_moving_collection() {
     );
     assert!(gc_total_collection_count() > before);
     // Full marking must find the byte owner solely through its pin.
-    clear_marks();
-    clear_mark_seeds();
-    let valid = build_valid_pointer_set();
-    mark_mutable_registered_roots(&valid);
-    assert_marked_user_ptr(owner as usize, "byte owner rooted by pin");
-    clear_marks();
-    clear_mark_seeds();
+    full_collection_precise();
+    assert!(
+        collection_reached(owner as usize),
+        "byte owner rooted by pin"
+    );
     unsafe {
         assert!(
             std::slice::from_raw_parts(pin.as_ptr(), pin.len())

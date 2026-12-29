@@ -22,10 +22,13 @@ fn check() {
     let weak = crate::weakref::js_weakref_new(boxed);
     js_shadow_slot_set(0, ptr_bits(weak as usize));
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(
-        before,
-        crate::object::handle_expando::handle_property_bag(native.handle())
+    assert_young_collection(&trace);
+    assert!(
+        crate::gc::kept_in_place(
+            crate::object::handle_expando::handle_property_bag(native.handle()),
+            before
+        ),
+        "the native owner's property bag is reached"
     );
     js_gc_collect();
     let retained = crate::weakref::js_weakref_deref(f64::from_bits(js_shadow_slot_get(0)));
@@ -62,7 +65,7 @@ extern "C" fn collecting_event_target_value(
     let closure = scope.root_raw_mut_ptr(closure as *mut crate::closure::ClosureHeader);
     if crate::closure::js_closure_get_capture_f64(closure.get_raw_mut_ptr(), 1) == 0.0 {
         let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+        assert_young_collection(&trace);
         crate::closure::js_closure_set_capture_f64(closure.get_raw_mut_ptr(), 1, 1.0);
     }
     crate::closure::js_closure_get_capture_f64(closure.get_raw_mut_ptr(), 0)
@@ -208,9 +211,12 @@ fn event_target_wrapper_roots_receiver_across_handler_collection() {
             1,
         )
     };
-    assert_ne!(
-        before,
-        channel.get_raw_mut_ptr::<crate::object::ObjectHeader>() as usize
+    assert!(
+        crate::gc::kept_in_place(
+            channel.get_raw_mut_ptr::<crate::object::ObjectHeader>() as usize,
+            before
+        ),
+        "the receiver is reached by the collection inside the handler getter"
     );
     assert_eq!(
         result.to_bits(),

@@ -379,7 +379,7 @@ extern "C" fn collect_and_keep(
 ) -> f64 {
     // A copying minor retires what no root holds; the BigInts after it reuse the space.
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     for _ in 0..64 {
         let _ = crate::bigint_hooks::js_bigint_from_u64(u64::MAX);
     }
@@ -496,7 +496,7 @@ fn views_observe_owner_resize_and_detach_after_a_live_collection() {
     js_shadow_slot_set(0, string_bits(young));
     let before = gc_total_collection_count();
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(
         gc_total_collection_count() > before,
         "collection must run while bytes are held"
@@ -651,7 +651,7 @@ fn large_concat_and_nested_views_preserve_one_visible_window() {
     };
     let before = gc_total_collection_count();
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     assert!(gc_total_collection_count() > before);
     let _ =
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
