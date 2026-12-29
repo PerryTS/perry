@@ -8,13 +8,13 @@
 //!   * a stdout reader and a stderr reader that read pipe chunks and push them
 //!     onto [`CP_EVENT_QUEUE`], and
 //!   * a waiter that blocks on `Child::wait()` and pushes the exit status.
-//! Each producer calls [`js_notify_main_thread`] so the event loop wakes
-//! immediately. The main-thread [`cp_reactor_pump`] (driven from
-//! `js_run_stdlib_pump`, which both the end-of-main event loop and the `await`
-//! poll loop call) drains the queue, builds `Buffer`s, and emits `spawn` /
-//! `data` / `end` / `exit` / `close` on the ChildProcess. Live children keep
-//! the event loop alive via [`cp_reactor_has_live`] (wired into
-//! `js_stdlib_has_active_handles`).
+//!     Each producer calls [`js_notify_main_thread`] so the event loop wakes
+//!     immediately. The main-thread [`cp_reactor_pump`] (driven from
+//!     `js_run_stdlib_pump`, which both the end-of-main event loop and the `await`
+//!     poll loop call) drains the queue, builds `Buffer`s, and emits `spawn` /
+//!     `data` / `end` / `exit` / `close` on the ChildProcess. Live children keep
+//!     the event loop alive via [`cp_reactor_has_live`] (wired into
+//!     `js_stdlib_has_active_handles`).
 //!
 //! Background threads never touch JSValues (those are thread-local); they move
 //! only raw bytes / exit codes across the boundary. The ChildProcess object is
@@ -624,7 +624,6 @@ pub(super) fn cp_register_windows_live_child(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn cp_register_live_child_parts(
     cp: f64,
     stdout_obj: f64,
@@ -1441,7 +1440,7 @@ pub(super) extern "C" fn cp_emit_spawn_close(
 
 /// Drive the reactor one tick: emit pending `spawn`/`data`/`end`/`exit`/`close`
 /// for all live children. Called from `js_run_stdlib_pump`.
-
+///
 /// `extern "C"` wrapper registered into the armed runtime-pump slots on the
 /// first live child (see `stdlib_pump::register_runtime_pump`) — programs
 /// that never spawn link no reactor code.
@@ -1552,36 +1551,36 @@ fn cp_reactor_pump_inner() {
             #[cfg(not(unix))]
             CpEvent::Eof { handle, fd } => {
                 let mut end_fds = Vec::new();
-                if let Some(map) = cp_live_lock().as_mut() {
-                    if let Some(lc) = map.get_mut(&handle) {
-                        match fd {
-                            1 if lc.stderr_open => lc.stdout_eof_pending = true,
-                            1 => {
+                if let Some(map) = cp_live_lock().as_mut()
+                    && let Some(lc) = map.get_mut(&handle)
+                {
+                    match fd {
+                        1 if lc.stderr_open => lc.stdout_eof_pending = true,
+                        1 => {
+                            lc.stdout_open = false;
+                            end_fds.push(1);
+                        }
+                        2 => {
+                            lc.stderr_open = false;
+                            end_fds.push(2);
+                            if lc.stdout_eof_pending {
+                                lc.stdout_eof_pending = false;
                                 lc.stdout_open = false;
                                 end_fds.push(1);
                             }
-                            2 => {
-                                lc.stderr_open = false;
-                                end_fds.push(2);
-                                if lc.stdout_eof_pending {
-                                    lc.stdout_eof_pending = false;
-                                    lc.stdout_open = false;
-                                    end_fds.push(1);
-                                }
-                            }
-                            _ => {
-                                lc.extra_open.retain(|extra_fd| *extra_fd != fd);
-                                end_fds.push(fd);
-                            }
+                        }
+                        _ => {
+                            lc.extra_open.retain(|extra_fd| *extra_fd != fd);
+                            end_fds.push(fd);
                         }
                     }
                 }
                 for fd in &end_fds {
-                    if cp_is_exec(handle) {
-                        if let Some(cp_bits) = cp_lookup_cp_bits(handle) {
-                            let stream = cp_stdio_stream(f64::from_bits(cp_bits), *fd);
-                            cp_exec_data(handle, stream, *fd, &[], true);
-                        }
+                    if cp_is_exec(handle)
+                        && let Some(cp_bits) = cp_lookup_cp_bits(handle)
+                    {
+                        let stream = cp_stdio_stream(f64::from_bits(cp_bits), *fd);
+                        cp_exec_data(handle, stream, *fd, &[], true);
                     }
                     if let Some(cp_bits) = cp_lookup_cp_bits(handle) {
                         let stream = cp_stdio_stream(f64::from_bits(cp_bits), *fd);
@@ -2168,16 +2167,16 @@ pub(super) fn cp_live_stdin_write(
 /// them written (#9493). No-op if already closed / unknown.
 #[cfg(not(unix))]
 pub(super) fn cp_live_stdin_close(handle: u64) -> bool {
-    if let Some(map) = cp_live_lock().as_mut() {
-        if let Some(lc) = map.get_mut(&handle) {
-            if let Some(stdin) = lc.stdin.as_mut() {
-                if stdin.queued > 0 {
-                    stdin.end_pending = true;
-                    return false;
-                }
-            }
-            lc.stdin = None;
+    if let Some(map) = cp_live_lock().as_mut()
+        && let Some(lc) = map.get_mut(&handle)
+    {
+        if let Some(stdin) = lc.stdin.as_mut()
+            && stdin.queued > 0
+        {
+            stdin.end_pending = true;
+            return false;
         }
+        lc.stdin = None;
     }
     true
 }
@@ -2186,15 +2185,13 @@ pub(super) fn cp_live_stdin_close(handle: u64) -> bool {
 /// Returns `false` (nothing queued) when the queue is already empty.
 #[cfg(not(unix))]
 pub(super) fn cp_live_stdin_queue_callback(handle: u64, callback_bits: u64) -> bool {
-    if let Some(map) = cp_live_lock().as_mut() {
-        if let Some(lc) = map.get_mut(&handle) {
-            if let Some(stdin) = lc.stdin.as_mut() {
-                if stdin.queued > 0 {
-                    stdin.callbacks.push(callback_bits);
-                    return true;
-                }
-            }
-        }
+    if let Some(map) = cp_live_lock().as_mut()
+        && let Some(lc) = map.get_mut(&handle)
+        && let Some(stdin) = lc.stdin.as_mut()
+        && stdin.queued > 0
+    {
+        stdin.callbacks.push(callback_bits);
+        return true;
     }
     false
 }

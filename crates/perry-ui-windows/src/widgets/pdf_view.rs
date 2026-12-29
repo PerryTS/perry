@@ -365,10 +365,10 @@ fn schedule_render(handle: i64) {
         let hwnd = HWND(hwnd_value as *mut _);
         let posted =
             unsafe { PostMessageW(Some(hwnd), PDF_RENDERED_MSG, WPARAM(request), LPARAM(0)) };
-        if posted.is_err() {
-            if let Ok(mut completed) = completed_renders().lock() {
-                completed.remove(&request);
-            }
+        if posted.is_err()
+            && let Ok(mut completed) = completed_renders().lock()
+        {
+            completed.remove(&request);
         }
     });
 }
@@ -479,10 +479,10 @@ unsafe extern "system" fn pdf_subclass_proc(
                     .map(|state| state.pending_request)
                     .unwrap_or(0)
             });
-            if pending != 0 {
-                if let Ok(mut completed) = completed_renders().lock() {
-                    completed.remove(&pending);
-                }
+            if pending != 0
+                && let Ok(mut completed) = completed_renders().lock()
+            {
+                completed.remove(&pending);
             }
             let _ = RemoveWindowSubclass(hwnd, Some(pdf_subclass_proc), PDF_SUBCLASS_ID);
         }

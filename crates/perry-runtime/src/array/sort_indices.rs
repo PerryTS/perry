@@ -906,12 +906,8 @@ mod tests {
                 })
                 .collect();
             check(&few);
-            check(&(0..n).map(|i| (i % 257) as i32).collect::<Vec<_>>());
-            check(
-                &(0..n)
-                    .map(|i| ((i * 7919) % 1000) as i32)
-                    .collect::<Vec<_>>(),
-            );
+            check(&(0..n).map(|i| i % 257).collect::<Vec<_>>());
+            check(&(0..n).map(|i| (i * 7919) % 1000).collect::<Vec<_>>());
         }
     }
 
@@ -946,7 +942,7 @@ mod tests {
         for round in 0..20 {
             for &len in &lengths {
                 let base = -((values.len() + round * 13) as i32);
-                values.extend((0..len).map(|i| base + i as i32));
+                values.extend((0..len).map(|i| base + i));
             }
         }
         assert!(check(&values) < values.len() * 30);

@@ -97,11 +97,7 @@ fn a_fully_live_minor_promotes_into_whole_extents_not_per_object_holes() {
     }
     assert_eq!(large_dead.len(), 2);
     for &user in &live {
-        unsafe {
-            crate::gc::mark_state::set_marked(
-                header_from_user_ptr(user as *const u8) as *mut GcHeader
-            )
-        };
+        unsafe { crate::gc::mark_state::set_marked(header_from_user_ptr(user as *const u8)) };
     }
     crate::arena::old_pages_begin_gc_cycle();
     let _ = sweep_with_age_bump_and_old_reclaim(false, true);
@@ -140,7 +136,7 @@ fn a_fully_live_minor_promotes_into_whole_extents_not_per_object_holes() {
         !trace.copying_nursery.in_place_promotion,
         "premise: the minor evacuates"
     );
-    assert!(trace.copying_nursery.promoted_objects as usize >= YOUNG_LIVE);
+    assert!(trace.copying_nursery.promoted_objects >= YOUNG_LIVE);
     assert_eq!(
         promotion_extent_for_test().0,
         promotion_extent_for_test().1,
@@ -214,11 +210,7 @@ fn the_promotion_extent_lists_its_rest_and_yields_to_block_filters() {
     let hole = old_string(12_000);
     let tail = old_string(SMALL_PAYLOAD);
     for user in [anchor, tail] {
-        unsafe {
-            crate::gc::mark_state::set_marked(
-                header_from_user_ptr(user as *const u8) as *mut GcHeader
-            )
-        };
+        unsafe { crate::gc::mark_state::set_marked(header_from_user_ptr(user as *const u8)) };
     }
     let _ = sweep_with_age_bump_and_old_reclaim(false, true);
     let before = listed_consistent();

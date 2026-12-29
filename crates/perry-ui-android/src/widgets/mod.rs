@@ -194,8 +194,8 @@ pub fn add_child(parent_handle: i64, child_handle: i64) {
             unsafe {
                 __android_log_print(
                     3,
-                    b"PerryWidgets\0".as_ptr(),
-                    b"add_child: parent=%lld child=%lld\0".as_ptr(),
+                    c"PerryWidgets".as_ptr().cast(),
+                    c"add_child: parent=%lld child=%lld".as_ptr().cast(),
                     parent_handle,
                     child_handle,
                 );
@@ -217,8 +217,8 @@ pub fn add_child(parent_handle: i64, child_handle: i64) {
                 if env.exception_check() {
                     __android_log_print(
                         6,
-                        b"PerryWidgets\0".as_ptr(),
-                        b"add_child: JNI EXCEPTION!\0".as_ptr(),
+                        c"PerryWidgets".as_ptr().cast(),
+                        c"add_child: JNI EXCEPTION!".as_ptr().cast(),
                     );
                     env.exception_describe();
                     env.exception_clear();
@@ -468,8 +468,10 @@ pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     unsafe {
         __android_log_print(
             3,
-            b"PerryStyle\0".as_ptr(),
-            b"set_bg decoded_handle=%lld r=%.3f g=%.3f b=%.3f a=%.3f\0".as_ptr(),
+            c"PerryStyle".as_ptr().cast(),
+            c"set_bg decoded_handle=%lld r=%.3f g=%.3f b=%.3f a=%.3f"
+                .as_ptr()
+                .cast(),
             handle,
             r,
             g,
@@ -578,8 +580,8 @@ pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
             unsafe {
                 __android_log_print(
                     3,
-                    b"PerryStyle\0".as_ptr(),
-                    b"set_bg applied handle=%lld color=0x%08x\0".as_ptr(),
+                    c"PerryStyle".as_ptr().cast(),
+                    c"set_bg applied handle=%lld color=0x%08x".as_ptr().cast(),
                     handle,
                     color as u32,
                 );
@@ -592,8 +594,8 @@ pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
         unsafe {
             __android_log_print(
                 6,
-                b"PerryStyle\0".as_ptr(),
-                b"set_bg MISSING handle=%lld\0".as_ptr(),
+                c"PerryStyle".as_ptr().cast(),
+                c"set_bg MISSING handle=%lld".as_ptr().cast(),
                 handle,
             );
         }

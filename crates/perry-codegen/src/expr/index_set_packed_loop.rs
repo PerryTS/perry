@@ -282,7 +282,6 @@ pub(super) fn lower_packed_f64_range_loop_index_set(
     Ok(val_double)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn lower_packed_numeric_loop_index_set(
     ctx: &mut FnCtx<'_>,
     arr_id: u32,

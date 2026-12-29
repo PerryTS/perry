@@ -10,7 +10,7 @@
 //!
 //! - `notification.rs` — perry/system `notificationSchedule({...})`
 //! - `fetch.rs`         — Web Fetch family (fetch / axios / Headers /
-//!                        Request / Response / blob / readable_stream)
+//!   Request / Response / blob / readable_stream)
 //!
 //! All three sub-modules + the core helpers are re-exported from the
 //! parent `lower_call` module so the existing `super::<name>` /

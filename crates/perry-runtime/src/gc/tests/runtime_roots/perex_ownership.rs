@@ -106,10 +106,7 @@ fn perex_search_reborrows_relocated_original_wtf8_during_every_pause() {
             let Subject::Wtf8(view) = subject else {
                 panic!("must borrow original bytes")
             };
-            assert_eq!(
-                view.as_ptr(),
-                crate::string::string_data(subject_ptr) as *const u8
-            );
+            assert_eq!(view.as_ptr(), crate::string::string_data(subject_ptr));
             assert_eq!(view, bytes);
         })
         .unwrap();

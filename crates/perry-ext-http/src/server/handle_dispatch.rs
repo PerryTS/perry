@@ -773,7 +773,7 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_method(
             }
             "setEncoding" => {
                 let encoding = server_stream::encoding_arg(args.first().copied());
-                let encoding = encoding.map_or(std::ptr::null(), |name| string_value_arg(name));
+                let encoding = encoding.map_or(std::ptr::null(), string_value_arg);
                 js_node_http_im_set_encoding(handle, encoding);
                 self_ref
             }
@@ -1792,7 +1792,7 @@ where
     if is_h2 {
         get_handle::<Http2SecureServer>(handle).map(|server| f(&server.base))
     } else {
-        get_handle::<HttpServer>(handle).map(|server| f(server))
+        get_handle::<HttpServer>(handle).map(f)
     }
 }
 

@@ -262,7 +262,7 @@ unsafe fn run_writer(writer: usize, obj: crate::gc::RuntimeHandle<'_>) {
             delete("a");
         }
         6 => {
-            let result = obj.with_const_ptr(|o| crate::object::js_object_keys(o));
+            let result = obj.with_const_ptr(crate::object::js_object_keys);
             let result = crate::array::js_array_sort_default(result);
             crate::array::js_array_set(result, 0, JSValue::number(99.0));
             let result = crate::array::js_array_push(result, JSValue::number(100.0));

@@ -132,7 +132,7 @@ pub(super) fn verify_honest_pointers(phase: &str) -> HonestPointerStats {
             visit(header);
         }
         // WRT: realm image cells are live by definition (born MARKED|PINNED).
-        super::image_cells::for_each_image_cell(|header| visit(header));
+        super::image_cells::for_each_image_cell(visit);
     });
     report_honest_pointers(phase, &stats);
     stats

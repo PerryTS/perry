@@ -541,17 +541,17 @@ fn verify_numeric_arms(
 /// - a marking arm, `<stem>.satb_numeric.<m>` (the value test's non-pointer
 ///   edge) or `<stem>.satb_scalar.<m>` (a value proven scalar: the arm
 ///   alone), branching on `@PERRY_GC_SATB_MARKING != 0`.
-/// A layout store's marking arm (`l2s`, `l2i`) enters its site instead
-/// (`<stem>.miss.<m>`, the complete store, whose runtime slot store logs the
-/// word it drops), so a stem whose every store is scalar has no bookkeeping
-/// block at all.
-/// A bookkeeping block entered from a `satb_numeric` arm must also be entered
-/// by the value test (a bypassed value test leaves the arm alone). The slot
-/// store sits in the block the call returns to, which every path reaches, and
-/// in no block that branches into the bookkeeping.
-/// An init stem (`l2b`, R-FIELD-HOLE: a from-birth field definition fills its
-/// birth hole) has no marking arm: its value gate's non-pointer edge goes to
-/// the store (`<stem>.gc_bookkeeping.done.<m>`).
+///   A layout store's marking arm (`l2s`, `l2i`) enters its site instead
+///   (`<stem>.miss.<m>`, the complete store, whose runtime slot store logs the
+///   word it drops), so a stem whose every store is scalar has no bookkeeping
+///   block at all.
+///   A bookkeeping block entered from a `satb_numeric` arm must also be entered
+///   by the value test (a bypassed value test leaves the arm alone). The slot
+///   store sits in the block the call returns to, which every path reaches, and
+///   in no block that branches into the bookkeeping.
+///   An init stem (`l2b`, R-FIELD-HOLE: a from-birth field definition fills its
+///   birth hole) has no marking arm: its value gate's non-pointer edge goes to
+///   the store (`<stem>.gc_bookkeeping.done.<m>`).
 fn verify_obligations_function(ir: &str, stem: &str) -> Result<(), String> {
     let book = all_numbered_labels(ir, &format!("{stem}.gc_bookkeeping."));
     let has_arms = ["satb_numeric.", "satb_scalar."]

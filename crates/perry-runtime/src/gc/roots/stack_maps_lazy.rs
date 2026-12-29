@@ -221,7 +221,6 @@ impl<'a> SlotIter<'a> {
 
     /// `None` ends the list; `Some(None)` is a malformed stream, which every
     /// caller turns into a fail-closed abort rather than a short live set.
-    #[allow(clippy::should_implement_trait)]
     pub(super) fn next(&mut self) -> Option<Option<StackMapLocation>> {
         if self.remaining == 0 {
             return None;
@@ -447,8 +446,10 @@ pub(super) fn parse_function_table(
 /// sequential pass the compiler vectorises.
 fn max_record_offset(offsets: &[u8]) -> u32 {
     offsets
-        .chunks_exact(4)
-        .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&word| u32::from_le_bytes(word))
         .fold(0u32, u32::max)
 }
 
@@ -506,7 +507,6 @@ pub(super) struct SlotBaseIter {
 }
 
 impl SlotBaseIter {
-    #[allow(clippy::should_implement_trait)]
     pub(super) fn next(&mut self) -> Option<Option<u32>> {
         if self.remaining == 0 {
             return None;
@@ -601,7 +601,6 @@ impl<'a> MatchedRecords<'a> {
         }
     }
 
-    #[allow(clippy::should_implement_trait)]
     pub(super) fn next(&mut self) -> Option<DecodedRecord> {
         loop {
             if self.walk.is_none() {

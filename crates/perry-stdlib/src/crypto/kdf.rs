@@ -866,7 +866,7 @@ pub unsafe extern "C" fn js_crypto_get_cipher_info(alg_bits: f64, options_bits: 
         return f64::from_bits(JSValue::undefined().bits());
     };
 
-    if key_length.is_some_and(|length| length as f64 != info.key_len as f64) {
+    if key_length.is_some_and(|length| length as f64 != info.key_len) {
         return f64::from_bits(JSValue::undefined().bits());
     }
     let mut iv_len = info.iv_len;

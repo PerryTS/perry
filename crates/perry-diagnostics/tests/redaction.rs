@@ -14,7 +14,7 @@
 //!    a. redact successfully,
 //!    b. produce the expected placeholders,
 //!    c. NOT contain any of the forbidden substrings (the raw identifiers,
-//!       string contents, etc.).
+//!    string contents, etc.).
 //!
 //! 2. `reject_corpus` — table of inputs that should already be rejected
 //!    (defence in depth: even if someone wires a future variant that

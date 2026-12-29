@@ -502,7 +502,6 @@ pub(crate) fn classify_mint(
 }
 
 /// Record one mint against complete sibling facts under this keys address.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn note_mint(
     id: ShapeId,
     keys: u64,

@@ -25,7 +25,7 @@ thread_local! {
 /// the exact triple the retired side-table Vec store performed.
 #[inline]
 unsafe fn spill_elements(spill: *const crate::array::ArrayHeader) -> *mut u64 {
-    crate::array::array_elements_ptr(spill as *const crate::array::ArrayHeader) as *mut u64
+    crate::array::array_elements_ptr(spill)
 }
 
 /// Returns the slot's previous bits, `TAG_HOLE` when it held no value (never
@@ -308,7 +308,7 @@ pub(crate) fn reserve_object_spill(obj_ptr: usize, field_count: u32) {
         });
         let meta = crate::meta_read!(crate::meta_obj_from_storage!(obj as *mut _, field_count));
         if (*meta).spill == 0 {
-            crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).spill) as *const u64);
+            crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).spill));
             (*meta).spill = spill as u64;
             crate::gc::runtime_write_barrier_slot(
                 meta as usize,
@@ -422,9 +422,7 @@ fn spill_set_slow(obj_ptr: usize, field_index: usize, vbits: u64) {
             let old = (*meta).spill as *const crate::array::ArrayHeader;
             if !old.is_null() {
                 let old_len = (*old).length as usize;
-                let elements =
-                    crate::array::array_elements_ptr(old as *const crate::array::ArrayHeader)
-                        as *const u64;
+                let elements = crate::array::array_elements_ptr(old) as *const u64;
                 for i in 0..old_len {
                     let bits = *elements.add(i);
                     // S5: a stored `undefined` is a VALUE and is carried over.
@@ -438,7 +436,7 @@ fn spill_set_slow(obj_ptr: usize, field_index: usize, vbits: u64) {
                     }
                 }
             }
-            crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).spill) as *const u64);
+            crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).spill));
             // GC_STORE_AUDIT(BARRIERED): meta-record slot store + barrier,
             // mirroring the `header.meta` edge install.
             (*meta).spill = new_spill as u64;

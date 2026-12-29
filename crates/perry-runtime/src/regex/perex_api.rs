@@ -639,7 +639,6 @@ pub(crate) fn execute_capture_rooted(
 /// [`execute_rooted`] that also records the legacy RegExp statics (`RegExp.$1`,
 /// `lastMatch`, ...) on `legacy`, the realm's RegExp constructor, when it is given.
 #[cfg(feature = "native-host-objects")]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_rooted_observed(
     receiver: &RuntimeHandle<'_>,
     input: &RuntimeHandle<'_>,
@@ -655,7 +654,6 @@ pub(crate) fn execute_rooted_observed(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn execute_rooted_output<P: OutputProjection>(
     receiver: &RuntimeHandle<'_>,
     input: &RuntimeHandle<'_>,
@@ -867,7 +865,6 @@ fn execute_rooted_output<P: OutputProjection>(
 /// unless user code can run (that `lastIndex`); a non-writable `lastIndex` is
 /// returned as a TypeError rather than thrown, so owners above unwind
 /// normally.
-#[allow(clippy::too_many_arguments)]
 #[inline(always)]
 pub(crate) fn search_builtin<'mem>(
     re: *mut RegExpHeader,
@@ -908,7 +905,6 @@ pub(crate) fn search_builtin<'mem>(
 /// [`search_builtin`] from a start [`exec_start`] established, over the
 /// RegExp's program cell `program`, with the same address contract. The one
 /// copy of the in-place search every builtin exec runs.
-#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn search_from<'mem>(
     re: *mut RegExpHeader,

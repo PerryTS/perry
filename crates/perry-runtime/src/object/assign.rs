@@ -339,7 +339,7 @@ unsafe fn positional_assign_target_is_safe(
             && let Some(pos) =
                 crate::object::keys_find_slot_by_bytes(target_keys, target_keys.count(), key_bytes)
         {
-            let entry = super::key_attrs::keys_entry(target_keys.arr(), pos as u32);
+            let entry = super::key_attrs::keys_entry(target_keys.arr(), pos);
             if !super::key_attrs::entry_is_plain_overwrite(entry) {
                 return false;
             }
@@ -352,7 +352,7 @@ unsafe fn positional_assign_target_is_safe(
             }
             if let Some(pos) = crate::object::keys_find_slot_by_bytes(keys, keys.count(), key_bytes)
             {
-                let entry = super::key_attrs::keys_entry(keys.arr(), pos as u32);
+                let entry = super::key_attrs::keys_entry(keys.arr(), pos);
                 if !super::key_attrs::entry_is_plain_writable_data(entry) {
                     return false;
                 }
@@ -1468,8 +1468,8 @@ pub(super) unsafe fn copy_symbol_keys(
     let Some(symbols_h) = symbols else {
         return;
     };
-    let count = symbols_h
-        .with_const_ptr::<crate::array::ArrayHeader, _>(|a| crate::array::js_array_length(a));
+    let count =
+        symbols_h.with_const_ptr::<crate::array::ArrayHeader, _>(crate::array::js_array_length);
     for i in 0..count {
         let sym = symbols_h
             .with_const_ptr::<crate::array::ArrayHeader, _>(|a| crate::array::js_array_get(a, i));
@@ -1572,7 +1572,6 @@ pub(super) unsafe fn own_enumerable_value_by_name(
 /// # Safety
 /// The handles root a live target, source and source keys array.
 #[inline(always)]
-#[allow(clippy::too_many_arguments)]
 unsafe fn copy_string_key<const RECHECK: bool>(
     define: bool,
     target_is_array: bool,

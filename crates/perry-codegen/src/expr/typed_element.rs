@@ -1950,7 +1950,6 @@ type ExactValue<'a, 'f> = dyn Fn(&mut FnCtx<'f>) -> Result<(String, String)> + '
 /// Returns the assignment's value. The exit can run program code (ToNumber of
 /// an object, an inherited setter) that moves `value`, so past it the value is
 /// the one the runtime kept, joined with the inline arm's unmoved one.
-#[allow(clippy::too_many_arguments)]
 fn emit_store<'f>(
     ctx: &mut FnCtx<'f>,
     boxed: &str,
@@ -2243,7 +2242,6 @@ pub(crate) fn lower_update_key(ctx: &mut FnCtx<'_>, index: &Expr) -> Result<Lane
 /// as `proven` says, `emit_owner_proof`; the bounds test always), then ONE load of
 /// the element at the kind's width. Branches to `miss` otherwise and leaves
 /// the current block on the admitted path (block `label`).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_rmw_load(
     ctx: &mut FnCtx<'_>,
     boxed: &str,
@@ -2295,7 +2293,6 @@ pub(crate) fn emit_rmw_load(
 /// operand; a caller whose right operand can run code or collect calls it
 /// again on the reloaded receiver before the store (the operand may have
 /// detached, shrunk or moved the storage).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_rmw_address(
     ctx: &mut FnCtx<'_>,
     boxed: &str,
@@ -2601,7 +2598,6 @@ fn emit_number_lane_store(
 /// intervene between the load and the store, and an integer kind's store is
 /// always the exact lane (no miss after the load). Returns `(old, new)` as
 /// Numbers; the element stored is the kind's conversion of `new`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_update_arm(
     ctx: &mut FnCtx<'_>,
     boxed: &str,

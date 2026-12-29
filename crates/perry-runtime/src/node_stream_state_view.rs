@@ -300,7 +300,7 @@ pub(super) fn set_state_owner(obj: *mut ObjectHeader, stream: f64) {
     unsafe {
         // A1_UNPROVEN: record-first: stream object layout word (kind-A/B question for S0f).
         let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
-        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state) as *const u64);
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state));
         (*meta).native_state = owner;
         crate::gc::runtime_write_barrier_slot(
             meta as usize,

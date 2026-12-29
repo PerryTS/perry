@@ -23,7 +23,6 @@ use super::{CompilationContext, ObjectCache, is_android_target};
 ///
 /// Plugin hosts, macOS Node-API hosts and macOS programs with `@tool` methods
 /// use `strip -x` to retain the symbols they export from the executable.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn strip_final_binary(
     ctx: &CompilationContext,
     exe_path: &Path,

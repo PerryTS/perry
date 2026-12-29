@@ -1206,7 +1206,6 @@ fn lower_store(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Res
 /// a `Ptr<Shape>` local (`wpf == None`) or a wpfacts zero-guard binding
 /// (`wpf`, whose kinds also decide the barrier, and whose contract witness
 /// runs after the store in a contract build).
-#[allow(clippy::too_many_arguments)]
 fn emit_proven_class_field_store(
     ctx: &mut FnCtx<'_>,
     object: &Expr,

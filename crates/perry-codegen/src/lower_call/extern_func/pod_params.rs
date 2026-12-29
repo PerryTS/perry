@@ -427,7 +427,6 @@ fn pod_view_manifest(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn record_native_abi_pod_view_param(
     ctx: &mut FnCtx<'_>,
     descriptor: &NativeAbiType,

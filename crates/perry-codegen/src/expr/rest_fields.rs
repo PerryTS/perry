@@ -205,7 +205,7 @@ pub(crate) fn emit_birth_fill(ctx: &mut FnCtx<'_>, name: &str, handle: &str, lan
     let base = crate::target_layout::object_slot_base_bytes(
         ctx.target_triple,
         crate::target_layout::class_instance_form(name),
-    ) as u64;
+    );
     for slot in 0..LANE_SLOTS {
         if lanes & (1 << slot) == 0 {
             continue;

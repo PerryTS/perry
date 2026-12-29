@@ -841,10 +841,10 @@ unsafe fn own_key_via_index(
         keys_view, name_bytes, key_hash, key_count, true,
     ) {
         super::super::shapes::KeysIndexVerdict::Found(slot) => Some(
-            (!properties_only || !slot_is_private_entry(keys, slot as u32))
+            (!properties_only || !slot_is_private_entry(keys, slot))
                 // Object model §3.2: an optional key whose slot holds the
                 // hole is absent (`key_view`).
-                && !crate::object::key_view::position_is_hole(obj, keys_view, slot as u32),
+                && !crate::object::key_view::position_is_hole(obj, keys_view, slot),
         ),
         super::super::shapes::KeysIndexVerdict::Absent => Some(false),
         // A shortened or otherwise incomplete index cannot prove absence.

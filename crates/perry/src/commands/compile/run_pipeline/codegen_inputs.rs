@@ -48,7 +48,6 @@ pub(super) fn collect(
     // duplicating the (potentially large) `Vec<String>` of every
     // translated string. Pre-fix, a project with N modules cloned the
     // full translations Vec N times during codegen.
-    #[allow(clippy::type_complexity)]
     let i18n_snapshot: Option<
         std::sync::Arc<(
             Vec<String>,

@@ -572,7 +572,7 @@ unsafe fn prepare_symbols(
 }
 
 /// `dlopen(path, symbolTable)` → `{ symbols: { <name>: fn }, close(): void }`.
-
+///
 /// #10293 follow-up: `dlopen` on an embedded asset path.
 ///
 /// `import lib from "./libfoo.so" with { type: "file" }` lowers to a

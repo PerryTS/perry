@@ -71,7 +71,6 @@ pub(crate) struct AccessorDescriptor {
 /// True when a write of `key` to a plain object whose prototype is the canonical
 /// `Object.prototype` might be intercepted there (inherited setter / non-writable
 /// data) and must therefore take the slow [[Set]] walk.
-
 pub(crate) fn object_proto_may_intercept_key(key: f64) -> bool {
     let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     let Some(bytes) = (unsafe {

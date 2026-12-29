@@ -400,7 +400,6 @@ pub(super) fn compile_typed_i32_closure(
 /// `closure_captures` field on `FnCtx` carries the LocalId → capture
 /// index map; `current_closure_ptr` carries the closure pointer SSA
 /// value name.
-#[allow(clippy::too_many_arguments)]
 /// The [`ReturnedCapture`](crate::fn_info::ReturnedCapture) of a closure body
 /// that is exactly `return <captured binding>`, decided from the maps the
 /// body's own `LocalGet` lowering reads (`expr/literals_vars.rs`): an unboxed

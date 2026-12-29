@@ -336,7 +336,7 @@ mod tests {
                 })
             });
             hdr.with_mut_ptr(|hdr| {
-                let resolved = crate::array::clean_arr_ptr_mut(hdr as *mut crate::array::ArrayHeader);
+                let resolved = crate::array::clean_arr_ptr_mut(hdr);
                 assert!(
                     crate::array::array_has_element_descriptors(resolved),
                     "the real defineProperty path must install an element descriptor in the array's layout"
@@ -582,9 +582,7 @@ mod tests {
                 false,
             );
             assert_eq!(hdr.with_mut_ptr(|hdr| lazy_get(hdr, 1)).as_number(), 73.0);
-            let arr = hdr.with_mut_ptr(|hdr| {
-                crate::array::clean_arr_ptr_mut(hdr as *mut crate::array::ArrayHeader)
-            });
+            let arr = hdr.with_mut_ptr(crate::array::clean_arr_ptr_mut);
             assert!(crate::object::get_accessor_descriptor(arr as usize, "1").is_none());
             let attrs = crate::object::get_property_attrs(arr as usize, "1").unwrap();
             assert!(!attrs.writable() && !attrs.enumerable() && !attrs.configurable());

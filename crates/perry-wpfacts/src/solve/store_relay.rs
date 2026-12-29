@@ -192,7 +192,6 @@ impl Model {
     /// `region`) to the new tokens `toks` of receiver node `n`, through the
     /// relays of its name. `false`: nothing was done, the caller applies it
     /// directly (always exact).
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn store_relayed(
         &mut self,
         n: NodeId,

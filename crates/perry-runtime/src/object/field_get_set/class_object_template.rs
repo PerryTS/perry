@@ -1036,14 +1036,14 @@ pub(crate) unsafe fn prototype_from_template<'s>(
     let owner =
         class.with_const_ptr::<ObjectHeader, _>(|c| crate::value::js_nanbox_pointer(c as i64));
     let parent_bits = parent.get_nanbox_u64();
-    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).private_evaluation_brand) as *const u64);
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).private_evaluation_brand));
     (*meta).private_evaluation_brand = owner.to_bits();
     crate::gc::runtime_write_barrier_slot(
         meta as usize,
         &(*meta).private_evaluation_brand as *const u64 as usize,
         owner.to_bits(),
     );
-    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).prototype) as *const u64);
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).prototype));
     (*meta).prototype = parent_bits;
     crate::gc::runtime_write_barrier_slot(
         meta as usize,
@@ -1351,7 +1351,7 @@ pub(crate) unsafe fn class_object_set_instance_layout(obj: *mut ObjectHeader, co
     class.with_mut_ptr::<ObjectHeader, _>(|obj| {
         class_object_add_internal(obj, key, f64::from_bits(crate::value::TAG_UNDEFINED), cell)
     });
-    class.with_mut_ptr::<ObjectHeader, _>(|obj| store(obj));
+    class.with_mut_ptr::<ObjectHeader, _>(store);
 }
 
 /// The ShapeId class object `obj` (template cell `cell`) names for its

@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 /// Issue #670 — `TreeView(rootNode, onSelect)` → ArkUI `List` with

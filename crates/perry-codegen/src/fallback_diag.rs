@@ -406,7 +406,6 @@ pub(crate) fn enter_expr(ctx: &crate::expr::FnCtx<'_>, expr: &Expr) -> Option<Ex
 
 /// An emitter with an explicit synthetic operation or birth admission knows
 /// its deciding predicate even when no HIR expression owns this helper.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emission(
     function: &str,
     key: &str,

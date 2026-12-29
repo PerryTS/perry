@@ -294,7 +294,7 @@ pub(crate) unsafe fn next_holder(
     if word != 0 {
         let v = crate::JSValue::from_bits(word);
         if v.is_pointer() {
-            return Ok(Some(v.as_pointer::<ObjectHeader>() as *const ObjectHeader));
+            return Ok(Some(v.as_pointer::<ObjectHeader>()));
         }
         return if word == crate::value::TAG_NULL {
             Ok(None)
@@ -728,7 +728,7 @@ unsafe fn guarded_class_instance_prototype(obj: *const ObjectHeader) -> *const O
 fn word_object(word: u64) -> *const ObjectHeader {
     let v = crate::JSValue::from_bits(word);
     if v.is_pointer() {
-        v.as_pointer::<ObjectHeader>() as *const ObjectHeader
+        v.as_pointer::<ObjectHeader>()
     } else {
         std::ptr::null()
     }

@@ -56,7 +56,7 @@ fn declared_typed_array_class_f64(ctx: &FnCtx<'_>, id: &u32) -> Option<String> {
 /// Byte offset of a typed-array object's inline elements from its header, which
 /// holds the `u32` length at offset 0. The checked load reads exactly this
 /// layout.
-
+///
 /// Whether a receiver with a tracked buffer view may take the guarded read.
 ///
 /// A view owns its receiver while it can still serve the read itself: every
@@ -232,7 +232,6 @@ pub(crate) fn try_lower_ta_f64_read_for_number_context(
 /// but the load arm widens the element to f64, the OOB arm merges in the
 /// `TAG_UNDEFINED` double, and guard misses take the complete `[[Get]]` of the
 /// boxed receiver.
-#[allow(clippy::too_many_arguments)]
 fn lower_checked_typed_array_f64_load(
     ctx: &mut FnCtx<'_>,
     object: &Expr,

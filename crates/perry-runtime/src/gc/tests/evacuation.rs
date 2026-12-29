@@ -4,7 +4,7 @@ use super::support::*;
 fn arena_block_index_for_user(user: usize) -> Option<usize> {
     let mut found = None;
     crate::arena::arena_walk_objects_with_block_index(|header_ptr, block_idx| {
-        let current_user = unsafe { (header_ptr as *mut u8).add(GC_HEADER_SIZE) as usize };
+        let current_user = unsafe { header_ptr.add(GC_HEADER_SIZE) as usize };
         if current_user == user {
             found = Some(block_idx);
         }
@@ -36,7 +36,7 @@ fn test_pin_currently_marked_captures_marked_objects() {
     CONS_PINNED.with(|s| s.borrow_mut().clear());
     clear_marks();
     let user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let header = unsafe { header_from_user_ptr(user) as *mut GcHeader };
+    let header = unsafe { header_from_user_ptr(user) };
     unsafe {
         crate::gc::mark_state::set_marked(header);
     }
@@ -82,8 +82,8 @@ fn test_conservative_pin_stats_exclude_legacy_copy_only_scanner_pins() {
     clear_marks();
     let conservative_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let legacy_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let conservative_header = unsafe { header_from_user_ptr(conservative_user) as *mut GcHeader };
-    let legacy_header = unsafe { header_from_user_ptr(legacy_user) as *mut GcHeader };
+    let conservative_header = unsafe { header_from_user_ptr(conservative_user) };
+    let legacy_header = unsafe { header_from_user_ptr(legacy_user) };
     unsafe {
         crate::gc::mark_state::set_marked(conservative_header);
     }
@@ -547,7 +547,7 @@ fn test_evacuation_policy_snapshot_excludes_retained_forwarded_stub_blocks() {
     let stub_target = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_ARRAY);
     unsafe {
         (*candidate_header).gc_flags |= GC_FLAG_TENURED;
-        crate::gc::mark_state::set_marked(candidate_header as *mut GcHeader);
+        crate::gc::mark_state::set_marked(candidate_header);
         set_forwarding_address(stub_header, stub_target);
     }
 
@@ -575,7 +575,7 @@ fn test_evacuation_policy_snapshot_excludes_retained_forwarded_stub_blocks() {
 
     unsafe {
         (*candidate_header).gc_flags &= !(GC_FLAG_TENURED);
-        crate::gc::mark_state::clear_marked(candidate_header as *mut GcHeader);
+        crate::gc::mark_state::clear_marked(candidate_header);
         (*stub_header).gc_flags &= !GC_FLAG_FORWARDED;
     }
     CONS_PINNED.with(|s| s.borrow_mut().clear());
@@ -587,10 +587,10 @@ fn test_evacuate_tenured_skips_pinned() {
     // NOT be evacuated.
     CONS_PINNED.with(|s| s.borrow_mut().clear());
     let user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let header = unsafe { header_from_user_ptr(user) as *mut GcHeader };
+    let header = unsafe { header_from_user_ptr(user) };
     unsafe {
         (*header).gc_flags |= GC_FLAG_TENURED;
-        crate::gc::mark_state::set_marked(header as *mut GcHeader);
+        crate::gc::mark_state::set_marked(header);
     }
     // Pin it.
     CONS_PINNED.with(|s| s.borrow_mut().insert(header as usize));
@@ -606,7 +606,7 @@ fn test_evacuate_tenured_skips_pinned() {
     // Cleanup
     unsafe {
         (*header).gc_flags &= !(GC_FLAG_TENURED);
-        crate::gc::mark_state::clear_marked(header as *mut GcHeader);
+        crate::gc::mark_state::clear_marked(header);
     }
     CONS_PINNED.with(|s| s.borrow_mut().clear());
 }
@@ -617,7 +617,7 @@ fn test_evacuate_tenured_skips_unmarked() {
     // Evacuation must skip.
     CONS_PINNED.with(|s| s.borrow_mut().clear());
     let user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let header = unsafe { header_from_user_ptr(user) as *mut GcHeader };
+    let header = unsafe { header_from_user_ptr(user) };
     unsafe {
         (*header).gc_flags |= GC_FLAG_TENURED; // no MARK
     }
@@ -642,7 +642,7 @@ fn test_evacuate_tenured_marks_forwarded_and_copies_payload() {
     // (c) payload bytes copied.
     CONS_PINNED.with(|s| s.borrow_mut().clear());
     let user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let header = unsafe { header_from_user_ptr(user) as *mut GcHeader };
+    let header = unsafe { header_from_user_ptr(user) };
     // Write a sentinel pattern into the user payload so we can
     // confirm it survives the copy.
     unsafe {
@@ -650,7 +650,7 @@ fn test_evacuate_tenured_marks_forwarded_and_copies_payload() {
         *p = 0xCAFE_BABE_DEAD_BEEF;
         *p.add(1) = 0x1234_5678_9ABC_DEF0;
         (*header).gc_flags |= GC_FLAG_TENURED;
-        crate::gc::mark_state::set_marked(header as *mut GcHeader);
+        crate::gc::mark_state::set_marked(header);
     }
     let n = evacuate_tenured_nursery_objects();
     assert_eq!(
@@ -681,7 +681,7 @@ fn test_evacuate_tenured_marks_forwarded_and_copies_payload() {
     }
     unsafe {
         (*header).gc_flags &= !(GC_FLAG_TENURED);
-        crate::gc::mark_state::clear_marked(header as *mut GcHeader);
+        crate::gc::mark_state::clear_marked(header);
     }
 }
 
@@ -693,10 +693,10 @@ fn test_release_evacuated_original_forwarding_stub_before_sweep() {
     CONS_PINNED.with(|s| s.borrow_mut().clear());
     clear_marks();
     let user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let header = unsafe { header_from_user_ptr(user) as *mut GcHeader };
+    let header = unsafe { header_from_user_ptr(user) };
     unsafe {
         (*header).gc_flags |= GC_FLAG_TENURED;
-        crate::gc::mark_state::set_marked(header as *mut GcHeader);
+        crate::gc::mark_state::set_marked(header);
     }
     let total = unsafe { (*header).size as usize };
     let mut evacuated_new_headers = Vec::new();
@@ -744,7 +744,7 @@ fn test_sweep_reports_and_retains_non_evacuation_forwarded_stub() {
     clear_marks();
     let stub = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_ARRAY);
     let target = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_ARRAY);
-    let stub_header = unsafe { header_from_user_ptr(stub) as *mut GcHeader };
+    let stub_header = unsafe { header_from_user_ptr(stub) };
     let total = unsafe { (*stub_header).size as usize };
     unsafe {
         set_forwarding_address(stub_header, target);
@@ -778,7 +778,7 @@ fn test_sweep_reclaims_unreached_old_forwarded_stub() {
     clear_marks();
     let stub = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_ARRAY);
     let target = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_ARRAY);
-    let stub_header = unsafe { header_from_user_ptr(stub) as *mut GcHeader };
+    let stub_header = unsafe { header_from_user_ptr(stub) };
     let total = unsafe { (*stub_header).size as usize };
     unsafe {
         set_forwarding_address(stub_header, target);

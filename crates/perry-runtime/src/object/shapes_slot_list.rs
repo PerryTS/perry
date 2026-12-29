@@ -1005,7 +1005,6 @@ pub(super) fn install_external_shape_id(
 
 /// Body-aware worker replay. Extras belong to the receiving agent's record;
 /// source closure addresses and source extension storage never cross.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn install_external_shape_id_with_constfn(
     identity: ShapeId,
     keys: *const super::ArrayHeader,
@@ -1030,7 +1029,6 @@ pub(super) fn install_external_shape_id_with_constfn(
         to_any,
     )
 }
-#[allow(clippy::too_many_arguments)]
 pub(super) fn install_external_layout_with_constfn(
     identity: ShapeId,
     static_word: Option<LayoutWord>,

@@ -423,7 +423,7 @@ pub(crate) unsafe fn keys_array_slot(
         && index < (*keys).length
         && index < (*keys).capacity
     {
-        let elements = crate::array::array_elements_ptr(keys as *const ArrayHeader) as *const f64;
+        let elements = crate::array::array_elements_ptr(keys) as *const f64;
         let raw = std::ptr::read(elements.add(index as usize));
         if raw.to_bits() != crate::value::TAG_HOLE {
             return crate::value::JSValue::from_bits(raw.to_bits());

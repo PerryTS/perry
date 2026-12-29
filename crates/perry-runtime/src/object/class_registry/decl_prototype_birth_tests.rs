@@ -50,10 +50,8 @@ unsafe fn register_method(cid: u32, name: &[u8], entry: Option<usize>) {
 
 fn infos() -> (usize, usize) {
     (
-        crate::fn_info!(entry_a, 0; with_flags(crate::codegen_abi::FN_PERMANENT_IMAGE))
-            as *const crate::closure::JsFunctionInfo as usize,
-        crate::fn_info!(entry_b, 0; with_flags(crate::codegen_abi::FN_PERMANENT_IMAGE))
-            as *const crate::closure::JsFunctionInfo as usize,
+        crate::fn_info!(entry_a, 0; with_flags(crate::codegen_abi::FN_PERMANENT_IMAGE)) as usize,
+        crate::fn_info!(entry_b, 0; with_flags(crate::codegen_abi::FN_PERMANENT_IMAGE)) as usize,
     )
 }
 
@@ -75,8 +73,8 @@ extern "C" fn entry_d(
 /// backed bodies without `FN_PERMANENT_IMAGE`, so no ConstFn lane names them.
 fn non_permanent_infos() -> (usize, usize) {
     (
-        crate::fn_info!(entry_c, 0) as *const crate::closure::JsFunctionInfo as usize,
-        crate::fn_info!(entry_d, 0) as *const crate::closure::JsFunctionInfo as usize,
+        crate::fn_info!(entry_c, 0) as usize,
+        crate::fn_info!(entry_d, 0) as usize,
     )
 }
 

@@ -246,7 +246,6 @@ fn loaded_sections_named(wanted: &'static [u8]) -> Result<Vec<&'static [u8]>, St
         sections: Vec<&'static [u8]>,
         unreadable_images: Vec<String>,
     }
-    #[allow(clashing_extern_declarations)]
     unsafe extern "C" {
         fn dl_iterate_phdr(
             callback: unsafe extern "C" fn(*mut DlPhdrInfo, usize, *mut c_void) -> i32,

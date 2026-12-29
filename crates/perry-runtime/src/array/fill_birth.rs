@@ -88,7 +88,7 @@ pub extern "C" fn js_array_fill_birth(
         // EK §3.1: `fill` proves the prefix it writes (`ek_after_fill`).
         (*arr).ek_prefix = length;
         (*arr).ek_kind = 0;
-        let slots = super::array_elements_ptr(arr as *const ArrayHeader) as *mut u64;
+        let slots = super::array_elements_ptr(arr as *const ArrayHeader);
         for i in 0..length as usize {
             // GC_STORE_AUDIT(INIT): a Number word in a fresh, unpublished array.
             std::ptr::write(slots.add(i), word);

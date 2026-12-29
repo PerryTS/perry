@@ -302,7 +302,7 @@ pub extern "C" fn js_buffer_from_value(value: i64, encoding: i32) -> *mut Buffer
     // Check if it's a NaN-boxed heap string
     if jsval.is_string() {
         let str_ptr = jsval.as_string_ptr();
-        return js_buffer_from_string(str_ptr as *const crate::string::StringHeader, encoding);
+        return js_buffer_from_string(str_ptr, encoding);
     }
 
     // Inline SSO short string (SHORT_STRING_TAG = 0x7FF9): strings of length
@@ -1320,8 +1320,7 @@ fn js_buffer_concat_impl(
     let array_root = handles.root_raw_const_ptr(arr_ptr);
     unsafe {
         let len = (*arr_ptr).length as usize;
-        let arr_data =
-            crate::array::array_elements_ptr(arr_ptr as *const ArrayHeader) as *const f64;
+        let arr_data = crate::array::array_elements_ptr(arr_ptr) as *const f64;
 
         // A list element names a buffer by its tag alone: a POINTER_TAG'd
         // value gives its payload, every other word (a Number, also one whose

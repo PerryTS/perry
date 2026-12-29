@@ -67,7 +67,6 @@ impl FsReadFailure {
     /// A read failure carries the opened path as Rust-owned metadata, so an
     /// async error never decodes a possibly moved JS input after allocation.
     /// Sync reads and numeric descriptors keep a pathless read diagnostic.
-
     pub(crate) unsafe fn async_core_error(&self) -> crate::error::CoreError {
         match self.path.as_ref().or(self.read_path.as_ref()) {
             Some(path) => fs_error(&self.err, self.syscall, path),

@@ -50,7 +50,7 @@ pub(super) unsafe fn exotic_snapshot_to(
         let out = out.with_mut_ptr::<ArrayHeader, _>(|out_ptr| out_ptr);
         if !keep_holes {
             // The fresh store is all holes; an absent index reads `undefined`.
-            let slots = array_elements_ptr(out as *const ArrayHeader) as *mut u64;
+            let slots = array_elements_ptr(out as *const ArrayHeader);
             for i in 0..len as usize {
                 // GC_STORE_AUDIT(POINTER_FREE): the immediate undefined tag into an unpublished array.
                 std::ptr::write(slots.add(i), crate::value::TAG_UNDEFINED);

@@ -183,7 +183,7 @@ fn proxy_accessor_waits_for_callable_target_and_preserves_identity() {
     );
     m.solve();
     assert!(
-        m.accessors.get(&(holder_tok, key)).is_none(),
+        !m.accessors.contains_key(&(holder_tok, key)),
         "non-callable setter installed"
     );
     let callable = m.tok(TokKind::Builtin(crate::model::BuiltinNs::Object));

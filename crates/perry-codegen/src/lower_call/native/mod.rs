@@ -14,7 +14,7 @@
 //! Split into siblings:
 //! - `box_style.rs` — `apply_box_style` + `emit_dim_setter` (perry/tui
 //!   `Box(...)` inline-style destructure helpers).
-//! The giant `lower_native_method_call` dispatcher itself stays here.
+//!   The giant `lower_native_method_call` dispatcher itself stays here.
 
 use anyhow::{Result, bail};
 use perry_dispatch::ReturnKind as UiReturnKind;

@@ -285,7 +285,6 @@ pub(super) unsafe fn js_writable_stream_abort_inner(
     promise.get_raw_mut_ptr()
 }
 
-#[allow(improper_ctypes)]
 unsafe extern "C" {
     fn js_abort_controller_new() -> *mut ObjectHeader;
     fn js_abort_controller_signal(controller: *mut ObjectHeader) -> *mut ObjectHeader;
@@ -411,7 +410,7 @@ pub(super) unsafe fn settle_with(
                 return;
             }
             perry_runtime::promise::async_step::js_promise_resolved_catching(value)
-                .unwrap_or_else(|error| js_promise_rejected(error))
+                .unwrap_or_else(js_promise_rejected)
         }
         Err(error) => js_promise_rejected(error.get_nanbox_f64()),
     };

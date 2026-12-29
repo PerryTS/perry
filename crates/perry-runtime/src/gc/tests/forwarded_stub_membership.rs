@@ -50,7 +50,7 @@ fn grow_array_leaving_stub() -> (usize, usize, usize) {
         "setup must grow the array and leave a forwarding stub"
     );
     unsafe {
-        let stub_hdr = header_from_user_ptr(stub as *const u8) as *mut GcHeader;
+        let stub_hdr = header_from_user_ptr(stub as *const u8);
         assert_ne!(
             (*stub_hdr).gc_flags & GC_FLAG_FORWARDED,
             0,

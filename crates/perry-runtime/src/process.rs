@@ -716,16 +716,16 @@ pub(crate) fn get_rss_bytes() -> u64 {
         // the old hardcoded 4096, inflating every RSS threshold to match.
         if let Ok(statm) = std::fs::read_to_string("/proc/self/statm") {
             let parts: Vec<&str> = statm.split_whitespace().collect();
-            if parts.len() >= 2 {
-                if let Ok(pages) = parts[1].parse::<u64>() {
-                    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-                    let page_size = if page_size > 0 {
-                        page_size as u64
-                    } else {
-                        4096
-                    };
-                    return pages * page_size;
-                }
+            if parts.len() >= 2
+                && let Ok(pages) = parts[1].parse::<u64>()
+            {
+                let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+                let page_size = if page_size > 0 {
+                    page_size as u64
+                } else {
+                    4096
+                };
+                return pages * page_size;
             }
         }
         0

@@ -1736,7 +1736,6 @@ fn rewrite_stack_map(
 /// an empty `Ok`: "there were no roots" and "there was no map" must not be the
 /// same answer to a caller that is about to assert a root count is zero.
 #[cfg(all(test, feature = "llvm-inprocess"))]
-#[allow(clippy::type_complexity)]
 pub(crate) fn decode_stack_map_roots(
     asm: &str,
     target: &str,

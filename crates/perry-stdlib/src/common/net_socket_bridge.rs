@@ -5,7 +5,7 @@
 ))]
 #[inline]
 fn nanbox_small_handle(handle: i64) -> f64 {
-    perry_runtime::value::js_nanbox_pointer(handle as i64)
+    perry_runtime::value::js_nanbox_pointer(handle)
 }
 
 #[cfg(all(

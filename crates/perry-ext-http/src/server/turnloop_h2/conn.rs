@@ -548,7 +548,7 @@ fn decode_settings(payload: &[u8]) -> Http2SettingsState {
         // MAX_CONCURRENT_STREAMS, whose protocol default is "unlimited".
         ..Default::default()
     };
-    for chunk in payload.chunks_exact(6) {
+    for chunk in payload.as_chunks::<6>().0 {
         let id = u16::from_be_bytes([chunk[0], chunk[1]]);
         let value = u32::from_be_bytes([chunk[2], chunk[3], chunk[4], chunk[5]]);
         match id {
@@ -1232,9 +1232,11 @@ pub(super) fn release_connection_window(conn: &mut H2Conn, h2_id: u32, n: u32) {
     let _ = core.consume_output(frames.len());
     // Type 8 on stream 0.
     let connection = frames
-        .chunks_exact(WINDOW_UPDATE_LEN)
+        .as_chunks::<WINDOW_UPDATE_LEN>()
+        .0
+        .iter()
         .find(|frame| frame[3] == 8 && frame[5..9] == [0; 4]);
-    conn.wire.extend(connection.map(<[u8]>::to_vec));
+    conn.wire.extend(connection.map(|frame| frame.to_vec()));
 }
 
 /// The stream's share, once its reader has made room.

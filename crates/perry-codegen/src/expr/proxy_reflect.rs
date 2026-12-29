@@ -48,8 +48,8 @@ use super::{
     unbox_to_i64,
 };
 
-/// Runtime write-PIC flags that force the miss path. Class-vs-instance kind is
-/// encoded by the authoritative ShapeId and therefore owns no header flag.
+// Runtime write-PIC flags that force the miss path. Class-vs-instance kind is
+// encoded by the authoritative ShapeId and therefore owns no header flag.
 // The runtime prime accepts only an Ordinary ShapeId; a proof sibling
 // cannot match an existing cached token. The transition cache also declines
 // proof predecessors, so a generated transition hit cannot bypass retirement.
@@ -59,7 +59,6 @@ use super::{
 // per KEY, that the receiver's keys record the key as a plain writable data
 // property (`key_attrs::entry_is_plain_writable_data`), and every attribute or
 // integrity change moves the ShapeId, so the token compare proves it.
-
 /// The NaN-boxed `undefined` literal, for an absent optional operand.
 fn undefined_literal() -> String {
     double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))

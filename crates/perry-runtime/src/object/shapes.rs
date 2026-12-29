@@ -1970,7 +1970,6 @@ fn static_shape_id_refused_abort(requested: ShapeId, proto_id: u64) -> ! {
 /// (as the typed install does): generated code compares against the id as an
 /// immediate, and a counter fallback would leave it naming whatever else
 /// holds it in this agent.
-#[allow(clippy::too_many_arguments)]
 #[cfg_attr(feature = "shape-mint-diag", track_caller)]
 pub(crate) fn shape_descriptor_ensure_with_holes(
     keys: impl Into<ShapeKeys>,
@@ -2009,7 +2008,6 @@ pub(crate) fn shape_descriptor_ensure_with_holes(
 /// (charter step 5, T1: `Any` or `F64` lanes, part of the content), so it is
 /// adopted for a rep with no deprecated lane; a request of it with a
 /// deprecated lane is refused (and aborts): no birth is born deprecated.
-#[allow(clippy::too_many_arguments)]
 #[cfg_attr(feature = "shape-mint-diag", track_caller)]
 #[inline(always)]
 pub(crate) fn shape_descriptor_ensure_with_rep(
@@ -2062,7 +2060,6 @@ pub(crate) fn shape_descriptor_ensure_with_rep(
 /// The id of the indexed record with exactly these facts, if the identity
 /// table holds one. Probe only: never mints (the lookup half of
 /// [`shape_descriptor_intern_with_rep`]).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn shape_descriptor_find_with_rep(
     keys: impl Into<ShapeKeys>,
     logical_key_count: u32,
@@ -2171,7 +2168,6 @@ pub(crate) fn shape_descriptor_kind_twin(
 /// `requested` is the static id of these facts, exactly as for
 /// [`shape_descriptor_ensure_with_rep`]; a re-intern of a live record's facts
 /// names none.
-#[allow(clippy::too_many_arguments)]
 #[cfg_attr(feature = "shape-mint-diag", track_caller)]
 pub(crate) fn shape_descriptor_intern_with_rep(
     keys: impl Into<ShapeKeys>,
@@ -2211,7 +2207,6 @@ pub(crate) fn shape_descriptor_intern_with_rep(
 
 /// The exact shape mint for an optional set of static ConstFn body facts.
 /// Existing callers use the wrapper above and preserve their old identity.
-#[allow(clippy::too_many_arguments)]
 #[cfg_attr(feature = "shape-mint-diag", track_caller)]
 pub(crate) fn shape_descriptor_intern_with_special(
     keys: impl Into<ShapeKeys>,
@@ -2251,7 +2246,6 @@ pub(crate) fn shape_descriptor_intern_with_special(
 /// Only a body-aware static birth/seed may admit a requested ConstFn id.
 /// The ordinary interner above keeps refusing it even if a caller passes a
 /// requested id. All other validation and by-facts interning is shared.
-#[allow(clippy::too_many_arguments)]
 #[cfg_attr(feature = "shape-mint-diag", track_caller)]
 fn shape_descriptor_intern_with_special_mode(
     keys: impl Into<ShapeKeys>,
@@ -2422,7 +2416,6 @@ fn shape_descriptor_intern_with_special_mode(
 /// the id, then publish the record and its accelerators. Out of line, so the
 /// hit path (hash, bucket probe, facts compare) stays small enough to keep its
 /// helpers inline: the identity table answers nearly every intern there.
-#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn shape_descriptor_mint_fresh(
     facts: u64,
@@ -3400,7 +3393,6 @@ pub(crate) fn class_birth_shape_ensure(
 /// Body-aware final-shape mint. This mints facts only; callers must never
 /// stamp its result on an allocation with uninitialized closure slots.
 /// A seed and post-construction finalizer enter with identical facts.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn final_shape_ensure_constfn(
     keys: impl Into<ShapeKeys>,
     key_count: u32,
@@ -3619,7 +3611,6 @@ const REGION_GUARD_SLOT_BITS: u32 = 6;
 /// A layout whose keys may hold the hole sets
 /// [`REGION_LOOP_WORD_PRESENCE_TEST`]: the guard then tests each key's slot.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub extern "C" fn js_region_loop_pack(
     shape_id: u32,
     n: u32,
@@ -7215,7 +7206,6 @@ pub(crate) fn publish_static_record(
     }
     Ok(published)
 }
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn intern_static_layout(
     keys: impl Into<ShapeKeys>,
     count: u32,

@@ -111,7 +111,7 @@ fn perex_constructor_isregexp_and_call_identity_follow_current_values() {
         re.with_mut_ptr(|re: *mut RegExpHeader| assert_ne!(copied, re))
     });
     assert_eq!(
-        bytes(copied.with_const_ptr(|p| crate::regex::js_regexp_get_source(p))),
+        bytes(copied.with_const_ptr(crate::regex::js_regexp_get_source)),
         b"a"
     );
     let object = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 2));
@@ -152,7 +152,7 @@ fn perex_constructor_isregexp_and_call_identity_follow_current_values() {
         1
     );
     assert_eq!(
-        bytes(built.with_const_ptr(|p| crate::regex::js_regexp_get_source(p))),
+        bytes(built.with_const_ptr(crate::regex::js_regexp_get_source)),
         b"(?<=x)a"
     );
 }
@@ -181,7 +181,7 @@ fn perex_constructor_owns_original_wtf8_and_only_a_perex_program() {
     owns_originals(&re);
     gc_collect_minor();
     owns_originals(&re);
-    let source = re.with_const_ptr(|p| crate::regex::js_regexp_get_source(p));
+    let source = re.with_const_ptr(crate::regex::js_regexp_get_source);
     assert_eq!(bytes(source), b"\xed\xa0\x80");
     let copy = scope.root_raw_mut_ptr(crate::regex::js_regexp_construct(
         boxed::<RegExpHeader>(&re),
@@ -221,7 +221,7 @@ fn perex_constructor_validates_before_publication_and_preserves_display_units() 
         let scope = RuntimeHandleScope::new();
         let re = construct(&scope, pattern, flags);
         assert_eq!(
-            bytes(re.with_const_ptr(|p| crate::regex::js_regexp_to_string(p))),
+            bytes(re.with_const_ptr(crate::regex::js_regexp_to_string)),
             display
         );
     }
@@ -263,7 +263,7 @@ fn perex_recompile_publishes_after_success_before_throwing_lastindex_write() {
         .is_err()
     );
     assert_eq!(
-        bytes(re.with_const_ptr(|p| crate::regex::js_regexp_get_source(p))),
+        bytes(re.with_const_ptr(crate::regex::js_regexp_get_source)),
         b"a"
     );
     let next = text(&scope, b"b");
@@ -287,7 +287,7 @@ fn perex_recompile_publishes_after_success_before_throwing_lastindex_write() {
         .is_err()
     );
     assert_eq!(
-        bytes(re.with_const_ptr(|p| crate::regex::js_regexp_get_source(p))),
+        bytes(re.with_const_ptr(crate::regex::js_regexp_get_source)),
         b"b"
     );
     // New flags are non-global: the new matcher runs despite the readonly
@@ -297,7 +297,7 @@ fn perex_recompile_publishes_after_success_before_throwing_lastindex_write() {
         1
     );
     assert!(
-        re.with_const_ptr(|p| crate::regex::test_original_strings_and_program(p))
+        re.with_const_ptr(crate::regex::test_original_strings_and_program)
             .2
     );
 }
@@ -348,7 +348,7 @@ fn perex_constructor_coercion_reacquires_original_pattern_before_successful_comp
     );
     let re = scope.root_raw_mut_ptr(re);
     pattern.with_const_ptr(|p: *const StringHeader| assert_ne!(p as usize, before));
-    let (p, f, perex) = re.with_const_ptr(|p| crate::regex::test_original_strings_and_program(p));
+    let (p, f, perex) = re.with_const_ptr(crate::regex::test_original_strings_and_program);
     pattern.with_const_ptr(|pattern| assert_eq!(p, pattern));
     assert_eq!(bytes(f), b"g");
     assert!(perex);

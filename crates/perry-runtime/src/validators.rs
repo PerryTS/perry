@@ -139,7 +139,7 @@ pub(crate) fn throw_invalid_arg_value_inspected(name: &str, reason: &str, value:
     let text = scope.root_string_ptr(crate::value::js_get_string_pointer_unified(
         inspected.get_nanbox_f64(),
     ) as *const crate::StringHeader);
-    let text = if text.with_const_ptr(|s| crate::string::js_string_length(s)) > 128 {
+    let text = if text.with_const_ptr(crate::string::js_string_length) > 128 {
         let start = scope
             .root_string_ptr(text.with_const_ptr(|s| crate::string::js_string_slice(s, 0, 128)));
         let dots = scope.root_string_ptr(received::received_text("..."));

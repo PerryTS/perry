@@ -799,7 +799,7 @@ fn constfn_finalizer_refuses_wrong_body_layout_and_rebindable_this() {
                 control_ptr,
                 0,
                 closure
-                    .with_mut_ptr::<u8, _>(|closure_ptr| crate::JSValue::object_ptr(closure_ptr))
+                    .with_mut_ptr::<u8, _>(crate::JSValue::object_ptr)
                     .bits(),
             )
         });
@@ -1047,7 +1047,7 @@ fn finalize_one_method(
                 obj_ptr,
                 0,
                 closure
-                    .with_mut_ptr::<u8, _>(|closure_ptr| crate::JSValue::object_ptr(closure_ptr))
+                    .with_mut_ptr::<u8, _>(crate::JSValue::object_ptr)
                     .bits(),
             );
             shapes::object_shape_stamp(obj_ptr)

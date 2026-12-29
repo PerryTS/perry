@@ -1671,10 +1671,10 @@ pub(crate) fn reparse_materializations() -> u64 {
 ///   * `array_push_parse_fast` fills fresh arrays through
 ///     `note_array_slot_layout_only`, which deliberately skips the
 ///     generational barrier on the strength of that same suppression.
-/// `js_json_parse` buys all three with `gc_suppress()`; so must this. The
-/// window here is a nesting-safe `GcSuppressScope`, because
-/// `force_materialize_lazy` is reachable from inside stringify and the flat
-/// `gc_unsuppress()` would end an outer window early.
+///     `js_json_parse` buys all three with `gc_suppress()`; so must this. The
+///     window here is a nesting-safe `GcSuppressScope`, because
+///     `force_materialize_lazy` is reachable from inside stringify and the flat
+///     `gc_unsuppress()` would end an outer window early.
 ///
 /// Returns the refreshed header alongside the result: this function
 /// allocates, so the caller's `hdr` is stale on EVERY exit, including the
