@@ -484,9 +484,10 @@ fn a_static_field_is_read_by_name() {
     runs(
         "class T { static z = 1; static s = 'text'; static o: any = { n: 1 }; static m() { return 2; } }
 class U extends T {}
+class V { static first = 1; static second = 2; static alpha = 3; }
 function go() {
-  const C: any = T;
-  run(() => spawn(() => [C.z, C.s, C.m(), (U as any).z, Object.keys(C).join('')].join()), () => T.z);
+  const C: any = T, D: any = V;
+  run(() => spawn(() => [C.z, C.s, C.m(), (U as any).z, Object.keys(D)].join()), () => T.z);
   run(() => spawn(() => { C.z = 5; return C.z; }), () => T.z);
   run(() => spawn(() => C), () => 0);
   run(() => spawn(() => C.o.n), () => T.o.n);
@@ -495,7 +496,7 @@ function go() {
 go();",
         None,
         &[
-            "resolved 1,text,2,1,osz",
+            "resolved 1,text,2,1,first,second,alpha",
             "resolved 5",
             "held by static field 'T.o'",
             "ends",
@@ -512,6 +513,48 @@ function go() { const A = make('a'), B = make('b');
 go();",
         None,
         &["Cannot transfer a class with a computed member name"],
+    );
+}
+
+/// Never the member that the program replaced or deleted.
+#[test]
+fn a_class_of_a_function_that_was_changed_is_refused() {
+    runs(
+        "async function main(n = 4) {
+  await 0;
+  const make = () => { class K { static b = n; static a = 1; static m() { return 'old'; }
+    static get g() { return 'old'; } p() { return 'old'; } get q() { return 'old'; } } return K as any; };
+  const all = (K: any) => [K.m(), K.g, new K().p(), new K().q, Object.keys(K)].join();
+  const first = make(); all(first);
+  run(() => spawn(() => all(first) + ' first'), () => 0);
+  const kept = make(); all(kept); kept.c = 2;
+  run(() => spawn(() => all(kept)), () => 0);
+  const changes: ((K: any) => void)[] = [
+    (K) => { K.m = () => 'new'; }, (K) => { delete K.m; },
+    (K) => { Object.defineProperty(K, 'g', { get: () => 'new' }); },
+    (K) => { Object.defineProperty(K, 'hidden', { value: 1 }); },
+    (K) => { K.prototype.p = () => 'new'; }, (K) => { K.prototype.more = 1; }, (K) => { delete K.prototype.p; },
+    (K) => { Object.defineProperty(K.prototype, 'q', { get: () => 'new' }); },
+  ];
+  const key = 'k' + n;
+  class Computed { static [key]() { return 1; } [key]() { return 2; } plain() { return 3; } }
+  run(() => spawn(() => [new Computed().plain(), (new Computed() as any)[key]()].join()), () => 0);
+  let refused = 0;
+  for (const change of changes) {
+    const K = make(); change(K);
+    try { spawn(() => all(K)); console.log('ran ' + change); }
+    catch (e: any) { if (e.message.includes('whose members were changed')) refused++; }
+  }
+  console.log('refused ' + refused);
+}
+main();",
+        None,
+        &[
+            "refused 8",
+            "resolved 3,2",
+            "resolved old,old,old,old,b,a first",
+            "resolved old,old,old,old,b,a,c",
+        ],
     );
 }
 

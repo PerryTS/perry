@@ -240,15 +240,37 @@ pub(crate) fn replay_inherited_statics(class_id: u32) {
     }
 }
 
-/// Every declared static field this agent's class definitions registered: class
-/// id, name and the address of the compiled slot.
-pub(crate) fn declared_static_slots() -> Vec<(u32, String, usize)> {
+/// The declared static fields that this agent's classes hold: by class id, each
+/// name with the address of its compiled slot, in the order of the class's own
+/// keys.
+pub(crate) fn declared_static_slots() -> Vec<(u32, Vec<(String, usize)>)> {
     super::state::CLASS_DECLARED_STATIC_GLOBAL_SLOTS.with(|slots| {
-        slots
-            .borrow()
-            .iter()
-            .flat_map(|(id, fields)| fields.iter().map(|(name, slot)| (*id, name.clone(), *slot)))
-            .collect()
+        let slots = slots.borrow();
+        let classes = slots.iter().map(|(&id, fields)| {
+            let slot = |(name, slot): (&String, &usize)| (name.clone(), *slot);
+            let fields = match crate::object::class_value::class_value_if_minted(id) {
+                // SAFETY: this agent's live class closure.
+                Some(class) => unsafe { crate::closure::props::bag_own_key_names(class as usize) }
+                    .iter()
+                    .filter_map(|name| fields.get_key_value(name).map(slot))
+                    .collect(),
+                None => fields.iter().map(slot).collect(),
+            };
+            (id, fields)
+        });
+        classes.collect()
+    })
+}
+
+/// Is `name` a static field of the body of `class_id`?
+pub(crate) fn is_declared_static_field(class_id: u32, name: &[u8]) -> bool {
+    std::str::from_utf8(name).is_ok_and(|name| {
+        super::state::CLASS_DECLARED_STATIC_GLOBAL_SLOTS.with(|slots| {
+            let slots = slots.borrow();
+            slots
+                .get(&class_id)
+                .is_some_and(|fields| fields.contains_key(name))
+        })
     })
 }
 

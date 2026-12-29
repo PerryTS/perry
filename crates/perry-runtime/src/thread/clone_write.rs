@@ -328,6 +328,8 @@ struct ViewBounds {
     required: usize,
 }
 
+const CHANGED_CLASS: &str = "class of a function whose members were changed";
+
 struct Writer<'a> {
     scope: &'a RuntimeHandleScope,
     sources: Vec<Option<(RuntimeHandle<'a>, usize)>>,
@@ -1344,6 +1346,11 @@ impl Writer<'_> {
         let closure = addr as *const ClosureHeader;
         let class_value = f64::from_bits(POINTER_TAG | addr as u64);
         if let Some(class_id) = crate::object::class_ref_id(class_value) {
+            if crate::object::class_value::class_value_is_first_evaluation(class_id)
+                && crate::object::class_changes::first_evaluation_changed(closure, class_id)
+            {
+                return self.unsupported(CHANGED_CLASS);
+            }
             super::agent_slots::reach_class(class_id);
             let closure = addr as *mut ClosureHeader;
             let parent = crate::object::class_value::constructor_parent_bits(closure);
@@ -1393,6 +1400,9 @@ impl Writer<'_> {
         if super::agent_slots::is_thread_worker() {
             return self.unsupported("class that a function declares");
         }
+        if crate::object::class_changes::changed(obj, class_id) {
+            return self.unsupported(CHANGED_CLASS);
+        }
         super::agent_slots::reach_class(class_id);
         let parent = crate::object::class_object_pinned_parent(obj)
             .and_then(|parent| self.class_parent(parent.to_bits()));
@@ -1425,7 +1435,7 @@ impl Writer<'_> {
                 continue;
             }
             // `length`, `name`, the static members and the runtime's own keys come
-            // with the class.
+            // with the class, unchanged (`object/class_changes.rs`).
             let hidden = entry & crate::object::key_attrs::ENTRY_NON_ENUMERABLE != 0;
             if !private
                 && (hidden

@@ -111,6 +111,7 @@ pub(crate) mod class_env;
 mod class_gc_roots;
 mod class_handles;
 pub mod class_image;
+pub(crate) mod class_changes;
 mod class_registry;
 #[cfg(test)]
 mod rooted_args_tests;

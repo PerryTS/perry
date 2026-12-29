@@ -16,29 +16,20 @@ use crate::codegen_abi::TAG_OTHER_AGENT;
 use crate::object::inherited_evaluation::{declared_static_slots, define_static_field};
 use crate::value::TAG_HOLE;
 
-/// Class id to its declared static fields, sorted by name.
+/// Class id to its declared static fields, in the order of the class body.
 pub(crate) type ClassStatics = HashMap<u32, Vec<(String, SerializedValue)>>;
 
-/// Add the declared static fields this agent's classes hold to `statics`.
+/// Put the declared static fields this agent's classes hold in `statics`.
 pub(crate) fn copy_declared(statics: &mut ClassStatics) {
-    for (class_id, name, slot) in declared_static_slots() {
-        // SAFETY: a registered slot of the program, alive with this agent.
-        let bits = unsafe { *(slot as *const u64) };
-        let fields = statics.entry(class_id).or_default();
-        let at = fields.binary_search_by(|(known, _)| known.cmp(&name));
-        if bits == TAG_HOLE {
-            // Deleted, or no plain property any more.
-            if let Ok(at) = at {
-                fields.remove(at);
-            }
-            continue;
-        }
-        // SAFETY: a live value of this agent.
-        let copy = unsafe { agent_slots::copy(bits, false) };
-        match at {
-            Ok(at) => fields[at].1 = copy,
-            Err(at) => fields.insert(at, (name, copy)),
-        }
+    for (class_id, slots) in declared_static_slots() {
+        let fields = slots.into_iter().filter_map(|(name, slot)| {
+            // SAFETY: a registered slot of the program, alive with this agent.
+            let bits = unsafe { *(slot as *const u64) };
+            // A hole: deleted, or no plain property any more.
+            // SAFETY: a live value of this agent.
+            (bits != TAG_HOLE).then(|| (name, unsafe { agent_slots::copy(bits, false) }))
+        });
+        statics.insert(class_id, fields.collect());
     }
 }
 
