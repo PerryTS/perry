@@ -420,6 +420,9 @@ pub(crate) struct InlineCtorReturn {
     /// (`layout_read::family_run_plan`); every statement that is not a
     /// `this.k = v` store ends it.
     pub family_run: Option<crate::expr::layout_read::FamilyRun>,
+    /// A parent constructor has completed in this body, so `this` may be an
+    /// object that it returned, of any class.
+    pub this_replaced: bool,
     /// A run store whose value is `this.k.bind(...)` arms this (`Some(None)`);
     /// the bind call's lowering records whether the builtin ran
     /// (`function_bind::emit_bind_call`).
