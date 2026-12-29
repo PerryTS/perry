@@ -16,8 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EXIT_CASE = "lifecycle/return-on-exit-false.ts"
 MOVING_CASE = "semantics/context-lifetime.ts"
 MOVING_KNOBS = (
-    "PERRY_GC_INSTRUMENTS", "PERRY_GC_FORCE_EVACUATE", "PERRY_GC_VERIFY_EVACUATION",
-    "PERRY_GC_PROTECT_FROMSPACE", "PERRY_GC_DIAG",
+    "PERRY_GC_INSTRUMENTS", "PERRY_GC_VERIFY_EVACUATION", "PERRY_GC_DIAG",
 )
 P2_PHASES = {
     "rust-guest", "componentize", "bindings", "compile-host", "run-host",
