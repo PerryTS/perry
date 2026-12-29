@@ -1,12 +1,8 @@
-// @perry/updater — high-level auto-updater for Perry desktop apps.
-//
-// Orchestrates: manifest fetch → semver compare → binary download →
-// SHA-256 verify → Ed25519 verify → atomic install → detached relaunch,
-// plus boot-time rollback on crash-loop detection.
-//
-// Built on the `perry/updater` ambient primitives (see types/perry/updater)
-// and existing `fetch()` + `fs` for the network and disk pieces.
+// The TypeScript half of `perry/updater`: `native_esm_namespace.rs` compiles this
+// file into a program that uses one of its functions. The names imported below
+// are the native half. Public types are declared in types/perry/updater too.
 
+import * as fs from "node:fs";
 import {
   compareVersions,
   verifyHash,
@@ -60,12 +56,7 @@ export interface Update {
 }
 
 export interface UpdaterOptions {
-  /**
-   * Manifest URL. **MUST be `https://`** in production. The runtime
-   * rejects non-HTTPS URLs except for loopback addresses
-   * (`127.0.0.1`, `[::1]`, `localhost`) which are allowed for local
-   * smoke tests. See #228 for the threat model.
-   */
+  /** `https://` address of the manifest; `http://` only on this computer. */
   manifestUrl: string;
   /** Base64-encoded Ed25519 public key (32 bytes raw). */
   publicKey: string;
@@ -87,22 +78,8 @@ export interface InitOptions {
 // ---------------------------------------------------------------------------
 
 /**
- * Issue #228: enforce HTTPS on the manifest URL and on each asset URL.
- *
- * Signature pinning protects the integrity of the downloaded code, but
- * an on-path attacker on a non-HTTPS connection can still:
- *   - Suppress legitimate updates (rewrite manifest fetch to claim
- *     "you're up to date").
- *   - Push a downgrade to a still-validly-signed older version that
- *     has a known vulnerability fixed upstream.
- *
- * HTTPS doesn't prevent (2) without #229's version-binding fix, but it
- * raises the bar from "any cafe wifi" to "compromised CA / TLS
- * interception" and stops (1) cold.
- *
- * Loopback addresses (127.0.0.1, [::1], localhost) are allowed for local
- * smoke tests — see scripts/test/smoke_updater.{sh,ps1} which serve the
- * manifest from http://127.0.0.1:$PORT.
+ * Without HTTPS, somebody on the network can hide an update: the signature
+ * protects the program, not the answer "there is nothing newer".
  */
 function assertSecureUrl(url: string, kind: "manifest" | "asset"): void {
   let parsed: URL;
@@ -129,6 +106,21 @@ function assertSecureUrl(url: string, kind: "manifest" | "asset"): void {
   throw new Error(
     `updater: ${kind} URL must use https:// (got ${parsed.protocol}//).`,
   );
+}
+
+/**
+ * `fetch` that checks the address of every redirect before it is requested.
+ * Following them inside `fetch` would show only the last one.
+ */
+async function fetchSecure(url: string, kind: "manifest" | "asset"): Promise<Response> {
+  for (let requests = 0; requests < 20; requests++) {
+    assertSecureUrl(url, kind);
+    const res = await fetch(url, { redirect: "manual" });
+    const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+    if (location === null) return res;
+    url = new URL(location, url).href;
+  }
+  throw new Error(`updater: too many redirects for the ${kind}`);
 }
 
 function platformKey(): string {
@@ -158,17 +150,12 @@ function platformKey(): string {
  * Returns null when up to date or no asset is published for this platform.
  */
 export async function checkForUpdate(opts: UpdaterOptions): Promise<Update | null> {
-  assertSecureUrl(opts.manifestUrl, "manifest");
-  const res = await fetch(opts.manifestUrl);
+  const res = await fetchSecure(opts.manifestUrl, "manifest");
   if (!res.ok) {
     throw new Error(`updater: manifest fetch failed: ${res.status}`);
   }
   const manifest = (await res.json()) as UpdateManifest;
 
-  // schemaVersion 1: signed payload is `SHA256(binary)` (legacy, vulnerable to
-  // old-binary replay — see #229).
-  // schemaVersion 2: signed payload is `SHA256(binary) || version_utf8`
-  // (recommended, version-bound).
   if (manifest.schemaVersion !== 1 && manifest.schemaVersion !== 2) {
     throw new Error(`updater: unsupported manifest schemaVersion ${manifest.schemaVersion}`);
   }
@@ -183,6 +170,8 @@ export async function checkForUpdate(opts: UpdaterOptions): Promise<Update | nul
 
   const targetPath = getExePath();
   const stagedPath = `${targetPath}.staged`;
+  const verify = (path: string) =>
+    verifyAsset(path, asset, opts.publicKey, manifest.version, manifest.schemaVersion);
 
   return {
     version: manifest.version,
@@ -191,16 +180,11 @@ export async function checkForUpdate(opts: UpdaterOptions): Promise<Update | nul
     stagedPath,
     targetPath,
     async download(onProgress) {
-      await downloadAndVerify(
-        asset,
-        stagedPath,
-        opts.publicKey,
-        manifest.version,
-        manifest.schemaVersion,
-        onProgress,
-      );
+      await downloadAndVerify(asset, stagedPath, verify, onProgress);
     },
     async installAndRelaunch() {
+      // The staged file may be missing, or not what `download` checked.
+      verify(stagedPath);
       await applyAndRelaunch(stagedPath, targetPath, opts.currentVersion, manifest.version);
       // applyAndRelaunch never returns — process.exit() inside.
       throw new Error("unreachable");
@@ -425,51 +409,46 @@ function clearLifecycleQuietly(lifecycle: ActiveLifecycle, context: string): voi
 async function downloadAndVerify(
   asset: PlatformAsset,
   stagedPath: string,
-  publicKey: string,
-  version: string,
-  schemaVersion: number,
+  verify: (path: string) => void,
   onProgress?: (downloaded: number, total: number) => void,
 ): Promise<void> {
-  assertSecureUrl(asset.url, "asset");
-  const res = await fetch(asset.url);
+  fs.rmSync(stagedPath, { force: true });
+  const res = await fetchSecure(asset.url, "asset");
   if (!res.ok) {
     throw new Error(`updater: download failed: ${res.status}`);
   }
-  const total = asset.size;
-  // For a streaming-friendly variant use res.body when it's wired; for v1
-  // we accept the simpler buffer-the-whole-payload shape since Perry
-  // binaries are tens of MB at most.
   const buf = await res.arrayBuffer();
-  if (onProgress) onProgress(buf.byteLength, total);
+  if (onProgress) onProgress(buf.byteLength, asset.size);
 
-  // Write to staged path atomically: tmp file + rename. Bare fs.writeFileSync
-  // is not atomic on its own, so we tmp + rename to make the staged binary
-  // appear in one filesystem step.
-  //
-  // Note: `Buffer.from(arrayBuffer)` is required here. Passing a `Uint8Array`
-  // built from the same buffer ends up taking Perry's "string write" path
-  // and only the first byte hits disk — separate runtime issue surfaced by
-  // the smoke test, easy to step on without realising.
-  const fs = await import("fs");
+  // Only a file that passed every check gets the name that is installed.
   const tmp = `${stagedPath}.tmp`;
-  fs.writeFileSync(tmp, Buffer.from(buf) as any);
-  fs.renameSync(tmp, stagedPath);
-
-  if (verifyHash(stagedPath, asset.sha256) !== 1) {
-    const actual = computeFileSha256(stagedPath);
-    throw new Error(
-      `updater: SHA-256 mismatch — expected ${asset.sha256}, got ${actual}`,
-    );
+  try {
+    fs.writeFileSync(tmp, Buffer.from(buf));
+    verify(tmp);
+    fs.renameSync(tmp, stagedPath);
+  } catch (error) {
+    fs.rmSync(tmp, { force: true });
+    throw error;
   }
+}
 
-  // Issue #229: pick verify path based on manifest schemaVersion.
-  // - v1: signature over `SHA256(binary)` only (legacy)
-  // - v2: signature over `SHA256(binary) || version_utf8` (binds version
-  //       into the signed payload, defeats old-binary replay)
+/** Throws unless `path` is the signed program of `version`. */
+function verifyAsset(
+  path: string,
+  asset: PlatformAsset,
+  publicKey: string,
+  version: string,
+  schemaVersion: number,
+): void {
+  if (verifyHash(path, asset.sha256) !== 1) {
+    const actual = computeFileSha256(path) || "no file";
+    throw new Error(`updater: SHA-256 mismatch — expected ${asset.sha256}, got ${actual}`);
+  }
+  // Version 1 signs `SHA256(file)`, version 2 `SHA256(file) || version`.
   const sigOk =
     schemaVersion === 2
-      ? verifySignatureV2(stagedPath, asset.signature, publicKey, version)
-      : verifySignature(stagedPath, asset.signature, publicKey);
+      ? verifySignatureV2(path, asset.signature, publicKey, version)
+      : verifySignature(path, asset.signature, publicKey);
   if (sigOk !== 1) {
     throw new Error(
       `updater: Ed25519 signature verification failed (schemaVersion ${schemaVersion})`,

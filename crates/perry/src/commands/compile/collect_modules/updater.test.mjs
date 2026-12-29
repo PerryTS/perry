@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { readFile, rm, writeFile } from "node:fs/promises";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 
-const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
-const sourcePath = new URL("../src/index.ts", import.meta.url);
+const sourcePath = new URL("./updater.ts", import.meta.url);
 const nativeImport = /import \{([\s\S]*?)\} from "perry\/updater";/;
 
 function armed(generation, restartCount = 0) {
@@ -86,7 +87,7 @@ async function loadUpdater(overrides = {}) {
     );
     return `const {${destructuring}} = globalThis.__perryUpdaterNative;`;
   });
-  const modulePath = `${repoRoot}.updater-test-${Date.now()}-${Math.random()}.ts`;
+  const modulePath = join(tmpdir(), `updater-test-${Date.now()}-${Math.random()}.mts`);
   await writeFile(modulePath, transformed);
   const updater = await import(pathToFileURL(modulePath).href);
 

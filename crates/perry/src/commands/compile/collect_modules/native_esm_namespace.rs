@@ -2,6 +2,10 @@
 //! existing native import bindings, including the canonical CommonJS default,
 //! and their namespace object uses the ordinary module layout and live getters.
 //! No runtime loader, namespace registry, or extra identity cache is involved.
+//!
+//! `perry/updater` is such a module too. Part of it is the TypeScript in
+//! `updater.ts`: the names that no native function provides are imported from
+//! the generated module, and the native ones keep their direct calls.
 
 use perry_parser::reads;
 use std::collections::BTreeSet;
@@ -12,9 +16,47 @@ use anyhow::{Context, Result};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
+const UPDATER: &str = "perry/updater";
+
 pub(super) fn is_builtin(specifier: &str) -> bool {
-    !perry_hir::is_bare_prefix_only_builtin(specifier)
-        && perry_hir::is_node_builtin_module(specifier.strip_prefix("node:").unwrap_or(specifier))
+    specifier == UPDATER
+        || !perry_hir::is_bare_prefix_only_builtin(specifier)
+            && perry_hir::is_node_builtin_module(
+                specifier.strip_prefix("node:").unwrap_or(specifier),
+            )
+}
+
+/// Whether the public export `name` of `module` is written in TypeScript. A name
+/// the manifest lacks is not: lowering reports it.
+fn in_typescript(module: &str, name: &str) -> bool {
+    module == UPDATER
+        && perry_api_manifest::module_has_public_named_export(module, name)
+        && !perry_dispatch::PERRY_UPDATER_TABLE
+            .iter()
+            .any(|row| row.method == name)
+}
+
+/// `updater.ts` and the native functions, which have no function value of their
+/// own, as functions that call them.
+fn updater_source() -> String {
+    let mut source = String::from(include_str!("updater.ts"));
+    for row in perry_dispatch::PERRY_UPDATER_TABLE {
+        let name = row.method;
+        let args = (0..row.args.len())
+            .map(|index| format!("a{index}"))
+            .collect::<Vec<_>>();
+        let params = args.iter().map(|arg| format!("{arg}?: any"));
+        let params = params.collect::<Vec<_>>().join(", ");
+        writeln!(
+            source,
+            "import {{ {name} as native_{name} }} from \"{UPDATER}\";\n\
+             function call_{name}({params}): any {{ return native_{name}({}); }}\n\
+             export {{ call_{name} as {name} }};",
+            args.join(", ")
+        )
+        .unwrap();
+    }
+    source
 }
 
 /// One source module per canonical builtin in this compilation's generated
@@ -57,6 +99,9 @@ fn named_exports(module: &str) -> BTreeSet<&'static str> {
 }
 
 fn source(module: &str) -> String {
+    if module == UPDATER {
+        return updater_source();
+    }
     let names = named_exports(module);
     let specifier = serde_json::to_string(&format!("node:{module}")).unwrap();
     let mut source =
@@ -92,6 +137,7 @@ impl Visit for NamespaceUse<'_> {
         if matches!(member.obj.as_ref(), ast::Expr::Ident(id) if id.sym.as_ref() == self.local) {
             let direct_export = matches!(&member.prop, ast::MemberProp::Ident(name)
                 if name.sym.as_ref() != "default"
+                    && !in_typescript(self.source, name.sym.as_ref())
                     && perry_api_manifest::module_has_public_named_export(self.source, name.sym.as_ref()));
             self.observes_object |= self.writing || !direct_export;
         } else {
@@ -144,6 +190,40 @@ fn observes_namespace(module: &ast::Module, import: &ast::ImportDecl) -> bool {
     })
 }
 
+fn export_name(name: &ast::ModuleExportName) -> &str {
+    match name {
+        ast::ModuleExportName::Ident(ident) => ident.sym.as_ref(),
+        ast::ModuleExportName::Str(string) => string.value.as_str().unwrap_or(""),
+    }
+}
+
+/// The specifiers of an `import` that read the generated module.
+fn reads_generated(source: &str, specifier: &ast::ImportSpecifier) -> bool {
+    match specifier {
+        ast::ImportSpecifier::Namespace(_) => true,
+        ast::ImportSpecifier::Named(named) => {
+            let imported = named.imported.as_ref();
+            !named.is_type_only
+                && in_typescript(
+                    source,
+                    imported.map_or(named.local.sym.as_ref(), export_name),
+                )
+        }
+        ast::ImportSpecifier::Default(_) => false,
+    }
+}
+
+/// The specifiers of an `export .. from` that read the generated module.
+fn forwards_generated(source: &str, specifier: &ast::ExportSpecifier) -> bool {
+    match specifier {
+        ast::ExportSpecifier::Namespace(_) => source == UPDATER,
+        ast::ExportSpecifier::Named(named) => {
+            !named.is_type_only && in_typescript(source, export_name(&named.orig))
+        }
+        ast::ExportSpecifier::Default(_) => false,
+    }
+}
+
 /// A native namespace import denotes the ESM namespace, while a default or
 /// named import keeps its existing native binding. Split mixed declarations
 /// (`import value, * as ns from 'fs'`) so each takes its ordinary path.
@@ -172,20 +252,49 @@ pub(super) fn rewrite_static(
             target.src.raw = None;
             continue;
         }
+        if let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportNamed(export)) = item {
+            let source = export.src.as_ref().and_then(|src| src.value.as_str());
+            let Some(source) = source.filter(|_| !export.type_only) else {
+                continue;
+            };
+            let (moved, kept): (Vec<_>, Vec<_>) = export
+                .specifiers
+                .iter()
+                .cloned()
+                .partition(|specifier| forwards_generated(source, specifier));
+            if moved.is_empty() {
+                continue;
+            }
+            let path = materialize(cache_dir, source)?;
+            let rewritten = replacement.get_or_insert_with(|| module.clone());
+            let mut target = export.clone();
+            target.specifiers = moved;
+            target.src = Some(Box::new(path.to_string_lossy().as_ref().into()));
+            let target = ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportNamed(target));
+            if kept.is_empty() {
+                rewritten.body[index] = target;
+            } else {
+                let mut native = export.clone();
+                native.specifiers = kept;
+                rewritten.body[index] =
+                    ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportNamed(native));
+                rewritten.body.push(target);
+            }
+            continue;
+        }
         let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import)) = item else {
             continue;
         };
         let source = import.src.value.as_str().unwrap_or("");
-        if import.type_only
-            || !is_builtin(source)
-            || !import
-                .specifiers
-                .iter()
-                .any(|s| matches!(s, ast::ImportSpecifier::Namespace(_)))
-        {
+        if import.type_only || !is_builtin(source) {
             continue;
         }
-        if !observes_namespace(module, import) {
+        let observed = observes_namespace(module, import);
+        let moves = |specifier: &ast::ImportSpecifier| {
+            reads_generated(source, specifier)
+                && (observed || !matches!(specifier, ast::ImportSpecifier::Namespace(_)))
+        };
+        if !import.specifiers.iter().any(moves) {
             continue;
         }
         let path = materialize(cache_dir, source)?;
@@ -195,24 +304,20 @@ pub(super) fn rewrite_static(
         else {
             unreachable!()
         };
-        let mut namespace = target.clone();
-        namespace
-            .specifiers
-            .retain(|s| matches!(s, ast::ImportSpecifier::Namespace(_)));
-        namespace.src.value = path.to_string_lossy().as_ref().into();
-        namespace.src.raw = None;
-        target
-            .specifiers
-            .retain(|s| !matches!(s, ast::ImportSpecifier::Namespace(_)));
+        let mut generated = target.clone();
+        generated.specifiers.retain(moves);
+        generated.src.value = path.to_string_lossy().as_ref().into();
+        generated.src.raw = None;
+        target.specifiers.retain(|specifier| !moves(specifier));
         if target.specifiers.is_empty() {
-            *target = namespace;
+            *target = generated;
         } else {
             // Append the additional hoisted import without changing any of the
             // original declaration's specifiers or attributes.
             rewritten
                 .body
                 .push(ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(
-                    namespace,
+                    generated,
                 )));
         }
     }
@@ -333,6 +438,104 @@ mod tests {
             forwarded.insert("default");
             assert_eq!(declared, forwarded, "{name}");
         }
+    }
+
+    /// The sources of `text` after the rewrite, `updater` for the generated module.
+    fn updater_sources(text: &str) -> Vec<String> {
+        let directory = tempfile::tempdir().unwrap();
+        let ast = perry_parser::parse_typescript(text, "native.ts").unwrap();
+        let ast = rewrite_static(&ast, directory.path())
+            .unwrap()
+            .unwrap_or(ast);
+        let sources = ast.body.iter().filter_map(|item| match item {
+            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(d)) => Some(&d.src),
+            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportAll(d)) => Some(&d.src),
+            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportNamed(d)) => d.src.as_ref(),
+            _ => None,
+        });
+        sources
+            .map(|src| src.value.to_string_lossy().into_owned())
+            .map(|src| match src.contains("synthetic-modules") {
+                true => "generated".to_string(),
+                false => src,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_the_typescript_names_of_the_updater_read_the_generated_module() {
+        let native = "perry/updater";
+        for (text, sources) in [
+            (
+                "import { compareVersions } from 'perry/updater';",
+                vec![native],
+            ),
+            (
+                "import { checkForUpdate as c } from 'perry/updater';",
+                vec!["generated"],
+            ),
+            (
+                "import { relaunch, initUpdater } from 'perry/updater';",
+                vec![native, "generated"],
+            ),
+            (
+                "import { type Update, checkForUpdate } from 'perry/updater';",
+                vec![native, "generated"],
+            ),
+            ("import type { Update } from 'perry/updater';", vec![native]),
+            (
+                "import * as u from 'perry/updater'; u.compareVersions('1.0.0', '1.0.1');",
+                vec![native],
+            ),
+            (
+                "import * as u from 'perry/updater'; u.checkForUpdate({});",
+                vec!["generated"],
+            ),
+            (
+                "export { markHealthy, relaunch } from 'perry/updater';",
+                vec![native, "generated"],
+            ),
+            ("export * from 'perry/updater';", vec!["generated"]),
+            ("export * as u from 'perry/updater';", vec!["generated"]),
+        ] {
+            assert_eq!(updater_sources(text), sources, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_updater_source_exports_every_public_name() {
+        let source = updater_source();
+        for name in named_exports(UPDATER) {
+            let exported = match in_typescript(UPDATER, name) {
+                true => format!("function {name}("),
+                false => format!("as {name} }};"),
+            };
+            assert!(source.contains(&exported), "{name}");
+        }
+        perry_parser::parse_typescript(&source, "updater.ts").unwrap();
+    }
+
+    #[test]
+    fn the_updater_keeps_the_sentinel_of_a_newer_install() {
+        let tests = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/commands/compile/collect_modules/updater.test.mjs"
+        );
+        let run = std::process::Command::new("node")
+            .args(["--test", tests])
+            .output();
+        let result = match run {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                eprintln!("skipped {tests}: node is not on PATH");
+                return;
+            }
+            result => result.expect("running the updater tests"),
+        };
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stdout)
+        );
     }
 
     #[test]

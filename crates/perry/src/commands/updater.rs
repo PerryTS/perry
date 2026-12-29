@@ -1,4 +1,4 @@
-//! `perry updater` subcommands — sign-side tooling for `@perry/updater`.
+//! `perry updater` subcommands — sign-side tooling for `perry/updater`.
 //!
 //! Closes the loop on issue #229 (v0.5.391 shipped the verify-side
 //! `perry_updater_verify_signature_v2`; this is the matching sign-side
