@@ -21,3 +21,23 @@
 //! the path the profile named.
 
 use crate::tls_hot::{HOT_SLOT_CAPACITY, published_slots};
+
+#[test]
+fn gc_check_trigger_resolves_its_thread_locals_through_the_hot_cache() {
+    std::thread::spawn(|| {
+        let before = published_slots();
+        crate::gc::gc_check_trigger();
+        assert!(
+            published_slots() > before,
+            "the trigger published no hot slot"
+        );
+        for (name, idx) in crate::gc::policy::trigger_path_hot_slot_indices() {
+            assert!(
+                (idx as usize) < HOT_SLOT_CAPACITY,
+                "{name} did not claim a hot TLS slot (index {idx}, capacity {HOT_SLOT_CAPACITY})",
+            );
+        }
+    })
+    .join()
+    .expect("trigger-path TLS probe thread panicked");
+}

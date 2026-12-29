@@ -1328,3 +1328,82 @@ fn test_copying_minor_rewrites_singleton_closure_caches() {
         "future cache lookups should hit with the rewritten capture key"
     );
 }
+
+/// Rows of the old copy-only fallback tests: a child that only a copy-only
+/// scanner reports is kept, and a malformed word is ignored. Red control: skip
+/// `ROOT_SCANNERS` or `FFI_ROOT_SCANNERS` in the root scan.
+#[test]
+fn copy_only_scanners_keep_their_children_and_a_malformed_word_is_ignored() {
+    for ffi in [false, true] {
+        let _guard = CopyingNurseryTestGuard::new(0);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        activate_malloc_registry_for_tests();
+        let (young, dead) = (young_leaf(), young_leaf());
+        let malloc = gc_malloc(
+            std::mem::size_of::<crate::closure::ClosureHeader>(),
+            GC_TYPE_CLOSURE,
+        );
+        unsafe { init_test_closure(malloc) };
+        let bits = [
+            ptr_bits(young),
+            0x7FFD_0000_0000_1000,
+            ptr_bits(malloc as usize),
+        ];
+        let _scanner = if ffi {
+            TemporaryCopyOnlyRootScanner::ffi_bits(&bits)
+        } else {
+            TemporaryCopyOnlyRootScanner::rust_bits(&bits)
+        };
+        let _ = gc_collect_minor();
+        assert!(
+            cell_generation(young).is_some(),
+            "young collection, ffi={ffi}"
+        );
+        assert!(
+            cell_generation(dead).is_none(),
+            "premise: it collected, ffi={ffi}"
+        );
+        full_collection_precise();
+        assert!(
+            cell_generation(young).is_some(),
+            "full collection, ffi={ffi}"
+        );
+        assert!(malloc_user_ptr_tracked(malloc), "malloc child, ffi={ffi}");
+    }
+}
+
+/// Red control: count FFI scanners as runtime scanners in the attribution.
+#[test]
+fn root_sources_count_runtime_ffi_and_handle_roots_separately() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    gc_register_mutable_root_scanner_with_source(
+        scan_runtime_handle_roots_mut,
+        MutableRootScannerSource::RuntimeHandles,
+    );
+    let roots = |rust: usize, ffi: usize, handles: usize| {
+        let words = |n: usize| (0..n).map(|_| ptr_bits(young_leaf())).collect::<Vec<_>>();
+        let _rust = TemporaryRustMutableRootScanner::new(words(rust));
+        let _ffi = TemporaryFfiMutableRootScanner::new(TestFfiMutableRootSlots {
+            nanbox_u64_slots: words(ffi),
+            ..TestFfiMutableRootSlots::default()
+        });
+        let scope = RuntimeHandleScope::new();
+        let _held: Vec<_> = (0..handles)
+            .map(|_| scope.root_raw_mut_ptr(young_leaf() as *mut u8))
+            .collect();
+        let s = collect_minor_trace(GcTriggerKind::Direct).root_sources;
+        [
+            s.runtime_mutable_scanners.pointer_roots,
+            s.ffi_mutable_scanners.pointer_roots,
+            s.runtime_handles.pointer_roots,
+        ]
+    };
+    let base = roots(1, 1, 1);
+    let more = roots(3, 5, 8);
+    assert_eq!(
+        [more[0] - base[0], more[1] - base[1], more[2] - base[2]],
+        [2, 4, 7]
+    );
+}
