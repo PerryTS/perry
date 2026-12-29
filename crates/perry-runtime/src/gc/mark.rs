@@ -4,6 +4,11 @@ use super::*;
 mod field_word;
 pub(in crate::gc) use field_word::FieldWord;
 
+#[path = "mark/leaf_objects.rs"]
+mod leaf_objects;
+#[cfg(test)]
+pub(crate) use leaf_objects::sabotage as leaf_object_sabotage;
+
 #[path = "mark/mark_slots.rs"]
 mod mark_slots;
 #[cfg(test)]
@@ -604,7 +609,7 @@ pub(super) unsafe fn mark_decoded_field_edge_in(
         return NO_EDGE;
     }
     let header = header_from_user_ptr(ptr_val as *const u8);
-    let (flags, stays_young) = match crate::pheap::place_of_in(facts, header as usize) {
+    let (flags, stays_young, paged) = match crate::pheap::place_of_in(facts, header as usize) {
         crate::pheap::Place::NoCell => return NO_EDGE,
         crate::pheap::Place::Cell(start) => {
             let stays_young = !start.aged();
@@ -640,7 +645,7 @@ pub(super) unsafe fn mark_decoded_field_edge_in(
                     stays_young,
                 };
             }
-            (flags, stays_young)
+            (flags, stays_young, true)
         }
         crate::pheap::Place::Outside => {
             let _ = valid_ptrs;
@@ -653,7 +658,7 @@ pub(super) unsafe fn mark_decoded_field_edge_in(
                 return NO_EDGE;
             }
             crate::gc::mark_state::set_marked_in(bits, header);
-            (flags, false)
+            (flags, false, false)
         }
     };
     #[cfg(perry_gc_instruments)]
@@ -681,7 +686,8 @@ pub(super) unsafe fn mark_decoded_field_edge_in(
     if !forwarded
         && (gc_type_rewrite_descriptor_kind((*header).obj_type) == GcRewriteDescriptorKind::Leaf
             || ((!proxy_gate || !super::full_trace::object_words_may_name_handles(header))
-                && gc_object_yields_no_child_slots(header)))
+                && gc_object_yields_no_child_slots(header))
+            || (paged && !proxy_gate && leaf_objects::owes_no_scan(facts, header, stays_young)))
     {
         return EdgeMark {
             newly_marked: true,

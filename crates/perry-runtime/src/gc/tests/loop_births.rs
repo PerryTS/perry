@@ -75,3 +75,49 @@ fn a_loop_of_no_collect_births_reaches_its_collecting_path() {
         "4096 births opened new runs without asking the trigger"
     );
 }
+
+/// A loop whose births all go into free holes of used pages: each hole of the
+/// open page is taken without asking, each new page asks the trigger.
+#[test]
+fn a_loop_of_births_into_holes_reaches_the_trigger() {
+    let _guard = GcTestIsolationGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    crate::pheap::scan::test_force_scan();
+    let birth = || crate::arena::arena_alloc_gc(24, 8, GC_TYPE_STRING) as usize;
+    unsafe {
+        let (holder, elements) = alloc_old_test_array(4096);
+        let mut root = ptr_bits(holder as usize);
+        js_gc_register_global_root(&mut root as *mut u64 as i64);
+        for i in 0..8192 {
+            let cell = birth();
+            if i % 2 == 0 {
+                *elements.add(i / 2) = string_bits(cell);
+            }
+        }
+        crate::pheap::remember_all(header_from_user_ptr(holder as *const u8) as *mut u8);
+        let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot {
+            kind: GcTriggerKind::Direct,
+            steps_before: Some(GcStepSnapshot::current()),
+        });
+        crate::pheap::set_gaps_first(true);
+        // The cells of a hole page are two slots apart.
+        let (a, b, c) = (birth(), birth(), birth());
+        assert!(
+            b - a == c - b && b - a == 2 * crate::pheap::cell_bytes(crate::pheap::class_of(32))
+        );
+        let births = || {
+            for _ in 0..2048 {
+                std::hint::black_box(birth());
+            }
+        };
+        {
+            let _off = sabotage::Guard::arm(sabotage::PAGE_TRIGGER);
+            assert_eq!(collections_with_a_full_owed(births), 0);
+        }
+        assert!(
+            collections_with_a_full_owed(births) > 0,
+            "2048 births into holes asked no trigger"
+        );
+        crate::pheap::set_gaps_first(false);
+    }
+}

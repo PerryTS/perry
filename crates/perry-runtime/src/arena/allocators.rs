@@ -772,7 +772,11 @@ fn hook_kind(obj_type: u8) -> bool {
 /// block was full. The ladder reads the page heap (`old_gen_in_use_bytes`).
 #[inline(always)]
 pub(super) fn small_collecting(class: u8, finalize: bool) -> *mut u8 {
-    if crate::pheap::needs_refill(class, finalize) {
+    if crate::pheap::needs_page(class, finalize) {
+        #[cfg(test)]
+        if super::sabotage::skipping(super::sabotage::PAGE_TRIGGER) {
+            return crate::pheap::alloc_small(class, finalize);
+        }
         refill_trigger();
     }
     crate::pheap::alloc_small(class, finalize)
@@ -785,7 +789,7 @@ pub(super) fn small_collecting(class: u8, finalize: bool) -> *mut u8 {
 /// (`new WeakMap()`, `new RegExp(s)`) would otherwise never collect.
 #[inline(always)]
 fn small_no_collect(class: u8, finalize: bool) -> *mut u8 {
-    if crate::pheap::needs_refill(class, finalize) && no_collect_declines() {
+    if crate::pheap::needs_page(class, finalize) && no_collect_declines() {
         return std::ptr::null_mut();
     }
     crate::pheap::try_alloc_small(class, finalize)

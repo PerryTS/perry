@@ -472,6 +472,20 @@ impl ShapeRecordRef {
         unsafe { (*self.0.as_ptr()).holds_no_minor_edge(copy_young) }
     }
 
+    /// See [`ShapeRecord::lanes_to_read`].
+    #[inline(always)]
+    pub(crate) fn lanes_to_read(self) -> Option<u64> {
+        // SAFETY: a live slab record (type docs).
+        unsafe { (*self.0.as_ptr()).lanes_to_read() }
+    }
+
+    /// Did the full trace now running reach a carrier of this record?
+    #[inline(always)]
+    pub(crate) fn carried_in_full_trace(self) -> bool {
+        // SAFETY: a live slab record (type docs).
+        unsafe { (*self.0.as_ptr()).has(RECORD_FLAG_CARRIED_SEEN) }
+    }
+
     /// Does a minor's shape-table root visit this record's keys word
     /// (`family_has_root_carrier`'s gate: an old carrier or a cache or
     /// external owner)?
@@ -3280,6 +3294,18 @@ pub(crate) fn rotate_old_carrier_epoch_after_full_trace() {
                 (*record).set(RECORD_FLAG_CARRIED_SEEN, false);
                 (*record).set(RECORD_FLAG_BIRTH_OWNER, false);
             }
+        });
+}
+
+/// A full trace was abandoned: its carried notes say nothing about the next
+/// trace, which reads them as "the edges of this shape are discharged".
+pub(crate) fn clear_carried_notes_after_abort() {
+    crate::state::state()
+        .shapes
+        .slab()
+        .for_each_handle(|_, record| {
+            // SAFETY: live slab record, single-threaded agent.
+            unsafe { (*record).set(RECORD_FLAG_CARRIED_SEEN, false) };
         });
 }
 
