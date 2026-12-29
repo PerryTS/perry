@@ -479,7 +479,7 @@ mod tests {
             "table header target line dropped"
         );
         assert!(!text.contains("# archives:"));
-        assert!(text.contains("js_a\tLeaf\tno\topen\t-\njs_b\tReenters\tyes\topen\t-\n"));
+        assert!(text.contains("js_a\tLeaf\tno\topen\t-\tno\njs_b\tReenters\tyes\topen\t-\tno\n"));
         assert_eq!(Sidecar::parse(&text, "t").unwrap(), s);
         assert_eq!(Sidecar::parse(&text, "t").unwrap().render(), text);
     }
