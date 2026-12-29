@@ -1589,12 +1589,21 @@ impl<T: Level> Slot<T> {
     #[inline]
     fn owned(&self) -> Option<&T> {
         // SAFETY: an owned slot points at a live allocation of this slab.
-        (!self.is_shared()).then_some(unsafe { self.0.as_ref() })
+        if self.is_shared() {
+            // No reference to the shared empty, not even an unused one.
+            None
+        } else {
+            Some(unsafe { self.0.as_ref() })
+        }
     }
     #[inline]
     fn owned_mut(&mut self) -> Option<&mut T> {
         // SAFETY: as `owned`; `&mut self` is the slab's exclusive borrow.
-        (!self.is_shared()).then_some(unsafe { self.0.as_mut() })
+        if self.is_shared() {
+            None
+        } else {
+            Some(unsafe { self.0.as_mut() })
+        }
     }
     /// The owned allocation, allocating it first if this is the shared empty.
     #[inline]

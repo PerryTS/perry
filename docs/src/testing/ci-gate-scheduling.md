@@ -23,6 +23,7 @@ of commits. Each run prints its commit; look between that of the last run and th
   runs cancel each other. `scripts/ci/gc_gate_wiring_check.py` checks this in `lint`.
 - **Do not filter with `paths:`** on a check that is required. A workflow that does not start
   reports nothing, and the pull request waits forever. Skip its jobs with `if:`.
+- **Add it to `SUITES` in `scripts/ci/ci_plan.py`** with its schedule, and to the workflow.
 - **Add it to both lists below**, or its silence and its failures have no owner.
 
 ## When a suite does not run

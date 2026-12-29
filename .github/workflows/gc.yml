@@ -40,22 +40,21 @@ env:
   # workflow that shares a build cache: rust-cache hashes CARGO_* into its key.
   CARGO_BUILD_PROFILE: dev
 jobs:
-  route:
+  plan:
+    # Without the label no suite of this workflow runs on a pull request.
     if: >-
-      (github.event_name != 'pull_request' ||
-      github.event.label.name == 'run-extended-tests' ||
-      contains(github.event.pull_request.labels.*.name, 'run-extended-tests'))
+      github.event_name != 'pull_request' ||
+      ((contains(github.event.pull_request.labels.*.name, 'run-extended-tests')) &&
+        (github.event.action != 'labeled' || github.event.label.name == 'run-extended-tests'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
     outputs:
-      plan: ${{ steps.route.outputs.plan }}
-      selection: ${{ steps.route.outputs.selection }}
-      module_inputs: ${{ steps.route.outputs.module_inputs }}
+      jobs: ${{ steps.plan.outputs.jobs }}
     steps:
-      - name: Checkout workflow source for routing
+      - name: Checkout repository (inline git)
         shell: bash
         env:
           CHECKOUT_REF: ${{ github.sha }}
@@ -67,29 +66,15 @@ jobs:
           auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
           git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth 1 origin "$CHECKOUT_REF"
           git checkout --force --detach FETCH_HEAD
-      - name: Route suites
-        id: route
-        env:
-          SUITE: ${{ inputs.suite }}
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          EVENT_NAME: ${{ github.event_name }}
-          EVENT_PATH: ${{ github.event_path }}
-          REF: ${{ github.ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          args=(--category gc --event "$EVENT_NAME" --event-path "$EVENT_PATH" --ref "$REF")
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            python3 scripts/ci/ci_pr_files.py "$GITHUB_REPOSITORY" "$PR_NUMBER" --expected-head "$PR_HEAD_SHA" > changed-files.txt
-            args+=(--changed-files changed-files.txt)
-          fi
-          args+=(--suite "${SUITE:-}")
-          python3 scripts/ci/actions_plan.py "${args[@]}"
-  gc-ratchet__gc-ratchet:
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gc-ratchet'] && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests')) }}
+      - id: plan
+        uses: ./.github/actions/ci-plan
+        with:
+          workflow: gc.yml
+          suite: ${{ inputs.suite }}
+
+  gc-ratchet:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'gc-ratchet')
     runs-on: macos-15
     timeout-minutes: 90
     permissions:
@@ -122,40 +107,10 @@ jobs:
         run: |
           python3 -m unittest discover -s tests/tooling/infrastructure -p 'test*gc_ratchet.py' -v
           python3 benchmarks/gates/gc_ratchet/gc_ratchet.py validate --scope structural
-      - name: Decide whether this change can affect the collector
-        id: relevance
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          if [[ "$EVENT_NAME" != "pull_request" ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "Not a pull request; measuring."
-            exit 0
-          fi
-          gh api "repos/$REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename' > changed.txt
-          # Anything under crates/ can move the collector: a codegen change
-          # alters what is allocated, a transform change alters what escapes,
-          # and a dependency bump can change allocator behaviour. The filter is
-          # deliberately broad; it exists only to spare docs-only PRs a build.
-          # If the listing is empty or the API failed, `set -e` already aborted
-          # — the job does not silently fall through to "not relevant".
-          if grep -qE '^(crates/|benchmarks/gates/gc_ratchet/|Cargo\.(toml|lock)$|\.github/workflows/(gc-ratchet|gc)\.yml$|scripts/ci/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$|tests/(test_gc_ratchet|test_large_eden_gc_ratchet|test_measurement_runtime_gc_ratchet)\.py$)' changed.txt; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "Change touches collector-relevant paths; measuring."
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "No collector-relevant paths changed; the pinned baseline still holds."
-          fi
       - name: Install Rust toolchain
-        if: steps.relevance.outputs.run == 'true'
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
       - uses: ./.github/actions/setup-llvm23
       - name: Cache cargo
-        if: steps.relevance.outputs.run == 'true'
         uses: ./.github/actions/perry/actions/cache
         with:
           path: |
@@ -165,12 +120,10 @@ jobs:
           key: ${{ runner.os }}-cargo-bench-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
       - name: Setup Node oracle
-        if: steps.relevance.outputs.run == 'true'
         uses: ./.github/actions/perry/actions/setup-node
         with:
           node-version-file: .node-version
       - name: Build perry and the runtime archives
-        if: steps.relevance.outputs.run == 'true'
         run: |
           set -euo pipefail
           # perry-runtime and perry-stdlib are rlib-only. libperry_runtime.a and
@@ -187,7 +140,6 @@ jobs:
               || { echo "::error::target/release/$artifact was not produced"; exit 1; }
           done
       - name: Verify the Node oracle version
-        if: steps.relevance.outputs.run == 'true'
         run: |
           set -euo pipefail
           expected="v$(tr -d 'v \n' < .node-version)"
@@ -196,7 +148,6 @@ jobs:
             || { echo "::error::expected Node $expected, found $actual"; exit 1; }
       - name: Measure
         id: measurement
-        if: steps.relevance.outputs.run == 'true'
         env:
           PERRY_RUNTIME_DIR: ${{ github.workspace }}/target/release
           PERRY_NO_AUTO_OPTIMIZE: "1"
@@ -216,7 +167,6 @@ jobs:
             --node "$(command -v node)" \
             --output .bench-results/gc-ratchet-current.json
       - name: Check against the pinned baseline
-        if: steps.relevance.outputs.run == 'true'
         run: |
           python3 benchmarks/gates/gc_ratchet/gc_ratchet.py check \
             --current .bench-results/gc-ratchet-current.json \
@@ -232,7 +182,7 @@ jobs:
             --node "$(command -v node)" \
             --output .bench-results/gc-ratchet-relocation.json
       - name: Upload measurement
-        if: always() && steps.relevance.outputs.run == 'true'
+        if: always()
         uses: ./.github/actions/perry/actions/upload-artifact
         with:
           name: gc-ratchet-${{ github.sha }}
@@ -241,19 +191,14 @@ jobs:
             .bench-results/gc-ratchet-relocation.json
             benchmarks/gates/gc_ratchet/baseline/gc-ratchet-v1.json
           retention-days: 90
-    needs:
-      - route
     env:
       CARGO_TERM_COLOR: always
       MACOSX_DEPLOYMENT_TARGET: "13.0"
 
-    name: gc-ratchet / gc-ratchet
-  gc-ratchet__report-main-result:
-    needs:
-      - route
-      - gc-ratchet__gc-ratchet
-    if: >-
-      ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gc-ratchet'] && (always() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (needs.gc-ratchet__gc-ratchet.result == 'failure' || needs.gc-ratchet__gc-ratchet.result == 'success')) }}
+
+  gc-ratchet-report:
+    needs: [plan, gc-ratchet]
+    if: always() && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.jobs), 'gc-ratchet') && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (needs.gc-ratchet.result == 'failure' || needs.gc-ratchet.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
@@ -291,44 +236,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
-          RESULT: ${{ needs.gc-ratchet__gc-ratchet.result }}
+          RESULT: ${{ needs.gc-ratchet.result }}
         run: >-
           python3 scripts/gc/report_gc_ratchet.py --repository "$REPOSITORY" --run-id "$RUN_ID" --result "$RESULT"
     env:
       CARGO_TERM_COLOR: always
       MACOSX_DEPLOYMENT_TARGET: "13.0"
 
-    name: gc-ratchet / report-main-result
-  gc-ratchet:
-    name: gc-ratchet / suite result
-    needs:
-      - route
-      - gc-ratchet__gc-ratchet
-      - gc-ratchet__report-main-result
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gc-ratchet']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["gc-ratchet__gc-ratchet","gc-ratchet__report-main-result"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  gc-moving-witnesses__gc-moving-witnesses:
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gc-moving-witnesses'] && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests')) }}
+
+  gc-moving-witnesses:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'gc-moving-witnesses')
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -357,57 +275,23 @@ jobs:
           if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
             git config http.https://github.com/.extraheader "$auth_header"
           fi
-      - name: Decide whether this change can affect the moving collector
-        id: relevance
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          if [[ "$EVENT_NAME" != "pull_request" ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "Not a pull request; running the witnesses."
-            exit 0
-          fi
-          gh api "repos/$REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename' > changed.txt
-          # Deliberately broad: anything under crates/ can move the collector —
-          # a codegen change alters which roots are stored, a transform change
-          # alters what escapes, a runtime change alters when a cycle fires.
-          # The filter exists only to spare docs-only PRs a compiler build. If
-          # the listing is empty or the API failed, `set -e` already aborted, so
-          # the job cannot silently fall through to "not relevant".
-          if grep -qE '^(crates/|scripts/gc/gc_repsel_matrix\.sh$|scripts/gc/gc_matrix_fixture_env\.py$|tests/tooling/infrastructure/gc/|scripts/gc/gc_corpus_sources\.py$|tests/parity/.*/gc/|tests/parity/gc_repsel_|Cargo\.(toml|lock)$|\.node-version$|\.github/workflows/(gc-moving-witnesses|gc)\.yml$|scripts/ci/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)' changed.txt; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "Change touches collector-relevant paths; running the witnesses."
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "No collector-relevant paths changed."
-          fi
       - name: Install Rust toolchain
-        if: steps.relevance.outputs.run == 'true'
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
       - uses: ./.github/actions/setup-llvm23
       - uses: ./.github/actions/perry-rust-cache
-        if: steps.relevance.outputs.run == 'true'
         with:
           key: gap-suite-build
       - name: Install clang
-        if: steps.relevance.outputs.run == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y clang
       - name: Setup Node oracle
-        if: steps.relevance.outputs.run == 'true'
         uses: ./.github/actions/perry/actions/setup-node
         with:
           node-version-file: .node-version
       - name: Check witness settings reach compilation and execution
-        if: steps.relevance.outputs.run == 'true'
         run: bash scripts/gc/gc_repsel_matrix.sh --self-test-fixture-env
       - name: Build perry and the runtime archives
-        if: steps.relevance.outputs.run == 'true'
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C linker-features=-lld"
         run: |
@@ -426,7 +310,6 @@ jobs:
           done
       - name: Run the stale-root witnesses on the moving collector
         id: matrix
-        if: steps.relevance.outputs.run == 'true'
         run: |
           ./scripts/gc/gc_repsel_matrix.sh \
             --no-build \
@@ -434,7 +317,7 @@ jobs:
             --filter /gc/ \
             --json gc-moving-witnesses.json
       - name: Assert the witnesses actually ran under a moving collector
-        if: always() && steps.relevance.outputs.run == 'true'
+        if: always()
         run: |
           python3 - <<'PY'
           import glob, json, os, sys
@@ -487,21 +370,17 @@ jobs:
                 "PERRY_GC_MOVING_LOOP_POLLS=1." % len(cells))
           PY
       - name: Install the npm dependency the dependency-scale witness runs
-        if: steps.relevance.outputs.run == 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Run the dependency-scale runtime witness
-        if: steps.relevance.outputs.run == 'true'
         run: ./scripts/gc/gc_dep_scale_witness.sh
       - name: Upload the witness report
-        if: always() && steps.relevance.outputs.run == 'true'
+        if: always()
         uses: ./.github/actions/perry/actions/upload-artifact
         with:
           name: gc-moving-witnesses-${{ github.sha }}
           path: gc-moving-witnesses.json
           if-no-files-found: ignore
           retention-days: 30
-    needs:
-      - route
     env:
       CARGO_TERM_COLOR: always
   # NOTE the absence of `PERRY_NO_AUTO_OPTIMIZE`. gc-ratchet sets it for a
@@ -522,36 +401,11 @@ jobs:
   # and leaves the object cache, which keys the flag correctly, in place.
       PERRY_DISABLE_BUILD_CACHE: "1"
 
-    name: gc-moving-witnesses / gc-moving-witnesses
-  gc-moving-witnesses:
-    name: gc-moving-witnesses / suite result
-    needs:
-      - route
-      - gc-moving-witnesses__gc-moving-witnesses
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gc-moving-witnesses']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["gc-moving-witnesses__gc-moving-witnesses"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  gc-native-roots__native-roots-rs4gc:
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gc-native-roots'] && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests')) }}
+
+  gc-native-roots:
+    name: gc-native-roots (${{ matrix.os }})
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'gc-native-roots')
     strategy:
       fail-fast: false
       matrix:
@@ -994,72 +848,13 @@ jobs:
             -o /tmp/inproc-09-report --statepoint-report=json 2> /tmp/inproc-09-report.json
           python3 scripts/gc/statepoint_report_assert.py /tmp/inproc-09-report.json \
             --only-backend rs4gc
-    needs:
-      - route
     permissions:
       contents: read
       pull-requests: read
-    name: gc-native-roots / native-roots-rs4gc
-  gc-native-roots__gc-native-roots-complete:
-    needs:
-      - route
-      - gc-native-roots__native-roots-rs4gc
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gc-native-roots'] && ((always()) && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests'))) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Require every native-root arm to pass
-        run: |
-          set -euo pipefail
-          failed=0
-          for arm in \
-            "native-roots-rs4gc=${{ needs.gc-native-roots__native-roots-rs4gc.result }}" \
-            ; do
-            echo "$arm"
-            case "$arm" in
-              *=success) ;;
-              *) failed=1 ;;
-            esac
-          done
-          if [ "$failed" -ne 0 ]; then
-            echo "::error::a native-root arm failed, was cancelled, or was skipped"
-            exit 1
-          fi
-          echo "All native-root arms passed."
-    permissions:
-      contents: read
-      pull-requests: read
-    name: gc-native-roots / gc-native-roots-complete
-  gc-native-roots:
-    name: gc-native-roots / suite result
-    needs:
-      - route
-      - gc-native-roots__native-roots-rs4gc
-      - gc-native-roots__gc-native-roots-complete
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gc-native-roots']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["gc-native-roots__native-roots-rs4gc","gc-native-roots__gc-native-roots-complete"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  gc-root-dominance__gc-root-dominance:
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gc-root-dominance'] && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests')) }}
+
+  gc-root-dominance:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'gc-root-dominance')
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -1210,8 +1005,6 @@ jobs:
             ir-corpus
             ir-corpus-dep
           retention-days: 7
-    needs:
-      - route
     env:
       CARGO_TERM_COLOR: always
       MACOSX_DEPLOYMENT_TARGET: "13.0"
@@ -1219,9 +1012,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    name: gc-root-dominance / gc-root-dominance
-  gc-root-dominance__gc-root-dominance-statepoints:
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gc-root-dominance'] && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests')) }}
+
+  gc-root-dominance-statepoints:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'gc-root-dominance')
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -1475,8 +1269,6 @@ jobs:
           name: gc-root-dominance-statepoint-ir
           path: ir-corpus-native
           retention-days: 7
-    needs:
-      - route
     env:
       CARGO_TERM_COLOR: always
       MACOSX_DEPLOYMENT_TARGET: "13.0"
@@ -1484,75 +1276,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    name: gc-root-dominance / gc-root-dominance-statepoints
-  gc-root-dominance:
-    name: gc-root-dominance / suite result
-    needs:
-      - route
-      - gc-root-dominance__gc-root-dominance
-      - gc-root-dominance__gc-root-dominance-statepoints
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gc-root-dominance']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["gc-root-dominance__gc-root-dominance","gc-root-dominance__gc-root-dominance-statepoints"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  gc-parse-churn-gate__self-test-checker:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout repository (inline git)
-        shell: bash
-        env:
-          CHECKOUT_REF: ${{ github.sha }}
-          CHECKOUT_DEPTH: "1"
-          CHECKOUT_TOKEN: ${{ github.token }}
-          CHECKOUT_PERSIST_CREDENTIALS: "false"
-        run: |
-          set -euo pipefail
-          git init
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
-          if [[ "$CHECKOUT_DEPTH" == "0" ]]; then
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --force --tags origin
-            git checkout --force --detach "$CHECKOUT_REF"
-          else
-            git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
-            git checkout --force --detach FETCH_HEAD
-          fi
-          if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
-            git config http.https://github.com/.extraheader "$auth_header"
-          fi
-      - name: Self-test the verdict logic
-        run: python3 scripts/gc/gc_parse_churn_layout_check.py --self-test
-    needs:
-      - route
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gc-parse-churn-gate'] }}
-    env:
-      CARGO_TERM_COLOR: always
 
-    permissions:
-      contents: read
-      pull-requests: read
-    name: gc-parse-churn-gate / self-test-checker
-  gc-parse-churn-gate__gc-parse-churn-gate:
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gc-parse-churn-gate'] && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests')) }}
+  gc-parse-churn-gate:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'gc-parse-churn-gate')
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -1581,48 +1308,17 @@ jobs:
           if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
             git config http.https://github.com/.extraheader "$auth_header"
           fi
-      - name: Decide whether this change can affect the layout-state / parse-churn path
-        id: relevance
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          if [[ "$EVENT_NAME" != "pull_request" ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "Not a pull request; running the gate."
-            exit 0
-          fi
-          gh api "repos/$REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename' > changed.txt
-          # Deliberately broad, same rationale as gc-moving-witnesses.yml:
-          # anything under crates/ can move the collector or change how JSON
-          # parses, and the filter exists only to spare docs-only PRs a
-          # compiler build.
-          if grep -qE '^(crates/|scripts/gc/gc_parse_churn_layout_(gate\.sh|check\.py)$|tests/fixtures/scripts/gc_parse_churn_layout_state\.ts$|Cargo\.(toml|lock)$|\.github/workflows/(gc-parse-churn-gate|gc)\.yml$|scripts/ci/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)' changed.txt; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "Change touches a collector- or JSON-parse-relevant path; running the gate."
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "No relevant paths changed."
-          fi
       - name: Install Rust toolchain
-        if: steps.relevance.outputs.run == 'true'
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
       - uses: ./.github/actions/setup-llvm23
-        if: steps.relevance.outputs.run == 'true'
       - uses: ./.github/actions/perry-rust-cache
-        if: steps.relevance.outputs.run == 'true'
         with:
           key: gap-suite-build
       - name: Install clang
-        if: steps.relevance.outputs.run == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y clang
       - name: Build perry and the runtime archives
-        if: steps.relevance.outputs.run == 'true'
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C linker-features=-lld"
         run: |
@@ -1639,44 +1335,14 @@ jobs:
               || { echo "::error::target/release/$artifact was not produced"; exit 1; }
           done
       - name: Run the parse-then-churn layout-state gate
-        if: steps.relevance.outputs.run == 'true'
         run: scripts/gc/gc_parse_churn_layout_gate.sh target/release/perry
-    needs:
-      - route
     env:
       CARGO_TERM_COLOR: always
 
-    name: gc-parse-churn-gate / gc-parse-churn-gate
-  gc-parse-churn-gate:
-    name: gc-parse-churn-gate / suite result
-    needs:
-      - route
-      - gc-parse-churn-gate__self-test-checker
-      - gc-parse-churn-gate__gc-parse-churn-gate
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gc-parse-churn-gate']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["gc-parse-churn-gate__self-test-checker","gc-parse-churn-gate__gc-parse-churn-gate"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
-  gc-ptr-shape-off-witness__gc-ptr-shape-off-witness:
-    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gc-ptr-shape-off-witness'] && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests')) }}
+
+  gc-ptr-shape-off-witness:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'gc-ptr-shape-off-witness')
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -1705,54 +1371,21 @@ jobs:
           if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
             git config http.https://github.com/.extraheader "$auth_header"
           fi
-      - name: Decide whether this change can affect Ptr<Shape> lowering
-        id: relevance
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          if [[ "$EVENT_NAME" != "pull_request" ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "Not a pull request; running the witness."
-            exit 0
-          fi
-          gh api "repos/$REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename' > changed.txt
-          # Deliberately broad, same rationale as gc-moving-witnesses.yml:
-          # anything under crates/ can move what a scalar-replaced receiver's
-          # method-call lowering resolves to, not just the Ptr<Shape>
-          # collectors themselves — #6984's defect lived in
-          # lower_call/scalar_method.rs, three files away from ptr_shape.rs.
-          if grep -qE '^(crates/|scripts/gc/gc_repsel_matrix\.sh$|scripts/gc/gc_corpus_sources\.py$|tests/parity/.*/representation/|tests/parity/gc_repsel_|Cargo\.(toml|lock)$|\.node-version$|\.github/workflows/(gc-ptr-shape-off-witness|gc)\.yml$|scripts/ci/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)' changed.txt; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "Change touches representation-selection-relevant paths; running the witness."
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "No representation-selection-relevant paths changed."
-          fi
       - name: Install Rust toolchain
-        if: steps.relevance.outputs.run == 'true'
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
       - uses: ./.github/actions/setup-llvm23
-        if: steps.relevance.outputs.run == 'true'
       - uses: ./.github/actions/perry-rust-cache
-        if: steps.relevance.outputs.run == 'true'
         with:
           key: gap-suite-build
       - name: Install clang
-        if: steps.relevance.outputs.run == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y clang
       - name: Setup Node oracle
-        if: steps.relevance.outputs.run == 'true'
         uses: ./.github/actions/perry/actions/setup-node
         with:
           node-version-file: .node-version
       - name: Build perry and the runtime archives
-        if: steps.relevance.outputs.run == 'true'
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C linker-features=-lld"
         run: |
@@ -1770,7 +1403,6 @@ jobs:
               || { echo "::error::target/release/$artifact was not produced"; exit 1; }
           done
       - name: Run the PERRY_PTR_SHAPE_LOCALS=0 witness across the repsel corpus
-        if: steps.relevance.outputs.run == 'true'
         run: |
           ./scripts/gc/gc_repsel_matrix.sh \
             --no-build \
@@ -1778,15 +1410,13 @@ jobs:
             --filter /representation/ \
             --json gc-ptr-shape-off-witness.json
       - name: Upload the witness report
-        if: always() && steps.relevance.outputs.run == 'true'
+        if: always()
         uses: ./.github/actions/perry/actions/upload-artifact
         with:
           name: gc-ptr-shape-off-witness-${{ github.sha }}
           path: gc-ptr-shape-off-witness.json
           if-no-files-found: ignore
           retention-days: 30
-    needs:
-      - route
     env:
       CARGO_TERM_COLOR: always
   # scripts/gc/gc_repsel_matrix.sh deliberately does NOT set
@@ -1794,32 +1424,3 @@ jobs:
   # whether the linked runtime carries the `diagnostics` feature, which
   # changes the GC trace format the harness parses for its liveness evidence.
   # Setting it here from outside could silently turn every cell UNVER.
-
-    name: gc-ptr-shape-off-witness / gc-ptr-shape-off-witness
-  gc-ptr-shape-off-witness:
-    name: gc-ptr-shape-off-witness / suite result
-    needs:
-      - route
-      - gc-ptr-shape-off-witness__gc-ptr-shape-off-witness
-    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['gc-ptr-shape-off-witness']) }}
-    permissions: {}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      CHILD_JOB_IDS: '["gc-ptr-shape-off-witness__gc-ptr-shape-off-witness"]'
-      JOB_RESULTS: ${{ toJSON(needs) }}
-    steps:
-      - name: Check suite jobs
-        shell: bash
-        run: |-
-          python3 - <<'PY'
-          import json, os, sys
-          ids = json.loads(os.environ['CHILD_JOB_IDS'])
-          results = json.loads(os.environ['JOB_RESULTS'])
-          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
-                 if results.get(job, {}).get('result') not in {'success', 'skipped'}}
-          if bad:
-              print('Suite job failures:', json.dumps(bad, sort_keys=True), file=sys.stderr)
-              raise SystemExit(1)
-          print(f'{len(ids)} suite jobs completed or were intentionally skipped')
-          PY
