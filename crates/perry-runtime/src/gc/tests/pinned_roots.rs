@@ -8,7 +8,9 @@
 //! pinned parent is freed and its cell handed back: the read-back differs.
 
 use super::super::*;
-use super::support::{CopyingNurseryTestGuard, ptr_bits, reset_remembered_set};
+use super::support::{
+    CopyingNurseryTestGuard, full_collection_precise, ptr_bits, reset_remembered_set,
+};
 use crate::gc::pin::pinned_mark_sabotage;
 use crate::object::ObjectHeader;
 

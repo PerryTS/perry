@@ -248,5 +248,5 @@ fn the_arguments_of_a_traced_call_are_held() {
     };
     crate::gc::js_gc_collect();
     assert_eq!(args.len(), 1);
-    assert!(crate::gc::mark::heap_objects().contains(&argument));
+    assert!(crate::pheap::cell_of(argument).is_some());
 }
