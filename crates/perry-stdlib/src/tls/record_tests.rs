@@ -87,6 +87,15 @@ fn an_answer_that_can_still_come_keeps_the_id_of_its_client() {
 }
 
 #[test]
+fn a_callback_is_a_value_that_the_collector_follows() {
+    on_worker(|_| {
+        let closure = perry_runtime::value::js_nanbox_get_pointer(callbacks::answer_function(1));
+        let callback = JSValue::from_bits(callbacks::callback_value(closure).to_bits());
+        assert!(callback.is_pointer() && !callback.is_handle());
+    });
+}
+
+#[test]
 fn an_id_starts_without_the_listeners_of_its_last_owner() {
     on_worker(|_| {
         let id = thread_exit_probe::insert_server_for_test(0, 0);
@@ -126,13 +135,4 @@ fn a_retired_agent_drops_its_records() {
     for id in receive.recv().unwrap() {
         assert!(!crate::common::handle::handle_exists(id));
     }
-}
-
-#[test]
-fn a_callback_is_a_value_that_the_collector_follows() {
-    on_worker(|_| {
-        let closure = perry_runtime::value::js_nanbox_get_pointer(callbacks::answer_function(1));
-        let callback = JSValue::from_bits(callbacks::callback_value(closure).to_bits());
-        assert!(callback.is_pointer() && !callback.is_handle());
-    });
 }
