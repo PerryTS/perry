@@ -132,7 +132,20 @@ fn scan_into(module: &ast::Module, wrapper_lines: u32, uses: &mut BTreeSet<Stdli
     });
 }
 
+/// The builtin behind the generated module that a namespace import and
+/// `export *` of it read (`native_esm_namespace.rs` of the driver).
+fn generated_for(specifier: &str) -> Option<String> {
+    let name = specifier.rsplit(['/', '\\']).next()?;
+    let hex = name.strip_prefix("native-esm-")?.strip_suffix(".ts")?;
+    let bytes = (0..hex.len()).step_by(2);
+    let bytes = bytes.map(|at| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok());
+    String::from_utf8(bytes.collect::<Option<_>>()?).ok()
+}
+
 fn native_module(specifier: &str) -> Option<String> {
+    if let Some(module) = generated_for(specifier) {
+        return Some(module);
+    }
     let name = specifier.strip_prefix("node:").unwrap_or(specifier);
     let known = name != specifier
         || name.starts_with("bun:")
@@ -558,6 +571,27 @@ impl Uses<'_> {
                 Value::Loader | Value::LoaderMaker => self.add(COMPUTED, WHOLE, None, span),
                 Value::Global => {}
             }
+        }
+    }
+
+    /// Every name that `pattern` binds is read elsewhere.
+    fn escape_bound(&mut self, pattern: &ast::Pat) {
+        match pattern {
+            ast::Pat::Ident(name) => self.escape(self.names.bound(&name.to_id()), name.span),
+            ast::Pat::Assign(assign) => self.escape_bound(&assign.left),
+            ast::Pat::Object(object) => {
+                for prop in &object.props {
+                    match prop {
+                        ast::ObjectPatProp::KeyValue(prop) => self.escape_bound(&prop.value),
+                        ast::ObjectPatProp::Assign(name) => {
+                            self.escape(self.names.bound(&name.key.to_id()), name.key.span);
+                        }
+                        // `pattern` counts the whole source for these.
+                        ast::ObjectPatProp::Rest(_) => {}
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1019,9 +1053,7 @@ impl Visit for Uses<'_> {
         // Another module reads the binding.
         if let ast::Decl::Var(declaration) = &export.decl {
             for declarator in &declaration.decls {
-                if let ast::Pat::Ident(name) = &declarator.name {
-                    self.escape(self.names.bound(&name.to_id()), name.span);
-                }
+                self.escape_bound(&declarator.name);
             }
         }
         export.visit_children_with(self);
