@@ -547,6 +547,28 @@ pub(crate) fn late_candidates(m: &Model, tm: TmplId, tpl: &Template, ts: &[Tok])
     if !m.late_define_sabotage && m.defined_keys.get(&tm).is_some_and(|k| !k.is_empty()) {
         return Vec::new();
     }
+    // A store of several keys adds them in an order the layout knows only where the
+    // program spells each of them (a table of names). `o[prefix + i]`, which the
+    // solve meets with the first key and then with any key, and `o[k]` in a
+    // `for (k in p)` reserve no slot: a key added out of layout order costs more
+    // than one of no layout.
+    let mut unordered: FxHashSet<SiteId> = m
+        .any_writers
+        .get(&tm)
+        .into_iter()
+        .flat_map(|w| w.post.iter().map(|&(s, _)| s))
+        .collect();
+    let mut keys_of: FxHashMap<SiteId, (Atom, bool)> = FxHashMap::default();
+    for &a in ts.iter().filter_map(|t| m.field_keys.get(t)).flatten() {
+        let spelled = m.str_literals.contains_key(&a);
+        for &s in m.writers.get(&(tm, a)).iter().flat_map(|w| &w.post) {
+            let (first, all_spelled) = keys_of.entry(s).or_insert((a, spelled));
+            *all_spelled &= spelled;
+            if *first != a && !*all_spelled {
+                unordered.insert(s);
+            }
+        }
+    }
     let mut out: Vec<(SiteId, NodeId, &str, Atom)> = Vec::new();
     for t in ts {
         let Some(fk) = m.field_keys.get(t) else {
@@ -568,11 +590,11 @@ pub(crate) fn late_candidates(m: &Model, tm: TmplId, tpl: &Template, ts: &[Tok])
             {
                 continue;
             }
-            let Some(first) = m
+            let first = m
                 .writers
                 .get(&(tm, a))
-                .and_then(|w| w.post.iter().next().copied())
-            else {
+                .and_then(|w| w.post.iter().copied().find(|s| !unordered.contains(s)));
+            let Some(first) = first else {
                 continue;
             };
             let spelled = m.str_literals.get(&a).copied().unwrap_or(NO_NODE);

@@ -1,0 +1,1 @@
+`Object.assign` copies a plain object by its layout, as an object spread does, instead of storing each key by name. Copies of 8 keys into a new `{}` take about half the instructions; a copy that is frozen right away takes about a tenth.
