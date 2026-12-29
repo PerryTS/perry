@@ -448,15 +448,16 @@ fn forwarded_array_stub_propagates_liveness_to_grown_array() {
     // for; the new default's behaviour is asserted by the probe matrix.
     let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
     let _guard = CopyingNurseryTestGuard::new(1);
-    let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     reset_old_reclaim_pressure();
 
     let arr = crate::array::js_array_alloc(4);
     let pre_growth = arr as usize;
+    let mut grown = arr;
     // Push past capacity: js_array_grow reallocates and installs the
     // forwarding stub at `pre_growth`.
     for i in 0..64 {
-        crate::array::js_array_push(
+        grown = crate::array::js_array_push(
             pre_growth as *mut crate::array::ArrayHeader,
             crate::JSValue::number(i as f64),
         );
@@ -470,10 +471,15 @@ fn forwarded_array_stub_propagates_liveness_to_grown_array() {
     // The stale pre-growth pointer is the ONLY root.
     js_shadow_slot_set(0, ptr_bits(pre_growth));
 
-    trigger_guard.make_arena_trigger_due();
-    gc_check_trigger();
-    let completed = complete_budgeted_gc_cycle();
-    assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
+    assert_ne!(
+        grown as usize, pre_growth,
+        "premise: the array grew elsewhere"
+    );
+    full_collection_precise();
+    assert!(
+        collection_reached(grown as usize),
+        "the grown array is reached through the stub alone"
+    );
 
     // Reads through the stale pointer must still see the full array.
     let live = pre_growth as *const crate::array::ArrayHeader;
