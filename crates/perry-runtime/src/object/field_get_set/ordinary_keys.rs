@@ -214,12 +214,12 @@ pub(super) fn for_in_keys_of_value(
         if let Some(keys) = unsafe { keys_in_place(receiver, receiver_record) } {
             return Some(keys);
         }
-        // DYNP2 R3: a positional record that is not plain keeps its keys in
-        // place under the loop's mask (out of line: the plain path above is
-        // the layout fact alone).
-        use crate::object::shapes::shapes_store::{EF_KEYS, EF_SLOTS};
+        // DYNP2 R3: a record that is not plain keeps its keys in place under
+        // the loop's mask (out of line: the plain path above is the layout
+        // fact alone).
+        use crate::object::shapes::shapes_store::EF_KEYS;
         if !mask_out.is_null()
-            && receiver_record.enum_facts() & (EF_KEYS | EF_SLOTS) == EF_KEYS | EF_SLOTS
+            && receiver_record.enum_facts() & EF_KEYS != 0
             && let Some(keys) = unsafe { keys_in_place_masked(receiver, receiver_record, mask_out) }
         {
             return Some(keys);
@@ -412,9 +412,10 @@ fn slots_fact(facts: u8, record: crate::object::shapes::ShapeRecordRef) -> u64 {
     }
 }
 
-/// [`keys_in_place`] of a positional record that is not plain (DYNP2 R3):
-/// `EF_SLOTS` (key position `p < n` is inline slot `p`), at most
-/// [`MASK_KEYS`] keys, some of them non-enumerable or optional. The keys are
+/// [`keys_in_place`] of an `EF_KEYS` record that is not plain (DYNP2 R3): at
+/// most [`MASK_KEYS`] keys, some of them non-enumerable or optional, each in
+/// the slot its attribute word names (its position without one, as in every
+/// `EF_SLOTS` record; #14976). The keys are
 /// `K0` in place under a masked fact ([`FACT_MASKED`]); the loop's mask,
 /// written to `mask_out`, has bit `p` set when key `p` is an own enumerable
 /// present key now ([`positional_keeps`]), so the loop visits exactly the
@@ -429,9 +430,9 @@ unsafe fn keys_in_place_masked(
     record: crate::object::shapes::ShapeRecordRef,
     mask_out: *mut i64,
 ) -> Option<(*mut ArrayHeader, u64, u32)> {
-    use crate::object::shapes::shapes_store::{EF_ALL_ENUM, EF_KEYS, EF_SLOTS};
+    use crate::object::shapes::shapes_store::{EF_ALL_ENUM, EF_KEYS};
     let facts = record.enum_facts();
-    if facts & (EF_KEYS | EF_SLOTS) != EF_KEYS | EF_SLOTS || !table_of_object(obj).is_null() {
+    if facts & EF_KEYS == 0 || !table_of_object(obj).is_null() {
         return None;
     }
     let word = (*obj).parent_class_id;
@@ -466,8 +467,8 @@ unsafe fn keys_in_place_masked(
     ))
 }
 
-/// The keep rule of a positional record's keys (DYNP2 R3/R5): an `EF_KEYS`
-/// record with `EF_SLOTS`, so key position `p` lives in inline slot `p`.
+/// The keep rule of a record's keys (DYNP2 R3/R5): an `EF_KEYS` record, whose
+/// key position `p` lives in the slot its attribute word names, else in slot `p`.
 /// Position `p` is an own enumerable key of the object now when its key is a
 /// string, its entry is not non-enumerable, and, for an optional entry of a
 /// record with holes, its slot does not hold the hole (`own_slot_hidden`).
@@ -483,8 +484,8 @@ struct PositionalKeep {
 
 impl PositionalKeep {
     /// # Safety
-    /// `obj` is a live object whose record `record` has `EF_KEYS | EF_SLOTS`
-    /// and whose key list is `k0`.
+    /// `obj` is a live object whose record `record` has `EF_KEYS` and whose key
+    /// list is `k0`.
     #[inline(always)]
     unsafe fn of(
         obj: *const ObjectHeader,
@@ -516,15 +517,16 @@ impl PositionalKeep {
         if !crate::value::is_string_bits(key) {
             return false;
         }
-        let entry = if (p as usize) < self.word_count {
-            *self.words.add(p as usize) as u8
+        let (entry, slot) = if (p as usize) < self.word_count {
+            let word = *self.words.add(p as usize);
+            (word as u8, ka::slot_of_word(word, p))
         } else {
-            0
+            (0, p)
         };
         entry & ka::ENTRY_NON_ENUMERABLE == 0
             && !(self.holes
                 && entry & ka::ENTRY_OPTIONAL != 0
-                && crate::object::key_view::slot_holds_hole_within(self.obj, p, self.cap))
+                && crate::object::key_view::slot_holds_hole_within(self.obj, slot, self.cap))
     }
 }
 
