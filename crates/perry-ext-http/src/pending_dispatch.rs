@@ -175,7 +175,7 @@ pub unsafe extern "C" fn js_http_process_pending() -> i32 {
                 let close_due =
                     get_handle::<ClientRequestHandle>(request_handle).is_some_and(|r| r.close_due);
                 if terminal && !close_due {
-                    js_async_hooks_provider_destroy(async_id);
+                    destroy_request_provider(request_handle, async_id);
                 }
             }
             // Last native step of a terminal path: the exchange is finished.
