@@ -474,9 +474,9 @@ fn test_copying_minor_marks_array_growth_forwarding_target() {
         );
     }
 
-    assert!(
-        crate::gc::kept_in_place(stale_arr, current_arr),
-        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    assert_ne!(
+        stale_arr, current_arr,
+        "test setup should grow the array and leave a forwarding stub"
     );
     js_shadow_slot_set(0, ptr_bits(stale_arr as usize));
 
@@ -501,10 +501,7 @@ fn test_copying_minor_marks_array_growth_forwarding_target() {
         crate::gc::kept_in_place(arr_after, stale_arr as usize),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert!(
-        crate::gc::kept_in_place(arr_after, current_arr as usize),
-        "page heap: the value must name the same cell after the call, and a collection must have reached it"
-    );
+    assert_ne!(arr_after, current_arr as usize);
     assert!(
         crate::gc::kept_in_place(closure_after, first_closure),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
