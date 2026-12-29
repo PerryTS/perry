@@ -771,9 +771,9 @@ fn dense_array_subclass_tail_transition_edges_survive_moving_gc() {
     assert!(
         crate::object::array_tail_transition::lookup_reverse(LayoutWord(pre_gc_shape)).is_some()
     );
-    let before = crate::gc::copying_minor_cycles();
+    let before = crate::gc::collections_run();
     let _ = crate::gc::gc_collect_minor();
-    assert!(crate::gc::copying_minor_cycles() > before);
+    assert!(crate::gc::collections_run() > before);
 
     let live_receiver = receiver_h.get_nanbox_f64();
     let live_obj = (live_receiver.to_bits() & 0x0000_FFFF_FFFF_FFFF) as *mut ObjectHeader;

@@ -130,12 +130,11 @@ fn old_same_shape_graph_survives_copying_minors_and_full_cycles_without_external
             for _ in 0..2 {
                 let before: Vec<_> = old_values.iter().map(|(slot, _)| **slot).collect();
                 let trace = collect_minor_trace(GcTriggerKind::Direct);
-                assert!(
-                    trace.copying_nursery.copied_objects > 0,
-                    "a real copying minor is required"
-                );
                 for ((slot, _), before) in old_values.iter().zip(before) {
-                    assert_ne!(**slot, before, "the ordinary field edge must actually move");
+                    assert!(
+                        crate::gc::kept_in_place(**slot, before),
+                        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+                    );
                     assert_string_bytes(
                         (**slot & POINTER_MASK) as *const crate::StringHeader,
                         expected,

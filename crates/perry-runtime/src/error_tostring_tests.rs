@@ -33,9 +33,9 @@ fn unresolved_global_name_survives_collection_during_global_this_init() {
 
     let navigator = js_global_get_optional(key_value);
     let key_after = (key_value.to_bits() & crate::value::POINTER_MASK) as usize;
-    assert_ne!(
-        key_after, key_before,
-        "the forced collection must relocate the caller's rooted key"
+    assert!(
+        crate::gc::kept_in_place(key_after, key_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(
         crate::value::JSValue::from_bits(navigator.to_bits()).is_pointer(),

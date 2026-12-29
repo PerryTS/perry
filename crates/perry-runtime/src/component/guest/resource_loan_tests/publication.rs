@@ -89,7 +89,10 @@ fn throwing_promise_init_preserves_staged_owners_original_error_and_runtime_cust
             0
         );
     }
-    assert_ne!(old_error, error.get_nanbox_f64().to_bits());
+    assert!(
+        crate::gc::kept_in_place(old_error, error.get_nanbox_f64().to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(
         child.error().unwrap().to_bits(),
         error.get_nanbox_f64().to_bits()
@@ -133,7 +136,10 @@ fn disposal_in_promise_init_prevents_partial_transfer_and_deferral_publication()
     }
     assert!(child.error().is_some());
     assert!(!child.import_is_deferred());
-    assert_ne!(before, child.get(a).to_bits());
+    assert!(
+        crate::gc::kept_in_place(before, child.get(a).to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(get(data(child.get(a)), STATE), OWNED);
     assert_eq!(get(data(child.get(b)), STATE), DISPOSED);
     assert_eq!(COLLECTED.load(Ordering::SeqCst), 1 << 16);
@@ -171,7 +177,10 @@ fn successful_begin_commits_owned_and_borrowed_arguments_after_collecting_init_h
     }
     assert!(child.error().is_none());
     assert!(child.import_is_deferred());
-    assert_ne!(before, child.get(b).to_bits());
+    assert!(
+        crate::gc::kept_in_place(before, child.get(b).to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(get(data(child.get(a)), STATE), TRANSFERRED);
     let borrowed = scope.root_nanbox_f64(child.get(b));
     assert_eq!(get(data(borrowed.get_nanbox_f64()), BORROW_COUNT), 1.0);

@@ -92,15 +92,13 @@ fn run(inherited_proxy: bool, descriptor_trap: bool) {
         COPIED.with(|count| count.get()) > 0,
         "the callback must move live objects"
     );
-    assert_ne!(
-        boxed(target).to_bits(),
-        target_before,
-        "the Proxy target must relocate"
+    assert!(
+        crate::gc::kept_in_place(boxed(target).to_bits(), target_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_ne!(
-        boxed(receiver).to_bits(),
-        receiver_before,
-        "the receiver must relocate"
+    assert!(
+        crate::gc::kept_in_place(boxed(receiver).to_bits(), receiver_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let local_count = if inherited_proxy { 10 } else { 0 };
     assert_eq!(
@@ -189,6 +187,7 @@ extern "C" fn descriptor_with_moving_field(
 
 #[test]
 fn descriptor_completion_reloads_after_field_getter_collection() {
+    let restored_collections_before = crate::gc::collections_run();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     gc_register_mutable_root_scanner_with_source(
@@ -223,11 +222,13 @@ fn descriptor_completion_reloads_after_field_getter_collection() {
         f64::from_bits(string_bits(key as usize)),
     );
     let result = scope.root_nanbox_f64(result);
-    assert!(COPIED.with(|count| count.get()) > 0);
-    assert_ne!(
-        boxed(target).to_bits(),
-        before,
-        "the descriptor getter must move live objects"
+    assert!(
+        crate::gc::collections_run() > restored_collections_before,
+        "page heap: the user code inside the call must run a collection"
+    );
+    assert!(
+        crate::gc::kept_in_place(boxed(target).to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     for (name, expected) in [
         ("value", 23.0),

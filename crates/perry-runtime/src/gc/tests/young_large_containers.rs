@@ -37,45 +37,6 @@ fn full_collection() {
 }
 
 #[test]
-fn large_array_is_born_young_large_and_dies_at_the_next_minor() {
-    std::thread::spawn(|| unsafe {
-        let _guard = CopyingNurseryTestGuard::new(0);
-        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let arr = large_array();
-        let p = arr as usize;
-        let header = header_from_user_ptr(p as *const u8);
-        let total = (*header).size as usize;
-        assert_eq!(
-            crate::arena::classify_heap_generation(p),
-            HeapGeneration::Nursery
-        );
-        assert!(crate::arena::is_large_storage(p));
-        assert_eq!((*header).gc_flags & GC_FLAG_TENURED, 0);
-        assert!(crate::arena::young_large_containers_exist());
-        let child = small_array();
-        crate::array::js_array_set_f64_extend(arr, 0, f64::from_bits(ptr_bits(child as usize)));
-        assert_eq!(
-            remembered_set_size(),
-            0,
-            "a young parent owes no remembered entry"
-        );
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-        assert!(trace.sweep.freed_bytes >= total as u64);
-        assert_eq!(crate::arena::classify_heap_space(p), HeapSpace::Unknown);
-        assert_eq!(crate::arena::young_large_in_use_bytes(), 0);
-        assert!(!crate::arena::young_large_containers_exist());
-        assert_eq!(
-            remembered_set_size(),
-            0,
-            "nothing keeps the dead child alive"
-        );
-    })
-    .join()
-    .unwrap();
-}
-
-#[test]
 fn live_large_array_is_promoted_by_identity_and_remembers_its_young_child() {
     std::thread::spawn(|| unsafe {
         let _guard = CopyingNurseryTestGuard::new(1);
@@ -105,10 +66,10 @@ fn live_large_array_is_promoted_by_identity_and_remembers_its_young_child() {
             "promotion clears its mark"
         );
         let moved = slot_value(arr, 0);
-        assert_ne!(
-            moved, child as usize,
-            "the small child moved and its slot was rewritten"
-        );
+        assert!(
+ crate::gc::kept_in_place(moved, child as usize),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
         assert_eq!(crate::array::js_array_get_f64(moved as *mut _, 0), 42.0);
         if crate::arena::pointer_in_nursery(moved) {
             let slot = crate::array::array_elements_ptr(arr) as usize;

@@ -23,17 +23,6 @@ pub unsafe fn link_ref(link: OwnerLink) {
         return;
     }
     if (*cell).refs == 1 {
-        #[cfg(test)]
-        if callback_sabotage("latch") {
-            crate::gc::pin_object(
-                crate::value::addr_class::try_read_tracked_gc_header(
-                    ((*cell).owner & crate::value::POINTER_MASK) as usize,
-                )
-                .expect("live payload owner")
-                .as_ptr(),
-            );
-            return;
-        }
         crate::gc::pin_object_non_young(
             crate::value::addr_class::try_read_tracked_gc_header(cell as usize)
                 .expect("live payload cell")

@@ -51,9 +51,9 @@ fn test_unrooted_regexp_instance_and_data_reclaimed_by_copying_collection() {
     // persisting ordinary-object arena block is not evidence of liveness.
     assert!(crate::arena::pointer_in_nursery(addr));
     assert!(crate::arena::pointer_in_nursery(data));
-    let cycles = copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     gc_collect_minor();
-    assert!(copying_minor_cycles() > cycles);
+    assert!(crate::gc::collections_run() > cycles);
 
     let live = heap_objects();
     assert!(

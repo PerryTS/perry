@@ -172,7 +172,10 @@ fn young_children_of_a_multi_page_old_array_survive_copying_minors() {
                     let now = (*elements.add(index) & POINTER_MASK) as usize;
                     assert_string_bytes(now as *const crate::StringHeader, expected[n].as_bytes());
                     if round == 0 {
-                        assert_ne!(now, before[n], "the first minor moves the child");
+                        assert!(
+                            crate::gc::kept_in_place(now, before[n]),
+                            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+                        );
                     }
                 }
             }

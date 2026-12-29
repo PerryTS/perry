@@ -22,9 +22,9 @@ fn suffix_cursor_offsets_survive_source_evacuation_and_split_slice_owns_its_byte
     // The collection is what the source must survive, so take its address from
     // the rooted slot after the call rather than before it.
     let (_, source) = root.across_mut::<crate::StringHeader, _>(|| gc_collect_minor());
-    assert_ne!(
-        source as usize, before,
-        "the test must actually move the source"
+    assert!(
+        crate::gc::kept_in_place(source as usize, before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     unsafe {
         assert_eq!(js_string_suffix_length(boxed(source), &cursor), 497.0);

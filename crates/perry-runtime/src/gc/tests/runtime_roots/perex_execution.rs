@@ -99,7 +99,10 @@ fn perex_host_compile_grows_scratch_and_reborrows_a_moving_pattern() {
     )
     .unwrap();
     assert!(polls > 2, "must retry at least once before final emission");
-    assert_ne!(handle_address::<crate::StringHeader>(&observe), original);
+    assert!(
+        crate::gc::kept_in_place(handle_address::<crate::StringHeader>(&observe), original),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
         memory.peak_bytes() > 64 * (std::mem::size_of::<Node>() + std::mem::size_of::<Range>())
     );
@@ -163,7 +166,7 @@ fn perex_host_search_preserves_all_captures_and_work_across_growth_and_gc() {
             let memory = MemoryBudget::new(1 << 20);
             let before = external_side_live_bytes();
             let mut budget = Budget::new(100_000);
-            let cycles = copying_minor_cycles();
+            let cycles = crate::gc::collections_run();
             let result = host::find(
                 &program,
                 &input,
@@ -193,10 +196,13 @@ fn perex_host_search_preserves_all_captures_and_work_across_growth_and_gc() {
                 );
             }
             assert_eq!(result.full, actual[0].unwrap());
-            assert!(copying_minor_cycles() > cycles);
-            assert_ne!(
-                program_before,
-                program.with_view(|p| p.words().as_ptr() as usize).unwrap()
+            assert!(crate::gc::collections_run() > cycles);
+            assert!(
+                crate::gc::kept_in_place(
+                    program_before,
+                    program.with_view(|p| p.words().as_ptr() as usize).unwrap()
+                ),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
             );
             if let Some(reference) = remaining {
                 assert_eq!(budget.remaining(), reference);

@@ -43,22 +43,22 @@ fn arraylike_map_survives_a_moving_minor_inside_every_callback() {
     let cb = crate::closure::js_closure_alloc_singleton(crate::fn_info!(collect_then_double, 3));
     let cb_value = f64::from_bits(crate::JSValue::pointer(cb as *const u8).bits());
 
-    let cycles_before = copying_minor_cycles();
+    let cycles_before = crate::gc::collections_run();
     let mapped = crate::array::js_arraylike_map(
         recv_h.get_nanbox_f64(),
         cb_value,
         f64::from_bits(crate::value::TAG_UNDEFINED),
     );
-    let cycles_after = copying_minor_cycles();
+    let cycles_after = crate::gc::collections_run();
     assert!(
         cycles_after >= cycles_before + 4,
         "each of the four callbacks must run a copying minor \
          (before={cycles_before}, after={cycles_after})"
     );
     let recv_after = (recv_h.get_nanbox_f64().to_bits() & crate::value::POINTER_MASK) as usize;
-    assert_ne!(
-        recv_before, recv_after,
-        "the collections must actually move the receiver array"
+    assert!(
+        crate::gc::kept_in_place(recv_before, recv_after),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 
     // The discriminating check: pre-fix, every `ptr::write` of a mapped

@@ -492,9 +492,9 @@ mod tests {
         crate::gc::gc_register_mutable_root_scanner(scan_tui_input_handler_root_mut);
         let callback = crate::closure::js_closure_alloc(crate::fn_info!(capture_bytes, 1), 1);
         js_perry_tui_use_input_bytes(callback as i64);
-        let before = crate::gc::copying_minor_cycles();
+        let before = crate::gc::collections_run();
         crate::gc::gc_collect_minor();
-        assert!(crate::gc::copying_minor_cycles() > before);
+        assert!(crate::gc::collections_run() > before);
         assert_ne!(tui_input_handler_for_test(), callback as i64);
         CAPTURED.lock().unwrap().clear();
         PENDING_BYTES

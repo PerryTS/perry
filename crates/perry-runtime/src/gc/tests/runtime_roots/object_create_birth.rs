@@ -34,7 +34,10 @@ fn object_create_refreshes_its_prototype_when_birth_allocation_moves_it() {
     triggers.make_arena_trigger_due();
     let born = crate::object::js_object_create(f64::from_bits(ptr_bits(before)));
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(moved, before, "the prototype must move inside the birth");
+    assert!(
+        crate::gc::kept_in_place(moved, before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let obj = crate::value::js_nanbox_get_pointer(born) as *mut crate::ObjectHeader;
     assert!(
         unsafe { (*obj).meta }.is_null(),
@@ -61,7 +64,10 @@ fn object_create_refreshes_its_prototype_when_birth_allocation_moves_it() {
     js_shadow_slot_set(0, born.to_bits());
     let _ = gc_collect_minor();
     let owner = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(owner, obj as usize, "the newborn must move");
+    assert!(
+        crate::gc::kept_in_place(owner, obj as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let linked = crate::object::prototype_chain::object_static_prototype(owner).unwrap();
     assert_eq!(
         linked,
@@ -98,10 +104,9 @@ fn object_create_retains_its_descriptor_bag_across_birth_collection() {
         f64::from_bits(ptr_bits(proto as usize)),
         f64::from_bits(ptr_bits(bag as usize)),
     );
-    assert_ne!(
-        js_shadow_slot_get(0),
-        ptr_bits(proto as usize),
-        "a copying collection must land inside the birth"
+    assert!(
+        crate::gc::kept_in_place(js_shadow_slot_get(0), ptr_bits(proto as usize)),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let scope = RuntimeHandleScope::new();
     let result = scope.root_nanbox_f64(result);

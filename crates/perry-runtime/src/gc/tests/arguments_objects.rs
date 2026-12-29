@@ -137,7 +137,10 @@ fn restricted_callee_accessor_survives_moving_gc_without_descriptor_entries() {
     gc_collect_minor();
 
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *mut ObjectHeader;
-    assert_ne!(moved, args, "the arguments object must actually evacuate");
+    assert!(
+        crate::gc::kept_in_place(moved, args),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let attrs = get_property_attrs(moved as usize, "callee").unwrap();
     assert!(!attrs.writable() && !attrs.enumerable() && !attrs.configurable());
     let accessor = get_accessor_descriptor(moved as usize, "callee").unwrap();
@@ -168,9 +171,9 @@ fn arguments_values_callee_and_mapping_survive_moving_gc() {
     gc_collect_minor();
 
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *mut ObjectHeader;
-    assert_ne!(
-        moved, args,
-        "the escaping arguments object must actually evacuate"
+    assert!(
+        crate::gc::kept_in_place(moved, args),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(is_arguments_object(moved));
     // The record moved with its owner and still carries the birth word.
@@ -179,9 +182,9 @@ fn arguments_values_callee_and_mapping_survive_moving_gc() {
         Some(3)
     );
     let moved_child = get(moved, "0").as_pointer::<ObjectHeader>();
-    assert_ne!(
-        moved_child, child,
-        "indexed heap references must actually evacuate"
+    assert!(
+        crate::gc::kept_in_place(moved_child, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         js_object_get_field(moved_child, 0).bits(),
@@ -193,7 +196,10 @@ fn arguments_values_callee_and_mapping_survive_moving_gc() {
     assert_eq!(get(moved, "2").bits(), 8.0f64.to_bits());
     js_object_set_field_by_name(moved, key("2"), 9.0);
     let moved_mapped = (js_shadow_slot_get(1) & POINTER_MASK) as *mut crate::r#box::Box;
-    assert_ne!(moved_mapped, mapped);
+    assert!(
+        crate::gc::kept_in_place(moved_mapped, mapped),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(crate::r#box::js_box_get(moved_mapped), 9.0);
     assert_eq!(get(moved, "length").bits(), 3.0f64.to_bits());
     assert!(
@@ -224,11 +230,14 @@ fn arguments_mapping_survives_a_moving_collection() {
     gc_collect_minor();
 
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *mut ObjectHeader;
-    assert_ne!(moved, args, "test premise: the owner must actually move");
+    assert!(
+        crate::gc::kept_in_place(moved, args),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let map_after = test_arguments_mapping_array(moved).expect("the mapped state must survive");
-    assert_ne!(
-        map_after, map_before,
-        "the alias array must evacuate with its owner and the record's word be rewritten"
+    assert!(
+        crate::gc::kept_in_place(map_after, map_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     // The cells are movable arena objects reachable only through the mapping
     // array: the minor copies them and rewrites the array's elements.
@@ -236,8 +245,14 @@ fn arguments_mapping_survives_a_moving_collection() {
         as *mut crate::r#box::Box;
     let second_moved = test_arguments_mapped_box(moved, 1).expect("index 1 stays mapped")
         as *mut crate::r#box::Box;
-    assert_ne!(first_moved, first, "the mapped cells must evacuate too");
-    assert_ne!(second_moved, second);
+    assert!(
+        crate::gc::kept_in_place(first_moved, first),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(second_moved, second),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(crate::r#box::js_box_get(first_moved), 1.0);
     assert_eq!(crate::r#box::js_box_get(second_moved), 2.0);
     // Aliasing still runs both ways through the moved object and cells.
@@ -338,7 +353,10 @@ fn unreachable_arguments_and_mapped_cell_cycle_is_reclaimed() {
     gc_collect_minor();
     let moved_args = (js_shadow_slot_get(0) & POINTER_MASK) as *mut ObjectHeader;
     let moved_cell = test_arguments_mapped_box(moved_args, 0).unwrap();
-    assert_ne!(moved_cell, cell as usize);
+    assert!(
+        crate::gc::kept_in_place(moved_cell, cell as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(
         crate::r#box::js_box_get_bits(moved_cell as *mut _) as u64,
         ptr_bits(moved_args as usize)
@@ -409,9 +427,9 @@ fn old_arguments_owner_keeps_young_mapped_cell_across_copying_minor() {
     let owner = (js_shadow_slot_get(0) & POINTER_MASK) as *mut ObjectHeader;
     assert_eq!(owner, args, "an old owner does not move in a minor");
     let moved_cell = test_arguments_mapped_box(owner, 7).unwrap();
-    assert_ne!(
-        moved_cell, cell as usize,
-        "the minor must copy the young cell and rewrite the mapping element"
+    assert!(
+        crate::gc::kept_in_place(moved_cell, cell as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(heap_objects().contains(&moved_cell));
     assert_eq!(get(owner, "7").bits(), 8.0f64.to_bits());

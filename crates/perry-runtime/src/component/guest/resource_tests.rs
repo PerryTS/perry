@@ -154,10 +154,9 @@ fn staged_resource_owners_and_borrows_survive_actual_moving_gc() {
     frame.guard(|f| lower(f, slot, 4, true, false));
     let before = frame.get(slot).to_bits();
     crate::gc::gc_collect_minor();
-    assert_ne!(
-        before,
-        frame.get(slot).to_bits(),
-        "resource wrapper must move"
+    assert!(
+        crate::gc::kept_in_place(before, frame.get(slot).to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     frame.guard(commit);
     assert!(frame.error().is_none());
@@ -282,10 +281,9 @@ fn exported_payload_survives_transfer_and_gc_then_is_destroyed_exactly_once() {
     };
     crate::gc::gc_collect_minor();
     let value = payload::js_component_resource_value(9.0, frame.get(borrowed));
-    assert_ne!(
-        value.to_bits(),
-        before,
-        "exported payload must actually move"
+    assert!(
+        crate::gc::kept_in_place(value.to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(string(field(value, b"label")), "rooted payload 🌍");
     drop(frame);

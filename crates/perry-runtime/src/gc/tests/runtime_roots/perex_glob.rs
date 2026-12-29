@@ -66,7 +66,10 @@ fn perex_glob_borrows_native_text_and_relocates_its_gc_program() {
             .unwrap()
     );
     assert!(polls > 2);
-    assert_ne!(program.program_words_address(), before);
+    assert!(
+        crate::gc::kept_in_place(program.program_words_address(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(
         subject
             .with_view(|s| s.ascii_bytes().unwrap().as_ptr())
@@ -213,7 +216,10 @@ fn perex_glob_filesystem_callbacks_reenter_collect_and_throw_without_lost_roots(
         bytes(result.with_const_ptr(|result| crate::array::js_array_get_f64(result, 0))),
         b"keep.txt"
     );
-    assert_ne!(callback.get_nanbox_f64().to_bits(), before);
+    assert!(
+        crate::gc::kept_in_place(callback.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(external_side_live_bytes(), live);
 
     let callback = scope.root_nanbox_f64(js_nanbox_pointer(crate::closure::js_closure_alloc(

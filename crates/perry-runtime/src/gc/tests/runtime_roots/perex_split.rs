@@ -805,7 +805,10 @@ fn perex_split_custom_exec_capture_values_reentrancy_and_limit_short_circuit() {
         input.get_nanbox_f64(),
         -1.0,
     )));
-    assert_ne!(before, input.get_nanbox_f64().to_bits());
+    assert!(
+        crate::gc::kept_in_place(before, input.get_nanbox_f64().to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(get(&out, b"length"), 4.0);
     assert_eq!(bytes(item(&out, 0)), b"a");
     assert_eq!(item(&out, 1).to_bits(), capture.get_nanbox_f64().to_bits());
@@ -834,6 +837,7 @@ extern "C" fn throwing_hook(
     gc_collect_minor();
     crate::exception::test_throw(984.0)
 }
+
 #[test]
 fn perex_split_collecting_throw_releases_native_arguments() {
     let _guard = CopyingNurseryTestGuard::new(0);
@@ -858,7 +862,10 @@ fn perex_split_collecting_throw_releases_native_arguments() {
     assert_eq!(error, 984.0);
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
     assert_eq!(external_side_live_bytes(), live);
-    assert_ne!(previous.get_nanbox_f64().to_bits(), before);
+    assert!(
+        crate::gc::kept_in_place(previous.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
 }
 
 #[test]
@@ -941,7 +948,10 @@ fn perex_split_raw_copy_reacquires_moved_storage_and_cleans_up_partial_output() 
         });
     }
     assert!(polls > 20);
-    assert_ne!(handle_address::<crate::StringHeader>(&input), before);
+    assert!(
+        crate::gc::kept_in_place(handle_address::<crate::StringHeader>(&input), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
     assert_eq!(external_side_live_bytes(), live);
     // 242 polls finish measurement; this cancellation occurs while a rooted,
@@ -1291,9 +1301,9 @@ fn perex_split_short_ascii_captures_are_inline_and_survive_collection() {
         assert!(crate::value::JSValue::from_bits(item(&out, index).to_bits()).is_short_string());
     }
     assert!(crate::value::JSValue::from_bits(item(&out, 6).to_bits()).is_string());
-    let cycles = copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     gc_collect_minor();
-    assert!(copying_minor_cycles() > cycles);
+    assert!(crate::gc::collections_run() > cycles);
     check(
         &out,
         &[

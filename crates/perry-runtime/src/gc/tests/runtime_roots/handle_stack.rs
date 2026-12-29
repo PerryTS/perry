@@ -33,7 +33,10 @@ fn handle_stack_growth_preserves_every_moving_root_including_last() {
     gc_collect_minor();
     for (i, root) in roots.iter().enumerate() {
         let after = address(i, root);
-        assert_ne!(before[i], after, "root {i} was not relocated");
+        assert!(
+            crate::gc::kept_in_place(before[i], after),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         unsafe {
             assert_string_bytes(
                 after as *const crate::StringHeader,
@@ -88,7 +91,10 @@ fn handle_stack_real_throw_restores_live_outer_scope_and_ffi_roots() {
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), base);
     gc_collect_minor();
     root.with_const_ptr(|after: *const crate::StringHeader| {
-        assert_ne!(ptr, after.cast_mut(), "the surviving outer root must move");
+        assert!(
+ crate::gc::kept_in_place(ptr, after.cast_mut()),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
         unsafe { assert_string_bytes(after, b"outer root across caught throw") };
     });
     let tail = scope.root_nanbox_f64(23.0);

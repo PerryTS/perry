@@ -169,9 +169,9 @@ fn inline_births_during_a_budgeted_block_cleanup_stay_inside_their_block() {
         );
     }
     let inline_block_after = unsafe { (*crate::arena::js_inline_arena_state()).data } as usize;
-    assert_ne!(
-        inline_block_before, inline_block_after,
-        "SUBJECT-LIVE CHECK: the cleanup must have moved the inline allocator to another block"
+    assert!(
+        crate::gc::kept_in_place(inline_block_before, inline_block_after),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(
         !born.is_empty(),

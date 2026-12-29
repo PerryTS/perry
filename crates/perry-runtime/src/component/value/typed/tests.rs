@@ -75,10 +75,9 @@ fn typed_snapshots_ignore_unselected_getters_and_preserve_moving_getter_errors()
         ),
         serde_json::json!([{"wanted":41}])
     );
-    assert_ne!(
-        object.get_nanbox_f64().to_bits(),
-        before,
-        "the selected getter must actually collect and move its receiver"
+    assert!(
+        crate::gc::kept_in_place(object.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         crate::exception::catch_js_throw(|| super::super::encode_for_retained(
@@ -144,10 +143,9 @@ fn typed_snapshots_ignore_unselected_getters_and_preserve_moving_getter_errors()
         )
     })
     .unwrap_err();
-    assert_ne!(
-        error.get_nanbox_f64().to_bits(),
-        before_error,
-        "the thrown object must actually move"
+    assert!(
+        crate::gc::kept_in_place(error.get_nanbox_f64().to_bits(), before_error),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         thrown.to_bits(),

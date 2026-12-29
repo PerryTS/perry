@@ -83,7 +83,7 @@ fn test_mark_invariant_verifier_rejects_incremental_barrier_bypass() {
 #[test]
 fn test_store_outside_incremental_mark_keeps_generational_behavior_only() {
     let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     clear_marks();
     assert!(!incremental_mark_barrier_active());
     let child = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
@@ -99,10 +99,10 @@ fn test_store_outside_incremental_mark_keeps_generational_behavior_only() {
             "inactive incremental barrier must not mark the stored child"
         );
     }
-    assert!(
-        remembered_set_size() > 0,
-        "inactive incremental barrier must leave old-to-young remembered-set behavior intact"
+    assert_remembered_parent_keeps(
+        obj as usize,
+        child,
+        "a store outside a marking window keeps the generational record",
     );
     clear_marks();
-    remembered_set_clear();
 }

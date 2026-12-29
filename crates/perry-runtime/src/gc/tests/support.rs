@@ -1293,3 +1293,163 @@ pub(super) fn promote_young_space_for_tests() {
         let _ = gc_collect_minor();
     }
 }
+
+/// The generation of the allocated page-heap cell that holds `addr`; `None`
+/// when no allocated cell does (never allocated, or freed by a collection).
+pub(crate) fn cell_generation(addr: usize) -> Option<crate::pheap::Gen> {
+    crate::pheap::cell_of(addr).map(|cell| cell.generation)
+}
+
+/// A collection reached the cell that holds `addr`: the page heap ages a cell
+/// in place, so a reached cell is a survivor or old, never new and never free.
+pub(crate) fn collection_reached(addr: usize) -> bool {
+    matches!(
+        cell_generation(addr),
+        Some(crate::pheap::Gen::Survivor | crate::pheap::Gen::Old)
+    )
+}
+
+/// The cell addresses a test value names: a boxed word, a raw address or a
+/// pointer, or several of them.
+pub(crate) trait CellWords {
+    fn cells(&self) -> Vec<usize>;
+}
+impl CellWords for usize {
+    fn cells(&self) -> Vec<usize> {
+        vec![*self & crate::value::POINTER_MASK as usize]
+    }
+}
+impl CellWords for u64 {
+    fn cells(&self) -> Vec<usize> {
+        vec![(*self & crate::value::POINTER_MASK) as usize]
+    }
+}
+impl CellWords for i64 {
+    fn cells(&self) -> Vec<usize> {
+        (*self as u64).cells()
+    }
+}
+impl CellWords for f64 {
+    fn cells(&self) -> Vec<usize> {
+        self.to_bits().cells()
+    }
+}
+impl<T> CellWords for *const T {
+    fn cells(&self) -> Vec<usize> {
+        vec![*self as usize]
+    }
+}
+impl<T> CellWords for *mut T {
+    fn cells(&self) -> Vec<usize> {
+        vec![*self as usize]
+    }
+}
+impl<T: CellWords + ?Sized> CellWords for &T {
+    fn cells(&self) -> Vec<usize> {
+        (**self).cells()
+    }
+}
+impl<T: CellWords> CellWords for [T] {
+    fn cells(&self) -> Vec<usize> {
+        self.iter().flat_map(CellWords::cells).collect()
+    }
+}
+impl<T: CellWords, const N: usize> CellWords for [T; N] {
+    fn cells(&self) -> Vec<usize> {
+        self[..].cells()
+    }
+}
+impl<T: CellWords> CellWords for Vec<T> {
+    fn cells(&self) -> Vec<usize> {
+        self[..].cells()
+    }
+}
+impl<T: CellWords> CellWords for Option<T> {
+    fn cells(&self) -> Vec<usize> {
+        self.iter().flat_map(CellWords::cells).collect()
+    }
+}
+impl<A: CellWords, B: CellWords> CellWords for (A, B) {
+    fn cells(&self) -> Vec<usize> {
+        [self.0.cells(), self.1.cells()].concat()
+    }
+}
+
+/// What a test of a collecting call states on the page heap where it stated
+/// "the cell moved" on the copying one: the value names the same cells as
+/// before the call, and a collection reached every one of them.
+pub(crate) fn kept_in_place(after: impl CellWords, before: impl CellWords) -> bool {
+    let cells = after.cells();
+    !cells.is_empty() && cells == before.cells() && cells.iter().all(|&c| collection_reached(c))
+}
+
+/// Collections this thread has finished, of either kind.
+pub(crate) fn collections_run() -> u64 {
+    GC_STATS.with(|s| s.borrow().collection_count)
+}
+
+/// The old-to-young record of the page heap names the PARENT: a parent that took a
+/// reference to a cell that is not old is on the remembered list, and its
+/// header carries `pheap::REMEMBERED` while it is.
+pub(crate) fn parent_remembered(parent: impl CellWords) -> bool {
+    let cells = parent.cells();
+    !cells.is_empty()
+        && cells.iter().all(|&user| unsafe {
+            (*((user - GC_HEADER_SIZE) as *const GcHeader)).gc_flags & crate::pheap::REMEMBERED != 0
+        })
+}
+
+/// The subject of every old-to-young store test on the page heap: the store
+/// left `parent` (an old cell, or a malloc object) remembered, and a young
+/// collection, which does not trace old cells from the roots, then reaches the
+/// new cell `child` through that record alone. `PHEAP_SABOTAGE=remembered`
+/// (the young collection skips the list) turns it red, as does a store done by
+/// a raw write.
+#[track_caller]
+pub(crate) fn assert_remembered_parent_keeps(
+    parent: impl CellWords,
+    child: impl CellWords,
+    what: &str,
+) {
+    let (parents, children) = (parent.cells(), child.cells());
+    assert!(
+        !parents.is_empty() && !children.is_empty(),
+        "{what}: the fixture names no cell"
+    );
+    for &p in &parents {
+        assert!(
+            !crate::pheap::is_young_cell(p),
+            "{what}: premise: the parent 0x{p:x} is old or outside the page heap"
+        );
+    }
+    for &c in &children {
+        assert!(
+            matches!(cell_generation(c), Some(crate::pheap::Gen::New)),
+            "{what}: premise: the child 0x{c:x} is a new cell before the collection"
+        );
+    }
+    assert!(
+        parent_remembered(&parents),
+        "{what}: the store did not remember its old parent"
+    );
+    {
+        let _no_stack = ConservativeScanDisabledGuard::new();
+        let _ = gc_collect_minor();
+    }
+    for &c in &children {
+        assert!(
+            collection_reached(c),
+            "{what}: the young collection did not reach the child 0x{c:x} of a remembered parent"
+        );
+    }
+}
+
+/// The negative of the store tests: this store owes no record, so `parent` is
+/// not on the remembered list.
+#[track_caller]
+pub(crate) fn assert_parent_not_remembered(parent: impl CellWords, what: &str) {
+    assert!(
+        !parent_remembered(parent),
+        "{what}: a store that owes no record remembered its parent"
+    );
+}

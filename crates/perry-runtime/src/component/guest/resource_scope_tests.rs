@@ -31,7 +31,10 @@ fn canonical_return_expires_only_its_borrows_while_task_values_remain_rooted() {
         let other = perry_component_frame_resource_lift(sibling, 4, 3, 0, 0);
         let before = abi::frame(task).get(borrowed).to_bits();
         crate::gc::gc_collect_minor();
-        assert_ne!(before, abi::frame(task).get(borrowed).to_bits());
+        assert!(
+            crate::gc::kept_in_place(before, abi::frame(task).get(borrowed).to_bits()),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_eq!(abi::perry_component_frame_resource_scope_end(task), 0);
         for slot in [borrowed, local] {
             assert!(crate::exception::catch_js_throw(|| live(abi::frame(task).get(slot))).is_err());

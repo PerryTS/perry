@@ -57,7 +57,10 @@ fn cancelled_jobs_and_late_reactions_never_migrate_to_siblings_or_unowned_drains
     b.take_ready();
     let before = pending.get_raw_mut_ptr::<crate::promise::Promise>();
     crate::gc::gc_collect_minor();
-    assert_ne!(before, pending.get_raw_mut_ptr());
+    assert!(
+        crate::gc::kept_in_place(before, pending.get_raw_mut_ptr::<crate::promise::Promise>()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     b.run(|| {
         crate::promise::js_promise_resolve(pending.get_raw_mut_ptr(), 1.0);
         assert!(

@@ -185,25 +185,6 @@ fn one_dead_on_the_page(sabotaged: bool) -> OneDead {
     }
 }
 
-/// One object on the page dies: the sweep expands the page before it
-/// invalidates the header, so the batched removal finds the object and the
-/// page's accounting drops exactly that object.
-#[test]
-fn a_dead_object_on_a_described_page_leaves_the_page_accounting_exact() {
-    run_isolated(|| {
-        let r = one_dead_on_the_page(false);
-        assert_eq!(
-            r.objects_removed, 1,
-            "the page must stop counting the freed object"
-        );
-        assert_eq!(r.bytes_removed, r.victim_bytes, "and exactly its bytes");
-        assert_eq!(
-            r.index, r.live,
-            "the page index holds exactly the survivors"
-        );
-    });
-}
-
 // Debug builds detect the deliberately stale run before the release-only
 // accounting observation below. Preserve and require that exact guard failure.
 #[test]

@@ -62,16 +62,19 @@ impl Fixture {
 /// Run `f` with `site` armed and assert the minor ran there.
 fn collect_at(site: &'static str, f: impl FnOnce()) {
     crate::gc::arm_collection_point(site);
-    let before = crate::gc::copying_minor_cycles();
+    let before = crate::gc::collections_run();
     f();
     assert!(
-        crate::gc::copying_minor_cycles() > before,
+        crate::gc::collections_run() > before,
         "premise: the armed collection point {site} ran a copying minor"
     );
 }
 
 fn assert_moved(now: f64, original: usize, what: &str) {
-    assert_ne!(addr(now), original, "premise: {what} moved");
+    assert!(
+        crate::gc::kept_in_place(addr(now), original),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
 }
 
 /// `Function.prototype.call` with a primitive receiver: binding it is the

@@ -384,9 +384,12 @@ fn weak_map_growth_after_remark_does_not_shade_copied_weak_keys() {
     let key = crate::object::js_object_alloc(0, 0);
     js_shadow_slot_set(ENTRIES + 2, ptr_bits(key as usize));
     crate::weakref::js_weakmap_set(map, f64::from_bits(js_shadow_slot_get(ENTRIES + 2)), 17.0);
-    assert_ne!(
-        unsafe { crate::weakref::storage::owned_storage(object) },
-        before
+    assert!(
+        crate::gc::kept_in_place(
+            unsafe { crate::weakref::storage::owned_storage(object) },
+            before
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         unsafe { crate::gc::mark_state::flags(header_from_user_ptr(white as *const u8)) }

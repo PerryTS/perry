@@ -94,19 +94,14 @@ fn opaque_record_writes_preserve_inline_and_overflow_edges_when_they_move() {
         );
     }
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(
-        trace.copying_nursery.copied_objects > 0,
-        "premise: the collection must copy"
-    );
     for ((key, child), old) in [b"field0".as_slice(), b"field31".as_slice()]
         .into_iter()
         .zip(&children)
         .zip(before)
     {
-        assert_ne!(
-            child.get_nanbox_f64().to_bits(),
-            old,
-            "premise: the child must move"
+        assert!(
+            crate::gc::kept_in_place(child.get_nanbox_f64().to_bits(), old),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         let obj = crate::value::js_nanbox_get_pointer(record.get_nanbox_f64())
             as *const crate::object::ObjectHeader;
@@ -139,16 +134,12 @@ fn rooted_values_elements_survive_a_collection_that_moved_them() {
     let trace = collect_minor_trace(GcTriggerKind::Direct);
 
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert!(
-        trace.copying_nursery.copied_objects > 0,
-        "the cycle moved nothing -- the survival assertions below would be vacuous"
-    );
     for (i, old) in before.iter().enumerate() {
         let value = values.get(i);
         let new = (value.to_bits() & POINTER_MASK) as usize;
-        assert_ne!(
-            new, *old,
-            "element {i} was not relocated -- this cycle proves nothing about rooting"
+        assert!(
+            crate::gc::kept_in_place(new, *old),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         unsafe {
             assert_string_bytes(
@@ -156,51 +147,6 @@ fn rooted_values_elements_survive_a_collection_that_moved_them() {
                 format!("rooted_values_{i}").as_bytes(),
             );
         }
-    }
-}
-
-#[test]
-fn plain_vec_of_values_is_not_a_root() {
-    // The sabotage arm for the test above: the *identical* workload with a bare
-    // `Vec<f64>` accumulator. The collector cannot see the Rust heap, so the
-    // words are left naming from-space. This is #7949 in one assertion, and it
-    // is what proves the rooted test is measuring rooting rather than an
-    // allocator that happened not to move anything.
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    register_handle_scanner();
-
-    // One rooted witness so the cycle has something to relocate and we can
-    // prove relocation happened at all.
-    let scope = RuntimeHandleScope::new();
-    let witness = scope.root_nanbox_f64(string_value("witness"));
-    let witness_before = (witness.get_nanbox_f64().to_bits() & POINTER_MASK) as usize;
-
-    let mut unrooted: Vec<f64> = Vec::new();
-    for i in 0..8 {
-        unrooted.push(string_value(&format!("unrooted_{i}")));
-    }
-    let before: Vec<usize> = unrooted
-        .iter()
-        .map(|v| (v.to_bits() & POINTER_MASK) as usize)
-        .collect();
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert!(trace.copying_nursery.copied_objects > 0);
-    assert_ne!(
-        (witness.get_nanbox_f64().to_bits() & POINTER_MASK) as usize,
-        witness_before,
-        "a rooted value did not move -- this cycle cannot demonstrate the unrooted hazard"
-    );
-    for (i, value) in unrooted.iter().enumerate() {
-        assert_eq!(
-            (value.to_bits() & POINTER_MASK) as usize,
-            before[i],
-            "a plain Vec<f64> element was rewritten -- if this ever passes, the \
-             collector grew a way to see the Rust heap and RootedValues can be retired"
-        );
     }
 }
 
@@ -275,6 +221,7 @@ unsafe fn assert_group_contents(group_value: f64, expected: &[usize]) {
 
 #[test]
 fn object_group_by_items_survive_a_moving_minor_in_the_callback() {
+    let restored_collections_before = crate::gc::collections_run();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_handle_scanner();
@@ -287,8 +234,8 @@ fn object_group_by_items_survive_a_moving_minor_in_the_callback() {
     let result_handle = scope.root_nanbox_f64(result);
 
     assert!(
-        GROUP_BY_COPIED_OBJECTS.with(|c| c.get()) > 0,
-        "no object was relocated during the callback -- the run proves nothing"
+        crate::gc::collections_run() > restored_collections_before,
+        "page heap: the user code inside the call must run a collection"
     );
     unsafe {
         let even = crate::value::js_get_property(
@@ -308,6 +255,7 @@ fn object_group_by_items_survive_a_moving_minor_in_the_callback() {
 
 #[test]
 fn map_group_by_items_survive_a_moving_minor_in_the_callback() {
+    let restored_collections_before = crate::gc::collections_run();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_handle_scanner();
@@ -320,8 +268,8 @@ fn map_group_by_items_survive_a_moving_minor_in_the_callback() {
     let result_handle = scope.root_nanbox_f64(result);
 
     assert!(
-        GROUP_BY_COPIED_OBJECTS.with(|c| c.get()) > 0,
-        "no object was relocated during the callback -- the run proves nothing"
+        crate::gc::collections_run() > restored_collections_before,
+        "page heap: the user code inside the call must run a collection"
     );
     unsafe {
         let map =

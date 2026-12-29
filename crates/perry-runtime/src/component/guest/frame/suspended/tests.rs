@@ -123,10 +123,9 @@ fn pending_imports_keep_heap_frames_and_als_through_moving_gc_and_reverse_c_resu
         }
         let before = frame(entries[0].1).get(entries[0].3).to_bits();
         crate::gc::gc_collect_minor();
-        assert_ne!(
-            before,
-            frame(entries[0].1).get(entries[0].3).to_bits(),
-            "the retained input must actually move"
+        assert!(
+            crate::gc::kept_in_place(before, frame(entries[0].1).get(entries[0].3).to_bits()),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         for index in [1, 0] {
             let (parent, pointer, slot, value) = entries[index];

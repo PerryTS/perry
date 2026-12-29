@@ -79,7 +79,10 @@ fn the_named_receiver_follows_a_collection() {
     let before = receiver.get_nanbox_f64().to_bits();
     crate::gc::gc_collect_minor();
     let after = receiver.get_nanbox_f64();
-    assert_ne!(before, after.to_bits(), "fixture: the receiver moved");
+    assert!(
+        crate::gc::kept_in_place(before, after.to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(js_borrowed_method_reads(cid, after), 1);
 }
 

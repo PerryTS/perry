@@ -39,12 +39,15 @@ fn a_spread_birth_that_moves_its_source_reads_it_at_its_new_address() {
     triggers.make_arena_trigger_due();
     let born = crate::array::js_array_clone_for_spread(f64::from_bits(ptr_bits(source as usize)));
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *const ArrayHeader;
-    assert_ne!(
-        moved, source as *const _,
-        "the source must move inside the birth"
+    assert!(
+        crate::gc::kept_in_place(moved, source as *const _),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let after = words(moved);
-    assert_ne!(after[100..], before[100..], "the strings must move too");
+    assert!(
+        crate::gc::kept_in_place(&after[100..], &before[100..]),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(after[..100], before[..100]);
     assert_eq!(words(born), after);
 }

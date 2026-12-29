@@ -62,7 +62,10 @@ fn cancellation_discards_c_frame_jobs_before_drop_and_preserves_the_sibling() {
         perry_component_frame_drop(a);
         let before = frame(b).get(log).to_bits();
         crate::gc::gc_collect_minor();
-        assert_ne!(before, frame(b).get(log).to_bits());
+        assert!(
+            crate::gc::kept_in_place(before, frame(b).get(log).to_bits()),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_eq!(perry_component_frame_task_ready(b), 0);
         assert_eq!(perry_component_frame_task_checkpoint(b), 0);
         assert!(

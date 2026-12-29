@@ -83,7 +83,10 @@ fn a_closure_keeps_one_id_and_marked_strings_round_trip() {
     assert_eq!(roots(f), 1);
     gc::gc_collect_minor();
     let moved = super::closure(id).unwrap();
-    assert_ne!(moved.to_bits(), f.to_bits());
+    assert!(
+        crate::gc::kept_in_place(moved.to_bits(), f.to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(mark(moved), marker);
     assert_eq!(perry_web_ffi_closure(id), moved.to_bits());
 

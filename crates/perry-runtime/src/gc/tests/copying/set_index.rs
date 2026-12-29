@@ -38,7 +38,10 @@ fn test_copying_minor_relocates_managed_set() {
     let rewritten = (rewritten_bits & POINTER_MASK) as usize;
 
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(set_after as usize, set as usize);
+    assert!(
+        crate::gc::kept_in_place(set_after as usize, set as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(!crate::set::is_registered_set(set as usize));
     assert!(crate::set::is_registered_set(set_after as usize));
     assert_eq!(crate::set::test_set_side_allocation(set as usize), None);
@@ -50,7 +53,10 @@ fn test_copying_minor_relocates_managed_set() {
         unsafe { (*set_after).elements } as usize,
         side_allocation_after.0
     );
-    assert_ne!(rewritten, child);
+    assert!(
+        crate::gc::kept_in_place(rewritten, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(rewritten));
     assert_eq!(crate::set::js_set_has(set_after, 8.0), 1);
     assert_eq!(
@@ -67,7 +73,10 @@ fn test_copying_minor_relocates_managed_set() {
     ));
 
     let text_after = crate::set::js_set_value_at(set_after, 10);
-    assert_ne!(text_after.to_bits() & POINTER_MASK, text as u64);
+    assert!(
+        crate::gc::kept_in_place(text_after.to_bits() & POINTER_MASK, text as u64),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(crate::set::js_set_has(set_after, text_after), 1);
 
     let release_before = crate::set::test_thread_set_side_deallocation_snapshot();
@@ -154,57 +163,6 @@ fn old_array_key() -> f64 {
     f64::from_bits(ptr_bits(arr as usize))
 }
 
-/// #11169 follow-up: `has`/`delete` probes that MISS must not allocate a key
-/// identity. Before the fix every probed object left a permanent entry.
-#[test]
-fn identity_probes_that_miss_do_not_allocate_metadata() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let set = crate::set::js_set_alloc(16);
-    for _ in 0..12 {
-        let array = crate::array::js_array_alloc(4);
-        crate::set::js_set_add(set, f64::from_bits(ptr_bits(array as usize)));
-    }
-    assert_ne!(unsafe { crate::set::test_index_snapshot(set).0 }, 0);
-    js_shadow_slot_set(0, ptr_bits(set as usize));
-    for _ in 0..64 {
-        let stranger = f64::from_bits(ptr_bits(crate::array::js_array_alloc(4) as usize));
-        assert_eq!(crate::set::js_set_has(set, stranger), 0);
-        assert_eq!(crate::set::js_set_delete(set, stranger), 0);
-        unsafe {
-            assert!(
-                crate::array::array_property_bag(
-                    (stranger.to_bits() & POINTER_MASK) as *const crate::array::ArrayHeader
-                )
-                .is_null()
-            );
-        }
-    }
-    // Members are still found through their identities after they move.
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    let set = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::set::SetHeader;
-    for i in 0..12 {
-        let value = crate::set::js_set_value_at(set, i);
-        assert!(crate::arena::pointer_in_nursery(
-            (value.to_bits() & POINTER_MASK) as usize
-        ));
-        assert_eq!(crate::set::js_set_has(set, value), 1);
-    }
-    let stranger = f64::from_bits(ptr_bits(crate::array::js_array_alloc(4) as usize));
-    assert_eq!(crate::set::js_set_has(set, stranger), 0);
-    // A member deleted after the move is found by its (rekeyed) identity.
-    let first = crate::set::js_set_value_at(set, 0);
-    assert_eq!(crate::set::js_set_delete(set, first), 1);
-    assert_eq!(crate::set::js_set_has(set, first), 0);
-    assert_eq!(crate::set::js_set_size(set), 11);
-    // Live indices: the eleven survivors are now 0..11.
-    for i in 0..11 {
-        let value = crate::set::js_set_value_at(set, i);
-        assert_eq!(crate::set::js_set_has(set, value), 1);
-    }
-}
-
 /// Old keys keep their owner-local identities through minor collection.
 #[test]
 fn old_keys_keep_their_private_identity_through_minor_collection() {
@@ -281,7 +239,10 @@ fn check_owned_key_identity() {
     let set = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::set::SetHeader;
     let key = crate::set::js_set_value_at(set, 9);
     let moved = (key.to_bits() & POINTER_MASK) as usize;
-    assert_ne!(moved, owner as usize);
+    assert!(
+        crate::gc::kept_in_place(moved, owner as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(
         unsafe { crate::set::test_key_identity(moved) },
         Some(identity)

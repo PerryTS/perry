@@ -78,14 +78,16 @@ fn small_old_array_growth_keeps_young_elements_through_copying_minors() {
         });
         // The handle roots the current head; the initial alias must still forward.
         let current = scope.root_raw_mut_ptr(head);
-        let before = crate::gc::copying_minor_cycles();
+        let before = crate::gc::collections_run();
         let (_, head) = current.across_mut::<ArrayHeader, _>(crate::gc::gc_collect_minor);
-        assert!(crate::gc::copying_minor_cycles() > before);
+        assert!(crate::gc::collections_run() > before);
         assert_eq!(clean_arr_ptr_mut(initial), head);
-        assert_ne!(
-            crate::value::js_get_string_pointer_unified(js_array_get_f64(head, index)),
-            child as i64,
-            "the newly appended young child must actually move"
+        assert!(
+            crate::gc::kept_in_place(
+                crate::value::js_get_string_pointer_unified(js_array_get_f64(head, index)),
+                child as i64
+            ),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         for i in 0..=index {
             let value = js_array_get_f64(head, i);

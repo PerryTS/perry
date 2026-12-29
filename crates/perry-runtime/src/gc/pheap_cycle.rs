@@ -105,15 +105,13 @@ fn sabotage(what: u8) -> bool {
     static NAMED: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *crate::once_init::get_or_init(&NAMED, || {
         let mut bits = 0u8;
-        if let Ok(words) = std::env::var("PHEAP_SABOTAGE") {
-            for word in words.split(',') {
-                bits |= match word {
-                    "remembered" => SABOTAGE_REMEMBERED,
-                    "repair" => SABOTAGE_REPAIR,
-                    "dirty" => SABOTAGE_DIRTY,
-                    _ => 0,
-                };
-            }
+        for word in crate::pheap::scan::sabotage_words() {
+            bits |= match word {
+                "remembered" => SABOTAGE_REMEMBERED,
+                "repair" => SABOTAGE_REPAIR,
+                "dirty" => SABOTAGE_DIRTY,
+                _ => 0,
+            };
         }
         bits
     }) & what

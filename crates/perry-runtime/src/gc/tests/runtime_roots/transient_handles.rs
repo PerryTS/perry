@@ -529,9 +529,9 @@ fn test_transient_runtime_handle_object_overflow_set_gc() {
     hook.assert_fired();
 
     let value_after = (js_shadow_slot_get(1) & POINTER_MASK) as *const crate::StringHeader;
-    assert_ne!(
-        value_after as usize, value as usize,
-        "the copying minor did not relocate the value — the window under test never opened"
+    assert!(
+        crate::gc::kept_in_place(value_after as usize, value as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 
     let stored = crate::object::overflow_get(obj_now() as usize, overflow_index)
@@ -627,9 +627,9 @@ fn test_spill_store_past_length_ignores_tail_garbage_11550() {
     let _ = crate::gc::gc_collect_minor();
 
     let value_after = (js_shadow_slot_get(1) & POINTER_MASK) as *const crate::StringHeader;
-    assert_ne!(
-        value_after as usize, value as usize,
-        "the copying minor did not relocate the value — the window under test never opened"
+    assert!(
+        crate::gc::kept_in_place(value_after as usize, value as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let stored = crate::object::overflow_get(obj_now() as usize, tail_index)
         .expect("the spill slot must still hold the stored value");

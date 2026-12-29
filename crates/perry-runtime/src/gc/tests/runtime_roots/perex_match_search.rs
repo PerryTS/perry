@@ -220,7 +220,10 @@ fn perex_search_restores_negative_zero_and_original_object_across_gc() {
     let before = previous.get_nanbox_f64().to_bits();
     let result = crate::regex::js_string_search_js(input.get_nanbox_f64(), re.get_nanbox_f64());
     assert_eq!(result.to_bits(), answer.get_nanbox_f64().to_bits());
-    assert_ne!(previous.get_nanbox_f64().to_bits(), before);
+    assert!(
+        crate::gc::kept_in_place(previous.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(
         api::finish(dispatch::get(&re, b"lastIndex")).to_bits(),
         previous.get_nanbox_f64().to_bits()
@@ -308,7 +311,10 @@ fn perex_generic_global_match_preserves_output_during_collecting_overrides() {
         receiver.get_nanbox_f64(),
         input.get_nanbox_f64(),
     )));
-    assert_ne!(input.get_nanbox_f64().to_bits(), before);
+    assert!(
+        crate::gc::kept_in_place(input.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(length(&result), 2);
     assert_eq!(bytes(item(&result, 0)), b"");
     assert_eq!(bytes(item(&result, 1)), b"X");
@@ -398,7 +404,10 @@ fn perex_match_reads_overridden_flags_and_global_getters() {
         input.get_nanbox_f64(),
         re.get_nanbox_f64(),
     ));
-    assert_ne!(input.get_nanbox_f64().to_bits(), before);
+    assert!(
+        crate::gc::kept_in_place(input.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(length(&result), 2);
     let re = regex(&scope, b"(?:)", b"g");
     put_number(&re, b"global", f64::from_bits(crate::value::TAG_FALSE));

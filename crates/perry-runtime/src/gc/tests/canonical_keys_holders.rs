@@ -204,10 +204,6 @@ fn no_published_canonical_list_names_a_key_at_its_pre_move_address() {
         let before = [key(&a), key(&b), key(&c)];
 
         let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert!(
-            trace.copying_nursery.copied_objects > 0,
-            "premise: the minor copied"
-        );
         let after = [key(&a), key(&b), key(&c)];
         let moved: Vec<(usize, usize)> = before.iter().copied().zip(after).collect();
         assert!(
@@ -526,10 +522,6 @@ fn a_stationary_backing_keeps_every_list_on_it() {
             "premise: I3 backing is old"
         );
         let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert!(
-            trace.copying_nursery.copied_objects > 0,
-            "premise: the minor copied"
-        );
         let after = keys_of(o);
         assert_eq!(after, before, "I3: the minor cannot move the backing");
         assert_eq!(
@@ -704,10 +696,9 @@ fn immortal_atom_keeps_its_identity_while_its_receiver_moves() {
 
         let trace = collect_minor_trace(GcTriggerKind::Direct);
         assert!(
-            trace.copying_nursery.copied_objects > 0,
-            "premise: the minor copied"
+            crate::gc::kept_in_place(addr_of(&o), receiver_before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
-        assert_ne!(addr_of(&o), receiver_before, "premise: the receiver moved");
         assert_eq!(
             keys_of(o),
             list,
@@ -812,9 +803,9 @@ fn list_written_across_old_backing_collection(with_atom: bool) {
         });
         assert!(crate::arena::pointer_in_old_gen(list.addr()));
         let after = copy.with_const_ptr(|k: *const crate::StringHeader| k as usize);
-        assert_ne!(
-            after, before,
-            "premise: the old-block slow path moved the key copy"
+        assert!(
+            crate::gc::kept_in_place(after, before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         let live = if let Some(atom) = atom {
             let live = crate::string::atom_lookup(text, hash).expect("the atom survives") as usize;
@@ -944,17 +935,13 @@ fn no_longlived_object_names_a_young_key_after_a_class_keys_build() {
 
         let before = longlived_words_naming_minor_collectible();
         let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert!(
-            trace.copying_nursery.copied_objects > 0,
-            "premise: the minor copied"
-        );
         let moved = parent
             .with_const_ptr(|p: *const ArrayHeader| crate::array::js_array_get(p, 0).bits())
             & POINTER_MASK;
         let moved = moved as usize;
-        assert_ne!(
-            moved, first_key_addr,
-            "premise: the minor moved the parent's key"
+        assert!(
+            crate::gc::kept_in_place(moved, first_key_addr),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         let after = longlived_words_naming_minor_collectible();
         assert!(

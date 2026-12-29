@@ -309,7 +309,10 @@ fn test_buffer_subarray_owner_edges_survive_moving_gc_and_die_together() {
 
     let _ = gc_collect_minor();
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(moved, holder as usize, "the holder must actually move");
+    assert!(
+        crate::gc::kept_in_place(moved, holder as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     full_gc();
     assert!(crate::buffer::is_registered_buffer(source as usize));
     assert!(crate::buffer::is_registered_buffer(identity));

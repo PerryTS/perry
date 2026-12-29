@@ -325,10 +325,9 @@ fn perex_replace_callbacks_observe_completed_global_exec_and_original_input() {
     ));
     assert_eq!(bytes(result.get_nanbox_f64()), b"aba");
     assert_eq!(get(&re, b"calls"), 2.0);
-    assert_ne!(
-        input.get_nanbox_f64().to_bits(),
-        before,
-        "input must actually move"
+    assert!(
+        crate::gc::kept_in_place(input.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 }
 
@@ -464,7 +463,10 @@ fn perex_replace_collecting_throw_cleans_native_arguments_and_roots() {
     assert_eq!(error, 972.0);
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
     assert_eq!(external_side_live_bytes(), live);
-    assert_ne!(previous.get_nanbox_f64().to_bits(), before);
+    assert!(
+        crate::gc::kept_in_place(previous.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
 }
 
 extern "C" fn primitive_hook_getter(

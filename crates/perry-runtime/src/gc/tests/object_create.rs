@@ -51,12 +51,14 @@ fn object_create_prototype_edge_survives_copying_without_a_separate_root() {
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
     let moved_obj = f64::from_bits(js_shadow_slot_get(0));
-    assert_ne!(moved_obj.to_bits(), obj.to_bits(), "owner must move");
+    assert!(
+        crate::gc::kept_in_place(moved_obj.to_bits(), obj.to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let moved_proto = js_object_get_prototype_of(moved_obj);
-    assert_ne!(
-        moved_proto.to_bits(),
-        ptr_bits(proto as usize),
-        "prototype must move"
+    assert!(
+        crate::gc::kept_in_place(moved_proto.to_bits(), ptr_bits(proto as usize)),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let ptr = crate::value::js_nanbox_get_pointer(moved_proto) as *const ObjectHeader;
     assert_eq!(js_object_get_field(ptr, 0).to_number(), 42.0);

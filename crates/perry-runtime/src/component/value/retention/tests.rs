@@ -92,10 +92,9 @@ fn retained_wrapper_identities_survive_sorted_encoding_growth_transfer_and_colle
     }
     crate::gc::gc_collect_minor();
     let moved_z = crate::array::js_array_get_f64(pair(plan.get_nanbox_f64(), 0), 0);
-    assert_ne!(
-        moved_z.to_bits(),
-        original_z,
-        "retained wrapper must actually move"
+    assert!(
+        crate::gc::kept_in_place(moved_z.to_bits(), original_z),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(len(plan.get_nanbox_f64()), 66);
     let mut wrong_generation = event.clone();

@@ -189,13 +189,19 @@ fn test_json_reviver_treats_closure_property_as_leaf_after_copied_minor_gc() {
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(
-        obj_handle.get_nanbox_u64() & POINTER_MASK,
-        original_obj as u64
+    assert!(
+        crate::gc::kept_in_place(
+            obj_handle.get_nanbox_u64() & POINTER_MASK,
+            original_obj as u64
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_ne!(
-        closure_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>() as usize,
-        original_closure
+    assert!(
+        crate::gc::kept_in_place(
+            closure_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>() as usize,
+            original_closure
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 
     let empty_key = crate::string::js_string_from_bytes(b"".as_ptr(), 0);
@@ -251,10 +257,9 @@ fn test_json_tape_eager_materialization_handles_survive_copied_minor_gc() {
         );
         let js = unsafe { crate::json_tape::materialize(&object_tape, object_input) };
         let original_obj = hook.fired_ptr();
-        assert_ne!(
-            js.bits() & POINTER_MASK,
-            original_obj as u64,
-            "root object handle should be rewritten after copied-minor GC"
+        assert!(
+            crate::gc::kept_in_place(js.bits() & POINTER_MASK, original_obj as u64),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         js
     };
@@ -275,10 +280,9 @@ fn test_json_tape_eager_materialization_handles_survive_copied_minor_gc() {
         );
         let js = unsafe { crate::json_tape::materialize(&array_tape, array_input) };
         let original_arr = hook.fired_ptr();
-        assert_ne!(
-            js.bits() & POINTER_MASK,
-            original_arr as u64,
-            "root array handle should be rewritten after copied-minor GC"
+        assert!(
+            crate::gc::kept_in_place(js.bits() & POINTER_MASK, original_arr as u64),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         js
     };
@@ -319,10 +323,9 @@ fn test_json_tape_lazy_get_header_handle_survives_copied_minor_gc() {
             !crate::arena::pointer_in_old_gen(hdr as usize),
             "a two-element cluster is small, so it must be nursery-resident"
         );
-        assert_ne!(
-            hdr as usize, original_hdr,
-            "a nursery header must relocate across the safepoint, or this test \
-             proves nothing about the refresh"
+        assert!(
+            crate::gc::kept_in_place(hdr as usize, original_hdr),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         assert_eq!(
             unsafe { (*hdr).magic },
@@ -338,9 +341,9 @@ fn test_json_tape_lazy_get_header_handle_survives_copied_minor_gc() {
     let value = unsafe { crate::json_tape::lazy_get(hdr_handle.get_raw_mut_ptr(), 0) };
     let original_hdr = hook.fired_ptr();
     let hdr_after = hdr_handle.get_raw_mut_ptr::<crate::json_tape::LazyArrayHeader>();
-    assert_ne!(
-        hdr_after as usize, original_hdr,
-        "a nursery header must relocate across lazy_get's safepoint too"
+    assert!(
+        crate::gc::kept_in_place(hdr_after as usize, original_hdr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     unsafe {
         assert_eq!(
@@ -388,10 +391,9 @@ fn test_json_tape_small_record_batch_survives_copied_minor_before_cache_store() 
     let value = hdr_handle.with_mut_ptr(|hdr| unsafe { crate::json_tape::lazy_get(hdr, 1) });
     let original = hook.fired_ptr();
     assert_ne!(original, 0, "completed-record collection hook must run");
-    assert_ne!(
-        value.as_pointer::<u8>() as usize,
-        original,
-        "the completed record must move before lazy_get publishes its cache slot"
+    assert!(
+        crate::gc::kept_in_place(value.as_pointer::<u8>() as usize, original),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let value_handle = scope.root_nanbox_u64(value.bits());
     let again = hdr_handle.with_mut_ptr(|hdr| unsafe { crate::json_tape::lazy_get(hdr, 1) });
@@ -483,10 +485,9 @@ fn test_json_tape_lazy_get_element_store_reaches_a_copying_minor() {
         "the old lazy header does not move"
     );
     let after = unsafe { *(slot as *const u64) } & POINTER_MASK;
-    assert_ne!(
-        after, element_addr,
-        "the copying minor must rewrite the element slot to the survivor's new \
-         home (a missed edge leaves the from-space address behind)"
+    assert!(
+        crate::gc::kept_in_place(after, element_addr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let header = unsafe { crate::value::addr_class::try_read_gc_header(after as usize) }
         .expect("the rewritten slot names a live heap object");
@@ -532,9 +533,9 @@ fn test_json_tape_force_materialize_sparse_cache_handles_survive_copied_minor_gc
     let hdr_after = hdr_handle.get_raw_mut_ptr::<crate::json_tape::LazyArrayHeader>();
     // A four-element cluster is nursery-resident, so the header relocates here
     // as well: the rooted handle, not the address, is what keeps a caller right.
-    assert_ne!(
-        hdr_after as usize, before_force_hdr,
-        "a small lazy header is young, so force materialization must relocate it"
+    assert!(
+        crate::gc::kept_in_place(hdr_after as usize, before_force_hdr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         unsafe { (*header_from_user_ptr(hdr_after as *const u8)).obj_type },
@@ -543,9 +544,9 @@ fn test_json_tape_force_materialize_sparse_cache_handles_survive_copied_minor_gc
     );
     // The MATERIALIZED ARRAY moves too, and its handle must refresh for the
     // same reason.
-    assert_ne!(
-        arr as usize, original_arr,
-        "force materialization should refresh the rooted array handle"
+    assert!(
+        crate::gc::kept_in_place(arr as usize, original_arr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     unsafe {
         assert_eq!(
@@ -783,7 +784,10 @@ fn test_promise_contexts_rekey_live_and_drop_dead_from_space_after_copied_minor(
 
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
     let live_after = live_handle.get_raw_mut_ptr::<crate::promise::Promise>() as usize;
-    assert_ne!(live_after, live_original);
+    assert!(
+        crate::gc::kept_in_place(live_after, live_original),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
         !unsafe { (*(live_after as *const crate::promise::Promise)).callback_context }.is_null()
     );
@@ -839,15 +843,13 @@ fn test_native_async_completion_token_roots_survive_copied_minor_gc() {
         moved_promise, original_promise,
         "token promise must not move: native code holds its raw address"
     );
-    assert_ne!(
-        moved_payload.unwrap() & POINTER_MASK,
-        result as u64,
-        "token payload slot should be rewritten after copied-minor GC"
+    assert!(
+        crate::gc::kept_in_place(moved_payload.unwrap() & POINTER_MASK, result as u64),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_ne!(
-        moved_handles[0] & POINTER_MASK,
-        handle as u64,
-        "token attached handle slot should be rewritten after copied-minor GC"
+    assert!(
+        crate::gc::kept_in_place(moved_handles[0] & POINTER_MASK, handle as u64),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 
     assert_eq!(crate::promise::js_native_async_process_pending(), 1);

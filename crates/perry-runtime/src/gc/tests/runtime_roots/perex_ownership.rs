@@ -62,19 +62,22 @@ fn perex_program_survives_only_through_a_moving_regexp_edge() {
     }
     // No independent program root survives here. Omitting the RegExp edge
     // from the layout visitor must make this test fail.
-    let cycles = copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     gc_collect_minor();
-    assert!(copying_minor_cycles() > cycles);
-    assert_ne!(
-        receiver_before,
-        handle_address::<crate::regex::RegExpHeader>(&receiver)
+    assert!(crate::gc::collections_run() > cycles);
+    assert!(
+        crate::gc::kept_in_place(
+            receiver_before,
+            handle_address::<crate::regex::RegExpHeader>(&receiver)
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let program_after = receiver.with_const_ptr::<crate::regex::RegExpHeader, _>(|r| unsafe {
         (*crate::regex::regexp_data_ptr(r)).perex_program as usize
     });
-    assert_ne!(
-        program_before, program_after,
-        "the program itself must move"
+    assert!(
+        crate::gc::kept_in_place(program_before, program_after),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(heap_objects().contains(&program_after));
     let program = unsafe { GcProgram::from_receiver(&scope, &receiver).unwrap() };
@@ -134,7 +137,7 @@ fn perex_search_reborrows_relocated_original_wtf8_during_every_pause() {
         Budget::new(100_000),
     )
     .unwrap();
-    let cycles = copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     let mut pauses = 0;
     loop {
         match search.advance(1).unwrap() {
@@ -155,10 +158,13 @@ fn perex_search_reborrows_relocated_original_wtf8_during_every_pause() {
             Progress::NoMatch => panic!("match vanished after relocation"),
         }
     }
-    assert!(pauses > 1 && copying_minor_cycles() > cycles);
-    assert_ne!(
-        program_before,
-        program.with_view(|p| p.words().as_ptr() as usize).unwrap()
+    assert!(pauses > 1 && crate::gc::collections_run() > cycles);
+    assert!(
+        crate::gc::kept_in_place(
+            program_before,
+            program.with_view(|p| p.words().as_ptr() as usize).unwrap()
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(search.capture_count(), 3);
     assert_eq!(search.capture(0).unwrap(), Span::new(7, 9));
@@ -217,9 +223,9 @@ fn perex_unreferenced_program_is_reclaimed_without_a_native_owner_or_cache() {
         assert!(heap_objects().contains(&address));
         assert!(crate::arena::pointer_in_nursery(address));
     }
-    let cycles = copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     gc_collect_minor();
-    assert!(copying_minor_cycles() > cycles);
+    assert!(crate::gc::collections_run() > cycles);
     assert!(
         !heap_objects().contains(&address),
         "the last owner's death must reclaim the program"
@@ -338,7 +344,10 @@ fn perex_window_reads_original_allocation_after_collection_during_search() {
     .unwrap()
     .unwrap();
     assert!(polls > 1);
-    assert_ne!(original, handle_address::<crate::StringHeader>(&input));
+    assert!(
+        crate::gc::kept_in_place(original, handle_address::<crate::StringHeader>(&input)),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(found.full, Span::new(0, 2).unwrap());
     drop(found);
     assert_eq!(memory.live_bytes(), 0);

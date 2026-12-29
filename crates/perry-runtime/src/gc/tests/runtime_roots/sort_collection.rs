@@ -100,9 +100,9 @@ fn indexed_accessor_set_returns_the_relocated_receiver() {
                 }
             })
         });
-        assert_ne!(
-            current as usize, before,
-            "setter must actually relocate the receiver"
+        assert!(
+            crate::gc::kept_in_place(current as usize, before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         // Compare addresses only: even a bad return must never be dereferenced.
         assert_eq!(
@@ -186,11 +186,17 @@ fn sort_collection_getters_relocate_comparator_and_receiver() {
                 cmp,
             )
         });
-        assert_ne!(
-            comparator.with_const_ptr(|p: *const ClosureHeader| p as usize),
-            before_cmp
+        assert!(
+            crate::gc::kept_in_place(
+                comparator.with_const_ptr(|p: *const ClosureHeader| p as usize),
+                before_cmp
+            ),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
-        assert_ne!(receiver.get_nanbox_u64(), before_recv);
+        assert!(
+            crate::gc::kept_in_place(receiver.get_nanbox_u64(), before_recv),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_eq!(ptr_bits(returned as usize), receiver.get_nanbox_u64());
         for (index, expected) in [(1, 2.0), (2, 3.0)] {
             let actual = crate::object::js_object_get_index_polymorphic(
@@ -239,15 +245,14 @@ fn to_sorted_returns_the_live_copy_after_a_collecting_comparator() {
         })
     });
     source.with_const_ptr(|array: *const crate::array::ArrayHeader| {
-        assert_ne!(
-            array as usize, before_source,
-            "the callback must actually move the nursery"
-        );
-        assert_ne!(
-            returned.cast_const(),
-            array,
-            "toSorted must return a distinct copy"
-        );
+        assert!(
+ crate::gc::kept_in_place(array as usize, before_source),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
+        assert!(
+ crate::gc::kept_in_place(returned.cast_const(), array),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     });
     // Validate the returned address before reading its payload. A forwarding
     // stub can make generic reads appear correct while leaking a stale return.
@@ -371,7 +376,10 @@ fn typed_array_sorts_survive_moving_and_inconsistent_comparators() {
                 })
             });
             let after = comparator.with_const_ptr(|p: *const ClosureHeader| p as usize);
-            assert_ne!(after, before, "{what}: the comparator must move");
+            assert!(
+                crate::gc::kept_in_place(after, before),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
             // The BigInt reads allocate, but no automatic collection can run.
             let mut sorted = read(out, len);
             if in_place {

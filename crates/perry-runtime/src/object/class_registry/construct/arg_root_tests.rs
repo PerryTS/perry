@@ -61,7 +61,10 @@ fn run(site: &'static str, sabotage: bool, construct: impl Fn(&[f64])) -> (Vec<u
         construct(&args);
     }
     let after = first.get_nanbox_f64().to_bits();
-    assert_ne!(after, before, "premise: the argument moved");
+    assert!(
+        crate::gc::kept_in_place(after, before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     (seen(), after)
 }
 

@@ -121,23 +121,29 @@ fn perex_reuse_serves_a_whole_global_loop_across_moving_collections() {
     let input_before = input.with_const_ptr::<StringHeader, _>(|p| p as usize);
     let program_before =
         unsafe { (*crate::regex::regexp_data_ptr(receiver_ptr(&reused))).perex_program as usize };
-    let cycles = copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     let (reused_matches, reused_work) = global_loop(&reused, &input, Some(&reuse));
 
     assert_eq!(reused_matches, expected);
     assert!(
-        copying_minor_cycles() > cycles,
+        crate::gc::collections_run() > cycles,
         "the loop must actually collect"
     );
-    assert_ne!(
-        input.with_const_ptr::<StringHeader, _>(|p| p as usize),
-        input_before,
-        "the bound subject must have been relocated during the loop"
+    assert!(
+        crate::gc::kept_in_place(
+            input.with_const_ptr::<StringHeader, _>(|p| p as usize),
+            input_before
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_ne!(
-        unsafe { (*crate::regex::regexp_data_ptr(receiver_ptr(&reused))).perex_program as usize },
-        program_before,
-        "the reused program must have moved, and still be recognised as the same cell"
+    assert!(
+        crate::gc::kept_in_place(
+            unsafe {
+                (*crate::regex::regexp_data_ptr(receiver_ptr(&reused))).perex_program as usize
+            },
+            program_before
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 
     // The same operation on identical, independent objects without reuse.

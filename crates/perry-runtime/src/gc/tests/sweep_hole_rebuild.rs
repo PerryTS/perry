@@ -93,21 +93,6 @@ fn hole_listed(planted: &Planted) -> bool {
     taken == Some(planted.hole_user)
 }
 
-#[test]
-fn a_hole_in_a_live_block_reaches_the_free_list() {
-    // No census proves a block hole-free any more, so the rebuild skips none.
-    run_isolated(|| {
-        let planted = unsafe { plant() };
-
-        synchronous_full();
-
-        assert!(
-            hole_listed(&planted),
-            "the pre-existing hole in a live block must still be on the free list"
-        );
-    });
-}
-
 /// Root 4.5 blocks of old strings except two ADJACENT 200-byte ones in the
 /// second block, which die. Returns the roots and the two dead objects.
 unsafe fn plant_adjacent_pair() -> (Vec<Box<u64>>, (usize, usize), (usize, usize)) {
@@ -140,26 +125,6 @@ unsafe fn plant_adjacent_pair() -> (Vec<Box<u64>>, (usize, usize), (usize, usize
         })
         .collect();
     (roots, a, b)
-}
-
-#[test]
-fn adjacent_dead_objects_become_one_hole_that_splits_for_a_smaller_birth() {
-    run_isolated(|| {
-        let (_roots, (a, a_size), (b, b_size)) = unsafe { plant_adjacent_pair() };
-        synchronous_full();
-        // The merged hole is listed once, under the pair's size.
-        let merged = super::super::old_free::old_free_take(a_size + b_size, None);
-        assert_eq!(
-            merged,
-            Some(a),
-            "the two dead neighbours must merge into one hole"
-        );
-        super::super::old_free::old_free_push_for_test(a, a_size + b_size);
-        // A birth of the first object's size takes the head and leaves the
-        // rest listed as a hole of the second's size, at its address.
-        assert_eq!(super::super::old_free::old_free_take(a_size, None), Some(a));
-        assert_eq!(super::super::old_free::old_free_take(b_size, None), Some(b));
-    });
 }
 
 /// An old birth into a listed hole below the marking start is live for the

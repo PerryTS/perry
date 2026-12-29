@@ -131,10 +131,9 @@ fn readdir_options_object_survives_the_with_file_types_key_allocation() {
     drain_scheduled_minor_gc(before, "withFileTypes key allocation");
 
     let sentinel_after = sentinel.get_raw_mut_ptr::<crate::object::ObjectHeader>() as usize;
-    assert_ne!(
-        sentinel_after, sentinel_before,
-        "the minor did not evacuate — no object moved, so nothing here was \
-         exercised and a green result would be meaningless"
+    assert!(
+        crate::gc::kept_in_place(sentinel_after, sentinel_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(
         with_file_types,
@@ -196,10 +195,12 @@ fn readdir_options_without_the_field_stays_false_across_the_key_allocation() {
 
     drain_scheduled_minor_gc(before, "withFileTypes key allocation");
 
-    assert_ne!(
-        sentinel.get_raw_mut_ptr::<crate::object::ObjectHeader>() as usize,
-        sentinel_before,
-        "the minor did not evacuate — nothing here was exercised"
+    assert!(
+        crate::gc::kept_in_place(
+            sentinel.get_raw_mut_ptr::<crate::object::ObjectHeader>() as usize,
+            sentinel_before
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(
         !with_file_types,

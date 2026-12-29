@@ -160,7 +160,10 @@ fn global_binding_slots_name_the_global_after_a_forced_evacuation() {
             let _ = crate::gc::gc_collect_minor();
             let _ = crate::gc::gc_collect_minor();
             let moved = global_ptr(js_get_global_this());
-            assert_ne!(moved, born, "forced evacuation moves the realm global");
+            assert!(
+ crate::gc::kept_in_place(moved, born),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
             for slot in [AGENT_PTR_GLOBAL_CORE, AGENT_PTR_GLOBAL_WHOLE] {
                 let named = crate::agent_ptrs::read(slot) as *mut ObjectHeader;
                 assert_eq!(named, moved, "binding slot {slot} names the moved global");

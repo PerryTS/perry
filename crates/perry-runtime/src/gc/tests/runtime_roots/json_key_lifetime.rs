@@ -111,9 +111,9 @@ fn json_cached_strings_move_in_a_stationary_canonical_backing() {
             keys_before, keys_after,
             "canonical key backings stay stationary while their keys move"
         );
-        assert_ne!(
-            key_before, key_after,
-            "the cached key string must actually move"
+        assert!(
+            crate::gc::kept_in_place(key_before, key_after),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         assert_eq!(
             crate::array::js_array_get(keys_after, 0).as_string_ptr(),
@@ -148,9 +148,12 @@ fn json_retained_wide_object_keeps_evicted_keys_through_minor_and_full_gc() {
         gc_collect_minor();
         let live = crate::JSValue::from_bits(root.get_nanbox_u64());
         let keys = crate::object::object_keys(live.as_pointer()).arr();
-        assert_ne!(
-            last_before,
-            crate::array::js_array_get(keys, last_idx).bits()
+        assert!(
+            crate::gc::kept_in_place(
+                last_before,
+                crate::array::js_array_get(keys, last_idx).bits()
+            ),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         assert_output(live, &source);
         collect_full();
@@ -187,9 +190,12 @@ fn json_typed_hint_reads_cached_keys_after_the_entry_collection() {
                 )
             });
             assert!(gc_collection_count() > before);
-            assert_ne!(
-                key_before,
-                crate::json::cached_parse_key_ptr(b"moving_property")
+            assert!(
+                crate::gc::kept_in_place(
+                    key_before,
+                    crate::json::cached_parse_key_ptr(b"moving_property")
+                ),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
             );
             assert_output(value, source);
         }

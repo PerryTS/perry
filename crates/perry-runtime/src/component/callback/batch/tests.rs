@@ -147,15 +147,13 @@ fn check_batch(observed: bool) {
     );
     assert_eq!(batch.for_promise(1, undefined()).token(), token_before);
     assert_eq!(first.error.get_nanbox_f64(), 42.0);
-    assert_ne!(
-        first.snapshot.get_nanbox_f64().to_bits(),
-        snapshot_before,
-        "snapshot must actually move"
+    assert!(
+        crate::gc::kept_in_place(first.snapshot.get_nanbox_f64().to_bits(), snapshot_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_ne!(
-        first.owner.get_nanbox_f64().to_bits(),
-        owner_before,
-        "frame owner must actually move"
+    assert!(
+        crate::gc::kept_in_place(first.owner.get_nanbox_f64().to_bits(), owner_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     for weak in [weak_first, weak_second] {
         assert!(

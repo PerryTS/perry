@@ -294,7 +294,10 @@ fn perex_dispatch_getter_and_callback_reacquire_original_input_after_gc() {
     .object();
     assert_eq!(result.to_bits(), receiver.get_nanbox_f64().to_bits());
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
-    assert_ne!(handle_address::<StringHeader>(&input), before);
+    assert!(
+        crate::gc::kept_in_place(handle_address::<StringHeader>(&input), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(
         api::finish(dispatch::get(&receiver, b"seen")).to_bits(),
         handle_string_value(&input).to_bits()
@@ -341,7 +344,10 @@ fn perex_dispatch_actual_throws_restore_this_roots_and_accounting() {
                 }))
             });
         assert_eq!(result.unwrap_err(), expected);
-        assert_ne!(handle_address::<StringHeader>(&input), before);
+        assert!(
+            crate::gc::kept_in_place(handle_address::<StringHeader>(&input), before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
         assert_eq!(external_side_live_bytes(), live);
     }
@@ -433,7 +439,10 @@ fn perex_dispatch_callable_proxy_keeps_receiver_and_noncallable_proxy_falls_back
     assert!(api::finish(input.with_const_ptr(|input| {
         dispatch::test_string(receiver.get_nanbox_f64(), input)
     })));
-    assert_ne!(handle_address::<StringHeader>(&input), before);
+    assert!(
+        crate::gc::kept_in_place(handle_address::<StringHeader>(&input), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(
         api::finish(dispatch::get(&receiver, b"seen")).to_bits(),
         handle_string_value(&input).to_bits()
@@ -497,7 +506,10 @@ fn perex_dispatch_proxy_apply_getter_and_nested_trap_survive_movement() {
         assert!(api::finish(input.with_const_ptr(|input| {
             dispatch::test_string(receiver.get_nanbox_f64(), input)
         })));
-        assert_ne!(handle_address::<StringHeader>(&input), before);
+        assert!(
+            crate::gc::kept_in_place(handle_address::<StringHeader>(&input), before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_eq!(
             api::finish(dispatch::get(&receiver, b"seen")).to_bits(),
             handle_string_value(&input).to_bits()
@@ -591,7 +603,10 @@ fn perex_boxed_heap_string_test_roots_input_across_collecting_exec_getter() {
         handle_string_value(&input),
     )));
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
-    assert_ne!(handle_address::<StringHeader>(&input), before);
+    assert!(
+        crate::gc::kept_in_place(handle_address::<StringHeader>(&input), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(
         api::finish(dispatch::get(&receiver, b"seen")).to_bits(),
         handle_string_value(&input).to_bits()

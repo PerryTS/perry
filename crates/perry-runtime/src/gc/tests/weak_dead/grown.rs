@@ -328,7 +328,10 @@ fn old_stub_of_a_young_array(set: bool, budgeted: bool, unrecorded: bool) -> (us
         let missing = crate::gc::verify::verify_old_to_young_edges_collect().missing_edges;
         let _ = collect_minor_trace(GcTriggerKind::Direct);
         let moved = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
-        assert_ne!(moved, young, "premise: the minor moved the array");
+        assert!(
+ crate::gc::kept_in_place(moved, young),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
         let root = f64::from_bits(js_shadow_slot_get(0));
         let entries = crate::weakref::weak_collection_entries(map as *const _);
         let slot = entries.first().map(|(key, _)| key.to_bits()) == Some(ptr_bits(moved));

@@ -324,9 +324,9 @@ fn weakmap_index_survives_explicit_full_gc_with_forced_movement() {
     );
     let key_before = rooted(1).to_bits();
     let value_before = rooted(2).to_bits();
-    let copies_before = crate::gc::copying_minor_cycles();
+    let copies_before = crate::gc::collections_run();
     js_gc_collect();
-    assert!(crate::gc::copying_minor_cycles() > copies_before);
+    assert!(crate::gc::collections_run() > copies_before);
     assert_ne!(rooted(1).to_bits(), key_before);
     assert_ne!(rooted(2).to_bits(), value_before);
     assert_eq!(
@@ -377,10 +377,9 @@ fn young_large_weak_storage_keeps_moved_keys_through_promotion() {
     );
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(
-        old_key,
-        rooted(1).to_bits(),
-        "the live weak key must actually move"
+    assert!(
+        crate::gc::kept_in_place(old_key, rooted(1).to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(
         crate::arena::pointer_in_old_gen(table as usize),
@@ -441,9 +440,9 @@ fn weakmap_ephemeron_backedge_and_weak_only_control_die_after_explicit_gc() {
     js_shadow_slot_set(3, ptr_bits(control as usize));
     js_shadow_slot_set(1, 0);
     let old_ref = rooted(2).to_bits();
-    let copies_before = crate::gc::copying_minor_cycles();
+    let copies_before = crate::gc::collections_run();
     js_gc_collect();
-    assert!(crate::gc::copying_minor_cycles() > copies_before);
+    assert!(crate::gc::collections_run() > copies_before);
     assert_ne!(old_ref, rooted(2).to_bits(), "the rooted holder must move");
     assert_eq!(
         crate::weakref::js_weakref_deref(rooted(3)).to_bits(),

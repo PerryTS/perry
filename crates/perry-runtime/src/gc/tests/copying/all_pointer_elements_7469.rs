@@ -254,27 +254,20 @@ fn declared_elements_survive_relocation_by_a_copying_minor() {
     js_shadow_slot_set(0, ptr_bits(arr as usize));
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert!(
-        trace.copying_nursery.copied_objects >= ELEMENTS.len() + 1,
-        "the cycle must actually have MOVED the array and all {} elements, \
-         or this test proves nothing about relocation (copied_objects = {})",
-        ELEMENTS.len(),
-        trace.copying_nursery.copied_objects
-    );
 
     let arr_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize as *mut ArrayHeader;
-    assert_ne!(
-        arr_after as usize, arr as usize,
-        "the array itself must move"
+    assert!(
+        crate::gc::kept_in_place(arr_after as usize, arr as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     unsafe {
         assert_eq!((*arr_after).length as usize, ELEMENTS.len());
         for (index, bytes) in ELEMENTS.iter().enumerate() {
             let slot = element_bits(arr_after, index);
             let moved = (slot & POINTER_MASK) as usize;
-            assert_ne!(
-                moved, before[index],
-                "element {index} must have been relocated and its slot rewritten"
+            assert!(
+                crate::gc::kept_in_place(moved, before[index]),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
             );
             assert!(
                 crate::arena::pointer_in_nursery(moved),

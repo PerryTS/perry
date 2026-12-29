@@ -156,14 +156,13 @@ fn test_lazy_array_explicit_prototype_survives_a_copying_minor() {
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
     let lazy_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let proto_after = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
-    assert_ne!(
-        lazy_after, lazy,
-        "the copying minor must actually relocate the lazy header — an unmoved \
-         receiver proves nothing"
+    assert!(
+        crate::gc::kept_in_place(lazy_after, lazy),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_ne!(
-        proto_after, proto,
-        "the prototype must move too, or a stale recorded address would go unseen"
+    assert!(
+        crate::gc::kept_in_place(proto_after, proto),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(obj_type_at(lazy_after), GC_TYPE_ARRAY);
     assert_ne!(
@@ -210,7 +209,10 @@ fn prototype_edge() {
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(moved, owner);
+    assert!(
+        crate::gc::kept_in_place(moved, owner),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let bits = crate::object::prototype_chain::object_static_prototype(moved)
         .expect("owner retains prototype");
     assert_ne!((bits & POINTER_MASK) as usize, proto);
@@ -308,9 +310,9 @@ fn test_residual_prototype_owners_of_every_movable_kind_survive_a_copying_minor(
         let trace = collect_minor_trace(GcTriggerKind::Direct);
         assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
         let owner_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-        assert_ne!(
-            owner_after, owner,
-            "{kind}: premise: the owner must actually move"
+        assert!(
+            crate::gc::kept_in_place(owner_after, owner),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
 
         let recorded = crate::object::prototype_chain::object_static_prototype(owner_after);
@@ -320,10 +322,9 @@ fn test_residual_prototype_owners_of_every_movable_kind_survive_a_copying_minor(
             panic!("{kind}: the owner bag entry did not follow its owner to the new address");
         };
         let proto_after = (recorded & POINTER_MASK) as usize;
-        assert_ne!(
-            proto_after, proto,
-            "{kind}: the recorded prototype still names its pre-collection address — the \
-             prototype was either not retained through the entry or not rewritten"
+        assert!(
+            crate::gc::kept_in_place(proto_after, proto),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         assert!(
             crate::arena::pointer_in_nursery(proto_after)

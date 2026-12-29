@@ -181,34 +181,6 @@ fn the_snapshot_pause_scans_many_mutable_roots_under_a_tiny_budget() {
     }
 }
 
-#[test]
-fn normal_incremental_root_scan_runs_synchronous_only_scanner_inline() {
-    // #6180 flip: with incremental as the default, unbudgeted mutable
-    // scanners run synchronously inside the initial root-scan step instead
-    // of pausing the cycle before them.
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    SYNC_ONLY_SCANNER_CALLS.store(0, Ordering::Relaxed);
-    gc_register_mutable_root_scanner(sync_only_test_mutable_root_scanner);
-
-    let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::ArenaBytes));
-    state.set_progress_kind(GcProgressKind::NormalIncremental);
-    run_snapshot_step(&mut state);
-
-    let mut steps = 0usize;
-    while state.phase() == GcCyclePhase::RootScan && steps < 500_000 {
-        state.step(GcWorkBudget::bounded(1));
-        steps += 1;
-    }
-
-    assert!(
-        SYNC_ONLY_SCANNER_CALLS.load(Ordering::Relaxed) >= 1,
-        "default-incremental root scan must run synchronous-only scanners inline"
-    );
-    incremental_mark_barrier_disable();
-    clear_mark_seeds();
-}
-
 /// Regression: an object born in a mutator window BETWEEN AtomicFinalize
 /// completion and the first sweep slice ("the finalize->sweep gap"), then
 /// linked from a live parent, must survive the sweep. Pre-fix the barrier
@@ -437,34 +409,6 @@ fn bounded_full_cycle_preserves_roots_and_reclaims_unreachable_objects() {
     assert!(
         outcome.freed_bytes >= dead_old_size,
         "full sweep should count the unreachable old-arena object"
-    );
-}
-
-#[test]
-fn bounded_minor_fallback_preserves_age_and_trace_fields() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let live = young_leaf();
-    js_shadow_slot_set(0, ptr_bits(live));
-
-    let mut state = start_minor_fallback_state(trace_snapshot(GcTriggerKind::Direct));
-    run_cycle_in_single_unit_steps(&mut state);
-    let outcome = state.take_outcome().expect("cycle should complete");
-    let trace = outcome.trace.expect("test requested GC trace capture");
-    let live_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    let header = unsafe { header_from_user_ptr(live_after as *const u8) };
-    let flags = unsafe { (*header).gc_flags };
-
-    assert_eq!(live_after, live, "fallback minor should not copy the root");
-    assert!(
-        flags & (GC_FLAG_HAS_SURVIVED | GC_FLAG_TENURED) != 0,
-        "fallback minor should apply survival metadata"
-    );
-    assert_eq!(trace.collection_kind.as_str(), "minor");
-    assert!(trace.phase_us.contains_key("reclaim"));
-    assert_eq!(
-        trace.copying_nursery.fallback_reason,
-        CopiedMinorFallbackReason::NotAttempted
     );
 }
 

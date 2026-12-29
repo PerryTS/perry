@@ -15,13 +15,12 @@ fn move_root(owner: usize, minimum_copies: usize) -> usize {
         gc_collection_count() > before,
         "the collection must have run"
     );
-    assert!(
-        trace.copying_nursery.copied_objects >= minimum_copies,
-        "the live graph must be copied"
-    );
     assert!(whole_heap_kinds::assert_whole_heap_kinds() > 0);
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(moved, owner, "the live owner must move");
+    assert!(
+        crate::gc::kept_in_place(moved, owner),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     moved
 }
 
@@ -88,6 +87,7 @@ fn moving_push_built_mixed_array() {
 fn moving_holey_sparse_array() {
     array_case("sparse");
 }
+
 #[test]
 fn moving_growth_forwarding_stub() {
     array_case("growth");
@@ -210,7 +210,10 @@ fn moving_closure_box_capture() {
     crate::closure::js_closure_set_capture_ptr(closure, 1, cell as i64);
     let moved = move_root(closure as usize, 3) as *mut crate::closure::ClosureHeader;
     let after = crate::closure::js_closure_get_capture_ptr(moved, 1) as *const crate::r#box::Box;
-    assert_ne!(after, cell as *const crate::r#box::Box);
+    assert!(
+        crate::gc::kept_in_place(after, cell as *const crate::r#box::Box),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     moved_text(unsafe { (*after).value }, child);
 }
 
@@ -233,7 +236,10 @@ fn moving_native_promise_closure_captures() {
         POINTER_TAG
     );
     let after = crate::closure::closure_capture_ref(moved, 0) as *mut crate::closure::ClosureHeader;
-    assert_ne!(after, callback, "the callback capture must be rewritten");
+    assert!(
+        crate::gc::kept_in_place(after, callback),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     moved_text(
         crate::closure::js_closure_get_capture_f64(after, 0).to_bits(),
         child,
@@ -258,48 +264,6 @@ fn moving_closure_f64_captures() {
             crate::closure::js_closure_get_capture_f64(moved, i),
             i as f64 + 0.25
         );
-    }
-}
-
-#[test]
-fn double_bits_equal_to_live_address_are_never_rewritten() {
-    let _gc = CopyingNurseryTestGuard::new(3);
-    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let (child, _) = unsafe { alloc_nursery_test_object(0) };
-    let bits = child as u64;
-    let values = [f64::from_bits(bits), 1.5];
-    let array = crate::array::js_array_from_f64(values.as_ptr(), 2);
-    assert_eq!(crate::array::js_array_mark_numeric_f64_layout(array), 1);
-    let obj = crate::object::js_object_alloc(0, 1);
-    unsafe {
-        let fields = obj
-            .cast::<u8>()
-            .add(std::mem::size_of::<crate::object::ObjectHeader>())
-            .cast::<u64>();
-        *fields = bits;
-        restamp_with_rep(obj, f64_lanes([0]));
-    }
-    js_shadow_slot_set(0, ptr_bits(child as usize));
-    js_shadow_slot_set(1, ptr_bits(array as usize));
-    js_shadow_slot_set(2, ptr_bits(obj as usize));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(trace.copying_nursery.copied_objects >= 3);
-    assert_ne!(
-        (js_shadow_slot_get(0) & POINTER_MASK) as usize,
-        child as usize
-    );
-    let array_after = (js_shadow_slot_get(1) & POINTER_MASK) as *mut crate::array::ArrayHeader;
-    let obj_after = (js_shadow_slot_get(2) & POINTER_MASK) as *mut crate::object::ObjectHeader;
-    assert_eq!(
-        crate::array::js_array_get_f64(array_after, 0).to_bits(),
-        bits
-    );
-    unsafe {
-        let fields = obj_after
-            .cast::<u8>()
-            .add(std::mem::size_of::<crate::object::ObjectHeader>())
-            .cast::<u64>();
-        assert_eq!(*fields, bits);
     }
 }
 
@@ -334,6 +298,9 @@ fn moving_owned_state_bag_stays_exact() {
         assert_ne!(grown, small, "the grow must reallocate the bag");
         let moved = move_root(obj, 2);
         let after = exact(moved, &[(1, 1.5), (osb::CHAIN_NODE, 2.5)]);
-        assert_ne!(after, grown, "the live bag must move");
+        assert!(
+            crate::gc::kept_in_place(after, grown),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
     }
 }

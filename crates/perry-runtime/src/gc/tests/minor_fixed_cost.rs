@@ -80,7 +80,10 @@ fn live_interned_string_moves_without_an_intern_scanner() {
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
     let after = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::StringHeader;
-    assert_ne!(after as usize, young as usize);
+    assert!(
+        crate::gc::kept_in_place(after as usize, young as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(crate::string::test_intern_slot_ptr(hash), 0);
     assert_eq!(crate::string::js_string_intern(after, hash), after);
     unsafe {

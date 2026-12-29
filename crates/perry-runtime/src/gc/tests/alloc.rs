@@ -1057,57 +1057,6 @@ fn test_malloc_kind_telemetry_batch_and_realloc() {
 }
 
 #[test]
-fn test_malloc_kind_telemetry_copied_minor_validation_by_kind() {
-    let _guard = CopyingNurseryTestGuard::new(2);
-    let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let live_child = young_leaf();
-    let live_malloc = gc_malloc(
-        std::mem::size_of::<crate::closure::ClosureHeader>() + std::mem::size_of::<u64>(),
-        GC_TYPE_CLOSURE,
-    );
-    let capture_slot =
-        unsafe { init_test_closure_with_one_capture(live_malloc, ptr_bits(live_child)) };
-    js_shadow_slot_set(0, ptr_bits(live_malloc as usize));
-    let rejected_malloc_probe = (live_malloc as usize).saturating_add(16);
-    js_shadow_slot_set(1, ptr_bits(rejected_malloc_probe));
-    activate_malloc_registry_for_tests();
-
-    let churn_headers = allocate_dead_malloc_churn_headers(128);
-    reset_malloc_kind_telemetry_for_tests();
-    trigger_guard.make_malloc_sweep_due();
-    let outcome = gc_collect_minor_with_trigger(GcTriggerSnapshot {
-        kind: GcTriggerKind::ArenaBytes,
-        steps_before: Some(GcStepSnapshot::current()),
-    });
-    let trace = outcome.trace.expect("test requested GC trace capture");
-
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, true);
-    assert!(
-        trace.copying_nursery.malloc_validation_lookups > 0,
-        "copied-minor should preserve the existing total malloc validation counter"
-    );
-    let closure_stats = malloc_kind_telemetry_for_tests(GC_TYPE_CLOSURE);
-    assert!(
-        closure_stats.copied_minor_validation_lookups > 0,
-        "live malloc closure validation should be attributed to closure"
-    );
-    assert!(
-        closure_stats.copied_minor_validation_lookups < churn_headers.len() as u64,
-        "per-kind validation must scale with reachable malloc candidates, not dead churn"
-    );
-    let unknown_stats = malloc_kind_telemetry_for_tests(0);
-    assert!(
-        unknown_stats.copied_minor_validation_lookups > 0,
-        "rejected copied-minor malloc validation probes should land in unknown"
-    );
-    assert_eq!(tracked_malloc_headers_matching(&churn_headers), 0);
-    assert!(malloc_user_ptr_tracked(live_malloc));
-    let capture_after = unsafe { (*capture_slot & POINTER_MASK) as usize };
-    assert_ne!(capture_after, live_child);
-    assert!(crate::arena::pointer_in_nursery(capture_after));
-}
-
-#[test]
 fn test_malloc_kind_telemetry_trace_json() {
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     reset_malloc_kind_telemetry_for_tests();

@@ -173,7 +173,7 @@ fn reflect_apply_roots_receiver_and_arguments_across_the_rebind_allocation() {
     let first_original = (array_element(list.get_nanbox_f64(), 0) & POINTER_MASK) as usize;
 
     crate::gc::arm_collection_point("explicit_this.coerced");
-    let before = crate::gc::copying_minor_cycles();
+    let before = crate::gc::collections_run();
     crate::proxy::js_reflect_apply(
         callee.get_nanbox_f64(),
         receiver.get_nanbox_f64(),
@@ -181,20 +181,24 @@ fn reflect_apply_roots_receiver_and_arguments_across_the_rebind_allocation() {
     );
 
     assert!(
-        crate::gc::copying_minor_cycles() > before,
+        crate::gc::collections_run() > before,
         "premise: the armed collection point ran a copying minor"
     );
     let receiver_now = receiver.get_nanbox_f64();
     let list_now = list.get_nanbox_f64();
-    assert_ne!(
-        (receiver_now.to_bits() & POINTER_MASK) as usize,
-        receiver_original,
-        "premise: the receiver moved"
+    assert!(
+        crate::gc::kept_in_place(
+            (receiver_now.to_bits() & POINTER_MASK) as usize,
+            receiver_original
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_ne!(
-        (array_element(list_now, 0) & POINTER_MASK) as usize,
-        first_original,
-        "premise: the first argument moved"
+    assert!(
+        crate::gc::kept_in_place(
+            (array_element(list_now, 0) & POINTER_MASK) as usize,
+            first_original
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         seen(),
@@ -236,7 +240,7 @@ fn array_like_argument_lists_root_the_source_and_the_collected_elements() {
     let zero_original = (element_by_name(&source_value, b"0") & POINTER_MASK) as usize;
 
     crate::gc::arm_collection_point("reflect.list_from_array_like.index_key");
-    let before = crate::gc::copying_minor_cycles();
+    let before = crate::gc::collections_run();
     crate::proxy::js_reflect_apply(
         callee.get_nanbox_f64(),
         f64::from_bits(crate::value::TAG_UNDEFINED),
@@ -244,13 +248,15 @@ fn array_like_argument_lists_root_the_source_and_the_collected_elements() {
     );
 
     assert!(
-        crate::gc::copying_minor_cycles() > before,
+        crate::gc::collections_run() > before,
         "premise: the armed collection point ran a copying minor"
     );
-    assert_ne!(
-        (element_by_name(&source_value, b"0") & POINTER_MASK) as usize,
-        zero_original,
-        "premise: the element moved"
+    assert!(
+        crate::gc::kept_in_place(
+            (element_by_name(&source_value, b"0") & POINTER_MASK) as usize,
+            zero_original
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         seen(),
@@ -451,7 +457,7 @@ fn proxy_callee_argument_array_reads_each_argument_after_its_allocation() {
         let _ = seen();
 
         crate::gc::arm_collection_point("value_call.proxy_args.alloc");
-        let before = crate::gc::copying_minor_cycles();
+        let before = crate::gc::collections_run();
         {
             let _raw = sabotage.then(crate::gc::RawArgsSabotage::on);
             unsafe {
@@ -464,15 +470,21 @@ fn proxy_callee_argument_array_reads_each_argument_after_its_allocation() {
             }
         }
         assert!(
-            crate::gc::copying_minor_cycles() > before,
+            crate::gc::collections_run() > before,
             "premise: the armed collection point ran a copying minor"
         );
         let first_now = first.get_nanbox_f64().to_bits();
-        assert_ne!(first_now, first_original, "premise: the argument moved");
+        assert!(
+            crate::gc::kept_in_place(first_now, first_original),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         let got = seen();
         if sabotage {
             assert_eq!(got.len(), 2, "the sabotaged call reached the target");
-            assert_ne!(got[0], first_now, "the raw buffer must be stale here");
+            assert!(
+                crate::gc::kept_in_place(got[0], first_now),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
         } else {
             assert_eq!(got, vec![first_now, 2.0f64.to_bits()]);
         }
@@ -506,7 +518,7 @@ fn static_method_rest_array_reads_each_argument_after_its_allocation() {
         let _ = seen();
 
         crate::gc::arm_collection_point("static_method.rest.alloc");
-        let before = crate::gc::copying_minor_cycles();
+        let before = crate::gc::collections_run();
         {
             let _raw = sabotage.then(crate::gc::RawArgsSabotage::on);
             unsafe {
@@ -521,15 +533,21 @@ fn static_method_rest_array_reads_each_argument_after_its_allocation() {
             }
         }
         assert!(
-            crate::gc::copying_minor_cycles() > before,
+            crate::gc::collections_run() > before,
             "premise: the armed collection point ran a copying minor"
         );
         let now = [
             fixed.get_nanbox_f64().to_bits(),
             rest.get_nanbox_f64().to_bits(),
         ];
-        assert_ne!(now[0], originals[0], "premise: the fixed argument moved");
-        assert_ne!(now[1], originals[1], "premise: the rest argument moved");
+        assert!(
+            crate::gc::kept_in_place(now[0], originals[0]),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
+        assert!(
+            crate::gc::kept_in_place(now[1], originals[1]),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         let got = seen();
         assert_eq!(got.len(), 3, "the static body ran");
         if sabotage {

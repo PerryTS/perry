@@ -36,7 +36,10 @@ fn a_serializer_knows_a_moved_object_and_not_a_new_one_at_a_dead_address() {
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
     let moved = live.get_raw_mut_ptr::<crate::object::ObjectHeader>();
-    assert_ne!(moved, original, "fixture must actually move");
+    assert!(
+        crate::gc::kept_in_place(moved, original),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(written(ser, js_nanbox_pointer(moved as i64)), [b'^', 0]);
 
     let reused = (0..100_000)
@@ -79,7 +82,10 @@ fn a_deserializer_refers_back_to_a_value_only_it_holds() {
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
     let second = v8_class_deserializer_read_value(de).expect("the reference");
-    assert_ne!(second.to_bits(), first.to_bits(), "fixture must move it");
+    assert!(
+        crate::gc::kept_in_place(second.to_bits(), first.to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let array = (second.to_bits() & POINTER_MASK) as *const crate::array::ArrayHeader;
     assert_eq!(crate::array::js_array_get_f64(array, 0), 7.0);
 }
@@ -109,15 +115,19 @@ fn an_instance_state_lives_exactly_as_long_as_its_object() {
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(
-        kept_root.get_raw_mut_ptr::<crate::object::ObjectHeader>(),
-        kept_object,
-        "fixture must actually move"
+    assert!(
+        crate::gc::kept_in_place(
+            kept_root.get_raw_mut_ptr::<crate::object::ObjectHeader>(),
+            kept_object
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_ne!(
-        reading_root.get_raw_mut_ptr::<crate::object::ObjectHeader>(),
-        reading_object,
-        "fixture must actually move"
+    assert!(
+        crate::gc::kept_in_place(
+            reading_root.get_raw_mut_ptr::<crate::object::ObjectHeader>(),
+            reading_object
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     // The dead ids name nothing: no bytes, and the read is the `undefined` of
     // a receiver that is no instance instead of the `F` still in the buffer.

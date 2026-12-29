@@ -143,14 +143,17 @@ fn check_objtables_builtin_flag() {
     let closure = crate::closure::js_closure_alloc(std::ptr::null(), 0) as usize;
     crate::object::set_builtin_closure_non_constructable(closure);
     js_shadow_slot_set(0, crate::value::JSValue::pointer(closure as *mut u8).bits());
-    let cycles = copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     gc_collect_minor();
     assert!(
-        copying_minor_cycles() > cycles,
+        crate::gc::collections_run() > cycles,
         "the copying subject must run"
     );
     let moved = (js_shadow_slot_get(0) & crate::value::POINTER_MASK) as usize;
-    assert_ne!(closure, moved, "the flagged owner must move");
+    assert!(
+        crate::gc::kept_in_place(closure, moved),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::object::builtin_closure_is_non_constructable(moved));
     // Negative control: removing the owner-local invariant changes the verdict.
     unsafe {
@@ -181,11 +184,13 @@ fn builtin_closure_length_bag_survives_a_copying_minor() {
     });
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
     let moved = moved as usize;
-    assert_ne!(moved, owner as usize, "the function must have moved");
-    assert_ne!(
-        unsafe { crate::closure::props::bag_of(moved) },
-        bag,
-        "its bag must have moved"
+    assert!(
+        crate::gc::kept_in_place(moved, owner as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(unsafe { crate::closure::props::bag_of(moved) }, bag),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(crate::object::builtin_closure_length(moved), Some(3));
     assert_eq!(

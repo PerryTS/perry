@@ -25,18 +25,24 @@ fn check_objtables_temporal() {
         crate::value::JSValue::string_ptr(text).bits(),
     );
     js_shadow_slot_set(0, owner.to_bits());
-    let cycles = copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     gc_collect_minor();
-    assert!(copying_minor_cycles() > cycles);
+    assert!(crate::gc::collections_run() > cycles);
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(addr, moved, "the Temporal cell must move");
+    assert!(
+        crate::gc::kept_in_place(addr, moved),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::temporal::is_temporal_cell_addr(moved));
     let bag = unsafe { crate::object::cell_expando_get(moved).unwrap() };
     let key = crate::string::js_string_from_bytes(b"tag".as_ptr(), 3);
     let child = crate::object::js_object_get_field_by_name(bag, key);
     let string = crate::value::js_get_string_pointer_unified(f64::from_bits(child.bits()))
         as *const crate::string::StringHeader;
-    assert_ne!(string, text.cast_const(), "the bag's child must move too");
+    assert!(
+        crate::gc::kept_in_place(string, text.cast_const()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(
         unsafe {
             std::slice::from_raw_parts(

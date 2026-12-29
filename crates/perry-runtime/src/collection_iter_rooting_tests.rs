@@ -219,10 +219,9 @@ fn check(kind: &str, adder: &str, make: fn() -> f64, init: fn(f64, f64) -> f64, 
     });
 
     assert_eq!(ADDER_CALLS.with(Cell::get), 1, "{kind}: the adder ran once");
-    assert_ne!(
-        iterator.get_nanbox_f64().to_bits(),
-        before,
-        "{kind}: the iterator moved"
+    assert!(
+        crate::gc::kept_in_place(iterator.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let (key, value) = ADDED.with(Cell::get);
     let thrown = result.expect_err("the adder's throw leaves the constructor");
