@@ -271,7 +271,12 @@ export async function initUpdater(options: InitOptions = {}): Promise<void> {
   // The update ended between the sentinel and the installation: this is still
   // the old version, and a backup beside it is older yet.
   const target = getExePath();
-  if (state.sha256 && computeFileSha256(`${target}.staged`) === state.sha256) {
+  if (
+    state.sha256 &&
+    computeFileSha256(`${target}.staged`) === state.sha256 &&
+    // A second copy may have downloaded it again after the installation.
+    computeFileSha256(target) !== state.sha256
+  ) {
     clearSentinelIfCurrentOrThrow(sentinelPath, raw, "of an unfinished update");
     return;
   }
@@ -279,9 +284,18 @@ export async function initUpdater(options: InitOptions = {}): Promise<void> {
   // A second copy of a program that runs is not a restart after a crash, and
   // the first copy watches over the sentinel. Read again: that copy may have
   // ended well, and cleared it, since the first read.
-  if (state.pid && (isRunning(state.pid) || readSentinel(sentinelPath) !== raw)) return;
-  state.pid = (globalThis as any).process?.pid;
-  state.restartCount = (state.restartCount ?? 0) + 1;
+  // This process's own number is of no other copy: a container gives each start
+  // the same one. A second call in one start does not count again.
+  const pid = (globalThis as any).process?.pid;
+  if (state.pid !== pid || !startCounted) {
+    if (
+      state.pid && state.pid !== pid &&
+      (isRunning(state.pid) || readSentinel(sentinelPath) !== raw)
+    ) return;
+    state.pid = pid;
+    state.restartCount = (state.restartCount ?? 0) + 1;
+    startCounted = true;
+  }
 
   if (state.restartCount >= threshold) {
     // Crash loop — roll back and bail.
@@ -401,6 +415,8 @@ interface ActiveLifecycle {
 
 let activeLifecycle: ActiveLifecycle | undefined;
 let generationCounter = 0;
+/** Whether this process counted its own start in the sentinel. */
+let startCounted = false;
 
 function nextGeneration(): string {
   generationCounter += 1;
@@ -477,6 +493,12 @@ function temporaryPath(stagedPath: string): string {
   return `${stagedPath}.${(globalThis as any).process?.pid}.tmp`;
 }
 
+/** A new file, never one that is there already or the target of a link. */
+function createFile(path: string): number {
+  fs.rmSync(path, { force: true });
+  return fs.openSync(path, "wx");
+}
+
 /** Directory and name of a path that the system returned. */
 function splitPath(path: string): [string, string] {
   const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
@@ -511,7 +533,7 @@ function removeLeftovers(targetPath: string): void {
 function assertMayReplace(stagedPath: string): void {
   const probe = temporaryPath(stagedPath);
   try {
-    fs.writeFileSync(probe, "");
+    fs.closeSync(createFile(probe));
     fs.rmSync(probe, { force: true });
   } catch (error) {
     if (!["EACCES", "EPERM", "EROFS"].includes((error as any).code)) throw error;
@@ -552,7 +574,7 @@ async function downloadAndVerify(
 /** Writes the answer to `path`, and stops at the first byte beyond `size`. */
 async function writeBody(res: Response, path: string, size: number): Promise<number> {
   const reader = res.body!.getReader();
-  const file = fs.openSync(path, "w");
+  const file = createFile(path);
   let received = 0;
   try {
     while (true) {
@@ -633,9 +655,8 @@ async function applyAndRelaunch(
   }
 
   startAndExit(targetPath, () => {
-    // Windows refuses to start a file that is no program for this computer,
-    // or that a virus scanner took away.
-    if ((globalThis as any).process?.platform !== "win32") return false;
+    // The system refuses a program for another computer, and on Windows a
+    // virus scanner may have taken the file away.
     if (nativePerformRollback(targetPath) !== 1) return false;
     clearSentinelIfCurrentOrThrow(sentinelPath, serializedSentinel, "after rollback");
     return true;

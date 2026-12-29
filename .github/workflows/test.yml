@@ -259,6 +259,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: node --test tests/tooling/infrastructure/test-require-runtime.test.mjs
 
+      - name: TypeScript half of perry/updater
+        if: ${{ !cancelled() }}
+        run: node --test crates/perry/src/commands/compile/collect_modules/updater.test.mjs
+
       - name: npm launcher and installer
         if: ${{ !cancelled() }}
         run: |

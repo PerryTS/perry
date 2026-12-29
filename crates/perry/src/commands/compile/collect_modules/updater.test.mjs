@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -206,6 +206,64 @@ test("only a start whose process ended without clearing the sentinel is a crash"
   }
 });
 
+test("a process counts its start once, also under the number of the one before", async () => {
+  const count = async (sentinel, starts) => {
+    const ctx = await loadUpdater({ sentinel, kill: () => true });
+    try {
+      for (let i = 0; i < starts; i++) await ctx.updater.initUpdater({ crashLoopThreshold: 3 });
+      const { restartCount } = JSON.parse(ctx.sentinel);
+      ctx.exitHandlers.at(-1)(0);
+      assert.equal(ctx.sentinel, "");
+      return restartCount;
+    } finally {
+      await ctx.restore();
+    }
+  };
+  // 7 is the number of the process that `loadUpdater` plays.
+  const inContainer = JSON.stringify({ ...JSON.parse(armed("generation-1", 1)), pid: 7 });
+  assert.equal(await count(inContainer, 1), 2);
+  assert.equal(await count(armed("generation-1"), 2), 1);
+});
+
+test("a second download of the installed version is no unfinished update", async () => {
+  const sentinel = JSON.stringify({ ...JSON.parse(armed("generation-1")), sha256: "ab" });
+  const ctx = await loadUpdater({ sentinel, native: { computeFileSha256: () => "ab" } });
+  try {
+    await ctx.updater.initUpdater();
+    assert.equal(JSON.parse(ctx.sentinel).restartCount, 1);
+  } finally {
+    await ctx.restore();
+  }
+});
+
+test("a download never writes through a link", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "updater-test-"));
+  const exe = join(dir, "app");
+  await writeFile(join(dir, "other"), "other");
+  await symlink(join(dir, "other"), `${exe}.staged.7.tmp`);
+  const ctx = await loadUpdater({ native: { getExePath: () => exe } });
+  const asset = { url: "https://example.test/app", sha256: "x", signature: "x", size: 3 };
+  const manifest = {
+    schemaVersion: 2, version: "1.0.1", notes: "", platforms: { "darwin-aarch64": asset },
+  };
+  try {
+    globalThis.fetch = async (url) =>
+      new Response(url.endsWith("app") ? "new" : JSON.stringify(manifest));
+    const update = await ctx.updater.checkForUpdate({
+      manifestUrl: "https://example.test/manifest.json",
+      publicKey: "key",
+      currentVersion: "1.0.0",
+    });
+    await update.download();
+    assert.equal(await readFile(join(dir, "other"), "utf8"), "other");
+    assert.equal(await readFile(`${exe}.staged`, "utf8"), "new");
+    assert.ok((await lstat(`${exe}.staged`)).isFile());
+  } finally {
+    await ctx.restore();
+    await rm(dir, { recursive: true });
+  }
+});
+
 test("a stale health timer cannot clear a newer generation", async () => {
   const ctx = await loadUpdater({ sentinel: armed("generation-1") });
   try {
@@ -247,7 +305,12 @@ test("only an uncaught error that ends the program counts as a crash", async () 
 });
 
 test("a new install invalidates callbacks from the previous generation", async () => {
-  const ctx = await loadUpdater({ sentinel: armed("generation-1"), relaunchResult: -1 });
+  const ctx = await loadUpdater({
+    sentinel: armed("generation-1"),
+    relaunchResult: -1,
+    rollbackResult: 0,
+    native: { getExePath: () => join(tmpdir(), "updater-test-app") },
+  });
   try {
     await ctx.updater.initUpdater({ crashLoopThreshold: 3 });
     const oldTimer = ctx.timers.at(-1);

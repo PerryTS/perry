@@ -555,10 +555,19 @@ fn an_update_is_installed_only_when_every_check_passes() {
     app.assert_no_leftovers();
     assert!(app.beside(".old").exists());
 
-    // A signed file that Windows cannot start: the old version stays.
-    #[cfg(windows)]
+    // A signed file that the system refuses to start: the old version stays.
+    // Linux hands what is no program to a shell, which starts.
+    #[cfg(any(windows, target_os = "macos"))]
     {
-        let broken = b"no program".to_vec();
+        // On macOS the header of a program for a PowerPC.
+        let broken = match cfg!(windows) {
+            true => b"no program".to_vec(),
+            false => [0xfeed_facf_u32, 0x0100_0012, 0, 2, 0, 0, 0, 0]
+                .iter()
+                .flat_map(|word| word.to_le_bytes())
+                .chain([0; 4096])
+                .collect(),
+        };
         bench.offer("1.0.1", &bench.sign(&broken, "1.0.1", "key.json"));
         bench.server.set("/app", Answer::Body(broken));
         let output = bench.refused();

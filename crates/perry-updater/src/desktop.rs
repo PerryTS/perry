@@ -608,17 +608,16 @@ pub extern "C" fn perry_updater_relaunch(exe_path_val: i64) -> f64 {
     // duplicating the per-OS setsid / DETACHED_PROCESS dance. Keeps the
     // detach behavior (and its quirks) in exactly one place.
     let start = || perry_runtime::child_process::spawn_detached_command(&exe, &[], None);
-    let mut pid = start();
+    let pid = start();
     // Windows starts no file that somebody has open for writing: a second copy
     // that installs the same version, or a virus scanner. It takes moments.
     #[cfg(windows)]
-    for _ in 0..20 {
-        if pid.is_some() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        pid = start();
-    }
+    let pid = pid.or_else(|| {
+        (0..20).find_map(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            start()
+        })
+    });
     pid.map_or(-1.0, f64::from)
 }
 

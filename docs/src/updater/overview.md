@@ -178,13 +178,12 @@ program loses the memory of its last update.
 ### If something goes wrong
 
 The old version is copied to `<program>.prev` first, and the new one then takes its place in
-one step. If the power fails in between, one of the two is in place, whole. Do not use a
-network drive.
+one step. If the power fails in between, one of the two is in place, whole. If the system
+refuses to start the new version, the old one comes back at once. Do not use a network drive.
 
 On Windows, copies that are still open go on with the old version, and `initUpdater` deletes
-their file at a later start. If Windows cannot start the new version, the old one comes back
-at once. A disk without hard links, such as FAT, needs two steps: if the power fails between
-them, rename `<program>.prev` back.
+their file at a later start. A disk without hard links, such as FAT, needs two steps: if the
+power fails between them, rename `<program>.prev` back.
 
 ## Your own installer
 
