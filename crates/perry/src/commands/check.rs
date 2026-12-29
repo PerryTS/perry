@@ -3,7 +3,7 @@
 use anyhow::{Result, anyhow};
 use clap::Args;
 use perry_diagnostics::{
-    Diagnostic, DiagnosticCode, DiagnosticEmitter, Diagnostics, JsonEmitter, SourceCache, Span,
+    Diagnostic, DiagnosticCode, DiagnosticEmitter, Diagnostics, JsonEmitter, SourceCache,
     TerminalEmitter,
 };
 use std::collections::HashSet;
@@ -17,6 +17,7 @@ use super::deps::{
 };
 use super::fix_applier::FixApplier;
 use super::fixer::{Confidence, Fixer};
+use super::lower_diagnostic::{lower_error_to_diagnostic, source_span};
 use super::progress::{ProgressSnapshot, VerboseProgress};
 use crate::OutputFormat;
 use crate::cli::paths::plain_paths;
@@ -101,6 +102,9 @@ fn is_checkable_ts_file(path: &Path) -> bool {
 }
 
 pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) -> Result<()> {
+    if !args.input.exists() {
+        anyhow::bail!("File not found: {}", args.input.display());
+    }
     let project_root = if args.input.is_file() {
         args.input
             .parent()
@@ -213,13 +217,8 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
                 // while `perry compile` correctly rejected the same file.
                 // Record it as a real diagnostic so the text summary, the JSON
                 // `success` field and the exit code all agree.
-                all_diagnostics.push(
-                    Diagnostic::error(
-                        DiagnosticCode::ParseError,
-                        format!("{}: {}", canonical.display(), e),
-                    )
-                    .build(),
-                );
+                let file_id = source_cache.add_file(&filename, source);
+                all_diagnostics.push(lower_error_to_diagnostic(&e, file_id, &filename));
                 continue;
             }
         };
@@ -312,9 +311,7 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
                 // so the emitter can at least show the filename). #5249:
                 // shared with the `compile` path so both front-ends render
                 // lowering errors identically.
-                all_diagnostics.push(super::lower_diagnostic::lower_error_to_diagnostic(
-                    &e, file_id, &filename,
-                ));
+                all_diagnostics.push(lower_error_to_diagnostic(&e, file_id, &filename));
             }
         }
 
@@ -411,6 +408,7 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
                         "Add --check-deps to also check the packages in node_modules."
                     }
                 );
+                println!("Perry does not check types: use `npx tsc --noEmit` for that.");
             }
 
             // Handle fix output
@@ -652,7 +650,7 @@ fn scan_imports_for_stubs(
                     local_name, source, entry.reason, issue_tag,
                 );
                 let diag = Diagnostic::warning(DiagnosticCode::NoOpStub, msg)
-                    .with_span(Span::new(file_id, span.lo.0, span.hi.0))
+                    .with_span(source_span(file_id, span))
                     .build();
                 diagnostics.push(diag);
                 break;

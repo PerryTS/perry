@@ -147,95 +147,44 @@ pub(super) fn summarize(
         // set.
         let will_abort = entry_failed || !allow_partial;
 
-        let bar = "═".repeat(72);
         let (red_on, red_off, bold_on, bold_off) = if use_color {
             ("\x1b[1;31m", "\x1b[0m", "\x1b[1m", "\x1b[0m")
         } else {
             ("", "", "", "")
         };
         eprintln!();
-        eprintln!("{}{}{}", red_on, bar, red_off);
-        if entry_failed {
-            eprintln!(
-                "{}✗ ENTRY MODULE FAILED TO COMPILE — REFUSING TO LINK{}",
-                red_on, red_off
-            );
-        } else if will_abort {
-            eprintln!(
-                "{}✗ {} module(s) failed to compile — REFUSING TO LINK{}",
-                red_on,
-                failed_modules.len(),
-                red_off
-            );
-        } else {
-            eprintln!(
-                "{}⚠ {} module(s) failed to compile — linking with empty stubs{}",
-                red_on,
-                failed_modules.len(),
-                red_off
-            );
-        }
-        eprintln!("{}{}{}", red_on, bar, red_off);
-        eprintln!();
+        eprintln!(
+            "{red_on}{} module(s) did not compile; the reasons are above:{red_off}",
+            failed_modules.len()
+        );
         for m in failed_modules.iter() {
             let is_entry = Some(m.as_str()) == entry_module_name.as_deref();
             let marker = if is_entry { " (entry)" } else { "" };
             eprintln!("  - {}{}{}{}", bold_on, m, marker, bold_off);
         }
         eprintln!();
-        // #7167 failure policy: say where the objects of the modules that DID
-        // compile are, and how to keep them. On `--no-link` they are already
-        // the user's files at `-o` and nothing removes them; when linking,
-        // the staging directory is removed on the way out (by `Drop`) unless
-        // `--keep-intermediates` was given, so name both the path and the
-        // flag rather than deleting in silence.
+        // The staging directory is removed on the way out (by `Drop`) unless
+        // `--keep-intermediates` was given; on `--no-link` the objects are the
+        // user's files at `-o`.
         if will_abort {
             match &object_staging {
                 Some(staging) if args.keep_intermediates => eprintln!(
-                    "Objects for the modules that compiled are kept in {} \
-                     (--keep-intermediates).\n",
+                    "The objects of the other modules are in {}.\n",
                     staging.path().display()
                 ),
-                Some(staging) => eprintln!(
-                    "Objects for the modules that compiled were staged in {} and are \
-                     removed on exit;\nre-run with --keep-intermediates to keep them. \
-                     Diagnosing a codegen failure normally\nwants the IR instead \
-                     (PERRY_LLVM_KEEP_IR=1).\n",
-                    staging.path().display()
-                ),
+                Some(_) => {}
                 None => eprintln!(
-                    "Objects for the modules that compiled were written to {} and are \
-                     left in place.\n",
+                    "The objects of the other modules are in {}.\n",
                     object_output_dir.display()
                 ),
             }
         }
         if entry_failed {
-            eprintln!("Aborting: the entry module's `main` symbol is required by the linker.");
-            eprintln!("Fix the codegen errors above (search for `Error compiling module`)");
-            eprintln!("and re-run. The driver previously emitted an empty `<prefix>__init`");
-            eprintln!("stub here and continued to link, which produced the misleading");
-            eprintln!("`Undefined symbols: \"_main\"` error far downstream.");
-            eprintln!();
             return Err(anyhow!(
                 "entry module '{}' failed to compile (see errors above)",
                 entry_module_name.as_deref().unwrap_or("?")
             ));
         } else if will_abort {
-            eprintln!(
-                "Aborting: {} module(s) above failed codegen. Linking the surviving",
-                failed_modules.len()
-            );
-            eprintln!("objects with empty stubs would produce a binary that crashes (Bus");
-            eprintln!("error / SIGSEGV) the moment any code in a failed module runs — so the");
-            eprintln!("build fails here rather than emitting a misleading COMPILE_EXIT=0.");
-            eprintln!();
-            eprintln!("Fix the codegen errors above (search for `Error compiling module`),");
-            eprintln!("or set `PERRY_ALLOW_PARTIAL_CODEGEN=1` to link empty `<prefix>__init`");
-            eprintln!("stubs for the failed modules and surface deeper errors during");
-            eprintln!("iterative debugging (the resulting binary is inert/unsafe in those");
-            eprintln!("modules and may crash at runtime).");
-            eprintln!();
             return Err(anyhow!(
                 "{} module(s) failed to compile (see errors above); set \
                  PERRY_ALLOW_PARTIAL_CODEGEN=1 to link empty stubs anyway",
