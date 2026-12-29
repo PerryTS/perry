@@ -264,15 +264,11 @@ fn weak_map_read_after_remark(key_only: bool) {
                 crate::value::TAG_TRUE
             );
             // Inspect without a read barrier: only the key was recovered.
-            let pairs = crate::weakref::weak_collection_entries(
+            crate::weakref::test_support::raw_entry_value(
                 (map_value.to_bits() & POINTER_MASK) as *const crate::ObjectHeader,
-            );
-            pairs
-                .into_iter()
-                .find(|(k, _)| k.to_bits() == key_bits)
-                .unwrap()
-                .1
-                .to_bits()
+                key_bits,
+            )
+            .unwrap()
         } else {
             crate::weakref::js_weakmap_get(map_value, f64::from_bits(key_bits)).to_bits()
         };
