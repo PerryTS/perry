@@ -5,7 +5,7 @@
 
 heap-tag-only | perry-ext-http | 2
 heap-tag-only | perry-ffi | 2
-heap-tag-only | perry-runtime | 55
+heap-tag-only | perry-runtime | 54
 heap-tag-only | perry-stdlib | 1
 mask-cast | perry-ext-http | 2
 mask-cast | perry-ffi | 1

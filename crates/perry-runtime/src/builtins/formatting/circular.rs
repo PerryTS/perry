@@ -16,6 +16,8 @@ struct Run {
     open: Vec<usize>,
     /// The containers a back-edge reached; reference `N` is entry `N - 1`.
     refs: Vec<u64>,
+    /// The next [`finish`] prints no reference.
+    is_bare: bool,
 }
 
 crate::perry_thread_local! {
@@ -32,6 +34,7 @@ impl InspectRun {
             seen: Vec::new(),
             open: Vec::new(),
             refs: Vec::new(),
+            is_bare: false,
         };
         Self(RUNS.with(|runs| runs.borrow_mut().begin(run, value)))
     }
@@ -59,6 +62,7 @@ fn with_run<R>(f: impl FnOnce(&mut Run) -> R) -> R {
                 seen: Vec::new(),
                 open: Vec::new(),
                 refs: Vec::new(),
+                is_bare: false,
             });
         }
         f(runs.last_mut().expect("a run is open"))
@@ -95,11 +99,20 @@ pub(super) fn abandon_above(count: usize) {
     with_run(|run| run.open.truncate(count));
 }
 
+/// The container about to [`finish`] is an Error without a listed property or
+/// past the depth limit, which Node prints without its reference.
+pub(super) fn finish_without_reference() {
+    with_run(|run| run.is_bare = true);
+}
+
 /// Leave the innermost open container, whose text is `body`.
 pub(super) fn finish(body: String) -> String {
     let reference = with_run(|run| {
         let bits = run.open.pop().map(|at| run.seen[at]);
         run.seen.pop();
+        if std::mem::take(&mut run.is_bare) {
+            return None;
+        }
         run.refs.iter().position(|&seen| Some(seen) == bits)
     });
     match reference {

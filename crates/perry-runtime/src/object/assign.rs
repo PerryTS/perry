@@ -668,7 +668,7 @@ pub(crate) unsafe fn own_property_is_enumerable(source: f64, key: f64) -> bool {
 
 /// Is `key` the `stack` of an Error that the program neither stored nor
 /// redefined? It is not enumerable, and its descriptor would format the trace.
-unsafe fn is_builtin_error_stack(source: f64, key: f64) -> bool {
+pub(crate) unsafe fn is_builtin_error_stack(source: f64, key: f64) -> bool {
     use super::exotic_expando::{ExoticKind, exotic_expando_kind_of_value, value_lookup};
     let Some((addr, kind @ ExoticKind::Error)) = exotic_expando_kind_of_value(source) else {
         return false;
