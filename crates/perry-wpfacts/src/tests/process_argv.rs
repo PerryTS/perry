@@ -54,7 +54,8 @@ fn an_argv_element_is_a_string_receiver() {
         new G(fen);
     "#,
     );
-    for key in ["trim"] {
+    {
+        let key = "trim";
         assert!(
             native(&pf, key),
             "{key}: {:?}\n{}",

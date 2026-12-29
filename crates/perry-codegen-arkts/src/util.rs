@@ -354,13 +354,12 @@ pub(crate) fn stack_axis_align_enum(
     if let Expr::NativeMethodCall {
         module: m, method, ..
     } = init
+        && m == "perry/ui"
     {
-        if m == "perry/ui" {
-            return match method.as_str() {
-                "HStack" => "VerticalAlign",
-                _ => "HorizontalAlign",
-            };
-        }
+        return match method.as_str() {
+            "HStack" => "VerticalAlign",
+            _ => "HorizontalAlign",
+        };
     }
     "HorizontalAlign"
 }

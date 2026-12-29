@@ -91,10 +91,9 @@ impl Model {
                         if !self.nodes[*h as usize].obs {
                             if let Cons::HandRaise { region } =
                                 self.nodes[*h as usize].cons[*ci as usize]
+                                && let Some(k) = self.hand_raise.get_mut(&(*h, region))
                             {
-                                if let Some(k) = self.hand_raise.get_mut(&(*h, region)) {
-                                    *k -= 1;
-                                }
+                                *k -= 1;
                             }
                             self.nodes[*h as usize].cons[*ci as usize] = Cons::Detached;
                             *det = true;

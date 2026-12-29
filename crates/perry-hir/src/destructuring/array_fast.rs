@@ -246,14 +246,12 @@ pub(crate) fn proven_array(ctx: &LoweringContext, expr: &ast::Expr) -> bool {
 pub(crate) fn may_be_array_at_runtime(ctx: &LoweringContext, expr: &ast::Expr) -> bool {
     // Generator declarations are known even when return inference is Any.
     // This is an existing compile-time callee fact, not a runtime name guard.
-    if let ast::Expr::Call(call) = expr {
-        if let ast::Callee::Expr(callee) = &call.callee {
-            if let ast::Expr::Ident(ident) = callee.as_ref() {
-                if ctx.generator_func_names.contains(&ident.sym.to_string()) {
-                    return false;
-                }
-            }
-        }
+    if let ast::Expr::Call(call) = expr
+        && let ast::Callee::Expr(callee) = &call.callee
+        && let ast::Expr::Ident(ident) = callee.as_ref()
+        && ctx.generator_func_names.contains(&ident.sym.to_string())
+    {
+        return false;
     }
     match infer_type_from_expr(expr, ctx) {
         Type::Void

@@ -546,6 +546,10 @@ pub(crate) fn emit_agent_ptr(ctx: &mut FnCtx<'_>, slot: usize, fallback_fn: &str
         .phi(PTR, &[(&fast_val, &fast_pred), (&called, &slow_pred)])
 }
 
+pub(crate) fn output_is_executable() -> bool {
+    OUTPUT_IS_EXECUTABLE.with(|s| s.get())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -726,8 +730,4 @@ console.log(any.size);
         assert!(!executable_tls("x86_64-unknown-linux-gnu"));
         set_output_is_executable(true);
     }
-}
-
-pub(crate) fn output_is_executable() -> bool {
-    OUTPUT_IS_EXECUTABLE.with(|s| s.get())
 }

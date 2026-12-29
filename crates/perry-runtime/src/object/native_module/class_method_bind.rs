@@ -21,48 +21,47 @@ pub extern "C" fn js_class_method_bind(
     method_name_ptr: *const u8,
     method_name_len: usize,
 ) -> f64 {
-    if !method_name_ptr.is_null() && method_name_len > 0 {
-        if let Ok(name) = unsafe {
+    if !method_name_ptr.is_null()
+        && method_name_len > 0
+        && let Ok(name) = unsafe {
             std::str::from_utf8(std::slice::from_raw_parts(method_name_ptr, method_name_len))
-        } {
-            if matches!(
-                name,
-                "append"
-                    | "delete"
-                    | "entries"
-                    | "forEach"
-                    | "get"
-                    | "getSetCookie"
-                    | "has"
-                    | "keys"
-                    | "set"
-                    | "Symbol.iterator"
-                    | "@@iterator"
-                    | "values"
-            ) {
-                let bits = instance.to_bits();
-                if (bits & crate::value::TAG_MASK) == crate::value::HANDLE_TAG {
-                    let id = (bits & 0x0000_FFFF_FFFF_FFFF) as i64;
-                    if crate::value::addr_class::is_small_handle(id as usize) {
-                        if let Some(dispatch) = handle_property_dispatch() {
-                            let value = HANDLE_PROPERTY_BIND_REENTRY.with(|guard| {
-                                if guard.get() {
-                                    None
-                                } else {
-                                    guard.set(true);
-                                    let value =
-                                        unsafe { dispatch(id, method_name_ptr, method_name_len) };
-                                    guard.set(false);
-                                    Some(value)
-                                }
-                            });
-                            if let Some(value) = value {
-                                if value.to_bits() != crate::value::TAG_UNDEFINED {
-                                    return value;
-                                }
-                            }
-                        }
+        }
+        && matches!(
+            name,
+            "append"
+                | "delete"
+                | "entries"
+                | "forEach"
+                | "get"
+                | "getSetCookie"
+                | "has"
+                | "keys"
+                | "set"
+                | "Symbol.iterator"
+                | "@@iterator"
+                | "values"
+        )
+    {
+        let bits = instance.to_bits();
+        if (bits & crate::value::TAG_MASK) == crate::value::HANDLE_TAG {
+            let id = (bits & 0x0000_FFFF_FFFF_FFFF) as i64;
+            if crate::value::addr_class::is_small_handle(id as usize)
+                && let Some(dispatch) = handle_property_dispatch()
+            {
+                let value = HANDLE_PROPERTY_BIND_REENTRY.with(|guard| {
+                    if guard.get() {
+                        None
+                    } else {
+                        guard.set(true);
+                        let value = unsafe { dispatch(id, method_name_ptr, method_name_len) };
+                        guard.set(false);
+                        Some(value)
                     }
+                });
+                if let Some(value) = value
+                    && value.to_bits() != crate::value::TAG_UNDEFINED
+                {
+                    return value;
                 }
             }
         }
@@ -162,12 +161,11 @@ pub extern "C" fn js_class_method_bind(
                         // `obj.m` must read that own value back — not the
                         // shared prototype method. A private name is a separate
                         // namespace and never consults public own properties.
-                        if private_owner.is_none() {
-                            if let Some(own) =
+                        if private_owner.is_none()
+                            && let Some(own) =
                                 unsafe { own_property_shadow(instance, name.as_bytes()) }
-                            {
-                                return own;
-                            }
+                        {
+                            return own;
                         }
                         let lexical_owner = private_owner
                             .and_then(|owner| super::current_private_lexical_brand_value(owner));

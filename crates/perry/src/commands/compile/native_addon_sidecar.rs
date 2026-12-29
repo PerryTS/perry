@@ -98,16 +98,14 @@ pub(super) fn sidecar_root(executable: &Path) -> Result<PathBuf> {
         .parent()
         .and_then(Path::file_name)
         .is_some_and(|name| name == "MacOS")
-    {
-        if let Some(contents) = executable
+        && let Some(contents) = executable
             .parent()
             .and_then(Path::parent)
             .filter(|path| path.file_name().is_some_and(|name| name == "Contents"))
-        {
-            return Ok(contents
-                .join("Frameworks")
-                .join(format!("{file_name}.perry-native")));
-        }
+    {
+        return Ok(contents
+            .join("Frameworks")
+            .join(format!("{file_name}.perry-native")));
     }
     Ok(executable.with_file_name(format!("{file_name}.perry-native")))
 }

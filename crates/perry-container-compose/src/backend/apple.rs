@@ -382,14 +382,14 @@ impl CliProtocol for AppleContainerProtocol {
         if trimmed.is_empty() {
             return Err(ComposeError::NotFound("Inspect output empty".into()));
         }
-        if let Ok(entries) = serde_json::from_str::<Vec<AppleInspectEntry>>(trimmed) {
-            if let Some(e) = entries.into_iter().next() {
-                // Same defensive check as parse_list_output: a docker-
-                // shaped JSON parses cleanly through serde-default and
-                // produces empty fields. Reject if id+image are empty.
-                if !e.configuration.id.is_empty() || !e.configuration.image.reference.is_empty() {
-                    return Ok(e.into_info());
-                }
+        if let Ok(entries) = serde_json::from_str::<Vec<AppleInspectEntry>>(trimmed)
+            && let Some(e) = entries.into_iter().next()
+        {
+            // Same defensive check as parse_list_output: a docker-
+            // shaped JSON parses cleanly through serde-default and
+            // produces empty fields. Reject if id+image are empty.
+            if !e.configuration.id.is_empty() || !e.configuration.image.reference.is_empty() {
+                return Ok(e.into_info());
             }
         }
         // Fall back to the Docker shape if apple-shape parse failed or

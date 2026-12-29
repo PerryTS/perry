@@ -302,10 +302,10 @@ fn collect_alias_lets_in_stmt(stmt: &Stmt, set: &mut Vec<LocalId>) {
         init: Some(Expr::LocalGet(src)),
         ..
     } = stmt
+        && set.contains(src)
+        && !set.contains(id)
     {
-        if set.contains(src) && !set.contains(id) {
-            set.push(*id);
-        }
+        set.push(*id);
     }
     for inner in nested_stmt_lists_ref(stmt) {
         for s in inner {
@@ -366,10 +366,10 @@ fn collect_uses_in_stmt(stmt: &Stmt, set: &[LocalId], uses: &mut Uses) {
         init: Some(Expr::LocalGet(src)),
         ..
     } = stmt
+        && set.contains(id)
+        && set.contains(src)
     {
-        if set.contains(id) && set.contains(src) {
-            return;
-        }
+        return;
     }
     for_each_expr_in_stmt(stmt, &mut |e| collect_uses(e, set, uses));
     for inner in nested_stmt_lists_ref(stmt) {

@@ -150,15 +150,15 @@ pub(crate) unsafe fn run_function_intrinsic(
         return Some(result);
     }
 
-    if which == "call" || which == "apply" {
-        if let Some(result) = super::compiled_target::compiled_target_call(
+    if (which == "call" || which == "apply")
+        && let Some(result) = super::compiled_target::compiled_target_call(
             which == "apply",
             object,
             args_ptr,
             args_len,
-        ) {
-            return Some(result);
-        }
+        )
+    {
+        return Some(result);
     }
     super::common_methods::dispatch_function_proto_method(object, which, args_ptr, args_len)
 }
@@ -193,10 +193,9 @@ unsafe fn function_shape_decline(
     // function.
     if let Some(kind) =
         crate::closure::shape::function_shape_kind_lacking(addr as *const ClosureHeader, name)
+        && !crate::object::global_this::function_kind_prototype_unwritten(kind)
     {
-        if !crate::object::global_this::function_kind_prototype_unwritten(kind) {
-            return dictionary_function_proto_method_call(object, addr, name, args_ptr, args_len);
-        }
+        return dictionary_function_proto_method_call(object, addr, name, args_ptr, args_len);
     }
     function_member_call(object, addr, name, args_ptr, args_len)
 }

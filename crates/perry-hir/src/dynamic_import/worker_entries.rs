@@ -117,7 +117,7 @@ mod tests {
             found.iter().all(|url| url
                 .base
                 .as_deref()
-                .map_or(true, |base| base.starts_with("file:"))),
+                .is_none_or(|base| base.starts_with("file:"))),
             "the base is the module's own file URL: {found:?}"
         );
     }

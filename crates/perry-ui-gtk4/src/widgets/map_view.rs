@@ -66,12 +66,12 @@ pub fn create(width: f64, height: f64) -> i64 {
 pub fn set_region(handle: i64, lat: f64, lon: f64, lat_span: f64, lon_span: f64) {
     let span = lat_span.max(lon_span).max(0.0001);
     let zoom = (360.0 / span).log2().clamp(0.0, 20.0);
-    if let Some(map) = simple_map_for(handle) {
-        if let Some(viewport) = map.viewport() {
-            viewport.set_zoom_level(zoom);
-            viewport.set_latitude(lat);
-            viewport.set_longitude(lon);
-        }
+    if let Some(map) = simple_map_for(handle)
+        && let Some(viewport) = map.viewport()
+    {
+        viewport.set_zoom_level(zoom);
+        viewport.set_latitude(lat);
+        viewport.set_longitude(lon);
     }
 }
 
@@ -93,10 +93,10 @@ pub fn add_pin(handle: i64, lat: f64, lon: f64, title_ptr: *const u8) {
 }
 
 pub fn clear_pins(handle: i64) {
-    if let Some(map) = simple_map_for(handle) {
-        if let Some(layer) = MARKER_LAYERS.with(|m| m.borrow_mut().remove(&handle)) {
-            map.remove_overlay_layer(&layer);
-        }
+    if let Some(map) = simple_map_for(handle)
+        && let Some(layer) = MARKER_LAYERS.with(|m| m.borrow_mut().remove(&handle))
+    {
+        map.remove_overlay_layer(&layer);
     }
 }
 

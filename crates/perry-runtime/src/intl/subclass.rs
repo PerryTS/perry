@@ -221,10 +221,10 @@ pub(crate) fn intl_instanceof(value: f64, type_ref: f64) -> Option<bool> {
         }
     }
     // Brand arm: subclass instances re-homed by `intl_subclass_super`.
-    if let Some(obj) = object_ptr_from_value(value) {
-        if get_string_field(super::slot_holder(obj), KEY_KIND).as_deref() == Some(expected_kind) {
-            return Some(true);
-        }
+    if let Some(obj) = object_ptr_from_value(value)
+        && get_string_field(super::slot_holder(obj), KEY_KIND).as_deref() == Some(expected_kind)
+    {
+        return Some(true);
     }
     // Prototype-walk arm: direct instances (and any fully-linked subclass).
     Some(crate::object::instanceof::ordinary_has_instance_prototype_walk(value, type_ref))

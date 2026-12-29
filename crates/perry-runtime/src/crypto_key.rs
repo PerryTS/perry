@@ -235,7 +235,7 @@ fn crypto_key_hash_name(hash: u8) -> &'static str {
 }
 
 fn crypto_key_algorithm_is_rsa(algo: u8) -> bool {
-    matches!(algo, 12 | 13 | 14)
+    matches!(algo, 12..=14)
 }
 
 fn crypto_key_algorithm_has_hash(algo: u8) -> bool {

@@ -269,11 +269,11 @@ pub use parent_static::{
 pub(crate) fn class_registry_census() -> Vec<crate::gc::census::SideTableRow> {
     use crate::gc::census::{map_bytes, set_bytes};
     let mut rows: Vec<crate::gc::census::SideTableRow> = Vec::new();
-    if let Ok(g) = class_meta::CLASS_NAMES.read() {
-        if let Some(m) = g.as_ref() {
-            let inner: usize = m.values().map(|s| s.capacity()).sum();
-            rows.push(("class.names", m.len(), map_bytes(m) + inner));
-        }
+    if let Ok(g) = class_meta::CLASS_NAMES.read()
+        && let Some(m) = g.as_ref()
+    {
+        let inner: usize = m.values().map(|s| s.capacity()).sum();
+        rows.push(("class.names", m.len(), map_bytes(m) + inner));
     }
     if let Ok(index) = declarations::CLASS_DECLARATIONS.read() {
         let (mut classes, mut members) = (0usize, 0usize);
@@ -289,33 +289,33 @@ pub(crate) fn class_registry_census() -> Vec<crate::gc::census::SideTableRow> {
             classes * std::mem::size_of::<usize>(),
         ));
     }
-    if let Ok(g) = state::CLASS_STATIC_METHODS.read() {
-        if let Some(m) = g.as_ref() {
-            let mut entries = 0usize;
-            let mut inner = 0usize;
-            for t in m.values() {
-                entries += t.len();
-                inner += map_bytes(t) + t.keys().map(|k| k.capacity()).sum::<usize>();
-            }
-            rows.push(("class.static_methods", entries, map_bytes(m) + inner));
+    if let Ok(g) = state::CLASS_STATIC_METHODS.read()
+        && let Some(m) = g.as_ref()
+    {
+        let mut entries = 0usize;
+        let mut inner = 0usize;
+        for t in m.values() {
+            entries += t.len();
+            inner += map_bytes(t) + t.keys().map(|k| k.capacity()).sum::<usize>();
         }
+        rows.push(("class.static_methods", entries, map_bytes(m) + inner));
     }
-    if let Ok(g) = state::CLASS_METHOD_BIND_LENGTHS.read() {
-        if let Some(m) = g.as_ref() {
-            let inner: usize = m.keys().map(|(_, k)| k.capacity()).sum();
-            rows.push(("class.method_bind_lengths", m.len(), map_bytes(m) + inner));
-        }
+    if let Ok(g) = state::CLASS_METHOD_BIND_LENGTHS.read()
+        && let Some(m) = g.as_ref()
+    {
+        let inner: usize = m.keys().map(|(_, k)| k.capacity()).sum();
+        rows.push(("class.method_bind_lengths", m.len(), map_bytes(m) + inner));
     }
-    if let Ok(g) = state::REGISTERED_CLASS_IDS.read() {
-        if let Some(m) = g.as_ref() {
-            rows.push(("class.registered_ids", m.len(), set_bytes(m)));
-        }
+    if let Ok(g) = state::REGISTERED_CLASS_IDS.read()
+        && let Some(m) = g.as_ref()
+    {
+        rows.push(("class.registered_ids", m.len(), set_bytes(m)));
     }
     state::CLASS_PROTOTYPE_OBJECTS.with(|lock| {
-        if let Ok(g) = lock.read() {
-            if let Some(m) = g.as_ref() {
-                rows.push(("class.prototype_objects", m.len(), map_bytes(m)));
-            }
+        if let Ok(g) = lock.read()
+            && let Some(m) = g.as_ref()
+        {
+            rows.push(("class.prototype_objects", m.len(), map_bytes(m)));
         }
     });
 

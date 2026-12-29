@@ -116,24 +116,24 @@ pub(super) fn register(
         .get(resolved_path_str)
         .and_then(|m| m.get(exported_name))
         .cloned();
-    if let Some(ref origin_name) = resolved_origin_name {
-        if origin_name != exported_name {
-            // Key by the same rule as `import_function_prefixes`
-            // above: the LOCAL name for an aliased import, the
-            // exported name otherwise — the HIR's `ExternFuncRef`
-            // carries exactly that string. Also inserting an
-            // aliased import under its EXPORTED name poisons any
-            // same-file binding that happens to share it:
-            // `import { XML } from "a"` + `import { XML as C }
-            // from "b"` (where b's barrel does `export { default
-            // as XML }`) rewrote a's `XML` suffix to `default`
-            // and the link failed on `perry_fn_<a>__default`
-            // (the fast-xml-parser × is-unsafe graph).
-            if local_name == exported_name {
-                import_function_origin_names.insert(exported_name.clone(), origin_name.clone());
-            } else {
-                import_function_origin_names.insert(local_name.clone(), origin_name.clone());
-            }
+    if let Some(ref origin_name) = resolved_origin_name
+        && origin_name != exported_name
+    {
+        // Key by the same rule as `import_function_prefixes`
+        // above: the LOCAL name for an aliased import, the
+        // exported name otherwise — the HIR's `ExternFuncRef`
+        // carries exactly that string. Also inserting an
+        // aliased import under its EXPORTED name poisons any
+        // same-file binding that happens to share it:
+        // `import { XML } from "a"` + `import { XML as C }
+        // from "b"` (where b's barrel does `export { default
+        // as XML }`) rewrote a's `XML` suffix to `default`
+        // and the link failed on `perry_fn_<a>__default`
+        // (the fast-xml-parser × is-unsafe graph).
+        if local_name == exported_name {
+            import_function_origin_names.insert(exported_name.clone(), origin_name.clone());
+        } else {
+            import_function_origin_names.insert(local_name.clone(), origin_name.clone());
         }
     }
 
@@ -259,7 +259,7 @@ pub(super) fn register(
     if let Some(class) = exported_classes.get(&key) {
         let class_prefix = canonical_class_source_prefix(
             class,
-            &class_canonical_path,
+            class_canonical_path,
             &ctx.project_root,
             &ctx.module_prefix_overrides,
             &effective_prefix,
@@ -291,8 +291,8 @@ pub(super) fn register(
                 class,
                 class_prefix.clone(),
                 Some(exported_name.clone()),
-                proven_this_methods_for_import(class, &class_proven_this_methods),
-                proven_this_methods_for_import(class, &class_proven_this_tower_methods),
+                proven_this_methods_for_import(class, class_proven_this_methods),
+                proven_this_methods_for_import(class, class_proven_this_tower_methods),
             ));
         }
         imported_classes.push(imported_class_from_hir(
@@ -303,8 +303,8 @@ pub(super) fn register(
             } else {
                 None
             },
-            proven_this_methods_for_import(class, &class_proven_this_methods),
-            proven_this_methods_for_import(class, &class_proven_this_tower_methods),
+            proven_this_methods_for_import(class, class_proven_this_methods),
+            proven_this_methods_for_import(class, class_proven_this_tower_methods),
         ));
     }
 
@@ -356,7 +356,7 @@ pub(super) fn register(
     // named user classes remain fail-closed in this increment.
     let return_shape_origin_name = resolved_origin_name
         .as_ref()
-        .unwrap_or(&exported_name)
+        .unwrap_or(exported_name)
         .clone();
     let return_shape_key = (origin_path.clone(), return_shape_origin_name);
     if let Some(class) = exported_return_shapes.get(&return_shape_key).copied() {
@@ -375,20 +375,20 @@ pub(super) fn register(
                     class,
                     class_prefix,
                     None,
-                    proven_this_methods_for_import(class, &class_proven_this_methods),
-                    proven_this_methods_for_import(class, &class_proven_this_tower_methods),
+                    proven_this_methods_for_import(class, class_proven_this_methods),
+                    proven_this_methods_for_import(class, class_proven_this_tower_methods),
                 ));
                 imported_classes.len() - 1
             }
         };
         let imported = &mut imported_classes[imported_index];
-        if !imported.return_shape_imports.contains(&local_name) {
+        if !imported.return_shape_imports.contains(local_name) {
             imported.return_shape_imports.push(local_name.clone());
         }
     }
 
     // Imported enums
     if let Some(members) = exported_enums.get(&key) {
-        imported_enums.add(&local_name, members);
+        imported_enums.add(local_name, members);
     }
 }

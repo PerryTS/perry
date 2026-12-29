@@ -359,6 +359,29 @@ fn devicectl_launch_command(udid: &str, bundle_id: &str, vars: Vec<(String, Stri
     cmd
 }
 
+/// Launch a web build: open HTML in browser
+pub fn launch_web(html_path: &Path, format: OutputFormat) -> Result<()> {
+    if let OutputFormat::Text = format {
+        println!();
+        println!("Opening {} in browser...", html_path.display());
+    }
+
+    let cmd = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(target_os = "windows") {
+        "start"
+    } else {
+        "xdg-open"
+    };
+
+    Command::new(cmd)
+        .arg(html_path)
+        .status()
+        .map_err(|e| anyhow!("Failed to open browser: {}", e))?;
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod apple_launch_env_tests {
     use super::*;
@@ -422,27 +445,4 @@ mod apple_launch_env_tests {
             ]
         );
     }
-}
-
-/// Launch a web build: open HTML in browser
-pub fn launch_web(html_path: &Path, format: OutputFormat) -> Result<()> {
-    if let OutputFormat::Text = format {
-        println!();
-        println!("Opening {} in browser...", html_path.display());
-    }
-
-    let cmd = if cfg!(target_os = "macos") {
-        "open"
-    } else if cfg!(target_os = "windows") {
-        "start"
-    } else {
-        "xdg-open"
-    };
-
-    Command::new(cmd)
-        .arg(html_path)
-        .status()
-        .map_err(|e| anyhow!("Failed to open browser: {}", e))?;
-
-    Ok(())
 }

@@ -384,14 +384,15 @@ impl Model {
                     if k == "name" {
                         rset.insert(t);
                     }
-                    if let Some(fnode) = ka.and_then(|a| self.fields.get(&(t, a)).copied()) {
-                        if seen.insert(fnode) && seen.len() <= 24 {
-                            eprintln!(
-                                "KS2   field tok {t}:{} -> {}",
-                                self.ks2_kind(t),
-                                self.ks2_node(ks, fnode)
-                            );
-                        }
+                    if let Some(fnode) = ka.and_then(|a| self.fields.get(&(t, a)).copied())
+                        && seen.insert(fnode)
+                        && seen.len() <= 24
+                    {
+                        eprintln!(
+                            "KS2   field tok {t}:{} -> {}",
+                            self.ks2_kind(t),
+                            self.ks2_node(ks, fnode)
+                        );
                     }
                 }
                 eprintln!("KS2   fields distinct={}", seen.len());
@@ -486,13 +487,13 @@ impl Model {
                 self.ks2_kind(x),
                 self.tok_name(x)
             );
-            if let TokKind::Obj(tm, ctx) = self.toks[x as usize] {
-                if let Some(tp) = self.tmpls.get(tm as usize) {
-                    eprintln!(
-                        "KS2 tmpl {tm} ctx={ctx} display={:?} kind={:?}",
-                        tp.display, tp.kind
-                    );
-                }
+            if let TokKind::Obj(tm, ctx) = self.toks[x as usize]
+                && let Some(tp) = self.tmpls.get(tm as usize)
+            {
+                eprintln!(
+                    "KS2 tmpl {tm} ctx={ctx} display={:?} kind={:?}",
+                    tp.display, tp.kind
+                );
             }
             for (n, how) in &callee {
                 eprintln!("KS2 callee-node {how} {}", self.ks2_node(ks, *n));
@@ -501,18 +502,19 @@ impl Model {
             let mut k = 0;
             for (n, nd) in self.nodes.iter().enumerate() {
                 for c in nd.cons.iter() {
-                    if let Cons::Load { key, dst, .. } | Cons::ExportsLoad { key, dst, .. } = c {
-                        if cn.contains(dst) && k < 8 {
-                            k += 1;
-                            let kk = match key {
-                                Key::Named(a) => self.atoms[*a as usize].to_string(),
-                                Key::Any(_) => "any".into(),
-                            };
-                            eprintln!(
-                                "KS2 callee-from n{dst} <- load .{kk} recv {}",
-                                self.ks2_node(ks, n as NodeId)
-                            );
-                        }
+                    if let Cons::Load { key, dst, .. } | Cons::ExportsLoad { key, dst, .. } = c
+                        && cn.contains(dst)
+                        && k < 8
+                    {
+                        k += 1;
+                        let kk = match key {
+                            Key::Named(a) => self.atoms[*a as usize].to_string(),
+                            Key::Any(_) => "any".into(),
+                        };
+                        eprintln!(
+                            "KS2 callee-from n{dst} <- load .{kk} recv {}",
+                            self.ks2_node(ks, n as NodeId)
+                        );
                     }
                 }
             }

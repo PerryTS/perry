@@ -79,8 +79,8 @@ pub(super) fn compose(
             if *i < ss.len() {
                 let g = ss[*i];
                 *i += 1;
-                if !index.contains_key(&g) {
-                    index.insert(g, next);
+                if let std::collections::hash_map::Entry::Vacant(e) = index.entry(g) {
+                    e.insert(next);
                     low.insert(g, next);
                     next += 1;
                     stack.push(g);

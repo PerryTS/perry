@@ -124,14 +124,14 @@ fn unescape_hex_escape(
     // High surrogate: try to pair with an immediately following `\uDC00–DFFF`.
     if (0xD800..=0xDBFF).contains(&code) {
         let mut lookahead = chars.clone();
-        if lookahead.next() == Some('\\') && lookahead.next() == Some('u') {
-            if let Some(low) = hex_fixed(&mut lookahead, 4) {
-                if (0xDC00..=0xDFFF).contains(&low) {
-                    *chars = lookahead;
-                    let combined = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
-                    return char::from_u32(combined).map(String::from);
-                }
-            }
+        if lookahead.next() == Some('\\')
+            && lookahead.next() == Some('u')
+            && let Some(low) = hex_fixed(&mut lookahead, 4)
+            && (0xDC00..=0xDFFF).contains(&low)
+        {
+            *chars = lookahead;
+            let combined = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+            return char::from_u32(combined).map(String::from);
         }
     }
 
@@ -224,15 +224,14 @@ pub(crate) fn lower_assign_target_to_expr(
                 let obj_name = obj_ident.sym.to_string();
                 if ctx.lookup_class(&obj_name).is_some()
                     && ctx.static_field_access_targets_template(&obj_name, &obj_name)
+                    && let ast::MemberProp::Ident(prop_ident) = &member.prop
                 {
-                    if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-                        let field_name = prop_ident.sym.to_string();
-                        if ctx.has_static_field(&obj_name, &field_name) {
-                            return Ok(Expr::StaticFieldGet {
-                                class_name: obj_name,
-                                field_name,
-                            });
-                        }
+                    let field_name = prop_ident.sym.to_string();
+                    if ctx.has_static_field(&obj_name, &field_name) {
+                        return Ok(Expr::StaticFieldGet {
+                            class_name: obj_name,
+                            field_name,
+                        });
                     }
                 }
             }
@@ -1026,10 +1025,10 @@ fn expr_reads_name_before_assignment(expr: &ast::Expr, name: &str, assigned: &mu
             cons_reads || alt_reads
         }
         ast::Expr::Call(call) => {
-            if let ast::Callee::Expr(callee) = &call.callee {
-                if expr_reads_name_before_assignment(callee, name, assigned) {
-                    return true;
-                }
+            if let ast::Callee::Expr(callee) = &call.callee
+                && expr_reads_name_before_assignment(callee, name, assigned)
+            {
+                return true;
             }
             call.args
                 .iter()
@@ -1118,12 +1117,11 @@ pub(crate) fn predeclare_implicit_assignment_targets(
         // The assignment resolves to the module var via the global-slot path; no
         // hoist Let is needed. A closure-local shadow (`function(){ var x; … }`)
         // has its own non-module id and is unaffected.
-        if ctx.scope_depth > 0 {
-            if let Some(id) = ctx.lookup_local(&name) {
-                if ctx.module_level_ids.contains(&id) {
-                    continue;
-                }
-            }
+        if ctx.scope_depth > 0
+            && let Some(id) = ctx.lookup_local(&name)
+            && ctx.module_level_ids.contains(&id)
+        {
+            continue;
         }
         let mut assigned = false;
         if !ctx.pre_registered_module_var_decls.contains(&name)

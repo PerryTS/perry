@@ -471,13 +471,11 @@ fn rewrite_array_field_reads(expr: &mut Expr, aliases: &HashMap<String, (u32, Ty
     if let Expr::PropertyGet {
         object, property, ..
     } = expr
+        && matches!(object.as_ref(), Expr::This)
+        && let Some((id, _)) = aliases.get(property)
     {
-        if matches!(object.as_ref(), Expr::This) {
-            if let Some((id, _)) = aliases.get(property) {
-                *expr = Expr::LocalGet(*id);
-                return;
-            }
-        }
+        *expr = Expr::LocalGet(*id);
+        return;
     }
     // A nested ordinary function has its own dynamic `this`. A lexical arrow
     // that mentioned the method receiver was already rejected by

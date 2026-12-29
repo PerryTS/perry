@@ -43,7 +43,7 @@ pub(crate) fn canonicalize_named_time_zone(tz: &str) -> Option<String> {
     }
     #[cfg(feature = "intl-datetime")]
     {
-        return crate::date::canonicalize_tzdb_name(tz);
+        crate::date::canonicalize_tzdb_name(tz)
     }
     #[cfg(not(feature = "intl-datetime"))]
     {

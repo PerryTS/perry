@@ -1182,7 +1182,7 @@ pub(crate) fn fs_read(args: [f64; 6], count: usize) -> f64 {
     let io = if count > 4 {
         IoArgs::given(&scope, [arg(2), arg(3), arg(4)])
     } else {
-        let options = options.map_or(ABSENT, &arg);
+        let options = options.map_or(ABSENT, arg);
         if !is_undefined_value(options) {
             validate_nullable_options(options);
         }

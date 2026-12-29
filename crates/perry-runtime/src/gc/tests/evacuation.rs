@@ -507,7 +507,7 @@ fn test_old_page_defrag_selection_reports_releasable_granule_bytes() {
     let base = (user + 4095) & !4095;
 
     let selected_a = meta(base, 100, 10, 90, 0);
-    let selected_b = meta(base + 1 * 4096, 100, 20, 80, 0);
+    let selected_b = meta(base + 4096, 100, 20, 80, 0);
     let unselected_low_dead = meta(base + 2 * 4096, 100, 80, 20, 0);
     let pinned = meta(base + 3 * 4096, 100, 10, 90, 8);
     let snapshot = [selected_a, selected_b, unselected_low_dead, pinned];

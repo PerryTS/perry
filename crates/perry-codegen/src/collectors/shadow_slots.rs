@@ -122,10 +122,10 @@ pub fn collect_declared_shadow_locals_in_stmt(
                 collect_declared_shadow_locals_in_stmt(stmt, shadow_slot_map, out);
             }
             if let Some(catch) = catch {
-                if let Some((id, _)) = &catch.param {
-                    if shadow_slot_map.contains_key(id) {
-                        out.push(*id);
-                    }
+                if let Some((id, _)) = &catch.param
+                    && shadow_slot_map.contains_key(id)
+                {
+                    out.push(*id);
                 }
                 for stmt in &catch.body {
                     collect_declared_shadow_locals_in_stmt(stmt, shadow_slot_map, out);

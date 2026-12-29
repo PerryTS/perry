@@ -79,10 +79,8 @@ impl Model {
             self.add_s(dst, &[], bits, strs);
             self.cur_range = saved;
         }
-        if admits {
-            if let Some(frame) = self.nodes[owner as usize].cons.take_arm(index) {
-                frame.install(self);
-            }
+        if admits && let Some(frame) = self.nodes[owner as usize].cons.take_arm(index) {
+            frame.install(self);
         }
     }
 
@@ -446,7 +444,7 @@ impl Model {
             Cons::CallableValues { dst } => {
                 for &t in toks {
                     if let TokKind::Proxy(p) = self.toks[t as usize] {
-                        self.proxy_call(n, c.clone(), p);
+                        self.proxy_call(n, *c, p);
                     } else if builtins::accessor_callable(self, t) {
                         self.add_tok(dst, t);
                     }

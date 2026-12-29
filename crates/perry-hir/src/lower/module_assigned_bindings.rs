@@ -391,10 +391,10 @@ impl Visit for Scan {
             ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(ident)) => {
                 self.record(&ident.id.sym);
                 self.record_class_value(&ident.id.sym, &assign.right);
-                if assign.op == ast::AssignOp::Assign {
-                    if let Some(count) = self.writes.get_mut(&self.binding(&ident.id.sym)) {
-                        *count -= 1;
-                    }
+                if assign.op == ast::AssignOp::Assign
+                    && let Some(count) = self.writes.get_mut(&self.binding(&ident.id.sym))
+                {
+                    *count -= 1;
                 }
             }
             ast::AssignTarget::Simple(simple) => self.record_simple(simple),
@@ -580,11 +580,11 @@ impl Visit for Scan {
 
     fn visit_for_stmt(&mut self, stmt: &ast::ForStmt) {
         let mut names = HashSet::new();
-        if let Some(ast::VarDeclOrExpr::VarDecl(var)) = &stmt.init {
-            if var.kind != ast::VarDeclKind::Var {
-                for d in &var.decls {
-                    pat_names(&d.name, &mut names);
-                }
+        if let Some(ast::VarDeclOrExpr::VarDecl(var)) = &stmt.init
+            && var.kind != ast::VarDeclKind::Var
+        {
+            for d in &var.decls {
+                pat_names(&d.name, &mut names);
             }
         }
         self.scoped(names, |s| stmt.visit_children_with(s));

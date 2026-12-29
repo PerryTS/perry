@@ -159,14 +159,13 @@ pub(crate) fn desugar_shared_mutable_captures(module: &mut Module) -> HashSet<Lo
     }
     // Module-level bisection gate (#6089 diagnosis): skip the desugar for any
     // module whose name contains one of the comma-separated substrings.
-    if let Ok(skips) = std::env::var("PERRY_5951_SKIP_MODS") {
-        if skips
+    if let Ok(skips) = std::env::var("PERRY_5951_SKIP_MODS")
+        && skips
             .split(',')
             .filter(|s| !s.is_empty())
             .any(|s| module.name.contains(s))
-        {
-            return HashSet::new();
-        }
+    {
+        return HashSet::new();
     }
     // ---- detection, kept PER BODY ------------------------------------------
     //
@@ -304,26 +303,26 @@ pub(crate) fn desugar_shared_mutable_captures(module: &mut Module) -> HashSet<Lo
             dead_holders(&dead_names, &collect_class_names(c))
         };
         for m in &mut c.methods {
-            rewrite_member_scoped(m, &targets, &no_shared);
+            rewrite_member_scoped(m, targets, &no_shared);
         }
         for (_, g) in &mut c.getters {
-            rewrite_member_scoped(g, &targets, &no_shared);
+            rewrite_member_scoped(g, targets, &no_shared);
         }
         for (_, s) in &mut c.setters {
-            rewrite_member_scoped(s, &targets, &no_shared);
+            rewrite_member_scoped(s, targets, &no_shared);
         }
         for sm in &mut c.static_methods {
-            rewrite_member_scoped(sm, &targets, &no_shared);
+            rewrite_member_scoped(sm, targets, &no_shared);
         }
         for member in &mut c.computed_members {
-            rewrite_member_scoped(&mut member.function, &targets, &no_shared);
+            rewrite_member_scoped(&mut member.function, targets, &no_shared);
         }
         // The constructor and the field initializers share one scope: a
         // field-init closure captures the synthesized CTOR param, so field
         // inits must be rewritten with the ctor-scope ids too.
         let mut ctor_ids: HashSet<LocalId> = HashSet::new();
         if let Some(ctor) = &c.constructor {
-            collect_fn_target_ids(ctor, &targets, &mut ctor_ids);
+            collect_fn_target_ids(ctor, targets, &mut ctor_ids);
         }
         for f in &c.fields {
             let mut names: HashMap<LocalId, String> = HashMap::new();
@@ -726,7 +725,7 @@ fn retype_capture_holders(
                     p.ty = Type::Any;
                 }
             }
-            retype_lets_in_stmts(&mut f.body, &targets);
+            retype_lets_in_stmts(&mut f.body, targets);
         };
         for m in &mut c.methods {
             retype_fn(m);
@@ -879,11 +878,10 @@ fn detect_shared_in_body(
                 continue;
             }
             // Class-side mutation: a member assigns rebind local `__perry_cap_<id>`.
-            if let Some(c) = classes.get(class_name.as_str()) {
-                if class_mutates_capture(classes, c, *id, &mut mutates_memo, &mut mutates_visiting)
-                {
-                    shared.ids.insert(*id);
-                }
+            if let Some(c) = classes.get(class_name.as_str())
+                && class_mutates_capture(classes, c, *id, &mut mutates_memo, &mut mutates_visiting)
+            {
+                shared.ids.insert(*id);
             }
         }
     }
@@ -1002,10 +1000,10 @@ fn for_each_nested_capture(
                     let mut names: HashMap<LocalId, String> = HashMap::new();
                     collect_let_names_expr(expr, &mut names);
                     for (id, name) in names {
-                        if let Some(outer) = crate::cap_fields::cap_field_outer_id(&name) {
-                            if targets.contains(&outer) {
-                                rebinds.insert(id, outer);
-                            }
+                        if let Some(outer) = crate::cap_fields::cap_field_outer_id(&name)
+                            && targets.contains(&outer)
+                        {
+                            rebinds.insert(id, outer);
                         }
                     }
                     find_regs_expr(expr, &mut regs);
@@ -1018,10 +1016,10 @@ fn for_each_nested_capture(
         }
         for (nested_name, ids) in regs {
             for id in ids {
-                if let Some(outer_id) = rebinds.get(&id) {
-                    if visit(&nested_name, *outer_id) {
-                        return true;
-                    }
+                if let Some(outer_id) = rebinds.get(&id)
+                    && visit(&nested_name, *outer_id)
+                {
+                    return true;
                 }
             }
         }
@@ -1076,10 +1074,10 @@ pub(super) fn forwarded_captures(expr: &Expr) -> impl Iterator<Item = LocalId> +
 fn member_rebind_targets(f: &Function, targets: &HashSet<LocalId>) -> HashMap<LocalId, LocalId> {
     let mut rebinds: HashMap<LocalId, LocalId> = HashMap::new();
     let record = |id: LocalId, name: &str, out: &mut HashMap<LocalId, LocalId>| {
-        if let Some(outer) = crate::cap_fields::cap_field_outer_id(name) {
-            if targets.contains(&outer) {
-                out.insert(id, outer);
-            }
+        if let Some(outer) = crate::cap_fields::cap_field_outer_id(name)
+            && targets.contains(&outer)
+        {
+            out.insert(id, outer);
         }
     };
     for p in &f.params {

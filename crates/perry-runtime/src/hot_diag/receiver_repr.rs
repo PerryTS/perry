@@ -208,6 +208,10 @@ fn observe_pointer(addr: usize) {
         if crate::symbol::is_registered_symbol(addr) {
             mark_old(ReceiverReprFamily::SymbolGlobal);
         }
+        #[allow(
+            clippy::needless_return,
+            reason = "a test or debug build continues below"
+        )]
         return;
     }
 
@@ -228,7 +232,7 @@ fn observe_pointer(addr: usize) {
 #[inline]
 fn maybe_dump() {
     let event = EVENTS.fetch_add(1, Ordering::Relaxed);
-    if event != 0 && event % SNAPSHOT_EVERY != 0 {
+    if event != 0 && !event.is_multiple_of(SNAPSHOT_EVERY) {
         return;
     }
     let mut last = LAST_DUMP.lock().unwrap();

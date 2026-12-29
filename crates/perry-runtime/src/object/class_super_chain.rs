@@ -50,10 +50,10 @@ unsafe fn built_instance_home(owner: f64) -> Option<f64> {
 /// The caller selects instance versus static; the receiver never participates.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_class_method_home(mut owner: f64, is_static: i32) -> f64 {
-    if is_static == 0 {
-        if let Some(home) = built_instance_home(owner) {
-            return home;
-        }
+    if is_static == 0
+        && let Some(home) = built_instance_home(owner)
+    {
+        return home;
     }
     // The explicit owner ABI accepts the selected callable or its lexical
     // class. Constructor/class shape identity distinguishes the two; method
@@ -153,10 +153,10 @@ pub(super) unsafe fn super_call_with_lookup(
 pub unsafe extern "C" fn js_class_constructor_home(class_id: u32) -> f64 {
     let active =
         super::class_registry::evaluation_heritage::active_class_evaluation_value(class_id);
-    if active.is_none() {
-        if let Some(home) = built_declared_home(class_id) {
-            return home;
-        }
+    if active.is_none()
+        && let Some(home) = built_declared_home(class_id)
+    {
+        return home;
     }
     let owner = active.unwrap_or_else(|| super::class_value::class_value(class_id));
     js_class_method_home(owner, 0)

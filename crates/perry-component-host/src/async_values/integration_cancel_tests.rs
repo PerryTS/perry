@@ -72,11 +72,11 @@ fn setup_kind(stream: bool) -> (Driver, DriverClient, Gates) {
         Arc::new(|event| {
             if matches!(event, crate::ResourceEvent::Drain) {
                 AFTER_RETURN.with(|slot| {
-                    if let Some((client, value, origin)) = slot.borrow().as_ref() {
-                        if crate::current_invocation() == Some(*origin) {
-                            let close = client.close_async_value(value).unwrap();
-                            CLOSES.with(|q| q.borrow_mut().push(close));
-                        }
+                    if let Some((client, value, origin)) = slot.borrow().as_ref()
+                        && crate::current_invocation() == Some(*origin)
+                    {
+                        let close = client.close_async_value(value).unwrap();
+                        CLOSES.with(|q| q.borrow_mut().push(close));
                     }
                 });
             }

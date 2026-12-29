@@ -174,12 +174,12 @@ impl Lowerer<'_> {
             } => {
                 let a = self.expr(left);
                 let b = self.expr(right);
-                let v = match op {
+
+                match op {
                     BinaryOp::Add => self.block().add(I32, &a, &b),
                     BinaryOp::Sub => self.block().sub(I32, &a, &b),
                     _ => unreachable!(),
-                };
-                v
+                }
             }
             Expr::Compare {
                 op, left, right, ..

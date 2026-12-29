@@ -42,7 +42,7 @@ fn read(recv_src: &str, keys: &str) -> Vec<String> {
 }
 
 fn exact(r: &[String]) -> bool {
-    r.contains(&"P".to_string()) && !r.iter().any(|x| x == "Q" || x.contains("String"))
+    r.iter().any(|i| i == "P") && !r.iter().any(|x| x == "Q" || x.contains("String"))
 }
 
 // B1: a numeric-looking constant beside a member name on an ordinary object.
@@ -115,7 +115,7 @@ fn r9key2_b3_forty_constants_named() {
 fn r9key2_b4_array_receiver_element() {
     let r = read("[ new P(), new P() ]", &pick(&["1", "position"]));
     assert!(
-        r.contains(&"P".to_string()) && !r.contains(&"Q".to_string()),
+        r.iter().any(|i| i == "P") && !r.iter().any(|i| i == "Q"),
         "B4 array: {r:?}"
     );
 }
@@ -133,7 +133,7 @@ fn r9key2_b5_string_receiver_index() {
 fn r9key2_b6_unknown_key_stays_any() {
     let r = read("new O()", "String( process.argv[ 2 ] )");
     assert!(
-        r.contains(&"P".to_string()) && r.contains(&"Q".to_string()),
+        r.iter().any(|i| i == "P") && r.iter().any(|i| i == "Q"),
         "B6 argv: {r:?}"
     );
 }

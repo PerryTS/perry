@@ -514,13 +514,13 @@ fn integer_contract_handles_unary_forcing_and_three_recursive_edges() {
     else {
         panic!()
     };
-    *then_expr = Box::new(Expr::Integer(7));
-    *else_expr = Box::new(Expr::Binary {
+    **then_expr = Expr::Integer(7);
+    **else_expr = Expr::Binary {
         byte_offset: 0,
         op: BinaryOp::Add,
         left: Box::new(call(1)),
         right: Box::new(Expr::Integer(2)),
-    });
+    };
     assert_eq!(prove(f).unwrap().input_max, (i32::MAX - 7) / 2);
     let Stmt::Return(
         Some(Expr::Conditional {
@@ -534,14 +534,14 @@ fn integer_contract_handles_unary_forcing_and_three_recursive_edges() {
     else {
         panic!()
     };
-    *condition = Box::new(Expr::Compare {
+    **condition = Expr::Compare {
         byte_offset: 0,
         op: CompareOp::Lt,
         left: Box::new(Expr::LocalGet(10)),
         right: Box::new(Expr::Integer(3)),
-    });
-    *then_expr = Box::new(Expr::Integer(1));
-    *else_expr = Box::new(Expr::Binary {
+    };
+    **then_expr = Expr::Integer(1);
+    **else_expr = Expr::Binary {
         byte_offset: 0,
         op: BinaryOp::Add,
         left: Box::new(Expr::Binary {
@@ -551,7 +551,7 @@ fn integer_contract_handles_unary_forcing_and_three_recursive_edges() {
             right: Box::new(call(2)),
         }),
         right: Box::new(call(3)),
-    });
+    };
     assert_eq!(prove(f).unwrap().input_max, 30);
     if crate::codegen::default_target_triple().contains("linux") {
         let ir = compile_ir(&module);

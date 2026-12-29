@@ -431,19 +431,18 @@ fn apush_region_from_inbounds(ir: &str) -> ApushRegion {
     let mut blocks: Vec<(String, String)> = Vec::new();
     let mut current: Option<(String, String)> = None;
     for line in ir.lines() {
-        if let Some(label) = line.strip_suffix(':') {
-            if !label.is_empty()
-                && !label.contains(' ')
-                && label
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
-            {
-                if let Some(done) = current.take() {
-                    blocks.push(done);
-                }
-                current = Some((label.to_string(), String::new()));
-                continue;
+        if let Some(label) = line.strip_suffix(':')
+            && !label.is_empty()
+            && !label.contains(' ')
+            && label
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
+        {
+            if let Some(done) = current.take() {
+                blocks.push(done);
             }
+            current = Some((label.to_string(), String::new()));
+            continue;
         }
         if let Some((_, text)) = current.as_mut() {
             text.push_str(line);

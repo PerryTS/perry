@@ -42,11 +42,10 @@ pub(crate) fn class_env_layout(class: &Class) -> (u32, bool) {
                 publish: true,
                 ..
             }) = stmt
+                && *class_name == class.name
             {
-                if *class_name == class.name {
-                    count = count.max(*index + 1);
-                    guarded |= *g;
-                }
+                count = count.max(*index + 1);
+                guarded |= *g;
             }
         }
     }

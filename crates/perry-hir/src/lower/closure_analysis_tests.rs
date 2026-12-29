@@ -121,10 +121,10 @@ fn collect_x(list: &[Stmt], out: &mut Vec<LocalId>) {
         crate::walker::walk_expr_children(e, &mut |child| expr(child, out));
     }
     for stmt in list {
-        if let Stmt::Let { id, name, .. } = stmt {
-            if name == "x" {
-                out.push(*id);
-            }
+        if let Stmt::Let { id, name, .. } = stmt
+            && name == "x"
+        {
+            out.push(*id);
         }
         crate::walker::stmt_for_each_child(stmt, &mut |child| {
             collect_x(std::slice::from_ref(child), out)

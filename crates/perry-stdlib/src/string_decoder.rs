@@ -480,15 +480,16 @@ fn raw_addr_from_value(value: f64) -> usize {
 /// any other object, an ArrayBuffer included.
 unsafe fn bytes_from_write_arg(value: f64) -> Vec<u8> {
     let addr = raw_addr_from_value(value);
-    if addr >= 0x1000 && !perry_runtime::buffer::is_any_array_buffer(addr) {
-        if let Some(bytes) = perry_runtime::buffer::bytes::no_gc(|scope| {
+    if addr >= 0x1000
+        && !perry_runtime::buffer::is_any_array_buffer(addr)
+        && let Some(bytes) = perry_runtime::buffer::bytes::no_gc(|scope| {
             let value = f64::from_bits(JSValue::pointer(addr as *const u8).bits());
             perry_runtime::buffer::bytes::bytes(value, scope)
                 .ok()
                 .map(<[u8]>::to_vec)
-        }) {
-            return bytes;
-        }
+        })
+    {
+        return bytes;
     }
     throw_invalid_buf_arg(value)
 }

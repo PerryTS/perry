@@ -90,7 +90,7 @@ pub extern "C" fn perry_wasm_host_memory_new(initial: u32, maximum: u32) -> *mut
     with_host_runtime(|runtime| {
         Memory::new(&mut runtime.store, ty)
             .map(|memory| extern_handle(memory.into()))
-            .unwrap_or(std::ptr::null_mut())
+            .unwrap_or_default()
     })
     .unwrap_or(std::ptr::null_mut())
 }
@@ -149,7 +149,7 @@ pub extern "C" fn perry_wasm_host_table_new(
     with_host_runtime(|runtime| {
         Table::new(&mut runtime.store, ty, Val::default(element))
             .map(|table| extern_handle(table.into()))
-            .unwrap_or(std::ptr::null_mut())
+            .unwrap_or_default()
     })
     .unwrap_or(std::ptr::null_mut())
 }

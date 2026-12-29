@@ -12,10 +12,10 @@ fn consts_with(src: &str, cfg: &crate::FactsConfig) -> HashMap<String, i64> {
     let mb = pf.bindings_for("t.ts").expect("module bindings");
     let mut out = HashMap::new();
     for s in &hir.init {
-        if let perry_hir::Stmt::Let { id, name, .. } = s {
-            if let Some((_, v)) = mb.const_numbers.iter().find(|(i, _)| i == id) {
-                out.insert(name.clone(), *v);
-            }
+        if let perry_hir::Stmt::Let { id, name, .. } = s
+            && let Some((_, v)) = mb.const_numbers.iter().find(|(i, _)| i == id)
+        {
+            out.insert(name.clone(), *v);
         }
     }
     out

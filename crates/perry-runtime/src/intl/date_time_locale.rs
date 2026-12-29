@@ -115,10 +115,11 @@ pub(super) fn resolve_date_time_locale(
     if ext_calendar.as_deref() == Some(calendar.as_str()) {
         push_keyword(&mut locale, &mut started, "ca", &calendar);
     }
-    if hour12.is_none() && ext_hour_cycle.as_deref() == hour_cycle.as_deref() {
-        if let Some(ref hc) = hour_cycle {
-            push_keyword(&mut locale, &mut started, "hc", hc);
-        }
+    if hour12.is_none()
+        && ext_hour_cycle.as_deref() == hour_cycle.as_deref()
+        && let Some(ref hc) = hour_cycle
+    {
+        push_keyword(&mut locale, &mut started, "hc", hc);
     }
     if ext_numbering.as_deref() == Some(numbering_system.as_str()) {
         push_keyword(&mut locale, &mut started, "nu", &numbering_system);
@@ -130,6 +131,16 @@ pub(super) fn resolve_date_time_locale(
         numbering_system,
         hour_cycle,
     }
+}
+
+/// The calendar a locale formats in without a `ca` keyword (`th` buddhist).
+fn default_calendar(requested: &str) -> &'static str {
+    #[cfg(feature = "intl-datetime")]
+    if let Some(calendar) = super::icu_dtf::default_calendar(&base_locale(requested)) {
+        return calendar;
+    }
+    let _ = requested;
+    "gregory"
 }
 
 #[cfg(test)]
@@ -174,14 +185,4 @@ mod tests {
         assert_eq!(hour12.locale, "en");
         assert_eq!(hour12.hour_cycle, None);
     }
-}
-
-/// The calendar a locale formats in without a `ca` keyword (`th` buddhist).
-fn default_calendar(requested: &str) -> &'static str {
-    #[cfg(feature = "intl-datetime")]
-    if let Some(calendar) = super::icu_dtf::default_calendar(&base_locale(requested)) {
-        return calendar;
-    }
-    let _ = requested;
-    "gregory"
 }

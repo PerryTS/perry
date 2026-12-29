@@ -500,10 +500,10 @@ impl Parser<'_> {
         let Some(&head) = text.as_bytes().first() else {
             return (None, Op::Other);
         };
-        if !matches!(head, b' ' | b'\t') {
-            if let Some(op) = self.label() {
-                return (None, op);
-            }
+        if !matches!(head, b' ' | b'\t')
+            && let Some(op) = self.label()
+        {
+            return (None, op);
         }
         let trimmed = text.trim_start();
         let at = text.len() - trimmed.len();
@@ -602,12 +602,11 @@ impl Parser<'_> {
             Some(b'l') => {
                 if let Some(rest) = rest.strip_prefix("load ") {
                     let (ty, rest) = value_type(rest);
-                    if ty != Ty::Other {
-                        if let Some(ptr) = rest.strip_prefix(", ptr ") {
-                            if let Some(ptr) = self.pointer(len - ptr.len(), len) {
-                                return Op::Load { ty, ptr };
-                            }
-                        }
+                    if ty != Ty::Other
+                        && let Some(ptr) = rest.strip_prefix(", ptr ")
+                        && let Some(ptr) = self.pointer(len - ptr.len(), len)
+                    {
+                        return Op::Load { ty, ptr };
                     }
                 } else if rest.trim_end() == "landingpad { ptr, i32 } catch ptr null" {
                     return Op::CatchAllPad;

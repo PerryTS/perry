@@ -193,12 +193,12 @@ fn persistent_http_ffi_defers_callbacks_and_completes_reverse_order_under_fresh_
                         assert!(first_gate.replace((request, origin, context)).is_none());
                     }
                 }
-                if selected == first {
-                    if let Some((request, origin, context)) = first_gate.take() {
-                        contexts.push((origin, context));
-                        resume(&host, request);
-                        resumed += 1;
-                    }
+                if selected == first
+                    && let Some((request, origin, context)) = first_gate.take()
+                {
+                    contexts.push((origin, context));
+                    resume(&host, request);
+                    resumed += 1;
                 }
                 if let Some(event) = report["completed"].as_array().unwrap().first() {
                     assert_eq!(event["id"], selected.to_string());

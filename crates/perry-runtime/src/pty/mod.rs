@@ -222,11 +222,11 @@ mod platform_impl {
                 &[],
             ));
         }
-        if let Some(handle) = pty_handle_of(this) {
-            if reactor::pty_live_resize(handle, cols_i as u16, rows_i as u16) {
-                cp_set_field(this, b"cols", cols_i as f64);
-                cp_set_field(this, b"rows", rows_i as f64);
-            }
+        if let Some(handle) = pty_handle_of(this)
+            && reactor::pty_live_resize(handle, cols_i as u16, rows_i as u16)
+        {
+            cp_set_field(this, b"cols", cols_i as f64);
+            cp_set_field(this, b"rows", rows_i as f64);
         }
         cp_undefined()
     }

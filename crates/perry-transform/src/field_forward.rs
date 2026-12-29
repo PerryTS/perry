@@ -121,10 +121,10 @@ fn forward_list(list: &mut Vec<Stmt>, avail: &mut Avail, cx: &Cx) {
             forward_owner(list, i, b, own, avail, cx);
         }
         forward_nested(&mut list[i], avail, cx);
-        if let Stmt::Let { id, ty, .. } = &list[i] {
-            if cx.census.unwritten(*id) {
-                avail.push((*id, ty.clone()));
-            }
+        if let Stmt::Let { id, ty, .. } = &list[i]
+            && cx.census.unwritten(*id)
+        {
+            avail.push((*id, ty.clone()));
         }
         i += 1;
     }

@@ -166,10 +166,10 @@ pub(crate) unsafe fn keys_find_slot_by_bytes(
     // shadowing) case where a name occurs once.
     for i in (0..n).rev() {
         let v = crate::JSValue::from_bits((*slots.add(i)).to_bits());
-        if let Some(stored) = crate::string::js_string_key_bytes(v, &mut sso) {
-            if crate::string::key_bytes_equal(stored, key_bytes) {
-                return Some(i as u32);
-            }
+        if let Some(stored) = crate::string::js_string_key_bytes(v, &mut sso)
+            && crate::string::key_bytes_equal(stored, key_bytes)
+        {
+            return Some(i as u32);
         }
     }
     None
@@ -348,10 +348,10 @@ unsafe fn keys_find_slot_by_bytes_dense_resolved(
             return Some(i as u32);
         }
         let v = crate::JSValue::from_bits(bits);
-        if let Some(stored) = crate::string::js_string_key_bytes(v, &mut sso) {
-            if crate::string::key_bytes_equal(stored, key_bytes) {
-                return Some(i as u32);
-            }
+        if let Some(stored) = crate::string::js_string_key_bytes(v, &mut sso)
+            && crate::string::key_bytes_equal(stored, key_bytes)
+        {
+            return Some(i as u32);
         }
     }
     None
@@ -451,100 +451,6 @@ pub(crate) fn keys_index_insert(
         return;
     }
     shapes::shape_note_append(keys, new_count, key_hash, slot);
-}
-
-#[cfg(test)]
-mod tests_10595 {
-    use super::*;
-
-    /// #10595: a subclass field that re-declares an ancestor's field name is
-    /// not deduplicated in the packed keys array built by
-    /// `crates/perry-codegen/src/codegen/mod.rs` (ancestor fields first,
-    /// then the class's own) — the array genuinely holds two entries for
-    /// one logical property, oldest declaration first. Only the LAST
-    /// (most-derived) slot is ever written, matching
-    /// `class_field_global_index`'s "TS shadowing" resolution for the
-    /// compile-time-typed path. A dynamic by-name lookup that returned the
-    /// first match instead found the never-initialized ancestor slot.
-    #[test]
-    fn duplicate_key_name_resolves_to_the_last_occurrence() {
-        let ancestor_key = crate::string::js_string_from_bytes(b"tag".as_ptr(), 3);
-        let override_key = crate::string::js_string_from_bytes(b"tag".as_ptr(), 3);
-        let keys = crate::array::js_array_alloc(4);
-        let keys = crate::array::js_array_push(keys, JSValue::string_ptr(ancestor_key));
-        let keys = crate::array::js_array_push(keys, JSValue::string_ptr(override_key));
-
-        let lookup_key = crate::string::js_string_from_bytes(b"tag".as_ptr(), 3);
-        unsafe {
-            assert_eq!(
-                keys_find_slot_by_key_ptr(crate::object::ObjectKeys::new(keys, 2), 2, lookup_key),
-                Some(1),
-                "must resolve to the most-derived slot (index 1), not the ancestor's (index 0)"
-            );
-            // `keys_find_slot_by_bytes` is the byte-slice twin the pointer
-            // form delegates to for a valid header; pin it directly too.
-            assert_eq!(
-                keys_find_slot_by_bytes(crate::object::ObjectKeys::new(keys, 2), 2, b"tag"),
-                Some(1),
-                "byte-slice lookup must agree with the pointer-key lookup"
-            );
-            // The RESOLVED twin — the one `native_get::try_data_get_bytes`
-            // reaches for an inherited read — scanned forward until it was
-            // brought in line with the other two. Pinned separately because
-            // its fast arm is a separate loop, not a delegation.
-            assert_eq!(
-                keys_find_slot_by_bytes_resolved(
-                    crate::object::ObjectKeys::new(keys, 2),
-                    2,
-                    b"tag"
-                ),
-                Some(1),
-                "the resolved lookup must agree: most-derived slot (index 1), \
-                 not the ancestor's (index 0)"
-            );
-        }
-    }
-
-    /// The common (non-shadowing) case — a name that occurs exactly once —
-    /// must be completely unaffected by scanning in reverse.
-    #[test]
-    fn single_occurrence_key_is_unaffected_by_scan_direction() {
-        let a = crate::string::js_string_from_bytes(b"x".as_ptr(), 1);
-        let b = crate::string::js_string_from_bytes(b"y".as_ptr(), 1);
-        let keys = crate::array::js_array_alloc(4);
-        let keys = crate::array::js_array_push(keys, JSValue::string_ptr(a));
-        let keys = crate::array::js_array_push(keys, JSValue::string_ptr(b));
-
-        let lookup_x = crate::string::js_string_from_bytes(b"x".as_ptr(), 1);
-        let lookup_y = crate::string::js_string_from_bytes(b"y".as_ptr(), 1);
-        unsafe {
-            assert_eq!(
-                keys_find_slot_by_key_ptr(crate::object::ObjectKeys::new(keys, 2), 2, lookup_x),
-                Some(0)
-            );
-            assert_eq!(
-                keys_find_slot_by_key_ptr(crate::object::ObjectKeys::new(keys, 2), 2, lookup_y),
-                Some(1)
-            );
-        }
-    }
-
-    /// A key that is genuinely absent must still miss, in both scan
-    /// directions.
-    #[test]
-    fn absent_key_is_not_found() {
-        let a = crate::string::js_string_from_bytes(b"tag".as_ptr(), 3);
-        let keys = crate::array::js_array_alloc(4);
-        let keys = crate::array::js_array_push(keys, JSValue::string_ptr(a));
-
-        let lookup = crate::string::js_string_from_bytes(b"tagViaGetter".as_ptr(), 12);
-        unsafe {
-            assert_eq!(
-                keys_find_slot_by_key_ptr(crate::object::ObjectKeys::new(keys, 1), 1, lookup),
-                None
-            );
-        }
-    }
 }
 
 // Property strings and private names occupy separate namespaces even when
@@ -651,4 +557,98 @@ pub(crate) unsafe fn keys_find_property_slot_by_bytes_resolved_hashed(
         return Some(slot);
     }
     keys_find_slot_in_namespace(keys, count, bytes, false)
+}
+
+#[cfg(test)]
+mod tests_10595 {
+    use super::*;
+
+    /// #10595: a subclass field that re-declares an ancestor's field name is
+    /// not deduplicated in the packed keys array built by
+    /// `crates/perry-codegen/src/codegen/mod.rs` (ancestor fields first,
+    /// then the class's own) — the array genuinely holds two entries for
+    /// one logical property, oldest declaration first. Only the LAST
+    /// (most-derived) slot is ever written, matching
+    /// `class_field_global_index`'s "TS shadowing" resolution for the
+    /// compile-time-typed path. A dynamic by-name lookup that returned the
+    /// first match instead found the never-initialized ancestor slot.
+    #[test]
+    fn duplicate_key_name_resolves_to_the_last_occurrence() {
+        let ancestor_key = crate::string::js_string_from_bytes(b"tag".as_ptr(), 3);
+        let override_key = crate::string::js_string_from_bytes(b"tag".as_ptr(), 3);
+        let keys = crate::array::js_array_alloc(4);
+        let keys = crate::array::js_array_push(keys, JSValue::string_ptr(ancestor_key));
+        let keys = crate::array::js_array_push(keys, JSValue::string_ptr(override_key));
+
+        let lookup_key = crate::string::js_string_from_bytes(b"tag".as_ptr(), 3);
+        unsafe {
+            assert_eq!(
+                keys_find_slot_by_key_ptr(crate::object::ObjectKeys::new(keys, 2), 2, lookup_key),
+                Some(1),
+                "must resolve to the most-derived slot (index 1), not the ancestor's (index 0)"
+            );
+            // `keys_find_slot_by_bytes` is the byte-slice twin the pointer
+            // form delegates to for a valid header; pin it directly too.
+            assert_eq!(
+                keys_find_slot_by_bytes(crate::object::ObjectKeys::new(keys, 2), 2, b"tag"),
+                Some(1),
+                "byte-slice lookup must agree with the pointer-key lookup"
+            );
+            // The RESOLVED twin — the one `native_get::try_data_get_bytes`
+            // reaches for an inherited read — scanned forward until it was
+            // brought in line with the other two. Pinned separately because
+            // its fast arm is a separate loop, not a delegation.
+            assert_eq!(
+                keys_find_slot_by_bytes_resolved(
+                    crate::object::ObjectKeys::new(keys, 2),
+                    2,
+                    b"tag"
+                ),
+                Some(1),
+                "the resolved lookup must agree: most-derived slot (index 1), \
+                 not the ancestor's (index 0)"
+            );
+        }
+    }
+
+    /// The common (non-shadowing) case — a name that occurs exactly once —
+    /// must be completely unaffected by scanning in reverse.
+    #[test]
+    fn single_occurrence_key_is_unaffected_by_scan_direction() {
+        let a = crate::string::js_string_from_bytes(b"x".as_ptr(), 1);
+        let b = crate::string::js_string_from_bytes(b"y".as_ptr(), 1);
+        let keys = crate::array::js_array_alloc(4);
+        let keys = crate::array::js_array_push(keys, JSValue::string_ptr(a));
+        let keys = crate::array::js_array_push(keys, JSValue::string_ptr(b));
+
+        let lookup_x = crate::string::js_string_from_bytes(b"x".as_ptr(), 1);
+        let lookup_y = crate::string::js_string_from_bytes(b"y".as_ptr(), 1);
+        unsafe {
+            assert_eq!(
+                keys_find_slot_by_key_ptr(crate::object::ObjectKeys::new(keys, 2), 2, lookup_x),
+                Some(0)
+            );
+            assert_eq!(
+                keys_find_slot_by_key_ptr(crate::object::ObjectKeys::new(keys, 2), 2, lookup_y),
+                Some(1)
+            );
+        }
+    }
+
+    /// A key that is genuinely absent must still miss, in both scan
+    /// directions.
+    #[test]
+    fn absent_key_is_not_found() {
+        let a = crate::string::js_string_from_bytes(b"tag".as_ptr(), 3);
+        let keys = crate::array::js_array_alloc(4);
+        let keys = crate::array::js_array_push(keys, JSValue::string_ptr(a));
+
+        let lookup = crate::string::js_string_from_bytes(b"tagViaGetter".as_ptr(), 12);
+        unsafe {
+            assert_eq!(
+                keys_find_slot_by_key_ptr(crate::object::ObjectKeys::new(keys, 1), 1, lookup),
+                None
+            );
+        }
+    }
 }

@@ -341,20 +341,21 @@ pub extern "C" fn js_unescape(value: f64) -> i64 {
     while i < chars.len() {
         if chars[i] == '%' {
             // %uXXXX
-            if i + 5 < chars.len() && chars[i + 1] == 'u' {
-                if let Some(u) = hex4_chars(&chars[i + 2..i + 6]) {
-                    units.push(u);
-                    i += 6;
-                    continue;
-                }
+            if i + 5 < chars.len()
+                && chars[i + 1] == 'u'
+                && let Some(u) = hex4_chars(&chars[i + 2..i + 6])
+            {
+                units.push(u);
+                i += 6;
+                continue;
             }
             // %XX
-            if i + 2 < chars.len() {
-                if let (Some(h), Some(l)) = (chars[i + 1].to_digit(16), chars[i + 2].to_digit(16)) {
-                    units.push((h * 16 + l) as u16);
-                    i += 3;
-                    continue;
-                }
+            if i + 2 < chars.len()
+                && let (Some(h), Some(l)) = (chars[i + 1].to_digit(16), chars[i + 2].to_digit(16))
+            {
+                units.push((h * 16 + l) as u16);
+                i += 3;
+                continue;
             }
         }
         let mut buf = [0u16; 2];

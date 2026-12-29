@@ -24,7 +24,7 @@ pub(super) fn emit_record(
         "0".to_string()
     };
     let flags = u64::from(hir.has_top_level_await) | (u64::from(cross.module_graph_has_tla) << 1);
-    let accessor = llmod.define_function(&format!("{prefix}__async_record"), I64, vec![]);
+    let accessor = llmod.define_function(format!("{prefix}__async_record"), I64, vec![]);
     let blk = accessor.create_block("entry");
     // Cyclic dependencies can call hoisted functions before this module's
     // body. Module preparation contains no user statements or class statics.
@@ -57,13 +57,13 @@ pub(super) fn emit_record(
     blk.ret_void();
     // Remaining direct init callers implement synchronous require. ESM
     // evaluation and import() enter through the record, never this wrapper.
-    let wrapper = llmod.define_function(&format!("{prefix}__init"), VOID, vec![]);
+    let wrapper = llmod.define_function(format!("{prefix}__init"), VOID, vec![]);
     wrapper.startup = true;
     let blk = wrapper.create_block("entry");
     let addr = blk.call(I64, &format!("{prefix}__async_record"), &[]);
     blk.call_void("js_async_module_require", &[(I64, &addr)]);
     blk.ret_void();
-    let entry = llmod.define_function(&format!("{prefix}__async_entry"), VOID, vec![]);
+    let entry = llmod.define_function(format!("{prefix}__async_entry"), VOID, vec![]);
     entry.startup = true;
     let blk = entry.create_block("entry");
     let addr = blk.call(I64, &format!("{prefix}__async_record"), &[]);

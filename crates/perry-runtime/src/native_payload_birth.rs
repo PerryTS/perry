@@ -69,8 +69,8 @@ pub(super) fn alloc_born<T: 'static>(
     // The cell first: both births store it as the instance's slot 0.
     let cell = new_cell(family, Some(payload), plain_vtable::<T>()).root(&scope);
     let recorded = memo.with(std::cell::Cell::get);
-    if recorded != 0 {
-        if let Some(obj) = unsafe {
+    if recorded != 0
+        && let Some(obj) = unsafe {
             born_final(
                 family,
                 recorded,
@@ -79,13 +79,12 @@ pub(super) fn alloc_born<T: 'static>(
                 state_values,
                 accessors,
             )
-        } {
-            let obj = scope.root_raw_mut_ptr(obj);
-            link_cell(&obj, cell.get(), external_bytes);
-            return obj.with_mut_ptr::<ObjectHeader, _>(|obj| {
-                crate::value::js_nanbox_pointer(obj as i64)
-            });
         }
+    {
+        let obj = scope.root_raw_mut_ptr(obj);
+        link_cell(&obj, cell.get(), external_bytes);
+        return obj
+            .with_mut_ptr::<ObjectHeader, _>(|obj| crate::value::js_nanbox_pointer(obj as i64));
     }
     // The site's first birth (or a record that no longer replays): the
     // ordinary sequence, then record what it reached.
@@ -152,14 +151,13 @@ pub(super) fn alloc_payload_only<T: 'static>(
     let scope = crate::gc::RuntimeHandleScope::new();
     let cell = new_cell(family, Some(payload), plain_vtable::<T>()).root(&scope);
     let recorded = (memo.with(std::cell::Cell::get) >> 32) as u32;
-    if recorded != 0 {
-        if let Some(obj) = unsafe { born_payload_only(family, recorded, cell.get()) } {
-            let obj = scope.root_raw_mut_ptr(obj);
-            link_cell(&obj, cell.get(), external_bytes);
-            return obj.with_mut_ptr::<ObjectHeader, _>(|obj| {
-                crate::value::js_nanbox_pointer(obj as i64)
-            });
-        }
+    if recorded != 0
+        && let Some(obj) = unsafe { born_payload_only(family, recorded, cell.get()) }
+    {
+        let obj = scope.root_raw_mut_ptr(obj);
+        link_cell(&obj, cell.get(), external_bytes);
+        return obj
+            .with_mut_ptr::<ObjectHeader, _>(|obj| crate::value::js_nanbox_pointer(obj as i64));
     }
     // Read after the replay attempt: its allocation can move the prototype.
     let proto = family_prototype(family);

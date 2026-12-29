@@ -390,7 +390,7 @@ unsafe fn parsed_plain_string_piece(bits: u64) -> Option<Piece> {
     }
     let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
     let (_, len) = crate::value::flat_str_bytes(f64::from_bits(bits), &mut scratch)?;
-    if len < 64 || len > u32::MAX - 2 {
+    if !(64..=u32::MAX - 2).contains(&len) {
         return None;
     }
     let header = (bits & POINTER_MASK) as *const StringHeader;

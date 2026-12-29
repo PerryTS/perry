@@ -898,13 +898,13 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         Expr::ModuleTopThis => Expr::ModuleTopThis,
         Expr::ProcessUptime => Expr::ProcessUptime,
         Expr::ProcessCwd => Expr::ProcessCwd,
-        Expr::ProcessArgv { .. }
-        | Expr::ProcessMemoryUsage { .. }
-        | Expr::ProcessPid { .. }
-        | Expr::ProcessPpid { .. }
-        | Expr::ProcessVersion { .. }
-        | Expr::ProcessVersions { .. }
-        | Expr::ProcessHrtimeBigint { .. }
+        Expr::ProcessArgv
+        | Expr::ProcessMemoryUsage
+        | Expr::ProcessPid
+        | Expr::ProcessPpid
+        | Expr::ProcessVersion
+        | Expr::ProcessVersions
+        | Expr::ProcessHrtimeBigint
         | Expr::ProcessHrtime { .. }
         | Expr::ProcessNextTick { .. }
         | Expr::ProcessOn { .. }
@@ -912,31 +912,31 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::ProcessChdir { .. }
         | Expr::ProcessKill { .. }
         | Expr::ProcessExit { .. }
-        | Expr::ProcessAbort { .. }
+        | Expr::ProcessAbort
         | Expr::ProcessUmask { .. }
         | Expr::ProcessThreadCpuUsage { .. }
-        | Expr::ProcessAvailableMemory { .. }
-        | Expr::ProcessConstrainedMemory { .. }
+        | Expr::ProcessAvailableMemory
+        | Expr::ProcessConstrainedMemory
         | Expr::ProcessPosixCredential { .. }
         | Expr::ProcessEmitWarning { .. }
         | Expr::ProcessCpuUsage { .. }
-        | Expr::ProcessResourceUsage { .. }
-        | Expr::ProcessActiveResourcesInfo { .. }
-        | Expr::ProcessTitle { .. }
+        | Expr::ProcessResourceUsage
+        | Expr::ProcessActiveResourcesInfo
+        | Expr::ProcessTitle
         | Expr::ProcessSetTitle { .. }
-        | Expr::ProcessStdin { .. }
-        | Expr::ProcessStdout { .. }
-        | Expr::ProcessStderr { .. }
+        | Expr::ProcessStdin
+        | Expr::ProcessStdout
+        | Expr::ProcessStderr
         | Expr::ProcessStdinSetRawMode { .. }
         | Expr::ProcessStdinOn { .. }
         | Expr::ProcessStdinRemoveListener { .. }
         | Expr::ProcessStdinLifecycle { .. }
         | Expr::ProcessStdoutOn { .. }
-        | Expr::ProcessStdinIsTTY { .. }
-        | Expr::ProcessStdoutIsTTY { .. }
-        | Expr::ProcessStderrIsTTY { .. }
-        | Expr::ProcessStdoutColumns { .. }
-        | Expr::ProcessStdoutRows { .. }
+        | Expr::ProcessStdinIsTTY
+        | Expr::ProcessStdoutIsTTY
+        | Expr::ProcessStderrIsTTY
+        | Expr::ProcessStdoutColumns
+        | Expr::ProcessStdoutRows
         | Expr::TtyIsAtty { .. }
         | Expr::FsReadFileSync { .. }
         | Expr::FsWriteFileSync { .. }
@@ -957,8 +957,8 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::PathNormalize { .. }
         | Expr::PathParse { .. }
         | Expr::PathFormat { .. }
-        | Expr::PathSep { .. }
-        | Expr::PathDelimiter { .. }
+        | Expr::PathSep
+        | Expr::PathDelimiter
         | Expr::PathToNamespacedPath { .. }
         | Expr::PathMatchesGlob { .. }
         | Expr::PathResolveJoin { .. }
@@ -992,8 +992,8 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::RegExpEscape { .. }
         | Expr::SymbolToString { .. }
         | Expr::FileURLToPath { .. }
-        | Expr::RegExpExecIndex { .. }
-        | Expr::RegExpExecGroups { .. }
+        | Expr::RegExpExecIndex
+        | Expr::RegExpExecGroups
         | Expr::JsonParse { .. }
         | Expr::JsonParseTyped { .. }
         | Expr::JsonParseReviver { .. }
@@ -1019,7 +1019,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::MathMinSpread { .. }
         | Expr::MathMaxSpread { .. }
         | Expr::MathImul { .. }
-        | Expr::MathRandom { .. }
+        | Expr::MathRandom
         | Expr::MathSin { .. }
         | Expr::MathCos { .. }
         | Expr::MathTan { .. }
@@ -1041,7 +1041,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::MathAcosh { .. }
         | Expr::MathAtanh { .. }
         | Expr::MathExp { .. }
-        | Expr::PerformanceNow { .. }
+        | Expr::PerformanceNow
         | Expr::WebAssemblyValidate { .. }
         | Expr::WebAssemblyCompile { .. }
         | Expr::WebAssemblyModuleNew { .. }
@@ -1052,7 +1052,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::WebAssemblyCallExport { .. }
         | Expr::Atob { .. }
         | Expr::Btoa { .. }
-        | Expr::TextEncoderNew { .. }
+        | Expr::TextEncoderNew
         | Expr::TextEncoderEncode { .. }
         | Expr::TextEncoderEncodeInto { .. }
         | Expr::TextDecoderNew { .. }
@@ -1068,20 +1068,20 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::LinkGeneratorPrototype { .. }
         | Expr::QueueMicrotask { .. }
         | Expr::IterResultSet { .. }
-        | Expr::IterResultGetValue { .. }
-        | Expr::IterResultGetDone { .. }
+        | Expr::IterResultGetValue
+        | Expr::IterResultGetDone
         | Expr::AsyncStepChain { .. }
         | Expr::AsyncStepResumeNow { .. }
         | Expr::AsyncStepDeclined { .. }
         | Expr::AwaitSite { .. }
         | Expr::AsyncStepAdmitted { .. }
         | Expr::AsyncStepDone { .. }
-        | Expr::CurrentStepClosure { .. }
+        | Expr::CurrentStepClosure
         | Expr::AsyncFirstCall { .. }
         | Expr::AsyncGenResume { .. }
         | Expr::CryptoRandomBytes { .. }
-        | Expr::CryptoRandomUUID { .. }
-        | Expr::CryptoRandomUUIDv7 { .. }
+        | Expr::CryptoRandomUUID
+        | Expr::CryptoRandomUUIDv7
         | Expr::CryptoSha256 { .. }
         | Expr::CryptoMd5 { .. }
         | Expr::WebCryptoDigest { .. }
@@ -1097,27 +1097,27 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::WebCryptoWrapKey { .. }
         | Expr::WebCryptoUnwrapKey { .. }
         | Expr::CryptoRandomFillSync { .. }
-        | Expr::OsPlatform { .. }
-        | Expr::OsArch { .. }
-        | Expr::OsHostname { .. }
-        | Expr::OsHomedir { .. }
-        | Expr::OsTmpdir { .. }
-        | Expr::OsTotalmem { .. }
-        | Expr::OsFreemem { .. }
-        | Expr::OsUptime { .. }
-        | Expr::OsType { .. }
-        | Expr::OsRelease { .. }
-        | Expr::OsCpus { .. }
-        | Expr::OsNetworkInterfaces { .. }
-        | Expr::OsUserInfo { .. }
-        | Expr::OsUserInfoBuffer { .. }
-        | Expr::OsEOL { .. }
-        | Expr::OsDevNull { .. }
-        | Expr::OsAvailableParallelism { .. }
-        | Expr::OsEndianness { .. }
-        | Expr::OsLoadavg { .. }
-        | Expr::OsMachine { .. }
-        | Expr::OsVersion { .. }
+        | Expr::OsPlatform
+        | Expr::OsArch
+        | Expr::OsHostname
+        | Expr::OsHomedir
+        | Expr::OsTmpdir
+        | Expr::OsTotalmem
+        | Expr::OsFreemem
+        | Expr::OsUptime
+        | Expr::OsType
+        | Expr::OsRelease
+        | Expr::OsCpus
+        | Expr::OsNetworkInterfaces
+        | Expr::OsUserInfo
+        | Expr::OsUserInfoBuffer
+        | Expr::OsEOL
+        | Expr::OsDevNull
+        | Expr::OsAvailableParallelism
+        | Expr::OsEndianness
+        | Expr::OsLoadavg
+        | Expr::OsMachine
+        | Expr::OsVersion
         | Expr::BufferFrom { .. }
         | Expr::BufferFromArrayBuffer { .. }
         | Expr::BufferAlloc { .. }
@@ -1210,7 +1210,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::StringRaw { .. }
         | Expr::StringAt { .. }
         | Expr::StringCodePointAt { .. }
-        | Expr::MapNew { .. }
+        | Expr::MapNew
         | Expr::MapNewFromArray { .. }
         | Expr::MapSet { .. }
         | Expr::MapGet { .. }
@@ -1221,7 +1221,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::MapEntries { .. }
         | Expr::MapKeys { .. }
         | Expr::MapValues { .. }
-        | Expr::SetNew { .. }
+        | Expr::SetNew
         | Expr::SetNewFromArray { .. }
         | Expr::SetAdd { .. }
         | Expr::SetHas { .. }
@@ -1231,7 +1231,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::SetValues { .. }
         | Expr::Sequence { .. }
         | Expr::BoxedPrimitiveNew { .. }
-        | Expr::DateNow { .. }
+        | Expr::DateNow
         | Expr::DateNew { .. }
         | Expr::DateGetTime { .. }
         | Expr::DateToISOString { .. }
@@ -1353,7 +1353,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::TemplateRaw { .. }
         | Expr::IteratorToArray { .. }
         | Expr::GetIterator { .. }
-        | Expr::ArrayIterationPatched { .. }
+        | Expr::ArrayIterationPatched
         | Expr::GetAsyncIterator { .. }
         | Expr::ForOfToArray { .. }
         | Expr::ForAwaitToArray { .. }

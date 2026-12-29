@@ -235,10 +235,10 @@ impl Drop for HostedChild {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|&(wait, _, _)| wait != self.wait);
-        if let Some(host) = super::host() {
-            if let Some(release) = host.child_release {
-                unsafe { release(host.data as *mut c_void, self.token as *mut c_void) };
-            }
+        if let Some(host) = super::host()
+            && let Some(release) = host.child_release
+        {
+            unsafe { release(host.data as *mut c_void, self.token as *mut c_void) };
         }
         #[cfg(windows)]
         unsafe {

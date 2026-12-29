@@ -56,12 +56,11 @@ pub(crate) fn class_declared_field_type(
             return Some(p.ty.clone());
         }
         for ext in &iface.extends {
-            if let HirType::Named(parent_name) = ext {
-                if let Some(parent_iface) = ctx.interfaces.get(parent_name) {
-                    if let Some(p) = parent_iface.properties.iter().find(|p| p.name == field) {
-                        return Some(p.ty.clone());
-                    }
-                }
+            if let HirType::Named(parent_name) = ext
+                && let Some(parent_iface) = ctx.interfaces.get(parent_name)
+                && let Some(p) = parent_iface.properties.iter().find(|p| p.name == field)
+            {
+                return Some(p.ty.clone());
             }
         }
     }
@@ -264,13 +263,11 @@ pub(crate) fn class_field_slot(
                 if parent_depth > 64 || !seen_parent_names.insert(name.clone()) {
                     return None; // cyclic parent chain — no inline path
                 }
-                if let Some(parent) = ctx.classes.get(&name) {
-                    p_count += count_keyable(&parent.fields);
-                    ancestor_fields.push(&parent.fields);
-                    p = parent.extends_name.clone();
-                } else {
-                    return None; // unresolvable parent — no inline path
-                }
+                // An unresolvable parent has no inline path.
+                let parent = ctx.classes.get(&name)?;
+                p_count += count_keyable(&parent.fields);
+                ancestor_fields.push(&parent.fields);
+                p = parent.extends_name.clone();
             }
             p_count
         } else {

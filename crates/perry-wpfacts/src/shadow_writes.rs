@@ -350,10 +350,10 @@ pub(crate) fn shadow_writes(m: &Model) -> (BTreeMap<u32, ShadowWrites>, ShadowLi
     }
     // A class id one of whose templates was dropped above is no proof.
     for (tm, tpl) in m.tmpls.iter().enumerate() {
-        if let TmplKind::Class { class_id, .. } = tpl.kind {
-            if m.parent_unsettled.contains(&(tm as u32)) {
-                out.remove(&class_id);
-            }
+        if let TmplKind::Class { class_id, .. } = tpl.kind
+            && m.parent_unsettled.contains(&(tm as u32))
+        {
+            out.remove(&class_id);
         }
     }
     let lists = ShadowLists {

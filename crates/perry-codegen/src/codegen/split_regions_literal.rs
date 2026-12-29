@@ -361,15 +361,13 @@ pub(super) fn chunk_init_literals(
         if let Stmt::Let {
             id, init: Some(_), ..
         } = &init[i]
+            && ctx.decl_counts.get(id) == Some(&1)
+            && !facts.writes.contains(id)
+            && !facts.prealloc.contains(id)
+            && !facts.prealloc_tdz.contains(id)
+            && !ctx.captured.contains(id)
         {
-            if ctx.decl_counts.get(id) == Some(&1)
-                && !facts.writes.contains(id)
-                && !facts.prealloc.contains(id)
-                && !facts.prealloc_tdz.contains(id)
-                && !ctx.captured.contains(id)
-            {
-                settled.insert(*id);
-            }
+            settled.insert(*id);
         }
     }
 }

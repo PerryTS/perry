@@ -754,6 +754,72 @@ impl MallocState {
     }
 }
 
+/// #9612: give back the malloc registry's peak capacity.
+///
+/// `reserve_heavy_capacity_if_needed` latches `heavy_capacity_reserved` and
+/// reserves [`MALLOC_STATE_HEAVY_CAPACITY`] the first time a thread crosses
+/// the heavy threshold — a ONE-WAY latch, so a process that was briefly
+/// malloc-heavy keeps the reservation forever. Measured on the compiled
+/// claude-code TUI at idle: the set held 9.4 MB at 2.3% fill and the vector
+/// 2.1 MB for 24k live entries.
+///
+/// Runs once per MAJOR collection, after the malloc sweep has removed the
+/// dead. Clearing the latch lets a genuinely heavy phase re-reserve; the
+/// `2 * len` floor keeps ordinary churn from re-growing immediately.
+pub(crate) fn shrink_malloc_registry() {
+    MALLOC_STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let live = state.objects.len();
+        let target = live.saturating_mul(2).max(MALLOC_STATE_INITIAL_CAPACITY);
+        if state.objects.capacity() > target {
+            state.objects.shrink_to(target);
+            state.heavy_capacity_reserved = false;
+        }
+        if state.set.capacity() > target {
+            state.set.shrink_to(target);
+        }
+    });
+}
+
+/// `PERRY_GC_CENSUS`: the malloc-object registry's own storage.
+pub(crate) fn malloc_state_census() -> Vec<crate::gc::census::SideTableRow> {
+    use crate::gc::census::{set_bytes, vec_bytes};
+    MALLOC_STATE.with(|s| {
+        let s = s.borrow();
+        vec![
+            (
+                "gc.malloc_objects_vec",
+                s.objects.len(),
+                vec_bytes(&s.objects),
+            ),
+            ("gc.malloc_objects_set", s.set.len(), set_bytes(&s.set)),
+        ]
+    })
+}
+
+/// Header-inclusive resident bytes, maintained by the existing malloc ledger.
+pub(super) fn malloc_resident_bytes() -> usize {
+    MALLOC_STATE.with(|state| state.borrow().resident_bytes as usize)
+}
+
+/// Visit current malloc custody during native environment shutdown. The
+/// visitor may enqueue plain native finalizer records, but never collect or
+/// invoke JS. This does not alter incremental sweep snapshot/forwarding state.
+pub(crate) fn walk_malloc_headers_for_native_shutdown(visit: &mut dyn FnMut(*mut GcHeader)) {
+    let _no_move = super::GcSuppressScope::new();
+    let headers = MALLOC_STATE.with(|state| state.borrow().objects.clone());
+    for header in headers {
+        if !header.is_null() {
+            visit(header);
+        }
+    }
+}
+
+#[inline]
+pub(super) fn malloc_object_count() -> usize {
+    MALLOC_STATE.with(|s| s.borrow().objects.len())
+}
+
 #[cfg(test)]
 mod drop_tests {
     use super::*;
@@ -840,70 +906,4 @@ mod drop_tests {
             dealloc(pinned as *mut u8, layout);
         }
     }
-}
-
-/// #9612: give back the malloc registry's peak capacity.
-///
-/// `reserve_heavy_capacity_if_needed` latches `heavy_capacity_reserved` and
-/// reserves [`MALLOC_STATE_HEAVY_CAPACITY`] the first time a thread crosses
-/// the heavy threshold — a ONE-WAY latch, so a process that was briefly
-/// malloc-heavy keeps the reservation forever. Measured on the compiled
-/// claude-code TUI at idle: the set held 9.4 MB at 2.3% fill and the vector
-/// 2.1 MB for 24k live entries.
-///
-/// Runs once per MAJOR collection, after the malloc sweep has removed the
-/// dead. Clearing the latch lets a genuinely heavy phase re-reserve; the
-/// `2 * len` floor keeps ordinary churn from re-growing immediately.
-pub(crate) fn shrink_malloc_registry() {
-    MALLOC_STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        let live = state.objects.len();
-        let target = live.saturating_mul(2).max(MALLOC_STATE_INITIAL_CAPACITY);
-        if state.objects.capacity() > target {
-            state.objects.shrink_to(target);
-            state.heavy_capacity_reserved = false;
-        }
-        if state.set.capacity() > target {
-            state.set.shrink_to(target);
-        }
-    });
-}
-
-/// `PERRY_GC_CENSUS`: the malloc-object registry's own storage.
-pub(crate) fn malloc_state_census() -> Vec<crate::gc::census::SideTableRow> {
-    use crate::gc::census::{set_bytes, vec_bytes};
-    MALLOC_STATE.with(|s| {
-        let s = s.borrow();
-        vec![
-            (
-                "gc.malloc_objects_vec",
-                s.objects.len(),
-                vec_bytes(&s.objects),
-            ),
-            ("gc.malloc_objects_set", s.set.len(), set_bytes(&s.set)),
-        ]
-    })
-}
-
-/// Header-inclusive resident bytes, maintained by the existing malloc ledger.
-pub(super) fn malloc_resident_bytes() -> usize {
-    MALLOC_STATE.with(|state| state.borrow().resident_bytes as usize)
-}
-
-/// Visit current malloc custody during native environment shutdown. The
-/// visitor may enqueue plain native finalizer records, but never collect or
-/// invoke JS. This does not alter incremental sweep snapshot/forwarding state.
-pub(crate) fn walk_malloc_headers_for_native_shutdown(visit: &mut dyn FnMut(*mut GcHeader)) {
-    let _no_move = super::GcSuppressScope::new();
-    let headers = MALLOC_STATE.with(|state| state.borrow().objects.clone());
-    for header in headers {
-        if !header.is_null() {
-            visit(header);
-        }
-    }
-}
-
-#[inline]
-pub(super) fn malloc_object_count() -> usize {
-    MALLOC_STATE.with(|s| s.borrow().objects.len())
 }

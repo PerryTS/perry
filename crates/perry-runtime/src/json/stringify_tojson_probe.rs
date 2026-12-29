@@ -390,12 +390,11 @@ unsafe fn object_proto_tojson_signature_matches(cached: &ObjectProtoToJsonSignat
 #[inline]
 pub(super) unsafe fn object_proto_may_have_to_json() -> bool {
     let state = OBJECT_PROTO_TOJSON_STATE.with(|c| c.get());
-    if state != PROTO_TOJSON_DIRTY {
-        if let Some(cached) = OBJECT_PROTO_TOJSON_SIGNATURE.with(std::cell::Cell::get) {
-            if object_proto_tojson_signature_matches(&cached) {
-                return state == PROTO_TOJSON_PRESENT;
-            }
-        }
+    if state != PROTO_TOJSON_DIRTY
+        && let Some(cached) = OBJECT_PROTO_TOJSON_SIGNATURE.with(std::cell::Cell::get)
+        && object_proto_tojson_signature_matches(&cached)
+    {
+        return state == PROTO_TOJSON_PRESENT;
     }
     object_proto_may_have_to_json_recompute()
 }

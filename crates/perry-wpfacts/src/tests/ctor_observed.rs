@@ -30,7 +30,8 @@ fn a_constructor_store_after_an_observer_writes_a_later_key_has_no_birth_slot() 
           get(): any { return this.a; } }
         console.log(new A().get(), keep !== null);
         "#;
-    for pf in [facts(src)] {
+    {
+        let pf = facts(src);
         let t = tmpl(&pf, "A");
         assert!(field(t, "a").slot.is_none(), "{}", pf.dump_text());
         assert_eq!(field(t, "b").slot, Some(1), "{}", pf.dump_text());
@@ -61,7 +62,8 @@ fn a_defined_key_before_keys_only_construction_writes_keeps_its_slot() {
           get(): any { return this.x + this.y; } }
         console.log(new B().get());
         "#;
-    for pf in [facts(src)] {
+    {
+        let pf = facts(src);
         let t = tmpl(&pf, "B");
         let x = field(t, "x");
         assert!(x.definite && x.slot == Some(0), "{}", pf.dump_text());
@@ -101,7 +103,8 @@ fn a_field_of_a_class_whose_parent_constructor_leaks_is_reserved() {
           init(): void { this.seen = this.p; } }
         console.log(String(new A().seen));
         "#;
-    for pf in [facts(src)] {
+    {
+        let pf = facts(src);
         let t = tmpl(&pf, "A");
         let p = field(t, "p");
         assert!(!p.definite && p.reserved, "{}", pf.dump_text());
@@ -212,7 +215,8 @@ fn a_parameter_default_of_a_base_constructor_runs_after_the_fields() {
           f(): any { return this.p; } }
         new A();
         "#;
-    for pf in [facts(src)] {
+    {
+        let pf = facts(src);
         let t = tmpl(&pf, "A");
         let p = field(t, "p");
         assert!(p.definite && !p.reserved, "{}", pf.dump_text());
@@ -253,7 +257,8 @@ fn a_store_through_the_receiver_of_an_unseen_override_reaches_the_instances() {
         const b = new B();
         console.log(String(b.seen), b.get());
         "#;
-    for pf in [facts(src)] {
+    {
+        let pf = facts(src);
         let f = field(tmpl(&pf, "B"), "seen");
         let num = f.kind.top || f.kind.prims & crate::model::prim::NUM != 0;
         assert!(
@@ -280,7 +285,8 @@ fn a_super_method_call_observes_the_unassigned_key() {
 /// class `A`'s field `p` holds `undefined` exactly when the
 /// constructor can be observed before it assigns `p`.
 fn check(src: &str, observed: bool) {
-    for pf in [facts(src)] {
+    {
+        let pf = facts(src);
         let p = field(tmpl(&pf, "A"), "p");
         let undef = p.kind.prims & crate::model::prim::UNDEF != 0;
         assert_eq!(undef, observed, "{}", pf.dump_text());
@@ -293,7 +299,8 @@ fn check(src: &str, observed: bool) {
 /// is reserved: known slot, unknown presence (the slot holds the hole), and
 /// the layout is not fixed (an observer may see the hole).
 fn check_presence(src: &str, observed: bool) {
-    for pf in [facts(src)] {
+    {
+        let pf = facts(src);
         let t = tmpl(&pf, "A");
         let p = field(t, "p");
         assert_eq!(p.slot, Some(1), "{}", pf.dump_text());
@@ -309,7 +316,8 @@ fn check_presence(src: &str, observed: bool) {
 /// kind holds `undefined`, and the layout is not fixed: `a = this.f()` runs
 /// `f` with `p` not yet defined (node reads `undefined`).
 fn check_field_presence(src: &str, observed: bool) {
-    for pf in [facts(src)] {
+    {
+        let pf = facts(src);
         let t = tmpl(&pf, "A");
         let p = field(t, "p");
         assert_eq!(p.slot, Some(1), "{}", pf.dump_text());

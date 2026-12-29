@@ -387,10 +387,10 @@ pub unsafe extern "C" fn js_reader_release_lock(reader_handle: f64) -> f64 {
     reject_read_requests(&stream, &error);
     byob::release_pending_byob(stream.id(), &error);
     state::detach_reader(ReaderRef(reader.id()));
-    if let Some(s) = rs_rec(RsRef(stream.id())).as_deref_mut() {
-        if s.reader_handle() == Some(reader.id()) {
-            s.set_reader_handle(None);
-        }
+    if let Some(s) = rs_rec(RsRef(stream.id())).as_deref_mut()
+        && s.reader_handle() == Some(reader.id())
+    {
+        s.set_reader_handle(None);
     }
     f64::from_bits(TAG_UNDEFINED)
 }

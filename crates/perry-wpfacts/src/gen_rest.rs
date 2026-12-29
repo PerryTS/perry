@@ -199,13 +199,11 @@ impl<'a> Gen<'a> {
                         let key = self.m.atom(&key);
                         self.m.call_lit.insert(call, key);
                     }
-                    if method == "getBuiltinModule" {
-                        if let Some(Expr::String(specifier)) = args.first() {
-                            if crate::builtins::builtin_resolver_result(&mut self.m, specifier, ret)
-                            {
-                                process_ret = Some(ret);
-                            }
-                        }
+                    if method == "getBuiltinModule"
+                        && let Some(Expr::String(specifier)) = args.first()
+                        && crate::builtins::builtin_resolver_result(&mut self.m, specifier, ret)
+                    {
+                        process_ret = Some(ret);
                     }
                     if on {
                         crate::builtins::process_listener_registered(&mut self.m, call);
@@ -429,10 +427,10 @@ impl<'a> Gen<'a> {
                     if module == "vm" || module == "node:vm" {
                         self.interp_site("E14 node:vm");
                     }
-                    if module == "perry/ui" {
-                        if let Some(r) = self.ui_row_call(fx, o, method, args, &a) {
-                            return r;
-                        }
+                    if module == "perry/ui"
+                        && let Some(r) = self.ui_row_call(fx, o, method, args, &a)
+                    {
+                        return r;
                     }
                     let why = format!("argument of native module {module}.{method}");
                     for n in o.into_iter().chain(a.iter().copied()) {
@@ -668,8 +666,8 @@ impl<'a> Gen<'a> {
                     }
                     _ => self.m.add_prim(fa, prim::STR),
                 }
-                let n = self.new_ordinary_arr_from(mi, "keys", &[fa]);
-                n
+
+                self.new_ordinary_arr_from(mi, "keys", &[fa])
             }
             Expr::NamespacePatched(_) => self.prim_node(prim::BOOL),
             Expr::GlobalThisExpr => {
@@ -1337,7 +1335,7 @@ impl<'a> Gen<'a> {
             | Expr::WebAssemblyModuleCustomSections { .. }
             | Expr::WebAssemblyInstantiate { .. }
             | Expr::WebAssemblyCallExport { .. }
-            | Expr::TextEncoderNew { .. }
+            | Expr::TextEncoderNew
             | Expr::TextDecoderNew { .. }
             | Expr::TextEncoderEncode { .. }
             | Expr::TextEncoderEncodeInto { .. }
@@ -1400,14 +1398,14 @@ impl<'a> Gen<'a> {
             | Expr::StructuredClone { .. }
             | Expr::LinkGeneratorPrototype { .. }
             | Expr::IterResultSet { .. }
-            | Expr::IterResultGetValue { .. }
+            | Expr::IterResultGetValue
             | Expr::AsyncStepChain { .. }
             | Expr::AsyncStepResumeNow { .. }
             | Expr::AsyncStepDeclined { .. }
             | Expr::AwaitSite { .. }
             | Expr::AsyncStepAdmitted { .. }
             | Expr::AsyncStepDone { .. }
-            | Expr::CurrentStepClosure { .. }
+            | Expr::CurrentStepClosure
             | Expr::AsyncFirstCall { .. }
             | Expr::AsyncGenResume { .. }
             | Expr::WebCryptoDigest { .. }
@@ -1569,8 +1567,8 @@ impl<'a> Gen<'a> {
             | Expr::ArrayReverseValue { .. }
             | Expr::ArrayCopyWithinValue { .. }
             | Expr::ArrayLikeMethod { .. }
-            | Expr::MapNew { .. }
-            | Expr::SetNew { .. }
+            | Expr::MapNew
+            | Expr::SetNew
             | Expr::MapNewFromArray { .. }
             | Expr::SetNewFromArray { .. }
             | Expr::MapEntries { .. }
@@ -1606,8 +1604,8 @@ impl<'a> Gen<'a> {
             | Expr::ReflectApply { .. }
             | Expr::ReflectConstruct { .. }
             | Expr::DynamicImport { .. }
-            | Expr::Undefined { .. }
-            | Expr::Null { .. }
+            | Expr::Undefined
+            | Expr::Null
             | Expr::Bool { .. }
             | Expr::Number { .. }
             | Expr::Integer { .. }
@@ -1650,7 +1648,7 @@ impl<'a> Gen<'a> {
             | Expr::ObjectSpread { .. }
             | Expr::ObjectAssign { .. }
             | Expr::LiteralChunks { .. }
-            | Expr::LiteralChunkObject { .. }
+            | Expr::LiteralChunkObject
             | Expr::LiteralSlotInit { .. }
             | Expr::Array { .. }
             | Expr::ArraySpread { .. }
@@ -1664,7 +1662,7 @@ impl<'a> Gen<'a> {
             | Expr::New { .. }
             | Expr::NewDynamic { .. }
             | Expr::NewDynamicSpread { .. }
-            | Expr::NewTarget { .. }
+            | Expr::NewTarget
             | Expr::ClassRef { .. }
             | Expr::EnumMember { .. }
             | Expr::EnumImage { .. }
@@ -1689,13 +1687,13 @@ impl<'a> Gen<'a> {
             | Expr::RegisterFunctionPrototypeMethod { .. }
             | Expr::GetFunctionPrototypeMethod { .. }
             | Expr::StaticMethodCall { .. }
-            | Expr::This { .. }
+            | Expr::This
             | Expr::SuperCall { .. }
             | Expr::SuperMethodCall { .. }
             | Expr::SuperMethodCallSpread { .. }
             | Expr::SuperPropertyGet { .. }
             | Expr::SuperPropertySet { .. }
-            | Expr::ModuleTopThis { .. }
+            | Expr::ModuleTopThis
             | Expr::Sequence { .. }
             | Expr::Delete { .. }
             | Expr::Closure { .. }

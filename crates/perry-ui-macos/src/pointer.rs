@@ -394,15 +394,15 @@ fn report_size(widget: i64) {
 /// `callback` gets `(width, height)` in points: once with the size the widget has (after the
 /// current event, so the layout has run), then each time its frame changes size.
 pub fn set_on_resize(widget: i64, callback: f64) {
-    if perry_ui::resize::listen(widget, callback) {
-        if let Some(view) = get_widget(widget) {
-            let _: () = unsafe { msg_send![&*view, setPostsFrameChangedNotifications: true] };
-            perry_ui_apple::callbacks::action::on_notification(
-                &view,
-                "NSViewFrameDidChangeNotification",
-                move |_| report_size(widget),
-            );
-        }
+    if perry_ui::resize::listen(widget, callback)
+        && let Some(view) = get_widget(widget)
+    {
+        let _: () = unsafe { msg_send![&*view, setPostsFrameChangedNotifications: true] };
+        perry_ui_apple::callbacks::action::on_notification(
+            &view,
+            "NSViewFrameDidChangeNotification",
+            move |_| report_size(widget),
+        );
     }
     perry_ui_apple::queue::later_on_main(move || report_size(widget));
 }

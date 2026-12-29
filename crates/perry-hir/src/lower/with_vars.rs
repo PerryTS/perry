@@ -58,12 +58,11 @@ fn assignments(decl: &ast::VarDecl) -> Vec<Box<ast::Expr>> {
 }
 
 fn head_target(left: &mut ast::ForHead) {
-    if let ast::ForHead::VarDecl(decl) = left {
-        if let ([one], true) = (decl.decls.as_slice(), is_var(decl)) {
-            if one.init.is_none() {
-                *left = ast::ForHead::Pat(Box::new(one.name.clone()));
-            }
-        }
+    if let ast::ForHead::VarDecl(decl) = left
+        && let ([one], true) = (decl.decls.as_slice(), is_var(decl))
+        && one.init.is_none()
+    {
+        *left = ast::ForHead::Pat(Box::new(one.name.clone()));
     }
 }
 
@@ -85,15 +84,15 @@ impl VisitMut for VarWrites {
                 return;
             }
             ast::Stmt::For(one) => {
-                if let Some(ast::VarDeclOrExpr::VarDecl(decl)) = &one.init {
-                    if is_var(decl) {
-                        let exprs = assignments(decl);
-                        one.init = (!exprs.is_empty()).then(|| {
-                            let span = decl.span;
-                            let all = ast::Expr::Seq(ast::SeqExpr { span, exprs });
-                            ast::VarDeclOrExpr::Expr(Box::new(all))
-                        });
-                    }
+                if let Some(ast::VarDeclOrExpr::VarDecl(decl)) = &one.init
+                    && is_var(decl)
+                {
+                    let exprs = assignments(decl);
+                    one.init = (!exprs.is_empty()).then(|| {
+                        let span = decl.span;
+                        let all = ast::Expr::Seq(ast::SeqExpr { span, exprs });
+                        ast::VarDeclOrExpr::Expr(Box::new(all))
+                    });
                 }
             }
             ast::Stmt::ForIn(one) => head_target(&mut one.left),

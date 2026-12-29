@@ -2126,10 +2126,10 @@ impl ArrayFactCollector<'_> {
     }
 
     fn update_array_kind_for_local(&mut self, id: u32, observed: ArrayKindFact) {
-        if let Some(root) = self.tracked_array_root(id) {
-            if let Some(kind) = self.local_kinds.get_mut(&root) {
-                *kind = meet_array_kind(*kind, observed);
-            }
+        if let Some(root) = self.tracked_array_root(id)
+            && let Some(kind) = self.local_kinds.get_mut(&root)
+        {
+            *kind = meet_array_kind(*kind, observed);
         }
         if let Some(kind) = self.local_kinds.get_mut(&id) {
             *kind = meet_array_kind(*kind, observed);

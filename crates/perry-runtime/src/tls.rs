@@ -1029,13 +1029,13 @@ fn validate_connect_options(options: f64, require_endpoint: bool) {
     }
 
     let servername = rooted_field(&obj, "servername");
-    if let Some(servername) = value_to_string(servername) {
-        if servername.parse::<std::net::IpAddr>().is_ok() {
-            crate::fs::validate::throw_type_error_with_code(
-                "IP addresses are not permitted for TLS servername",
-                "ERR_INVALID_ARG_VALUE",
-            );
-        }
+    if let Some(servername) = value_to_string(servername)
+        && servername.parse::<std::net::IpAddr>().is_ok()
+    {
+        crate::fs::validate::throw_type_error_with_code(
+            "IP addresses are not permitted for TLS servername",
+            "ERR_INVALID_ARG_VALUE",
+        );
     }
     validate_alpn_option(rooted_field(&obj, "ALPNProtocols"));
 }

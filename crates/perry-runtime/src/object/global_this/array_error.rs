@@ -971,13 +971,12 @@ pub(crate) extern "C" fn array_prototype_pop_thunk(
     let bits = this.to_bits();
     if bits & !crate::value::POINTER_MASK == crate::value::POINTER_TAG {
         let addr = (bits & crate::value::POINTER_MASK) as usize;
-        if let Some(header) = unsafe { crate::value::addr_class::try_read_gc_header(addr) } {
-            if crate::gc_type_is_array!(header.obj_type)
-                && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
-            {
-                let array = addr as *mut crate::array::ArrayHeader;
-                return crate::array::js_array_pop_f64(array);
-            }
+        if let Some(header) = unsafe { crate::value::addr_class::try_read_gc_header(addr) }
+            && crate::gc_type_is_array!(header.obj_type)
+            && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
+        {
+            let array = addr as *mut crate::array::ArrayHeader;
+            return crate::array::js_array_pop_f64(array);
         }
     }
     crate::array::array_proto_mutator(this, "pop", std::ptr::null(), 0)
@@ -1051,28 +1050,28 @@ pub(crate) extern "C" fn array_prototype_push_thunk(
     let bits = this.bits();
     if bits & !crate::value::POINTER_MASK == crate::value::POINTER_TAG {
         let addr = (bits & crate::value::POINTER_MASK) as usize;
-        if let Some(header) = unsafe { crate::value::addr_class::try_read_gc_header(addr) } {
-            if crate::gc_type_is_array!(header.obj_type) {
-                let array = addr as *mut crate::array::ArrayHeader;
-                // The ordinary dispatcher renders the rejected NEW index
-                // before its spec helper's non-writable length check.
-                let frozen = if header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0 {
-                    header._reserved & crate::gc::OBJ_FLAG_FROZEN != 0
-                } else {
-                    crate::array::array_is_frozen(array)
-                };
-                if argc != 0 && frozen {
-                    crate::array::throw_non_extensible_array_push(array);
-                }
-                if argc == 1 && !args.is_null() {
-                    let array = crate::array::js_array_push_f64_spec(array, unsafe { *args });
-                    return crate::array::js_array_length(array) as f64;
-                }
-                if argc == 0 {
-                    let length = crate::array::js_array_length(array) as f64;
-                    crate::array::js_array_set_length_strict(array, length);
-                    return length;
-                }
+        if let Some(header) = unsafe { crate::value::addr_class::try_read_gc_header(addr) }
+            && crate::gc_type_is_array!(header.obj_type)
+        {
+            let array = addr as *mut crate::array::ArrayHeader;
+            // The ordinary dispatcher renders the rejected NEW index
+            // before its spec helper's non-writable length check.
+            let frozen = if header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0 {
+                header._reserved & crate::gc::OBJ_FLAG_FROZEN != 0
+            } else {
+                crate::array::array_is_frozen(array)
+            };
+            if argc != 0 && frozen {
+                crate::array::throw_non_extensible_array_push(array);
+            }
+            if argc == 1 && !args.is_null() {
+                let array = crate::array::js_array_push_f64_spec(array, unsafe { *args });
+                return crate::array::js_array_length(array) as f64;
+            }
+            if argc == 0 {
+                let length = crate::array::js_array_length(array) as f64;
+                crate::array::js_array_set_length_strict(array, length);
+                return length;
             }
         }
     }

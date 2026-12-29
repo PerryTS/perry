@@ -159,14 +159,13 @@ pub fn assign_slots(
         if let Some(&p) = by_class.get(parent).filter(|_| depth < 32) {
             let ps = assign(p, raw, by_class, colored, done, depth + 1);
             for (pk, s) in raw[p].2.iter().zip(ps) {
-                if let Some(pos) = keys.iter().position(|k| k == pk) {
-                    if tier(pos).contains(&(s as usize))
-                        && !taken[s as usize]
-                        && slots[pos].is_none()
-                    {
-                        slots[pos] = Some(s);
-                        taken[s as usize] = true;
-                    }
+                if let Some(pos) = keys.iter().position(|k| k == pk)
+                    && tier(pos).contains(&(s as usize))
+                    && !taken[s as usize]
+                    && slots[pos].is_none()
+                {
+                    slots[pos] = Some(s);
+                    taken[s as usize] = true;
                 }
             }
         }
@@ -174,11 +173,12 @@ pub fn assign_slots(
             if slots[pos].is_some() {
                 continue;
             }
-            if let Some(&(_, c)) = k.name().and_then(|n| colored.get(n)) {
-                if tier(pos).contains(&(c as usize)) && !taken[c as usize] {
-                    slots[pos] = Some(c);
-                    taken[c as usize] = true;
-                }
+            if let Some(&(_, c)) = k.name().and_then(|n| colored.get(n))
+                && tier(pos).contains(&(c as usize))
+                && !taken[c as usize]
+            {
+                slots[pos] = Some(c);
+                taken[c as usize] = true;
             }
         }
         let mut out: Vec<u32> = Vec::with_capacity(n);

@@ -123,10 +123,10 @@ fn fold_list(list: &mut Vec<Stmt>, avail: &mut Avail, cx: &Census) {
             }
         }
         fold_nested(&mut list[i], avail, cx);
-        if let Stmt::Let { id, ty, .. } = &list[i] {
-            if cx.unwritten(*id) {
-                avail.push((*id, ty.clone()));
-            }
+        if let Stmt::Let { id, ty, .. } = &list[i]
+            && cx.unwritten(*id)
+        {
+            avail.push((*id, ty.clone()));
         }
         i += 1;
     }
@@ -311,10 +311,10 @@ fn reads_in_stmt(stmt: &Stmt, q: LocalId) -> usize {
 }
 
 fn rename_in_expr(expr: &mut Expr, q: LocalId, p: LocalId) {
-    if let Expr::LocalGet(id) = expr {
-        if *id == q {
-            *id = p;
-        }
+    if let Expr::LocalGet(id) = expr
+        && *id == q
+    {
+        *id = p;
     }
     walk_expr_children_mut(expr, &mut |e| rename_in_expr(e, q, p));
 }

@@ -126,7 +126,7 @@ pub struct JniCache {
 }
 
 thread_local! {
-    static JNI_CACHE: RefCell<Option<JniCache>> = RefCell::new(None);
+    static JNI_CACHE: RefCell<Option<JniCache>> = const { RefCell::new(None) };
 }
 
 /// Initialize the global JavaVM reference. Called from JNI_OnLoad.

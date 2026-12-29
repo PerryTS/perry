@@ -844,12 +844,10 @@ impl LoweringContext {
             .catch_param_scopes
             .iter()
             .any(|scope| scope.contains(name))
+            && let Some(id) = self.lookup_local(name)
+            && !self.var_hoisted_ids.contains(&id)
         {
-            if let Some(id) = self.lookup_local(name) {
-                if !self.var_hoisted_ids.contains(&id) {
-                    return id;
-                }
-            }
+            return id;
         }
         self.var_binding(name, ty)
     }
@@ -1263,7 +1261,7 @@ impl LoweringContext {
         let fields: Vec<ClassField> = field_shapes
             .iter()
             .map(|(name, ty)| ClassField {
-                byte_offset: byte_offset,
+                byte_offset,
                 origin: crate::ClassFieldOrigin::Definition,
                 name: name.clone(),
                 key_expr: None,
@@ -1286,7 +1284,7 @@ impl LoweringContext {
         for (name, ty) in field_shapes {
             let param_id = self.fresh_local();
             ctor_params.push(Param {
-                byte_offset: byte_offset,
+                byte_offset,
                 id: param_id,
                 name: name.clone(),
                 ty: ty.clone(),
@@ -1305,7 +1303,7 @@ impl LoweringContext {
             }));
         }
         let constructor = Function {
-            byte_offset: byte_offset,
+            byte_offset,
             id: self.fresh_func(),
             name: "constructor".to_string(),
             type_params: Vec::new(),
@@ -1396,7 +1394,7 @@ impl LoweringContext {
         let fields: Vec<ClassField> = keys
             .iter()
             .map(|name| ClassField {
-                byte_offset: byte_offset,
+                byte_offset,
                 origin: crate::ClassFieldOrigin::Declared,
                 name: name.clone(),
                 key_expr: None,
@@ -1868,10 +1866,10 @@ impl LoweringContext {
     /// (resolution requires an actual perry/ui import).
     pub(crate) fn resolve_perry_ui_widget_type(&self, type_name: &str) -> Option<String> {
         // Value import: `import { Canvas } from "perry/ui"`.
-        if let Some(("perry/ui", Some(widget))) = self.lookup_native_module(type_name) {
-            if perry_ui_handle_widget(widget) {
-                return Some(widget.to_string());
-            }
+        if let Some(("perry/ui", Some(widget))) = self.lookup_native_module(type_name)
+            && perry_ui_handle_widget(widget)
+        {
+            return Some(widget.to_string());
         }
         // Type-only import, possibly aliased: `import { type Canvas as CanvasType }`.
         self.ui_widget_type_aliases.get(type_name).cloned()
@@ -1896,10 +1894,9 @@ impl LoweringContext {
             .iter()
             .rev()
             .find(|(n, _, _)| n == name)
+            && module.is_empty()
         {
-            if module.is_empty() {
-                return None;
-            }
+            return None;
         }
 
         // Issue #1132 — walk the scoped instances back-to-front so a

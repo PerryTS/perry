@@ -1311,7 +1311,7 @@ pub(crate) fn lower_split(
         let scan_end = ctx.func.num_blocks();
         // The element reads are judged for JS like every bare access, and
         // for collections on their own (their base is an address).
-        let all_emitted: Vec<(usize, usize)> = active.emitted.iter().copied().collect();
+        let all_emitted: Vec<(usize, usize)> = active.emitted.to_vec();
         let ok = verify(ctx, fb, scan_start, scan_end, &all_emitted)
             && verify_exit_effects(
                 ctx,

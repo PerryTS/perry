@@ -221,10 +221,10 @@ fn identifier_declared_at_top_level(source: &str, name: &str) -> bool {
                         continue;
                     };
                     let after = after.trim_start_matches(|c: char| c.is_whitespace() || c == '*');
-                    if let Some(tail) = after.strip_prefix(name) {
-                        if !tail.bytes().next().is_some_and(is_ident) {
-                            return true;
-                        }
+                    if let Some(tail) = after.strip_prefix(name)
+                        && !tail.bytes().next().is_some_and(is_ident)
+                    {
+                        return true;
                     }
                 }
             }
@@ -498,25 +498,25 @@ fn wrap_form(
         source_cow = Cow::Owned(owned);
     }
 
-    if is_depd_index_path(source_path) {
-        if let Some(rewritten) = rewrite_depd_dynamic_wrapper(source_cow.as_ref()) {
-            source_cow = Cow::Owned(rewritten);
-        }
+    if is_depd_index_path(source_path)
+        && let Some(rewritten) = rewrite_depd_dynamic_wrapper(source_cow.as_ref())
+    {
+        source_cow = Cow::Owned(rewritten);
     }
-    if is_function_bind_implementation_path(source_path) {
-        if let Some(rewritten) = rewrite_function_bind_dynamic_wrapper(source_cow.as_ref()) {
-            source_cow = Cow::Owned(rewritten);
-        }
+    if is_function_bind_implementation_path(source_path)
+        && let Some(rewritten) = rewrite_function_bind_dynamic_wrapper(source_cow.as_ref())
+    {
+        source_cow = Cow::Owned(rewritten);
     }
-    if is_safer_buffer_path(source_path) {
-        if let Some(rewritten) = rewrite_safer_buffer_private_binding(source_cow.as_ref()) {
-            source_cow = Cow::Owned(rewritten);
-        }
+    if is_safer_buffer_path(source_path)
+        && let Some(rewritten) = rewrite_safer_buffer_private_binding(source_cow.as_ref())
+    {
+        source_cow = Cow::Owned(rewritten);
     }
-    if is_safe_buffer_path(source_path) {
-        if let Some(rewritten) = rewrite_safe_buffer_slow_buffer_fallback(source_cow.as_ref()) {
-            source_cow = Cow::Owned(rewritten);
-        }
+    if is_safe_buffer_path(source_path)
+        && let Some(rewritten) = rewrite_safe_buffer_slow_buffer_fallback(source_cow.as_ref())
+    {
+        source_cow = Cow::Owned(rewritten);
     }
     if let Some(rewritten) = fold_parcel_watcher_template_require(source_cow.as_ref(), target) {
         source_cow = Cow::Owned(rewritten);
@@ -737,8 +737,8 @@ fn wrap_form(
         }
         plain_exports
             .iter()
+            .filter(|&n| !reexport_names.contains(n))
             .cloned()
-            .filter(|n| !reexport_names.contains(n))
             .collect()
     };
 
@@ -2367,10 +2367,10 @@ fn cyclic_missing_property_names(
         ))
         .expect("CJS cyclic alias access regex");
         for capture in access.captures_iter(&masked_source) {
-            if let Some(property) = capture.get(1).map(|name| name.as_str()) {
-                if !assigned_before.contains(property) {
-                    candidate_sites.push((capture.get(0).unwrap().start(), property.to_string()));
-                }
+            if let Some(property) = capture.get(1).map(|name| name.as_str())
+                && !assigned_before.contains(property)
+            {
+                candidate_sites.push((capture.get(0).unwrap().start(), property.to_string()));
             }
         }
     }

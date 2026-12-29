@@ -345,10 +345,10 @@ pub extern "C" fn js_array_concat_variadic(
     // result with one copy pass and ONE layout/barrier rebuild — no
     // per-source rebuild, no spreadable reads, no growth. Falls through
     // (result still empty) when anything exotic shows up.
-    if !crate::symbol::concat_spreadable_symbol_ever_set() {
-        if let Some(out) = unsafe { try_concat_all_dense(result, recv, args_ptr, count) } {
-            return out;
-        }
+    if !crate::symbol::concat_spreadable_symbol_ever_set()
+        && let Some(out) = unsafe { try_concat_all_dense(result, recv, args_ptr, count) }
+    {
+        return out;
     }
     // Spreading can run getters that collect: root the arguments before the
     // first append and read them back from the roots.
@@ -598,14 +598,15 @@ pub(super) fn define_index(
     // definition then lands writable. A non-configurable existing property is
     // left in place so the define correctly reports failure.
     let obj_addr = crate::value::js_nanbox_get_pointer(result.get_nanbox_f64()) as usize;
-    if let Some(attrs) = crate::object::get_property_attrs(obj_addr, &name) {
-        if !attrs.writable() && attrs.configurable() {
-            crate::object::set_property_attrs(
-                obj_addr,
-                name.clone(),
-                crate::object::PropertyAttrs::new(true, true, true),
-            );
-        }
+    if let Some(attrs) = crate::object::get_property_attrs(obj_addr, &name)
+        && !attrs.writable()
+        && attrs.configurable()
+    {
+        crate::object::set_property_attrs(
+            obj_addr,
+            name.clone(),
+            crate::object::PropertyAttrs::new(true, true, true),
+        );
     }
     let desc = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 4));
     for field_name in [

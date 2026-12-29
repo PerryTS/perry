@@ -42,14 +42,12 @@ pub(super) fn package_dir_for_resolved_path(
     let mut current = resolved_path.parent();
     while let Some(dir) = current {
         let pkg_json = dir.join("package.json");
-        if pkg_json.ask_exists() {
-            if let Ok(content) = reads::read_to_string(&pkg_json) {
-                if let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&content) {
-                    if pkg.get("name").and_then(|v| v.as_str()) == Some(package_name) {
-                        return Some(dir.to_path_buf());
-                    }
-                }
-            }
+        if pkg_json.ask_exists()
+            && let Ok(content) = reads::read_to_string(&pkg_json)
+            && let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&content)
+            && pkg.get("name").and_then(|v| v.as_str()) == Some(package_name)
+        {
+            return Some(dir.to_path_buf());
         }
         current = dir.parent();
     }
@@ -75,24 +73,21 @@ pub(in crate::commands::compile) fn resolve_package_declaration_entry(
                 ".".to_string()
             };
 
-            if let Some(exports) = pkg.get("exports") {
-                if let Some(entry) =
+            if let Some(exports) = pkg.get("exports")
+                && let Some(entry) =
                     resolve_exports_with_conditions(exports, &export_key, &["types", "typings"])
-                {
-                    if let Some(path) = canonical_existing_declaration(package_dir.join(entry)) {
-                        return Some(path);
-                    }
-                }
+                && let Some(path) = canonical_existing_declaration(package_dir.join(entry))
+            {
+                return Some(path);
             }
 
             if subpath.is_none() {
                 for field in ["types", "typings"] {
-                    if let Some(types_path) = pkg.get(field).and_then(|v| v.as_str()) {
-                        if let Some(path) =
+                    if let Some(types_path) = pkg.get(field).and_then(|v| v.as_str())
+                        && let Some(path) =
                             canonical_existing_declaration(package_dir.join(types_path))
-                        {
-                            return Some(path);
-                        }
+                    {
+                        return Some(path);
                     }
                 }
             }
@@ -112,14 +107,14 @@ pub(in crate::commands::compile) fn declaration_sidecar_for_resolved_import(
 
     if !(is_relative_specifier(import_source) || is_absolute_specifier(import_source)) {
         let (package_name, subpath) = parse_package_specifier(import_source);
-        if let Some(package_dir) = package_dir_for_resolved_path(resolved_path, &package_name) {
-            if let Some(sidecar) = resolve_package_declaration_entry(
+        if let Some(package_dir) = package_dir_for_resolved_path(resolved_path, &package_name)
+            && let Some(sidecar) = resolve_package_declaration_entry(
                 &package_dir,
                 subpath.as_deref(),
                 Some(resolved_path),
-            ) {
-                return Some(sidecar);
-            }
+            )
+        {
+            return Some(sidecar);
         }
     }
 

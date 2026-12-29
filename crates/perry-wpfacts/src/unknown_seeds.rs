@@ -251,20 +251,20 @@ impl Model {
             return Some(c);
         }
         if let Some((rn, _)) = st.rule {
-            if self.holds_top(rn) {
-                if let Some(&c) = s.of_node.get(&rn) {
-                    return Some(c);
-                }
+            if self.holds_top(rn)
+                && let Some(&c) = s.of_node.get(&rn)
+            {
+                return Some(c);
             }
             if let Some(&c) = s.sink.get(&rn) {
                 return Some(c);
             }
         }
         let src = self.cur_src;
-        if self.holds_top(src) {
-            if let Some(&c) = s.of_node.get(&src) {
-                return Some(c);
-            }
+        if self.holds_top(src)
+            && let Some(&c) = s.of_node.get(&src)
+        {
+            return Some(c);
         }
         None
     }
@@ -336,10 +336,10 @@ impl Model {
             "  site:     {}\n",
             short_path(&self.pos_text(k.site))
         ));
-        if k.site != NOPOS {
-            if let Some(l) = self.source_line(k.site) {
-                b.push_str(&format!("  source:   {}\n", one_line(l.trim(), 200)));
-            }
+        if k.site != NOPOS
+            && let Some(l) = self.source_line(k.site)
+        {
+            b.push_str(&format!("  source:   {}\n", one_line(l.trim(), 200)));
         }
         b.push_str(&format!(
             "  solver:   {}:{}\n",
@@ -598,10 +598,10 @@ impl Model {
                 best = Some((k, c));
             }
         };
-        if toks.contains(&TOP) {
-            if let Some(&c) = s.of_node.get(&top_recv) {
-                see(c);
-            }
+        if toks.contains(&TOP)
+            && let Some(&c) = s.of_node.get(&top_recv)
+        {
+            see(c);
         }
         for t in toks {
             if let Some(&c) = s.of_tok.get(t) {
@@ -758,7 +758,7 @@ impl Model {
     pub(crate) fn seed_origin_enter(&mut self, at: Loc, propagated: bool) -> OriginSaved {
         let s = self.seeds_mut()?;
         Some((
-            std::mem::replace(&mut s.why_at, Some(at)),
+            s.why_at.replace(at),
             std::mem::replace(&mut s.propagated, propagated),
         ))
     }

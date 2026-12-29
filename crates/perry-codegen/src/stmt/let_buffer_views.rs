@@ -426,11 +426,8 @@ pub(super) fn math_min_length_buffer_ids(expr: &perry_hir::Expr) -> Option<Vec<u
     }
     let mut out = Vec::new();
     for arg in args {
-        if let Some(id) = length_of_local_buffer_id(arg) {
-            out.push(id);
-        } else {
-            return None;
-        }
+        let id = length_of_local_buffer_id(arg)?;
+        out.push(id);
     }
     out.sort_unstable();
     out.dedup();
@@ -488,10 +485,10 @@ fn const_i64_expr(expr: &perry_hir::Expr) -> Option<i64> {
 }
 
 fn length_source_from_expr(ctx: &FnCtx<'_>, expr: &perry_hir::Expr) -> Option<LengthSource> {
-    if let Some(range) = crate::expr::int_range_expr(ctx, expr) {
-        if range.min == range.max {
-            return Some(LengthSource::Constant(range.min));
-        }
+    if let Some(range) = crate::expr::int_range_expr(ctx, expr)
+        && range.min == range.max
+    {
+        return Some(LengthSource::Constant(range.min));
     }
     match expr {
         perry_hir::Expr::Integer(n) => Some(LengthSource::Constant(*n)),

@@ -239,10 +239,10 @@ pub(crate) fn emit_affine_index_i64_with(
         Expr::Integer(v) => Some(v.to_string()),
         Expr::Number(n) => Some(format!("{}", *n as i64)),
         Expr::LocalGet(id) => {
-            if *id == counter_id {
-                if let Some(value) = counter_override {
-                    return Some(value.to_string());
-                }
+            if *id == counter_id
+                && let Some(value) = counter_override
+            {
+                return Some(value.to_string());
             }
             let slot = ctx.i32_counter_slots.get(id)?.clone();
             let narrow = ctx.block().load(I32, &slot);

@@ -212,7 +212,7 @@ thread_local! {
     /// from (`lower_call/new_alloc.rs`); [`emit_module_layouts`] declares the
     /// ones another module defines.
     static FAMILY_DESC_USES: RefCell<std::collections::BTreeSet<(u32, Option<usize>)>> =
-        RefCell::new(std::collections::BTreeSet::new());
+        const { RefCell::new(std::collections::BTreeSet::new()) };
 }
 
 /// The descriptor global of class `class_id`'s family layout, noted as used
@@ -466,7 +466,7 @@ thread_local! {
     /// were emitted last, and per class id the key records global and the
     /// user address of its image list cell.
     static MODULE_PROTOTYPE_KEYS: RefCell<(String, BTreeMap<u32, (String, String)>)> =
-        RefCell::new((String::new(), BTreeMap::new()));
+        const { RefCell::new((String::new(), BTreeMap::new())) };
 }
 
 /// R-CLASS-PROTO-IMAGE: the key records and image list cell of the prototype
@@ -669,7 +669,7 @@ fn emit_image_descriptor(
             .enumerate()
             .map(|(i, (a, h, attrs))| (a.clone(), *h, *attrs, i as u32))
             .collect::<Vec<_>>(),
-        &desc_name,
+        desc_name,
     );
     // R-BAND-COMPLETE: a prototype image is installed by the walk (no band
     // row); a module namespace draws its id at its first birth.
@@ -743,7 +743,7 @@ pub(crate) fn emit_shadow_names(
     for (position, (name, receiver)) in names.iter().enumerate() {
         let bytes = name.as_bytes();
         let row = bytes.len() & 63;
-        let prefix = u64::from(bytes.first().copied().unwrap_or(0)) * 33
+        let prefix = (u64::from(bytes.first().copied().unwrap_or(0)) * 33)
             ^ u64::from(bytes.get(1).copied().unwrap_or(0));
         let bit = 1u64 << (prefix & 63);
         masks[1][row] |= bit;
@@ -1133,7 +1133,7 @@ fn emit_desc(
         llmod,
         &format!("{desc_name}_image_keys"),
         &key_tuples,
-        &desc_name,
+        desc_name,
     );
     note_desc_band_row(
         &triple,
@@ -1790,7 +1790,7 @@ fn emit_descriptor(
             llmod,
             &format!("{desc_name}_image_keys"),
             &key_tuples,
-            &desc_name,
+            desc_name,
         );
         note_desc_band_row(
             &triple,

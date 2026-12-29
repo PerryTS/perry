@@ -1624,11 +1624,8 @@ pub(super) fn web_webfetch_proto_methods(builtin_name: &str, proto_obj: *mut Obj
 
 /// The `global-websocket` prototype member tables, installed by `web_hooks`.
 pub(super) fn web_websocket_proto_methods(builtin_name: &str, proto_obj: *mut ObjectHeader) {
-    match builtin_name {
-        "WebSocket" => {
-            websocket_global::install_proto_methods(proto_obj);
-        }
-        _ => {}
+    if builtin_name == "WebSocket" {
+        websocket_global::install_proto_methods(proto_obj);
     }
 }
 

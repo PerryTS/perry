@@ -303,13 +303,12 @@ pub unsafe extern "C" fn js_node_http2_connect(
         // Both schemes go on the loop, so concurrent `session.request()` calls are
         // real multiplexed streams. `connect_client` installs the TLS client session
         // for `https://`, with `h2` in ALPN.
-        if crate::server::turnloop_h2::enabled() {
-            if let Some(conn_id) =
+        if crate::server::turnloop_h2::enabled()
+            && let Some(conn_id) =
                 crate::server::turnloop_h2::connect_client(session_handle, &host, port, tls)
-            {
-                bind_turnloop_session(session_handle, conn_id);
-                return session_handle;
-            }
+        {
+            bind_turnloop_session(session_handle, conn_id);
+            return session_handle;
         }
 
         decline_client_session(session_handle);
@@ -367,15 +366,15 @@ pub(crate) fn parse_authority(authority: &str) -> (String, u16, String) {
         .or_else(|| authority.strip_prefix("https://"))
         .unwrap_or(authority);
     let host_port = without_scheme.split('/').next().unwrap_or(without_scheme);
-    if let Some(rest) = host_port.strip_prefix('[') {
-        if let Some(end) = rest.find(']') {
-            let host = rest[..end].to_string();
-            let port = rest[end + 1..]
-                .strip_prefix(':')
-                .and_then(|p| p.parse::<u16>().ok())
-                .unwrap_or(default_port);
-            return (host, port, host_port.to_string());
-        }
+    if let Some(rest) = host_port.strip_prefix('[')
+        && let Some(end) = rest.find(']')
+    {
+        let host = rest[..end].to_string();
+        let port = rest[end + 1..]
+            .strip_prefix(':')
+            .and_then(|p| p.parse::<u16>().ok())
+            .unwrap_or(default_port);
+        return (host, port, host_port.to_string());
     }
     let mut parts = host_port.rsplitn(2, ':');
     let maybe_port = parts.next().unwrap_or("");

@@ -2857,6 +2857,11 @@ pub struct Model {
     /// The `[util.inspect.custom]` calls among them, until a function that
     /// can run them is found (`Model::inspect_hook_found`).
     pub inspect_hook_calls: crate::pts::FxHashSet<CallId>,
+    /// The `@@hasInstance` calls of `instanceof`.
+    pub has_instance_calls: crate::pts::FxHashSet<CallId>,
+    /// The left sides code other than `%Function.prototype%[@@hasInstance]`
+    /// receives (`Model::note_has_instance_hook`).
+    pub has_instance_hooks: Vec<NodeId>,
     /// The `join` calls of the Array.prototype.toString model (ECMA-262
     /// 23.1.3.36 step 3): a callee without [[Call]] is no throw there, the
     /// result is the String of Object.prototype.toString (20.1.3.6).
@@ -4056,6 +4061,9 @@ pub struct Model {
     /// Birth keys / definite keys of `new f()` instances, from the
     /// construction-phase analysis of `f`'s body.
     pub fn_birth: FxHashMap<FnIdx, (Vec<Atom>, Vec<Atom>)>,
+    /// Rule FN-OWN (`ctor_phase::own_keys`): the keys every object `new f()`
+    /// hands out owns, and the chain reads of `f`'s body they depend on.
+    pub fn_own: FxHashMap<FnIdx, (Vec<Atom>, Vec<Atom>)>,
     /// Diagnostics (`PERRY_FACTS_EXPLAIN=1`): where ⊤ first entered each
     /// node: (source node or `NO_NODE`, reason id). Never read by facts.
     pub explain: bool,

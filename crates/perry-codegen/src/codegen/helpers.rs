@@ -652,10 +652,10 @@ pub(crate) fn decide_codegen_units(
     estimated_ir_bytes: usize,
     debug: bool,
 ) -> usize {
-    if let Ok(v) = std::env::var("PERRY_CODEGEN_UNITS") {
-        if let Ok(n) = v.parse::<usize>() {
-            return n.max(1);
-        }
+    if let Ok(v) = std::env::var("PERRY_CODEGEN_UNITS")
+        && let Ok(n) = v.parse::<usize>()
+    {
+        return n.max(1);
     }
     const MIN_CALLABLES_TO_SPLIT: usize = 8_000;
     // Real-app calibration (OpenCode's split CLI): the estimator reports only
@@ -1448,7 +1448,7 @@ pub(super) fn emit_namespace_populator(
                     // for every user function; hand that wrapper to the same
                     // singleton allocator used by local function exports.
                     let wrapper_name =
-                        crate::symbol_names::function_wrapper(&source_prefix, &source_local);
+                        crate::symbol_names::function_wrapper(source_prefix, source_local);
                     let arity = *param_count;
                     let wrapper_params = crate::expr::body_call::js_body_param_types(arity);
                     ctx.pending_declares
