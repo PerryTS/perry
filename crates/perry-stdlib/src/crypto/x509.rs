@@ -643,95 +643,25 @@ fn x509_handle_value(handle: Handle) -> f64 {
     perry_runtime::value::js_nanbox_pointer(handle)
 }
 
-fn throw_x509_parse_error(message: &str) -> ! {
-    let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
-    perry_runtime::exception::throw_core(perry_runtime::error::CoreError::error(msg))
-}
-
-fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
-}
-
-fn decode_x509_pem(bytes: &[u8]) -> Option<Vec<u8>> {
-    const BEGIN: &[u8] = b"-----BEGIN CERTIFICATE-----";
-    const END: &[u8] = b"-----END CERTIFICATE-----";
-
-    let start = bytes.strip_prefix(BEGIN)?;
-    let end = find_bytes(start, END)?;
-    let mut body = Vec::with_capacity(end);
-    for &byte in &start[..end] {
-        if !matches!(byte, b'\r' | b'\n' | b'\t' | b' ') {
-            body.push(byte);
-        }
-    }
-    if body.is_empty() {
-        return None;
-    }
-    perry_codec::base64::engine::general_purpose::STANDARD
-        .decode(body)
-        .ok()
-}
-
-fn complete_der_sequence_len(bytes: &[u8]) -> Option<usize> {
-    if bytes.len() < 2 || bytes[0] != 0x30 {
-        return None;
-    }
-    let first_len = bytes[1];
-    if first_len & 0x80 == 0 {
-        return Some(2 + first_len as usize);
-    }
-
-    let len_bytes = (first_len & 0x7f) as usize;
-    if len_bytes == 0 || len_bytes > std::mem::size_of::<usize>() || bytes.len() < 2 + len_bytes {
-        return None;
-    }
-    let mut payload_len = 0usize;
-    for &byte in &bytes[2..2 + len_bytes] {
-        payload_len = payload_len.checked_shl(8)?.checked_add(byte as usize)?;
-    }
-    (2 + len_bytes).checked_add(payload_len)
-}
-
-fn is_complete_der_sequence(bytes: &[u8]) -> bool {
-    matches!(complete_der_sequence_len(bytes), Some(len) if len == bytes.len())
-}
-
 /// `new crypto.X509Certificate(pem | der)` — parse and register a handle.
-/// Accepts a PEM string or a DER Buffer/Uint8Array. Invalid input throws
-/// a catchable Error instead of returning an undefined sentinel.
+/// Accepts PEM or DER, as a string or bytes. Invalid input throws.
 ///
 /// # Safety
 /// `input` must be a live NaN-boxed value.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_x509_new(input: f64) -> f64 {
-    use x509_cert::der::{Decode, Encode};
+    use x509_cert::der::Encode;
     perry_runtime::validators::validate_string_or_buffer_view(
         input,
         "buffer",
         "of type string or an instance of Buffer, TypedArray, or DataView",
     );
     let bytes = argument_bytes(input);
-    let der = if bytes.starts_with(b"-----BEGIN") {
-        match decode_x509_pem(&bytes) {
-            Some(der) if is_complete_der_sequence(&der) => der,
-            _ => throw_x509_parse_error("error:0480006C:PEM routines::no start line"),
-        }
-    } else {
-        if !is_complete_der_sequence(&bytes) {
-            throw_x509_parse_error("error:0680007B:asn1 encoding routines::header too long");
-        }
-        bytes
-    };
-    let cert = match x509_cert::Certificate::from_der(&der) {
-        Ok(c) => c,
-        Err(_) => throw_x509_parse_error("error:0680007B:asn1 encoding routines::header too long"),
-    };
-    let der = match cert.to_der() {
-        Ok(d) => d,
-        Err(_) => throw_x509_parse_error("error:0680007B:asn1 encoding routines::header too long"),
-    };
+    let read = super::x509_pem::read_certificate(&bytes);
+    // A throw skips destructors.
+    drop(bytes);
+    let cert = read.unwrap_or_else(|error| error.throw());
+    let der = cert.to_der().unwrap_or_default();
     crate::crypto::install_at_birth();
     let handle: Handle = crate::common::register_reclaimable_handle(X509Handle {
         der,

@@ -937,13 +937,14 @@ fn missing_relative_reexport_fails_at_collection() {
 }
 
 #[test]
-fn an_import_of_perry_ads_says_that_it_was_removed() {
+fn an_import_of_the_removed_ads_says_that_they_were_removed() {
     for source in [
         "import { js_ads_banner_create } from \"perry/ads\";\njs_ads_banner_create(\"a\", \"banner\");\n",
         "import * as ads from \"perry/ads\";\nconsole.log(ads);\n",
         "export * from \"perry/ads\";\n",
         "export * as ads from \"perry/ads\";\n",
         "export { js_ads_banner_create } from \"perry/ads\";\n",
+        "import { AdBanner } from \"perry/ui\";\nAdBanner(\"a\", \"banner\");\n",
     ] {
         let dir = tempfile::tempdir().expect("tempdir");
         let entry = dir.path().join("entry.ts");
@@ -961,8 +962,8 @@ fn an_import_of_perry_ads_says_that_it_was_removed() {
             &VerboseProgress::new(OutputFormat::Json, 0),
             None,
         )
-        .unwrap_err()
-        .to_string();
+        .unwrap_err();
+        let error = format!("{error:#}");
         assert!(
             error.contains("was removed because it never showed ads"),
             "{error}"

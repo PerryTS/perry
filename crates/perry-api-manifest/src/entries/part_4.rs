@@ -423,7 +423,6 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("perry/ui", "sheetDismiss", false, None),
     method("perry/ui", "frameSplitCreate", false, None),
     method("perry/ui", "frameSplitAddChild", false, None),
-    method("perry/ui", "AdBanner", false, None),
     method("perry/ui", "scrollviewSetChild", false, None),
     method("perry/ui", "scrollViewSetChild", false, None),
     method("perry/ui", "scrollViewGetOffset", false, None),

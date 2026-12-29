@@ -364,7 +364,7 @@
       "category": "platform-adapter",
       "decision": "keep",
       "what": "The Android and Wear OS backend, an archive for the NDK target.",
-      "platforms": "Missing: tray, menu bar, PDF view, command palette, split frames, app groups, sharing, the OS version. AdBanner is an empty placeholder."
+      "platforms": "Missing: tray, menu bar, PDF view, command palette, split frames, app groups, sharing, the OS version."
     },
     "perry-ui-apple": {
       "category": "platform-adapter",

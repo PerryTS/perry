@@ -5135,6 +5135,8 @@ name = "perry-ext-argon2"
 version = "0.5.1663"
 dependencies = [
  "argon2",
+ "getrandom 0.4.4",
+ "perry-codec",
  "perry-ffi",
 ]
 
@@ -5546,6 +5548,7 @@ dependencies = [
  "pbkdf2",
  "perry-codec",
  "perry-container-compose",
+ "perry-ext-argon2",
  "perry-ext-bcrypt",
  "perry-ext-net",
  "perry-ext-zlib",
