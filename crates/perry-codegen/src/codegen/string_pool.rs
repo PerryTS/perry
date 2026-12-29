@@ -1025,7 +1025,6 @@ pub(super) fn emit_string_pool(
     // subclass whose parent is a class-expression value inherits the parent's
     // static methods (`class Sub extends make(...) {}; Sub.greet()`); has_rest
     // tells the dispatcher to bundle trailing args for a `...rest` param.
-    #[allow(clippy::type_complexity)]
     let mut static_method_triples: Vec<(u32, String, String, u32, bool, u32, u32, bool, bool)> =
         Vec::new();
     let mut computed_static_entries: Vec<StaticMethodEntry> = Vec::new();

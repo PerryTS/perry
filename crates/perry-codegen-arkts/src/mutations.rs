@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 /// Issue #408 — pre-walk for `widgetAddChild` / `scrollviewSetChild` /
@@ -866,7 +865,6 @@ pub(crate) fn emit_modifier_mutations(muts: &[MutationEntry]) -> String {
 /// conditional_group is `(cond_str, then_children, else_children)`.
 /// All three lists hold the user-supplied child Expr references in
 /// source order.
-#[allow(clippy::type_complexity)]
 pub(crate) fn fold_child_mutations(
     muts: &[MutationEntry],
 ) -> (Vec<Expr>, Vec<(String, Vec<Expr>, Vec<Expr>, Vec<String>)>) {
@@ -926,7 +924,6 @@ pub(crate) fn fold_child_mutations(
 ///
 /// Caller is responsible for indenting the result appropriately. Returns
 /// an empty string if no children registered, so callers can short-circuit.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_mutation_children(
     muts: &[MutationEntry],
     bindings: &HashMap<LocalId, Expr>,

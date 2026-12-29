@@ -124,7 +124,7 @@ impl<'a> Gen<'a> {
                     && let Some(key) = crate::zero_absorbs::key(e)
                 {
                     self.binary_sites.push(crate::zero_absorbs::BinarySite {
-                        module: mi as u32,
+                        module: mi,
                         key,
                         l,
                         r: rv,

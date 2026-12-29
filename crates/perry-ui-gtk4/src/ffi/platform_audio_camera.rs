@@ -13,7 +13,7 @@ use crate::audio;
 // =============================================================================
 
 /// TAG_UNDEFINED — returned by void-returning wrappers.
-const TAG_UNDEFINED: f64 = unsafe { f64::from_bits(0x7FFC_0000_0000_0001_u64) };
+const TAG_UNDEFINED: f64 = f64::from_bits(0x7FFC_0000_0000_0001_u64);
 
 /// perry_get_platform() → "linux"
 #[unsafe(no_mangle)]

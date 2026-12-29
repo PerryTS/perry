@@ -311,7 +311,7 @@ fn link_native_super_result(result: f64, receiver: f64) {
     if !JSValue::from_bits(result.to_bits()).is_handle() || result.to_bits() == receiver.to_bits() {
         return;
     }
-    let handle = JSValue::from_bits(result.to_bits()).as_handle() as usize;
+    let handle = JSValue::from_bits(result.to_bits()).as_handle();
     if crate::object::prototype_chain::object_static_prototype(handle).is_some() {
         return;
     }

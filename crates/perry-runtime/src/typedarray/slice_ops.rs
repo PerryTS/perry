@@ -272,7 +272,7 @@ pub extern "C" fn js_typed_array_fill(
             }
             return ta;
         }
-        let size = crate::typedarray::elem_size_for_kind(kind) as usize;
+        let size = crate::typedarray::elem_size_for_kind(kind);
         let base = data_ptr_mut(ta).add(s * size);
         // Replicate the encoded element across one 64-bit word (the element
         // width divides 8, so every word write keeps the element phase), then

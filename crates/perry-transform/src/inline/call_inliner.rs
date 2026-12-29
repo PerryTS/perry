@@ -1431,7 +1431,6 @@ pub fn inline_calls_in_expr(
 /// of them; otherwise the operand keeps its original calls (always correct,
 /// just not inlined), mirroring the clone-and-revert guard of the
 /// short-circuit `Logical` / `Conditional` arms.
-#[allow(clippy::too_many_arguments)]
 fn inline_calls_in_ordered_operand(
     operand: &mut Expr,
     earlier: &mut EarlierOperands,

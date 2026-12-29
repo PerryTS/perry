@@ -40,34 +40,32 @@ fn load_icon(path: &str) -> Option<Retained<NSImage>> {
 pub fn create(icon_path_ptr: *const u8) -> i64 {
     let path = unsafe { str_from_header(icon_path_ptr) };
     let mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
-    unsafe {
-        let bar = NSStatusBar::systemStatusBar();
-        let item = bar.statusItemWithLength(NSVariableStatusItemLength);
+    let bar = NSStatusBar::systemStatusBar();
+    let item = bar.statusItemWithLength(NSVariableStatusItemLength);
 
-        if let Some(button) = item.button(mtm) {
-            if !path.is_empty() {
-                let image = load_icon(&path);
-                if let Some(image) = image {
-                    // Status-bar icons should respect light/dark mode unless the
-                    // user supplies a multi-color asset — set template by default.
-                    image.setTemplate(true);
-                    button.setImage(Some(&image));
-                } else {
-                    let title = NSString::from_str("●");
-                    button.setTitle(&title);
-                }
+    if let Some(button) = item.button(mtm) {
+        if !path.is_empty() {
+            let image = load_icon(&path);
+            if let Some(image) = image {
+                // Status-bar icons should respect light/dark mode unless the
+                // user supplies a multi-color asset — set template by default.
+                image.setTemplate(true);
+                button.setImage(Some(&image));
             } else {
                 let title = NSString::from_str("●");
                 button.setTitle(&title);
             }
+        } else {
+            let title = NSString::from_str("●");
+            button.setTitle(&title);
         }
-
-        TRAYS.with(|t| {
-            let mut trays = t.borrow_mut();
-            trays.push(item);
-            trays.len() as i64
-        })
     }
+
+    TRAYS.with(|t| {
+        let mut trays = t.borrow_mut();
+        trays.push(item);
+        trays.len() as i64
+    })
 }
 
 pub fn set_icon(handle: i64, icon_path_ptr: *const u8) {
@@ -76,16 +74,12 @@ pub fn set_icon(handle: i64, icon_path_ptr: *const u8) {
         return;
     }
     let mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
-    if let Some(item) = get_tray(handle) {
-        unsafe {
-            if let Some(button) = item.button(mtm) {
-                let image = load_icon(&path);
-                if let Some(image) = image {
-                    image.setTemplate(true);
-                    button.setImage(Some(&image));
-                }
-            }
-        }
+    if let Some(item) = get_tray(handle)
+        && let Some(button) = item.button(mtm)
+        && let Some(image) = load_icon(&path)
+    {
+        image.setTemplate(true);
+        button.setImage(Some(&image));
     }
 }
 

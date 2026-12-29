@@ -1120,7 +1120,7 @@ fn empty_body_mask_proves_absence_and_nonempty_masks_keep_exact_identity() {
             slot,
             info: bodies[1],
         }];
-        let rep = with_slot_rep(0, slot as u32, REP_SPECIAL);
+        let rep = with_slot_rep(0, slot, REP_SPECIAL);
         let record = ShapeRecord::new(0x40, 32, 32, 0, ShapeObjectKind::Ordinary, 0)
             .with_special_facts(rep, &infos, &[]);
         assert_ne!(record.special_constfn_mask(), 0);

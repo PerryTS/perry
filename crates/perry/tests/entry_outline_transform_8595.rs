@@ -12,9 +12,9 @@
 //!     chunking, so every top-level statement is its own chunk function and the
 //!     object lets `a`/`b`/`c` are genuinely defined in one chunk and read in
 //!     another.
-//! Both run under every moving-collector arm and must produce byte-identical,
-//! correct output. If a cross-chunk global were not rooted/rewritten by a
-//! relocating minor, only the outlined arm would diverge.
+//!     Both run under every moving-collector arm and must produce byte-identical,
+//!     correct output. If a cross-chunk global were not rooted/rewritten by a
+//!     relocating minor, only the outlined arm would diverge.
 
 use std::path::PathBuf;
 use std::process::Command;

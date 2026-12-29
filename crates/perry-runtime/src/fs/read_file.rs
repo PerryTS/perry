@@ -131,8 +131,10 @@ fn decode_bytes(bytes: &[u8], encoding: &str) -> *mut StringHeader {
         _ => {
             // UTF-16LE drops an odd byte but preserves lone surrogate units.
             let units = bytes
-                .chunks_exact(2)
-                .map(|p| u16::from_le_bytes([p[0], p[1]]));
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&p| u16::from_le_bytes(p));
             let mut out = Vec::new();
             for point in char::decode_utf16(units) {
                 match point {

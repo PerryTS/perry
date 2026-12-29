@@ -382,8 +382,8 @@ where
 {
     let cipher = <C as aes::cipher::KeyInit>::new_from_slice(key).ok()?;
     let cbc = chain.len() == 16;
-    for block in data.chunks_exact_mut(16) {
-        let input: [u8; 16] = block.try_into().ok()?;
+    for block in data.as_chunks_mut::<16>().0 {
+        let input: [u8; 16] = *block;
         if encrypt && cbc {
             block
                 .iter_mut()

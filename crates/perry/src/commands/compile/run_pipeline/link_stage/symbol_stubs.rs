@@ -3,7 +3,6 @@
 use super::super::*;
 use object::{Object, ObjectSymbol};
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn generate(
     ctx: &CompilationContext,
     link_plan: &super::plan::LinkPlan,

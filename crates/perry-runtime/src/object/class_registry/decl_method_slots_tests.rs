@@ -54,8 +54,8 @@ unsafe fn slot_holding(proto: *const ObjectHeader, bits: u64) -> u32 {
 fn decl_prototype_method_slot_is_a_constfn_lane_of_its_body() {
     let cid = 0x6E31;
     register(cid, b"Decl");
-    let info = crate::fn_info!(entry_body, 0; with_flags(crate::codegen_abi::FN_PERMANENT_IMAGE))
-        as *const crate::closure::JsFunctionInfo as usize;
+    let info =
+        crate::fn_info!(entry_body, 0; with_flags(crate::codegen_abi::FN_PERMANENT_IMAGE)) as usize;
     unsafe { register_method(cid, b"m", Some(info)) };
 
     let proto = class_decl_prototype_value(cid);

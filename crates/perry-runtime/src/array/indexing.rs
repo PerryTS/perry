@@ -77,7 +77,7 @@ pub(crate) fn array_iteration_is_exotic(arr: *const ArrayHeader) -> bool {
     if arr.is_null() {
         return false;
     }
-    if super::header::receiver_may_be_registered_exotic(arr as *const ArrayHeader)
+    if super::header::receiver_may_be_registered_exotic(arr)
         && (crate::buffer::is_registered_buffer(arr as usize)
             || crate::typedarray_hook_slots::lookup_typed_array_kind(arr as usize).is_some())
     {
@@ -106,7 +106,7 @@ pub(crate) fn array_iteration_is_exotic(arr: *const ArrayHeader) -> bool {
 ///
 /// `arr` and `flags` must satisfy [`array_object_flags_resolved`]'s contract.
 pub(crate) unsafe fn array_iteration_is_exotic_cleaned(arr: *const ArrayHeader) -> bool {
-    if super::header::receiver_may_be_registered_exotic(arr as *const ArrayHeader)
+    if super::header::receiver_may_be_registered_exotic(arr)
         && (crate::buffer::is_registered_buffer(arr as usize)
             || crate::typedarray_hook_slots::lookup_typed_array_kind(arr as usize).is_some())
     {
@@ -163,7 +163,7 @@ pub(crate) unsafe fn array_has_own_index(arr: *const ArrayHeader, index: u32) ->
         return true;
     }
     if index < (*arr).length && index < (*arr).capacity {
-        let elements = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const u64;
+        let elements = crate::array::array_elements_ptr(arr) as *const u64;
         if ptr::read(elements.add(index as usize)) != crate::value::TAG_HOLE {
             return true;
         }
@@ -490,8 +490,7 @@ pub extern "C" fn js_array_get_f64_unchecked(arr: *const ArrayHeader, index: u32
             }
             return array_oob_prototype_get(arr as usize, index);
         }
-        let elements_ptr =
-            crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64;
+        let elements_ptr = crate::array::array_elements_ptr(arr) as *const f64;
         let raw = *elements_ptr.add(index as usize);
         // Issue #323: translate HOLE sentinel (set by `new Array(n)`) back to
         // `undefined`. The sentinel is internal — user code only ever sees
@@ -675,10 +674,9 @@ pub extern "C" fn js_array_get_f64(arr: *const ArrayHeader, index: u32) -> f64 {
     if matches!(
         receiver_tag.0,
         crate::gc::GC_TYPE_SET | crate::gc::GC_TYPE_MAP
-    ) {
-        if let Some(value) = host_collection_index_get(raw_ptr, index) {
-            return value;
-        }
+    ) && let Some(value) = host_collection_index_get(raw_ptr, index)
+    {
+        return value;
     }
     if receiver_tag.0 == crate::gc::GC_TYPE_SET && crate::set::is_registered_set(raw_ptr as usize) {
         // #9462: go through the collection's own live-index accessor instead of
@@ -854,8 +852,7 @@ pub(super) unsafe fn array_get_resolved(arr: *const ArrayHeader, index: u32) -> 
             }
             return array_oob_prototype_get(arr as usize, index);
         }
-        let elements_ptr =
-            crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64;
+        let elements_ptr = crate::array::array_elements_ptr(arr) as *const f64;
         let raw = *elements_ptr.add(index as usize);
         // Issue #323: translate HOLE sentinel back to `undefined` (see
         // `js_array_alloc_with_length` for context). Per OrdinaryGet a hole
@@ -1264,7 +1261,7 @@ pub(crate) unsafe fn try_strict_dense_number_store(
 }
 
 /// Exercised by the unit tests: `true` when the fast lane answered the store.
-
+///
 /// The strict store's third exact lane: an in-range overwrite of a slot that
 /// holds a heap pointer with another heap pointer — `column[index] = record`
 /// on an ECS archetype's component column, once per command.
@@ -1337,7 +1334,6 @@ pub(crate) unsafe fn try_strict_dense_pointer_overwrite(
 
 /// Exercised by the unit tests: `true` when the pointer-overwrite lane
 /// answered the store.
-
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_set_f64_extend_strict(
     arr: *mut ArrayHeader,

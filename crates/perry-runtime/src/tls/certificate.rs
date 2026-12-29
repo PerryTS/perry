@@ -628,10 +628,8 @@ pub fn attribute_value(attribute: &AttributeTypeAndValue) -> String {
     let bytes = attribute.value.value();
     match attribute.value.tag() {
         Tag::BmpString => {
-            let units = bytes.chunks_exact(2);
-            let units: Vec<_> = units
-                .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
-                .collect();
+            let units = bytes.as_chunks::<2>().0;
+            let units: Vec<_> = units.iter().map(|&pair| u16::from_be_bytes(pair)).collect();
             String::from_utf16_lossy(&units)
         }
         // OpenSSL reads one byte of these as one character, also above 0x7f.
@@ -776,9 +774,10 @@ fn general_name(name: &AnyRef<'_>, quote: bool) -> Option<String> {
         GeneralName::IpAddress(address) => match *address.as_bytes() {
             [a, b, c, d] => format!("IP Address:{a}.{b}.{c}.{d}"),
             ref bytes if bytes.len() == 16 => {
-                let groups = bytes.chunks_exact(2);
+                let groups = bytes.as_chunks::<2>().0;
                 let groups: Vec<_> = groups
-                    .map(|pair| format!("{:X}", u16::from_be_bytes([pair[0], pair[1]])))
+                    .iter()
+                    .map(|&pair| format!("{:X}", u16::from_be_bytes(pair)))
                     .collect();
                 format!("IP Address:{}", groups.join(":"))
             }

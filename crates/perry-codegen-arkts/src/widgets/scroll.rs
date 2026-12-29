@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 /// `ScrollView(children)` → `Scroll() { Column({space: 8}) { ... } }`.
@@ -12,7 +11,6 @@ use crate::*;
 /// inject the content as a child of the inner Column (latest one wins),
 /// and `widgetAddChild(scroll, child)` calls also append into the inner
 /// Column.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_scrollview(
     args: &[Expr],
     bindings: &HashMap<LocalId, Expr>,
@@ -164,7 +162,6 @@ pub(crate) fn emit_scrollview(
 /// row, which isn't expressible in the harvest pass without a runtime
 /// callback bridge. Users write the expanded children list explicitly and
 /// pay the eager-render cost.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_lazy_vstack(
     args: &[Expr],
     bindings: &HashMap<LocalId, Expr>,

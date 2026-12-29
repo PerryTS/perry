@@ -512,8 +512,7 @@ fn quantified_capture_pattern_does_not_backtrack_on_a_non_matching_subject() {
     let re = scope.root_raw_mut_ptr(re);
     // Assert the actual single-engine owner before exercising the hard case.
     assert!(
-        re.with_const_ptr(|p| test_original_strings_and_program(p))
-            .2,
+        re.with_const_ptr(test_original_strings_and_program).2,
         "the matcher must be a GC-owned Perex program"
     );
 

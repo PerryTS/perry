@@ -252,8 +252,8 @@ fn runtime_write_barrier_slot_matches_nanboxed_entry_point() {
                         (obj as usize, fields as usize)
                     }
                     _ => {
-                        let fields = (malloc_parent as *mut u8)
-                            .add(std::mem::size_of::<crate::object::ObjectHeader>());
+                        let fields =
+                            malloc_parent.add(std::mem::size_of::<crate::object::ObjectHeader>());
                         (malloc_parent as usize, fields as usize)
                     }
                 }
@@ -305,8 +305,7 @@ fn runtime_write_barrier_slot_malloc_parent_remembers_its_young_edge() {
         GC_TYPE_OBJECT,
     );
     let slot = unsafe {
-        (malloc_parent as *mut u8).add(std::mem::size_of::<crate::object::ObjectHeader>())
-            as *mut u64
+        malloc_parent.add(std::mem::size_of::<crate::object::ObjectHeader>()) as *mut u64
     };
     let child_bits = ptr_bits(young);
     unsafe {

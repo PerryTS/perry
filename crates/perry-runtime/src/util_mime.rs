@@ -67,7 +67,7 @@ fn object_ptr_from_value(value: f64) -> Option<*mut ObjectHeader> {
         return None;
     }
     let ptr = js.as_pointer::<u8>();
-    if ptr.is_null() || !crate::object::is_valid_obj_ptr(ptr as *const u8) {
+    if ptr.is_null() || !crate::object::is_valid_obj_ptr(ptr) {
         return None;
     }
     Some(ptr as *mut ObjectHeader)

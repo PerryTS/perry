@@ -927,7 +927,7 @@ pub(crate) fn slot_may_be_constfn(keys_global: &str, slot: u32) -> bool {
     let name = birth.keys.split(|&b| b == 0).nth(slot as usize);
     MODULE_FINAL_IDS.with(|m| {
         m.borrow().keys().any(|s| {
-            s.constfn.iter().any(|i| i.slot as u32 == slot)
+            s.constfn.iter().any(|i| i.slot == slot)
                 && s.keys.split(|&b| b == 0).nth(slot as usize) == name
         })
     })
@@ -939,7 +939,7 @@ pub(crate) fn slot_may_be_constfn(keys_global: &str, slot: u32) -> bool {
 pub(crate) fn key_may_be_constfn_at(key: &str, slot: u32) -> bool {
     MODULE_FINAL_IDS.with(|m| {
         m.borrow().keys().any(|s| {
-            s.constfn.iter().any(|i| i.slot as u32 == slot)
+            s.constfn.iter().any(|i| i.slot == slot)
                 && s.keys.split(|&b| b == 0).nth(slot as usize) == Some(key.as_bytes())
         })
     })
@@ -1028,7 +1028,7 @@ pub(crate) fn compatible_final_layouts(
                     && !shape
                         .constfn
                         .iter()
-                        .any(|i| written_slots.contains(&(i.slot as u32))))
+                        .any(|i| written_slots.contains(&{ i.slot })))
                 .then(|| (shape.clone(), id))
             })
             .collect()

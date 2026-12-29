@@ -155,7 +155,6 @@ pub(crate) struct PreparedModule {
     hir_module: std::sync::Arc<perry_hir::Module>,
 }
 
-#[allow(clippy::too_many_arguments)]
 /// The CommonJS support module's path: under the cache dir, named by the
 /// entry, so one program always compiles it at the same path.
 fn cjs_support_path(ctx: &mut ModuleWalk<'_>) -> PathBuf {

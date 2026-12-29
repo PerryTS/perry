@@ -1642,9 +1642,7 @@ pub extern "C" fn js_async_resource_run_in_async_scope(
                     }
                 } else {
                     let len = js_array_length(arr) as i64;
-                    let data = unsafe {
-                        crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64
-                    };
+                    let data = unsafe { crate::array::array_elements_ptr(arr) as *const f64 };
                     unsafe {
                         crate::closure::js_closure_call_array(
                             callback as i64,

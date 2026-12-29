@@ -366,7 +366,7 @@ fn test_array_named_holder_is_described_as_a_pointer_width_slot() {
     let owner = unsafe { set_array_named_property(owner, "payload", 1.0) };
     assert!(!unsafe { crate::array::array_property_bag(owner) }.is_null());
     let holder = unsafe { std::ptr::addr_of_mut!((*owner).named) }.cast::<u64>();
-    let header = unsafe { header_from_user_ptr(owner.cast()) } as *mut GcHeader;
+    let header = unsafe { header_from_user_ptr(owner.cast()) };
 
     let mut seen = Vec::new();
     unsafe {

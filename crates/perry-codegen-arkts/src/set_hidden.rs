@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 /// Phase 2 v3.5 — rewrite every `widgetSetHidden(LocalGet(target), value)`

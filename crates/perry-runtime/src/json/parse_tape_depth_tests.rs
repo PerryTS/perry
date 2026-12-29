@@ -19,7 +19,7 @@ fn json_tape_deep_result_is_eager_and_safe_on_a_small_stack() {
             for typed in [false, true] {
                 let text = crate::js_string_from_bytes(input.as_ptr(), input.len() as u32);
                 let value = if typed {
-                    js_json_parse_typed_array(text, b"x\0".as_ptr(), 2, 1)
+                    js_json_parse_typed_array(text, c"x".as_ptr().cast(), 2, 1)
                 } else {
                     js_json_parse(text)
                 };
@@ -135,7 +135,7 @@ fn json_tape_fallback_preserves_syntax_and_budget_errors_across_entries() {
                     if entry == 1 {
                         js_json_parse(text)
                     } else {
-                        js_json_parse_typed_array(text, b"x\0".as_ptr(), 2, 1)
+                        js_json_parse_typed_array(text, c"x".as_ptr().cast(), 2, 1)
                     }
                 })
             };

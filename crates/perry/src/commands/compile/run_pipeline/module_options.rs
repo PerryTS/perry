@@ -211,7 +211,6 @@ fn imports(ctx: &CompilationContext, entry: &PathBuf) -> bool {
 /// complete HIR graph is still available. The births pre-pass left them with
 /// the constructor contracts and the program's layouts. `PERRY_DEV_VERIFY`
 /// prepares each once more and compares.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn prepare_all(
     env: &ModuleOptionsEnv<'_>,
     constructor_contracts: &perry_codegen::ResolvedConstructorContracts,

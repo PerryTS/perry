@@ -67,7 +67,7 @@ fn canary_clear() {
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn the_probe_catches_a_bare_process_global_sink() {
-    let key = 0xCA_1A_0000_7672usize;
+    let key = 0xCA1A_0000_7672_usize;
     let survived = survives_a_foreign_clear(
         "canary",
         || {

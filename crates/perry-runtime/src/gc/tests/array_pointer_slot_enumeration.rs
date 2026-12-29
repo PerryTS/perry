@@ -64,8 +64,7 @@ fn array_slot_enumeration_reports_a_pointer_element_the_layout_omits() {
     let planted = young_leaf();
     let index = unsafe { (*arr).length } as usize;
     unsafe {
-        let elements =
-            crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader) as *mut u64;
+        let elements = crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader);
         std::ptr::write(elements.add(index), ptr_bits(planted));
         (*arr).length = index as u32 + 1;
     }

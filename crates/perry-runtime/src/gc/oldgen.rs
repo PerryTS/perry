@@ -543,24 +543,6 @@ pub(super) fn copied_minor_malloc_sweep_due(trigger_kind: GcTriggerKind) -> bool
     matches!(trigger_kind, GcTriggerKind::MallocCount)
         || malloc_object_count() >= GC_NEXT_MALLOC_TRIGGER.with(|c| c.get())
 }
-
-/// Generational GC (minor collection on every trigger) is now the
-/// default model as of Phase D (v0.5.237). Set `PERRY_GEN_GC=0`,
-/// `=false`, or `=off` to opt out and fall back to the full
-/// mark-sweep — kept as an escape hatch for bisecting GC-related
-/// regressions in user programs.
-///
-/// Why generational is the default now: Phase C (v0.5.222-228) wired
-/// the nursery / old-gen split, write barriers, remembered set, and
-/// non-moving tenuring; Phase C4b (v0.5.229-236) added forwarding
-/// pointer infrastructure, conservative-pinning safety, policy-gated
-/// evacuation, reference rewriting,
-/// idle-block deallocation, and the trigger ceiling that bounds
-/// peak nursery occupancy. The minor-GC path has been the proven-
-/// equivalent default in every regression suite (168 unit tests,
-/// 9 `test_json_*.ts` × 4 mode combos, 18 memory-stability tests)
-/// since C3b landed; flipping the default makes those gains apply
-
 // #854: part of GC full mark-sweep fallback path (PERRY_GEN_GC=0)
 #[cfg(test)]
 pub(super) fn sweep() -> u64 {
@@ -1556,7 +1538,7 @@ pub(super) fn evacuate_tenured_nursery_objects_collecting(
             // Mark the new copy so (a) the rewrite walk visits
             // its fields and (b) sweep keeps it alive. The mark
             // bit is cleared inline by sweep on surviving objects.
-            let new_header = (new_user as *mut u8).sub(GC_HEADER_SIZE) as *mut GcHeader;
+            let new_header = new_user.sub(GC_HEADER_SIZE) as *mut GcHeader;
             (*new_header)._reserved = (*header)._reserved;
             layout_transfer(user_ptr, new_user);
             crate::gc::mark_state::set_marked(new_header);
@@ -1675,7 +1657,7 @@ pub(super) fn evacuate_selected_old_pages_collecting(
             set_forwarding_address(header, new_user);
             crate::gc::mark_state::clear_marked(header);
 
-            let new_header = (new_user as *mut u8).sub(GC_HEADER_SIZE) as *mut GcHeader;
+            let new_header = new_user.sub(GC_HEADER_SIZE) as *mut GcHeader;
             debug_assert!(
                 old_object_pages_disjoint_from_selected(new_header, total, excluded_pages),
                 "old-page evacuation copy landed in a selected source block"

@@ -80,9 +80,9 @@ fn a_table_bears_each_record_into_its_scope_slot() {
             crate::closure::shape::birth_shape_for_body(&FIRST)
         );
     }
-    assert_eq!(js_closure_get_capture_bits(a, 0) as u64, scope_word);
-    assert_eq!(js_closure_get_capture_bits(a, 1) as u64, value);
-    assert_eq!(js_closure_get_capture_bits(b, 0) as u64, value);
+    assert_eq!(js_closure_get_capture_bits(a, 0), scope_word);
+    assert_eq!(js_closure_get_capture_bits(a, 1), value);
+    assert_eq!(js_closure_get_capture_bits(b, 0), value);
     assert_eq!(js_closure_get_func(a), js_closure_get_func(c));
     assert_ne!(js_closure_get_func(a), js_closure_get_func(b));
 }

@@ -69,8 +69,8 @@ pub(super) fn prepare(
 )> {
     // Image run (`PERRY_SNAP_IMAGE_RUN`): link B0, run it to the cut, then link
     // B1 with the image section (see `snap_image_emit`).
-    let mut image_objs = obj_paths.clone();
-    let mut image_fps = obj_fingerprints.clone();
+    let mut image_objs = obj_paths.to_vec();
+    let mut image_fps = obj_fingerprints.to_vec();
     let mut image_prep = None;
     let mut image_args = None;
     if perry_codegen::stubs::snap_image_run()

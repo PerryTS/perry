@@ -7,8 +7,8 @@
 //!   - `handle_id` / `handle_to_f64` (handle <-> NaN-boxed f64)
 //!   - `string_from_header` (`*StringHeader` → `Option<String>`)
 //!   - `TAG_UNDEFINED` constant
-//! All exposed as `pub(crate)` in fetch.rs so this module can build on
-//! the same registry without re-implementing the ABI.
+//!     All exposed as `pub(crate)` in fetch.rs so this module can build on
+//!     the same registry without re-implementing the ABI.
 
 use std::collections::HashMap;
 use std::sync::Mutex;

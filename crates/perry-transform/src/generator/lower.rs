@@ -68,7 +68,6 @@ fn async_step_resolve(iter_result: Expr) -> Expr {
 /// `AsyncStepDone` that settles the activation's result Promise. Splitting it
 /// this way lets the wrap also cover returns that `wrap_dispatch_loop` and the
 /// throw-routing inject later.
-#[allow(clippy::too_many_arguments)]
 fn build_dispatch_while_body(
     states: &[State],
     async_step: bool,

@@ -323,7 +323,6 @@ fn rebuild_of_an_old_sparse_array(exact: bool, producer: Option<u8>) -> (usize, 
         let _verify_off = producer.map(|_| crate::gc::verify::PostCollectionVerifyOff::new());
         const N: usize = 8;
         let (arr, elements) = alloc_old_test_array(N as u32);
-        let arr = arr as *mut crate::array::ArrayHeader;
         (*arr).length = 5_000_000;
         let mut expected = Vec::new();
         for i in 0..N {

@@ -18,8 +18,8 @@ pub fn create() -> i64 {
     unsafe {
         __android_log_print(
             3,
-            b"PerryScrollView\0".as_ptr(),
-            b"create: getting env\0".as_ptr(),
+            c"PerryScrollView".as_ptr().cast(),
+            c"create: getting env".as_ptr().cast(),
         );
     }
     jni_bridge::with_env(|env| {
@@ -27,16 +27,16 @@ pub fn create() -> i64 {
         unsafe {
             __android_log_print(
                 3,
-                b"PerryScrollView\0".as_ptr(),
-                b"create: got env, getting activity\0".as_ptr(),
+                c"PerryScrollView".as_ptr().cast(),
+                c"create: got env, getting activity".as_ptr().cast(),
             );
         }
         let activity = super::get_activity(env);
         unsafe {
             __android_log_print(
                 3,
-                b"PerryScrollView\0".as_ptr(),
-                b"create: got activity, creating ScrollView\0".as_ptr(),
+                c"PerryScrollView".as_ptr().cast(),
+                c"create: got activity, creating ScrollView".as_ptr().cast(),
             );
         }
 
@@ -50,8 +50,8 @@ pub fn create() -> i64 {
                 unsafe {
                     __android_log_print(
                         3,
-                        b"PerryScrollView\0".as_ptr(),
-                        b"create: ScrollView created OK\0".as_ptr(),
+                        c"PerryScrollView".as_ptr().cast(),
+                        c"create: ScrollView created OK".as_ptr().cast(),
                     );
                 }
                 s
@@ -61,8 +61,8 @@ pub fn create() -> i64 {
                 unsafe {
                     __android_log_print(
                         6,
-                        b"PerryScrollView\0".as_ptr(),
-                        b"create: ERROR: %s\0".as_ptr(),
+                        c"PerryScrollView".as_ptr().cast(),
+                        c"create: ERROR: %s".as_ptr().cast(),
                         msg.as_ptr(),
                     );
                 }
@@ -71,8 +71,10 @@ pub fn create() -> i64 {
                     unsafe {
                         __android_log_print(
                             6,
-                            b"PerryScrollView\0".as_ptr(),
-                            b"create: JNI exception pending, describing:\0".as_ptr(),
+                            c"PerryScrollView".as_ptr().cast(),
+                            c"create: JNI exception pending, describing:"
+                                .as_ptr()
+                                .cast(),
                         );
                     }
                     env.exception_describe();

@@ -587,7 +587,6 @@ pub(crate) enum Val {
 
 /// The SSA graph of the tracked locals (the P5 refinement reads it as is).
 #[derive(Default)]
-#[allow(dead_code)] // `vals`, `val_local`, `phi_ops`: P5
 pub(crate) struct Ssa {
     pub(crate) vals: Vec<Val>,
     pub(crate) val_local: Vec<Local>,

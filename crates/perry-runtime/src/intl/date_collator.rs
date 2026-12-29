@@ -568,7 +568,6 @@ fn fallback_parts_with_dtf_obj(
 }
 
 /// Build `formatToParts` parts from individual component options (no dateStyle/timeStyle).
-#[allow(clippy::too_many_arguments)]
 fn build_parts_from_components(
     year: i32,
     month: u32,
@@ -2072,7 +2071,6 @@ pub(crate) fn collator_compare_object(obj: *const ObjectHeader, left: f64, right
             std::cmp::Ordering::Greater => 1.0,
         };
     }
-    #[allow(unreachable_code)]
     let (mut l, mut r) = (
         value_to_string(left.get_nanbox_f64()),
         value_to_string(right.get_nanbox_f64()),

@@ -320,7 +320,6 @@ fn lower_tag_guarded_string_entry(
 }
 
 /// The two arms of [`lower_tag_guarded_string_entry`] on evaluated operands.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_tag_guarded_string_call(
     ctx: &mut FnCtx<'_>,
     object: &Expr,

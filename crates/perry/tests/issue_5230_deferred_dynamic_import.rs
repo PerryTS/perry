@@ -74,7 +74,7 @@ const REAL_MODULE: &str = r#"export const greeting = "hello from real module";
 /// The cold-path fixture:
 ///   - `import("./real.js")` is a string literal → resolvable → still loads.
 ///   - `import(p + ".js")` is runtime-computed → non-resolvable → deferred.
-/// The deferred site is only reached behind `--force-import`.
+///     The deferred site is only reached behind `--force-import`.
 const COLD_FIXTURE: &str = r#"
 async function loadReal() {
   const m = await import("./real.js");

@@ -84,7 +84,7 @@ fn throw_not_bytes(bits: u64) -> ! {
 /// Runs a `SubtleCrypto` method: what it throws rejects its promise.
 pub(super) unsafe fn rejecting(method: impl FnOnce() -> *mut Promise) -> *mut Promise {
     perry_runtime::exception::catch_js_throw(method)
-        .unwrap_or_else(|error| perry_runtime::js_promise_rejected(error))
+        .unwrap_or_else(perry_runtime::js_promise_rejected)
 }
 
 // #854: NaN-boxing tag contract — see CLAUDE.md. `POINTER_TAG`,

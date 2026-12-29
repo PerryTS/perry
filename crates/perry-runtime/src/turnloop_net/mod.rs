@@ -1255,10 +1255,10 @@ pub(crate) fn dispatch(completion: Completion) {
             #[cfg(windows)]
             with_driver(|driver| {
                 NET.with(|net| {
-                    if let Some(entry) = net.borrow_mut().entries.get_mut(&id) {
-                        if entry.pipe_eof_timer.is_some() {
-                            let _ = windows_pipe::arm_eof(driver, Name::Id(id), entry);
-                        }
+                    if let Some(entry) = net.borrow_mut().entries.get_mut(&id)
+                        && entry.pipe_eof_timer.is_some()
+                    {
+                        let _ = windows_pipe::arm_eof(driver, Name::Id(id), entry);
                     }
                 })
             });

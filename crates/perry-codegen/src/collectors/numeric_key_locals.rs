@@ -103,7 +103,6 @@ fn expr_is_number_or_bigint(e: &Expr, leaves: &KeyLeaves<'_>) -> bool {
 }
 
 /// The function-scope fixpoint described in the module docs.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn collect_numeric_key_locals(
     stmts: &[Stmt],
     params: &[Param],
