@@ -57,7 +57,7 @@ pub(crate) fn get_stack_bottom() -> usize {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) fn get_stack_bottom() -> usize {
     crate::native_stack::stack_top()
 }
@@ -116,6 +116,7 @@ pub(crate) fn get_stack_bottom() -> usize {
 #[cfg(not(any(
     target_os = "macos",
     target_os = "linux",
+    target_os = "android",
     all(
         target_os = "windows",
         any(target_arch = "x86_64", target_arch = "x86", target_arch = "aarch64")

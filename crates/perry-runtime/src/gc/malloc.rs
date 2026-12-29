@@ -328,6 +328,20 @@ fn malloc_impl<const MAY_COLLECT: bool>(size: usize, obj_type: u8) -> *mut u8 {
             );
         }
 
+        // A boxed value keeps 48 address bits. bionic's `malloc` puts a tag in
+        // the top byte, which a box would lose: then neither the object
+        // registry nor `free` knows the address. Perry's allocator there is
+        // mimalloc, which has no tags; any other must have tagging off.
+        #[cfg(all(
+            target_arch = "aarch64",
+            any(target_os = "android", target_env = "ohos")
+        ))]
+        if raw as usize >> 48 != 0 {
+            crate::pheap::scan::fatal(
+                "the allocator returned a tagged address; Perry needs mimalloc or heap tagging turned off",
+            );
+        }
+
         let header = raw as *mut GcHeader;
         (*header).obj_type = obj_type;
         (*header).gc_flags = super::barrier::gc_birth_extra_flags(); // not arena; allocate-black while a budgeted cycle marks

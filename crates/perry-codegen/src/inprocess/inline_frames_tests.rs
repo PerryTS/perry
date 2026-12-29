@@ -1036,3 +1036,22 @@ define void @frame() {{
     let error = emitted("tail call", "!7").unwrap_err().to_string();
     assert!(error.contains("emitted as a tail call"), "{error}");
 }
+
+/// Scanned targets without the inline-frame section keep recording bodies out
+/// of line, as they did under shadow frames.
+#[test]
+fn android_and_openharmony_have_no_inline_frame_section() {
+    for triple in [
+        "aarch64-unknown-linux-android29",
+        "x86_64-unknown-linux-android29",
+        "aarch64-unknown-linux-ohos",
+        "x86_64-unknown-linux-ohos",
+    ] {
+        assert!(crate::codegen::helpers::scan_target(triple), "{triple}");
+        assert!(!section_applies(triple), "{triple}");
+    }
+    assert_eq!(
+        section_applies("x86_64-unknown-linux-gnu"),
+        cfg!(not(windows))
+    );
+}

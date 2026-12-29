@@ -116,16 +116,23 @@ pub(crate) fn scan_target(triple: &str) -> bool {
         || triple.starts_with("x86_64"))
         // watchOS ILP32: 32-bit pointers.
         && !triple.starts_with("arm64_32");
-    // Windows only on x86-64 (#7354): the ARM64 CONTEXT layout and register
-    // model differ.
-    let windows_ok = target_os_of(triple) != Some("windows") || triple.starts_with("x86_64");
-    // Android and OpenHarmony have distinct target_os values and stay shadow
-    // targets.
-    let reader_ok = matches!(
+    // The systems whose stack bounds and callee-saved registers the runtime
+    // reads (`pheap/os.rs` `stack_bounds`, `pheap/scan.rs` `capture_origin`).
+    let os_ok = matches!(
         target_os_of(triple),
-        Some("macos" | "ios" | "tvos" | "watchos" | "visionos" | "windows" | "linux")
+        Some(
+            "macos"
+                | "ios"
+                | "tvos"
+                | "watchos"
+                | "visionos"
+                | "windows"
+                | "linux"
+                | "android"
+                | "ohos"
+        )
     );
-    arch_ok && windows_ok && reader_ok
+    arch_ok && os_ok
 }
 
 thread_local! {
@@ -1629,12 +1636,11 @@ mod resolve_target_triple_tests {
 mod native_roots_target_tests {
     use super::*;
 
-    /// The default is "native roots where the runtime can walk, shadow stack
-    /// where it cannot". If this predicate is LOOSER than `gc_map`'s refusals,
-    /// the compile fails outright for those targets instead of falling back —
-    /// so these two lists must stay in agreement, and this test is the pin.
+    /// Every 64-bit native target is scanned: the runtime knows the stack
+    /// bounds and the callee-saved registers there. Everything else keeps the
+    /// shadow frames.
     #[test]
-    fn native_roots_default_matches_the_targets_gc_map_will_emit_for() {
+    fn every_64_bit_native_target_is_a_scan_target() {
         for triple in [
             "arm64-apple-macosx",
             "aarch64-apple-darwin",
@@ -1644,33 +1650,30 @@ mod native_roots_target_tests {
             "x86_64-apple-darwin",
             "x86_64-unknown-linux-gnu",
             "x86_64-pc-windows-msvc",
+            "aarch64-pc-windows-msvc",
+            "aarch64-linux-android",
+            "x86_64-linux-android",
+            "aarch64-unknown-linux-android29",
+            "x86_64-unknown-linux-android29",
+            "aarch64-unknown-linux-ohos",
+            "x86_64-unknown-linux-ohos",
         ] {
             set_scan_target(triple);
-            assert!(
-                scan_roots(),
-                "{triple} has a working walker — native roots should be the default"
-            );
+            assert!(scan_roots(), "{triple}: the runtime scans this stack");
         }
 
         for triple in [
-            // ILP32: 32-bit pointers, and the runtime's map loader is gated to
-            // 64-bit Apple, so a map here would be read by nothing.
+            // ILP32: 32-bit pointers.
             "arm64_32-apple-watchos",
-            // COFF + ARM64: no Windows walker for that register model, so no
-            // frame would ever be visited.
-            "aarch64-pc-windows-msvc",
-            // Although the LLVM triple contains `linux`, rustc exposes OHOS as
-            // `target_os = ohos`, and Perry has no native-map reader for it.
-            "aarch64-unknown-linux-ohos",
-            // Architectures with no walker at all.
+            // 32-bit Android and architectures without a register capture.
+            "armv7-linux-androideabi",
             "riscv64gc-unknown-linux-gnu",
             "wasm32-unknown-unknown",
         ] {
             set_scan_target(triple);
             assert!(
                 !scan_roots(),
-                "{triple} has no walker — must fall back to the shadow stack, \
-                 not hard-fail in gc_map"
+                "{triple} has no register capture: it keeps the shadow frames"
             );
         }
     }

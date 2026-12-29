@@ -65,6 +65,11 @@ fn inline_frames_target(target: &str) -> bool {
         && os
         && !target.contains("wasm")
         && !target.contains("windows")
+        // No inline-frame section there (`inline_frames::section_applies`).
+        && !matches!(
+            super::helpers::target_os_of(target),
+            Some("android" | "ohos")
+        )
         && super::helpers::scan_target(target)
         && !crate::target_layout::target_is_ilp32(target)
         && std::env::var("PERRY_INLINE_FRAMES").as_deref() != Ok("0")

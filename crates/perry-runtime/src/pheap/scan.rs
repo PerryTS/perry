@@ -20,7 +20,9 @@
 //! RULE NP-3 (decoding a word). A POINTER/STRING/BIGINT boxed word names the
 //! cell whose start (header + 8) is its payload. A raw word `w` in
 //! `[0x1000, 2^48)` is a candidate address twice: `w`, and `w` plus the
-//! receiver bias (`perry_abi::RECEIVER_HANDLE_FLOOR`). The biased candidate
+//! receiver bias (`perry_abi::RECEIVER_HANDLE_FLOOR`). Where the system's
+//! pointers can carry a tag in their top byte (Android and OpenHarmony on
+//! AArch64), a raw word is read without it ([`address_bits`]). The biased candidate
 //! names a cell only when it is that cell's exact start (header + header
 //! size): a biased receiver is a handle, and a handle is a cell start.
 //!
@@ -33,15 +35,20 @@ use core::cell::{Cell as Tls, UnsafeCell};
 use super::{Cell, cells_named};
 
 /// Callee-saved general registers of the ABI that can hold a value: rbx, rbp,
-/// r12..r15 (SysV x86-64); x19..x28, x29 (AAPCS64).
-#[cfg(target_arch = "x86_64")]
+/// r12..r15 (SysV x86-64), and rdi, rsi (Windows x64); x19..x28, x29 (AAPCS64,
+/// Windows on ARM64 included).
+#[cfg(all(target_arch = "x86_64", not(windows)))]
 pub const GP_REGS: usize = 6;
+#[cfg(all(target_arch = "x86_64", windows))]
+pub const GP_REGS: usize = 8;
 #[cfg(target_arch = "aarch64")]
 pub const GP_REGS: usize = 11;
-/// Callee-saved floating-point registers: none (SysV x86-64); d8..d15, the
-/// low halves of v8..v15 (AAPCS64).
-#[cfg(target_arch = "x86_64")]
+/// Callee-saved floating-point words: none (SysV x86-64); xmm6..xmm15, two
+/// words each (Windows x64); d8..d15, the low halves of v8..v15 (AAPCS64).
+#[cfg(all(target_arch = "x86_64", not(windows)))]
 pub const FP_REGS: usize = 0;
+#[cfg(all(target_arch = "x86_64", windows))]
+pub const FP_REGS: usize = 20;
 #[cfg(target_arch = "aarch64")]
 pub const FP_REGS: usize = 8;
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
@@ -128,10 +135,32 @@ macro_rules! capture_origin {
                 options(nostack, preserves_flags),
             );
         }
+        // Windows x64 also preserves rdi, rsi and all 128 bits of xmm6..xmm15.
+        #[cfg(all(target_arch = "x86_64", windows))]
+        unsafe {
+            core::arch::asm!(
+                "mov qword ptr [rax + 56], rdi",
+                "mov qword ptr [rax + 64], rsi",
+                "movups xmmword ptr [rax + 72], xmm6",
+                "movups xmmword ptr [rax + 88], xmm7",
+                "movups xmmword ptr [rax + 104], xmm8",
+                "movups xmmword ptr [rax + 120], xmm9",
+                "movups xmmword ptr [rax + 136], xmm10",
+                "movups xmmword ptr [rax + 152], xmm11",
+                "movups xmmword ptr [rax + 168], xmm12",
+                "movups xmmword ptr [rax + 184], xmm13",
+                "movups xmmword ptr [rax + 200], xmm14",
+                "movups xmmword ptr [rax + 216], xmm15",
+                in("rax") $rec,
+                options(nostack, preserves_flags),
+            );
+        }
         // AAPCS64 6.1: x19-x28 and x29 are callee-saved, and the low 64 bits
         // of v8-v15. A NaN-boxed value is a `double`: one that lives across
-        // a call is kept in d8-d15. x30 holds a return address; x18 is the
-        // platform register or a caller-saved temporary.
+        // a call is kept in d8-d15. x30 holds a return address (signed or
+        // not, never a value); x18 is the platform register (the TEB on
+        // Windows, the shadow call stack on Android and OpenHarmony) or a
+        // caller-saved temporary.
         #[cfg(target_arch = "aarch64")]
         unsafe {
             core::arch::asm!(
@@ -622,9 +651,41 @@ fn raw(a: usize, bias: bool, sabotage: u16, f: &mut dyn FnMut(Cell, Form)) {
     }
 }
 
+/// Can a pointer of this system carry a tag in its top byte? Bionic and
+/// OpenHarmony run AArch64 processes with the top byte ignored, and bionic's
+/// `malloc` returns tagged addresses. The page heap and mimalloc map their
+/// own, untagged pages.
+const TAGGED_POINTERS: bool = cfg!(all(
+    target_arch = "aarch64",
+    any(target_os = "android", target_env = "ohos")
+));
+
+/// The address a raw word stands for: without its top byte where that byte
+/// can be a pointer tag. A boxed word is decoded before this is asked.
+#[inline]
+pub(crate) const fn address_bits(word: u64, tagged_pointers: bool) -> u64 {
+    if tagged_pointers {
+        word & 0x00FF_FFFF_FFFF_FFFF
+    } else {
+        word
+    }
+}
+
+/// [`address_bits`] on this target.
+#[inline]
+pub(crate) fn raw_address(word: u64) -> u64 {
+    address_bits(word, TAGGED_POINTERS)
+}
+
 /// Rules NP-3 and NP-4: call `f` for every cell of this thread's page heap
 /// that `word` names (none, or up to four for a raw word).
 pub fn named(word: u64, f: &mut dyn FnMut(Cell, Form)) {
+    named_as(word, TAGGED_POINTERS, f);
+}
+
+/// [`named`] with the target's pointer-tag rule given.
+#[inline]
+pub(crate) fn named_as(word: u64, tagged_pointers: bool, f: &mut dyn FnMut(Cell, Form)) {
     // A growing string does not store the address of its cell as it is.
     if crate::value::is_heap_ref_bits(word) {
         let a = crate::value::heap_ref_addr(word);
@@ -635,6 +696,7 @@ pub fn named(word: u64, f: &mut dyn FnMut(Cell, Form)) {
         }
         return;
     }
+    let word = address_bits(word, tagged_pointers);
     if !(0x1000..1u64 << 48).contains(&word) {
         return;
     }

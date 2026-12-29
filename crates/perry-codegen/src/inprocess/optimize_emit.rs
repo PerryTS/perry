@@ -312,8 +312,7 @@ pub(super) fn optimize_and_emit(
         }
     }
 
-    // Shadow frames: the frame pops move instead.
-    // ARM64 Windows also roots through shadow frames and keeps its calls.
+    // Shadow frames (wasm32): the frame pops move instead.
     let wasm32 = effective_target.starts_with("wasm32");
     if wasm32 {
         super::tail_calls::apply(
