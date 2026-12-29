@@ -653,8 +653,8 @@ pub(crate) fn throw_type_error_no_code(message: &[u8]) -> ! {
 pub(crate) fn make_transform_not_a_function_error() -> crate::error::CoreError {
     let msg = b"transform is not a function";
     let s = js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
-    let err = crate::error::CoreError::type_error(s);
-    err
+
+    crate::error::CoreError::type_error(s)
 }
 
 pub(crate) fn next_diag_id() -> i64 {
@@ -1237,15 +1237,14 @@ pub(crate) extern "C" fn diag_channel_unbind_store(
 ) -> f64 {
     let id = method_id(closure);
     let removed = DIAG_CHANNELS.with(|m| {
-        if let Some(c) = m.borrow_mut().get_mut(&id) {
-            if let Some(pos) = c
+        if let Some(c) = m.borrow_mut().get_mut(&id)
+            && let Some(pos) = c
                 .stores
                 .iter()
                 .position(|(s, _)| s.to_bits() == store.to_bits())
-            {
-                c.stores.remove(pos);
-                return true;
-            }
+        {
+            c.stores.remove(pos);
+            return true;
         }
         false
     });

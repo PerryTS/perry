@@ -243,22 +243,22 @@ pub fn set_hidden(handle: i64, hidden: bool) {
 
             if needs_reattach {
                 let parent_info = PARENT_MAP.with(|m| m.borrow().get(&handle).copied());
-                if let Some((parent_handle, index)) = parent_info {
-                    if let Some(parent) = get_widget(parent_handle) {
-                        let is_stack = AnyClass::get(c"NSStackView")
-                            .map(|cls| parent.isKindOfClass(cls))
-                            .unwrap_or(false);
-                        if is_stack {
-                            let stack: &NSStackView =
-                                unsafe { &*(Retained::as_ptr(&parent) as *const NSStackView) };
-                            let count = stack.viewsInGravity(NSStackViewGravity::Top).len();
-                            stack.insertView_atIndex_inGravity(
-                                &view,
-                                index.min(count),
-                                NSStackViewGravity::Top,
-                            );
-                            refresh_stack_parent_map(parent_handle, stack);
-                        }
+                if let Some((parent_handle, index)) = parent_info
+                    && let Some(parent) = get_widget(parent_handle)
+                {
+                    let is_stack = AnyClass::get(c"NSStackView")
+                        .map(|cls| parent.isKindOfClass(cls))
+                        .unwrap_or(false);
+                    if is_stack {
+                        let stack: &NSStackView =
+                            unsafe { &*(Retained::as_ptr(&parent) as *const NSStackView) };
+                        let count = stack.viewsInGravity(NSStackViewGravity::Top).len();
+                        stack.insertView_atIndex_inGravity(
+                            &view,
+                            index.min(count),
+                            NSStackViewGravity::Top,
+                        );
+                        refresh_stack_parent_map(parent_handle, stack);
                     }
                 }
             }
@@ -376,13 +376,12 @@ pub fn add_child_at(parent_handle: i64, child_handle: i64, index: i64) {
         if is_stack {
             // A move must detach from the previous arranged-view list.
             let previous = PARENT_MAP.with(|parents| parents.borrow().get(&child_handle).copied());
-            if let Some((old_handle, _)) = previous {
-                if let Some(old_view) = get_widget(old_handle) {
-                    let old_stack =
-                        unsafe { &*(Retained::as_ptr(&old_view) as *const NSStackView) };
-                    old_stack.removeView(&child);
-                    refresh_stack_parent_map(old_handle, old_stack);
-                }
+            if let Some((old_handle, _)) = previous
+                && let Some(old_view) = get_widget(old_handle)
+            {
+                let old_stack = unsafe { &*(Retained::as_ptr(&old_view) as *const NSStackView) };
+                old_stack.removeView(&child);
+                refresh_stack_parent_map(old_handle, old_stack);
             }
             child.removeFromSuperview();
             let stack = unsafe { &*(Retained::as_ptr(&parent) as *const NSStackView) };
@@ -648,10 +647,10 @@ pub fn set_control_size(handle: i64, size: ControlSize) {
         ControlSize::Regular => NSControlSize::Regular,
         ControlSize::Large => NSControlSize::Large,
     };
-    if let Some(view) = get_widget(handle) {
-        if view.respondsToSelector(objc2::sel!(setControlSize:)) {
-            let _: () = unsafe { msg_send![&*view, setControlSize: size] };
-        }
+    if let Some(view) = get_widget(handle)
+        && view.respondsToSelector(objc2::sel!(setControlSize:))
+    {
+        let _: () = unsafe { msg_send![&*view, setControlSize: size] };
     }
 }
 

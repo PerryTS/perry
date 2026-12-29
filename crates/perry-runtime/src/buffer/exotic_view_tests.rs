@@ -48,10 +48,8 @@ fn data_view(bytes: &[u8]) -> usize {
 }
 
 fn array_buffer(bytes: &[u8]) -> usize {
-    let buf = (crate::buffer::bytes::from_slice(crate::buffer::bytes::Brand::ArrayBuffer, bytes)
-        .to_bits()
-        & crate::value::POINTER_MASK) as usize;
-    buf
+    (crate::buffer::bytes::from_slice(crate::buffer::bytes::Brand::ArrayBuffer, bytes).to_bits()
+        & crate::value::POINTER_MASK) as usize
 }
 
 /// A node `Buffer`: registered, marked nothing. (`Buffer.from` does not call

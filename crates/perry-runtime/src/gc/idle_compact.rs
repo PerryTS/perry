@@ -357,10 +357,10 @@ pub(super) fn maybe_compact(now: u64) -> bool {
         .map(|trace| trace.evacuation.old_page_moved_objects);
     let freed = outcome.emit_after_current();
     let pause_us = start.elapsed().as_micros() as u64;
-    if diagnostic_hooks::enabled() {
-        if let Some(moved) = moved_objects {
-            eprintln!("[gc-idle-compact] moved_objects={moved}");
-        }
+    if diagnostic_hooks::enabled()
+        && let Some(moved) = moved_objects
+    {
+        eprintln!("[gc-idle-compact] moved_objects={moved}");
     }
 
     let after_occupancy = crate::arena::old_gen_in_use_bytes();

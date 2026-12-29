@@ -103,7 +103,6 @@ fn prologue_assigned_field<'a>(
             key,
             value,
             receiver,
-            strict: _,
             ..
         }) if matches!(target.as_ref(), Expr::This)
             && matches!(receiver.as_ref(), Expr::This)
@@ -423,10 +422,10 @@ pub(crate) fn chain_prologue_assigned_fields(
             // A named parent this module cannot resolve is a class whose
             // constructor we cannot analyse — refuse rather than assume it is
             // inert.
-            Some(parent) => match classes.get(parent).copied() {
-                Some(pc) => Some(pc),
-                None => return None,
-            },
+            Some(parent) => {
+                let pc = classes.get(parent).copied()?;
+                Some(pc)
+            }
             None => None,
         };
     }
@@ -1044,20 +1043,18 @@ pub(crate) fn apply_field_initializers_recursive(
             // lowering bypasses PropertySet, so route public named initializers
             // to those allocas directly as well. Otherwise `js_class_field_add`
             // receives the uninitialized dummy `this` value.
-            if !is_private {
-                if let Some(target_id) = ctx.scalar_ctor_target.last().copied() {
-                    let slot = ctx
-                        .scalar_replaced
-                        .get(&target_id)
-                        .and_then(|fields| fields.get(&prop))
-                        .cloned();
-                    let value = lower_expr(ctx, &init_expr)?;
-                    if let Some(slot) = slot {
-                        ctx.block().store(DOUBLE, &value, &slot);
-                        crate::expr::root_scalar_replaced_slot(ctx, &slot, &init_expr);
-                    }
-                    continue;
+            if !is_private && let Some(target_id) = ctx.scalar_ctor_target.last().copied() {
+                let slot = ctx
+                    .scalar_replaced
+                    .get(&target_id)
+                    .and_then(|fields| fields.get(&prop))
+                    .cloned();
+                let value = lower_expr(ctx, &init_expr)?;
+                if let Some(slot) = slot {
+                    ctx.block().store(DOUBLE, &value, &slot);
+                    crate::expr::root_scalar_replaced_slot(ctx, &slot, &init_expr);
                 }
+                continue;
             }
             if is_private {
                 // A private add changes the receiver: the run ends here.
@@ -1218,11 +1215,9 @@ pub(crate) fn apply_field_initializers_recursive(
         ctx.class_stack.pop();
     }
     lanes_after &= defined;
-    if lanes_after {
-        if let Some(slot) = ctx.this_stack.last().cloned() {
-            let this_val = ctx.block().load(DOUBLE, &slot);
-            crate::expr::rest_fields::emit_lanes(ctx, class_name, &this_val);
-        }
+    if lanes_after && let Some(slot) = ctx.this_stack.last().cloned() {
+        let this_val = ctx.block().load(DOUBLE, &slot);
+        crate::expr::rest_fields::emit_lanes(ctx, class_name, &this_val);
     }
     Ok(())
 }

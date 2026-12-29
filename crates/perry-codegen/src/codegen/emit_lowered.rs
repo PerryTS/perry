@@ -172,10 +172,9 @@ pub(super) fn emit_lowered_module(lowered: LoweredModule) -> Result<Vec<u8>> {
                 }
                 unit
             });
-            match crate::linker::compile_streamed_units_to_object(units, opts.target.as_deref()) {
-                Ok(object) => return Ok(object),
-                Err(error) => return Err(error),
-            }
+            let object =
+                crate::linker::compile_streamed_units_to_object(units, opts.target.as_deref())?;
+            return Ok(object);
         }
     }
 
@@ -184,12 +183,11 @@ pub(super) fn emit_lowered_module(lowered: LoweredModule) -> Result<Vec<u8>> {
     // textual); `=diff` builds both arms and diffs them. Unit-split and
     // emit_ir_only paths above stay textual (they fall into the in-process
     // *transport* under these values, so no clang subprocess either way).
-    if !wasm32 {
-        if let Some(result) =
+    if !wasm32
+        && let Some(result) =
             try_native_construction(&mut llmod, opts.target.as_deref(), &module_prefix)
-        {
-            return result;
-        }
+    {
+        return result;
     }
 
     {
@@ -219,8 +217,8 @@ pub(super) fn emit_lowered_module(lowered: LoweredModule) -> Result<Vec<u8>> {
         match crate::linker::compile_owned_ll_to_object(ll_text, opts.target.as_deref()) {
             #[cfg(feature = "target-wasi")]
             Ok(object) if wasm32 => return Ok(crate::wasm32::trim_object(object)),
-            Ok(object) => return Ok(object),
-            Err(error) => return Err(error),
+            Ok(object) => Ok(object),
+            Err(error) => Err(error),
         }
     }
 }

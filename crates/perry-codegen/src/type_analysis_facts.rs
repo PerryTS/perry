@@ -346,12 +346,11 @@ fn lookup_codegen_named_property_inner(
         if let Some(method) = class.methods.iter().find(|method| method.name == property) {
             return Some(function_type_from_decl(method));
         }
-        if let Some(parent) = codegen_parent_class_name(classes, class) {
-            if let Some(ty) =
+        if let Some(parent) = codegen_parent_class_name(classes, class)
+            && let Some(ty) =
                 lookup_codegen_named_property_inner(classes, interfaces, parent, property, visited)
-            {
-                return Some(ty);
-            }
+        {
+            return Some(ty);
         }
     }
 

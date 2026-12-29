@@ -16,10 +16,10 @@ pub fn run(module: &mut Module) {
         .classes
         .iter()
         .flat_map(|c| {
-            c.fields.iter().filter_map(|f| {
-                (f.key_expr.is_none() && matches!(f.ty, Type::Array(_)))
-                    .then(|| ((c.name.clone(), f.name.clone()), f.ty.clone()))
-            })
+            c.fields
+                .iter()
+                .filter(|&f| f.key_expr.is_none() && matches!(f.ty, Type::Array(_)))
+                .map(|f| ((c.name.clone(), f.name.clone()), f.ty.clone()))
         })
         .collect();
     let mut next = crate::generator::compute_max_local_id(module).saturating_add(1);

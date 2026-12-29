@@ -63,7 +63,7 @@ pub(super) fn assert_marked_user_ptr(ptr: usize, label: &str) {
 
 pub(super) fn malloc_user_ptr_tracked(ptr: *mut u8) -> bool {
     let header = unsafe { header_from_user_ptr(ptr) };
-    MALLOC_STATE.with(|s| s.borrow().objects.iter().any(|&tracked| tracked == header))
+    MALLOC_STATE.with(|s| s.borrow().objects.contains(&header))
 }
 
 pub(super) unsafe fn alloc_old_test_promise() -> *mut crate::promise::Promise {

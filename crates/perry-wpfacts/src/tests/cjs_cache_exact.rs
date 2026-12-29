@@ -157,7 +157,7 @@ fn a_literal_require_resolves_to_its_module_only() {
         .sites
         .iter()
         .filter(|s| s.key == "x")
-        .find(|s| s.receivers.len() != 0)
+        .find(|s| !s.receivers.is_empty())
         .expect("site");
     for s in pf.sites.iter().filter(|s| s.key == "x") {
         let objs = s.receivers.iter().filter(|r| !r.starts_with("primitive:"));

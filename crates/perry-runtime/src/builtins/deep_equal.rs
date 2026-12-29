@@ -506,10 +506,10 @@ impl Walk<'_> {
         let scope = RuntimeHandleScope::new();
         let b_keys = Keys::of(&scope, b, self.mode);
         let a_keys = (self.mode != Mode::Partial).then(|| Keys::of(&scope, a, self.mode));
-        if let Some(a_keys) = &a_keys {
-            if a_keys.names.len != b_keys.names.len || a_keys.len() != b_keys.len() {
-                return false;
-            }
+        if let Some(a_keys) = &a_keys
+            && (a_keys.names.len != b_keys.names.len || a_keys.len() != b_keys.len())
+        {
+            return false;
         }
         if b_keys.len() == 0
             && match members {

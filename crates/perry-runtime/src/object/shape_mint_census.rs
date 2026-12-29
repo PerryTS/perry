@@ -568,7 +568,7 @@ pub(crate) fn note_mint(
     e.0 += 1;
     c.mint_index_of.insert(id.0, index);
 
-    if index % (1 << 20) == 0 {
+    if index.is_multiple_of(1 << 20) {
         drop(c);
         dump();
     }
@@ -874,19 +874,19 @@ mod tests {
     fn each_single_structural_fact_gets_its_own_label() {
         let base = sib(3, 3, 0, false, 0);
         assert_eq!(
-            classify_mint(&[base.clone()], &sib(4, 3, 0, false, 0), true),
+            classify_mint(std::slice::from_ref(&base), &sib(4, 3, 0, false, 0), true),
             MintCause::KeyCount
         );
         assert_eq!(
-            classify_mint(&[base.clone()], &sib(3, 4, 0, false, 0), true),
+            classify_mint(std::slice::from_ref(&base), &sib(3, 4, 0, false, 0), true),
             MintCause::SlotBound
         );
         assert_eq!(
-            classify_mint(&[base.clone()], &sib(3, 3, 0, true, 0), true),
+            classify_mint(std::slice::from_ref(&base), &sib(3, 3, 0, true, 0), true),
             MintCause::Kind
         );
         assert_eq!(
-            classify_mint(&[base.clone()], &sib(3, 3, 0, false, 1), true),
+            classify_mint(std::slice::from_ref(&base), &sib(3, 3, 0, false, 1), true),
             MintCause::Holes
         );
     }

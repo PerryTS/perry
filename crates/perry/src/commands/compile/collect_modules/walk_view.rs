@@ -253,7 +253,7 @@ impl<'a> WalkView<'a> {
             }
             Some(counts)
         };
-        self.ask(path.to_owned(), read, |counts| digest_of_text(counts))
+        self.ask(path.to_owned(), read, digest_of_text)
     }
 
     /// May a module take inline candidates from the finished ones?
@@ -261,7 +261,7 @@ impl<'a> WalkView<'a> {
         self.ask(
             (),
             |ctx, ()| ctx.native_modules.len() <= MAX_CROSS_MODULE_INLINE_PRIOR_MODULES,
-            |offers| digest_of(offers),
+            digest_of,
         )
     }
 
@@ -272,7 +272,7 @@ impl<'a> WalkView<'a> {
         self.ask(
             module_tdz::load_edges(self.ctx, path, module),
             module_tdz::is_outside_cycles,
-            |outside| digest_of(outside),
+            digest_of,
         )
     }
 
@@ -292,28 +292,16 @@ impl<'a> WalkView<'a> {
 
     /// The anon-shape classes the method candidates construct.
     pub(super) fn method_shapes(&self) -> &'a BTreeSet<String> {
-        self.ask_part(
-            (),
-            |ctx, ()| ctx.inline_pool.method_shapes(),
-            |s| digest_of(s),
-        )
+        self.ask_part((), |ctx, ()| ctx.inline_pool.method_shapes(), digest_of)
     }
 
     /// The imports the method candidates require.
     pub(super) fn method_imports(&self) -> &'a BTreeSet<MethodImport> {
-        self.ask_part(
-            (),
-            |ctx, ()| ctx.inline_pool.method_imports(),
-            |i| digest_of(i),
-        )
+        self.ask_part((), |ctx, ()| ctx.inline_pool.method_imports(), digest_of)
     }
 
     pub(super) fn offers_functions(&self) -> bool {
-        self.ask(
-            (),
-            |ctx, ()| ctx.inline_pool.has_functions(),
-            |has| digest_of(has),
-        )
+        self.ask((), |ctx, ()| ctx.inline_pool.has_functions(), digest_of)
     }
 
     /// The function candidate under (module path, exported name).
@@ -352,7 +340,7 @@ impl<'a> WalkView<'a> {
         self.ask(
             step,
             |ctx, step| ctx.loop_copy_growth.repeats(*step),
-            |repeats| digest_of(repeats),
+            digest_of,
         );
     }
 
@@ -413,7 +401,7 @@ impl<'a> WalkView<'a> {
         self.ask(
             (),
             |ctx, ()| ctx.patched_builtins_lowered_modules > 0,
-            |has| digest_of(has),
+            digest_of,
         )
     }
 
@@ -423,7 +411,7 @@ impl<'a> WalkView<'a> {
         self.ask(
             key.clone(),
             |ctx, key| ctx.cjs_support_keys.contains(key),
-            |has| digest_of(has),
+            digest_of,
         )
     }
 
@@ -441,7 +429,7 @@ impl<'a> WalkView<'a> {
         self.ask(
             path.to_owned(),
             |ctx, path| ctx.text_loader_asset_paths.contains(path),
-            |is| digest_of(is),
+            digest_of,
         )
     }
 
@@ -449,7 +437,7 @@ impl<'a> WalkView<'a> {
         self.ask(
             path.to_owned(),
             |ctx, path| ctx.file_loader_asset_paths.contains(path),
-            |is| digest_of(is),
+            digest_of,
         )
     }
 
@@ -457,7 +445,7 @@ impl<'a> WalkView<'a> {
         self.ask(
             path.to_owned(),
             |ctx, path| ctx.glob_candidate_files.contains(path),
-            |is| digest_of(is),
+            digest_of,
         )
     }
 
@@ -465,16 +453,12 @@ impl<'a> WalkView<'a> {
         self.ask(
             path.to_owned(),
             |ctx, path| ctx.aot_discovered_modules.contains(path),
-            |is| digest_of(is),
+            digest_of,
         )
     }
 
     pub(super) fn embedded_assets(&self) -> &'a [(String, PathBuf)] {
-        self.ask_part(
-            (),
-            |ctx, ()| ctx.embedded_assets.as_slice(),
-            |all| digest_of(all),
-        )
+        self.ask_part((), |ctx, ()| ctx.embedded_assets.as_slice(), digest_of)
     }
 
     // How imports resolve.
@@ -555,22 +539,18 @@ impl<'a> WalkView<'a> {
     }
 
     pub(super) fn solid_client(&self) -> bool {
-        self.ask((), |ctx, ()| ctx.solid_client, |is| digest_of(is))
+        self.ask((), |ctx, ()| ctx.solid_client, digest_of)
     }
 
     pub(crate) fn compile_package_dirs(&self) -> &'a BTreeSet<PathBuf> {
-        self.ask_part(
-            (),
-            |ctx, ()| &ctx.compile_package_dirs,
-            |dirs| digest_of(dirs),
-        )
+        self.ask_part((), |ctx, ()| &ctx.compile_package_dirs, digest_of)
     }
 
     pub(crate) fn is_compile_package_dir(&self, dir: &Path) -> bool {
         self.ask(
             dir.to_owned(),
             |ctx, dir| ctx.compile_package_dirs.contains(dir),
-            |is| digest_of(is),
+            digest_of,
         )
     }
 
@@ -579,7 +559,7 @@ impl<'a> WalkView<'a> {
         self.ask(
             path.to_owned(),
             |ctx, path| is_in_compile_package_dir(path, &ctx.compile_package_dirs),
-            |is| digest_of(is),
+            digest_of,
         )
     }
 
@@ -589,28 +569,24 @@ impl<'a> WalkView<'a> {
         self.ask_part(
             (),
             |ctx, ()| ctx.native_libraries.as_slice(),
-            |all| digest_of_text(all),
+            digest_of_text,
         )
     }
 
     pub(super) fn native_addons(&self) -> &'a BTreeMap<String, NativeAddonModule> {
-        self.ask_part((), |ctx, ()| &ctx.native_addons, |all| digest_of_text(all))
+        self.ask_part((), |ctx, ()| &ctx.native_addons, digest_of_text)
     }
 
     pub(super) fn links_foreign_native_code(&self) -> bool {
         self.ask(
             (),
             |ctx, ()| foreign_native_census::links_foreign_native_code(ctx),
-            |links| digest_of(links),
+            digest_of,
         )
     }
 
     pub(crate) fn native_addon_wrapper_roots(&self) -> &'a BTreeSet<PathBuf> {
-        self.ask_part(
-            (),
-            |ctx, ()| &ctx.native_addon_wrapper_roots,
-            |roots| digest_of(roots),
-        )
+        self.ask_part((), |ctx, ()| &ctx.native_addon_wrapper_roots, digest_of)
     }
 
     /// Roots of the compiled packages already checked for native addons.
@@ -629,7 +605,7 @@ impl<'a> WalkView<'a> {
                 ctx.checked_compile_package_native_addon_roots
                     .contains(root)
             },
-            |is| digest_of(is),
+            digest_of,
         )
     }
 }

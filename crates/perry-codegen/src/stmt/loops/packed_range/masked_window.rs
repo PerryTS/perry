@@ -50,10 +50,10 @@ pub(super) fn masked_window_expression_proof(
 fn indexed_locals(expr: &perry_hir::Expr) -> std::collections::BTreeSet<u32> {
     fn walk(expr: &perry_hir::Expr, out: &mut std::collections::BTreeSet<u32>) {
         use perry_hir::Expr;
-        if let Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. } = expr {
-            if let Expr::LocalGet(id) = object.as_ref() {
-                out.insert(*id);
-            }
+        if let Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. } = expr
+            && let Expr::LocalGet(id) = object.as_ref()
+        {
+            out.insert(*id);
         }
         perry_hir::walker::walk_expr_children(expr, &mut |child| walk(child, out));
     }
@@ -75,13 +75,11 @@ pub(super) fn body_this_reads_are_raw_f64(ctx: &FnCtx<'_>, stmts: &[Stmt]) -> bo
         if let perry_hir::Expr::PropertyGet {
             object, property, ..
         } = e
+            && ok
+            && matches!(object.as_ref(), perry_hir::Expr::This)
+            && !this_raw_f64_field(ctx, property)
         {
-            if ok
-                && matches!(object.as_ref(), perry_hir::Expr::This)
-                && !this_raw_f64_field(ctx, property)
-            {
-                ok = false;
-            }
+            ok = false;
         }
     });
     ok

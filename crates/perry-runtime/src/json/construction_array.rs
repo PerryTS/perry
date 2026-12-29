@@ -177,11 +177,11 @@ impl ConstructionArray {
                 crate::array::NumericArrayLayout::RawF64,
             );
         }
-        if self.any_pointer {
-            if let Some(batch) = batch {
-                let slots = crate::array::array_elements_ptr(self.ptr).cast::<u64>();
-                batch.finish_json_slots(self.ptr.cast(), slots, (*self.ptr).length as usize);
-            }
+        if self.any_pointer
+            && let Some(batch) = batch
+        {
+            let slots = crate::array::array_elements_ptr(self.ptr).cast::<u64>();
+            batch.finish_json_slots(self.ptr.cast(), slots, (*self.ptr).length as usize);
         }
     }
 

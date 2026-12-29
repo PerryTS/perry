@@ -156,14 +156,14 @@ pub(crate) fn cp_value_to_bytes(value: f64) -> Vec<u8> {
     let bits = value.to_bits();
     if JSValue::from_bits(bits).is_pointer() {
         let raw = (bits & crate::value::POINTER_MASK) as usize;
-        if raw >= 0x10000 {
-            if let Some(bytes) = crate::buffer::bytes::no_gc(|scope| {
+        if raw >= 0x10000
+            && let Some(bytes) = crate::buffer::bytes::no_gc(|scope| {
                 crate::buffer::bytes::bytes(value, scope)
                     .ok()
                     .map(<[u8]>::to_vec)
-            }) {
-                return bytes;
-            }
+            })
+        {
+            return bytes;
         }
     }
     // Otherwise stringify.

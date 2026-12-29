@@ -194,14 +194,14 @@ unsafe fn assert_matches_generic_walk(
 ) {
     let keys_edge = record.keys_slot() as usize;
     let prototype_edge = crate::object::gc_shape_prototype_edge_slot(Some(record), false);
-    if let Some(word) = prototype_edge {
-        if !full {
-            assert!(
-                crate::object::shapes::prototype_word_rooted_by_minor(word),
-                "static_scan: a minor skips the prototype edge of header {header:p}, but its \
+    if let Some(word) = prototype_edge
+        && !full
+    {
+        assert!(
+            crate::object::shapes::prototype_word_rooted_by_minor(word),
+            "static_scan: a minor skips the prototype edge of header {header:p}, but its \
                  word {word:p} names a young object that is not in the minor's young log"
-            );
-        }
+        );
     }
     let mut generic = Vec::new();
     visit_gc_rewrite_slots::<false>(header, |slot| {

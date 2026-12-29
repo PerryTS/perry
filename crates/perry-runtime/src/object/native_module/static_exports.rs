@@ -119,10 +119,8 @@ fn installed_export_begin(
             return ExportStep::Done(value);
         }
     }
-    if observe_writes {
-        if let Some(value) = native_namespace_user_value(module, property) {
-            return ExportStep::Done(value);
-        }
+    if observe_writes && let Some(value) = native_namespace_user_value(module, property) {
+        return ExportStep::Done(value);
     }
     // Read again: the probe above can run a getter and collect.
     if let Some(value) = native_esm_export_cell(module, property) {
@@ -324,16 +322,12 @@ pub(crate) fn selected_value(
     initialize: impl FnOnce() -> f64,
 ) -> f64 {
     install_native_module_vtable();
-    if observe_writes {
-        if let Some(value) = native_namespace_user_value(module, property) {
-            return value;
-        }
+    if observe_writes && let Some(value) = native_namespace_user_value(module, property) {
+        return value;
     }
     let live = native_module_constant_is_live(module, property);
-    if !live {
-        if let Some(value) = native_esm_export_cell(module, property) {
-            return value;
-        }
+    if !live && let Some(value) = native_esm_export_cell(module, property) {
+        return value;
     }
     let value = initialize();
     if !live && value.to_bits() != crate::value::TAG_UNDEFINED {

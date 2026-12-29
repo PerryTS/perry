@@ -355,13 +355,13 @@ fn handler_trap(handler: f64, trap_name: &str) -> f64 {
     // Its native-alias fallback needs the current receiver and a stable name,
     // because an undefined-returning getter may have moved both heap operands.
     let result = crate::object::js_object_get_field_by_name(obj_ptr, key);
-    if result.bits() == TAG_UNDEFINED {
-        if let Some(value) = crate::object::native_this_alias::alias_forward_property_read(
+    if result.bits() == TAG_UNDEFINED
+        && let Some(value) = crate::object::native_this_alias::alias_forward_property_read(
             handler.get_nanbox_f64(),
             trap_name,
-        ) {
-            return value;
-        }
+        )
+    {
+        return value;
     }
     f64::from_bits(result.bits())
 }
@@ -531,6 +531,22 @@ pub(crate) fn test_proxy_slot_is_live(proxy_boxed: f64) -> bool {
     }
     .is_some()
 }
+
+pub(crate) use crate::object::property_ops::common::{
+    closure_from, create_list_from_array_like, is_callable, legacy_dunder_proto_set, nanbox_bool,
+    reflect_value_is_object, throw_type_error, value_display_string,
+};
+
+pub use crate::object::property_ops::js_super_put_value_set;
+pub(crate) use crate::object::property_ops::*;
+
+pub(crate) fn proxy_is_constructor(value: f64) -> bool {
+    lookup(value)
+        .and_then(entry)
+        .is_some_and(|e| e.constructable)
+}
+
+pub(crate) use crate::proxy_hooks::is_proxy_header;
 
 #[cfg(test)]
 mod tests {
@@ -1195,19 +1211,3 @@ mod tests {
         }
     }
 }
-
-pub(crate) use crate::object::property_ops::common::{
-    closure_from, create_list_from_array_like, is_callable, legacy_dunder_proto_set, nanbox_bool,
-    reflect_value_is_object, throw_type_error, value_display_string,
-};
-
-pub use crate::object::property_ops::js_super_put_value_set;
-pub(crate) use crate::object::property_ops::*;
-
-pub(crate) fn proxy_is_constructor(value: f64) -> bool {
-    lookup(value)
-        .and_then(entry)
-        .is_some_and(|e| e.constructable)
-}
-
-pub(crate) use crate::proxy_hooks::is_proxy_header;

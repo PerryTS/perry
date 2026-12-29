@@ -464,28 +464,28 @@ extern "C" fn readable_state_set(
     this: crate::closure::JsThis,
     value: f64,
 ) -> f64 {
-    if captured_field(closure, READABLE_KIND) == Some("dataEmitted") {
-        if let Some(stream) = view_owner(this) {
-            let scope = crate::gc::RuntimeHandleScope::new();
-            let stream = scope.root_nanbox_f64(stream);
-            let emitted = crate::value::js_is_truthy(value) != 0;
-            let key = hidden_disturbed_key();
-            set_hidden_value(stream.get_nanbox_f64(), key, bool_bits(emitted));
-            set_visible_readable_did_read(stream.get_nanbox_f64(), emitted);
-        }
+    if captured_field(closure, READABLE_KIND) == Some("dataEmitted")
+        && let Some(stream) = view_owner(this)
+    {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let stream = scope.root_nanbox_f64(stream);
+        let emitted = crate::value::js_is_truthy(value) != 0;
+        let key = hidden_disturbed_key();
+        set_hidden_value(stream.get_nanbox_f64(), key, bool_bits(emitted));
+        set_visible_readable_did_read(stream.get_nanbox_f64(), emitted);
     }
     // node's setter: the kReadingMore bit takes the value's truthiness.
-    if captured_field(closure, READABLE_KIND) == Some("readingMore") {
-        if let Some(stream) = view_owner(this) {
-            let on = crate::value::js_is_truthy(value) != 0;
-            set_hidden_value(stream, Slot::ReadableReadingMore, bool_bits(on));
-        }
+    if captured_field(closure, READABLE_KIND) == Some("readingMore")
+        && let Some(stream) = view_owner(this)
+    {
+        let on = crate::value::js_is_truthy(value) != 0;
+        set_hidden_value(stream, Slot::ReadableReadingMore, bool_bits(on));
     }
-    if captured_field(closure, READABLE_KIND) == Some("destroyed") {
-        if let Some(stream) = view_owner(this) {
-            let on = crate::value::js_is_truthy(value) != 0;
-            super::state_record::set_state_destroyed(stream, on);
-        }
+    if captured_field(closure, READABLE_KIND) == Some("destroyed")
+        && let Some(stream) = view_owner(this)
+    {
+        let on = crate::value::js_is_truthy(value) != 0;
+        super::state_record::set_state_destroyed(stream, on);
     }
     f64::from_bits(TAG_UNDEFINED)
 }

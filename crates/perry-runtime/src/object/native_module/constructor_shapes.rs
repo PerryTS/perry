@@ -560,6 +560,298 @@ fn own_static(ctor: f64, name: &str, kind: u8, length: u32) -> f64 {
     ctor.get_nanbox_f64()
 }
 
+extern "C" fn default_max_listeners_get(
+    closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    crate::closure::js_closure_get_capture_f64(closure, 0)
+}
+extern "C" fn default_max_listeners_set(
+    closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    value: f64,
+) -> f64 {
+    let js = JSValue::from_bits(value.to_bits());
+    if !js.is_number() || value.is_nan() || value < 0.0 {
+        crate::fs::validate::throw_range_error_with_code(
+            "The value of defaultMaxListeners is out of range. It must be a non-negative number.",
+        );
+    }
+    let getter = crate::closure::js_closure_get_capture_f64(closure, 0);
+    crate::closure::js_closure_set_capture_f64(
+        crate::value::js_nanbox_get_pointer(getter) as *mut crate::closure::ClosureHeader,
+        0,
+        value,
+    );
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+pub(crate) extern "C" fn capture_rejections_get(
+    closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let ctor = scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(closure, 0));
+    let key = scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(closure, 1));
+    let proto = scope.root_nanbox_f64(
+        crate::node_stream::own_prototype_by_bag(ctor.get_nanbox_f64()).unwrap_or_else(|| {
+            crate::object::js_function_prototype_value_for_read(ctor.get_nanbox_f64())
+        }),
+    );
+    capture_property_get(proto.get_nanbox_f64(), key.get_nanbox_f64())
+}
+pub(crate) fn capture_property_get(proto: f64, key: f64) -> f64 {
+    if proto.to_bits() == crate::value::TAG_NULL || proto.to_bits() == crate::value::TAG_UNDEFINED {
+        crate::collection_iter::throw_type_error(
+            "Cannot read capture property of null or undefined",
+        );
+    }
+    unsafe { crate::object::js_object_get_property_key(proto, key) }
+}
+extern "C" fn capture_rejections_set(
+    closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    value: f64,
+) -> f64 {
+    if value.to_bits() != crate::value::TAG_TRUE && value.to_bits() != crate::value::TAG_FALSE {
+        crate::fs::validate::throw_type_error_with_code(
+            &format!(
+                "The \"captureRejections\" property must be of type boolean. Received {}",
+                crate::fs::validate::describe_received(value)
+            ),
+            "ERR_INVALID_ARG_TYPE",
+        );
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let ctor = scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(closure, 0));
+    let key = scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(closure, 1));
+    let proto = scope.root_nanbox_f64(
+        crate::node_stream::own_prototype_by_bag(ctor.get_nanbox_f64()).unwrap_or_else(|| {
+            crate::object::js_function_prototype_value_for_read(ctor.get_nanbox_f64())
+        }),
+    );
+    let result = crate::proxy::reflect_ordinary_set_with_receiver(
+        proto.get_nanbox_f64(),
+        key.get_nanbox_f64(),
+        value,
+        proto.get_nanbox_f64(),
+    );
+    if result.to_bits() == crate::value::TAG_FALSE {
+        crate::collection_iter::throw_type_error("Cannot assign to read only capture property");
+    }
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+pub(crate) fn install_event_emitter_statics(value: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let ctor = scope.root_nanbox_f64(value);
+    for (method, export) in [
+        (
+            "addAbortListener",
+            super::static_exports::js_native_export_6576656e7473_61646441626f72744c697374656e6572
+                as extern "C" fn(i32) -> f64,
+        ),
+        (
+            "once",
+            super::static_exports::js_native_export_6576656e7473_6f6e6365
+                as extern "C" fn(i32) -> f64,
+        ),
+        (
+            "on",
+            super::static_exports::js_native_export_6576656e7473_6f6e as extern "C" fn(i32) -> f64,
+        ),
+        (
+            "getEventListeners",
+            super::static_exports::js_native_export_6576656e7473_6765744576656e744c697374656e657273
+                as extern "C" fn(i32) -> f64,
+        ),
+        (
+            "getMaxListeners",
+            super::static_exports::js_native_export_6576656e7473_6765744d61784c697374656e657273
+                as extern "C" fn(i32) -> f64,
+        ),
+        (
+            "listenerCount",
+            super::static_exports::js_native_export_6576656e7473_6c697374656e6572436f756e74
+                as extern "C" fn(i32) -> f64,
+        ),
+        (
+            "setMaxListeners",
+            super::static_exports::js_native_export_6576656e7473_7365744d61784c697374656e657273
+                as extern "C" fn(i32) -> f64,
+        ),
+        (
+            "init",
+            super::static_exports::js_native_export_6576656e7473_696e6974
+                as extern "C" fn(i32) -> f64,
+        ),
+    ] {
+        let method_value = scope.root_nanbox_f64(export(0));
+        crate::closure::closure_set_dynamic_prop(
+            crate::value::js_nanbox_get_pointer(ctor.get_nanbox_f64()) as usize,
+            method,
+            method_value.get_nanbox_f64(),
+        );
+    }
+    for (name, val) in [
+        ("EventEmitter", ctor.get_nanbox_f64()),
+        ("usingDomains", f64::from_bits(crate::value::TAG_FALSE)),
+    ] {
+        crate::closure::closure_set_dynamic_prop(
+            crate::value::js_nanbox_get_pointer(ctor.get_nanbox_f64()) as usize,
+            name,
+            val,
+        );
+    }
+    for (name, symbol) in [
+        ("captureRejectionSymbol", "nodejs.rejection"),
+        ("errorMonitor", "events.errorMonitor"),
+    ] {
+        let text = crate::string::js_string_from_bytes(symbol.as_ptr(), symbol.len() as u32);
+        let sym =
+            unsafe { crate::symbol::js_symbol_for(crate::value::js_nanbox_string(text as i64)) };
+        crate::closure::closure_set_dynamic_prop(
+            crate::value::js_nanbox_get_pointer(ctor.get_nanbox_f64()) as usize,
+            name,
+            sym,
+        );
+    }
+    // Node exposes this as a lazy accessor. Besides preserving its shape,
+    // laziness avoids eagerly materializing EventEmitter.prototype just to
+    // link a child which the program may never request.
+    let async_get = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
+        crate::fn_info!(#[realm("node:events.EventEmitter.EventEmitterAsyncResource.<get>", spec = {name = "lazyEventEmitterAsyncResource"}, emit = metadata(realm_event_resource_get_name))] export crate::object::native_module::constructor_shapes::event_async_resource_get, 0; with_name("get EventEmitterAsyncResource"), with_declared(0)),
+        0,
+    ));
+    async_get.with_mut_ptr(|p| {
+        callable_exports::set_bound_native_closure_name(p, realm_event_resource_get_name!(name))
+    });
+    async_get.with_mut_ptr(|p: *mut crate::closure::ClosureHeader| {
+        callable_exports::set_builtin_closure_non_constructable(p as usize)
+    });
+    let addr = crate::value::js_nanbox_get_pointer(ctor.get_nanbox_f64()) as usize;
+    crate::closure::closure_set_dynamic_prop(
+        addr,
+        "EventEmitterAsyncResource",
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
+    crate::object::set_builtin_accessor_descriptor(
+        addr,
+        "EventEmitterAsyncResource".to_string(),
+        crate::object::AccessorDescriptor {
+            get: async_get
+                .with_mut_ptr(|p: *mut crate::closure::ClosureHeader| {
+                    crate::value::js_nanbox_pointer(p as i64)
+                })
+                .to_bits(),
+            set: 0,
+        },
+        crate::object::PropertyAttrs::new(false, true, true),
+    );
+    for (name, initial, setter) in [
+        (
+            "defaultMaxListeners",
+            10.0,
+            crate::fn_info!(#[realm("node:events.EventEmitter.defaultMaxListeners.<set>", provider = closure, capture = [ref("node:events.EventEmitter.defaultMaxListeners.<get>")])] export crate::object::native_module::constructor_shapes::default_max_listeners_set, 1; with_name("set defaultMaxListeners"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
+        ),
+        (
+            "captureRejections",
+            f64::from_bits(crate::value::TAG_FALSE),
+            crate::fn_info!(#[realm("node:events.EventEmitter.captureRejections.<set>", provider = closure, capture = [ref("node:events.EventEmitter"), symbol(NP_SYMBOL_K_CAPTURE)])] export crate::object::native_module::constructor_shapes::capture_rejections_set, 1; with_name("set captureRejections"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
+        ),
+    ] {
+        // node's `kCapture`: the key `EventEmitter.prototype`'s layout lists
+        // (`runtime_layouts::NP_SYMBOL_K_CAPTURE`), born `false` there.
+        let capture_key = if name == "captureRejections" {
+            Some(
+                scope.root_nanbox_f64(crate::object::runtime_layouts::runtime_symbol_value(
+                    &crate::object::runtime_layouts::NP_SYMBOL_K_CAPTURE,
+                )),
+            )
+        } else {
+            None
+        };
+        let get = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
+            if name == "captureRejections" {
+                crate::fn_info!(#[realm("node:events.EventEmitter.captureRejections.<get>", capture = [ref("node:events.EventEmitter"), symbol(NP_SYMBOL_K_CAPTURE)])] export crate::object::native_module::constructor_shapes::capture_rejections_get, 0; with_name("get captureRejections"), with_declared(0))
+            } else {
+                crate::fn_info!(#[realm("node:events.EventEmitter.defaultMaxListeners.<get>", capture = [number_property], effects = { returns(prim(num)) })] export crate::object::native_module::constructor_shapes::default_max_listeners_get, 0; with_name("get defaultMaxListeners"), with_declared(0))
+            },
+            if capture_key.is_some() { 2 } else { 1 },
+        ));
+        get.with_mut_ptr(|p| {
+            crate::closure::js_closure_set_capture_f64(
+                p,
+                0,
+                if capture_key.is_some() {
+                    ctor.get_nanbox_f64()
+                } else {
+                    initial
+                },
+            );
+            if let Some(key) = &capture_key {
+                crate::closure::js_closure_set_capture_f64(p, 1, key.get_nanbox_f64());
+            }
+        });
+        get.with_mut_ptr(|p| {
+            callable_exports::set_bound_native_closure_name(p, &format!("get {name}"))
+        });
+        get.with_mut_ptr(|p: *mut crate::closure::ClosureHeader| {
+            callable_exports::set_builtin_closure_non_constructable(p as usize)
+        });
+        let set = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
+            setter,
+            if name == "captureRejections" { 2 } else { 1 },
+        ));
+        set.with_mut_ptr(|p| {
+            if let Some(key) = &capture_key {
+                crate::closure::js_closure_set_capture_f64(p, 0, ctor.get_nanbox_f64());
+                crate::closure::js_closure_set_capture_f64(p, 1, key.get_nanbox_f64());
+            } else {
+                crate::closure::js_closure_set_capture_f64(
+                    p,
+                    0,
+                    get.with_mut_ptr(|g: *mut crate::closure::ClosureHeader| {
+                        crate::value::js_nanbox_pointer(g as i64)
+                    }),
+                );
+            }
+        });
+        let addr = crate::value::js_nanbox_get_pointer(ctor.get_nanbox_f64()) as usize;
+        // The accessor pair lives in the constructor's own property shape.
+        crate::closure::closure_set_dynamic_prop(
+            addr,
+            name,
+            f64::from_bits(crate::value::TAG_UNDEFINED),
+        );
+        crate::object::set_builtin_accessor_descriptor(
+            addr,
+            name.to_string(),
+            crate::object::AccessorDescriptor {
+                get: get
+                    .with_mut_ptr(|p: *mut crate::closure::ClosureHeader| {
+                        crate::value::js_nanbox_pointer(p as i64)
+                    })
+                    .to_bits(),
+                set: set
+                    .with_mut_ptr(|p: *mut crate::closure::ClosureHeader| {
+                        crate::value::js_nanbox_pointer(p as i64)
+                    })
+                    .to_bits(),
+            },
+            crate::object::PropertyAttrs::new(false, true, false),
+        );
+    }
+    ctor.get_nanbox_f64()
+}
+
+extern "C" fn event_async_resource_get(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    super::static_exports::js_native_export_6576656e7473_4576656e74456d69747465724173796e635265736f75726365(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1011,296 +1303,4 @@ mod tests {
             );
         }
     }
-}
-
-extern "C" fn default_max_listeners_get(
-    closure: *const crate::closure::ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    crate::closure::js_closure_get_capture_f64(closure, 0)
-}
-extern "C" fn default_max_listeners_set(
-    closure: *const crate::closure::ClosureHeader,
-    _this: crate::closure::JsThis,
-    value: f64,
-) -> f64 {
-    let js = JSValue::from_bits(value.to_bits());
-    if !js.is_number() || value.is_nan() || value < 0.0 {
-        crate::fs::validate::throw_range_error_with_code(
-            "The value of defaultMaxListeners is out of range. It must be a non-negative number.",
-        );
-    }
-    let getter = crate::closure::js_closure_get_capture_f64(closure, 0);
-    crate::closure::js_closure_set_capture_f64(
-        crate::value::js_nanbox_get_pointer(getter) as *mut crate::closure::ClosureHeader,
-        0,
-        value,
-    );
-    f64::from_bits(crate::value::TAG_UNDEFINED)
-}
-
-pub(crate) extern "C" fn capture_rejections_get(
-    closure: *const crate::closure::ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let ctor = scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(closure, 0));
-    let key = scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(closure, 1));
-    let proto = scope.root_nanbox_f64(
-        crate::node_stream::own_prototype_by_bag(ctor.get_nanbox_f64()).unwrap_or_else(|| {
-            crate::object::js_function_prototype_value_for_read(ctor.get_nanbox_f64())
-        }),
-    );
-    capture_property_get(proto.get_nanbox_f64(), key.get_nanbox_f64())
-}
-pub(crate) fn capture_property_get(proto: f64, key: f64) -> f64 {
-    if proto.to_bits() == crate::value::TAG_NULL || proto.to_bits() == crate::value::TAG_UNDEFINED {
-        crate::collection_iter::throw_type_error(
-            "Cannot read capture property of null or undefined",
-        );
-    }
-    unsafe { crate::object::js_object_get_property_key(proto, key) }
-}
-extern "C" fn capture_rejections_set(
-    closure: *const crate::closure::ClosureHeader,
-    _this: crate::closure::JsThis,
-    value: f64,
-) -> f64 {
-    if value.to_bits() != crate::value::TAG_TRUE && value.to_bits() != crate::value::TAG_FALSE {
-        crate::fs::validate::throw_type_error_with_code(
-            &format!(
-                "The \"captureRejections\" property must be of type boolean. Received {}",
-                crate::fs::validate::describe_received(value)
-            ),
-            "ERR_INVALID_ARG_TYPE",
-        );
-    }
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let ctor = scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(closure, 0));
-    let key = scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(closure, 1));
-    let proto = scope.root_nanbox_f64(
-        crate::node_stream::own_prototype_by_bag(ctor.get_nanbox_f64()).unwrap_or_else(|| {
-            crate::object::js_function_prototype_value_for_read(ctor.get_nanbox_f64())
-        }),
-    );
-    let result = crate::proxy::reflect_ordinary_set_with_receiver(
-        proto.get_nanbox_f64(),
-        key.get_nanbox_f64(),
-        value,
-        proto.get_nanbox_f64(),
-    );
-    if result.to_bits() == crate::value::TAG_FALSE {
-        crate::collection_iter::throw_type_error("Cannot assign to read only capture property");
-    }
-    f64::from_bits(crate::value::TAG_UNDEFINED)
-}
-
-pub(crate) fn install_event_emitter_statics(value: f64) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let ctor = scope.root_nanbox_f64(value);
-    for (method, export) in [
-        (
-            "addAbortListener",
-            super::static_exports::js_native_export_6576656e7473_61646441626f72744c697374656e6572
-                as extern "C" fn(i32) -> f64,
-        ),
-        (
-            "once",
-            super::static_exports::js_native_export_6576656e7473_6f6e6365
-                as extern "C" fn(i32) -> f64,
-        ),
-        (
-            "on",
-            super::static_exports::js_native_export_6576656e7473_6f6e as extern "C" fn(i32) -> f64,
-        ),
-        (
-            "getEventListeners",
-            super::static_exports::js_native_export_6576656e7473_6765744576656e744c697374656e657273
-                as extern "C" fn(i32) -> f64,
-        ),
-        (
-            "getMaxListeners",
-            super::static_exports::js_native_export_6576656e7473_6765744d61784c697374656e657273
-                as extern "C" fn(i32) -> f64,
-        ),
-        (
-            "listenerCount",
-            super::static_exports::js_native_export_6576656e7473_6c697374656e6572436f756e74
-                as extern "C" fn(i32) -> f64,
-        ),
-        (
-            "setMaxListeners",
-            super::static_exports::js_native_export_6576656e7473_7365744d61784c697374656e657273
-                as extern "C" fn(i32) -> f64,
-        ),
-        (
-            "init",
-            super::static_exports::js_native_export_6576656e7473_696e6974
-                as extern "C" fn(i32) -> f64,
-        ),
-    ] {
-        let method_value = scope.root_nanbox_f64(export(0));
-        crate::closure::closure_set_dynamic_prop(
-            crate::value::js_nanbox_get_pointer(ctor.get_nanbox_f64()) as usize,
-            method,
-            method_value.get_nanbox_f64(),
-        );
-    }
-    for (name, val) in [
-        ("EventEmitter", ctor.get_nanbox_f64()),
-        ("usingDomains", f64::from_bits(crate::value::TAG_FALSE)),
-    ] {
-        crate::closure::closure_set_dynamic_prop(
-            crate::value::js_nanbox_get_pointer(ctor.get_nanbox_f64()) as usize,
-            name,
-            val,
-        );
-    }
-    for (name, symbol) in [
-        ("captureRejectionSymbol", "nodejs.rejection"),
-        ("errorMonitor", "events.errorMonitor"),
-    ] {
-        let text = crate::string::js_string_from_bytes(symbol.as_ptr(), symbol.len() as u32);
-        let sym =
-            unsafe { crate::symbol::js_symbol_for(crate::value::js_nanbox_string(text as i64)) };
-        crate::closure::closure_set_dynamic_prop(
-            crate::value::js_nanbox_get_pointer(ctor.get_nanbox_f64()) as usize,
-            name,
-            sym,
-        );
-    }
-    // Node exposes this as a lazy accessor. Besides preserving its shape,
-    // laziness avoids eagerly materializing EventEmitter.prototype just to
-    // link a child which the program may never request.
-    let async_get = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
-        crate::fn_info!(#[realm("node:events.EventEmitter.EventEmitterAsyncResource.<get>", spec = {name = "lazyEventEmitterAsyncResource"}, emit = metadata(realm_event_resource_get_name))] export crate::object::native_module::constructor_shapes::event_async_resource_get, 0; with_name("get EventEmitterAsyncResource"), with_declared(0)),
-        0,
-    ));
-    async_get.with_mut_ptr(|p| {
-        callable_exports::set_bound_native_closure_name(p, realm_event_resource_get_name!(name))
-    });
-    async_get.with_mut_ptr(|p: *mut crate::closure::ClosureHeader| {
-        callable_exports::set_builtin_closure_non_constructable(p as usize)
-    });
-    let addr = crate::value::js_nanbox_get_pointer(ctor.get_nanbox_f64()) as usize;
-    crate::closure::closure_set_dynamic_prop(
-        addr,
-        "EventEmitterAsyncResource",
-        f64::from_bits(crate::value::TAG_UNDEFINED),
-    );
-    crate::object::set_builtin_accessor_descriptor(
-        addr,
-        "EventEmitterAsyncResource".to_string(),
-        crate::object::AccessorDescriptor {
-            get: async_get
-                .with_mut_ptr(|p: *mut crate::closure::ClosureHeader| {
-                    crate::value::js_nanbox_pointer(p as i64)
-                })
-                .to_bits(),
-            set: 0,
-        },
-        crate::object::PropertyAttrs::new(false, true, true),
-    );
-    for (name, initial, setter) in [
-        (
-            "defaultMaxListeners",
-            10.0,
-            crate::fn_info!(#[realm("node:events.EventEmitter.defaultMaxListeners.<set>", provider = closure, capture = [ref("node:events.EventEmitter.defaultMaxListeners.<get>")])] export crate::object::native_module::constructor_shapes::default_max_listeners_set, 1; with_name("set defaultMaxListeners"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
-        ),
-        (
-            "captureRejections",
-            f64::from_bits(crate::value::TAG_FALSE),
-            crate::fn_info!(#[realm("node:events.EventEmitter.captureRejections.<set>", provider = closure, capture = [ref("node:events.EventEmitter"), symbol(NP_SYMBOL_K_CAPTURE)])] export crate::object::native_module::constructor_shapes::capture_rejections_set, 1; with_name("set captureRejections"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
-        ),
-    ] {
-        // node's `kCapture`: the key `EventEmitter.prototype`'s layout lists
-        // (`runtime_layouts::NP_SYMBOL_K_CAPTURE`), born `false` there.
-        let capture_key = if name == "captureRejections" {
-            Some(
-                scope.root_nanbox_f64(crate::object::runtime_layouts::runtime_symbol_value(
-                    &crate::object::runtime_layouts::NP_SYMBOL_K_CAPTURE,
-                )),
-            )
-        } else {
-            None
-        };
-        let get = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
-            if name == "captureRejections" {
-                crate::fn_info!(#[realm("node:events.EventEmitter.captureRejections.<get>", capture = [ref("node:events.EventEmitter"), symbol(NP_SYMBOL_K_CAPTURE)])] export crate::object::native_module::constructor_shapes::capture_rejections_get, 0; with_name("get captureRejections"), with_declared(0))
-            } else {
-                crate::fn_info!(#[realm("node:events.EventEmitter.defaultMaxListeners.<get>", capture = [number_property], effects = { returns(prim(num)) })] export crate::object::native_module::constructor_shapes::default_max_listeners_get, 0; with_name("get defaultMaxListeners"), with_declared(0))
-            },
-            if capture_key.is_some() { 2 } else { 1 },
-        ));
-        get.with_mut_ptr(|p| {
-            crate::closure::js_closure_set_capture_f64(
-                p,
-                0,
-                if capture_key.is_some() {
-                    ctor.get_nanbox_f64()
-                } else {
-                    initial
-                },
-            );
-            if let Some(key) = &capture_key {
-                crate::closure::js_closure_set_capture_f64(p, 1, key.get_nanbox_f64());
-            }
-        });
-        get.with_mut_ptr(|p| {
-            callable_exports::set_bound_native_closure_name(p, &format!("get {name}"))
-        });
-        get.with_mut_ptr(|p: *mut crate::closure::ClosureHeader| {
-            callable_exports::set_builtin_closure_non_constructable(p as usize)
-        });
-        let set = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
-            setter,
-            if name == "captureRejections" { 2 } else { 1 },
-        ));
-        set.with_mut_ptr(|p| {
-            if let Some(key) = &capture_key {
-                crate::closure::js_closure_set_capture_f64(p, 0, ctor.get_nanbox_f64());
-                crate::closure::js_closure_set_capture_f64(p, 1, key.get_nanbox_f64());
-            } else {
-                crate::closure::js_closure_set_capture_f64(
-                    p,
-                    0,
-                    get.with_mut_ptr(|g: *mut crate::closure::ClosureHeader| {
-                        crate::value::js_nanbox_pointer(g as i64)
-                    }),
-                );
-            }
-        });
-        let addr = crate::value::js_nanbox_get_pointer(ctor.get_nanbox_f64()) as usize;
-        // The accessor pair lives in the constructor's own property shape.
-        crate::closure::closure_set_dynamic_prop(
-            addr,
-            name,
-            f64::from_bits(crate::value::TAG_UNDEFINED),
-        );
-        crate::object::set_builtin_accessor_descriptor(
-            addr,
-            name.to_string(),
-            crate::object::AccessorDescriptor {
-                get: get
-                    .with_mut_ptr(|p: *mut crate::closure::ClosureHeader| {
-                        crate::value::js_nanbox_pointer(p as i64)
-                    })
-                    .to_bits(),
-                set: set
-                    .with_mut_ptr(|p: *mut crate::closure::ClosureHeader| {
-                        crate::value::js_nanbox_pointer(p as i64)
-                    })
-                    .to_bits(),
-            },
-            crate::object::PropertyAttrs::new(false, true, false),
-        );
-    }
-    ctor.get_nanbox_f64()
-}
-
-extern "C" fn event_async_resource_get(
-    _closure: *const crate::closure::ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    super::static_exports::js_native_export_6576656e7473_4576656e74456d69747465724173796e635265736f75726365(0)
 }

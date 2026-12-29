@@ -219,11 +219,11 @@ struct DeclaredNames {
 impl Visit for DeclaredNames {
     fn visit_var_decl(&mut self, decl: &ast::VarDecl) {
         for var in &decl.decls {
-            if let ast::Pat::Ident(name) = &var.name {
-                if name.type_ann.is_some() {
-                    for at in [decl.span.lo.0, var.span.lo.0] {
-                        self.typed_variables.insert((at, name.id.sym.to_string()));
-                    }
+            if let ast::Pat::Ident(name) = &var.name
+                && name.type_ann.is_some()
+            {
+                for at in [decl.span.lo.0, var.span.lo.0] {
+                    self.typed_variables.insert((at, name.id.sym.to_string()));
                 }
             }
         }

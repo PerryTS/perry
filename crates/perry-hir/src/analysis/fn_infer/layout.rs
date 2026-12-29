@@ -149,9 +149,9 @@ fn prefix(body: &[Stmt], parent: Option<&Layout>) -> Layout {
 fn class_layouts(m: &Module) -> HashMap<String, Layout> {
     let by_name: HashMap<&str, &Class> = m.classes.iter().map(|c| (c.name.as_str(), c)).collect();
     let mut out: HashMap<String, Layout> = HashMap::new();
-    fn layout_of<'a>(
+    fn layout_of(
         name: &str,
-        by_name: &HashMap<&str, &'a Class>,
+        by_name: &HashMap<&str, &Class>,
         out: &mut HashMap<String, Layout>,
         depth: usize,
     ) -> Option<Layout> {
@@ -316,7 +316,7 @@ pub(super) fn infer_layouts(
                     let cands: Vec<&Layout> = family_layouts
                         .iter()
                         .copied()
-                        .filter(|l| l.keys.iter().any(|k| *k == key))
+                        .filter(|l| l.keys.contains(&key))
                         .collect();
                     if cands.is_empty() {
                         None

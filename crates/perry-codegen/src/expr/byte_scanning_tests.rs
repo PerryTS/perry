@@ -153,7 +153,8 @@ fn byte_reads_with_unknown_keys_use_the_common_checked_element_load() {
                 );
                 let fn_ir = crate::testing::root_slots::enclosing_function(&ir, marker);
                 let roots = crate::testing::root_slots::bound_slots(fn_ir);
-                for field in ["receiver="] {
+                {
+                    let field = "receiver=";
                     let slot = format!(
                         "%{}",
                         marker
@@ -253,12 +254,12 @@ fn byte_scanning_reuses_the_number_loop_scope() {
                     else {
                         unreachable!()
                     };
-                    *right = Box::new(Expr::PropertyGet {
+                    **right = Expr::PropertyGet {
                         byte_end: 0,
                         object: Box::new(Expr::LocalGet(1)),
                         property: "length".into(),
                         byte_offset: 0,
-                    });
+                    };
                 }
                 if while_loop {
                     let Stmt::For {

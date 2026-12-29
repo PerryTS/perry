@@ -85,10 +85,10 @@ pub(super) fn js_object_entries_shape(obj: *const ObjectHeader) -> *mut ArrayHea
         ) {
             return result;
         }
-        if (*obj).class_id == NATIVE_MODULE_CLASS_ID {
-            if let Some(result) = native_module_enum(obj, MapSetEnum::Entries) {
-                return result;
-            }
+        if (*obj).class_id == NATIVE_MODULE_CLASS_ID
+            && let Some(result) = native_module_enum(obj, MapSetEnum::Entries)
+        {
+            return result;
         }
         let keys_view = crate::object::object_keys(obj);
         let keys = keys_view.arr();

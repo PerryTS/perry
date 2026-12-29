@@ -78,10 +78,8 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     }
     // R-STDOUT-WRITE-UNBORN: `process.stdout.on(e, f);` registers without
     // reading the stream, whose value is the only thing that read births.
-    if value_discarded {
-        if let Expr::ProcessStdoutOn { event, handler } = expr {
-            return super::misc_methods::lower_process_stdout_on(ctx, event, handler, true);
-        }
+    if value_discarded && let Expr::ProcessStdoutOn { event, handler } = expr {
+        return super::misc_methods::lower_process_stdout_on(ctx, event, handler, true);
     }
     // #9856: under `--debug-symbols`, record this expression's source line
     // for the DWARF line table (`crate::debug_info`). No-op otherwise.

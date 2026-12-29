@@ -56,10 +56,10 @@ impl LlFunction {
                                 edges.entry(label).or_default();
                                 continue;
                             }
-                            if let Some((dst, _)) = line.split_once(" = ") {
-                                if dst == proof {
-                                    definition = Some(label);
-                                }
+                            if let Some((dst, _)) = line.split_once(" = ")
+                                && dst == proof
+                            {
+                                definition = Some(label);
                             }
                             // Raw invoke, switch and br edges; phi predecessor
                             // labels never contain `label %`.

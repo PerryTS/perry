@@ -392,7 +392,7 @@ pub(super) fn header_incoherence(obj_type: u8, size: u32, flags: u8) -> Option<S
         ));
     }
     let total = size as usize;
-    if total < GC_HEADER_SIZE || total > super::copying::MAX_YOUNG_MOVE_BYTES {
+    if !(GC_HEADER_SIZE..=super::copying::MAX_YOUNG_MOVE_BYTES).contains(&total) {
         return Some(format!(
             "size={total} is outside the range a nursery-resident object can \
              have ({GC_HEADER_SIZE}..={})",

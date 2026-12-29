@@ -593,12 +593,12 @@ impl Model {
     /// native (`builtins::proto_own_native`); any other value, or a key
     /// the prototype does not hold as a final method, is the two reads.
     pub(super) fn proto_key(&mut self, t: Tok, key: Atom, dst: NodeId) {
-        if let TokKind::Builtin(ns) = self.toks[t as usize] {
-            if let Some(n) = builtins::proto_own_native(self, ns, key, dst) {
-                let f = self.tok(TokKind::BuiltinFn(n));
-                self.add_tok(dst, f);
-                return;
-            }
+        if let TokKind::Builtin(ns) = self.toks[t as usize]
+            && let Some(n) = builtins::proto_own_native(self, ns, key, dst)
+        {
+            let f = self.tok(TokKind::BuiltinFn(n));
+            self.add_tok(dst, f);
+            return;
         }
         let r = self.proto_key_relay(key, dst);
         let pa = self.atom("prototype");
@@ -727,7 +727,7 @@ impl Model {
             // `__lookupSetter__` walk the primitive's chain
             // (`accessors.rs` `lookup_accessor_annexb`, B.2.2.4/5):
             // `annexb_lookup_prim`.
-            let n: &str = &*name;
+            let n: &str = name;
             if matches!(
                 n,
                 "__defineGetter__" | "__defineSetter__" | "__lookupGetter__" | "__lookupSetter__"
@@ -736,7 +736,7 @@ impl Model {
                 let lookup = n.starts_with("__lookup");
                 let mut b = foreign;
                 while b != 0 {
-                    let k = b & b.wrapping_neg();
+                    let k = b.isolate_lowest_one();
                     b &= !k;
                     if self.bind_done.insert((call, f, u32::MAX - 16 - k as u32)) {
                         self.diagnostic_callee(call, f);
@@ -760,7 +760,7 @@ impl Model {
         // `@@hasInstance` is OrdinaryHasInstance, `false` for a non-callable
         // C (7.3.21 step 1; instanceof.rs `ordinary_has_instance`).
         if fam == Family::Function {
-            if &*name == "@@hasInstance" {
+            if name == "@@hasInstance" {
                 let ret = self.calls[call as usize].ret;
                 self.add_prim(ret, prim::FALSE);
             }
@@ -769,7 +769,7 @@ impl Model {
         // Rules PRIMBRAND, ERRSTR-PRIM: a RegExp or collection member, and
         // `Error.prototype.toString`, reject a primitive
         // `this` first (`builtins::primitive_this_throws`).
-        if builtins::primitive_this_throws(fam, what, &name) {
+        if builtins::primitive_this_throws(fam, what, name) {
             self.diagnostic_callee(call, f);
             return;
         }
@@ -797,7 +797,7 @@ impl Model {
             };
             let mut b = boxed;
             while b != 0 {
-                let k = b & b.wrapping_neg();
+                let k = b.isolate_lowest_one();
                 b &= !k;
                 if self.bind_done.insert((call, f, u32::MAX - 16 - k as u32)) {
                     self.with_native(call, |m, call| {

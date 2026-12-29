@@ -930,12 +930,11 @@ pub(super) fn x509_basic_constraints_ca(cert: &x509_cert::Certificate) -> bool {
         return false;
     };
     for ext in exts.iter() {
-        if ext.extn_id.to_string() == "2.5.29.19" {
-            if let Ok(bc) =
+        if ext.extn_id.to_string() == "2.5.29.19"
+            && let Ok(bc) =
                 x509_cert::ext::pkix::BasicConstraints::from_der(ext.extn_value.as_bytes())
-            {
-                return bc.ca;
-            }
+        {
+            return bc.ca;
         }
     }
     false

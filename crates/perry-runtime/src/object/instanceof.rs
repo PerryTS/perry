@@ -821,10 +821,10 @@ pub(crate) fn class_chain_reaches(start: u32, want: u32) -> bool {
         if depth > 64 {
             return false;
         }
-        if let Some(gid) = crate::object::class_generic_origin(cur) {
-            if gid == want || class_chain_reaches_parents_only(gid, want, depth + 1) {
-                return true;
-            }
+        if let Some(gid) = crate::object::class_generic_origin(cur)
+            && (gid == want || class_chain_reaches_parents_only(gid, want, depth + 1))
+        {
+            return true;
         }
         match get_parent_class_id(cur) {
             Some(pid) if pid != 0 && pid != cur => cur = pid,

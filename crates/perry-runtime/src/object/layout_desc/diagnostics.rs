@@ -126,15 +126,15 @@ pub(super) fn family_diag_report() {
         .map(|(n, c)| format!("{n}={}", c.load(Relaxed)))
         .collect();
     eprintln!("PERRY_FAMILY_DIAG runs {}", runs.join(" "));
-    if family_diag_pairs_on() {
-        if let Ok(map) = OUT_OF_ORDER_PAIRS.lock() {
-            let mut pairs: Vec<_> = map.iter().flatten().collect();
-            crate::cold_sort::sort_by(&mut pairs, |a, b| b.1.cmp(a.1));
-            for ((class_id, key, later), n) in pairs.into_iter().take(40) {
-                eprintln!(
-                    "PERRY_FAMILY_DIAG out_of_order class={class_id} key={key} after={later} n={n}"
-                );
-            }
+    if family_diag_pairs_on()
+        && let Ok(map) = OUT_OF_ORDER_PAIRS.lock()
+    {
+        let mut pairs: Vec<_> = map.iter().flatten().collect();
+        crate::cold_sort::sort_by(&mut pairs, |a, b| b.1.cmp(a.1));
+        for ((class_id, key, later), n) in pairs.into_iter().take(40) {
+            eprintln!(
+                "PERRY_FAMILY_DIAG out_of_order class={class_id} key={key} after={later} n={n}"
+            );
         }
     }
     if cfg!(perry_diagnostics) && std::env::var_os("PERRY_FAMILY_DIAG").is_some() {

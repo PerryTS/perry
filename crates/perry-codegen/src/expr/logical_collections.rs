@@ -728,7 +728,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                 // bound is read from this slot (`let __n`), not their length.
                 let in_place = ctx.for_in_keys_locals.values().any(|r| r == obj_id);
                 let len = if in_place {
-                    let s = match ctx.for_in.lens.get(obj_id) {
+                    match ctx.for_in.lens.get(obj_id) {
                         Some(s) => s.clone(),
                         None => {
                             let s = ctx.func.alloca_entry(I64);
@@ -736,8 +736,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                             ctx.for_in.lens.insert(*obj_id, s.clone());
                             s
                         }
-                    };
-                    s
+                    }
                 } else {
                     "null".to_string()
                 };

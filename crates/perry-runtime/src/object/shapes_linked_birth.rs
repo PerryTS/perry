@@ -183,7 +183,7 @@ pub(crate) fn shape_is_evaluation_layout_of(id: LayoutWord, family: LayoutWord) 
             && r.logical_key_count == f.logical_key_count
             && r.live_inline_slot_count == f.live_inline_slot_count
             && r.hole_count == f.hole_count
-            && r.same_kind_as(&f)
+            && r.same_kind_as(f)
             && r.summary() == f.summary()
             && r.special_constfn_mask() == f.special_constfn_mask()
             && r.has_tail_constfn() == f.has_tail_constfn()
@@ -225,6 +225,34 @@ pub(crate) fn note_evaluation_layout(id: LayoutWord, family: LayoutWord) {
     }
 }
 
+/// The reserved declaration identity carries complete keys, rather than an
+/// out-of-shape descriptor epoch. It admits the same positional reads as zero.
+#[inline]
+pub(crate) fn complete_layout_generation(generation: u64) -> bool {
+    generation == 0 || generation >> 32 == 0x8000_0000
+}
+
+/// Hash-based mutation epochs must never enter the declaration namespace.
+#[inline]
+pub(crate) fn mutation_generation(hash: u64) -> u64 {
+    let generation = hash | (1u64 << 63);
+    if generation >> 32 == 0x8000_0000 {
+        generation ^ (1u64 << 32)
+    } else {
+        generation
+    }
+}
+
+/// A static declaration birth still has every key its declaration supplied.
+/// A key deletion leaves that reserved birth id; an Any value write need not.
+#[inline]
+pub(crate) unsafe fn pristine_declaration_holder(obj: *const crate::object::ObjectHeader) -> bool {
+    let id = object_shape_stamp(obj);
+    is_static_layout_word(id.0)
+        && (*ShapeSlab::agent_record_for_word(id)).semantic_generation
+            == ((1u64 << 63) | u64::from((*obj).class_id))
+}
+
 #[cfg(test)]
 mod readpath_decl_class_identity_tests {
     use super::*;
@@ -261,32 +289,4 @@ mod readpath_decl_class_identity_tests {
             assert_eq!(declaration_parent_identity(holder, recorded), Some(pid));
         }
     }
-}
-
-/// The reserved declaration identity carries complete keys, rather than an
-/// out-of-shape descriptor epoch. It admits the same positional reads as zero.
-#[inline]
-pub(crate) fn complete_layout_generation(generation: u64) -> bool {
-    generation == 0 || generation >> 32 == 0x8000_0000
-}
-
-/// Hash-based mutation epochs must never enter the declaration namespace.
-#[inline]
-pub(crate) fn mutation_generation(hash: u64) -> u64 {
-    let generation = hash | (1u64 << 63);
-    if generation >> 32 == 0x8000_0000 {
-        generation ^ (1u64 << 32)
-    } else {
-        generation
-    }
-}
-
-/// A static declaration birth still has every key its declaration supplied.
-/// A key deletion leaves that reserved birth id; an Any value write need not.
-#[inline]
-pub(crate) unsafe fn pristine_declaration_holder(obj: *const crate::object::ObjectHeader) -> bool {
-    let id = object_shape_stamp(obj);
-    is_static_layout_word(id.0)
-        && (*ShapeSlab::agent_record_for_word(id)).semantic_generation
-            == ((1u64 << 63) | u64::from((*obj).class_id))
 }

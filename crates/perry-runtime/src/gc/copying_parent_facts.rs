@@ -482,10 +482,10 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
         #[cfg(test)]
         let child =
             child.filter(|_| !copy_decode_sabotage::forgetting(copy_decode_sabotage::CHILD));
-        if let Some(child_addr) = child {
-            if crate::gc::barrier::remembered_child_needs_tracking(child_addr) {
-                bits.set(slot.slot as usize);
-            }
+        if let Some(child_addr) = child
+            && crate::gc::barrier::remembered_child_needs_tracking(child_addr)
+        {
+            bits.set(slot.slot as usize);
         }
     }
 

@@ -166,10 +166,10 @@ pub extern "C" fn perry_i18n_init(
         target_os = "tvos",
         target_os = "visionos"
     ));
-    if force_log || crate::agent_state::env::std_var_os("PERRY_I18N_DEBUG").is_some() {
-        if let Ok(home) = crate::agent_state::env::std_var("HOME") {
-            let _ = std::fs::write(format!("{}/Documents/i18n-debug.log", home), log.as_bytes());
-        }
+    if (force_log || crate::agent_state::env::std_var_os("PERRY_I18N_DEBUG").is_some())
+        && let Ok(home) = crate::agent_state::env::std_var("HOME")
+    {
+        let _ = std::fs::write(format!("{}/Documents/i18n-debug.log", home), log.as_bytes());
     }
 }
 
@@ -246,18 +246,21 @@ fn detect_system_locale() -> Option<String> {
             //    matter what the environment said. GUI launches (Finder,
             //    SpringBoard, …) don't set these vars, so apps still fall through
             //    to the platform-native detection below.
-            if let Ok(lang) = crate::agent_state::env::std_var("LANGUAGE") {
-                if let Some(first) = lang.split(':').next() {
-                    if !first.is_empty() && first != "C" && first != "POSIX" {
-                        return Some(first.to_string());
-                    }
-                }
+            if let Ok(lang) = crate::agent_state::env::std_var("LANGUAGE")
+                && let Some(first) = lang.split(':').next()
+                && !first.is_empty()
+                && first != "C"
+                && first != "POSIX"
+            {
+                return Some(first.to_string());
             }
             for var in &["LC_ALL", "LC_MESSAGES", "LANG"] {
-                if let Ok(val) = crate::agent_state::env::std_var(var) {
-                    if !val.is_empty() && val != "C" && val != "POSIX" {
-                        return Some(val);
-                    }
+                if let Ok(val) = crate::agent_state::env::std_var(var)
+                    && !val.is_empty()
+                    && val != "C"
+                    && val != "POSIX"
+                {
+                    return Some(val);
                 }
             }
 

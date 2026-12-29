@@ -133,11 +133,11 @@ pub fn apply_i18n(
     let mut plural_param_map: HashMap<String, String> = HashMap::new();
     for base_key in plural_info.keys() {
         // Find the first {param} in the key
-        if let Some(open) = base_key.find('{') {
-            if let Some(close) = base_key[open..].find('}') {
-                let param = &base_key[open + 1..open + close];
-                plural_param_map.insert(base_key.clone(), param.to_string());
-            }
+        if let Some(open) = base_key.find('{')
+            && let Some(close) = base_key[open..].find('}')
+        {
+            let param = &base_key[open + 1..open + close];
+            plural_param_map.insert(base_key.clone(), param.to_string());
         }
     }
 
@@ -443,15 +443,18 @@ fn collect_keys_from_expr(
             args,
             ..
         } => {
-            if module == "perry/ui" && object.is_none() && is_localizable_widget(method) {
-                if let Some(Expr::String(key)) = args.first() {
-                    register_key(key, key_to_idx, keys);
-                }
+            if module == "perry/ui"
+                && object.is_none()
+                && is_localizable_widget(method)
+                && let Some(Expr::String(key)) = args.first()
+            {
+                register_key(key, key_to_idx, keys);
             }
-            if module == "perry/i18n" && method == "t" {
-                if let Some(Expr::String(key)) = args.first() {
-                    register_key(key, key_to_idx, keys);
-                }
+            if module == "perry/i18n"
+                && method == "t"
+                && let Some(Expr::String(key)) = args.first()
+            {
+                register_key(key, key_to_idx, keys);
             }
             perry_hir::walker::walk_expr_children(expr, &mut |child| {
                 collect_keys_from_expr(child, key_to_idx, keys);
@@ -702,25 +705,25 @@ fn replace_in_expr(
                 module == "perry/ui" && object.is_none() && is_localizable_widget(method);
             let is_i18n_t = module == "perry/i18n" && method == "t";
 
-            if (is_localizable_ui || is_i18n_t) && !args.is_empty() {
-                if let Expr::String(key) = &args[0] {
-                    if let Some(&idx) = key_to_idx.get(key) {
-                        let params = if args.len() > 1 {
-                            extract_params(&args[1], anon_shapes)
-                        } else {
-                            Vec::new()
-                        };
-                        let forms = plural_info.get(key).cloned().unwrap_or_default();
-                        let p_param = plural_param_map.get(key).cloned();
-                        args[0] = Expr::I18nString {
-                            key: key.clone(),
-                            string_idx: idx,
-                            params,
-                            plural_forms: forms,
-                            plural_param: p_param,
-                        };
-                    }
-                }
+            if (is_localizable_ui || is_i18n_t)
+                && !args.is_empty()
+                && let Expr::String(key) = &args[0]
+                && let Some(&idx) = key_to_idx.get(key)
+            {
+                let params = if args.len() > 1 {
+                    extract_params(&args[1], anon_shapes)
+                } else {
+                    Vec::new()
+                };
+                let forms = plural_info.get(key).cloned().unwrap_or_default();
+                let p_param = plural_param_map.get(key).cloned();
+                args[0] = Expr::I18nString {
+                    key: key.clone(),
+                    string_idx: idx,
+                    params,
+                    plural_forms: forms,
+                    plural_param: p_param,
+                };
             }
             perry_hir::walker::walk_expr_children_mut(expr, &mut |child| {
                 replace_in_expr(

@@ -240,7 +240,7 @@ fn let_elem_ty(id: u32, name: &str, arr: u32, idx: u32, ty: Type) -> Stmt {
     }
 }
 
-fn classes_of<'a>(cs: &'a [Class]) -> HashMap<String, &'a Class> {
+fn classes_of(cs: &[Class]) -> HashMap<String, &Class> {
     cs.iter().map(|c| (c.name.clone(), c)).collect()
 }
 

@@ -32,7 +32,7 @@ pub fn run(root: &Path) -> Result<Vec<Violation>> {
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         scan_file(path, &text, &mut out);
     }
-    out.sort_by(|a, b| (a.file.clone(), a.line).cmp(&(b.file.clone(), b.line)));
+    out.sort_by_key(|a| (a.file.clone(), a.line));
     Ok(out)
 }
 

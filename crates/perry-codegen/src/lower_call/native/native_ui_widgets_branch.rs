@@ -16,7 +16,8 @@
         if !matches!(&args[1], Expr::String(_)) {
             return runtime_config::text(ctx, &args[..2]);
         }
-        let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
+        let (arg_values, arg_group) =
+            super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
         let text_ptr = super::raw_string_ptr_of(ctx, &arg_values[0]);
         let id_ptr = super::raw_string_ptr_of(ctx, &arg_values[1]);
         ctx.pending_declares.push((
@@ -41,9 +42,16 @@
     // uses. The Object-config form (`Button(label, { onPress: cb })`)
     // is a followup.
     if module == "perry/ui" && method == "Button" && object.is_none() {
-        let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
-        let label_ptr = match arg_values.first() { Some(v) => super::raw_string_ptr_of(ctx, v), None => "0".to_string() };
-        let handler_d = arg_values.get(1).cloned().unwrap_or_else(|| "0.0".to_string());
+        let (arg_values, arg_group) =
+            super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
+        let label_ptr = match arg_values.first() {
+            Some(v) => super::raw_string_ptr_of(ctx, v),
+            None => "0".to_string(),
+        };
+        let handler_d = arg_values
+            .get(1)
+            .cloned()
+            .unwrap_or_else(|| "0.0".to_string());
         ctx.pending_declares
             .push(("perry_ui_button_create".to_string(), I64, vec![I64, DOUBLE]));
         // Scope `blk` so the mutable borrow on `ctx` is released before
@@ -117,7 +125,10 @@
         let blk = ctx.block();
         let cb_handle = unbox_to_i64(blk, &cb_box);
         let id = blk.call(I64, "js_on_frame_callback", &[(I64, &cb_handle)]);
-        return Ok(crate::expr::nanbox_inline::nanbox_handle_inline(ctx.block(), &id));
+        return Ok(crate::expr::nanbox_inline::nanbox_handle_inline(
+            ctx.block(),
+            &id,
+        ));
     }
 
     // perry/ui.cancelFrame(id) — cancel a pending onFrame registration.
@@ -165,7 +176,8 @@
         if args.len() < 2 {
             return Ok(double_literal(f64::from_bits(0x7FFC_0000_0000_0001)));
         }
-        let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
+        let (arg_values, arg_group) =
+            super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
         let id_d = arg_values[0].clone();
         let val_d = arg_values[1].clone();
         ctx.pending_declares.push((
@@ -189,7 +201,8 @@
         if args.len() != 2 {
             return Ok(double_literal(f64::from_bits(0x7FFC_0000_0000_0001)));
         }
-        let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
+        let (arg_values, arg_group) =
+            super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
         let id_d = arg_values[0].clone();
         let val_d = arg_values[1].clone();
         let runtime_fn = if method == "__state_init" {
@@ -233,7 +246,8 @@
         if args.len() != 3 {
             return Ok(double_literal(f64::from_bits(0x7FFC_0000_0000_0001)));
         }
-        let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(3)])?;
+        let (arg_values, arg_group) =
+            super::lower_call_args_rooted(ctx, &args[..args.len().min(3)])?;
         let synth_id_d = arg_values[0].clone();
         let host_d = arg_values[1].clone();
         let host_i64 = unbox_to_i64(ctx.block(), &host_d);
@@ -300,7 +314,8 @@
         if args.len() != 3 {
             return Ok(double_literal(f64::from_bits(0x7FFC_0000_0000_0001)));
         }
-        let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(3)])?;
+        let (arg_values, arg_group) =
+            super::lower_call_args_rooted(ctx, &args[..args.len().min(3)])?;
         let synth_id_d = arg_values[0].clone();
         let name_d = arg_values[1].clone();
         let body_d = arg_values[2].clone();
@@ -339,7 +354,8 @@
                 args.len()
             );
         }
-        let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
+        let (arg_values, arg_group) =
+            super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
         let idx_d = arg_values[0].clone();
         let closure_d = arg_values[1].clone();
         ctx.pending_declares.push((
@@ -457,10 +473,11 @@
     // LongDate, FormatTime, Raw. Without this, the call falls through to the
     // receiver-less early-out and returns NaN-boxed `undefined` (issue #188).
     // `t()` is dispatched separately near the top of this function.
-    if module == "perry/i18n" && object.is_none() {
-        if let Some(sig) = perry_i18n_table_lookup(method) {
-            return lower_perry_ui_table_call(ctx, sig, args);
-        }
+    if module == "perry/i18n"
+        && object.is_none()
+        && let Some(sig) = perry_i18n_table_lookup(method)
+    {
+        return lower_perry_ui_table_call(ctx, sig, args);
     }
 
     // perry/plugin dispatch: loadPlugin, listPlugins, emitHook, etc.

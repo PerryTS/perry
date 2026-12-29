@@ -54,15 +54,15 @@ pub fn create(data_ptr: *const u8, size: f64) -> i64 {
             jni::jni_sig!("(Ljava/lang/String;I)Landroid/graphics/Typeface;"),
             &[JValue::Object(&font_name), JValue::Int(1)],
         ); // BOLD=1
-        if let Ok(tf_val) = tf {
-            if let Ok(tf_obj) = tf_val.l() {
-                let _ = env.call_method(
-                    &text_view,
-                    jni::jni_str!("setTypeface"),
-                    jni::jni_sig!("(Landroid/graphics/Typeface;)V"),
-                    &[JValue::Object(&tf_obj)],
-                );
-            }
+        if let Ok(tf_val) = tf
+            && let Ok(tf_obj) = tf_val.l()
+        {
+            let _ = env.call_method(
+                &text_view,
+                jni::jni_str!("setTypeface"),
+                jni::jni_sig!("(Landroid/graphics/Typeface;)V"),
+                &[JValue::Object(&tf_obj)],
+            );
         }
 
         // Small text size

@@ -13,7 +13,7 @@ fn a_native_owner_that_decodes_as_a_map_keeps_its_bytes() {
     let meta_word = std::mem::offset_of!(crate::map::MapHeader, meta) / 8;
     // Word 0 decodes as a Map header of plausible size; the "cell" starts at
     // word 1, an ordinary Rust heap allocation.
-    let mut buf = vec![0u64; 16];
+    let mut buf = [0u64; 16];
     buf[0] = u64::from(crate::gc::GC_TYPE_MAP) | (64u64 << 32);
     let owner = buf.as_ptr() as usize + 8;
     assert!(

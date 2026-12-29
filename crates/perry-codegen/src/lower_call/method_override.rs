@@ -587,61 +587,6 @@ pub(super) fn emit_pshape_argument_dispatch(
     Some(merged)
 }
 
-#[cfg(test)]
-mod packed_guard_tests {
-    use super::*;
-
-    /// Anti-drift gate for the runtime fields packed into the i32 load at
-    /// `obj - 8`. Keep this alongside the emitter so a flag move changes a
-    /// failing test instead of silently weakening a generated guard.
-    #[test]
-    fn gc_header_mask_preserves_the_direct_method_contract() {
-        let obj_type_mask = 0x0000_00ffu32;
-        let forwarded = u32::from(0x80u8) << 8;
-        let has_descriptors = 0x0800u32 << 16;
-        let method_mask = obj_type_mask | forwarded;
-        let field_mask = method_mask | has_descriptors;
-        let expected = u32::from(2u8);
-
-        assert_eq!(GC_OBJECT_METHOD_GUARD_MASK_I32, method_mask.to_string());
-        assert_eq!(GC_OBJECT_FIELD_GUARD_MASK_I32, field_mask.to_string());
-        for mask in [method_mask, field_mask] {
-            assert_eq!(expected & mask, expected);
-            assert_ne!((expected | forwarded) & mask, expected);
-            assert_ne!((expected ^ 1) & mask, expected);
-        }
-        // An attribute on some key is a shape fact the method word already
-        // answers; a raw field store still needs the header filter.
-        assert_eq!((expected | has_descriptors) & method_mask, expected);
-        assert_ne!((expected | has_descriptors) & field_mask, expected);
-    }
-
-    /// `ObjectHeader::{class_id,parent_class_id}` are adjacent u32 fields.
-    /// Perry's supported native targets are little-endian, so one i64 load
-    /// sees class in the low word and ShapeId in the high word.
-    #[test]
-    fn class_shape_word_uses_the_supported_little_endian_layout() {
-        let class_id = 0x1234_5678u32;
-        let shape_id = 0x89ab_cdefu32;
-        let mut bytes = [0u8; 8];
-        bytes[..4].copy_from_slice(&class_id.to_le_bytes());
-        bytes[4..].copy_from_slice(&shape_id.to_le_bytes());
-        assert_eq!(
-            u64::from_le_bytes(bytes),
-            (u64::from(shape_id) << 32) | u64::from(class_id)
-        );
-
-        for triple in [
-            "aarch64-apple-darwin",
-            "x86_64-unknown-linux-gnu",
-            "aarch64-linux-android",
-            "x86_64-pc-windows-msvc",
-        ] {
-            assert!(!triple.starts_with("s390") && !triple.starts_with("powerpc64-"));
-        }
-    }
-}
-
 fn typed_i1_method_signature_note(reps: &[crate::codegen::TypedParamRep]) -> String {
     let first = reps.first().map(|rep| rep.label()).unwrap_or("void");
     if reps.len() <= 1 {
@@ -1820,36 +1765,36 @@ pub(super) fn emit_guarded_direct_method_call(
                     }
                     None => ctx.block().call(DOUBLE, target, direct_arg_slices),
                 };
-                if nonnegative_index_direct_fn.is_none() {
-                    if let Some(pshape) = pshape_fn.as_deref() {
-                        let receiver_provenance =
-                            if ctx.imported_class_sources.contains_key(receiver_class_name) {
-                                "imported_class_metadata"
-                            } else {
-                                "module_local_analysis"
-                            };
-                        ctx.record_lowered_value(
-                            "MethodCall",
-                            None,
-                            "proven_this_method_direct_call",
-                            &LoweredValue::js_value(result.clone()),
-                            None,
-                            None,
-                            None,
-                            false,
-                            false,
-                            vec![
-                                format!("typed_clone={pshape}"),
-                                format!("generic_method={direct_fn}"),
-                                format!("receiver_class={receiver_class_name}"),
-                                format!("method={property}"),
-                                format!("receiver_provenance={receiver_provenance}"),
-                                "this_representation=tagged_js_value_exact_shape".to_string(),
-                                "method_identity_guard=required".to_string(),
-                                "generic_dispatch_fallback=js_native_call_method_by_id".to_string(),
-                            ],
-                        );
-                    }
+                if nonnegative_index_direct_fn.is_none()
+                    && let Some(pshape) = pshape_fn.as_deref()
+                {
+                    let receiver_provenance =
+                        if ctx.imported_class_sources.contains_key(receiver_class_name) {
+                            "imported_class_metadata"
+                        } else {
+                            "module_local_analysis"
+                        };
+                    ctx.record_lowered_value(
+                        "MethodCall",
+                        None,
+                        "proven_this_method_direct_call",
+                        &LoweredValue::js_value(result.clone()),
+                        None,
+                        None,
+                        None,
+                        false,
+                        false,
+                        vec![
+                            format!("typed_clone={pshape}"),
+                            format!("generic_method={direct_fn}"),
+                            format!("receiver_class={receiver_class_name}"),
+                            format!("method={property}"),
+                            format!("receiver_provenance={receiver_provenance}"),
+                            "this_representation=tagged_js_value_exact_shape".to_string(),
+                            "method_identity_guard=required".to_string(),
+                            "generic_dispatch_fallback=js_native_call_method_by_id".to_string(),
+                        ],
+                    );
                 }
                 result
             }
@@ -2095,4 +2040,59 @@ fn fallback_args_buffer(ctx: &mut FnCtx<'_>, args: &[String]) -> (String, String
         ptr_reg, n, buf_reg
     ));
     (ptr_reg, n.to_string())
+}
+
+#[cfg(test)]
+mod packed_guard_tests {
+    use super::*;
+
+    /// Anti-drift gate for the runtime fields packed into the i32 load at
+    /// `obj - 8`. Keep this alongside the emitter so a flag move changes a
+    /// failing test instead of silently weakening a generated guard.
+    #[test]
+    fn gc_header_mask_preserves_the_direct_method_contract() {
+        let obj_type_mask = 0x0000_00ffu32;
+        let forwarded = u32::from(0x80u8) << 8;
+        let has_descriptors = 0x0800u32 << 16;
+        let method_mask = obj_type_mask | forwarded;
+        let field_mask = method_mask | has_descriptors;
+        let expected = u32::from(2u8);
+
+        assert_eq!(GC_OBJECT_METHOD_GUARD_MASK_I32, method_mask.to_string());
+        assert_eq!(GC_OBJECT_FIELD_GUARD_MASK_I32, field_mask.to_string());
+        for mask in [method_mask, field_mask] {
+            assert_eq!(expected & mask, expected);
+            assert_ne!((expected | forwarded) & mask, expected);
+            assert_ne!((expected ^ 1) & mask, expected);
+        }
+        // An attribute on some key is a shape fact the method word already
+        // answers; a raw field store still needs the header filter.
+        assert_eq!((expected | has_descriptors) & method_mask, expected);
+        assert_ne!((expected | has_descriptors) & field_mask, expected);
+    }
+
+    /// `ObjectHeader::{class_id,parent_class_id}` are adjacent u32 fields.
+    /// Perry's supported native targets are little-endian, so one i64 load
+    /// sees class in the low word and ShapeId in the high word.
+    #[test]
+    fn class_shape_word_uses_the_supported_little_endian_layout() {
+        let class_id = 0x1234_5678u32;
+        let shape_id = 0x89ab_cdefu32;
+        let mut bytes = [0u8; 8];
+        bytes[..4].copy_from_slice(&class_id.to_le_bytes());
+        bytes[4..].copy_from_slice(&shape_id.to_le_bytes());
+        assert_eq!(
+            u64::from_le_bytes(bytes),
+            (u64::from(shape_id) << 32) | u64::from(class_id)
+        );
+
+        for triple in [
+            "aarch64-apple-darwin",
+            "x86_64-unknown-linux-gnu",
+            "aarch64-linux-android",
+            "x86_64-pc-windows-msvc",
+        ] {
+            assert!(!triple.starts_with("s390") && !triple.starts_with("powerpc64-"));
+        }
+    }
 }

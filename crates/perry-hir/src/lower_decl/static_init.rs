@@ -45,15 +45,15 @@ pub(crate) fn computed_field_key_initializers_with_order(
                     field_idx += 1;
                     field
                 };
-                if let Some(field) = field {
-                    if let Some(key) = field.key_expr.as_ref() {
-                        result.push((
-                            source_order,
-                            field.name.clone(),
-                            to_property_key(key.clone(), field.byte_offset),
-                            field.byte_offset,
-                        ));
-                    }
+                if let Some(field) = field
+                    && let Some(key) = field.key_expr.as_ref()
+                {
+                    result.push((
+                        source_order,
+                        field.name.clone(),
+                        to_property_key(key.clone(), field.byte_offset),
+                        field.byte_offset,
+                    ));
                 }
             }
             ast::ClassMember::PrivateProp(prop) => {

@@ -866,10 +866,10 @@ impl<'a> Gen<'a> {
     pub(crate) fn enum_key_subject(&mut self, fx: &Fx, index: &Expr) -> NodeId {
         if let (Expr::LocalGet(id), Some(&(mi, key, _, Some(subject)))) =
             (index, self.for_in_key.last())
+            && mi == fx.module
+            && key == *id
         {
-            if mi == fx.module && key == *id {
-                return self.local(mi, subject);
-            }
+            return self.local(mi, subject);
         }
         let src = self
             .enum_subjects(fx.module, index)
@@ -1369,7 +1369,7 @@ impl<'a> Gen<'a> {
             init: self.init_of(mi),
             globals: self
                 .globals_of(mi)
-                .into_iter()
+                .iter()
                 .filter_map(|g| g.init.as_ref())
                 .collect(),
         }

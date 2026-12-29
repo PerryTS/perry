@@ -88,10 +88,10 @@ pub fn create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
 pub extern "C" fn set_body(window_handle: i64, widget_handle: i64) {
     WINDOWS.with(|w| {
         let windows = w.borrow();
-        if let Some(entry) = window_entry(&windows, window_handle) {
-            if let Some(view) = crate::widgets::get_widget(widget_handle) {
-                entry.window.setContentView(Some(&view));
-            }
+        if let Some(entry) = window_entry(&windows, window_handle)
+            && let Some(view) = crate::widgets::get_widget(widget_handle)
+        {
+            entry.window.setContentView(Some(&view));
         }
     });
 }

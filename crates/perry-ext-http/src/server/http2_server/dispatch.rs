@@ -87,10 +87,10 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_method(
             }
             "ref" | "unref" => undef,
             "setLocalWindowSize" => {
-                if let Some(window_size) = args.first().and_then(|v| numeric_value(*v)) {
-                    if let Some(session) = get_handle_mut::<Http2SessionHandle>(handle) {
-                        session.local_window_size = window_size as i64;
-                    }
+                if let Some(window_size) = args.first().and_then(|v| numeric_value(*v))
+                    && let Some(session) = get_handle_mut::<Http2SessionHandle>(handle)
+                {
+                    session.local_window_size = window_size as i64;
                 }
                 undef
             }

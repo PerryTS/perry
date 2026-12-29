@@ -447,11 +447,11 @@ impl Classification {
                 break;
             }
             let mut why = self.reason[m][n].as_deref().unwrap_or("?").to_owned();
-            if why.starts_with("indirect") {
-                if let Some(site) = g.nodes[n].sites.first() {
-                    why.push_str(" @");
-                    why.push_str(site);
-                }
+            if why.starts_with("indirect")
+                && let Some(site) = g.nodes[n].sites.first()
+            {
+                why.push_str(" @");
+                why.push_str(site);
             }
             out.push(format!(
                 "{why:>28}  {}",
@@ -608,14 +608,14 @@ fn classify_inner(
             }
         }
         for e in &n.externs {
-            if !extern_ok.contains(e) {
-                if let Some(r) = match_any(
+            if !extern_ok.contains(e)
+                && let Some(r) = match_any(
                     &ext_rules,
                     &[e.as_str(), g.dem.get(e).unwrap_or(e).as_str()],
-                ) {
-                    extern_ok.insert(e.clone());
-                    *hits.entry(r.line).or_default() += 1;
-                }
+                )
+            {
+                extern_ok.insert(e.clone());
+                *hits.entry(r.line).or_default() += 1;
             }
         }
     }
@@ -630,7 +630,7 @@ fn classify_inner(
                 .map(|t| (r.line, matching_nodes(g, &spell, t)))
         })
         .collect();
-    for &(&i, ref rule) in &ordered {
+    for &(&i, rule) in &ordered {
         if let Some(targets) = target_matches.get(&rule.line) {
             if targets.is_empty() {
                 bail!(

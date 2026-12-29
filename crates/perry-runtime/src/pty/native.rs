@@ -215,7 +215,7 @@ pub(crate) fn resize_pty(master: RawFd, cols: u16, rows: u16) -> bool {
 /// PTY creation, which is the useful Bun.Terminal contract for reusable
 /// terminals.
 pub(crate) fn set_raw_mode(master: RawFd, enabled: bool) -> bool {
-    let mut term = if enabled {
+    let term = if enabled {
         let mut current: libc::termios = unsafe { std::mem::zeroed() };
         if unsafe { libc::tcgetattr(master, &mut current) } != 0 {
             return false;
@@ -225,7 +225,7 @@ pub(crate) fn set_raw_mode(master: RawFd, enabled: bool) -> bool {
     } else {
         sane_termios()
     };
-    unsafe { libc::tcsetattr(master, libc::TCSANOW, &mut term) == 0 }
+    unsafe { libc::tcsetattr(master, libc::TCSANOW, &term) == 0 }
 }
 
 /// `kill(2)` — deliver `signo` to `pid`.

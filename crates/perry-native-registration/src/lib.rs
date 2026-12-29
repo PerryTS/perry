@@ -287,10 +287,10 @@ impl NativeRegistrationRegistry {
             return Err(NativeRegistrationError::InvalidId);
         }
         let mut state = self.lock();
-        if let Some(slot) = state.slots.get(&id) {
-            if slot.phase != Phase::Reusable || !slot.unleased() {
-                return Err(NativeRegistrationError::Occupied);
-            }
+        if let Some(slot) = state.slots.get(&id)
+            && (slot.phase != Phase::Reusable || !slot.unleased())
+        {
+            return Err(NativeRegistrationError::Occupied);
         }
         let serial = issue_serial(&NEXT_SERIAL)?;
         if let Some(pos) = state.free.iter().position(|entry| *entry == id) {

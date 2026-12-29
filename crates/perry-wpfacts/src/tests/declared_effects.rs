@@ -121,7 +121,7 @@ fn stores_rest_into_the_receivers_elements() {
     let w = sites(&pf, "w");
     assert!(
         w.iter()
-            .all(|s| s.receivers.contains(&"t.ts:Q".to_string())),
+            .all(|s| s.receivers.iter().any(|i: &String| i == "t.ts:Q")),
         "{}",
         pf.dump_text()
     );

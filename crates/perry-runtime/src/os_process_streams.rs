@@ -1514,10 +1514,10 @@ extern "C" fn process_stdin_read(
     if bytes.is_empty() {
         // EOF with an incomplete sequence still held: Node's last `read()`
         // yields the decoder's flush rather than `null` (#9490).
-        if STDIN_EOF_SEEN.load(std::sync::atomic::Ordering::Acquire) {
-            if let Some(flushed) = stdin_encoding_flush_jsvalue() {
-                return flushed;
-            }
+        if STDIN_EOF_SEEN.load(std::sync::atomic::Ordering::Acquire)
+            && let Some(flushed) = stdin_encoding_flush_jsvalue()
+        {
+            return flushed;
         }
         return f64::from_bits(crate::value::TAG_NULL);
     }
@@ -1700,14 +1700,12 @@ fn maybe_fire_stdin_end() {
         .lock()
         .map(|l| !l.is_empty())
         .unwrap_or(false);
-    if has_data_listener {
-        if let Some(flushed) = stdin_encoding_flush_jsvalue() {
-            let flush_scope = crate::gc::RuntimeHandleScope::new();
-            let flush_handle = flush_scope.root_nanbox_f64(flushed);
-            emit_stdin_listeners(&STDIN_DATA_LISTENERS, |closure, this| {
-                crate::closure::js_closure_call1(closure, this, flush_handle.get_nanbox_f64());
-            });
-        }
+    if has_data_listener && let Some(flushed) = stdin_encoding_flush_jsvalue() {
+        let flush_scope = crate::gc::RuntimeHandleScope::new();
+        let flush_handle = flush_scope.root_nanbox_f64(flushed);
+        emit_stdin_listeners(&STDIN_DATA_LISTENERS, |closure, this| {
+            crate::closure::js_closure_call1(closure, this, flush_handle.get_nanbox_f64());
+        });
     }
     let has_end_listener = STDIN_END_LISTENERS
         .lock()
@@ -1941,11 +1939,11 @@ pub(crate) fn write_through_stream_override(fd: u8, text: impl FnOnce() -> Strin
 pub extern "C" fn js_process_stdout() -> f64 {
     use crate::value::JSValue;
     #[cfg(test)]
-    if STDOUT_STREAM_SINGLETON.with(|slot| *slot.borrow() == 0) {
-        if let Some(hook) = BIRTH_TEST_HOOK.with(std::cell::Cell::get) {
-            // Test seam: a collection at the start of the stdout birth.
-            hook();
-        }
+    if STDOUT_STREAM_SINGLETON.with(|slot| *slot.borrow() == 0)
+        && let Some(hook) = BIRTH_TEST_HOOK.with(std::cell::Cell::get)
+    {
+        // Test seam: a collection at the start of the stdout birth.
+        hook();
     }
     let obj = STDOUT_STREAM_SINGLETON.with(|slot| {
         let mut slot = slot.borrow_mut();

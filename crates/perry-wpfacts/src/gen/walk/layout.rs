@@ -129,13 +129,12 @@ impl<'a> Gen<'a> {
             }
             if let (Some(ph), perry_hir::ClassFieldOrigin::ConstructorStore, false) =
                 (phase.as_ref(), f.origin, f.is_private)
+                && let Some(at) = ph.assigned_order.iter().position(|k| *k == f.name)
             {
-                if let Some(at) = ph.assigned_order.iter().position(|k| *k == f.name) {
-                    for k in &ph.assigned_order[..at] {
-                        if !field_names.contains(k.as_str()) {
-                            let a = self.m.atom(k);
-                            push_unique(&mut keys, a);
-                        }
+                for k in &ph.assigned_order[..at] {
+                    if !field_names.contains(k.as_str()) {
+                        let a = self.m.atom(k);
+                        push_unique(&mut keys, a);
                     }
                 }
             }
@@ -329,10 +328,10 @@ impl<'a> Gen<'a> {
                 if !named.insert(k.to_string()) {
                     continue;
                 }
-                if let Some(&f) = callees.get(k) {
-                    if !own_keys.contains(k) {
-                        out.insert(k.to_string(), f);
-                    }
+                if let Some(&f) = callees.get(k)
+                    && !own_keys.contains(k)
+                {
+                    out.insert(k.to_string(), f);
                 }
             }
             // Past `tm` only through parents whose construction is known.
@@ -392,13 +391,12 @@ impl<'a> Gen<'a> {
                     continue;
                 }
                 let mut ss = c.proto_setters().filter(|(n, _)| n == k);
-                if let (Some((_, f)), None) = (ss.next(), ss.next()) {
-                    if !c.methods.iter().any(|m| m.name == k)
-                        && !c.fields.iter().any(|x| x.name == k)
-                        && !crate::ctor_phase::has_return(&f.body)
-                    {
-                        out.insert(k.to_string(), f);
-                    }
+                if let (Some((_, f)), None) = (ss.next(), ss.next())
+                    && !c.methods.iter().any(|m| m.name == k)
+                    && !c.fields.iter().any(|x| x.name == k)
+                    && !crate::ctor_phase::has_return(&f.body)
+                {
+                    out.insert(k.to_string(), f);
                 }
             }
             if self.m.tmpls[t as usize].native_parent.is_some() {
@@ -503,7 +501,7 @@ impl<'a> Gen<'a> {
     /// Whether `tm`'s constructor or one up its chain leaks `this`
     /// (published as `ClassContract::ctor_leaks`).
     pub(crate) fn chain_leaks(&self, tm: TmplId) -> bool {
-        self.ctor_phase.get(&tm).map_or(true, |ph| ph.leaks) || self.parent_chain_leaks(tm)
+        self.ctor_phase.get(&tm).is_none_or(|ph| ph.leaks) || self.parent_chain_leaks(tm)
     }
 
     /// Whether `tm`'s constructor, or one up its chain, may return an object
@@ -517,10 +515,10 @@ impl<'a> Gen<'a> {
         }
         let mut cur = Some(tm);
         while let Some(c) = cur {
-            if let Some(f) = self.m.tmpls[c as usize].ctor {
-                if self.m.ctor_returns_object(f) {
-                    return true;
-                }
+            if let Some(f) = self.m.tmpls[c as usize].ctor
+                && self.m.ctor_returns_object(f)
+            {
+                return true;
             }
             cur = self.m.tmpls[c as usize].parent;
         }

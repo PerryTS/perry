@@ -157,17 +157,13 @@ impl Visit for ComputedRequires {
     }
 
     fn visit_call_expr(&mut self, call: &ast::CallExpr) {
-        if let ast::Callee::Expr(callee) = &call.callee {
-            if matches!(callee.as_ref(), ast::Expr::Ident(name) if self.is_require(name.sym.as_ref()))
-            {
-                if let Some(arg) = call.args.first() {
-                    if arg.spread.is_some()
-                        || !matches!(arg.expr.as_ref(), ast::Expr::Lit(ast::Lit::Str(_)))
-                    {
-                        self.offsets.push(call.span.lo.0.saturating_sub(1) as usize);
-                    }
-                }
-            }
+        if let ast::Callee::Expr(callee) = &call.callee
+            && matches!(callee.as_ref(), ast::Expr::Ident(name) if self.is_require(name.sym.as_ref()))
+            && let Some(arg) = call.args.first()
+            && (arg.spread.is_some()
+                || !matches!(arg.expr.as_ref(), ast::Expr::Lit(ast::Lit::Str(_))))
+        {
+            self.offsets.push(call.span.lo.0.saturating_sub(1) as usize);
         }
         call.visit_children_with(self);
     }

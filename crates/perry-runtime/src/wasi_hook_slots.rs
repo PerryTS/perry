@@ -2,10 +2,10 @@
 use crate::feature_hooks::Hook;
 use crate::object::ObjectHeader;
 static ATTACH_WASI_CONSTRUCTOR_PROTOTYPE: Hook<fn(f64) -> ()> = Hook::empty();
-pub(crate) fn attach_wasi_constructor_prototype(constructor_value: f64) -> () {
+pub(crate) fn attach_wasi_constructor_prototype(constructor_value: f64) {
     ATTACH_WASI_CONSTRUCTOR_PROTOTYPE
         .get()
-        .map_or_else(|| (), |run| run(constructor_value))
+        .map_or((), |run| run(constructor_value))
 }
 static CALL_IMPORT: Hook<fn(f64, &[u8], &[u64], &[u8]) -> Option<i32>> = Hook::empty();
 pub(crate) fn call_import(
@@ -16,35 +16,29 @@ pub(crate) fn call_import(
 ) -> Option<i32> {
     CALL_IMPORT
         .get()
-        .map_or_else(|| None, |run| run(callback, kinds, args, results))
+        .and_then(|run| run(callback, kinds, args, results))
 }
 static EMIT_WASI_STATIC_WARNING: Hook<fn() -> ()> = Hook::empty();
-pub(crate) fn emit_wasi_static_warning() -> () {
-    EMIT_WASI_STATIC_WARNING
-        .get()
-        .map_or_else(|| (), |run| run())
+pub(crate) fn emit_wasi_static_warning() {
+    EMIT_WASI_STATIC_WARNING.get().map_or((), |run| run())
 }
 static ENSURE_WASI_PROTOTYPE_FOR_SUBCLASS: Hook<fn() -> ()> = Hook::empty();
-pub(crate) fn ensure_wasi_prototype_for_subclass() -> () {
+pub(crate) fn ensure_wasi_prototype_for_subclass() {
     ENSURE_WASI_PROTOTYPE_FOR_SUBCLASS
         .get()
-        .map_or_else(|| (), |run| run())
+        .map_or((), |run| run())
 }
 static IS_EXIT_MARKER: Hook<fn(f64) -> bool> = Hook::empty();
 pub(crate) fn is_exit_marker(value: f64) -> bool {
-    IS_EXIT_MARKER.get().map_or_else(|| false, |run| run(value))
+    IS_EXIT_MARKER.get().is_some_and(|run| run(value))
 }
 static IS_WASI_IMPORT_OBJECT: Hook<fn(*const ObjectHeader) -> bool> = Hook::empty();
 pub(crate) fn is_wasi_import_object(obj: *const ObjectHeader) -> bool {
-    IS_WASI_IMPORT_OBJECT
-        .get()
-        .map_or_else(|| false, |run| run(obj))
+    IS_WASI_IMPORT_OBJECT.get().is_some_and(|run| run(obj))
 }
 static IS_WASI_INSTANCE: Hook<fn(f64) -> bool> = Hook::empty();
 pub(crate) fn is_wasi_instance(value: f64) -> bool {
-    IS_WASI_INSTANCE
-        .get()
-        .map_or_else(|| false, |run| run(value))
+    IS_WASI_INSTANCE.get().is_some_and(|run| run(value))
 }
 static JS_WASI_CONSTRUCTOR_CALL: Hook<extern "C" fn(f64) -> f64> = Hook::empty();
 pub(crate) fn js_wasi_constructor_call(_options: f64) -> f64 {
@@ -54,10 +48,10 @@ pub(crate) fn js_wasi_constructor_call(_options: f64) -> f64 {
     )
 }
 static JS_WASI_INIT_SUBCLASS: Hook<unsafe fn(f64, f64) -> ()> = Hook::empty();
-pub(crate) unsafe fn js_wasi_init_subclass(this_box: f64, options: f64) -> () {
+pub(crate) unsafe fn js_wasi_init_subclass(this_box: f64, options: f64) {
     JS_WASI_INIT_SUBCLASS
         .get()
-        .map_or_else(|| (), |run| unsafe { run(this_box, options) })
+        .map_or((), |run| unsafe { run(this_box, options) })
 }
 static JS_WASI_NEW: Hook<extern "C" fn(f64) -> f64> = Hook::empty();
 pub(crate) fn js_wasi_new(options: f64) -> f64 {
@@ -68,7 +62,7 @@ pub(crate) fn js_wasi_new(options: f64) -> f64 {
 }
 static PENDING_EXIT_CODE: Hook<fn() -> Option<i32>> = Hook::empty();
 pub(crate) fn pending_exit_code() -> Option<i32> {
-    PENDING_EXIT_CODE.get().map_or_else(|| None, |run| run())
+    PENDING_EXIT_CODE.get().and_then(|run| run())
 }
 pub(crate) fn install() {
     crate::perry_install_once!({

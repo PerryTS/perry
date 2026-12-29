@@ -20,10 +20,10 @@ fn reference(name: String) -> Value {
 fn key(ts: &[Token<'_>]) -> Result<(String, bool), String> {
     if ts.first().is_some_and(|t| t.text == "[") && ts.last().is_some_and(|t| t.text == "]") {
         let inner = &ts[1..ts.len() - 1];
-        if inner.len() == 1 {
-            if let Some(s) = &inner[0].string {
-                return Ok((s.clone(), true));
-            }
+        if inner.len() == 1
+            && let Some(s) = &inner[0].string
+        {
+            return Ok((s.clone(), true));
         }
         let text = info::text(inner);
         return text
@@ -40,10 +40,11 @@ fn key(ts: &[Token<'_>]) -> Result<(String, bool), String> {
     ))
 }
 fn target(owner: &str, key: &str, symbol: bool) -> String {
-    if !symbol && key == "constructor" {
-        if let Some(owner) = owner.strip_suffix(".prototype") {
-            return owner.into();
-        }
+    if !symbol
+        && key == "constructor"
+        && let Some(owner) = owner.strip_suffix(".prototype")
+    {
+        return owner.into();
     }
     if symbol {
         format!("{owner}[{}]", string(key).encode())
@@ -561,29 +562,27 @@ pub(super) fn birth_at(
         return Err("omit derived never_move".into());
     }
     let mut typed_array_prototype = false;
-    if factory {
-        if let Some(owner) = name.strip_suffix(".prototype") {
-            let families = super::families::read(include_str!(
-                "../../perry-runtime/src/object/global_this_tables.rs"
-            ))?;
-            if families
-                .get(owner)
-                .and_then(|family| family.get("instance_identity"))
-                .and_then(Value::string)
-                .is_some_and(|identity| {
-                    identity.starts_with("BuiltinInstanceIdentity::Class(crate::typedarray::")
-                })
+    if factory && let Some(owner) = name.strip_suffix(".prototype") {
+        let families = super::families::read(include_str!(
+            "../../perry-runtime/src/object/global_this_tables.rs"
+        ))?;
+        if families
+            .get(owner)
+            .and_then(|family| family.get("instance_identity"))
+            .and_then(Value::string)
+            .is_some_and(|identity| {
+                identity.starts_with("BuiltinInstanceIdentity::Class(crate::typedarray::")
+            })
+        {
+            if !include_str!("../../perry-runtime/src/object/global_this/populate.rs")
+                .contains("(*gc)._reserved |= crate::gc::OBJ_FLAG_TYPED_ARRAY_PROTO;")
             {
-                if !include_str!("../../perry-runtime/src/object/global_this/populate.rs")
-                    .contains("(*gc)._reserved |= crate::gc::OBJ_FLAG_TYPED_ARRAY_PROTO;")
-                {
-                    return Err(
-                        "typed-array prototype birth no longer declares its runtime classification"
-                            .into(),
-                    );
-                }
-                typed_array_prototype = true;
+                return Err(
+                    "typed-array prototype birth no longer declares its runtime classification"
+                        .into(),
+                );
             }
+            typed_array_prototype = true;
         }
     }
     let object_birth = ObjectBirth {

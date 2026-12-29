@@ -363,10 +363,10 @@ pub(crate) fn str_operand_handle_tag_dispatched(
     use crate::nanbox::POINTER_MASK_I64;
     // A literal: the pool's heap string of its text, whose value may be its
     // inline string (the same text). One load, no call.
-    if let Expr::String(s) = object {
-        if crate::expr::short_string::canonical_literal(s).is_some() {
-            return crate::expr::short_string::literal_pool_handle(ctx, s);
-        }
+    if let Expr::String(s) = object
+        && crate::expr::short_string::canonical_literal(s).is_some()
+    {
+        return crate::expr::short_string::literal_pool_handle(ctx, s);
     }
     if crate::expr::static_string_lowering_enabled() && proven_heap_string_operand(ctx, object) {
         let bits = ctx.block().bitcast_double_to_i64(recv_box);
@@ -745,20 +745,21 @@ fn coerce_concat_body(
         // and UTF-16 length go to the runtime as constants, so the call skips
         // the prefix validation, ASCII scan and header reads (JST slice 3).
         // Same answers and the same memo consultation as the fused call below.
-        if let Expr::String(prefix) = left {
-            if !prefix.is_empty() && prefix.is_ascii() && prefix.len() < (1 << 31) {
-                if let Some(literal) = chain_literal_part(ctx, left) {
-                    return Ok(ctx.block().call(
-                        DOUBLE,
-                        "js_string_concat_lit_value_box",
-                        &[
-                            (I64, &literal_address_operand(&literal)),
-                            (I64, &literal_value_meta_operand(&literal)),
-                            (DOUBLE, r_box),
-                        ],
-                    ));
-                }
-            }
+        if let Expr::String(prefix) = left
+            && !prefix.is_empty()
+            && prefix.is_ascii()
+            && prefix.len() < (1 << 31)
+            && let Some(literal) = chain_literal_part(ctx, left)
+        {
+            return Ok(ctx.block().call(
+                DOUBLE,
+                "js_string_concat_lit_value_box",
+                &[
+                    (I64, &literal_address_operand(&literal)),
+                    (I64, &literal_value_meta_operand(&literal)),
+                    (DOUBLE, r_box),
+                ],
+            ));
         }
         // Issue #214: SSO-safe unbox; repsel Phase 3a: inline `bitcast+and`
         // for proven-heap operands (string literals — the `"user_" + i`
@@ -1246,11 +1247,11 @@ pub(crate) fn lower_string_concat_chain(ctx: &mut FnCtx<'_>, parts: &[&Expr]) ->
                             emit_symbol_check_tested(ctx, &value);
                         }
                     }
-                } else if i > 1 {
-                    if let (true, Some(root)) = (may_be_symbol[i], converted[i]) {
-                        let value = group.reread_emitted(ctx, root);
-                        emit_symbol_check_tested(ctx, &value);
-                    }
+                } else if i > 1
+                    && let (true, Some(root)) = (may_be_symbol[i], converted[i])
+                {
+                    let value = group.reread_emitted(ctx, root);
+                    emit_symbol_check_tested(ctx, &value);
                 }
             }
             let mut lowered = Vec::with_capacity(parts.len());

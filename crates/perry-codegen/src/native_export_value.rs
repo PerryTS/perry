@@ -96,16 +96,15 @@ pub(crate) fn prepare(
             _ => {}
         }
     }
-    if export != "default" {
-        if let Some(symbol) =
+    if export != "default"
+        && let Some(symbol) =
             perry_dispatch::native_submodule_exports::export_value_symbol(source, export)
-        {
-            return Some(PreparedExport::Callable {
-                symbol: symbol.to_string(),
-                observe: if observe_writes { "1" } else { "0" },
-                install: None,
-            });
-        }
+    {
+        return Some(PreparedExport::Callable {
+            symbol: symbol.to_string(),
+            observe: if observe_writes { "1" } else { "0" },
+            install: None,
+        });
     }
     let callable_source = match source.strip_prefix("node:").unwrap_or(source) {
         "util/types" => "util.types",

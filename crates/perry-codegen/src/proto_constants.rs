@@ -291,7 +291,7 @@ pub(crate) fn heritage_is_unrelinked(ctx: &crate::expr::FnCtx<'_>, class_id: u32
     // it receives even when no compiled module names setPrototypeOf.
     #[cfg(test)]
     {
-        return with_census(|c| !c.relink && !c.dynamic_write && !c.dynamic_code).unwrap_or(false);
+        with_census(|c| !c.relink && !c.dynamic_write && !c.dynamic_code).unwrap_or(false)
     }
     #[cfg(not(test))]
     false

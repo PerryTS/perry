@@ -112,7 +112,7 @@ pub(crate) fn nesting_depth_exceeds(bytes: &[u8], limit: usize) -> bool {
             } else {
                 let mut brackets = opens | closes;
                 while brackets != 0 {
-                    let first = brackets & brackets.wrapping_neg();
+                    let first = brackets.isolate_lowest_one();
                     brackets ^= first;
                     if opens & first != 0 {
                         depth += 1;
@@ -222,7 +222,7 @@ mod tests {
                 bytes.fill(b'x');
                 assert!(!contains_open_container(bytes));
                 for position in 0..len {
-                    for opening in [b'[', b'{'] {
+                    for opening in *b"[{" {
                         bytes[position] = opening;
                         assert!(
                             contains_open_container(bytes),

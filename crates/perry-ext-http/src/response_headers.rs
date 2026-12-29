@@ -188,12 +188,12 @@ pub(crate) fn preserve_wire_header_names(headers: &mut [turnloop_http::http1::He
         if matches!(line.first(), Some(b' ' | b'\t')) {
             continue;
         }
-        if let Some(colon) = line.iter().position(|b| *b == b':') {
-            if let Some(header) = parsed.next() {
-                let name = String::from_utf8_lossy(&line[..colon]);
-                header.name.clear();
-                header.name.push_str(&name);
-            }
+        if let Some(colon) = line.iter().position(|b| *b == b':')
+            && let Some(header) = parsed.next()
+        {
+            let name = String::from_utf8_lossy(&line[..colon]);
+            header.name.clear();
+            header.name.push_str(&name);
         }
     }
 }

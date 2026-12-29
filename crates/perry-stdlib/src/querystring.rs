@@ -300,10 +300,10 @@ pub unsafe extern "C" fn js_querystring_parse(
     };
     let mut parsed = 0usize;
     for pair in pairs {
-        if let Some(limit) = max_keys {
-            if parsed >= limit {
-                break;
-            }
+        if let Some(limit) = max_keys
+            && parsed >= limit
+        {
+            break;
         }
         if pair.is_empty() {
             continue;

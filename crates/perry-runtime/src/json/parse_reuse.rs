@@ -162,8 +162,8 @@ pub(crate) unsafe fn remember_parse_object_template(
     result: JSValue,
 ) {
     if source.is_null()
-        || source_len < PARSE_OBJECT_TEMPLATE_MIN_SOURCE_BYTES
-        || source_len > PARSE_OBJECT_TEMPLATE_MAX_SOURCE_BYTES
+        || !(PARSE_OBJECT_TEMPLATE_MIN_SOURCE_BYTES..=PARSE_OBJECT_TEMPLATE_MAX_SOURCE_BYTES)
+            .contains(&source_len)
         || !result.is_pointer()
     {
         return;
@@ -214,8 +214,8 @@ pub(crate) unsafe fn try_reuse_parse_object_template(
     source_len: usize,
 ) -> Option<JSValue> {
     if source.is_null()
-        || source_len < PARSE_OBJECT_TEMPLATE_MIN_SOURCE_BYTES
-        || source_len > PARSE_OBJECT_TEMPLATE_MAX_SOURCE_BYTES
+        || !(PARSE_OBJECT_TEMPLATE_MIN_SOURCE_BYTES..=PARSE_OBJECT_TEMPLATE_MAX_SOURCE_BYTES)
+            .contains(&source_len)
     {
         return None;
     }

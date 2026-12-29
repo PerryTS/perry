@@ -72,10 +72,10 @@ impl Target {
         }
     }
     pub(super) fn shutdown(self) {
-        if let Some(socket) = self.socket() {
-            if net::shutdown(socket.value(), 0).is_err() {
-                net::destroy(socket.value());
-            }
+        if let Some(socket) = self.socket()
+            && net::shutdown(socket.value(), 0).is_err()
+        {
+            net::destroy(socket.value());
         }
     }
 }

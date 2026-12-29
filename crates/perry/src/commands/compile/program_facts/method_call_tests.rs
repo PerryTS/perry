@@ -75,10 +75,9 @@ fn method_call_publication_refuses_an_ineligible_twin() {
             byte_offset,
             ..
         } = e
+            && property == "m"
         {
-            if property == "m" {
-                *byte_offset = offset;
-            }
+            *byte_offset = offset;
         }
         perry_hir::walker::walk_expr_children_mut(e, &mut |e| same_offset(e, offset));
     }

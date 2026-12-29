@@ -1234,19 +1234,20 @@ fn swift_color_expr(color: &str) -> String {
         "clear" => "Color.clear".to_string(),
         _ => {
             // Try hex color
-            if color.starts_with('#') && color.len() == 7 {
-                if let (Ok(r), Ok(g), Ok(b)) = (
+            if color.starts_with('#')
+                && color.len() == 7
+                && let (Ok(r), Ok(g), Ok(b)) = (
                     u8::from_str_radix(&color[1..3], 16),
                     u8::from_str_radix(&color[3..5], 16),
                     u8::from_str_radix(&color[5..7], 16),
-                ) {
-                    return format!(
-                        "Color(red: {:.3}, green: {:.3}, blue: {:.3})",
-                        r as f64 / 255.0,
-                        g as f64 / 255.0,
-                        b as f64 / 255.0
-                    );
-                }
+                )
+            {
+                return format!(
+                    "Color(red: {:.3}, green: {:.3}, blue: {:.3})",
+                    r as f64 / 255.0,
+                    g as f64 / 255.0,
+                    b as f64 / 255.0
+                );
             }
             format!("Color.{}", color)
         }

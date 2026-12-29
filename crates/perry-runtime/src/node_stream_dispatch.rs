@@ -38,15 +38,15 @@ pub(super) fn build_object(methods: &[(&str, StubFn)], shape_id: u32) -> *mut Ob
 
     let mut on_method: Option<crate::gc::RuntimeHandle<'_>> = None;
     for (i, (name, func)) in methods.iter().enumerate() {
-        if *name == "addListener" {
-            if let Some(on_method) = on_method {
-                obj.with_mut_ptr(|obj| {
-                    on_method.with_const_ptr(|closure| {
-                        js_object_set_field(obj, i as u32, JSValue::pointer(closure))
-                    })
-                });
-                continue;
-            }
+        if *name == "addListener"
+            && let Some(on_method) = on_method
+        {
+            obj.with_mut_ptr(|obj| {
+                on_method.with_const_ptr(|closure| {
+                    js_object_set_field(obj, i as u32, JSValue::pointer(closure))
+                })
+            });
+            continue;
         }
         let closure = scope.root_raw_mut_ptr(js_closure_alloc(*func, 1));
         // Reuse `set_capture_ptr` (i64 payload). We only need 64 bits

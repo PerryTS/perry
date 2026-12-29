@@ -76,7 +76,7 @@ pub(super) fn parse_keypress(chunk: &[u8]) -> Option<(String, bool, bool, bool, 
             b'0'..=b'9' => ((b as char).to_string(), false),
             _ => (seq.clone(), false),
         };
-        let shift = matches!(b, b'A'..=b'Z');
+        let shift = b.is_ascii_uppercase();
         return Some((name, ctrl, shift, false, seq));
     }
     // Anything else — surface the raw sequence with `name == sequence`.
@@ -234,11 +234,11 @@ fn coalesce_escape_sequences(raw: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
             EscState::Invalid => out.extend(acc.drain(..).map(|b| vec![b])),
         }
     }
-    if !acc.is_empty() {
-        if let Ok(mut p) = PENDING_ESCAPE.lock() {
-            *p = acc;
-            arm_escape_timeout();
-        }
+    if !acc.is_empty()
+        && let Ok(mut p) = PENDING_ESCAPE.lock()
+    {
+        *p = acc;
+        arm_escape_timeout();
     }
     out
 }
@@ -295,10 +295,10 @@ fn route_pending_stdin_input() -> bool {
             }
         }
 
-        if !raw_chunks.is_empty() {
-            if let Ok(mut queue) = PENDING_DATA.lock() {
-                queue.append(&mut raw_chunks);
-            }
+        if !raw_chunks.is_empty()
+            && let Ok(mut queue) = PENDING_DATA.lock()
+        {
+            queue.append(&mut raw_chunks);
         }
         // One cooked `'data'` chunk per physical read, preserving #9489's Node
         // chunking while leaving line splitting to the readline consumer.
@@ -318,24 +318,21 @@ fn route_pending_stdin_input() -> bool {
     // producer may publish it while this pump is still classifying an earlier
     // snapshot, so flush only when no later block remains in PENDING_INPUT.
     let eof_drained = stdin_eof_input_drained();
-    if eof_drained {
-        if !line_buf.is_empty() {
-            if (STDIN_DATA_FLOWING.load(Ordering::Acquire)
-                || STDIN_PULL_MODE.load(Ordering::Acquire))
-                && !RAW_MODE.load(Ordering::Acquire)
-            {
-                if let Ok(mut queue) = PENDING_DATA.lock() {
-                    queue.push(std::mem::take(&mut *line_buf));
-                }
-            } else if !RAW_MODE.load(Ordering::Acquire) {
-                if line_buf.last() == Some(&b'\r') {
-                    line_buf.pop();
-                }
-                let line = String::from_utf8_lossy(&line_buf).into_owned();
-                line_buf.clear();
-                if let Ok(mut queue) = PENDING_LINES.lock() {
-                    queue.push((line, false));
-                }
+    if eof_drained && !line_buf.is_empty() {
+        if (STDIN_DATA_FLOWING.load(Ordering::Acquire) || STDIN_PULL_MODE.load(Ordering::Acquire))
+            && !RAW_MODE.load(Ordering::Acquire)
+        {
+            if let Ok(mut queue) = PENDING_DATA.lock() {
+                queue.push(std::mem::take(&mut *line_buf));
+            }
+        } else if !RAW_MODE.load(Ordering::Acquire) {
+            if line_buf.last() == Some(&b'\r') {
+                line_buf.pop();
+            }
+            let line = String::from_utf8_lossy(&line_buf).into_owned();
+            line_buf.clear();
+            if let Ok(mut queue) = PENDING_LINES.lock() {
+                queue.push((line, false));
             }
         }
     }

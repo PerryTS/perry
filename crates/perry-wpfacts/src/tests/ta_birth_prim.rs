@@ -91,10 +91,10 @@ impl Solved {
     fn owner(&self, name: &str) -> Option<&crate::bindings::IndexedOwner> {
         let mut id = None;
         perry_hir::tdz_check::for_each_stmt_deep(&self.hir.init, &mut |s| {
-            if let perry_hir::Stmt::Let { id: i, name: n, .. } = s {
-                if n == name {
-                    id = Some(*i);
-                }
+            if let perry_hir::Stmt::Let { id: i, name: n, .. } = s
+                && n == name
+            {
+                id = Some(*i);
             }
         });
         let id = id.expect("binding");

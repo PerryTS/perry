@@ -23,7 +23,7 @@ impl Drop for Probe {
 // Once signalled, these tests have only local Wasm tasks and ready channels.
 // Bound scheduler turns so a lost cancellation wakeup fails instead of hanging.
 fn finish_ready<F: std::future::Future>(future: F) -> F::Output {
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     for _ in 0..128 {
         if let Some(result) = block_on(poll_once(future.as_mut())) {
             return result;

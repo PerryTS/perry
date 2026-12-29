@@ -13,6 +13,518 @@ pub(super) struct Parents<'a> {
     reexports: &'a BTreeMap<(String, String), String>,
 }
 
+impl<'a> Parents<'a> {
+    pub fn new(
+        modules: &'a [(&'a str, &'a HirModule)],
+        heritage: &'a [std::sync::Arc<Heritage>],
+        reexports: &'a BTreeMap<(String, String), String>,
+    ) -> Self {
+        let mut graph = Self {
+            modules,
+            paths: modules
+                .iter()
+                .enumerate()
+                .map(|(i, (p, _))| (*p, i))
+                .collect(),
+            owners: HashMap::new(),
+            heritage,
+            writes: HashMap::new(),
+            reexports,
+        };
+        let mut open_require = false;
+        for (i, (_, m)) in modules.iter().enumerate() {
+            for c in &m.classes {
+                graph.owners.insert(c.id, i);
+            }
+            if let Some(syntax) = &m.class_family_syntax {
+                for (source, key) in &syntax.writes {
+                    if source.as_deref() == Some("") {
+                        open_require = true;
+                        continue;
+                    }
+                    let target = match source {
+                        None => Some(i),
+                        Some(source) => graph.target(i, source).ok(),
+                    };
+                    if let Some(target) = target {
+                        *graph.writes.entry((target, key.clone())).or_default() += 1;
+                    }
+                }
+            }
+        }
+        if open_require {
+            for (i, (_, m)) in modules.iter().enumerate() {
+                if m.is_commonjs_wrap() {
+                    graph.writes.insert((i, String::new()), 1);
+                }
+            }
+        }
+        graph
+    }
+
+    fn target(&self, module: usize, source: &str) -> Result<usize, &'static str> {
+        let path = self.modules[module]
+            .1
+            .imports
+            .iter()
+            .find(|i| i.source == source && !i.type_only && !i.runtime_erased)
+            .and_then(|i| i.resolved_path.as_deref())
+            .or_else(|| {
+                self.reexports
+                    .get(&(self.modules[module].0.to_string(), source.to_string()))
+                    .map(String::as_str)
+            });
+        path.and_then(|p| self.paths.get(p))
+            .copied()
+            .ok_or("unresolved-import")
+    }
+
+    fn class(&self, module: usize, name: &str) -> Result<&'a Class, &'static str> {
+        let mut classes = self.modules[module]
+            .1
+            .classes
+            .iter()
+            .filter(|c| c.name == name);
+        let class = classes.next().ok_or("unresolved-class")?;
+        if classes.next().is_some() {
+            return Err("ambiguous-class");
+        }
+        Ok(class)
+    }
+
+    fn exported(
+        &self,
+        module: usize,
+        name: &str,
+        seen: &mut Vec<(usize, String)>,
+    ) -> Result<&'a Class, &'static str> {
+        if seen.len() >= 64 || seen.iter().any(|(m, n)| *m == module && n == name) {
+            return Err("import-cycle");
+        }
+        seen.push((module, name.to_string()));
+        let result = self.exported_inner(module, name, seen);
+        seen.pop();
+        result
+    }
+
+    fn exported_inner(
+        &self,
+        module: usize,
+        name: &str,
+        seen: &mut Vec<(usize, String)>,
+    ) -> Result<&'a Class, &'static str> {
+        let hir = self.modules[module].1;
+        if hir.is_commonjs_wrap() {
+            if self.writes.contains_key(&(module, String::new())) {
+                return Err("cjs-export-whole-or-escape");
+            }
+            if self.writes.get(&(module, name.to_string())).copied() != Some(1) {
+                return Err("cjs-export-reassigned");
+            }
+            let class = hir
+                .class_family_syntax
+                .as_ref()
+                .and_then(|s| s.exports.get(name))
+                .ok_or("cjs-export-not-top-level-class")?;
+            return self.class(module, class);
+        }
+        // Explicit exports take precedence over star exports.
+        for export in &hir.exports {
+            match export {
+                Export::Named { local, exported } if exported == name => {
+                    return self.named(module, local, seen);
+                }
+                Export::ReExport {
+                    source,
+                    imported,
+                    exported,
+                } if exported == name => {
+                    return self.exported(self.target(module, source)?, imported, seen);
+                }
+                _ => {}
+            }
+        }
+        if let Ok(c) = self.class(module, name)
+            && c.is_exported
+        {
+            return Ok(c);
+        }
+        let mut found: Option<&Class> = None;
+        if name != "default" {
+            for export in &hir.exports {
+                if let Export::ExportAll { source } = export {
+                    match self.exported(self.target(module, source)?, name, seen) {
+                        Ok(c) => {
+                            if found.is_some_and(|old| old.id != c.id) {
+                                return Err("ambiguous-export");
+                            }
+                            found = Some(c);
+                        }
+                        Err("ambiguous-export") => return Err("ambiguous-export"),
+                        Err(_) => {}
+                    }
+                }
+            }
+        }
+        found.ok_or("unresolved-export")
+    }
+
+    fn named(
+        &self,
+        module: usize,
+        name: &str,
+        seen: &mut Vec<(usize, String)>,
+    ) -> Result<&'a Class, &'static str> {
+        let hir = self.modules[module].1;
+        for import in &hir.imports {
+            if import.type_only || import.runtime_erased || import.is_adopted_require {
+                continue;
+            }
+            for spec in &import.specifiers {
+                let exported = match spec {
+                    ImportSpecifier::Named { imported, local } if local == name => {
+                        Some(imported.as_str())
+                    }
+                    ImportSpecifier::Default { local } if local == name => Some("default"),
+                    _ => None,
+                };
+                if let Some(exported) = exported {
+                    return self.exported(self.target(module, &import.source)?, exported, seen);
+                }
+            }
+        }
+        self.class(module, name)
+    }
+
+    pub fn native(&self, c: &Class) -> Option<(u32, &'static [&'static str])> {
+        let module = *self.owners.get(&c.id)?;
+        let n = c.extends_name.as_deref()?;
+        if !node_event_emitter_heritage(c)
+            || self.modules[module].1.classes.iter().any(|c| c.name == n)
+        {
+            return None;
+        }
+        Some((
+            crate::expr::builtin_parent_reserved_class_id(n)?,
+            &crate::expr::EVENT_EMITTER_INIT_KEYS[..],
+        ))
+    }
+
+    pub fn parent(&self, c: &Class) -> Result<Option<&'a Class>, &'static str> {
+        if self.native(c).is_some() {
+            return Ok(None);
+        }
+        let module = self.owners[&c.id];
+        let hir = self.modules[module].1;
+        if let Some((source, key)) = hir
+            .class_family_syntax
+            .as_ref()
+            .and_then(|s| s.parents.get(&c.name))
+        {
+            return self
+                .exported(self.target(module, source)?, key, &mut Vec::new())
+                .map(Some);
+        }
+        // A CJS require is not an ESM default import. Without an original
+        // const/literal binding proof, refuse rather than trusting its wrap.
+        if hir.is_commonjs_wrap()
+            && c.extends.is_none()
+            && (c.extends_name.is_some() || c.extends_expr.is_some())
+            && !matches!(c.extends_expr.as_deref(), Some(Expr::ClassRef(_)))
+            && !matches!(c.extends_expr.as_deref(), Some(Expr::LocalGet(id)) if self.heritage[module].bindings.contains_key(id))
+        {
+            return Err("cjs-parent-binding");
+        }
+        let name = match c.extends_expr.as_deref() {
+            Some(Expr::LocalGet(id)) => self.heritage[module]
+                .bindings
+                .get(id)
+                .map(String::as_str)
+                .or(c.extends_name.as_deref())
+                .ok_or("unresolved-binding")?,
+            Some(Expr::ClassRef(n)) => n,
+            Some(Expr::ExternFuncRef { name: n, .. }) => c.extends_name.as_deref().unwrap_or(n),
+            Some(_) => return Err("dynamic-heritage"),
+            None => match c.extends_name.as_deref() {
+                Some(n) => n,
+                None => {
+                    return match c.extends {
+                        None => Ok(None),
+                        Some(id) => self
+                            .owners
+                            .get(&id)
+                            .and_then(|m| self.modules[*m].1.classes.iter().find(|p| p.id == id))
+                            .map(Some)
+                            .ok_or("unresolved-class-id"),
+                    };
+                }
+            },
+        };
+        self.named(module, name, &mut Vec::new()).map(Some)
+    }
+}
+
+/// LAYOUT2: heritage locals bound to a module wrapper's export, local id ->
+/// class name. A local `L` names class `C` when, in this module:
+///
+/// 1. `L` is initialised `R().K`, or `T.K` with `T` initialised `R()` (a
+///    destructuring `var {K} = R()`), and neither `L` nor `T` is written
+///    again;
+/// 2. `R` is initialised by a call whose one argument is a function
+///    expression `F` (no rest parameter, no `arguments`), and `R` is not
+///    written again;
+/// 3. `F` writes property `K` of its result exactly once, with class `C`:
+///    every occurrence of `F`'s first parameter `P` (nested
+///      functions included) is a static-key read `P.X` or a static-key
+///      write `P.X = v` / `P["X"] = v`; `P` and `F`'s second parameter are
+///      not otherwise used (no escape, no computed key, no delete, no
+///      `module.exports` replacement); the one write of `K` is a statement of
+///      `F`'s own statement list (not under a condition, a loop, a `try` or
+///      a nested function);
+///    no other static-key write of `K` exists in the module (on any
+///    object: `require_x().K = D` elsewhere names nothing); and the written
+///    value is `ClassRef(C)` or a local bound to class `C`
+///    that is never written again.
+///
+/// A proposal only, like every parent edge here: the runtime admits a birth
+/// on the family layout only when the class's runtime parent is the layout's
+/// (`layout_desc::family_of_class`), and a direct field access additionally
+/// requires the facts' parent chain to be the family's
+/// (`wpfacts_access::family_slot`). What `R()` returns is not assumed: a
+/// heritage that evaluates to anything else gives keyless births and guarded
+/// accesses.
+pub(super) fn export_bindings(
+    hir: &HirModule,
+    classes: &HashMap<u32, String>,
+) -> HashMap<u32, String> {
+    let mut written: std::collections::HashSet<u32> = Default::default();
+    // Every initialiser of a binding but the `undefined` a hoisted `var`
+    // declares it with first.
+    let mut inits: HashMap<u32, Vec<&Expr>> = HashMap::new();
+    for body in module_bodies(hir) {
+        visit_stmts(
+            body,
+            &mut |s| {
+                if let Stmt::Let {
+                    id,
+                    init: Some(init),
+                    ..
+                } = s
+                    && !matches!(init, Expr::Undefined)
+                {
+                    inits.entry(*id).or_default().push(init);
+                }
+            },
+            &mut |e| match e {
+                Expr::LocalSet(id, _) | Expr::Update { id, .. } | Expr::ScopedTemp { id, .. } => {
+                    written.insert(*id);
+                }
+                _ => {}
+            },
+        );
+    }
+    let fixed = |id: u32| !written.contains(&id);
+    // Static-key property writes of the module by key, on any object: an
+    // export key the module writes elsewhere too (`require_x().K = D`,
+    // `som.K = D`) names nothing.
+    let mut key_writes: HashMap<&str, usize> = HashMap::new();
+    for body in module_bodies(hir) {
+        visit_stmts(body, &mut |_| {}, &mut |e| {
+            let k = match e {
+                Expr::PropertySet { property, .. } => Some(property.as_str()),
+                Expr::PutValueSet { key, .. } => match key.as_ref() {
+                    Expr::String(k) => Some(k.as_str()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(k) = k {
+                *key_writes.entry(k).or_default() += 1;
+            }
+        });
+    }
+    // Bindings initialised exactly once and never written again.
+    let lets: HashMap<u32, &Expr> = inits
+        .iter()
+        .filter(|(id, v)| v.len() == 1 && fixed(**id))
+        .map(|(id, v)| (*id, v[0]))
+        .collect();
+    // The class a written value names.
+    let class_of = |v: &Expr| match v {
+        Expr::ClassRef(n) => Some(n.clone()),
+        Expr::LocalGet(id) if fixed(*id) => classes.get(id).cloned(),
+        _ => None,
+    };
+    // `R` -> the export key -> its class, per wrapper function.
+    let mut exported: HashMap<u32, HashMap<String, String>> = HashMap::new();
+    for (&r, init) in &lets {
+        if !fixed(r) {
+            continue;
+        }
+        let Expr::Call { args, .. } = init else {
+            continue;
+        };
+        let [f @ Expr::Closure { .. }] = args.as_slice() else {
+            continue;
+        };
+        if let Some(keys) = wrapper_exports(f, &class_of) {
+            exported.insert(r, keys);
+        }
+    }
+    // `R()` with `R` a wrapper; a destructuring's `RequireObjectCoercible`
+    // (it throws on null/undefined, else is its argument) is looked through.
+    let required = |e: &Expr| match e {
+        Expr::NativeMethodCall {
+            module,
+            method,
+            object: None,
+            args,
+            ..
+        } if module == "__perry_runtime" && method == "requireObjectCoercible" => {
+            match args.first() {
+                Some(Expr::Call { callee, args, .. }) if args.is_empty() => match callee.as_ref() {
+                    Expr::LocalGet(r) => exported.get(r),
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
+        Expr::Call { callee, args, .. } if args.is_empty() => match callee.as_ref() {
+            Expr::LocalGet(r) => exported.get(r),
+            _ => None,
+        },
+        _ => None,
+    };
+    let mut out = HashMap::new();
+    for (&l, init) in &lets {
+        if !fixed(l) || classes.contains_key(&l) {
+            continue;
+        }
+        let Expr::PropertyGet {
+            object, property, ..
+        } = init
+        else {
+            continue;
+        };
+        let keys = match object.as_ref() {
+            Expr::LocalGet(t) if fixed(*t) => lets.get(t).and_then(|i| required(i)),
+            other => required(other),
+        };
+        if key_writes.get(property.as_str()) != Some(&1) {
+            continue;
+        }
+        if let Some(c) = keys.and_then(|k| k.get(property)) {
+            if explain() {
+                eprintln!("perry: layout export binding: local {l} .{property} -> class {c}");
+            }
+            out.insert(l, c.clone());
+        }
+    }
+    out
+}
+
+/// [`export_bindings`] rule 3: the keys wrapper function `f` writes exactly
+/// once with a class, or `None` when its result escapes the rule.
+fn wrapper_exports(
+    f: &Expr,
+    class_of: &dyn Fn(&Expr) -> Option<String>,
+) -> Option<HashMap<String, String>> {
+    let Expr::Closure { params, body, .. } = f else {
+        return None;
+    };
+    let p = params.first().map(|p| p.id);
+    let m = params.get(1).map(|p| p.id);
+    // `arguments` (a hidden parameter) or a rest parameter aliases `P`.
+    if params.len() > 2
+        || params
+            .iter()
+            .any(|p| p.default.is_some() || p.is_rest || p.arguments_object.is_some())
+    {
+        return None;
+    }
+    let is = |e: &Expr, id: Option<u32>| matches!(e, Expr::LocalGet(x) if Some(*x) == id);
+    // Every occurrence of `P` / `M`, and those the rule admits.
+    let (mut p_uses, mut p_admitted, mut m_uses) = (0usize, 0usize, 0usize);
+    let mut deleted = false;
+    let mut writes: HashMap<String, usize> = HashMap::new();
+    visit_stmts(body, &mut |_| {}, &mut |e| {
+        if is(e, p) {
+            p_uses += 1;
+        }
+        if is(e, m) {
+            m_uses += 1;
+        }
+        match e {
+            Expr::PropertyGet { object, .. } if is(object, p) => p_admitted += 1,
+            Expr::PropertySet {
+                object, property, ..
+            } if is(object, p) => {
+                p_admitted += 1;
+                *writes.entry(property.clone()).or_default() += 1;
+            }
+            Expr::PutValueSet {
+                target,
+                key,
+                receiver,
+                ..
+            } if is(target, p) && is(receiver, p) => {
+                if let Expr::String(k) = key.as_ref() {
+                    p_admitted += 2;
+                    *writes.entry(k.clone()).or_default() += 1;
+                }
+            }
+            // `delete P.K` reads nothing: it removes the key.
+            Expr::Delete(inner) if matches!(inner.as_ref(), Expr::PropertyGet { object, .. } if is(object, p)) =>
+            {
+                deleted = true;
+            }
+            _ => {}
+        }
+    });
+    // A statement `X.K = v` / `X["K"] = v` with `X` a local: (X, K, v).
+    fn top(s: &Stmt) -> Option<(Option<u32>, String, &Expr)> {
+        let Stmt::Expr(e) = s else { return None };
+        match e {
+            Expr::PropertySet {
+                object,
+                property,
+                value,
+                ..
+            } => match object.as_ref() {
+                Expr::LocalGet(x) => Some((Some(*x), property.clone(), value)),
+                _ => None,
+            },
+            Expr::PutValueSet {
+                target,
+                key,
+                value,
+                receiver,
+                ..
+            } => match (target.as_ref(), key.as_ref()) {
+                (Expr::LocalGet(x), Expr::String(k)) if matches!(receiver.as_ref(), Expr::LocalGet(r) if r == x) => {
+                    Some((Some(*x), k.clone(), value))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    let mut out = HashMap::new();
+    if m_uses == 0 && p.is_some() && p_uses == p_admitted && !deleted {
+        // Exports form.
+        for s in body {
+            if let Some((target, key, value)) = top(s)
+                && target == p
+                && writes.get(&key) == Some(&1)
+                && let Some(c) = class_of(value)
+            {
+                out.insert(key, c);
+            }
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -623,518 +1135,4 @@ var require_sub = __commonJS(function(exports) {
         program_families(&[("/leaf", &hir)], &BTreeMap::new(), &mut refused);
         assert_eq!(refused["dynamic-heritage"], 1);
     }
-}
-
-impl<'a> Parents<'a> {
-    pub fn new(
-        modules: &'a [(&'a str, &'a HirModule)],
-        heritage: &'a [std::sync::Arc<Heritage>],
-        reexports: &'a BTreeMap<(String, String), String>,
-    ) -> Self {
-        let mut graph = Self {
-            modules,
-            paths: modules
-                .iter()
-                .enumerate()
-                .map(|(i, (p, _))| (*p, i))
-                .collect(),
-            owners: HashMap::new(),
-            heritage,
-            writes: HashMap::new(),
-            reexports,
-        };
-        let mut open_require = false;
-        for (i, (_, m)) in modules.iter().enumerate() {
-            for c in &m.classes {
-                graph.owners.insert(c.id, i);
-            }
-            if let Some(syntax) = &m.class_family_syntax {
-                for (source, key) in &syntax.writes {
-                    if source.as_deref() == Some("") {
-                        open_require = true;
-                        continue;
-                    }
-                    let target = match source {
-                        None => Some(i),
-                        Some(source) => graph.target(i, source).ok(),
-                    };
-                    if let Some(target) = target {
-                        *graph.writes.entry((target, key.clone())).or_default() += 1;
-                    }
-                }
-            }
-        }
-        if open_require {
-            for (i, (_, m)) in modules.iter().enumerate() {
-                if m.is_commonjs_wrap() {
-                    graph.writes.insert((i, String::new()), 1);
-                }
-            }
-        }
-        graph
-    }
-
-    fn target(&self, module: usize, source: &str) -> Result<usize, &'static str> {
-        let path = self.modules[module]
-            .1
-            .imports
-            .iter()
-            .find(|i| i.source == source && !i.type_only && !i.runtime_erased)
-            .and_then(|i| i.resolved_path.as_deref())
-            .or_else(|| {
-                self.reexports
-                    .get(&(self.modules[module].0.to_string(), source.to_string()))
-                    .map(String::as_str)
-            });
-        path.and_then(|p| self.paths.get(p))
-            .copied()
-            .ok_or("unresolved-import")
-    }
-
-    fn class(&self, module: usize, name: &str) -> Result<&'a Class, &'static str> {
-        let mut classes = self.modules[module]
-            .1
-            .classes
-            .iter()
-            .filter(|c| c.name == name);
-        let class = classes.next().ok_or("unresolved-class")?;
-        if classes.next().is_some() {
-            return Err("ambiguous-class");
-        }
-        Ok(class)
-    }
-
-    fn exported(
-        &self,
-        module: usize,
-        name: &str,
-        seen: &mut Vec<(usize, String)>,
-    ) -> Result<&'a Class, &'static str> {
-        if seen.len() >= 64 || seen.iter().any(|(m, n)| *m == module && n == name) {
-            return Err("import-cycle");
-        }
-        seen.push((module, name.to_string()));
-        let result = self.exported_inner(module, name, seen);
-        seen.pop();
-        result
-    }
-
-    fn exported_inner(
-        &self,
-        module: usize,
-        name: &str,
-        seen: &mut Vec<(usize, String)>,
-    ) -> Result<&'a Class, &'static str> {
-        let hir = self.modules[module].1;
-        if hir.is_commonjs_wrap() {
-            if self.writes.contains_key(&(module, String::new())) {
-                return Err("cjs-export-whole-or-escape");
-            }
-            if self.writes.get(&(module, name.to_string())).copied() != Some(1) {
-                return Err("cjs-export-reassigned");
-            }
-            let class = hir
-                .class_family_syntax
-                .as_ref()
-                .and_then(|s| s.exports.get(name))
-                .ok_or("cjs-export-not-top-level-class")?;
-            return self.class(module, class);
-        }
-        // Explicit exports take precedence over star exports.
-        for export in &hir.exports {
-            match export {
-                Export::Named { local, exported } if exported == name => {
-                    return self.named(module, local, seen);
-                }
-                Export::ReExport {
-                    source,
-                    imported,
-                    exported,
-                } if exported == name => {
-                    return self.exported(self.target(module, source)?, imported, seen);
-                }
-                _ => {}
-            }
-        }
-        if let Ok(c) = self.class(module, name) {
-            if c.is_exported {
-                return Ok(c);
-            }
-        }
-        let mut found: Option<&Class> = None;
-        if name != "default" {
-            for export in &hir.exports {
-                if let Export::ExportAll { source } = export {
-                    match self.exported(self.target(module, source)?, name, seen) {
-                        Ok(c) => {
-                            if found.is_some_and(|old| old.id != c.id) {
-                                return Err("ambiguous-export");
-                            }
-                            found = Some(c);
-                        }
-                        Err("ambiguous-export") => return Err("ambiguous-export"),
-                        Err(_) => {}
-                    }
-                }
-            }
-        }
-        found.ok_or("unresolved-export")
-    }
-
-    fn named(
-        &self,
-        module: usize,
-        name: &str,
-        seen: &mut Vec<(usize, String)>,
-    ) -> Result<&'a Class, &'static str> {
-        let hir = self.modules[module].1;
-        for import in &hir.imports {
-            if import.type_only || import.runtime_erased || import.is_adopted_require {
-                continue;
-            }
-            for spec in &import.specifiers {
-                let exported = match spec {
-                    ImportSpecifier::Named { imported, local } if local == name => {
-                        Some(imported.as_str())
-                    }
-                    ImportSpecifier::Default { local } if local == name => Some("default"),
-                    _ => None,
-                };
-                if let Some(exported) = exported {
-                    return self.exported(self.target(module, &import.source)?, exported, seen);
-                }
-            }
-        }
-        self.class(module, name)
-    }
-
-    pub fn native(&self, c: &Class) -> Option<(u32, &'static [&'static str])> {
-        let module = *self.owners.get(&c.id)?;
-        let n = c.extends_name.as_deref()?;
-        if !node_event_emitter_heritage(c)
-            || self.modules[module].1.classes.iter().any(|c| c.name == n)
-        {
-            return None;
-        }
-        Some((
-            crate::expr::builtin_parent_reserved_class_id(n)?,
-            &crate::expr::EVENT_EMITTER_INIT_KEYS[..],
-        ))
-    }
-
-    pub fn parent(&self, c: &Class) -> Result<Option<&'a Class>, &'static str> {
-        if self.native(c).is_some() {
-            return Ok(None);
-        }
-        let module = self.owners[&c.id];
-        let hir = self.modules[module].1;
-        if let Some((source, key)) = hir
-            .class_family_syntax
-            .as_ref()
-            .and_then(|s| s.parents.get(&c.name))
-        {
-            return self
-                .exported(self.target(module, source)?, key, &mut Vec::new())
-                .map(Some);
-        }
-        // A CJS require is not an ESM default import. Without an original
-        // const/literal binding proof, refuse rather than trusting its wrap.
-        if hir.is_commonjs_wrap() && c.extends.is_none() {
-            if c.extends_name.is_some() || c.extends_expr.is_some() {
-                if !matches!(c.extends_expr.as_deref(), Some(Expr::ClassRef(_)))
-                    && !matches!(c.extends_expr.as_deref(), Some(Expr::LocalGet(id)) if self.heritage[module].bindings.contains_key(id))
-                {
-                    return Err("cjs-parent-binding");
-                }
-            }
-        }
-        let name = match c.extends_expr.as_deref() {
-            Some(Expr::LocalGet(id)) => self.heritage[module]
-                .bindings
-                .get(id)
-                .map(String::as_str)
-                .or(c.extends_name.as_deref())
-                .ok_or("unresolved-binding")?,
-            Some(Expr::ClassRef(n)) => n,
-            Some(Expr::ExternFuncRef { name: n, .. }) => c.extends_name.as_deref().unwrap_or(n),
-            Some(_) => return Err("dynamic-heritage"),
-            None => match c.extends_name.as_deref() {
-                Some(n) => n,
-                None => {
-                    return match c.extends {
-                        None => Ok(None),
-                        Some(id) => self
-                            .owners
-                            .get(&id)
-                            .and_then(|m| self.modules[*m].1.classes.iter().find(|p| p.id == id))
-                            .map(Some)
-                            .ok_or("unresolved-class-id"),
-                    };
-                }
-            },
-        };
-        self.named(module, name, &mut Vec::new()).map(Some)
-    }
-}
-
-/// LAYOUT2: heritage locals bound to a module wrapper's export, local id ->
-/// class name. A local `L` names class `C` when, in this module:
-///
-/// 1. `L` is initialised `R().K`, or `T.K` with `T` initialised `R()` (a
-///    destructuring `var {K} = R()`), and neither `L` nor `T` is written
-///    again;
-/// 2. `R` is initialised by a call whose one argument is a function
-///    expression `F` (no rest parameter, no `arguments`), and `R` is not
-///    written again;
-/// 3. `F` writes property `K` of its result exactly once, with class `C`:
-///    every occurrence of `F`'s first parameter `P` (nested
-///      functions included) is a static-key read `P.X` or a static-key
-///      write `P.X = v` / `P["X"] = v`; `P` and `F`'s second parameter are
-///      not otherwise used (no escape, no computed key, no delete, no
-///      `module.exports` replacement); the one write of `K` is a statement of
-///      `F`'s own statement list (not under a condition, a loop, a `try` or
-///      a nested function);
-///    no other static-key write of `K` exists in the module (on any
-///    object: `require_x().K = D` elsewhere names nothing); and the written
-///    value is `ClassRef(C)` or a local bound to class `C`
-///    that is never written again.
-///
-/// A proposal only, like every parent edge here: the runtime admits a birth
-/// on the family layout only when the class's runtime parent is the layout's
-/// (`layout_desc::family_of_class`), and a direct field access additionally
-/// requires the facts' parent chain to be the family's
-/// (`wpfacts_access::family_slot`). What `R()` returns is not assumed: a
-/// heritage that evaluates to anything else gives keyless births and guarded
-/// accesses.
-pub(super) fn export_bindings(
-    hir: &HirModule,
-    classes: &HashMap<u32, String>,
-) -> HashMap<u32, String> {
-    let mut written: std::collections::HashSet<u32> = Default::default();
-    // Every initialiser of a binding but the `undefined` a hoisted `var`
-    // declares it with first.
-    let mut inits: HashMap<u32, Vec<&Expr>> = HashMap::new();
-    for body in module_bodies(hir) {
-        visit_stmts(
-            body,
-            &mut |s| {
-                if let Stmt::Let {
-                    id,
-                    init: Some(init),
-                    ..
-                } = s
-                {
-                    if !matches!(init, Expr::Undefined) {
-                        inits.entry(*id).or_default().push(init);
-                    }
-                }
-            },
-            &mut |e| match e {
-                Expr::LocalSet(id, _) | Expr::Update { id, .. } | Expr::ScopedTemp { id, .. } => {
-                    written.insert(*id);
-                }
-                _ => {}
-            },
-        );
-    }
-    let fixed = |id: u32| !written.contains(&id);
-    // Static-key property writes of the module by key, on any object: an
-    // export key the module writes elsewhere too (`require_x().K = D`,
-    // `som.K = D`) names nothing.
-    let mut key_writes: HashMap<&str, usize> = HashMap::new();
-    for body in module_bodies(hir) {
-        visit_stmts(body, &mut |_| {}, &mut |e| {
-            let k = match e {
-                Expr::PropertySet { property, .. } => Some(property.as_str()),
-                Expr::PutValueSet { key, .. } => match key.as_ref() {
-                    Expr::String(k) => Some(k.as_str()),
-                    _ => None,
-                },
-                _ => None,
-            };
-            if let Some(k) = k {
-                *key_writes.entry(k).or_default() += 1;
-            }
-        });
-    }
-    // Bindings initialised exactly once and never written again.
-    let lets: HashMap<u32, &Expr> = inits
-        .iter()
-        .filter(|(id, v)| v.len() == 1 && fixed(**id))
-        .map(|(id, v)| (*id, v[0]))
-        .collect();
-    // The class a written value names.
-    let class_of = |v: &Expr| match v {
-        Expr::ClassRef(n) => Some(n.clone()),
-        Expr::LocalGet(id) if fixed(*id) => classes.get(id).cloned(),
-        _ => None,
-    };
-    // `R` -> the export key -> its class, per wrapper function.
-    let mut exported: HashMap<u32, HashMap<String, String>> = HashMap::new();
-    for (&r, init) in &lets {
-        if !fixed(r) {
-            continue;
-        }
-        let Expr::Call { args, .. } = init else {
-            continue;
-        };
-        let [f @ Expr::Closure { .. }] = args.as_slice() else {
-            continue;
-        };
-        if let Some(keys) = wrapper_exports(f, &class_of) {
-            exported.insert(r, keys);
-        }
-    }
-    // `R()` with `R` a wrapper; a destructuring's `RequireObjectCoercible`
-    // (it throws on null/undefined, else is its argument) is looked through.
-    let required = |e: &Expr| match e {
-        Expr::NativeMethodCall {
-            module,
-            method,
-            object: None,
-            args,
-            ..
-        } if module == "__perry_runtime" && method == "requireObjectCoercible" => {
-            match args.first() {
-                Some(Expr::Call { callee, args, .. }) if args.is_empty() => match callee.as_ref() {
-                    Expr::LocalGet(r) => exported.get(r),
-                    _ => None,
-                },
-                _ => None,
-            }
-        }
-        Expr::Call { callee, args, .. } if args.is_empty() => match callee.as_ref() {
-            Expr::LocalGet(r) => exported.get(r),
-            _ => None,
-        },
-        _ => None,
-    };
-    let mut out = HashMap::new();
-    for (&l, init) in &lets {
-        if !fixed(l) || classes.contains_key(&l) {
-            continue;
-        }
-        let Expr::PropertyGet {
-            object, property, ..
-        } = init
-        else {
-            continue;
-        };
-        let keys = match object.as_ref() {
-            Expr::LocalGet(t) if fixed(*t) => lets.get(t).and_then(|i| required(i)),
-            other => required(other),
-        };
-        if key_writes.get(property.as_str()) != Some(&1) {
-            continue;
-        }
-        if let Some(c) = keys.and_then(|k| k.get(property)) {
-            if explain() {
-                eprintln!("perry: layout export binding: local {l} .{property} -> class {c}");
-            }
-            out.insert(l, c.clone());
-        }
-    }
-    out
-}
-
-/// [`export_bindings`] rule 3: the keys wrapper function `f` writes exactly
-/// once with a class, or `None` when its result escapes the rule.
-fn wrapper_exports(
-    f: &Expr,
-    class_of: &dyn Fn(&Expr) -> Option<String>,
-) -> Option<HashMap<String, String>> {
-    let Expr::Closure { params, body, .. } = f else {
-        return None;
-    };
-    let p = params.first().map(|p| p.id);
-    let m = params.get(1).map(|p| p.id);
-    // `arguments` (a hidden parameter) or a rest parameter aliases `P`.
-    if params.len() > 2
-        || params
-            .iter()
-            .any(|p| p.default.is_some() || p.is_rest || p.arguments_object.is_some())
-    {
-        return None;
-    }
-    let is = |e: &Expr, id: Option<u32>| matches!(e, Expr::LocalGet(x) if Some(*x) == id);
-    // Every occurrence of `P` / `M`, and those the rule admits.
-    let (mut p_uses, mut p_admitted, mut m_uses) = (0usize, 0usize, 0usize);
-    let mut deleted = false;
-    let mut writes: HashMap<String, usize> = HashMap::new();
-    visit_stmts(body, &mut |_| {}, &mut |e| {
-        if is(e, p) {
-            p_uses += 1;
-        }
-        if is(e, m) {
-            m_uses += 1;
-        }
-        match e {
-            Expr::PropertyGet { object, .. } if is(object, p) => p_admitted += 1,
-            Expr::PropertySet {
-                object, property, ..
-            } if is(object, p) => {
-                p_admitted += 1;
-                *writes.entry(property.clone()).or_default() += 1;
-            }
-            Expr::PutValueSet {
-                target,
-                key,
-                receiver,
-                ..
-            } if is(target, p) && is(receiver, p) => {
-                if let Expr::String(k) = key.as_ref() {
-                    p_admitted += 2;
-                    *writes.entry(k.clone()).or_default() += 1;
-                }
-            }
-            // `delete P.K` reads nothing: it removes the key.
-            Expr::Delete(inner) if matches!(inner.as_ref(), Expr::PropertyGet { object, .. } if is(object, p)) =>
-            {
-                deleted = true;
-            }
-            _ => {}
-        }
-    });
-    // A statement `X.K = v` / `X["K"] = v` with `X` a local: (X, K, v).
-    fn top(s: &Stmt) -> Option<(Option<u32>, String, &Expr)> {
-        let Stmt::Expr(e) = s else { return None };
-        match e {
-            Expr::PropertySet {
-                object,
-                property,
-                value,
-                ..
-            } => match object.as_ref() {
-                Expr::LocalGet(x) => Some((Some(*x), property.clone(), value)),
-                _ => None,
-            },
-            Expr::PutValueSet {
-                target,
-                key,
-                value,
-                receiver,
-                ..
-            } => match (target.as_ref(), key.as_ref()) {
-                (Expr::LocalGet(x), Expr::String(k)) if matches!(receiver.as_ref(), Expr::LocalGet(r) if r == x) => {
-                    Some((Some(*x), k.clone(), value))
-                }
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-    let mut out = HashMap::new();
-    if m_uses == 0 && p.is_some() && p_uses == p_admitted && !deleted {
-        // Exports form.
-        for s in body {
-            if let Some((target, key, value)) = top(s) {
-                if target == p && writes.get(&key) == Some(&1) {
-                    if let Some(c) = class_of(value) {
-                        out.insert(key, c);
-                    }
-                }
-            }
-        }
-    }
-    Some(out)
 }

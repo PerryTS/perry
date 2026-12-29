@@ -36,10 +36,10 @@ fn selected_export(slot: ExportSlot, export: &'static ExportSpec) -> f64 {
     if let Some(value) = special_export_value(key, export.name) {
         return value;
     }
-    if key == "sys" {
-        if let Some(value) = sys_util_export_value(export.name) {
-            return value;
-        }
+    if key == "sys"
+        && let Some(value) = sys_util_export_value(export.name)
+    {
+        return value;
     }
     // node:test's callable aliases have one declaration identity.
     let (owner, slot): (&'static ExportSpec, ExportSlot) = if key == "test" {

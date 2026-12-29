@@ -63,7 +63,7 @@ pub(crate) fn cp_apply_options(command: &mut Command, opts_val: f64) {
         validate::cp_validate_path_no_null_bytes("options.cwd", &dir);
         if !dir.is_empty() {
             // A relative `cwd` is relative to this agent's directory.
-            command.current_dir(crate::agent_state::os_path_str(&dir).into_owned());
+            command.current_dir(crate::agent_state::os_path_str(&dir));
         }
     }
 
@@ -362,7 +362,7 @@ pub(crate) fn cp_apply_live_stdio(
             };
         }
         parents.extend(cp_apply_extra_stdio(command, stdio)?);
-        return Ok(parents);
+        Ok(parents)
     }
 
     #[cfg(not(unix))]
@@ -405,15 +405,15 @@ pub(super) fn cp_apply_extra_stdio(
     // Before a holder takes the number of a closed one.
     let mut closed_slots = Vec::new();
     for (fd, kind) in stdio.iter().enumerate().skip(3) {
-        if let CpStdio::Fd(source) = *kind {
-            if let Err(error) = cp_clone_fd(source) {
-                // Inheriting a closed slot leaves it closed. Duplicating it
-                // to a different descriptor still fails with EBADF.
-                if source == fd as i32 && error.raw_os_error() == Some(libc::EBADF) {
-                    closed_slots.push(fd);
-                } else {
-                    return Err(error);
-                }
+        if let CpStdio::Fd(source) = *kind
+            && let Err(error) = cp_clone_fd(source)
+        {
+            // Inheriting a closed slot leaves it closed. Duplicating it
+            // to a different descriptor still fails with EBADF.
+            if source == fd as i32 && error.raw_os_error() == Some(libc::EBADF) {
+                closed_slots.push(fd);
+            } else {
+                return Err(error);
             }
         }
     }
@@ -532,10 +532,10 @@ fn cp_effective_path(opts_val: f64) -> String {
     if cp_object_ptr(opts_val).is_some() {
         let env_val = cp_get_field(opts_val, b"env");
         if cp_object_ptr(env_val).is_some() {
-            if let Some(p) = cp_value_to_string(cp_get_field(env_val, b"PATH")) {
-                if !p.is_empty() {
-                    return p;
-                }
+            if let Some(p) = cp_value_to_string(cp_get_field(env_val, b"PATH"))
+                && !p.is_empty()
+            {
+                return p;
             }
             return CP_DEFAULT_PATH.to_string();
         }

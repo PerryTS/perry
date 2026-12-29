@@ -218,15 +218,15 @@ impl<'a> Body<'a> {
             Some(Global::Variable(_, ty)) => Some(*ty),
             _ => self.declared.get(&id).copied(),
         };
-        if ty.is_none() {
-            if let Some(sum) = self.add_to(id, value)? {
-                return self.put(id, sum, false, out);
-            }
+        if ty.is_none()
+            && let Some(sum) = self.add_to(id, value)?
+        {
+            return self.put(id, sum, false, out);
         }
-        if let Some(ty) = ty.filter(|_| self.is_debug()) {
-            if let Some(value) = self.checked_value(value, ty, out)? {
-                return self.set(id, value, false, out);
-            }
+        if let Some(ty) = ty.filter(|_| self.is_debug())
+            && let Some(value) = self.checked_value(value, ty, out)?
+        {
+            return self.set(id, value, false, out);
         }
         let value = self.expr(value, ty.map_or(Use::Exact, Use::of))?;
         self.set(id, value, false, out)
@@ -308,10 +308,10 @@ impl<'a> Body<'a> {
             None => self.grow(id, value.kind, is_step)?,
         };
         self.facts.remove(&id);
-        if let (Kind::Int(all) | Kind::Big(all), Some(range)) = (kind, value.range()) {
-            if range.is_in(all) {
-                self.facts.insert(id, range);
-            }
+        if let (Kind::Int(all) | Kind::Big(all), Some(range)) = (kind, value.range())
+            && range.is_in(all)
+        {
+            self.facts.insert(id, range);
         }
         out.push(ir::Stmt::Set(self.slot(id), value.as_kind(kind)));
         self.read(id)
@@ -493,17 +493,17 @@ impl<'a> Body<'a> {
                 } => {
                     let order = order_of(*op);
                     let order = if is_true { order } else { negated(order) };
-                    if let Expr::LocalGet(id) = &**left {
-                        if let Some(range) = self.range_of(right)? {
-                            // A false comparison is also what NaN gives, but no
-                            // operand with a range is NaN.
-                            self.narrow_local(*id, order, range);
-                        }
+                    if let Expr::LocalGet(id) = &**left
+                        && let Some(range) = self.range_of(right)?
+                    {
+                        // A false comparison is also what NaN gives, but no
+                        // operand with a range is NaN.
+                        self.narrow_local(*id, order, range);
                     }
-                    if let Expr::LocalGet(id) = &**right {
-                        if let Some(range) = self.range_of(left)? {
-                            self.narrow_local(*id, mirrored(order), range);
-                        }
+                    if let Expr::LocalGet(id) = &**right
+                        && let Some(range) = self.range_of(left)?
+                    {
+                        self.narrow_local(*id, mirrored(order), range);
                     }
                 }
                 _ => {}
@@ -609,18 +609,18 @@ impl<'a> Body<'a> {
             };
             return Ok(number::compare(op, left.address(), right.address()));
         }
-        if let (Some(_), Some(_)) = (left.range(), right.range()) {
-            if let (Some(a), Some(b)) = (left.constant(), right.constant()) {
-                let holds = match order {
-                    Order::Eq => a == b,
-                    Order::Ne => a != b,
-                    Order::Lt => a < b,
-                    Order::Le => a <= b,
-                    Order::Gt => a > b,
-                    Order::Ge => a >= b,
-                };
-                return Ok(Value::Int(Machine::I1, holds as i128));
-            }
+        if let (Some(_), Some(_)) = (left.range(), right.range())
+            && let (Some(a), Some(b)) = (left.constant(), right.constant())
+        {
+            let holds = match order {
+                Order::Eq => a == b,
+                Order::Ne => a != b,
+                Order::Lt => a < b,
+                Order::Le => a <= b,
+                Order::Gt => a > b,
+                Order::Ge => a >= b,
+            };
+            return Ok(Value::Int(Machine::I1, holds as i128));
         }
         Ok(number::ordered(order, left, right))
     }
@@ -940,10 +940,10 @@ impl<'a> Body<'a> {
     /// One side of a comparison: a sum or product of integers and a bigint made
     /// a number stay exact.
     fn side(&mut self, expr: &Expr) -> Result<Typed> {
-        if let Expr::LocalGet(id) = expr {
-            if let Some(whole) = self.whole.get(id) {
-                return Ok(whole.clone());
-            }
+        if let Expr::LocalGet(id) = expr
+            && let Some(whole) = self.whole.get(id)
+        {
+            return Ok(whole.clone());
         }
         if let Some(whole) = self.whole(expr)? {
             return Ok(whole);
@@ -1180,10 +1180,10 @@ impl<'a> Body<'a> {
                 right,
                 ..
             } = &**value
+                && round != Intrinsic::Ceil
+                && !self.is_big(left)
             {
-                if round != Intrinsic::Ceil && !self.is_big(left) {
-                    return self.whole_quotient(round == Intrinsic::Floor, left, right, usage);
-                }
+                return self.whole_quotient(round == Intrinsic::Floor, left, right, usage);
             }
             let value = self.number(value, usage.operand())?;
             return Ok(match value.kind {

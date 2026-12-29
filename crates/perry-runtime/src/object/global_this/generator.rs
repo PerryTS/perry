@@ -397,10 +397,10 @@ pub(crate) fn generator_function_prototype_of(closure_ptr: usize) -> Option<f64>
         crate::closure::shape::refresh_closure_shape(closure);
         true
     });
-    if born {
-        if let Some(existing) = closure_h.with_const_ptr::<crate::closure::ClosureHeader, _>(own) {
-            return Some(existing);
-        }
+    if born
+        && let Some(existing) = closure_h.with_const_ptr::<crate::closure::ClosureHeader, _>(own)
+    {
+        return Some(existing);
     }
     // A bag that exists without the slot (a native constructor's installed
     // bag): define the slot once, with its declared attributes.
@@ -537,8 +537,8 @@ fn generator_receiver_type_error(method: &[u8]) -> crate::error::CoreError {
     msg.extend_from_slice(method);
     msg.extend_from_slice(b" called on incompatible receiver");
     let h = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
-    let err = crate::error::CoreError::type_error(h);
-    err
+
+    crate::error::CoreError::type_error(h)
 }
 
 /// Shared body for `%Generator.prototype%`/`%AsyncGenerator.prototype%`'s

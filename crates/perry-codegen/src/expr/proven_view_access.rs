@@ -74,10 +74,11 @@ const MAX_ADDEND: i64 = 1 << 20;
 /// safely-wrapping, see `MAX_ADDEND`) integer, so `lower_expr_as_i32` +
 /// unsigned bounds compare reproduces JS semantics exactly.
 pub(crate) fn index_is_exact_i32_shape(ctx: &FnCtx<'_>, index: &Expr) -> bool {
-    if let Some((lo, hi)) = crate::collectors::static_index_window(index) {
-        if lo >= 0 && hi <= i64::from(i32::MAX) {
-            return true;
-        }
+    if let Some((lo, hi)) = crate::collectors::static_index_window(index)
+        && lo >= 0
+        && hi <= i64::from(i32::MAX)
+    {
+        return true;
     }
     match index {
         Expr::Integer(n) => i32::try_from(*n).is_ok(),

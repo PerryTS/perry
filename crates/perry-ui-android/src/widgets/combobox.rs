@@ -48,8 +48,8 @@ pub fn create(initial_ptr: *const u8, on_change: f64) -> i64 {
             },
             Err(_) => {
                 if env.exception_check() {
-                    let _ = env.exception_describe();
-                    let _ = env.exception_clear();
+                    env.exception_describe();
+                    env.exception_clear();
                 }
                 0
             }
@@ -128,7 +128,7 @@ pub fn get_value(handle: i64) -> f64 {
                 Ok(obj) if !obj.is_null() => {
                     let jstr: jni::objects::JString =
                         unsafe { jni::objects::JString::from_raw(env, obj.into_raw()) };
-                    jstr.try_to_string(env).map(|s| s.into()).ok()
+                    jstr.try_to_string(env).ok()
                 }
                 _ => None,
             },

@@ -285,14 +285,14 @@ impl Model {
             let mut rules = Vec::new();
             for &h in &hosts {
                 for c in self.nodes[h as usize].cons.iter() {
-                    if let Cons::FieldTruthy { key, test, dst } = *c {
-                        if dst == n {
-                            rules.push(format!(
-                                "fieldtruthy host {h} key {} test {test} (body {})",
-                                self.key_name(key),
-                                body(self, h)
-                            ));
-                        }
+                    if let Cons::FieldTruthy { key, test, dst } = *c
+                        && dst == n
+                    {
+                        rules.push(format!(
+                            "fieldtruthy host {h} key {} test {test} (body {})",
+                            self.key_name(key),
+                            body(self, h)
+                        ));
                     }
                 }
             }

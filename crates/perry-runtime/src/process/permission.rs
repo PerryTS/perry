@@ -70,10 +70,9 @@ fn permission_path_allowed(reference: &str, allowed: &[String]) -> bool {
         }
         if let (Some(reference_path), Some(allowed_path)) =
             (reference_path.as_ref(), permission_canonical_path(entry))
+            && (reference_path == &allowed_path || reference_path.starts_with(&allowed_path))
         {
-            if reference_path == &allowed_path || reference_path.starts_with(&allowed_path) {
-                return true;
-            }
+            return true;
         }
     }
     false

@@ -606,7 +606,7 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
                 }
                 _ => generated_string_result(m, call),
             }
-            return true;
+            true
         }
         // 22.1.3.23: GetMethod(separator, @@split) called with (O, limit);
         // else ToString(separator), ToUint32(limit).
@@ -660,7 +660,7 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
                 _ => m.add_prim(fa, prim::STR),
             }
             ret_tok(m, call, a);
-            return true;
+            true
         }
         // 22.1.3.13 / .14 / .22: GetMethod(regexp, @@match / @@matchAll /
         // @@search) called with (O), else RegExpCreate(regexp):
@@ -682,7 +682,7 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
             } else {
                 ret_undescribed(m, call);
             }
-            return true;
+            true
         }
         // 22.1.3.7 / .24 / .8 step 2: IsRegExp(searchString) reads @@match;
         // then ToString.
@@ -695,7 +695,7 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
                 to_prim(m, a, "string search operand");
             }
             ret_prim(m, call, prim::BOOL);
-            return true;
+            true
         }
         // 22.1.3.12 / .26 / .27 with ECMA-402 19.1.2 / 19.1.3 / 19.1.4:
         // `that` is ToString'd; `locales` is CanonicalizeLocaleList'd
@@ -704,10 +704,8 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
         // arguments are not read.
         "localeCompare" | "toLocaleLowerCase" | "toLocaleUpperCase" => {
             let compare = name == "localeCompare";
-            if compare {
-                if let Some(t) = arg0 {
-                    to_prim(m, t, "localeCompare operand");
-                }
+            if compare && let Some(t) = arg0 {
+                to_prim(m, t, "localeCompare operand");
             }
             if let Some(&l) = ops.get(compare as usize) {
                 intl_locales(m, l);
@@ -732,9 +730,9 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
             } else {
                 generated_string_result(m, call);
             }
-            return true;
+            true
         }
-        _ => return false,
+        _ => false,
     }
 }
 
@@ -876,17 +874,17 @@ fn exec_captures(m: &mut Model, t: Tok, rec: Tok, input: Option<NodeId>) {
     // while it is not, the record waits for it (`Model::regexp_pattern`)
     // and a read of a constant index reads that index's slot
     // (`exact_index_slot`).
-    if let (None, Some(s)) = (pat, input) {
-        if m.regexp_ctor_toks.contains(&t) {
-            match m.regexp_ctor_pat.get(&t).copied() {
-                None => {
-                    m.regexp_pending.entry(t).or_default().push((rec, s));
-                    m.regexp_pending_recs.insert(rec);
-                }
-                Some((_, p)) => m.exec_attach(t, rec, p, s),
+    if let (None, Some(s)) = (pat, input)
+        && m.regexp_ctor_toks.contains(&t)
+    {
+        match m.regexp_ctor_pat.get(&t).copied() {
+            None => {
+                m.regexp_pending.entry(t).or_default().push((rec, s));
+                m.regexp_pending_recs.insert(rec);
             }
-            return;
+            Some((_, p)) => m.exec_attach(t, rec, p, s),
         }
+        return;
     }
     let (Some(pat), Some(s)) = (pat, input) else {
         m.index_slots_merge(rec);
@@ -955,29 +953,29 @@ pub(super) fn regexp_method(m: &mut Model, t: Tok, name: &str, call: CallId) {
                     m.edge(r, c.ret);
                 }
             }
-            if name == "@@__perry_wk_replace" {
-                if let Some(&rv) = c.arg(1) {
-                    replace_value(m, call, rv, groups, ArgList::Projected);
-                    // Rule M9 (`Model::class_replace_strs`): every value the
-                    // result depends on runs it again.
-                    let k = Cons::ClassReplace {
-                        dst: c.ret,
-                        tok: t,
-                        repl: rv,
-                    };
-                    let mut on = vec![rv];
-                    if let Some(&(p, f)) = m.regexp_ctor_args.get(&t) {
-                        on.extend([p, f]);
-                    }
-                    for key in REGEXP_REPLACE_READS {
-                        let a = m.atom(key);
-                        on.push(m.field(t, a));
-                    }
-                    for x in on {
-                        m.cons(x, k);
-                    }
-                    return;
+            if name == "@@__perry_wk_replace"
+                && let Some(&rv) = c.arg(1)
+            {
+                replace_value(m, call, rv, groups, ArgList::Projected);
+                // Rule M9 (`Model::class_replace_strs`): every value the
+                // result depends on runs it again.
+                let k = Cons::ClassReplace {
+                    dst: c.ret,
+                    tok: t,
+                    repl: rv,
+                };
+                let mut on = vec![rv];
+                if let Some(&(p, f)) = m.regexp_ctor_args.get(&t) {
+                    on.extend([p, f]);
                 }
+                for key in REGEXP_REPLACE_READS {
+                    let a = m.atom(key);
+                    on.push(m.field(t, a));
+                }
+                for x in on {
+                    m.cons(x, k);
+                }
+                return;
             }
         }
     }

@@ -456,7 +456,7 @@ extern "C" fn pump() -> i32 {
     let pending = PENDING.with(|q| std::mem::take(&mut *q.borrow_mut()));
     for link in pending {
         let result = crate::exception::catch_thrown(|| {
-            unsafe { payload::link_event_owner(link) }.map_or(true, step)
+            unsafe { payload::link_event_owner(link) }.is_none_or(step)
         });
         match result {
             Ok(false) => PENDING.with(|q| q.borrow_mut().push(link)),

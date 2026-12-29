@@ -444,10 +444,9 @@ fn calls_of(m: &mut perry_hir::Module, name: &str, f: &mut dyn FnMut(&mut u32, &
             byte_end,
             ..
         } = e
+            && matches!(callee.as_ref(), Expr::FuncRef(x) if *x == id)
         {
-            if matches!(callee.as_ref(), Expr::FuncRef(x) if *x == id) {
-                f(byte_offset, byte_end);
-            }
+            f(byte_offset, byte_end);
         }
         perry_hir::walker::walk_expr_children_mut(e, &mut |c| walk(c, id, f));
     }

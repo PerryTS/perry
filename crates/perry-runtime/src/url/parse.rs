@@ -190,10 +190,11 @@ pub(crate) fn parse_url(url_str: &str) -> (String, String, String, String, Strin
             if let Some(bracket_end) = host.find(']') {
                 let after = &host[bracket_end + 1..];
                 hostname = host[..=bracket_end].to_string();
-                if let Some(p) = after.strip_prefix(':') {
-                    if !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) {
-                        port = p.to_string();
-                    }
+                if let Some(p) = after.strip_prefix(':')
+                    && !p.is_empty()
+                    && p.chars().all(|c| c.is_ascii_digit())
+                {
+                    port = p.to_string();
                 }
             } else {
                 hostname = host.clone();

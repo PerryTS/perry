@@ -38,19 +38,19 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
 
 /// Focus an editable text field.
 pub fn focus(handle: i64) {
-    if let Some(widget) = super::get_widget(handle) {
-        if let Some(entry) = widget.downcast_ref::<Entry>() {
-            entry.grab_focus();
-        }
+    if let Some(widget) = super::get_widget(handle)
+        && let Some(entry) = widget.downcast_ref::<Entry>()
+    {
+        entry.grab_focus();
     }
 }
 
 /// Get the current text of a text field or a secure field, returning a NaN-boxed string.
 pub fn get_string(handle: i64) -> i64 {
-    if let Some(widget) = super::get_widget(handle) {
-        if let Some(entry) = widget.dynamic_cast_ref::<Editable>() {
-            return js::raw_string(&entry.text());
-        }
+    if let Some(widget) = super::get_widget(handle)
+        && let Some(entry) = widget.dynamic_cast_ref::<Editable>()
+    {
+        return js::raw_string(&entry.text());
     }
     js::raw_string("")
 }
@@ -78,10 +78,10 @@ pub fn set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
 /// Set the text of a text field or a secure field from a StringHeader pointer.
 pub fn set_string_value(handle: i64, text_ptr: *const u8) {
     let text = unsafe { str_from_header(text_ptr) };
-    if let Some(widget) = super::get_widget(handle) {
-        if let Some(entry) = widget.dynamic_cast_ref::<Editable>() {
-            quietly(|| entry.set_text(&text));
-        }
+    if let Some(widget) = super::get_widget(handle)
+        && let Some(entry) = widget.dynamic_cast_ref::<Editable>()
+    {
+        quietly(|| entry.set_text(&text));
     }
 }
 
@@ -89,24 +89,24 @@ pub fn set_string_value(handle: i64, text_ptr: *const u8) {
 /// The callback receives the current text as a NaN-boxed string, matching the
 /// macOS `setOnSubmit` shape.
 pub fn set_on_submit(handle: i64, on_submit: f64) {
-    if let Some(widget) = super::get_widget(handle) {
-        if let Some(entry) = widget.downcast_ref::<Entry>() {
-            let on_submit = Callback::new(on_submit);
-            entry.connect_activate(move |entry| on_submit.call(|| js::string(&entry.text())));
-        }
+    if let Some(widget) = super::get_widget(handle)
+        && let Some(entry) = widget.downcast_ref::<Entry>()
+    {
+        let on_submit = Callback::new(on_submit);
+        entry.connect_activate(move |entry| on_submit.call(|| js::string(&entry.text())));
     }
 }
 
 /// Wire `on_focus()` to GtkEntry's focus-enter event via EventControllerFocus.
 /// Fires when the field receives keyboard focus; matches macOS semantics.
 pub fn set_on_focus(handle: i64, on_focus: f64) {
-    if let Some(widget) = super::get_widget(handle) {
-        if let Some(entry) = widget.downcast_ref::<Entry>() {
-            let controller = EventControllerFocus::new();
-            let on_focus = Callback::new(on_focus);
-            controller.connect_enter(move |_| on_focus.run());
-            entry.add_controller(controller);
-        }
+    if let Some(widget) = super::get_widget(handle)
+        && let Some(entry) = widget.downcast_ref::<Entry>()
+    {
+        let controller = EventControllerFocus::new();
+        let on_focus = Callback::new(on_focus);
+        controller.connect_enter(move |_| on_focus.run());
+        entry.add_controller(controller);
     }
 }
 
@@ -116,12 +116,11 @@ pub fn set_on_focus(handle: i64, on_focus: f64) {
 pub fn blur_all() {
     let handles: Vec<i64> = REGISTERED_ENTRIES.with(|v| v.borrow().clone());
     for handle in handles {
-        if let Some(widget) = super::get_widget(handle) {
-            if let Some(entry) = widget.downcast_ref::<Entry>() {
-                if let Some(root) = entry.root() {
-                    root.set_focus(None::<&gtk4::Widget>);
-                }
-            }
+        if let Some(widget) = super::get_widget(handle)
+            && let Some(entry) = widget.downcast_ref::<Entry>()
+            && let Some(root) = entry.root()
+        {
+            root.set_focus(None::<&gtk4::Widget>);
         }
     }
 }

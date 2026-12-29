@@ -541,7 +541,7 @@ pub(crate) fn release(socket: f64, current: bool, keep: bool) -> bool {
 /// The Agent and the options of `socket` when its `free` reaches only the
 /// listeners of this module on both emitters, so that the two events between
 /// here and [`connect::socket_free`] would show the program nothing.
-fn unseen_free<'a>(scope: &'a TransientRootScope, socket: &Rooted) -> Option<(Rooted, Rooted)> {
+fn unseen_free(scope: &TransientRootScope, socket: &Rooted) -> Option<(Rooted, Rooted)> {
     let left = scope.root_nanbox(listeners(socket.get()));
     if left.get().to_bits() == TAG_UNDEFINED {
         return None;

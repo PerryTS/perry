@@ -117,7 +117,7 @@ pub(super) fn request_full_trace() {
 
 /// Called for every id taken fresh from the band (not from the free list).
 pub(super) fn note_fresh_band_id(id: usize) {
-    if FETCH_HANDLE_ID_END - id <= BAND_RESERVE && id % BAND_RESERVE_STRIDE == 0 {
+    if FETCH_HANDLE_ID_END - id <= BAND_RESERVE && id.is_multiple_of(BAND_RESERVE_STRIDE) {
         request_full_trace();
     }
 }

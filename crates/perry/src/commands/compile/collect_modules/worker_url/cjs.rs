@@ -143,25 +143,17 @@ impl Visit for Constructors<'_> {
             }
             _ => false,
         };
-        if origin {
-            if let Some(args) = &expr.args {
-                if (1..=2).contains(&args.len())
-                    && args.iter().all(|arg| arg.spread.is_none())
-                    && args.get(1).is_none_or(|arg| file_options(&arg.expr))
-                {
-                    if let ast::Expr::Lit(ast::Lit::Str(path)) = args[0].expr.as_ref() {
-                        if let Some(path) = path.value.as_str() {
-                            if (path.starts_with("./")
-                                || path.starts_with("../")
-                                || path.starts_with('/'))
-                                && !self.paths.iter().any(|old| old == path)
-                            {
-                                self.paths.push(path.to_string());
-                            }
-                        }
-                    }
-                }
-            }
+        if origin
+            && let Some(args) = &expr.args
+            && (1..=2).contains(&args.len())
+            && args.iter().all(|arg| arg.spread.is_none())
+            && args.get(1).is_none_or(|arg| file_options(&arg.expr))
+            && let ast::Expr::Lit(ast::Lit::Str(path)) = args[0].expr.as_ref()
+            && let Some(path) = path.value.as_str()
+            && (path.starts_with("./") || path.starts_with("../") || path.starts_with('/'))
+            && !self.paths.iter().any(|old| old == path)
+        {
+            self.paths.push(path.to_string());
         }
         expr.visit_children_with(self);
     }

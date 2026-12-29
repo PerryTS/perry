@@ -139,7 +139,7 @@ impl<'a> Gen<'a> {
         } else {
             self.m.raise_of(fxi)
         };
-        let region = std::mem::replace(&mut self.m.gen_region, Some(r));
+        let region = self.m.gen_region.replace(r);
         self.walk_fn_body_inner(mi, fxi, f, class, ctor_of);
         self.m.gen_region = region;
         #[cfg(test)]

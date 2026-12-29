@@ -162,10 +162,10 @@ fn env_reads(source: &str, readers: &BTreeSet<String>) -> Vec<String> {
         while j < tokens.len() && !matches!(tokens[j].as_str(), "=" | ";" | "{") {
             j += 1;
         }
-        if tokens.get(j).map(String::as_str) == Some("=") {
-            if let Some(value) = tokens.get(j + 1).filter(|v| v.starts_with('"')) {
-                constants.insert(name.as_str(), value.as_str());
-            }
+        if tokens.get(j).map(String::as_str) == Some("=")
+            && let Some(value) = tokens.get(j + 1).filter(|v| v.starts_with('"'))
+        {
+            constants.insert(name.as_str(), value.as_str());
         }
     }
     for (i, token) in tokens.iter().enumerate() {

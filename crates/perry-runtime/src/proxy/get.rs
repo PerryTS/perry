@@ -111,34 +111,34 @@ fn proxy_get_with_receiver_impl(
     // bypass the trap. (Test262 proxy-toString reads `.apply` as a value;
     // Function.prototype.toString on the reified method is the
     // NativeFunction form.)
-    if crate::object::value_is_callable(target) {
-        if let Some(name) = key_to_rust_string(key) {
-            let method: Option<&'static [u8]> = match name.as_str() {
-                "apply" => Some(b"apply"),
-                "call" => Some(b"call"),
-                "bind" => Some(b"bind"),
-                _ => None,
-            };
-            if let Some(m) = method {
-                // Only when the target has no OWN override of the slot.
-                let t_ptr = extract_pointer(target.to_bits()) as usize;
-                if !crate::closure::closure_has_own_dynamic_prop(t_ptr, &name) {
-                    return unsafe { crate::closure::reify_function_method_value(proxy_boxed, m) };
-                }
+    if crate::object::value_is_callable(target)
+        && let Some(name) = key_to_rust_string(key)
+    {
+        let method: Option<&'static [u8]> = match name.as_str() {
+            "apply" => Some(b"apply"),
+            "call" => Some(b"call"),
+            "bind" => Some(b"bind"),
+            _ => None,
+        };
+        if let Some(m) = method {
+            // Only when the target has no OWN override of the slot.
+            let t_ptr = extract_pointer(target.to_bits()) as usize;
+            if !crate::closure::closure_has_own_dynamic_prop(t_ptr, &name) {
+                return unsafe { crate::closure::reify_function_method_value(proxy_boxed, m) };
             }
         }
     }
     // An accessor on the target's chain runs with `this = receiver` (the
     // proxy), as `target.[[Get]](key, receiver)` requires; a builtin getter's
     // brand check then rejects it (`new Proxy(u8, {}).length` throws).
-    if receiver.get_nanbox_f64().to_bits() != target_h.get_nanbox_f64().to_bits() {
-        if let Some(value) = crate::object::property_ops::reflect::call_getter_with_receiver(
+    if receiver.get_nanbox_f64().to_bits() != target_h.get_nanbox_f64().to_bits()
+        && let Some(value) = crate::object::property_ops::reflect::call_getter_with_receiver(
             target_h.get_nanbox_f64(),
             key_h.get_nanbox_f64(),
             receiver.get_nanbox_f64(),
-        ) {
-            return value;
-        }
+        )
+    {
+        return value;
     }
     // The symbol resolver takes Receiver as an argument (#10481); published,
     // it would still be armed when the getter's body runs.
@@ -155,10 +155,8 @@ fn proxy_get_with_receiver_impl(
     // Clear/restore the override around the operation; getters and Proxy hops
     // consume it before entering user code so nested reads bind independently.
     let previous_override =
-        match crate::object::accessor_receiver_override_begin(receiver.get_nanbox_f64()) {
-            Some(value) => Some(scope.root_nanbox_f64(value)),
-            None => None,
-        };
+        crate::object::accessor_receiver_override_begin(receiver.get_nanbox_f64())
+            .map(|value| scope.root_nanbox_f64(value));
     let result = target_get_property_key(target_h.get_nanbox_f64(), key_h.get_nanbox_f64());
     crate::object::accessor_receiver_override_end(
         previous_override.map(crate::gc::RuntimeHandle::into_nanbox_f64),

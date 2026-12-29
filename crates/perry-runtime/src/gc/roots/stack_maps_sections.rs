@@ -155,19 +155,19 @@ fn loaded_sections_named(wanted: &[u8]) -> Result<Vec<&'static [u8]>, String> {
                             if let (Some(address), Ok(size)) = (
                                 (section.address as isize).checked_add(slide),
                                 usize::try_from(section.size),
-                            ) {
-                                if address > 0 && size != 0 {
-                                    if cfg!(perry_diagnostics)
-                                        && wanted == b"__perry_gcmap"
-                                        && crate::gc::env_flag_enabled("PERRY_GC_STACKMAP_TRACE")
-                                    {
-                                        trace_indexed_image(raw_header.cast(), own);
-                                    }
-                                    sections.push(std::slice::from_raw_parts(
-                                        address as usize as *const u8,
-                                        size,
-                                    ));
+                            ) && address > 0
+                                && size != 0
+                            {
+                                if cfg!(perry_diagnostics)
+                                    && wanted == b"__perry_gcmap"
+                                    && crate::gc::env_flag_enabled("PERRY_GC_STACKMAP_TRACE")
+                                {
+                                    trace_indexed_image(raw_header.cast(), own);
                                 }
+                                sections.push(std::slice::from_raw_parts(
+                                    address as usize as *const u8,
+                                    size,
+                                ));
                             }
                             break;
                         }

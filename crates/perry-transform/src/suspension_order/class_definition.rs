@@ -40,10 +40,10 @@ pub(super) fn settle(
         .iter()
         .rposition(suspends)
         .map_or(0, |last| last + 1);
-    if let Some(parent) = evaluated_parent {
-        if names > 0 || suspends(parent) {
-            spill(parent, false, next_id, hoisted, hoist);
-        }
+    if let Some(parent) = evaluated_parent
+        && (names > 0 || suspends(parent))
+    {
+        spill(parent, false, next_id, hoisted, hoist);
     }
     let mut first = match shared_first_evaluation.as_deref_mut() {
         Some(Expr::Sequence(first)) => first.as_mut_slice(),

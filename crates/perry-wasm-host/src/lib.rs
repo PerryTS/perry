@@ -431,7 +431,7 @@ fn instantiate_with_import_callbacks(
                     import_kind,
                 )
             })
-            .unwrap_or(std::ptr::null_mut());
+            .unwrap_or_default();
         if resolved as usize == usize::MAX {
             return Err(WasmHostError::Link(format!(
                 "missing or non-callable import {module_name}.{import_name}"

@@ -381,7 +381,7 @@ mod tests {
 
         let chain = [&unknown, cert, b"words\n", pkcs8, cert].concat();
         for key in [pkcs8, &pkcs1, &[&unknown, cert, &pkcs1, &sec1].concat()] {
-            let (keys, _) = certified_keys(&[chain.clone()], &[key.to_vec()]).unwrap();
+            let (keys, _) = certified_keys(std::slice::from_ref(&chain), &[key.to_vec()]).unwrap();
             assert_eq!((keys.len(), keys[0].cert.len()), (1, 2));
         }
         // Read, and left out: no certificate is of its type.

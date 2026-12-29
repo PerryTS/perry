@@ -69,7 +69,7 @@ pub(crate) unsafe fn fit_builtin_prototype(obj: *mut ObjectHeader) {
     }
     crate::object::shapes::publish_object_live_slot_count(obj, used);
     if crate::object::shapes::object_shape_descriptor(obj)
-        .map_or(true, |d| d.live_inline_slot_count != used)
+        .is_none_or(|d| d.live_inline_slot_count != used)
     {
         return;
     }

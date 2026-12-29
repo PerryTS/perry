@@ -9,10 +9,10 @@ static OPS: NativeOps = NativeOps {
     set_slider_value: widgets::slider::set_value,
     set_toggle: |h, on| widgets::toggle::set_state(h, on.into()),
     set_textfield_text: |h, text| {
-        if let Some(widget) = widgets::get_widget(h) {
-            if let Some(entry) = widget.downcast_ref::<gtk4::Entry>() {
-                widgets::input::quietly(|| entry.set_text(text));
-            }
+        if let Some(widget) = widgets::get_widget(h)
+            && let Some(entry) = widget.downcast_ref::<gtk4::Entry>()
+        {
+            widgets::input::quietly(|| entry.set_text(text));
         }
     },
     set_hidden: widgets::set_hidden,

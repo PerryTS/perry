@@ -182,36 +182,28 @@ fn collect_length_only_indices_in_expr(
     uses: &mut HashMap<u32, HashMap<u32, (usize, usize)>>,
 ) {
     use perry_hir::Expr;
-    if let Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } = expr {
-        if let (Expr::LocalGet(id), Some(index)) = (object.as_ref(), const_index(index)) {
-            if non_escaping_arrays
-                .get(id)
-                .is_some_and(|&len| scalar_candidate_allows_index(len, index))
-            {
-                let entry = uses.entry(*id).or_default().entry(index).or_default();
-                entry.0 += 1;
-            }
-        }
+    if let Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } = expr
+        && let (Expr::LocalGet(id), Some(index)) = (object.as_ref(), const_index(index))
+        && non_escaping_arrays
+            .get(id)
+            .is_some_and(|&len| scalar_candidate_allows_index(len, index))
+    {
+        let entry = uses.entry(*id).or_default().entry(index).or_default();
+        entry.0 += 1;
     }
     if let Expr::PropertyGet {
         object, property, ..
     } = expr
+        && property == "length"
+        && let Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } =
+            object.as_ref()
+        && let (Expr::LocalGet(id), Some(index)) = (object.as_ref(), const_index(index))
+        && non_escaping_arrays
+            .get(id)
+            .is_some_and(|&len| scalar_candidate_allows_index(len, index))
     {
-        if property == "length" {
-            if let Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } =
-                object.as_ref()
-            {
-                if let (Expr::LocalGet(id), Some(index)) = (object.as_ref(), const_index(index)) {
-                    if non_escaping_arrays
-                        .get(id)
-                        .is_some_and(|&len| scalar_candidate_allows_index(len, index))
-                    {
-                        let entry = uses.entry(*id).or_default().entry(index).or_default();
-                        entry.1 += 1;
-                    }
-                }
-            }
-        }
+        let entry = uses.entry(*id).or_default().entry(index).or_default();
+        entry.1 += 1;
     }
     if let Expr::Closure { body, .. } = expr {
         collect_length_only_indices_in_stmts(body, non_escaping_arrays, uses);
@@ -333,16 +325,13 @@ fn collect_used_array_indices_in_expr(
     used: &mut HashMap<u32, HashSet<u32>>,
 ) {
     use perry_hir::Expr;
-    if let Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } = expr {
-        if let Expr::LocalGet(id) = object.as_ref() {
-            if let Some(&len) = non_escaping_arrays.get(id) {
-                if let Some(k) = const_index(index) {
-                    if scalar_candidate_allows_index(len, k) {
-                        used.entry(*id).or_default().insert(k);
-                    }
-                }
-            }
-        }
+    if let Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } = expr
+        && let Expr::LocalGet(id) = object.as_ref()
+        && let Some(&len) = non_escaping_arrays.get(id)
+        && let Some(k) = const_index(index)
+        && scalar_candidate_allows_index(len, k)
+    {
+        used.entry(*id).or_default().insert(k);
     }
     if let Expr::Closure { body, .. } = expr {
         collect_used_array_indices_in_stmts(body, non_escaping_arrays, used);
@@ -554,12 +543,10 @@ fn escape_method_call_receiver(
 ) {
     if let perry_hir::Expr::IndexGet { object, .. } | perry_hir::Expr::RegionOut { object, .. } =
         callee
+        && let perry_hir::Expr::LocalGet(id) = object.as_ref()
+        && candidates.contains_key(id)
     {
-        if let perry_hir::Expr::LocalGet(id) = object.as_ref() {
-            if candidates.contains_key(id) {
-                escaped.insert(*id);
-            }
-        }
+        escaped.insert(*id);
     }
 }
 
@@ -573,19 +560,19 @@ pub fn check_array_escapes_in_expr(
     match e {
         // Safe: constant-index read `arr[k]` where 0 <= k < length.
         Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if let Some(&len) = candidates.get(id) {
-                    match const_index(index) {
-                        Some(k) if scalar_candidate_allows_index(len, k) => {
-                            // Safe use — walk index for other candidates (none
-                            // in a literal), skip object walk.
-                            check_array_escapes_in_expr(index, candidates, escaped);
-                            return;
-                        }
-                        _ => {
-                            // Dynamic or out-of-range index: must keep real array.
-                            escaped.insert(*id);
-                        }
+            if let Expr::LocalGet(id) = object.as_ref()
+                && let Some(&len) = candidates.get(id)
+            {
+                match const_index(index) {
+                    Some(k) if scalar_candidate_allows_index(len, k) => {
+                        // Safe use — walk index for other candidates (none
+                        // in a literal), skip object walk.
+                        check_array_escapes_in_expr(index, candidates, escaped);
+                        return;
+                    }
+                    _ => {
+                        // Dynamic or out-of-range index: must keep real array.
+                        escaped.insert(*id);
                     }
                 }
             }
@@ -597,17 +584,16 @@ pub fn check_array_escapes_in_expr(
         Expr::PropertyGet {
             object, property, ..
         } => {
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if let Some(&len) = candidates.get(id) {
-                    if property == "length" {
-                        // A scalar-replaced literal split has no statically
-                        // known runtime length, unlike a literal array.
-                        if len == SPLIT_CANDIDATE_MARKER {
-                            escaped.insert(*id);
-                        } else {
-                            return;
-                        }
-                    }
+            if let Expr::LocalGet(id) = object.as_ref()
+                && let Some(&len) = candidates.get(id)
+                && property == "length"
+            {
+                // A scalar-replaced literal split has no statically
+                // known runtime length, unlike a literal array.
+                if len == SPLIT_CANDIDATE_MARKER {
+                    escaped.insert(*id);
+                } else {
+                    return;
                 }
             }
             check_array_escapes_in_expr(object, candidates, escaped);
@@ -622,10 +608,10 @@ pub fn check_array_escapes_in_expr(
             value,
             ..
         } => {
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if candidates.contains_key(id) {
-                    escaped.insert(*id);
-                }
+            if let Expr::LocalGet(id) = object.as_ref()
+                && candidates.contains_key(id)
+            {
+                escaped.insert(*id);
             }
             check_array_escapes_in_expr(object, candidates, escaped);
             check_array_escapes_in_expr(index, candidates, escaped);
@@ -640,10 +626,10 @@ pub fn check_array_escapes_in_expr(
         } => {
             if let (Expr::LocalGet(id), Expr::LocalGet(receiver_id)) =
                 (target.as_ref(), receiver.as_ref())
+                && id == receiver_id
+                && candidates.contains_key(id)
             {
-                if id == receiver_id && candidates.contains_key(id) {
-                    escaped.insert(*id);
-                }
+                escaped.insert(*id);
             }
             check_array_escapes_in_expr(target, candidates, escaped);
             check_array_escapes_in_expr(key, candidates, escaped);
@@ -652,10 +638,10 @@ pub fn check_array_escapes_in_expr(
         }
 
         Expr::IndexUpdate { object, index, .. } => {
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if candidates.contains_key(id) {
-                    escaped.insert(*id);
-                }
+            if let Expr::LocalGet(id) = object.as_ref()
+                && candidates.contains_key(id)
+            {
+                escaped.insert(*id);
             }
             check_array_escapes_in_expr(object, candidates, escaped);
             check_array_escapes_in_expr(index, candidates, escaped);
@@ -710,10 +696,10 @@ pub fn check_array_escapes_in_expr(
                 Expr::PropertyGet { object, .. }
                 | Expr::IndexGet { object, .. }
                 | Expr::RegionOut { object, .. } => {
-                    if let Expr::LocalGet(id) = object.as_ref() {
-                        if candidates.contains_key(id) {
-                            escaped.insert(*id);
-                        }
+                    if let Expr::LocalGet(id) = object.as_ref()
+                        && candidates.contains_key(id)
+                    {
+                        escaped.insert(*id);
                     }
                 }
                 _ => {}

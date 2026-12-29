@@ -525,8 +525,8 @@ pub unsafe extern "C" fn napi_get_typedarray_info(
             }
             NapiTypedArrayOwner::Uint8Buffer(_) => crate::buffer::buffer_backing_array_buffer(addr),
         };
-        *arraybuffer = add_handle(env, JSValue::pointer(backing as *const u8).bits())
-            .unwrap_or(ptr::null_mut());
+        *arraybuffer =
+            add_handle(env, JSValue::pointer(backing as *const u8).bits()).unwrap_or_default();
     }
     if !kind.is_null() {
         *kind = reported_kind;
@@ -622,7 +622,7 @@ pub unsafe extern "C" fn napi_get_dataview_info(
     if !arraybuffer.is_null() {
         let backing = info.map_or(owner, |info| info.backing);
         *arraybuffer =
-            add_handle(env, JSValue::pointer(backing as *mut u8).bits()).unwrap_or(ptr::null_mut());
+            add_handle(env, JSValue::pointer(backing as *mut u8).bits()).unwrap_or_default();
     }
     ok(env)
 }

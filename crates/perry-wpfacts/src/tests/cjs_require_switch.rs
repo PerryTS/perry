@@ -60,5 +60,8 @@ fn a_literal_require_takes_its_own_case_only() {
 fn a_computed_require_takes_the_default() {
     let src = SHIM.replace("require('node:b')", "require(String(process.argv[2]))");
     let v = per_read(&facts(&src));
-    assert!(v.iter().any(|r| r.contains(&"C".to_string())), "{v:?}");
+    assert!(
+        v.iter().any(|r| r.iter().any(|i: &String| i == "C")),
+        "{v:?}"
+    );
 }

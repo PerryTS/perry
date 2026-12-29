@@ -18,9 +18,9 @@ pub(super) fn link_object(
 ) -> Result<()> {
     if !embedded_assets.is_empty() || args.sea || args.output_type == "staticlib" {
         if let Some(obj) = embed::generate_embedded_asset_object(
-            &embedded_assets,
-            &object_output_dir,
-            &bunfs_text_modules,
+            embedded_assets,
+            object_output_dir,
+            bunfs_text_modules,
             ctx.bun_platform,
             args.sea,
             target.as_deref(),
@@ -33,14 +33,14 @@ pub(super) fn link_object(
             .iter()
             .filter_map(|(_, p)| fs::metadata(p).ok().map(|m| m.len()))
             .sum();
-        if !embedded_assets.is_empty() {
-            if let OutputFormat::Text = format {
-                println!(
-                    "Embedding {} asset(s) ({} bytes) into the executable",
-                    embedded_assets.len(),
-                    total
-                );
-            }
+        if !embedded_assets.is_empty()
+            && let OutputFormat::Text = format
+        {
+            println!(
+                "Embedding {} asset(s) ({} bytes) into the executable",
+                embedded_assets.len(),
+                total
+            );
         }
     }
 

@@ -6,7 +6,7 @@ use std::cell::RefCell;
 thread_local! {
     /// Cached clipboard text from the last read (since GDK4 clipboard is async).
     /// We use a synchronous workaround: store the last known clipboard text.
-    static LAST_CLIPBOARD_TEXT: RefCell<Option<String>> = RefCell::new(None);
+    static LAST_CLIPBOARD_TEXT: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// Extract a &str from a *const StringHeader pointer.

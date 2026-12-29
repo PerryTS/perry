@@ -42,27 +42,23 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
 /// Set the text content of a TextArea.
 pub fn set_string(handle: i64, text_ptr: *const u8) {
     let text = unsafe { str_from_header(text_ptr) };
-    if let Some(widget) = super::get_widget(handle) {
-        if let Some(scrolled) = widget.downcast_ref::<ScrolledWindow>() {
-            if let Some(child) = scrolled.child() {
-                if let Some(text_view) = child.downcast_ref::<TextView>() {
-                    quietly(|| text_view.buffer().set_text(&text));
-                }
-            }
-        }
+    if let Some(widget) = super::get_widget(handle)
+        && let Some(scrolled) = widget.downcast_ref::<ScrolledWindow>()
+        && let Some(child) = scrolled.child()
+        && let Some(text_view) = child.downcast_ref::<TextView>()
+    {
+        quietly(|| text_view.buffer().set_text(&text));
     }
 }
 
 /// Get the text content of a TextArea as a StringHeader pointer.
 pub fn get_string(handle: i64) -> *const u8 {
-    if let Some(widget) = super::get_widget(handle) {
-        if let Some(scrolled) = widget.downcast_ref::<ScrolledWindow>() {
-            if let Some(child) = scrolled.child() {
-                if let Some(text_view) = child.downcast_ref::<TextView>() {
-                    return js::raw_string(&text(&text_view.buffer())) as *const u8;
-                }
-            }
-        }
+    if let Some(widget) = super::get_widget(handle)
+        && let Some(scrolled) = widget.downcast_ref::<ScrolledWindow>()
+        && let Some(child) = scrolled.child()
+        && let Some(text_view) = child.downcast_ref::<TextView>()
+    {
+        return js::raw_string(&text(&text_view.buffer())) as *const u8;
     }
     js::raw_string("") as *const u8
 }
