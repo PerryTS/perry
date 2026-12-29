@@ -1,11 +1,12 @@
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // @ts-ignore
 process.emitWarning = function () {};
 
-const ROOT = "/tmp/perry_node_suite_fs_cp_options";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
-fs.mkdirSync(ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_cp_options-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 
 const source = ROOT + "/source.txt";
 const dest = ROOT + "/dest.txt";

@@ -2,10 +2,11 @@
 (process as any).emitWarning = () => {};
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fsp_filehandle_stream_iter_tail";
-try { await fsp.rm(ROOT, { recursive: true, force: true }); } catch (_e) {}
-await fsp.mkdir(ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fsp_filehandle_stream_iter_tail-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 const input = ROOT + "/input.txt";
 await fsp.writeFile(input, "abcdef");
 

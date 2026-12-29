@@ -1,11 +1,13 @@
 import * as fsp from "node:fs/promises";
 import { open as openFile } from "node:fs/promises";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 (process as any).emitWarning = () => {};
 
-const ROOT = "/tmp/perry_node_suite_fs_promises_filehandle_readlines";
-try { await fsp.rm(ROOT, { recursive: true, force: true }); } catch (_e) {}
-await fsp.mkdir(ROOT, { recursive: true });
+const ROOT = mkdtempSync(join(tmpdir(), "perry_node_suite_fs_promises_filehandle_readlines-"));
+process.on("exit", () => rmSync(ROOT, { recursive: true, force: true }));
 
 async function collect(path: string, options?: { encoding?: BufferEncoding; start?: number; end?: number }) {
   const fh = await fsp.open(path, "r");

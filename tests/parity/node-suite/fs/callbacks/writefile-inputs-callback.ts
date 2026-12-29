@@ -1,9 +1,10 @@
 import * as fs from "node:fs";
 import { Readable } from "node:stream";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_callback_writefile_inputs";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
-fs.mkdirSync(ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_callback_writefile_inputs-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 
 function errText(err: any): string {
   return err ? `${err.name}:${err.code}` : "ok";

@@ -1,10 +1,12 @@
 // A FileHandle that is closed while syncs are in flight closes after them.
 import * as fsp from "node:fs/promises";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_promises_sync_in_flight";
-await fsp.rm(ROOT, { recursive: true, force: true });
-await fsp.mkdir(ROOT);
+const ROOT = mkdtempSync(join(tmpdir(), "perry_node_suite_fs_promises_sync_in_flight-"));
+process.on("exit", () => rmSync(ROOT, { recursive: true, force: true }));
 const p = ROOT + "/file.txt";
 const context = new AsyncLocalStorage<string>();
 const order: string[] = [];

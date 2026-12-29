@@ -20,8 +20,12 @@
 // common namespace-import shape and asserts the file accumulates.
 
 import * as fs from "fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const path = "/tmp/perry_appendfile_test.txt";
+const tempDir = fs.mkdtempSync(join(tmpdir(), "perry_appendfile-"));
+process.on("exit", () => fs.rmSync(tempDir, { recursive: true, force: true }));
+const path = tempDir + "/test.txt";
 
 if (fs.existsSync(path)) {
   fs.unlinkSync(path);

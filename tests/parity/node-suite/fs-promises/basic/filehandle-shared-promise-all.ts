@@ -1,13 +1,15 @@
 import { open, mkdir, rm } from "node:fs/promises";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // FileHandle shared across concurrent awaits via Promise.all. Each read
 // resolves with the bytes-read count and the buffer is mutated in place.
 // We don't enforce a specific interleaving — both Node and Perry serialize
 // fd reads — but the file pointer should advance monotonically and the
 // reads together should cover the whole file.
-const ROOT = "/tmp/perry_node_suite_fs_promises_fh_promise_all";
-try { await rm(ROOT, { recursive: true, force: true }); } catch (_e) {}
-await mkdir(ROOT, { recursive: true });
+const ROOT = mkdtempSync(join(tmpdir(), "perry_node_suite_fs_promises_fh_promise_all-"));
+process.on("exit", () => rmSync(ROOT, { recursive: true, force: true }));
 
 const path = ROOT + "/file.bin";
 await (await open(path, "w")).writeFile("ABCDEFGHIJKLMNOP");

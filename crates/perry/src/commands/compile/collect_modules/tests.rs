@@ -949,6 +949,10 @@ fn an_import_of_a_removed_module_says_so() {
             "import * as ads from \"perry/ads\";\nconsole.log(ads);\n",
             ads,
         ),
+        ("export * from \"perry/ads\";\n", ads),
+        ("export * as ads from \"perry/ads\";\n", ads),
+        ("export { js_ads_banner_create } from \"perry/ads\";\n", ads),
+        ("export { createPdf } from \"@perryts/pdf\";\n", pdf),
         (
             "import { AdBanner } from \"perry/ui\";\nAdBanner(\"a\", \"banner\");\n",
             ads,
