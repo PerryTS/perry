@@ -2640,10 +2640,22 @@
       "why": "CatchStack frame marks and numeric owner IDs. The reactive owner arena resolves each ID."
     },
     {
-      "file": "crates/perry-runtime/src/util_parse_args.rs",
-      "name": "STALE_DEFAULT",
+      "file": "crates/perry-runtime/src/gc/policy/safepoint.rs",
+      "name": "RELEASE_KIND_SABOTAGED",
       "verdict": "not_a_gc_pointer",
-      "why": "Boolean state flag for stale default. The type cannot encode an address."
+      "why": "Boolean test flag. The type cannot encode an address."
+    },
+    {
+      "file": "crates/perry-runtime/src/intl/percent_pattern.rs",
+      "name": "LAST",
+      "verdict": "not_a_gc_pointer",
+      "why": "Cached percent pattern of one locale: owned Rust strings only, no JS value."
+    },
+    {
+      "file": "crates/perry-runtime/src/util_parse_args.rs",
+      "name": "UNROOTED_DEFAULTS",
+      "verdict": "not_a_gc_pointer",
+      "why": "Boolean test flag for unrooted defaults. The type cannot encode an address."
     },
     {
       "file": "crates/perry-runtime/src/value/addr_class.rs",
@@ -3658,10 +3670,6 @@
     {
       "file": "crates/perry-runtime/src/gc/tenuring.rs",
       "name": "NURSERY_CAP_SCALE"
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/tenuring.rs",
-      "name": "OBJECT_CENSUS_SEEDED"
     },
     {
       "file": "crates/perry-runtime/src/gc/tenuring.rs",

@@ -168,11 +168,12 @@ fn handles_and_remembered_stores() {
         young();
         young();
         let header = |a: usize| (a - crate::gc::GC_HEADER_SIZE) as *mut u8;
-        let parent = array.get_raw_mut_ptr::<crate::array::ArrayHeader>();
-        assert!(super::is_old(header(parent as usize)));
+        array.with_mut_ptr::<crate::array::ArrayHeader, _>(|parent| {
+            assert!(super::is_old(header(parent as usize)));
+        });
         let child = string(4);
         let value = f64::from_bits(crate::value::STRING_TAG | child as u64);
-        crate::array::js_array_push_f64(parent, value);
+        array.with_mut_ptr(|parent| crate::array::js_array_push_f64(parent, value));
         young();
         assert!(is_cell_start(child), "an old cell's young child was freed");
     });
