@@ -76,7 +76,7 @@ pub(crate) use iterator::{
     iterator_from_method,
 };
 pub use iterator::{
-    js_get_iterator, js_iterator_result_validate, js_object_get_own_property_symbols,
+    iterator_of, js_get_iterator, js_iterator_result_validate, js_object_get_own_property_symbols,
     js_to_primitive,
 };
 
