@@ -16,4 +16,4 @@
 
 `perry run` and `perry dev` do not have these options.
 
-The program that `precompile` builds and runs at build time gets `--fast-math`, `--fp-contract`, `--function-source`, `--facts off` and the two `--allow-computed-*` options of the build, and no longer runs the `perry.codegen` commands a second time.
+The programs that Perry builds and runs at build time, for `precompile` and for macros, get `--fast-math`, `--fp-contract`, `--function-source`, `--facts off` and the two `--allow-computed-*` options of the build. `precompile` no longer runs the `perry.codegen` commands a second time.

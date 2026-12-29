@@ -522,7 +522,9 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
 /// runner, the capture run of `precompile`) must share to give the same values.
 pub(super) fn options_for_helper() -> Vec<&'static str> {
     let settings = perry_hir::compile_settings::get();
+    let contract = settings.fp_contract.map(|mode| ["--fp-contract", mode]);
     [
+        (settings.fast_math, "--fast-math"),
         (settings.no_program_facts, "--facts=off"),
         (settings.function_source_header, "--function-source=header"),
         (
@@ -536,6 +538,7 @@ pub(super) fn options_for_helper() -> Vec<&'static str> {
     ]
     .into_iter()
     .filter_map(|(on, option)| on.then_some(option))
+    .chain(contract.into_iter().flatten())
     .collect()
 }
 

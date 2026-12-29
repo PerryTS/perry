@@ -716,6 +716,11 @@ pub(super) fn apply_pkg_and_toml_config(
     if !fp_contract_explicit && ctx.fast_math {
         ctx.fp_contract_mode = FpContractMode::Fast;
     }
+    perry_hir::compile_settings::set(perry_hir::compile_settings::Settings {
+        fast_math: ctx.fast_math,
+        fp_contract: Some(ctx.fp_contract_mode.as_str()),
+        ..perry_hir::compile_settings::get()
+    });
 
     // #503: `PERRY_ALLOW_DYNAMIC_STDLIB=1` disables the dynamic-dispatch
     // refusal pass globally (env var beats package.json). `=0` keeps the

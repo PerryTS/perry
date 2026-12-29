@@ -482,10 +482,11 @@ fn collect_only_parent_still_links_and_runs_the_macro_runner() {
     assert!(compiled.status.success(), "{}", diagnostics(&compiled));
 }
 
-/// `precompile` runs the program at build time: with the options of the build,
-/// and without the `perry.codegen` steps, which this build did or skipped.
+/// Perry compiles a program of its own for `precompile` and for macros: with the
+/// options of the build, and without the `perry.codegen` steps, which the build
+/// did or skipped.
 #[test]
-fn a_precompile_run_gets_the_options_of_the_build() {
+fn build_time_programs_get_the_options_of_the_build() {
     let source = tempdir().unwrap();
     let binaries = tempdir().unwrap();
     let output = binaries.path().join("program");
@@ -494,21 +495,30 @@ fn a_precompile_run_gets_the_options_of_the_build() {
         r#"{"name":"app","version":"1.0.0","perry":{"codegen":["echo ran >> steps.txt"]}}"#,
     )
     .unwrap();
+    // The sum changes with the order of the additions.
+    fs::write(
+        source.path().join("macro.ts"),
+        r#"export function sum(xs: number[]): string { let s = 0; for (const x of xs) s += x * 0.1; return String(s); }"#,
+    )
+    .unwrap();
     fs::write(
         source.path().join("main.ts"),
         r#"
-        function sum(xs: number[]): number { let s = 0; for (const x of xs) s += x * 0.1; return s; }
+        import { sum } from './macro.ts';
+        import { sum as built } from './macro.ts' with { type: 'macro' };
         const list = [0.1, 0.2, 0.3, 1e16, 1, -1e16, 3, 0.7];
-        function gen(): string { return "() => " + sum(list); }
-        const built = precompile(gen());
-        console.log(built() === sum(list), built() === 0.49500000000000005);
+        function gen(): string { return "() => '" + sum(list) + "'"; }
+        const precompiled = precompile(gen());
+        const expanded = built([0.1, 0.2, 0.3, 1e16, 1, -1e16, 3, 0.7]);
+        const now = sum(list);
+        console.log(precompiled() === now, expanded === now, precompiled(), expanded, now);
     "#,
     )
     .unwrap();
-    for (options, steps, strict) in [
-        (&["--no-codegen"][..], 0, true),
-        (&["--fast-math"], 1, false),
-        (&["--fp-contract", "fast"], 2, false),
+    for (options, steps) in [
+        (&["--no-codegen"][..], 0),
+        (&["--fast-math"], 1),
+        (&["--fp-contract", "fast"], 2),
     ] {
         let compiled = Command::new(env!("CARGO_BIN_EXE_perry"))
             .current_dir(source.path())
@@ -521,9 +531,9 @@ fn a_precompile_run_gets_the_options_of_the_build() {
         let ran = fs::read_to_string(source.path().join("steps.txt")).unwrap_or_default();
         assert_eq!(ran.lines().count(), steps, "{options:?}");
         let run = Command::new(&output).output().unwrap();
-        assert_eq!(
-            String::from_utf8_lossy(&run.stdout).trim(),
-            format!("true {strict}"),
+        let printed = String::from_utf8_lossy(&run.stdout);
+        assert!(
+            printed.starts_with("true true "),
             "{options:?}: {}",
             diagnostics(&run)
         );

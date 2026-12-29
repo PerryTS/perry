@@ -14,6 +14,10 @@ pub struct Settings {
     pub no_program_facts: bool,
     pub allow_computed_proto_writes: bool,
     pub allow_computed_builtin_writes: bool,
+    /// As `package.json` and the options give it together.
+    pub fast_math: bool,
+    /// The mode of `--fp-contract`, once it is known.
+    pub fp_contract: Option<&'static str>,
     /// `--facts dev --facts-stop-at`: the number of the seed; 0 does not stop.
     pub facts_stop_at: u64,
     pub facts_list_unknown: bool,
@@ -21,7 +25,8 @@ pub struct Settings {
 
 impl Settings {
     /// The settings that change the compiled program, as text for the cache
-    /// keys. The others only print or stop.
+    /// keys. The others only print or stop, and the arithmetic has fields of
+    /// its own in the object key.
     pub fn cache_key(&self) -> String {
         let Settings {
             debug_symbols,
@@ -29,6 +34,8 @@ impl Settings {
             no_program_facts,
             allow_computed_proto_writes,
             allow_computed_builtin_writes,
+            fast_math: _,
+            fp_contract: _,
             opt_report: _,
             facts_stop_at: _,
             facts_list_unknown: _,
