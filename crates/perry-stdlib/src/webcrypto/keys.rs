@@ -429,11 +429,14 @@ unsafe fn generate_key(algo_bits: f64, extractable_bits: f64, usages_bits: f64) 
             Ok(u) => u,
             Err((name, message)) => return reject_with_dom_exception(name, message),
         };
-        let bit_len =
-            object_field_number(algorithm.get_nanbox_u64(), b"length").unwrap_or(match hash {
-                HashAlgo::Sha1 | HashAlgo::Sha256 => 512,
-                HashAlgo::Sha384 | HashAlgo::Sha512 => 1024,
-            });
+        let length = object_field_value(algorithm.get_nanbox_u64(), b"length");
+        let bit_len = if !length.is_undefined() {
+            enforce_range_u32(length, "length")
+        } else if matches!(hash, HashAlgo::Sha1 | HashAlgo::Sha256) {
+            512
+        } else {
+            1024
+        };
         if bit_len == 0 {
             return reject_with_dom_exception("OperationError", "The operation failed");
         }

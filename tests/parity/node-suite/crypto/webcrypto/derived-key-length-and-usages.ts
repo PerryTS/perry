@@ -54,6 +54,11 @@ for (const name of [...aes, "AES-OCB"]) {
   await show(`generate ${name} 65536`, () => subtle.generateKey({ name, length: 65536 }, true, usages));
 }
 
+for (const length of [undefined, 512, "512", 256.9, -1, 2 ** 32]) {
+  await show(`generate HMAC ${length}`, () =>
+    subtle.generateKey({ name: "HMAC", hash: "SHA-384", length }, true, ["sign"]));
+}
+
 // An HMAC key without a length has the block size of its hash.
 for (const hash of ["SHA-1", "SHA-256", "SHA-384", "SHA-512"]) {
   for (const length of [undefined, 256, 512, 2048]) {
