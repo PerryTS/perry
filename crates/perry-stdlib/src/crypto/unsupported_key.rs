@@ -12,19 +12,19 @@ pub(super) const UNSUPPORTED_KEY_TYPE: KeyRefusal = (
     "ERR_CRYPTO_UNSUPPORTED_OPERATION",
 );
 
-const INTEGER: u8 = 0x02;
-const OCTET_STRING: u8 = 0x04;
-const OID: u8 = 0x06;
-const SEQUENCE: u8 = 0x30;
+pub(crate) const INTEGER: u8 = 0x02;
+pub(crate) const OCTET_STRING: u8 = 0x04;
+pub(crate) const OID: u8 = 0x06;
+pub(crate) const SEQUENCE: u8 = 0x30;
 
-struct Value<'a> {
-    tag: u8,
-    content: &'a [u8],
-    encoded: &'a [u8],
+pub(crate) struct Value<'a> {
+    pub(crate) tag: u8,
+    pub(crate) content: &'a [u8],
+    pub(crate) encoded: &'a [u8],
 }
 
 /// Takes the first DER value off `input`.
-fn next<'a>(input: &mut &'a [u8]) -> Option<Value<'a>> {
+pub(crate) fn next<'a>(input: &mut &'a [u8]) -> Option<Value<'a>> {
     let all: &'a [u8] = input;
     let (&tag, rest) = all.split_first()?;
     let (&first, rest) = rest.split_first()?;
