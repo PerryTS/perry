@@ -14,6 +14,7 @@ attempt("unknown default:", () => stdout.setDefaultEncoding("nope"));
 stdout.write("6f6e650a", "hex");
 const returned = stdout.setDefaultEncoding("hex");
 stdout.write("74776f0a");
+stdout.write("7a65726f0a", "");
 stdout.write("three\n", "utf8");
 stdout.write(Buffer.from("four\n"));
 stdout.setDefaultEncoding("utf8");

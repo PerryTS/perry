@@ -61,9 +61,11 @@ fn view_backing_is_detached(addr: usize) -> bool {
 
 /// The `Buffer.from(string, encoding)` tag for a `write` encoding argument.
 /// Anything that is not a string — `undefined`, or the completion callback in
-/// `write(chunk, cb)` — is the stream's `default`.
+/// `write(chunk, cb)` — is the stream's `default`, and so is an empty string.
 pub(super) fn string_encoding_tag(encoding: f64, default: i32) -> i32 {
-    if JSValue::from_bits(encoding.to_bits()).is_any_string() {
+    if JSValue::from_bits(encoding.to_bits()).is_any_string()
+        && crate::value::js_is_truthy(encoding) != 0
+    {
         crate::buffer::js_encoding_tag_from_value(encoding)
     } else {
         default

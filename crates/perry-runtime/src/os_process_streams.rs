@@ -96,11 +96,39 @@ pub(crate) fn set_stdio_default_encoding(stream: f64, encoding: f64) {
     }
 }
 
+/// The default encoding of a `write` receiver that is no singleton itself: that
+/// of the first stream on its prototype chain, whatever its `fd` says. A
+/// constructed `tty.WriteStream` has UTF-8. A Proxy stands for its target, and
+/// no trap runs. `fd` names the stream when the chain holds none.
+fn write_receiver_default(receiver: f64, fd: i32) -> i32 {
+    let mut value = receiver;
+    for _ in 0..32 {
+        if crate::proxy_hooks::proxy_is_proxy(value) != 0 {
+            value = crate::proxy_hooks::proxy_target(value);
+            continue;
+        }
+        if !crate::value::JSValue::from_bits(value.to_bits()).is_pointer() {
+            break;
+        }
+        if let Some(fd) = singleton_write_fd(value) {
+            return stdio_default_encoding(fd);
+        }
+        if crate::tty::is_tty_stream_instance(value, "WriteStream") {
+            return 0;
+        }
+        value = crate::object::js_object_get_prototype_of(value);
+    }
+    stdio_default_encoding(fd)
+}
+
+fn stdio_default_encoding(fd: i32) -> i32 {
+    STDIO_DEFAULT_ENCODING.with(|tags| tags[usize::from(fd == 2)].get())
+}
+
 /// [`write_chunk_in_encoding`] for `process.stdout` and `process.stderr`, with
 /// the default encoding the program gave them.
 pub(crate) fn write_chunk_to_fd(fd: i32, chunk: f64, arg2: f64, arg3: f64) -> f64 {
-    let default = STDIO_DEFAULT_ENCODING.with(|tags| tags[usize::from(fd == 2)].get());
-    write_chunk_in_encoding(fd, default, chunk, arg2, arg3)
+    write_chunk_in_encoding(fd, stdio_default_encoding(fd), chunk, arg2, arg3)
 }
 
 /// Write `chunk` to `fd` (2 is stderr, anything else stdout) and schedule the
@@ -154,21 +182,12 @@ extern "C" fn process_stream_write_stub(
     }
     // The receiver's `fd` getter is user code that can move the arguments.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let (chunk, arg2, arg3) = (
-        scope.root_nanbox_f64(chunk),
-        scope.root_nanbox_f64(arg2),
-        scope.root_nanbox_f64(arg3),
-    );
-    // A stream derived from a singleton has its default, a constructed
-    // `tty.WriteStream` has not.
-    let constructed = crate::tty::is_tty_stream_instance(this.as_f64(), "WriteStream");
-    let fd = write_receiver_fd(this.as_f64());
+    let [receiver, chunk, arg2, arg3] =
+        [this.as_f64(), chunk, arg2, arg3].map(|value| scope.root_nanbox_f64(value));
+    let fd = write_receiver_fd(receiver.get_nanbox_f64());
+    let default = write_receiver_default(receiver.get_nanbox_f64(), fd);
     let [chunk, arg2, arg3] = [chunk, arg2, arg3].map(|value| value.get_nanbox_f64());
-    if constructed {
-        write_chunk_in_encoding(fd, 0, chunk, arg2, arg3)
-    } else {
-        write_chunk_to_fd(fd, chunk, arg2, arg3)
-    }
+    write_chunk_in_encoding(fd, default, chunk, arg2, arg3)
 }
 
 /// The shared `write` closure value, stored on the stdio and tty prototypes.
