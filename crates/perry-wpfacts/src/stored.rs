@@ -736,8 +736,12 @@ mod tests {
         assert_eq!(reads(), (true, true));
         std::fs::create_dir(&folder).unwrap();
         let changed = reads();
+        let within_the_build = crate::gen_cjs::on_disk(path).1;
+        crate::forget_disk();
+        let next_build = crate::gen_cjs::on_disk(path).1;
         std::fs::remove_dir(&folder).unwrap();
         assert_eq!(changed, (false, false));
+        assert_eq!((within_the_build, next_build), (false, true));
         assert_eq!(reads(), (true, true));
     }
 

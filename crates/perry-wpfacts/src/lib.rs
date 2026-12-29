@@ -86,6 +86,7 @@ mod summary;
 mod tests;
 mod toint_uses;
 pub mod topstop;
+pub use gen_cjs::forget_disk;
 pub use int_webs::IntCosts;
 mod trunc_locals;
 pub mod unknown_seeds;
