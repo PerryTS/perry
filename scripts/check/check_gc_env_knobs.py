@@ -147,7 +147,20 @@ def claim_text(rel: str, text: str) -> str:
     # msgmerge keeps the translation of a removed text as `#~`; no page shows it.
     if not rel.endswith((".po", ".pot")):
         return text
-    return "\n".join(line for line in text.splitlines() if not line.startswith("#~"))
+    # Its guess for a new text is marked fuzzy: mdbook-gettext shows the source
+    # text instead. The msgid of such an entry is a current text and counts.
+    kept = []
+    fuzzy = in_guess = False
+    for line in text.splitlines():
+        if not line.strip():
+            fuzzy = in_guess = False
+        elif line.startswith("#,"):
+            fuzzy = "fuzzy" in line
+        elif line.startswith("msgstr"):
+            in_guess = fuzzy
+        if not line.startswith(("#~", "#|")) and not in_guess:
+            kept.append(line)
+    return "\n".join(kept)
 
 
 def claimed_knobs(root: Path) -> dict[str, set[str]]:
@@ -203,6 +216,11 @@ def self_test() -> int:
         failures.append("an obsolete catalog entry was still claimed")
     if indirect not in kept:
         failures.append("a current catalog entry was exempted")
+    guess = f'#, fuzzy\nmsgid "{indirect}"\nmsgstr ""\n"{deleted}"\n'
+    if deleted in claim_text("docs/po/xx.po", guess) or indirect not in claim_text("docs/po/xx.po", guess):
+        failures.append("a fuzzy guess was claimed, or its source text exempted")
+    if deleted not in claim_text("docs/po/xx.po", guess.replace("#, fuzzy\n", "") + "\n" + guess):
+        failures.append("a confirmed translation was exempted")
     if deleted not in KNOB_RE.findall(claim_text("docs/current.md", catalog)):
         failures.append("the catalog exemption leaked into a non-catalog file")
 
