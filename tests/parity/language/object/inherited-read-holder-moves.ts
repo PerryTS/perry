@@ -1,5 +1,5 @@
 // parity-node-argv: --expose-gc
-// parity-env: PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1
+// parity-gc: stress
 // The holder of an inherited read is reachable ONLY through the receiver's
 // prototype link, never through a variable. The read site caches its address.
 // Each round runs a collection (forced evacuation), the holder is then changed

@@ -1,3 +1,4 @@
+// parity-gc: stress
 // Test: repsel Phase 4a.3 — a PROMOTED (guard-free) numeric-array local whose
 // backing storage is reallocated by push-driven growth must never be read
 // through a stale head. Guard-free consumers have no runtime check that could
@@ -10,8 +11,7 @@
 // callee ever receives it), so the collector promotes it; growth then happens
 // via `push` past the initial capacity, and the reads AFTER growth must see
 // the relocated storage. Validated byte-for-byte against
-// `node --experimental-strip-types`, flag on/off and under
-// PERRY_GC_FORCE_EVACUATE=1.
+// `node --experimental-strip-types`, flag on/off.
 export {};
 
 // 1) Dense `[]` provenance: many growths (capacity doublings), bounded-loop

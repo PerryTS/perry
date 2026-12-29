@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1 PERRY_GC_SCHEDULE_SEED=11931 PERRY_GC_SCHEDULE_RATE=0.2 PERRY_GC_SCHEDULE_ALLOC_KB=64
+// parity-gc: stress
 // Additional owner matrix settings: PERRY_GC_BUDGETED_OLD_RECLAIM=1 PERRY_GC_PROTECT_OLD_SWEEP=1 PERRY_GC_MAJOR_PACING_FLOOR_MB=1 PERRY_GC_MAJOR_PACING_GROWTH=1
 // Allocate born-old buffers and yield between function attribute changes.
 // The harness asserts a completed budgeted full cycle and quarantine banner.

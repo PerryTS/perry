@@ -1,3 +1,4 @@
+// parity-gc: stress
 // #11604: S2 (#11554) split `${v}` into an inline string/SSO tag test plus the
 // collecting `js_template_string_coerce_box` on a cold arm, joined by
 //
@@ -17,10 +18,7 @@
 // It also runs the shape under the moving collector. Every template below
 // sits in a loop that allocates, so a back-edge poll has something to move:
 //
-//   PERRY_GC_SCHEDULE_SEED=7 PERRY_GC_SCHEDULE_RATE=1 \
-//   PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_DIAG=1 ./out
-//
-// must print the same lines as node, with `copying_minors` above zero.
+// It must print the same lines as node, with collections in the `[poison]` line.
 
 class Point {
   x: number;

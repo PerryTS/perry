@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_MOVING_LOOP_POLLS=1 PERRY_GC_SCHEDULE_SEED=17784 PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_ALLOC_KB=0 PERRY_GC_PROTECT_FROMSPACE=1
+// parity-gc: stress
 // Collections that move the streams while the operators and compose() wait.
 import { PassThrough, Readable, Transform } from "node:stream";
 import { createGzip, gunzipSync } from "node:zlib";

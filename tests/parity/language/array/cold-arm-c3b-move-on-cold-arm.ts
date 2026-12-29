@@ -1,7 +1,8 @@
+// parity-gc: stress
 // b2 C3b (REVIEW-b2-code R1, R9): ONE loop over a young array. A read at a
 // fractional index takes the cold arm, whose getter allocates enough to
-// force copying minors that move `a`. Every later read must use the moved
-// array (run under PERRY_GC_PROTECT_FROMSPACE=1, a stale handle faults).
+// collect while the loop holds `a`. Every later read must find the live array
+// (a stale handle reads a poisoned cell).
 let a: number[] = [];
 let junk: any[] = [];
 Object.defineProperty(Array.prototype, "0.5", {

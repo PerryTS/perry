@@ -1,3 +1,4 @@
+// parity-gc: stress
 // #7497: `js_get_global_this_builtin_value` read the `globalThis` object out of
 // its (correctly registered, correctly rewritten) root into a bare
 // `*const ObjectHeader`, and only THEN allocated the lookup key:
@@ -31,7 +32,7 @@
 // non-callable, and the run dies with `Uncaught (in promise) TypeError: value is
 // not a function` or, when the garbage happens to be zero, with the resolution
 // value arriving on the rejection path: `Uncaught (in promise) 0`.
-// `PERRY_GC_PROTECT_FROMSPACE=1` turns it into a precise SIGBUS inside
+// Protected from-space turned it into a precise SIGBUS inside
 // `js_object_get_field_by_name`, reached from `js_get_global_this_builtin_value`
 // ← `js_promise_resolve_spec` ← `spec_combinators::call_with_this`.
 

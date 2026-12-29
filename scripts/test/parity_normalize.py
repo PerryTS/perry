@@ -26,6 +26,7 @@ import re
 # earlier anchored deletions stop matching.
 _PARITY_DELETE = (
     re.compile(r"^\[gc-schedule\]"),
+    re.compile(r"^\[poison\] (on: |freed_cells=)"),
     re.compile(r"^\[object-dictionary\]"),
     re.compile(r"^\[gc-sweep-quarantine\] on: "),
     re.compile(r"^\(node:[0-9]+\) \[MODULE_TYPELESS_PACKAGE_JSON\]"),

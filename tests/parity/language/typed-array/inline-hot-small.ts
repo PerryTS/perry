@@ -1,3 +1,4 @@
+// parity-gc: stress
 // Inline-hot-small (PERRY_INLINE_HOT_SMALL, #6850 follow-up).
 //
 // Perry biases LLVM toward inlining a *small* function that has a *hot*
@@ -12,8 +13,7 @@
 // and gets inlined into its loop with it). It has ONE loop call site, so it is
 // hinted; its result is loop-carried and feeds Int32Array writes.
 //
-// Run byte-for-byte vs `node --experimental-strip-types`, and (mechanism
-// permitting) under PERRY_GC_FORCE_EVACUATE=1 — the inlined boundary must not
+// Run byte-for-byte vs `node --experimental-strip-types`: the inlined boundary must not
 // drop a GC root.
 
 function mix(S: Int32Array, x: number): number {

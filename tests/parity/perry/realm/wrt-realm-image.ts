@@ -1,4 +1,5 @@
-// parity-env: PERRY_REALM_TEST_FIXTURE=1 PERRY_GC_VERIFY_EVACUATION=1 PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_SCHEDULE_SEED=1301 PERRY_GC_SCHEDULE_RATE=0.2 PERRY_GC_SCHEDULE_ALLOC_KB=64
+// parity-gc: stress
+// parity-env: PERRY_REALM_TEST_FIXTURE=1
 // WRT step 1: GC-headed cells in the realm image (`perry_realm`).
 // PERRY_REALM_TEST_FIXTURE makes the compiler emit one function cell (body:
 // the runtime's fixture, returns 42) and one `{value, done}` object whose

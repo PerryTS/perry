@@ -1,3 +1,4 @@
+// parity-gc: stress
 // #8079: ordinary parameter annotations are specialization candidates, never
 // proofs. Direct calls may enter a proof-bearing clone only after validating
 // the live argument; annotation lies, escaped/indirect calls, and accessors
@@ -133,9 +134,7 @@ console.log("class-wrong", bumpBox(new StringBox("s") as any));
 //
 // The count is load-bearing, not arbitrary. A two-field literal is ~72 bytes,
 // so the original 50_000 allocated ~3.6 MB against a 64 MB initial nursery
-// threshold and triggered ZERO collections: under
-// `PERRY_GC_ZEAL=1 PERRY_GC_PROTECT_FROMSPACE=1` the run reported
-// `copying_minors=0` with no `[gc-fromspace-protect]` line, so the fixture
+// threshold and triggered ZERO collections, so the fixture
 // would have passed unchanged while the clone held a stale pointer across an
 // evacuation. 1_200_000 is ~86 MB, which clears the threshold, and dropping
 // all but every 4096th object keeps a small live set churning so survivors
@@ -239,10 +238,8 @@ console.log("alias-global", aliasThroughGlobal(aliasStashed));
 // This row restores it. `tag: string` and `rounds: number` are primitives, so
 // they stay guard-eligible under the rule (a callee has no route to the
 // caller's copy of a string or a number), while the body still allocates
-// hard enough to force copying minors. Assert with:
-//   PERRY_GC_ZEAL=1 PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_DIAG=1
-// and check for a non-zero `copying_minors` plus `[gc-fromspace-protect]`
-// lines; a run with zero copying minors protects nothing.
+// hard enough to force collections by itself. The `[poison]` line on stderr counts
+// them; a run with zero collections protects nothing.
 function survivePrimitiveGuardedGc(tag: string, rounds: number): string {
   const kept: any[] = [];
   let batch: any[] = [];

@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_SCHEDULE_SEED=41
+// parity-gc: stress
 // #7963: `Object.defineProperty` itself — the wider window #6949's scope note
 // names and defers, and the one #7949 (`Object.defineProperties`) deliberately
 // left open.
@@ -31,10 +31,7 @@
 //   * every descriptor getter runs `churn`, which has a loop back-edge (a GC
 //     safepoint poll is emitted only in user JS) and keeps allocating after it.
 //
-// Witness configuration:
-//
-//   PERRY_GC_SCHEDULE_SEED=1 PERRY_GC_SCHEDULE_RATE=1 \
-//   PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_PROTECT_FROMSPACE_DEPTH=800
+// Witness configuration: the old collector at every safepoint with from-space protected.
 //
 // Before the fix this exits 138 with `[gc-fromspace-protect] FAULT` naming a
 // retired from-space address during arm 3 (`obj_type=2`, a receiver

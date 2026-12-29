@@ -1,5 +1,5 @@
 // parity-node-argv: --expose-gc
-// parity-env: PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1
+// parity-gc: stress
 import { Worker } from "node:worker_threads";
 
 class Meter {

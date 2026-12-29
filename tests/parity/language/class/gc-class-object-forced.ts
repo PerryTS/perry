@@ -1,3 +1,4 @@
+// parity-gc: stress
 // Forced-GC correctness regression for issue #1790 (epic #1785 / design #1772).
 //
 // `class Sub extends make(...) {}` records the parent class OBJECT (a class
@@ -9,8 +10,7 @@
 // inheritance walk (`Sub.label`, `Sub.describe()`) would read freed/stale
 // memory.
 //
-// This test forces aggressive GC (the harness runs it under
-// PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1) AFTER the subclasses
+// This test forces aggressive GC AFTER the subclasses
 // are defined, then asserts every inherited static field/method still resolves
 // to the correct value. Pass ⟺ exit 0 + the exact summary line, identical to
 // Node (where `gc` is undefined, so forceGc is a no-op).

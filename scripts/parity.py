@@ -207,13 +207,23 @@ def select(root: Path, selectors=(), suite="all", filters=(), shard=None) -> lis
 
 # --- one case ----------------------------------------------------------------
 
+def gc_env(name: str | None) -> dict:
+    """The switches of a `parity-gc:` header. `stress` is the one list every test shares."""
+    if name is None:
+        return {}
+    if name != "stress":
+        raise HarnessError(f"unknown parity-gc header: {name}")
+    lines = (SCRIPTS / "gc/stress.env").read_text(encoding="utf-8").split()
+    return dict(line.split("=", 1) for line in lines)
+
+
 def parse_headers(text: str) -> dict:
     def first(key):
         match = re.search(r"^[ \t]*//[ \t]*parity-%s:[ \t]*(.*)$" % key, text, re.M)
         return match.group(1).strip() if match else None
 
     timeout = re.search(r"^[ \t]*//[ \t]*perry-test:.*\brun-timeout=(\d+)", text, re.M)
-    env = dict(token.split("=", 1) for token in (first("env") or "").split())
+    env = gc_env(first("gc")) | dict(token.split("=", 1) for token in (first("env") or "").split())
     return {
         "argv": (first("argv") or "").split(),
         "node_argv": (first("node-argv") or "").split(),

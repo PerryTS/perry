@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_SCHEDULE_SEED=41
+// parity-gc: stress
 // #7949: `Object.defineProperties` collected the descriptor bag's own names
 // into a plain `Vec<f64>` and then walked that list across, per key:
 //
@@ -21,10 +21,7 @@
 // from-space bytes are recycled before `defineProperties` reads its key list
 // again.
 //
-// Witness configuration (both needed; the second is what makes it precise):
-//
-//   PERRY_GC_SCHEDULE_SEED=1 PERRY_GC_SCHEDULE_RATE=1 \
-//   PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_PROTECT_FROMSPACE_DEPTH=800
+// Witness configuration: the old collector at every safepoint with from-space protected.
 //
 // Before the fix that faults with `[gc-fromspace-protect] FAULT` naming a
 // retired from-space address; after it, this program is byte-identical to node

@@ -1,3 +1,4 @@
+// parity-gc: stress
 // Loop regions over MODULE-LEVEL const arrays. The region keeps the array element
 // base in an unrooted slot and re-derives it from the module global at the loop
 // poll while the region is valid. A young array is moved by the first minor
@@ -7,11 +8,10 @@
 // Two kinds of case:
 //  - quietHoles: an element-only loop with no call in the body. The only
 //    collection point is the loop poll, so the refresh is the ONLY thing
-//    keeping the base current. This is the runtime witness: under
-//    PERRY_GC_INSTRUMENTS=1 PERRY_GC_SCHEDULE_SEED=1 PERRY_GC_SCHEDULE_RATE=1
-//    PERRY_GC_PROTECT_FROMSPACE=1 a build whose poll does not re-store the
-//    base reads retired from-space and faults (measured: segfault at the first
-//    collection on such a build, MATCH on main).
+//    keeping the base current. This was the runtime witness on
+//    the moving heap, where a build whose poll did not re-store the base read
+//    retired from-space. On the page heap the array stays in place; what this
+//    still checks is that the array lives while only the base names it.
 //  - the rest (quietAlt included): loops that form a region but do not fault
 //    when the refresh is dropped, either because the body can collect and the
 //    region re-checks the array after each such call, or because of how the

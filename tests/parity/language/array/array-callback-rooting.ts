@@ -1,3 +1,4 @@
+// parity-gc: stress
 // #9673: an `Array.prototype` higher-order method that binds the RAW callback
 // pointer it was handed and keeps using it after the callback has allocated.
 //
@@ -17,8 +18,8 @@
 // flatMap / reduce were never converted and still bind the pre-collection
 // address.
 //
-// PROOF INSTRUMENT: `PERRY_GC_PROTECT_FROMSPACE=1` mprotects retired
-// from-space, so a stale use faults at the instruction that makes it — the same
+// PROOF INSTRUMENT: the old collector could protect retired from-space, so a
+// stale use faulted at the instruction that made it — the same
 // instrument that pinned the `map_discard` arm. On unfixed `origin/main` the
 // `forEach` arm dies with
 //
