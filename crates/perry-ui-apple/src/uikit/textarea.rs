@@ -43,7 +43,7 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
         });
 
         let view: Retained<UIView> = Retained::cast_unchecked(text_view);
-        let handle = super::register_widget(view);
-        handle
+
+        super::register_widget(view)
     }
 }

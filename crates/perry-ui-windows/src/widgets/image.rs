@@ -23,11 +23,8 @@ use super::{WidgetKind, alloc_control_id, register_widget};
 
 pub(crate) use perry_ffi::copy_string_from_raw as str_from_header;
 
-// STM_SETIMAGE message
-const STM_SETIMAGE: u32 = 0x0172;
-
-/// Per-widget tint color (limited use on Win32 — stored for potential custom draw)
 thread_local! {
+    /// Per-widget tint color (limited use on Win32 — stored for potential custom draw)
     static IMAGE_TINTS: RefCell<HashMap<i64, u32>> = RefCell::new(HashMap::new());
     /// Store resolved file paths keyed by widget handle
     static IMAGE_PATHS: RefCell<HashMap<i64, String>> = RefCell::new(HashMap::new());
@@ -101,7 +98,7 @@ unsafe extern "system" fn image_wnd_proc(
                 let mut total_y: i32 = 0;
                 let mut walk = hwnd;
                 for _ in 0..10 {
-                    let parent = if let Some(p) = GetParent(walk).ok() {
+                    let parent = if let std::result::Result::Ok(p) = GetParent(walk) {
                         if p.0.is_null() {
                             break;
                         } else {
@@ -121,7 +118,7 @@ unsafe extern "system" fn image_wnd_proc(
                     total_x += pt.x;
                     total_y += pt.y;
                     // Offset DC to parent's coordinate space and paint its background
-                    SetWindowOrgEx(hdc, total_x, total_y, None);
+                    let _ = SetWindowOrgEx(hdc, total_x, total_y, None);
                     let mut parent_rect = RECT::default();
                     let _ = GetClientRect(parent, &mut parent_rect);
                     // Try gradient first, then solid color
@@ -136,7 +133,7 @@ unsafe extern "system" fn image_wnd_proc(
                     walk = parent;
                 }
                 // Restore DC origin
-                SetWindowOrgEx(hdc, 0, 0, None);
+                let _ = SetWindowOrgEx(hdc, 0, 0, None);
             }
 
             // Prefer URL-loaded bytes (if any) over the file path —
@@ -190,7 +187,7 @@ unsafe extern "system" fn image_wnd_proc(
                 GdiplusShutdown(token);
             }
 
-            EndPaint(hwnd, &ps);
+            let _ = EndPaint(hwnd, &ps);
             LRESULT(0)
         }
         WM_ERASEBKGND => {
@@ -682,10 +679,9 @@ struct ParsedUrl {
 fn parse_url(s: &str) -> Option<ParsedUrl> {
     let (scheme, rest) = if let Some(r) = s.strip_prefix("https://") {
         (true, r)
-    } else if let Some(r) = s.strip_prefix("http://") {
-        (false, r)
     } else {
-        return None;
+        let r = s.strip_prefix("http://")?;
+        (false, r)
     };
     let (authority, path) = match rest.find('/') {
         Some(i) => (&rest[..i], &rest[i..]),

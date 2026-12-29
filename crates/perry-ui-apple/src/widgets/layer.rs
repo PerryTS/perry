@@ -6,6 +6,7 @@ use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_core_foundation::CGSize;
+use perry_ui::style::Shadow;
 
 /// The layer of `view`, which AppKit creates on demand.
 fn layer(view: &NativeView) -> Option<Retained<AnyObject>> {
@@ -44,16 +45,13 @@ pub fn set_corner_radius(handle: i64, radius: f64) {
 }
 
 /// A layer ignores the alpha of the color, so it goes in the opacity of the shadow.
-pub fn set_shadow(
-    handle: i64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-    blur: f64,
-    offset_x: f64,
-    offset_y: f64,
-) {
+pub fn set_shadow(handle: i64, shadow: Shadow) {
+    let Shadow {
+        color: [r, g, b, a],
+        blur,
+        offset_x,
+        offset_y,
+    } = shadow;
     with_layer(handle, |layer| unsafe {
         let color = CgColor::new([r, g, b, 1.0]);
         let _: () = msg_send![layer, setShadowColor: color.as_ptr()];

@@ -146,9 +146,11 @@ fn toggle_effect(handle: i64, mask: u32, effect: u32) {
     unsafe {
         // First read current format on selection so we can probe whether
         // the effect is already on, then flip it.
-        let mut probe = CharFormat2W::default();
-        probe.cb_size = std::mem::size_of::<CharFormat2W>() as u32;
-        probe.dw_mask = mask;
+        let mut probe = CharFormat2W {
+            cb_size: std::mem::size_of::<CharFormat2W>() as u32,
+            dw_mask: mask,
+            ..Default::default()
+        };
         // EM_GETCHARFORMAT = 0x043A
         SendMessageW(
             hwnd,
@@ -157,10 +159,12 @@ fn toggle_effect(handle: i64, mask: u32, effect: u32) {
             Some(LPARAM(&mut probe as *mut _ as isize)),
         );
         let already_on = probe.dw_effects & effect != 0;
-        let mut cf = CharFormat2W::default();
-        cf.cb_size = std::mem::size_of::<CharFormat2W>() as u32;
-        cf.dw_mask = mask;
-        cf.dw_effects = if already_on { 0 } else { effect };
+        let cf = CharFormat2W {
+            cb_size: std::mem::size_of::<CharFormat2W>() as u32,
+            dw_mask: mask,
+            dw_effects: if already_on { 0 } else { effect },
+            ..Default::default()
+        };
         SendMessageW(
             hwnd,
             EM_SETCHARFORMAT,

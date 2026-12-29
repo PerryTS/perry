@@ -21,10 +21,6 @@
 //! Removing or renaming a styling FFI: update this file in the same commit.
 //! The drift check is the safety net.
 
-// the matrix is a spec table read by the styling-matrix bin and the drift test, so each build uses
-// a subset
-#![allow(dead_code)]
-
 /// All UI backend platforms Perry currently supports.
 ///
 /// Variant order is the matrix column order in `MatrixRow::statuses` and in
@@ -143,33 +139,10 @@ const W_ALL_NATIVE_WEB_TODO: [Status; 9] = [
     Wired, Wired, Wired, Wired, Wired, Wired, Wired, Wired, Wired,
 ];
 
-/// Wired everywhere except GTK4 + Windows (the two desktop backends with
-/// the most native-API rough edges) and Web.
-const W_NO_GTK4_WIN_WEB: [Status; 9] = [
-    Wired, Wired, Wired, Wired, Wired, Wired, Missing, Missing, Missing,
-];
-
-/// Wired only on GTK4 + Windows + Apple desktop — the desktop-class targets.
-const W_DESKTOP_ONLY: [Status; 9] = [
-    Wired,
-    NotApplicable,
-    NotApplicable,
-    NotApplicable,
-    NotApplicable,
-    NotApplicable,
-    Wired,
-    Wired,
-    NotApplicable,
-];
-
 /// Wired on macOS; a stub on the other native backends (the callback is kept but never called,
 /// or the call reports that it did nothing); missing on Web.
 const W_MACOS_ONLY_STUB_ELSEWHERE: [Status; 9] =
     [Wired, Stub, Stub, Stub, Stub, Stub, Stub, Stub, Missing];
-
-/// Missing everywhere — aspirational rows surfaced for Phase B (shadow,
-/// text decoration, etc.).
-const M_ALL: [Status; 9] = [Missing; 9];
 
 /// The styling matrix. Each row encodes one (widget, prop, ffi) triple
 /// and the per-platform implementation status as of the file's last

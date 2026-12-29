@@ -20,8 +20,13 @@ pub type Loaded = (i64, f64, f64);
 /// Every image loaded, each once. A handle is a position here plus one.
 pub struct Images<I>(Vec<Image<I>>);
 
+impl<I> Default for Images<I> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<I> Images<I> {
-    #[allow(clippy::new_without_default)]
     pub const fn new() -> Self {
         Self(Vec::new())
     }

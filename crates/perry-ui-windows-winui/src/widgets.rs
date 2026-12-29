@@ -1,5 +1,6 @@
 //! Perry widget-handle model to Windows Reactor element adapter.
 
+use perry_ui::style::{Gradient, Shadow};
 use std::cell::{Cell, RefCell};
 
 use windows::Win32::Foundation::HWND;
@@ -277,7 +278,8 @@ fn register(kind: NodeKind) -> i64 {
     })
 }
 
-fn with_node_mut(handle: i64, update: impl FnOnce(&mut Node)) {
+/// Gives whether the widget exists.
+fn with_node_mut(handle: i64, update: impl FnOnce(&mut Node)) -> bool {
     let changed = NODES.with(|nodes| {
         let mut nodes = nodes.borrow_mut();
         let Some(node) = nodes.get_mut(handle.saturating_sub(1) as usize) else {
@@ -289,6 +291,7 @@ fn with_node_mut(handle: i64, update: impl FnOnce(&mut Node)) {
     if changed {
         request_render();
     }
+    changed
 }
 
 fn node(handle: i64) -> Option<Node> {
@@ -594,6 +597,24 @@ pub fn add_child_at(parent: i64, child: i64, index: i64) {
     });
 }
 
+/// Put a child at a final index of its parent: reorder it when it is already
+/// a child, otherwise insert it.
+pub fn insert_child(parent: i64, child: i64, index: usize) {
+    // Handle 0 would reach node 0 in the Fluent model.
+    if parent <= 0 {
+        return;
+    }
+    if !is_fluent() {
+        perry_ui_windows::widgets::insert_child(parent, child, index);
+        return;
+    }
+    let from = node(parent).and_then(|n| n.common.children.iter().position(|&c| c == child));
+    match from {
+        Some(from) => reorder_child(parent, from as i64, index as i64),
+        None => add_child_at(parent, child, index as i64),
+    }
+}
+
 /// Move an existing child without changing its native window or layout
 /// metadata. The Win32 backend owns the widget list whenever Fluent
 /// rendering is off, so this mirrors `perry_ui_windows::widgets::reorder_child`
@@ -639,36 +660,32 @@ pub fn clear_children(handle: i64) {
     with_node_mut(handle, |node| node.common.children.clear());
 }
 
-pub fn set_fixed_width(handle: i64, width: i32) {
+pub fn set_fixed_width(handle: i64, width: i32) -> bool {
     if !is_fluent() {
-        perry_ui_windows::widgets::set_fixed_width(handle, width);
-        return;
+        return perry_ui_windows::widgets::set_fixed_width(handle, width);
     }
-    with_node_mut(handle, |node| node.common.width = Some(width as f64));
+    with_node_mut(handle, |node| node.common.width = Some(width as f64))
 }
 
-pub fn set_fixed_height(handle: i64, height: i32) {
+pub fn set_fixed_height(handle: i64, height: i32) -> bool {
     if !is_fluent() {
-        perry_ui_windows::widgets::set_fixed_height(handle, height);
-        return;
+        return perry_ui_windows::widgets::set_fixed_height(handle, height);
     }
-    with_node_mut(handle, |node| node.common.height = Some(height as f64));
+    with_node_mut(handle, |node| node.common.height = Some(height as f64))
 }
 
-pub fn set_match_parent_width(handle: i64, value: bool) {
+pub fn set_match_parent_width(handle: i64, value: bool) -> bool {
     if !is_fluent() {
-        perry_ui_windows::widgets::set_match_parent_width(handle, value);
-        return;
+        return perry_ui_windows::widgets::set_match_parent_width(handle, value);
     }
-    with_node_mut(handle, |node| node.common.match_parent_width = value);
+    with_node_mut(handle, |node| node.common.match_parent_width = value)
 }
 
-pub fn set_match_parent_height(handle: i64, value: bool) {
+pub fn set_match_parent_height(handle: i64, value: bool) -> bool {
     if !is_fluent() {
-        perry_ui_windows::widgets::set_match_parent_height(handle, value);
-        return;
+        return perry_ui_windows::widgets::set_match_parent_height(handle, value);
     }
-    with_node_mut(handle, |node| node.common.match_parent_height = value);
+    with_node_mut(handle, |node| node.common.match_parent_height = value)
 }
 
 pub fn set_fills_remaining(handle: i64, value: bool) {
@@ -749,28 +766,16 @@ pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     });
 }
 
-pub fn set_background_gradient(
-    handle: i64,
-    r1: f64,
-    g1: f64,
-    b1: f64,
-    a1: f64,
-    _r2: f64,
-    _g2: f64,
-    _b2: f64,
-    _a2: f64,
-    _direction: f64,
-) {
+pub fn set_background_gradient(handle: i64, gradient: Gradient) {
     if !is_fluent() {
-        perry_ui_windows::widgets::set_background_gradient(
-            handle, r1, g1, b1, a1, _r2, _g2, _b2, _a2, _direction,
-        );
+        perry_ui_windows::widgets::set_background_gradient(handle, gradient);
         return;
     }
     // Reactor's WinUI backend supports Composition animation; Perry's public
     // two-stop gradient remains represented by its first color until the
     // cross-platform style ABI exposes gradient stops as a typed collection.
-    set_background_color(handle, r1, g1, b1, a1);
+    let [r, g, b, a] = gradient.from;
+    set_background_color(handle, r, g, b, a);
 }
 
 pub fn set_opacity(handle: i64, value: f64) {
@@ -813,18 +818,9 @@ pub fn set_border_width(handle: i64, value: f64) {
     });
 }
 
-pub fn set_shadow(
-    handle: i64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-    blur: f64,
-    offset_x: f64,
-    offset_y: f64,
-) {
+pub fn set_shadow(handle: i64, shadow: Shadow) {
     if !is_fluent() {
-        perry_ui_windows::widgets::set_shadow(handle, r, g, b, a, blur, offset_x, offset_y);
+        perry_ui_windows::widgets::set_shadow(handle, shadow);
     }
 }
 

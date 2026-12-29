@@ -27,8 +27,13 @@ struct Bar<T> {
     on_select: Callback,
 }
 
+impl<T: Tab> Default for Bars<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<T: Tab> Bars<T> {
-    #[allow(clippy::new_without_default)]
     pub const fn new() -> Self {
         Self(RefCell::new(BTreeMap::new()))
     }

@@ -104,11 +104,11 @@ pub fn create(min: f64, max: f64, initial: f64, on_change: f64) -> i64 {
 pub fn get_value(handle: i64) -> Option<f64> {
     let hwnd = super::get_hwnd(handle)?;
     let pos = unsafe { SendMessageW(hwnd, TBM_GETPOS, Some(WPARAM(0)), Some(LPARAM(0))).0 as i32 };
-    return SLIDER_INFO.with(|info| {
+    SLIDER_INFO.with(|info| {
         info.borrow()
             .get(&handle)
             .map(|si| pos_to_value(pos, si.min, si.max))
-    });
+    })
 }
 
 /// Handle WM_HSCROLL from trackbar — read position and call callback.

@@ -6,23 +6,20 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send, sel};
 use objc2_foundation::{NSObjectProtocol, NSString};
+use perry_ui::style::TextRun;
 
 const SINGLE_UNDERLINE: isize = 1;
 
 /// Add a run after the text that the label shows. A `font_size` of 0 is the system's, and a
 /// color without alpha is the label's.
-pub fn append(
-    handle: i64,
-    text_ptr: *const u8,
-    bold: i64,
-    italic: i64,
-    underline: i64,
-    font_size: f64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-) {
+pub fn append(handle: i64, text_ptr: *const u8, run: TextRun) {
+    let TextRun {
+        bold,
+        italic,
+        underline,
+        font_size,
+        color,
+    } = run;
     let text = unsafe { perry_ffi::copy_string_from_raw(text_ptr) };
     let Some(label) = get_widget(handle).filter(|label| !text.is_empty() && is_label(label)) else {
         return;
@@ -33,14 +30,14 @@ pub fn append(
             let _: () =
                 msg_send![&*attributes, setObject: value, forKey: &*NSString::from_str(key)];
         };
-        set("NSFont", &font(font_size, bold != 0, italic != 0));
-        if underline != 0 {
+        set("NSFont", &font(font_size, bold, italic));
+        if underline {
             let style: Retained<AnyObject> =
                 msg_send![class!(NSNumber), numberWithInteger: SINGLE_UNDERLINE];
             set("NSUnderline", &style);
         }
-        if a > 0.0 {
-            set("NSColor", &graphics::color([r, g, b, a]));
+        if color[3] > 0.0 {
+            set("NSColor", &graphics::color(color));
         }
         let run: Retained<AnyObject> = msg_send![
             msg_send![class!(NSAttributedString), alloc],
