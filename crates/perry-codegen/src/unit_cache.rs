@@ -193,6 +193,16 @@ impl UnitStore {
         key
     }
 
+    /// The entry of a result that is not a unit's object, under this store's
+    /// bound. `input` must decide the result together with the identity.
+    pub fn result(&self, kind: &str, input: &[u8]) -> UnitEntry {
+        let mut key = UnitKey(Sha256::new());
+        for field in [self.shared.identity.as_bytes(), kind.as_bytes(), input] {
+            key.field(field);
+        }
+        self.entry(key)
+    }
+
     pub(crate) fn entry(&self, key: UnitKey) -> UnitEntry {
         let name: String = key
             .0
@@ -266,14 +276,14 @@ fn checksum(bytes: &[u8]) -> u64 {
 }
 
 /// Where one unit's object is, or will be.
-pub(crate) struct UnitEntry {
+pub struct UnitEntry {
     path: PathBuf,
     store: UnitStore,
 }
 
 impl UnitEntry {
     /// The stored object, unless this build must run LLVM anyway.
-    pub(crate) fn reuse(&self) -> Option<Vec<u8>> {
+    pub fn reuse(&self) -> Option<Vec<u8>> {
         if !self.store.shared.reuse {
             return None;
         }
@@ -303,7 +313,7 @@ impl UnitEntry {
 
     /// Record the object LLVM just produced for this input. In check mode an
     /// entry that holds other bytes is an error naming `unit`.
-    pub(crate) fn publish(&self, unit: &str, object: &[u8]) -> Result<()> {
+    pub fn publish(&self, unit: &str, object: &[u8]) -> Result<()> {
         let shared = &self.store.shared;
         shared.compiled.fetch_add(1, Ordering::Relaxed);
         // Such an object points at files that this build deletes.

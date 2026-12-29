@@ -139,6 +139,7 @@ fn run(
     // `wasi`, `wasip2`, the WASI triples and `--wasi-preview` name Perry's WASI
     // targets; fold them first so every later `args.target` read sees one name.
     let _strip_tmp = super::strip_dedup::StripTmpGuard;
+    perry_wpfacts::forget_disk();
     let _line = compile_line::show(format, args.quiet, verbose);
     let mut args = args;
     if let Some(resolved) = args.target.as_deref().and_then(super::web_target::resolve) {

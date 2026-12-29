@@ -1789,38 +1789,8 @@ pub(crate) fn collect(g: &Gen, verify: bool) -> Vec<ModuleBindings> {
         rs.dedup_by_key(|(o, _)| *o);
         mb.number_calls = rs.into_iter().filter(|(_, n)| *n).map(|(o, _)| o).collect();
     }
-    for (mi, (_, m)) in g.modules.iter().enumerate() {
-        fn pure(e: &perry_hir::Expr, params: &[u32]) -> bool {
-            use perry_hir::{BinaryOp, Expr, UnaryOp};
-            match e {
-                Expr::Integer(_) => true,
-                Expr::Number(n) => n.is_finite(),
-                Expr::LocalGet(id) => params.contains(id),
-                Expr::Binary {
-                    op, left, right, ..
-                } if !matches!(op, BinaryOp::Pow) => pure(left, params) && pure(right, params),
-                Expr::Unary {
-                    op: UnaryOp::Pos | UnaryOp::Neg | UnaryOp::BitNot,
-                    operand,
-                }
-                | Expr::MathSqrt(operand) => pure(operand, params),
-                _ => false,
-            }
-        }
-        for f in &m.functions {
-            if f.is_async
-                || f.is_generator
-                || f.params.iter().any(|p| p.is_rest || p.default.is_some())
-            {
-                continue;
-            }
-            let params: Vec<_> = f.params.iter().map(|p| p.id).collect();
-            if let [perry_hir::Stmt::Return(Some(e), _)] = f.body.as_slice() {
-                if pure(e, &params) {
-                    out[mi].numeric_functions.push((f.id, params, e.clone()));
-                }
-            }
-        }
+    for (mb, (_, m)) in out.iter_mut().zip(&g.modules) {
+        mb.numeric_functions = numeric_functions(m);
     }
     for mb in &mut out {
         mb.this_of.sort_by_key(|(id, _)| *id);
@@ -1832,6 +1802,41 @@ pub(crate) fn collect(g: &Gen, verify: bool) -> Vec<ModuleBindings> {
             }
         }
         mb.this_of.retain(|(id, _)| !dup.contains(id));
+    }
+    out
+}
+
+/// `ModuleBindings::numeric_functions` of `m`, which its text alone decides.
+pub(crate) fn numeric_functions(m: &perry_hir::Module) -> Vec<(u32, Vec<u32>, perry_hir::Expr)> {
+    fn pure(e: &perry_hir::Expr, params: &[u32]) -> bool {
+        use perry_hir::{BinaryOp, Expr, UnaryOp};
+        match e {
+            Expr::Integer(_) => true,
+            Expr::Number(n) => n.is_finite(),
+            Expr::LocalGet(id) => params.contains(id),
+            Expr::Binary {
+                op, left, right, ..
+            } if !matches!(op, BinaryOp::Pow) => pure(left, params) && pure(right, params),
+            Expr::Unary {
+                op: UnaryOp::Pos | UnaryOp::Neg | UnaryOp::BitNot,
+                operand,
+            }
+            | Expr::MathSqrt(operand) => pure(operand, params),
+            _ => false,
+        }
+    }
+    let mut out = Vec::new();
+    for f in &m.functions {
+        if f.is_async || f.is_generator || f.params.iter().any(|p| p.is_rest || p.default.is_some())
+        {
+            continue;
+        }
+        let params: Vec<_> = f.params.iter().map(|p| p.id).collect();
+        if let [perry_hir::Stmt::Return(Some(e), _)] = f.body.as_slice() {
+            if pure(e, &params) {
+                out.push((f.id, params, e.clone()));
+            }
+        }
     }
     out
 }
