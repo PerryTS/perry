@@ -849,6 +849,26 @@ def stop_on_sigterm() -> None:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
 
 
+def end_children_with_this_run():
+    """Windows: a job ends what a case left behind. `taskkill /T` does not find
+    the child of a process that is already gone."""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    handle = ctypes.c_void_p
+    kernel32.CreateJobObjectW.restype = kernel32.GetCurrentProcess.restype = handle
+    kernel32.SetInformationJobObject.argtypes = [handle, ctypes.c_int, handle, ctypes.c_uint32]
+    kernel32.AssignProcessToJobObject.argtypes = [handle, handle]
+    # JOBOBJECT_EXTENDED_LIMIT_INFORMATION with KILL_ON_JOB_CLOSE in its LimitFlags.
+    limits = (ctypes.c_uint32 * 36)()
+    limits[4] = 0x2000
+    # The handle stays open, so the job closes when this process ends in any way.
+    job = kernel32.CreateJobObjectW(None, None)
+    if not (kernel32.SetInformationJobObject(job, 9, limits, ctypes.sizeof(limits))
+            and kernel32.AssignProcessToJobObject(job, kernel32.GetCurrentProcess())):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
 if __name__ == "__main__":
     stop_on_sigterm()
+    if WINDOWS:
+        end_children_with_this_run()
     sys.exit(main())
