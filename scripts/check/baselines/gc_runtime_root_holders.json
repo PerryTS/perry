@@ -36,6 +36,12 @@
   ],
   "holders": [
     {
+      "file": "crates/perry-runtime/src/intl/percent_pattern.rs",
+      "name": "LAST",
+      "verdict": "not_a_gc_pointer",
+      "why": "One memo of the last percent-pattern lookup: two Rust Strings for locale and numbering system, and affixes of &'static str part kinds with Rust Strings. No JSValue and no GC pointer."
+    },
+    {
       "file": "crates/perry-runtime/src/os_process_streams.rs",
       "name": "STDIO_ENDING",
       "verdict": "not_a_gc_pointer",
