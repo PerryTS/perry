@@ -1040,6 +1040,12 @@ pub fn needs_refill(id: usize) -> bool {
         }
 }
 
+/// A birth that cannot collect took new memory: the next collecting birth asks.
+#[inline]
+pub fn owe_trigger() {
+    heap().trigger_owed = true;
+}
+
 /// Does a birth that could not collect owe the trigger?
 #[inline(always)]
 pub fn trigger_owed() -> bool {
