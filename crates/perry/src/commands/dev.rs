@@ -483,7 +483,6 @@ fn compile_args(input: &Path, output: &Path, quiet: bool) -> CompileArgs {
         emit_attest: false,
         emit_sandbox: false,
         lockdown: false,
-        strict_eval: false,
         strict_dynamic_import: false,
         strict_unimplemented: false,
         min_windows_version: "10".to_string(),

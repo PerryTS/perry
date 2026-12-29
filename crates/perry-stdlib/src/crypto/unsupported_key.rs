@@ -163,14 +163,14 @@ fn is_rsa_key(key: &[u8]) -> bool {
 }
 
 /// Whether `length` is that of an ML-DSA or ML-KEM key: the seed, the expanded
-/// key, both, or the expanded key with the public one, bare or as DER.
+/// key, or the expanded key with the public one, bare or as DER. Perry reads the
+/// form with seed and expanded key, so one that comes here does not match.
 fn is_ml_key(length: usize, seed: usize, expanded: usize, public: usize) -> bool {
     [
         seed,
         seed + 2,
         expanded,
         expanded + 4,
-        seed + expanded + 10,
         expanded + public + 4,
     ]
     .contains(&length)

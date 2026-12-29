@@ -34,7 +34,7 @@ testing symlink layout, or running multiple compiler/GC configurations.
 ## Snapshots
 
 A pull request runs the subjects it owns: `parity-scoped` runs the cases it
-changes and the subjects its source maps to (`scripts/test_owners.py`) in auto
+changes and the subjects its source maps to (`scripts/ci/test_owners.py`) in auto
 mode, judged by `snapshots/linux-auto/<subject>.json`, and `gap-suite` runs
 `language/` and `typescript/` in fast mode, judged by `snapshots/linux-fast/`,
 when the change can reach every compiled program. Every sweep runs all folders

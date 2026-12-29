@@ -672,7 +672,7 @@ static SUMMARY_EMITTED: AtomicBool = AtomicBool::new(false);
 /// compiled without `PERRY_GC_MOVING_LOOP_POLLS=1`, so there were no safepoints
 /// to select and no seed could possibly have failed" — CLAUDE.md's fourth way a
 /// gate cannot fail, and the one that would make this whole mode worthless.
-/// `scripts/gc_schedule_fuzz.sh` reads the `safepoints=` field for exactly that
+/// `scripts/gc/gc_schedule_fuzz.sh` reads the `safepoints=` field for exactly that
 /// check.
 ///
 /// Called from `js_gc_release_current_thread_collection_side_allocations`, which

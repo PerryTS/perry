@@ -1,0 +1,1 @@
+**Benchmarks: one folder per subject and one command.** `python3 benchmarks/bench.py run [subject | case]` finds, compiles and measures the programs beside Node, Bun or an older Perry. It counts instructions where the machine can and refuses a number when the outputs differ. The programs of the CI checks are in `benchmarks/gates/`, with the same limits.

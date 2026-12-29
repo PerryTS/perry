@@ -30,7 +30,7 @@ use crate::{
 };
 
 /// Reserved class ids of the two internal-slot object kinds (scanned by
-/// scripts/class_id_collisions.py).
+/// scripts/check/class_id_collisions.py).
 pub(crate) const HOST_ITERATOR_HELPER_CLASS_ID: u32 = 0xFFFF_00E0;
 pub(crate) const HOST_WRAP_FOR_VALID_ITERATOR_CLASS_ID: u32 = 0xFFFF_00E1;
 

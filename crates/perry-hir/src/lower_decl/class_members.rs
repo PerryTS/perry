@@ -297,7 +297,7 @@ fn lower_constructor_in_scope(
     // in-module HIR `fill_default_arguments` pass already fills the args at
     // same-module call sites, so this check is a no-op there.
     prepend_param_prologue(&params, destructured, &mut body);
-    super::super_arrow_this::bind_super_argument_arrows(ctx, &mut body);
+    super::super_arrow_this::bind_constructor_arrows(ctx, &mut params, &mut body);
     super::class_home::finish(ctx, &mut body, home, false);
     let class_expr_entries = ctx
         .body_class_expr_captures

@@ -31,7 +31,7 @@ url.workspace = true
 # `Bytes`.
 bytes.workspace = true
 serde_json.workspace = true
-perry-base64.workspace = true
+perry-codec.workspace = true
 httpdate = "1"
 ring = "0.17"
 webpki-roots = "1"

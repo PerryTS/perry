@@ -16,7 +16,7 @@
 //! opposite conventions is the drift CLAUDE.md's knob kill-policy exists to
 //! prevent, so this file asserts the *shared vocabulary* rather than one
 //! knob's behaviour — a future knob that hand-rolls its own `matches!` is the
-//! regression, and `scripts/check_gc_env_knobs.py` rejects the presence-only
+//! regression, and `scripts/check/check_gc_env_knobs.py` rejects the presence-only
 //! shape outright.
 //!
 //! Everything here is a pure function of the raw value. That is deliberate:
@@ -206,7 +206,7 @@ fn safepoint_only_is_three_state_over_the_shared_vocabulary() {
 #[test]
 fn perry_gc_diag_zero_really_disables_diagnostics() {
     // Deliberately NOT a `PERRY_GC_*` name: this is test-harness plumbing, and
-    // the GC knob family is audited (`scripts/check_gc_env_knobs.py`).
+    // the GC knob family is audited (`scripts/check/check_gc_env_knobs.py`).
     const CHILD_ENV: &str = "PERRY_TEST_GC_DIAG_PARSE_CHILD";
     if let Some(expected) = std::env::var_os(CHILD_ENV) {
         let want = expected == *"on";
@@ -258,7 +258,6 @@ fn the_live_readers_are_off_when_their_knobs_are_unset() {
         "PERRY_GC_VERIFY_MARK",
         "PERRY_GC_VERIFY_EVACUATION",
         "PERRY_GC_VERIFY_RS_NONFATAL",
-        "PERRY_GC_VERIFY_CLASSIFIER",
         "PERRY_GC_FORCE_EVACUATE",
     ] {
         if std::env::var_os(name).is_some() {

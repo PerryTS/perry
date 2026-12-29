@@ -49,14 +49,15 @@ The runner includes committed, staged, and unstaged paths relative to the base
 revision; stage new files before running it because untracked paths are
 ignored. Use `--dry-run` to inspect its per-crate Cargo commands, or set
 `PERRY_TEST_BASE` to change the default base. It mirrors CI's
-`scripts/ci_test_scope.py` selection and unit-target filtering, and builds on
+`scripts/ci/ci_test_scope.py` selection and unit-target filtering, and builds on
 every core unless `CARGO_BUILD_JOBS` is set. It deliberately skips integration
 tests under `crates/*/tests/`; CI runs those through its scoped and nightly
 jobs. Never replace it with `cargo test --workspace`: Perry's per-crate feature
 sets must remain isolated.
 
 For a faster inner loop, use `cargo check -p perry` (correctness only),
-`make build-dev` (fast debug build), or `make build-prod` (opt-level 3 with
+`cargo build -p perry` (the `perry-dev` profile; `--profile dev` for the plain
+debug build), `make build-dev` (a debug build through Blaze), or `make build-prod` (opt-level 3 with
 ThinLTO and parallel codegen). The
 `.a` static archives now come from dedicated wrapper crates — build them with
 `cargo build --profile prod -p perry-runtime-static -p perry-stdlib-static` when you
@@ -78,7 +79,7 @@ extension sources changed; a stale binary passes against the old code.
 
 - One logical change. Small PRs land faster. If you find yourself writing "also, I fixed …", split.
 - Tests. New behavior needs a test; a bug fix needs a regression test. For compiler changes, add a `.ts` program case under its subject in [`tests/parity/`](tests/parity/README.md). For runtime/stdlib, `#[test]` in the relevant crate.
-- **A new test file must be registered in its suite's registry, or it will not run.** Most suites glob their inputs, but some read an explicit list — a feature probe needs an entry in `tests/features/feature_matrix.toml`, a compiler-output fixture needs an entry in `benchmarks/compiler_output/workloads.toml`, and a Rust test file below a suite root needs a `mod` declaration. An unregistered file is not a failing test, it is *no test at all*: your PR goes green having run nothing. `python3 scripts/check_test_registration.py` catches this in `lint` in under a second; `--list` names every registry. Full page: [`docs/src/testing/test-registration.md`](docs/src/testing/test-registration.md).
+- **A new test file must be registered in its suite's registry, or it will not run.** Most suites glob their inputs, but some read an explicit list — a feature probe needs an entry in `tests/features/feature_matrix.toml`, a compiler-output fixture needs an entry in `benchmarks/gates/compiler_output/workloads.toml`, and a Rust test file below a suite root needs a `mod` declaration. An unregistered file is not a failing test, it is *no test at all*: your PR goes green having run nothing. `python3 scripts/check/check_test_registration.py` catches this in `lint` in under a second; `--list` names every registry. Full page: [`docs/src/testing/test-registration.md`](docs/src/testing/test-registration.md).
 - Docs where user-visible. New CLI flags, new perry.toml fields, new stdlib APIs → update [`docs/src/`](docs/src/).
 
 ### What does NOT go in a PR (maintainer handles these at merge)
@@ -108,9 +109,9 @@ git config core.hooksPath .githooks
 
 On every push, to any branch, it runs `rustfmt` over the `.rs` files the push
 changes, `cargo clippy` over the crates they belong to, and
-`scripts/check_thread_locals.py`, which refuses a new raw `thread_local!` in a
+`scripts/check/check_thread_locals.py`, which refuses a new raw `thread_local!` in a
 crate linked with the runtime. A push that fails any check is refused. Pushes to `main` or a `v0.5.*` tag also run
-`scripts/pre-tag-check.sh`. `PERRY_PRE_PUSH_CLIPPY=0 git push` skips Clippy, and
+`scripts/release/pre_tag_check.sh`. `PERRY_PRE_PUSH_CLIPPY=0 git push` skips Clippy, and
 `git push --no-verify` skips the hook entirely. It is a fast subset; the
 commands below are the full check.
 
@@ -130,7 +131,7 @@ compiling tiers while its summary line says they were skipped. It needs
 PyYAML, which only the workflow pins:
 `python3 -m pip install PyYAML==6.0.2`.
 
-`./scripts/pre-tag-check.sh --quick` is the legacy fast subset — the
+`./scripts/release/pre_tag_check.sh --quick` is the legacy fast subset — the
 no-compile gates in seconds rather than minutes, which is the right tool for
 a tight loop. Without `--quick` it also runs the docs linter, `cargo check`,
 Clippy, and `cargo deny` when installed. It is not the full job; the line
@@ -144,11 +145,11 @@ which diffs compiled programs byte-for-byte against Node:
 ```bash
 python3 scripts/parity.py run language typescript --mode fast   # ~4,600 cases; a compiler PR runs them in 12 shards
 python3 scripts/parity.py run node-suite/<module> --mode auto   # a subject your change owns (parity-scoped)
-./scripts/run_doc_tests.sh                          # Compile + run every docs/examples/*.ts
+./scripts/test/run_doc_tests.sh                          # Compile + run every docs/examples/*.ts
 ```
 
 What CI runs on a PR versus after a merge versus before a release is one
-policy file, `scripts/ci_plan.py` (`python3 scripts/ci_plan.py --table`);
+policy file, `scripts/ci/ci_plan.py` (`python3 scripts/ci/ci_plan.py --table`);
 [docs/src/testing/ci-tiers.md](docs/src/testing/ci-tiers.md) explains the
 three tiers. The single required status check is `pr-gate`. Apply the
 `run-extended-tests` label to a PR to run the full tier and the satellite GC /

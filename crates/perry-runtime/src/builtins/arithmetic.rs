@@ -601,7 +601,7 @@ pub extern "C" fn js_ge(a: JSValue, b: JSValue) -> JSValue {
 // which is why this reproduced 10/10 while the register bugs needed a zod
 // workload and ten rounds.
 //
-// It is invisible to `scripts/gc_root_dominance_check.py` by construction: that
+// It is invisible to `scripts/gc/gc_root_dominance_check.py` by construction: that
 // tool reads emitted LLVM IR, and this is a runtime-side table. The static
 // checker could never have found it, which is why the runtime instruments had
 // to be pointed at the registry first.

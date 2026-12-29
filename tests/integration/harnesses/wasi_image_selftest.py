@@ -23,7 +23,7 @@ import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts/wasi'))
 import wasi_imports_check  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -53,7 +53,7 @@ def main() -> int:
     perry = args.perry.resolve()
 
     env = dict(os.environ, CARGO_TARGET_DIR=str(args.target_dir.resolve()))
-    built = subprocess.run([sys.executable, str(ROOT / "scripts" / "wasi_build_runtime.py"), triple, "--image-selftest"],
+    built = subprocess.run([sys.executable, str(ROOT / "scripts/wasi" / "wasi_build_runtime.py"), triple, "--image-selftest"],
                            cwd=ROOT, env=env, capture_output=True, text=True)
     sys.stdout.write(built.stdout)
     sys.stderr.write(built.stderr)

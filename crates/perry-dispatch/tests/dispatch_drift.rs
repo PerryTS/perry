@@ -4,8 +4,7 @@
 //!
 //! This is the acceptance test for Tier 1.3 of the compiler-improvement
 //! plan. Pre-fix, adding a row to `PERRY_UI_TABLE` (LLVM) without
-//! mirroring it into `crates/perry-codegen-js/src/emit.rs` and
-//! `crates/perry-codegen-wasm/src/emit.rs` produced silent
+//! mirroring it into `crates/perry-codegen-wasm/src/emit.rs` produced silent
 //! "compiles on macOS, breaks on web" surprises (issue #191
 //! `CameraView`). After the centralisation, the JS and WASM emit
 //! `_ => ...` arms fall through to `ui_method_to_runtime`, so any new

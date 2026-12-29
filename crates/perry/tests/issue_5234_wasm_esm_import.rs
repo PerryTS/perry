@@ -40,6 +40,7 @@ fn ensure_runtime_archives() {
             .current_dir(workspace_root())
             .env("CARGO_TARGET_DIR", wasm_host_target_dir())
             .arg("build")
+            .arg("--profile=dev")
             .arg("-p")
             .arg("perry-runtime-static")
             .arg("-p")
@@ -388,8 +389,8 @@ export function runTableCycle(): string {
 "#;
 
 fn write_fixture(root: &std::path::Path) {
-    use perry_base64::Engine;
-    let bytes = perry_base64::engine::general_purpose::STANDARD
+    use perry_codec::base64::Engine;
+    let bytes = perry_codec::base64::engine::general_purpose::STANDARD
         .decode(ADD_WASM_BASE64)
         .expect("decode add.wasm");
     assert_eq!(bytes.len(), 41);

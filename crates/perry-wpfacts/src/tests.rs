@@ -247,6 +247,7 @@ mod global_namespace_store;
 mod global_sentinel;
 mod globesc1;
 mod gopd_key;
+mod grown_name;
 mod guards1;
 mod guards3;
 mod hard_keeps_chain;

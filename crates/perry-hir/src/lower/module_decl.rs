@@ -281,7 +281,7 @@ pub(crate) fn lower_module_decl(
                                 // const enums with no runtime export; they are registered as
                                 // HIR enums below, so they must not be deferred as unknown.
                                 && !(source == "perry/ui"
-                                    && perry_ui_model::const_enum_members(&imported).is_some())
+                                    && perry_dispatch::ui_model::const_enum_members(&imported).is_some())
                             {
                                 ctx.deferred_unknown_native_imports.insert(
                                     local.clone(),
@@ -349,7 +349,7 @@ pub(crate) fn lower_module_decl(
                             // from a non-existent native-module object.
                             if source == "perry/ui" {
                                 if let Some(model_members) =
-                                    perry_ui_model::const_enum_members(&imported)
+                                    perry_dispatch::ui_model::const_enum_members(&imported)
                                 {
                                     let enum_id = ctx.fresh_enum();
                                     let members: Vec<EnumMember> = model_members

@@ -1003,7 +1003,19 @@ pub extern "C" fn js_fs_ftruncate_callback(fd_value: f64, len_value: f64, callba
     f64::from_bits(TAG_UNDEFINED)
 }
 
-// `fs.fsync(fd, callback)` — sync fsync + immediate callback.
+/// The callback gets `null`, or the error, once the disk has answered.
+fn sync_then_call(fd: i32, data_only: bool, callback: *const ClosureHeader) {
+    let callback = crate::value::js_nanbox_pointer(callback as i64);
+    request_sync(fd, data_only, callback, |callback, error| {
+        let callback = extract_closure_ptr(callback);
+        match error {
+            None => call_cb0(callback),
+            Some(error) => unsafe { call_cb_err1(callback, error) },
+        }
+    });
+}
+
+// `fs.fsync(fd, callback)` — on the blocking pool, see `sync_request`.
 crate::realm_decl! { "node:fs.fsync", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); calls(arg(1), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fsync_callback(fd_value: f64, callback: f64) -> f64 {
@@ -1014,16 +1026,11 @@ pub extern "C" fn js_fs_fsync_callback(fd_value: f64, callback: f64) -> f64 {
         unsafe { call_cb_err1(cb, err_val) };
         return f64::from_bits(TAG_UNDEFINED);
     }
-    unsafe {
-        match crate::fs::fsync_result(fd_value as i32) {
-            Ok(()) => call_cb0(cb),
-            Err(err_val) => call_cb_err1(cb, err_val.value()),
-        }
-    }
+    sync_then_call(fd_value as i32, false, cb);
     f64::from_bits(TAG_UNDEFINED)
 }
 
-// `fs.fdatasync(fd, callback)`.
+// `fs.fdatasync(fd, callback)` — the same.
 crate::realm_decl! { "node:fs.fdatasync", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); calls(arg(1), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fdatasync_callback(fd_value: f64, callback: f64) -> f64 {
@@ -1034,12 +1041,7 @@ pub extern "C" fn js_fs_fdatasync_callback(fd_value: f64, callback: f64) -> f64 
         unsafe { call_cb_err1(cb, err_val) };
         return f64::from_bits(TAG_UNDEFINED);
     }
-    unsafe {
-        match crate::fs::fdatasync_result(fd_value as i32) {
-            Ok(()) => call_cb0(cb),
-            Err(err_val) => call_cb_err1(cb, err_val.value()),
-        }
-    }
+    sync_then_call(fd_value as i32, true, cb);
     f64::from_bits(TAG_UNDEFINED)
 }
 

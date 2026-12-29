@@ -21,7 +21,7 @@ fn service_spec_hash(svc: &ComposeService) -> String {
     let mut h = Md5::new();
     h.update(json.as_bytes());
     let bytes = h.finalize();
-    perry_hex::encode(&bytes[..8])
+    perry_codec::hex::encode(&bytes[..8])
 }
 
 static COMPOSE_ENGINES: std::sync::LazyLock<std::sync::Mutex<IndexMap<u64, Arc<ComposeEngine>>>> =

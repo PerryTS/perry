@@ -1,0 +1,1 @@
+- Seven small internal crates moved into the crates that use them. No import name, library file or npm package changes.

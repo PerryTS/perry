@@ -36,7 +36,7 @@ pub(super) use p521::ecdsa::{
     VerifyingKey as P521EcdsaVerifyingKey,
 };
 pub(super) use p521::{PublicKey as P521PublicKey, SecretKey as P521SecretKey};
-pub(super) use perry_base64::Engine as _;
+pub(super) use perry_codec::base64::Engine as _;
 pub(super) use rsa::pkcs1v15::{
     Signature as RsaPkcs1v15Signature, SigningKey as RsaPkcs1v15SigningKey,
     VerifyingKey as RsaPkcs1v15VerifyingKey,

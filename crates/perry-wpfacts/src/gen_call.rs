@@ -688,6 +688,9 @@ impl<'a> Gen<'a> {
             // patches): the enclosing `this` flows in.
             self.m.edge(fx.this, info.this);
             self.m.captures.insert((fx.this, f));
+            if fx.class.is_some() && perry_hir::calls_super(e) {
+                self.feed_arrow_super(fx, info.this, f);
+            }
         }
         let fn_ctor = !*is_arrow;
         let cfx = Fx {
@@ -737,6 +740,19 @@ impl<'a> Gen<'a> {
             }
         }
         self.tok_node(info.token)
+    }
+
+    /// Closure `f` calls `super()`: what the parent constructor returned
+    /// becomes the `this` of the constructor around it (ECMA-262 13.3.7.1
+    /// SuperCall step 9, BindThisValue on its environment), and its result
+    /// (10.2.2 step 12), as it does for a call in the constructor's own code.
+    fn feed_arrow_super(&mut self, fx: &Fx, this: NodeId, f: FnIdx) {
+        self.m.edge(this, fx.this);
+        self.m.rest_front_watch(fx.this, NO_FN);
+        if fx.ctor_of.is_some() {
+            self.m.edge(this, fx.ret);
+            self.m.captures.insert((fx.ret, f));
+        }
     }
 
     /// The body of closure `e` in its context `cfx` (once per function).

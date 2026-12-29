@@ -383,12 +383,12 @@ fn numeric_array_to_bytes(arr: &[serde_json::Value]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use perry_base64::Engine;
+    use perry_codec::base64::Engine;
     use serde_json::json;
 
     fn fixture(encoded: &str) -> Vec<u8> {
         let compact: String = encoded.split_whitespace().collect();
-        perry_base64::engine::general_purpose::STANDARD
+        perry_codec::base64::engine::general_purpose::STANDARD
             .decode(compact)
             .expect("checked-in TLS fixture is valid base64")
     }

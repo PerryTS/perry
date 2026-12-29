@@ -122,7 +122,7 @@ fn project_root_for(input: &Path) -> Option<PathBuf> {
 /// `app_dir` is the `.app` bundle Perry has already written to. `is_simulator`
 /// controls the SDK + target triple selection (`iphonesimulator` vs.
 /// `iphoneos`). `app_bundle_id` is used to derive each widget extension's
-/// bundle ID (`<app>.<name>` — same convention `perry-codegen-swiftui`
+/// bundle ID (`<app>.<name>` — same convention `perry-codegen-widget`
 /// uses for native-IR widgets).
 pub(super) fn build_declared_widgets_ios(
     input: &Path,

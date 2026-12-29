@@ -1,99 +1,31 @@
-# Bundled native-binding governance
+# Built-in Bindings
 
-Perry's compatibility goal is to compile real TypeScript and JavaScript
-packages. A package-specific Rust rewrite can be useful as a temporary bridge,
-but it is not the default compatibility strategy and does not demonstrate that
-Perry can compile the package it replaces.
+Perry's own versions of npm packages live in `crates/perry-ext-*`. This page is for people who work
+on Perry: when such a crate is right, and how to keep one up to date. To use a binding, see
+[Native bindings](overview.md).
 
-Applications are expected to install their declared dependencies with npm,
-Bun, pnpm, or another package manager. Source-package migrations therefore do
-not preserve a zero-install fallback: after a bundled rewrite is removed, the
-import resolves from the application's installed dependency graph like any
-other npm package.
+## When to add one
 
-## Policy
+To support a package, try in this order:
 
-Use this order when adding package compatibility:
+1. Compile the source of the package.
+2. If a Node.js or Web API is missing, add it to the runtime. Other packages need it too.
+3. If the package has a real native part, make a binding in a repository of its own, with
+   [`perry.nativeLibrary`](manifest-v1.md).
+4. Only an API that many programs share belongs into Perry itself.
 
-1. Compile the upstream JavaScript or TypeScript package source with
-   `perry.compilePackages`.
-2. When that fails on a reusable Node.js or Web API, improve the shared
-   runtime API rather than rewriting the package.
-3. Use `perry.nativeLibrary` only for a true native-addon or system-library
-   boundary. Domain-specific bindings should ship as independently versioned
-   external packages.
-4. Keep an in-tree `perry-ext-*` crate only for a shared runtime API or a small
-   strategic shim whose maintenance and release cost has been accepted
-   explicitly.
+A proposal for a new crate says which native part it covers, why the source cannot be compiled, who
+looks after it, what it adds to the build and to programs, how much of the package it covers, and
+when it can go again. That a Rust version is easy to write is no reason.
 
-A proposal for a new bundled extension must identify the native boundary or
-shared runtime capability, explain why compiling the package source is not
-viable, name an owner, account for build and binary cost, define its
-faithfulness level, and include an exit or consolidation plan. An ordinary npm
-package is not eligible merely because a Rust implementation is convenient.
+Remove a crate that stands in for a package only when a current version of the package compiles, has
+tests, and the change has a note for users. Until then its removal breaks programs.
 
-## Categories and migration gates
+## The crates
 
-- **Runtime API** bindings implement foundational Node.js or Web capabilities
-  used by many packages. They stay in or near core for now and may eventually
-  be consolidated into `perry-stdlib` or the runtime. A third-party package
-  alias can still be reassessed separately.
-- **Source package** bindings replace packages whose upstream implementation
-  can in principle be compiled. Their migration target is the real upstream
-  source plus fixes to shared language, module, and runtime support.
-- **External integration** bindings cross a real native boundary or provide a
-  product/domain integration. Their migration target is an official or
-  third-party package using `perry.nativeLibrary`, with its own release cycle.
-- **Obsolete integration** bindings have no supported long-term owner. Remove
-  them only after checking current consumers and documenting the compatibility
-  impact.
-
-`perry-ext-fetch` is a mixed case: compiling `node-fetch` upstream does not
-remove the Fetch API. The shared `fetch`/`Headers`/`Request`/`Response`
-capability must first live in the runtime; only the package-specific alias and
-wrapper are migration candidates.
-
-Migration candidates remain bundled for compatibility. Remove a source-package
-binding only after a representative upstream version compiles, has conformance
-coverage for the supported surface, and has an upgrade note. Remove an external
-integration only after installable artifacts exist for the supported targets
-and the replacement path is documented. Removing a well-known mapping before
-those gates pass is a breaking change.
-
-The root workspace's `default-members` intentionally excludes extension
-crates. Distribution builds use the inventory below as their explicit shipping
-set; changing that set therefore requires changing the recorded decision and
-passing the governance check.
-
-## Completed source migrations
-
-- `slugify@1.6.9` compiles from its installed CommonJS source through the
-  default automatic package-routing path. The #5716 E2E test compares Perry
-  with Node across transliteration, replacement, strict/trim options, locale,
-  regular-expression removal, and `slugify.extend`. Its former
-  `perry-ext-slugify` and `perry-stdlib` implementations have been removed.
-- `mysql2@3.23.2` compiles from its installed CommonJS source through the
-  default automatic package-routing path, including the `generate-function`
-  row-parser factories it builds with `new Function` at runtime — handled by
-  the `dyn_eval` interpreter's class-expression support (#10661/#10675). A
-  real local-MySQL round trip (`CREATE TABLE`/`INSERT`/`SELECT`/`DELETE`/
-  `DROP`) passed with no `perry.compilePackages` entry for `mysql2` at all.
-  Its former `perry-ext-mysql2` crate and `perry-stdlib` implementation have
-  been removed.
-- `pg@8.22.0` compiles from its installed CommonJS source through the default
-  automatic package-routing path. A real local-PostgreSQL round trip
-  (`CREATE TABLE`/parameterized `INSERT`/`SELECT`/parameterized `DELETE`/
-  `DROP`) on a `Client`, plus a `Pool` query, passed with no
-  `perry.compilePackages` entry for `pg` at all. Its former `perry-ext-pg`
-  crate and `perry-stdlib` implementation have been removed.
-
-## Current inventory
-
-`workspace-architecture.json` is the source of truth for the crate decision and
-binding-specific migration target. The CI check requires it to cover every
-`perry-ext-*` directory and workspace member, and joins it with package mappings
-from `well_known_bindings.toml`. Regenerate this table with
-`python3 scripts/binding_governance.py --table`.
+The decision for each crate stands in `workspace-architecture.json`, and the names of the packages in
+`crates/perry/well_known_bindings.toml`. `python3 scripts/check/binding_governance.py --table` makes this
+table from both, and CI compares it.
 
 <!-- BEGIN GENERATED BINDING GOVERNANCE -->
 | Crate | Package mapping(s) | Category | Migration target | Current status |
@@ -111,3 +43,36 @@ from `well_known_bindings.toml`. Regenerate this table with
 | `perry-ext-ws` | `perry/websocket` | Runtime API | Keep near core; consolidate when practical | Bundled; retained |
 | `perry-ext-zlib` | `zlib` | Runtime API | Keep near core; consolidate when practical | Bundled; retained |
 <!-- END GENERATED BINDING GOVERNANCE -->
+
+## The version a crate follows
+
+Each binding of an npm package in `well_known_bindings.toml` names the version that it copies, with
+the hash of its file on npm:
+
+```toml
+[bindings.bcrypt.upstream]
+version   = "6.0.0"
+sha256    = "3b2478cd…"
+repo      = "https://github.com/kelektiv/node.bcrypt.js"
+ported-at = "6.0.0"
+date      = "2026-07-30"
+```
+
+`ported-at` is the version that somebody last compared the crate with. It must equal `version`, or CI
+and `perry` itself refuse the table. So nobody can raise the version without looking at what changed.
+Node.js modules, other names of the same package (`alias-of`) and packages of Perry need no entry.
+
+```bash
+node scripts/check/binding_pins.mjs --materialize bcrypt   # get the source, to compare versions
+node scripts/check/binding_pins.mjs --set bcrypt 6.0.0     # write version, hash and date
+node scripts/check/binding_pins.mjs --check                # what CI runs
+node scripts/check/binding_pins.mjs --check --refresh      # also report newer versions
+```
+
+Do not edit the version or the hash by hand.
+
+## `compat`
+
+`compat = "full"` in the table says that a binding covers the whole public API of the package and
+behaves the same, and that tests show it. Without it, a binding counts as partial, and
+`PERRY_REQUIRE_FAITHFUL_BINDINGS=1` refuses it when the package itself is installed.

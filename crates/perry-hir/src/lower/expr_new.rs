@@ -528,6 +528,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                             kind,
                         )?
                     {
+                        crate::eval_refusal::compiled(new_expr.span);
                         return Ok(folded);
                     }
                 }
@@ -1030,6 +1031,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     new_expr.span,
                     kind,
                 )? {
+                    crate::eval_refusal::compiled(new_expr.span);
                     return Ok(folded);
                 }
             }
@@ -1037,10 +1039,8 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             // #1677 `new Function(...)` handling, when `Function` is not
             // shadowed. Phase 1 (#1679) first: when every argument is a
             // compile-time-constant string, fold the call into a real
-            // native function. Otherwise Phase 0 (#1678): refuse the
-            // runtime-unknown bucket with a precise diagnostic; log the
-            // const/known-codegen buckets and fall through to the existing
-            // placeholder lowering.
+            // native function. Otherwise classify and record the site; the
+            // interpreter builds the function at run time.
             if class_name == "Function" && !shadowed_by_user_binding {
                 let args_slice = new_expr.args.as_deref().unwrap_or(&[]);
                 if let Some(folded) = super::const_fold_fn::try_const_fold_function_construct(
@@ -1078,9 +1078,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                         // fall through to `Expr::New { "Function" }`, which
                         // codegen routes to `js_function_ctor_from_strings`
                         // (the perry-runtime dyn-eval interpreter). The site
-                        // stays recorded for the end-of-compile notice, and
-                        // strict-eval mode already refused inside
-                        // `check_site` before this arm can be reached. The
+                        // stays recorded for the end-of-compile notice. The
                         // interpreter throws its own precise error (parse
                         // SyntaxError / named unsupported-construct
                         // TypeError) if the generated source is beyond it —

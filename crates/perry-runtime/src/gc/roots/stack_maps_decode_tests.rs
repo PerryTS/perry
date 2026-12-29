@@ -1017,7 +1017,7 @@ mod fp_offset_trailing_sub_tests {
 /// #7984: the prologue shape LLVM emits when SVE is on.
 ///
 /// Every word here was read out of a real aarch64-Linux binary with
-/// `objdump -d` — `benchmarks/gc_ratchet/probes/01_nursery_churn.ts` built by
+/// `objdump -d` — `benchmarks/gates/gc_ratchet/probes/01_nursery_churn.ts` built by
 /// this compiler with `PERRY_TARGET_CPU=neoverse-n2`, function `main`, which is
 /// the module body and carries 100 stack-map records. The same probe built
 /// `-mcpu=neoverse-n1` produces neither the interleaved stores nor the `addvl`,

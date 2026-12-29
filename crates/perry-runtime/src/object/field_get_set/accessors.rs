@@ -512,7 +512,7 @@ unsafe fn prototype_property_value_with_guard(
     //
     // Root all three before the first of those calls and read each back at its
     // point of use. NaN-boxed handles only, so this module adds no bare
-    // `get_raw_*_ptr` to `scripts/raw_handle_debt.py`.
+    // `get_raw_*_ptr` to `scripts/check/raw_handle_debt.py`.
     let scope = crate::gc::RuntimeHandleScope::new();
     let proto_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(proto_addr as i64));
     let key_h = scope.root_nanbox_f64(crate::value::nanbox_string_key(key));

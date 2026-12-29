@@ -635,8 +635,8 @@ pub fn create_dev_profile_via_api(
         .as_str()
         .ok_or_else(|| anyhow!("No profileContent in API response"))?;
 
-    use perry_base64::Engine;
-    let profile_data = perry_base64::engine::general_purpose::STANDARD
+    use perry_codec::base64::Engine;
+    let profile_data = perry_codec::base64::engine::general_purpose::STANDARD
         .decode(profile_b64)
         .context("Failed to decode profile content")?;
 

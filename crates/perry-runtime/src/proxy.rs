@@ -1139,7 +1139,7 @@ mod tests {
     /// `raw - GC_HEADER_SIZE` right after a magnitude-only `is_valid_obj_ptr`
     /// guard. The OLD floor here (`GC_HEADER_SIZE + 0x1000`) sat below every
     /// handle band, and the local variable name `raw` made it invisible to
-    /// `scripts/addr_class_inventory.py`'s `handle-floor` regex.
+    /// `scripts/check/addr_class_inventory.py`'s `handle-floor` regex.
     #[test]
     fn array_ptr_from_value_rejects_every_handle_band_without_dereferencing() {
         use crate::value::addr_class;
