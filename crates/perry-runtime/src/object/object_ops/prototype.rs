@@ -2,6 +2,7 @@
 use super::super::native_module::native_module_namespace_default_prototype as namespace_default_prototype;
 use super::*;
 use crate::codegen_abi::LayoutWord;
+use crate::object::class_handles::PrototypeRead;
 
 /// Look up the canonical NaN-boxed value of a built-in constructor /
 /// namespace stored on `globalThis` (the singleton populated by
@@ -308,7 +309,13 @@ fn http_client_handle_prototype(handle: u64) -> Option<f64> {
 /// `<module>.<export>.prototype`, read the same way as
 /// [`net_socket_prototype_value`] so it is the object user code sees.
 pub(crate) fn native_export_prototype_value(module: &str, export: &str) -> f64 {
-    let ctor = crate::object::bound_native_callable_export_value(module, export);
+    constructor_prototype_value(crate::object::bound_native_callable_export_value(
+        module, export,
+    ))
+}
+
+/// The `prototype` of the native constructor `ctor`, created on its first read.
+pub fn constructor_prototype_value(ctor: f64) -> f64 {
     if !crate::value::JSValue::from_bits(ctor.to_bits()).is_pointer() {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
@@ -453,6 +460,75 @@ fn promise_intrinsic_prototype() -> Option<f64> {
         .then_some(proto)
 }
 
+/// The prototype of a registry handle, `null` for one without a class.
+pub(crate) fn handle_prototype(raw_addr: u64, read: PrototypeRead) -> f64 {
+    if let Some(proto) = provider_handle_prototype(raw_addr) {
+        return proto;
+    }
+    // A method call finds what a replaced prototype has after the native methods.
+    if read == PrototypeRead::Observed
+        && let Some(bits) =
+            crate::object::prototype_chain::object_static_prototype(raw_addr as usize)
+    {
+        return f64::from_bits(bits);
+    }
+    if let Some(dispatch) = super::super::class_registry::handle_prototype_dispatch() {
+        let proto = unsafe { dispatch(raw_addr as i64, read == PrototypeRead::MethodCall) };
+        if proto.to_bits() != crate::value::TAG_UNDEFINED {
+            return proto;
+        }
+    }
+    f64::from_bits(crate::value::TAG_NULL)
+}
+
+/// The prototype of a fetch, net or http handle.
+fn provider_handle_prototype(raw_addr: u64) -> Option<f64> {
+    // WHATWG fetch values are registry handles rather than heap
+    // ObjectHeaders, but they still have the intrinsic prototype for
+    // their interface.  Axios walks this chain to distinguish a
+    // Headers iterable from a plain record; returning null here made
+    // it copy zero response headers even though `headers.entries()`
+    // itself worked.
+    if let Some(probe) = super::super::fetch_handle_kind_probe() {
+        let builtin = match unsafe { probe(raw_addr as usize) } {
+            1 => Some("Response"),
+            2 => Some("Request"),
+            4 => Some("Blob"),
+            5 => Some("File"),
+            6 => Some("FormData"),
+            _ => None,
+        };
+        if let Some(name) = builtin {
+            let proto = crate::object::builtin_prototype_value(name);
+            if proto.to_bits() != crate::value::TAG_UNDEFINED {
+                return Some(proto);
+            }
+        }
+    }
+    // A live `net.Socket` is a registry handle too. `instanceof
+    // net.Socket` already recognises it through the provider's probe
+    // (bundled or external net), but this path answered `null`, so
+    // `Object.getPrototypeOf(socket).constructor` threw. undici's
+    // `util.destroy(socket, err)` does exactly that on every socket
+    // error path, which masked the real error with
+    // "Cannot read properties of null (reading 'constructor')".
+    let is_net_socket = super::super::class_registry::net_socket_handle_probe()
+        .map(|probe| unsafe { probe(raw_addr as i64) })
+        .unwrap_or(false);
+    if is_net_socket {
+        let proto = net_socket_prototype_value();
+        if crate::value::JSValue::from_bits(proto.to_bits()).is_pointer() {
+            return Some(proto);
+        }
+    }
+    // Registry-backed HTTP messages inherit their Node prototype unless
+    // user code recorded a replacement (including null).
+    if let Some(proto) = crate::object::http_handle_prototype::of_handle(raw_addr as usize) {
+        return Some(proto);
+    }
+    http_client_handle_prototype(raw_addr)
+}
+
 pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
     // #2820: `Object.getPrototypeOf(null | undefined)` throws TypeError
@@ -536,62 +612,7 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
     let top16 = bits >> 48;
     if top16 == (crate::value::HANDLE_TAG >> 48) {
         let raw_addr = bits & 0x0000_FFFF_FFFF_FFFF;
-        {
-            // WHATWG fetch values are registry handles rather than heap
-            // ObjectHeaders, but they still have the intrinsic prototype for
-            // their interface.  Axios walks this chain to distinguish a
-            // Headers iterable from a plain record; returning null here made
-            // it copy zero response headers even though `headers.entries()`
-            // itself worked.
-            if let Some(probe) = super::super::fetch_handle_kind_probe() {
-                let builtin = match unsafe { probe(raw_addr as usize) } {
-                    1 => Some("Response"),
-                    2 => Some("Request"),
-                    4 => Some("Blob"),
-                    5 => Some("File"),
-                    6 => Some("FormData"),
-                    _ => None,
-                };
-                if let Some(name) = builtin {
-                    let proto = crate::object::builtin_prototype_value(name);
-                    if proto.to_bits() != crate::value::TAG_UNDEFINED {
-                        return proto;
-                    }
-                }
-            }
-            // A live `net.Socket` is a registry handle too. `instanceof
-            // net.Socket` already recognises it through the provider's probe
-            // (bundled or external net), but this path answered `null`, so
-            // `Object.getPrototypeOf(socket).constructor` threw. undici's
-            // `util.destroy(socket, err)` does exactly that on every socket
-            // error path, which masked the real error with
-            // "Cannot read properties of null (reading 'constructor')".
-            let is_net_socket = super::super::class_registry::net_socket_handle_probe()
-                .map(|probe| unsafe { probe(raw_addr as i64) })
-                .unwrap_or(false);
-            if is_net_socket {
-                let proto = net_socket_prototype_value();
-                if crate::value::JSValue::from_bits(proto.to_bits()).is_pointer() {
-                    return proto;
-                }
-            }
-            // Registry-backed HTTP messages inherit their Node prototype unless
-            // user code recorded a replacement (including null).
-            if let Some(proto) = crate::object::http_handle_prototype::of_handle(raw_addr as usize)
-            {
-                return proto;
-            }
-            if let Some(proto) = http_client_handle_prototype(raw_addr) {
-                return proto;
-            }
-            if let Some(dispatch) = super::super::class_registry::handle_prototype_dispatch() {
-                let proto = unsafe { dispatch(raw_addr as i64) };
-                if proto.to_bits() != crate::value::TAG_UNDEFINED {
-                    return proto;
-                }
-            }
-            return f64::from_bits(TAG_NULL);
-        }
+        return handle_prototype(raw_addr, PrototypeRead::Observed);
     }
     let collection_prototype = |addr: usize| -> Option<f64> {
         if crate::map::is_registered_map(addr) {
