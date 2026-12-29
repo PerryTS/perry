@@ -36,6 +36,12 @@
   ],
   "holders": [
     {
+      "file": "crates/perry-runtime/src/intl/percent_pattern.rs",
+      "name": "LAST",
+      "verdict": "not_a_gc_pointer",
+      "why": "One memo of the last percent-pattern lookup: two Rust Strings for locale and numbering system, and affixes of &'static str part kinds with Rust Strings. No JSValue and no GC pointer."
+    },
+    {
       "file": "crates/perry-runtime/src/os_process_streams.rs",
       "name": "STDIO_ENDING",
       "verdict": "not_a_gc_pointer",
@@ -332,7 +338,7 @@
           "crates/perry-runtime/src/gc/policy/major_pacing.rs": "683af8ea20361e9cc66c30dfbad97668f6a163979ee2501a89fcd766d05e9f4c",
           "crates/perry-runtime/src/gc/policy/malloc_trigger.rs": "79ee99449f943d4772a6de0d2ef32f52a6d09cb75b75f34d70dac5a3389329c6",
           "crates/perry-runtime/src/gc/policy/manual_collect.rs": "17d12fc14abab1bd7138d9968c13fa78226e67b05b79ff5d51142dd9410e79d8",
-          "crates/perry-runtime/src/gc/policy/nursery_cap.rs": "36b049729cae4cb2f56029cab15f6135fb776a9fde29cd5af9ef2fb35473da96",
+          "crates/perry-runtime/src/gc/policy/nursery_cap.rs": "bc155d67c06e945fb0fe3cc884646e642455280682db7fed15ad6607e32692fd",
           "crates/perry-runtime/src/gc/policy/old_reclaim.rs": "fc533cbf88b7ca47feca40241f460933b103221ee68a1bfd94b60b8a42771f5e",
           "crates/perry-runtime/src/gc/policy/parse_pressure.rs": "e892781a3a3aeb2622d7f5a5b35747fd2fae1534b4dcd087c2b15719592db5c3",
           "crates/perry-runtime/src/gc/policy/promotion_handoff.rs": "717a097c737b562f6edbbb1655377f092089ab3c345ba8b0e7378b5fcea4bf90",
