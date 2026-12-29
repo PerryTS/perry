@@ -200,29 +200,3 @@ budget_scaled_accessor!(
     16,
     1024 * 1024
 );
-
-/// RSS evacuation-pressure thresholds (192/256 MB by default, above the entire
-/// process budget of every small device, so they are scaled down there).
-pub(crate) fn gc_rss_pressure_dyn_bytes() -> u64 {
-    static CACHED: OnceLock<u64> = OnceLock::new();
-    *crate::once_init::get_or_init(&CACHED, || {
-        budget_scaled(
-            super::oldgen::RSS_PRESSURE_BYTES as usize,
-            1,
-            2,
-            16 * 1024 * 1024,
-        ) as u64
-    })
-}
-
-pub(crate) fn gc_rss_hard_pressure_dyn_bytes() -> u64 {
-    static CACHED: OnceLock<u64> = OnceLock::new();
-    *crate::once_init::get_or_init(&CACHED, || {
-        budget_scaled(
-            super::oldgen::RSS_HARD_PRESSURE_BYTES as usize,
-            2,
-            3,
-            24 * 1024 * 1024,
-        ) as u64
-    })
-}

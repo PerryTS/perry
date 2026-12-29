@@ -1,5 +1,5 @@
 //! `[gc-survival]` / `[gc-trigger]` / `[gc-full]` / `[gc-budgeted]` /
-//! `[gc-charge]` (gc/survival_diag.rs, gc/diag_sites.rs): the attribution
+//! `[gc-charge]` (gc/diag_sites.rs): the attribution
 //! instruments are validated against heaps and cycles of KNOWN shape before
 //! they are pointed at anything real. Every assertion here can fail on the
 //! instrument: a lost drain propagation charges elements to the drain phase,

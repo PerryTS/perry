@@ -763,26 +763,6 @@ pub(crate) unsafe fn visit_traced_slots(header: *mut GcHeader, mut visit: impl F
     visit_gc_rewrite_slots::<false>(header, |slot| visit(slot.slot as usize));
 }
 
-/// [`visit_gc_rewrite_slots`] with the whole enumeration instantiated for
-/// `visit`: the copying drain. Indirect descriptor and slot visitor calls
-/// were a measured share of that path's per-object
-/// trace cost. Enumerates exactly the same slots, in the same order.
-#[inline(always)]
-pub(super) unsafe fn visit_gc_rewrite_slots_inline<const DIAGNOSTICS: bool>(
-    header: *mut GcHeader,
-    mut visit: impl FnMut(GcMutableSlot),
-) {
-    #[cfg(test)]
-    if (*header).obj_type == crate::gc::GC_TYPE_NATIVE_HANDLE
-        && crate::native_payload::callback_sabotage("rewrite")
-    {
-        return;
-    }
-    visit_gc_rewrite_slot_descriptors_with::<DIAGNOSTICS, true>(header, |descriptor| unsafe {
-        descriptor.visit_slots_inline(&mut visit);
-    });
-}
-
 /// [`visit_gc_rewrite_slots`] through the ONE shared, out-of-line copy of the
 /// rewrite-descriptor and layout decoder. The walker's slot action is a
 /// separate function either way (it was never inlined into the decoder), so

@@ -28,16 +28,14 @@ pub(crate) fn eligible(target: &str, size: u64) -> bool {
 fn allocate(
     ctx: &mut FnCtx<'_>,
     size: u64,
-    area: Option<String>,
     admitted: Option<&str>,
     written: bool,
     initialize: impl FnOnce(&mut FnCtx<'_>, &str) -> String,
     slow: impl FnOnce(&mut FnCtx<'_>) -> String,
 ) -> (String, Option<String>) {
     let arena = crate::target_layout::inline_arena_layout(ctx.target_triple);
-    // Layout areas (`PERRY_EXP_LAYAREA`): the layout's own bump state when the switch is on.
-    let lay = crate::expr::layout_arena_state(ctx, area.unwrap_or_default(), size);
-    let state = match &lay {
+    let class_state = crate::expr::class_arena_state(ctx, size);
+    let state = match &class_state {
         Some(state) => state.clone(),
         None => crate::expr::load_inline_arena_state(ctx),
     };
@@ -67,10 +65,10 @@ fn allocate(
     // state that stays closed (a trigger is due, the budget is spent, the
     // descriptor is not admitted) takes the runtime birth.
     let mut retry: Option<(String, String, String)> = None;
-    if let Some(lay) = &lay {
+    if let Some(class_state) = &class_state {
         ctx.current_block = refused;
         ctx.block()
-            .call_void("js_layarea_refill", &[(PTR, lay), (I64, &size.to_string())]);
+            .call_void("js_pheap_refill", &[(PTR, class_state)]);
         let blk = ctx.block();
         let (_, offset2) = super::arena_load(blk, &arena, &state, arena.offset);
         let next2 = blk.add(I64, &offset2, &bump.to_string());
@@ -145,7 +143,6 @@ pub(crate) fn closure(
     allocate(
         ctx,
         size,
-        Some(format!("f:{size}")),
         None,
         false,
         |ctx, raw| closure_image(ctx, raw, size, true, info, header, words, own_slots),
@@ -386,7 +383,6 @@ pub(crate) fn layout_with(
     allocate(
         ctx,
         size,
-        registered.is_none().then(|| format!("d:{desc}")),
         registered.as_deref(),
         fields.is_some(),
         |ctx, raw| {

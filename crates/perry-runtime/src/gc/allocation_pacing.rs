@@ -475,9 +475,7 @@ fn sample_arena() {
     // Runtime helpers and generated code share the Eden offset. Every debt
     // sample must first materialize that offset, including policy questions
     // between checkpoints and the sample before a collector guard drops.
-    // Layout areas (`PERRY_EXP_LAYAREA`): a byte sample resets and walks nothing; arms other
-    // than L/N keep their areas across it.
-    crate::arena::layarea::sync_for_sample();
+    crate::arena::sync_inline_arena_state();
     let (bytes, large) = crate::arena::allocation_totals();
     let (new_bytes, new_large) = ACCOUNT.with(|account| {
         let mut debt = account.0.get();
@@ -513,18 +511,6 @@ impl BurstBoundaryGuard {
 impl Drop for BurstBoundaryGuard {
     fn drop(&mut self) {
         BURST_BOUNDARY.with(|boundary| boundary.set(self.0));
-    }
-}
-
-/// Numeric pressure arms the existing poll, without tracing a partially
-/// initialized producer result or consulting the old-large major band.
-pub(crate) fn arm_young_after_large_birth() {
-    if super::policy::young_scavenge_cap_due()
-        && !super::policy::GC_SAFEPOINT_PENDING.with(Cell::get)
-    {
-        super::policy::GC_SAFEPOINT_DEFER_ARENA_BASE
-            .with(|base| base.set(crate::arena::arena_total_bytes()));
-        super::policy::set_safepoint_pending(true);
     }
 }
 

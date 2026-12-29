@@ -397,25 +397,6 @@ fn test_dead_closure_side_table_entries_pruned_on_full_gc() {
 }
 
 #[cfg(target_pointer_width = "64")]
-/// The per-object sweep arm (`gc_type_clear_dead_payload_side_tables`) was an
-/// explicit no-op for `ClosureDynamicProps`; assert it now clears all three
-/// tables when the sweep reclaims a dead closure header.
-#[test]
-fn test_closure_dead_payload_arm_clears_side_tables() {
-    let _global = global_side_table_test_lock();
-    let owner: usize = 0xC10C_AB1E_0000_2026;
-    crate::closure::closure_set_dynamic_prop(owner, "x", 1.0);
-    crate::closure::closure_set_static_prototype(owner, crate::value::TAG_NULL);
-    crate::closure::closure_mark_key_deleted(owner, "length");
-
-    gc_type_clear_dead_payload_side_tables(GC_TYPE_CLOSURE, owner);
-
-    assert!(crate::closure::closure_get_own_dynamic_prop(owner, "x").is_none());
-    assert!(crate::closure::closure_static_prototype(owner).is_none());
-    assert!(!crate::closure::closure_is_key_deleted(owner, "length"));
-}
-
-#[cfg(target_pointer_width = "64")]
 /// The `ObjectModuleWrapper` dead-payload arm pruned only OVERFLOW_FIELDS;
 /// its address-keyed sibling KEYS_INDEX (the key→slot sidecar built for
 /// objects past KEYS_INDEX_THRESHOLD own keys) was never removed on death, so

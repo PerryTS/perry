@@ -155,6 +155,7 @@ thread_local! {
 
 /// True while at least one live weak-target holder is registered on this
 /// thread. Gates the copied-minor weak-processing pass (see `WEAK_HOLDERS`).
+#[cfg(test)]
 pub(crate) fn weak_target_holders_allocated() -> bool {
     WEAK_HOLDERS.with(|holders| !holders.borrow().is_empty())
 }
@@ -500,28 +501,6 @@ pub(crate) fn weak_target_should_clear(
             };
     }
     unsafe { !header_is_live(header) }
-}
-
-/// Parent-only half of [`is_weak_target_trace_slot`]: can `header` own a weak
-/// target slot at all?
-///
-/// Exactly the classes and owned storage the slot predicate recognises. A `false` here
-/// proves `is_weak_target_trace_slot` is `false` for EVERY slot of this
-/// object, which lets a scan that walks hundreds of slots per parent decide it
-/// once instead of per slot.
-#[inline]
-pub(crate) unsafe fn header_may_hold_weak_target_slots(header: *mut crate::gc::GcHeader) -> bool {
-    if !header.is_null() && (*header).obj_type == crate::gc::GC_TYPE_WEAK_STORAGE {
-        return true;
-    }
-    if header.is_null() || crate::gc_type_is_not_object!((*header).obj_type) {
-        return false;
-    }
-    let obj = (header as *mut u8).add(crate::gc::GC_HEADER_SIZE) as *mut ObjectHeader;
-    matches!(
-        (*obj).class_id,
-        CLASS_ID_WEAKREF | CLASS_ID_FINALIZATION_RECORD
-    )
 }
 
 /// True when `slot` is a weak target edge and must not be treated as a

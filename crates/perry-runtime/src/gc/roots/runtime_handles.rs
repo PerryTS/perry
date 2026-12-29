@@ -270,11 +270,14 @@ fn visit_runtime_handle_slot(stack: StackRef, index: usize, visitor: &mut Runtim
             }
             visitor.visit_nanbox_u64_slot(bits)
         }
+        #[cfg(target_arch = "wasm32")]
         RuntimeHandleSlot::NanboxCell(address) => unsafe {
             visitor.visit_nanbox_u64_slot(&mut *(*address as *mut u64))
         },
         RuntimeHandleSlot::RawPointer(addr) => visitor.visit_tagged_usize_slot(addr, POINTER_TAG),
+        #[cfg(target_arch = "wasm32")]
         RuntimeHandleSlot::RawString(addr) => visitor.visit_tagged_usize_slot(addr, STRING_TAG),
+        #[cfg(target_arch = "wasm32")]
         RuntimeHandleSlot::RawBigInt(addr) => visitor.visit_tagged_usize_slot(addr, BIGINT_TAG),
         #[cfg(not(target_arch = "wasm32"))]
         RuntimeHandleSlot::Vacant => false,

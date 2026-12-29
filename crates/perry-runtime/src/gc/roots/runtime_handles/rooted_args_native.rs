@@ -76,14 +76,6 @@ impl<'scope> RootedArgs<'scope> {
         self.len == 0
     }
 
-    /// A handle holding argument `index`'s current value (a copy: a `set_*`
-    /// on it does not reach the argument buffer).
-    #[inline(always)]
-    pub(crate) fn handle(self, index: usize) -> Option<RuntimeHandle<'scope>> {
-        self.get(index)
-            .map(|value| RuntimeHandle::of_word(value.to_bits()))
-    }
-
     #[inline(always)]
     pub(crate) fn get(self, index: usize) -> Option<f64> {
         // SAFETY: `first` names `len` initialized words for `'scope`.

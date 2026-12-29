@@ -138,7 +138,7 @@ pub(in crate::gc) use old_reclaim::{
     GC_OLD_GEN_RECLAIM_GROWTH_BYTES, GC_OLD_GEN_RECLAIM_THRESHOLD_BYTES,
     finish_full_old_reclaim_baseline, gc_old_reclaim_growth_band_bytes,
     maybe_schedule_old_reclaim_after_copied_minor, old_gen_reclaimable_pressure_bytes,
-    old_reclaim_pressure_due, request_old_reclaim_for_untraced_promotions, survivors_make_full_due,
+    old_reclaim_pressure_due, survivors_make_full_due,
 };
 use old_reclaim::{OldReclaimReentryGuard, old_reclaim_at_allocation_point};
 #[cfg(test)]
@@ -380,7 +380,6 @@ pub(super) enum GcTriggerKind {
     ArenaBytes,
     MallocCount,
     OldGenBytes,
-    SurvivorPromotionBytes,
     Emergency,
     Manual,
     Direct,
@@ -388,11 +387,6 @@ pub(super) enum GcTriggerKind {
     /// event loop's park site because the mutator went quiet, not because any
     /// allocation threshold was crossed.
     IdleReclaim,
-    /// The idle-time compaction (`gc/idle_compact.rs`): a synchronous moving
-    /// minor with old-page defrag selected, started at the park site because
-    /// the old-gen free list has grown past what a non-moving sweep can give
-    /// back.
-    IdleCompact,
 }
 
 impl GcTriggerKind {
@@ -403,12 +397,10 @@ impl GcTriggerKind {
             GcTriggerKind::ArenaBytes => "arena_bytes",
             GcTriggerKind::MallocCount => "malloc_count",
             GcTriggerKind::OldGenBytes => "old_gen_bytes",
-            GcTriggerKind::SurvivorPromotionBytes => "survivor_promotion_bytes",
             GcTriggerKind::Emergency => "emergency",
             GcTriggerKind::Manual => "manual",
             GcTriggerKind::Direct => "direct",
             GcTriggerKind::IdleReclaim => "idle_reclaim",
-            GcTriggerKind::IdleCompact => "idle_compact",
         }
     }
 
@@ -418,12 +410,10 @@ impl GcTriggerKind {
             GcTriggerKind::ArenaBytes => 1,
             GcTriggerKind::MallocCount => 2,
             GcTriggerKind::OldGenBytes => 3,
-            GcTriggerKind::SurvivorPromotionBytes => 4,
             GcTriggerKind::Manual => 5,
             GcTriggerKind::Direct => 6,
             GcTriggerKind::Emergency => 7,
             GcTriggerKind::IdleReclaim => 8,
-            GcTriggerKind::IdleCompact => 9,
         }
     }
 
@@ -437,11 +427,9 @@ impl GcTriggerKind {
                 GcTriggerKind::ArenaBytes
                 | GcTriggerKind::MallocCount
                 | GcTriggerKind::OldGenBytes
-                | GcTriggerKind::SurvivorPromotionBytes
                 | GcTriggerKind::Emergency
                 | GcTriggerKind::Direct
-                | GcTriggerKind::IdleReclaim
-                | GcTriggerKind::IdleCompact,
+                | GcTriggerKind::IdleReclaim,
                 _,
             ) => GcProgressKind::LegacySynchronous,
         }
@@ -577,13 +565,6 @@ crate::perry_thread_local! {
     /// `gc_check_trigger`: the full collection must not recursively trigger
     /// another reclaim if a hook it runs allocates.
     pub(super) static GC_OLD_RECLAIM_IN_PROGRESS: Cell<bool> = const { Cell::new(false) };
-    /// #7592: a survivor-promotion handoff full has run and the copying minor
-    /// it was scheduled for has not. See
-    /// `survivor_promotion_handoff_awaiting_minor`.
-    static SURVIVOR_HANDOFF_AWAITING_MINOR: Cell<bool> = const { Cell::new(false) };
-    /// Count of handoffs the latch has suppressed — see
-    /// `survivor_promotion_handoff_suppressions`.
-    static SURVIVOR_HANDOFF_SUPPRESSIONS: Cell<u64> = const { Cell::new(0) };
     /// Phase 2/3 of the moving-GC project: set when an alloc-point nursery
     /// trigger fires while moving mode is on, deferring the collection to the
     /// next precise-root safepoint (event-loop boundary or a codegen loop

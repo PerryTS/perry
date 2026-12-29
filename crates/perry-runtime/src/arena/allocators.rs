@@ -258,17 +258,6 @@ pub fn arena_alloc_old(size: usize, align: usize) -> *mut u8 {
     crate::pheap::alloc_old((size + 7) & !7, false)
 }
 
-pub(crate) fn arena_alloc_old_excluding_pages(
-    size: usize,
-    align: usize,
-    excluded_pages: &crate::fast_hash::PtrHashSet<usize>,
-) -> *mut u8 {
-    OLD_ARENA.with(|a| unsafe {
-        let arena = &mut *a.get();
-        arena.alloc_excluding_pages(size, align, excluded_pages)
-    })
-}
-
 /// GcHeader-prefixed counterpart of `arena_alloc_old`. See
 /// `arena_alloc_gc_longlived` for the same shape on the longlived
 /// arena — only the backing region differs.
@@ -288,33 +277,6 @@ pub(crate) fn arena_alloc_old_excluding_pages(
 /// next minor whenever its page happened not to be dirty already.
 pub fn arena_alloc_gc_old(size: usize, align: usize, obj_type: u8) -> *mut u8 {
     paged_old_birth(size, align, obj_type)
-}
-
-/// [`arena_alloc_gc_old`] for the copying minor's promotion of a live young
-/// object: the deferred page registration also carries the object's live
-/// (and pinned) page accounting, so the flush applies both per page run
-/// instead of the move paying a page lookup of its own per object.
-#[inline]
-pub(crate) fn arena_alloc_gc_promoted(
-    size: usize,
-    align: usize,
-    obj_type: u8,
-    pinned: bool,
-) -> *mut u8 {
-    #[cfg(feature = "external-gc")]
-    assert!(
-        !crate::gc::host_active(),
-        "standalone arena operation under external GC"
-    );
-    // MINORPAUSE1 R3: a promotion bumps through the minor's promotion extent
-    // (whole listed holes) instead of taking a hole per object.
-    arena_alloc_gc_old_registered(
-        size,
-        align,
-        obj_type,
-        crate::gc::old_free_take_promoted,
-        |header, total| defer_promoted_old_object_page_registration(header, total, pinned),
-    )
 }
 
 #[inline(always)]
@@ -410,93 +372,10 @@ pub(crate) fn arena_alloc_gc_old_born_tenured(size: usize, align: usize, obj_typ
     arena_alloc_gc_old(size, align, obj_type)
 }
 
-/// #7624: registration stays EAGER here, unlike `arena_alloc_gc_old`. This is
-/// old-page defrag's relocation allocator (`gc/oldgen.rs`'s
-/// `evacuate_selected_old_pages_collecting`), which runs from INSIDE
-/// `old_arena_walk_objects_on_pages`' callback — i.e. downstream of that
-/// reader's own flush. Deferring would be sound (the walk snapshots its header
-/// list before invoking the callback, and the flush discipline covers the
-/// rest), but it buys nothing: defrag is a rare, per-cycle pass whose
-/// per-object cost is dominated by the `copy_nonoverlapping` beside it, and
-/// keeping it eager keeps the deferral's proof obligation to the one path that
-/// measurably needs it.
-pub(crate) fn arena_alloc_gc_old_excluding_pages(
-    size: usize,
-    align: usize,
-    obj_type: u8,
-    excluded_pages: &crate::fast_hash::PtrHashSet<usize>,
-) -> *mut u8 {
-    #[cfg(feature = "external-gc")]
-    assert!(
-        !crate::gc::host_active(),
-        "standalone arena operation under external GC"
-    );
-    use crate::gc::{GC_FLAG_ARENA, GC_FLAG_TENURED, GC_HEADER_SIZE, GcHeader};
-
-    let pad = align.max(8);
-    let total = (GC_HEADER_SIZE + size + pad - 1) & !(pad - 1);
-    // #7437: same hole reuse as `arena_alloc_gc_old`, but never into a page
-    // this defrag pass is evacuating.
-    if let Some(user_ptr) = crate::gc::old_free_take(total, Some(excluded_pages)) {
-        OLD_ARENA.with(|a| unsafe { (&mut *a.get()).note_allocation(total, total >= 16 * 1024) });
-        let raw = (user_ptr - GC_HEADER_SIZE) as *mut u8;
-        unsafe {
-            let header = raw as *mut GcHeader;
-            (*header).obj_type = obj_type;
-            (*header).gc_flags =
-                GC_FLAG_ARENA | GC_FLAG_TENURED | crate::gc::gc_birth_extra_flags();
-            (*header)._reserved = 0;
-            (*header).size = crate::gc::gc_header_size_word(total);
-            crate::gc::gc_note_cycle_birth(header);
-        }
-        record_arena_object_start(raw as usize, obj_type);
-        register_old_object_pages(raw as usize, total);
-        return user_ptr as *mut u8;
-    }
-    let raw = arena_alloc_old_excluding_pages(total, align, excluded_pages);
-
-    unsafe {
-        let header = raw as *mut GcHeader;
-        (*header).obj_type = obj_type;
-        (*header).gc_flags = GC_FLAG_ARENA | GC_FLAG_TENURED | crate::gc::gc_birth_extra_flags();
-        (*header)._reserved = 0;
-        (*header).size = crate::gc::gc_header_size_word(total);
-        crate::gc::gc_note_cycle_birth(header);
-    }
-    record_arena_object_start(raw as usize, obj_type);
-    register_old_object_pages(raw as usize, total);
-
-    unsafe { raw.add(GC_HEADER_SIZE) }
-}
-
-/// LIFE I2 A: a no-collection attempt noted an object it then refused.
-#[cfg(perry_gc_instruments)]
-#[cold]
-#[inline(never)]
-fn life_refused(total: usize, obj_type: u8) {
-    if super::alloc_life::on() {
-        super::alloc_life::refused(total, obj_type);
-    }
-}
-
-/// LIFE I2 A: a fresh old-generation or holder birth at `user`.
-#[cfg(perry_gc_instruments)]
-#[cold]
-#[inline(never)]
-fn life_old_birth(user: *mut u8, total: usize, obj_type: u8) {
-    if super::alloc_life::on() && !user.is_null() {
-        super::alloc_life::old_birth(user as usize - crate::gc::GC_HEADER_SIZE, total, obj_type);
-    }
-}
-
 #[inline(always)]
 fn gc_padded_total_size(size: usize, align: usize) -> usize {
     let pad = align.max(8);
     (crate::gc::GC_HEADER_SIZE + size + pad - 1) & !(pad - 1)
-}
-
-pub(crate) fn inactive_survivor_index() -> usize {
-    ACTIVE_SURVIVOR.with(|active| 1 - active.get())
 }
 
 pub(crate) fn with_survivor_arena_mut<R>(idx: usize, f: impl FnOnce(&mut Arena) -> R) -> R {
@@ -507,51 +386,12 @@ pub(crate) fn with_survivor_arena_mut<R>(idx: usize, f: impl FnOnce(&mut Arena) 
     }
 }
 
-/// Raw-pointer counterpart of [`with_survivor_arena_mut`] for callers that must
-/// not hold an `&mut Arena` across a GC trigger (#7022).
-pub(crate) fn with_survivor_arena_cell<R>(idx: usize, f: impl FnOnce(*mut Arena) -> R) -> R {
-    match idx {
-        0 => SURVIVOR_ARENA_0.with(|a| f(a.get())),
-        1 => SURVIVOR_ARENA_1.with(|a| f(a.get())),
-        _ => unreachable!("invalid survivor arena index"),
-    }
-}
-
 pub(crate) fn with_survivor_arena<R>(idx: usize, f: impl FnOnce(&Arena) -> R) -> R {
     match idx {
         0 => SURVIVOR_ARENA_0.with(|a| unsafe { f(&*a.get()) }),
         1 => SURVIVOR_ARENA_1.with(|a| unsafe { f(&*a.get()) }),
         _ => unreachable!("invalid survivor arena index"),
     }
-}
-
-/// Allocate into the inactive survivor semispace. The copying minor GC
-/// resets this space before use and flips it active after from-space reset.
-pub(crate) fn arena_alloc_gc_survivor(size: usize, align: usize, obj_type: u8) -> *mut u8 {
-    #[cfg(feature = "external-gc")]
-    assert!(
-        !crate::gc::host_active(),
-        "standalone arena operation under external GC"
-    );
-    use crate::gc::{GC_FLAG_ARENA, GC_HEADER_SIZE, GcHeader};
-
-    let total = gc_padded_total_size(size, align);
-    let idx = inactive_survivor_index();
-    let raw = with_survivor_arena_cell(idx, |cell| unsafe {
-        crate::arena::arena_cell_alloc(cell, total, align)
-    });
-
-    unsafe {
-        let header = raw as *mut GcHeader;
-        (*header).obj_type = obj_type;
-        (*header).gc_flags = GC_FLAG_ARENA | crate::gc::gc_birth_extra_flags();
-        (*header)._reserved = 0;
-        (*header).size = total as u32;
-        crate::gc::gc_note_cycle_birth(header);
-    }
-    record_arena_object_start(raw as usize, obj_type);
-
-    unsafe { raw.add(GC_HEADER_SIZE) }
 }
 
 /// A large young birth with no collection point, for a caller holding raw

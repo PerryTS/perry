@@ -139,11 +139,6 @@ extern "C" fn js_inline_arena_slow_alloc_from(
     js_inline_arena_slow_alloc_body(state, size, align)
 }
 
-/// Layout areas (`PERRY_EXP_LAYAREA`): the original slow path on the shared state.
-pub(super) fn slow_alloc_shared(size: usize, align: usize) -> *mut u8 {
-    js_inline_arena_slow_alloc_body(super::block::hot_inline_state(), size, align)
-}
-
 fn js_inline_arena_slow_alloc_body(
     state: *mut InlineArenaState,
     size: usize,
@@ -160,6 +155,21 @@ fn js_inline_arena_slow_alloc_body(
     super::allocators::paged_raw(size)
 }
 
+/// The refill entry of generated code: `state` is a class state of the page
+/// heap, and the emitted arm tries again after this call. A new page is opened
+/// only while the trigger's published "nothing is due" holds; otherwise the
+/// state stays closed and the runtime birth asks the trigger
+/// (`allocators::small_collecting`).
+#[unsafe(no_mangle)]
+pub extern "C" fn js_pheap_refill(state: *mut InlineArenaState) {
+    if let Some(id) = crate::pheap::state_index(state as *const u8)
+        && !crate::pheap::next_run_of_page(id)
+        && crate::gc::birth_trigger_quiet()
+    {
+        crate::pheap::refill_quiet(id);
+    }
+}
+
 /// Sync the inline arena state's offset back to the underlying arena
 /// block. Call before any code path that walks the arena (GC scan,
 /// `arena_walk_objects`, allocation accounting) so the block's offset
@@ -168,14 +178,6 @@ fn js_inline_arena_slow_alloc_body(
 /// Cheap when no inline allocs have happened yet (state.data is null);
 /// otherwise it's a thread-local read + a single store.
 pub fn sync_inline_arena_state() {
-    // Layout areas (`PERRY_EXP_LAYAREA`): no layout state keeps a chunk across a walk/reset.
-    super::layarea::retire_all();
-    sync_inline_arena_state_keep_areas();
-}
-
-/// Layout areas (`PERRY_EXP_LAYAREA`): the sync alone, for callers that only read offsets.
-pub(crate) fn sync_inline_arena_state_keep_areas() {
-    super::layarea::note_keep_sync();
     INLINE_STATE.with(|s| unsafe {
         let state = &*s.get();
         if !state.data.is_null() {
@@ -286,9 +288,6 @@ pub(crate) fn note_cycle_entry(data: *mut u8, offset: usize) {
 /// Update the existing bump bound at a birth-color transition. Never
 /// initialize an unused arena here, allocate, or synchronize a stale offset.
 pub(crate) fn refresh_inline_allocation_limit() {
-    if crate::snap_census::inline_bump_closed() {
-        super::layarea::retire_all();
-    }
     // A dropped incremental cycle can run during TLS teardown, after the
     // arena has gone. There is no mutator then and no bound to reopen.
     let _ = INLINE_STATE.try_with(|s| unsafe {

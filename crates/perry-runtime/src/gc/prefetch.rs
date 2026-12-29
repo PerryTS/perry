@@ -44,15 +44,6 @@ pub(crate) fn prefetch_read(addr: usize) {
     prefetch_line(addr);
 }
 
-/// Prefetch-for-read of the cache line `ahead` bytes past `addr`, for a walk
-/// whose next targets lie at a fixed distance ahead (never the "no entry"
-/// zero of [`prefetch_read`]). On x86-64 the offset folds into the
-/// instruction's address: one instruction per call.
-#[inline(always)]
-pub(crate) fn prefetch_read_ahead(addr: usize, ahead: usize) {
-    prefetch_line(addr.wrapping_add(ahead));
-}
-
 #[inline(always)]
 fn prefetch_line(addr: usize) {
     #[cfg(target_arch = "aarch64")]
@@ -72,21 +63,5 @@ fn prefetch_line(addr: usize) {
     #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
     {
         let _ = addr;
-    }
-}
-
-/// Prefetch the object a NaN-boxed heap value points at.
-///
-/// Mirrors `CopyingPointerSet::decode_bits`'s tagged arm only — the raw-pointer
-/// candidate arm needs a classification to be meaningful and a wrong guess
-/// there would prefetch noise. Returns without touching memory for anything
-/// that is not a tagged heap pointer.
-#[inline(always)]
-pub(super) fn prefetch_boxed_child(bits: u64) {
-    if crate::value::is_heap_ref_bits(bits) {
-        let addr = crate::value::heap_ref_addr(bits);
-        // The classifier's first read is the GC header, which sits below the
-        // user pointer — prefetch that line, not the payload's.
-        prefetch_read(addr.saturating_sub(super::GC_HEADER_SIZE));
     }
 }

@@ -462,12 +462,6 @@ pub(in crate::gc) enum LimitAsk {
     Safepoint,
     /// An allocation point (`gc_check_trigger`): not precise.
     Alloc,
-    /// R-LIMIT-COUNTS-PROMOTION: before a minor enters the open full
-    /// (`minor_in_cycle::enter`). The reading is `R*` as at every ask
-    /// (R-ONE-READING), which counts what the minor can promote: past the
-    /// limit the full drains first and the minor runs with no full open.
-    /// Precise at a declared safepoint, else the #11873 deferral.
-    PreMinor,
 }
 
 /// R-LIMIT-COUNTS-PROMOTION: `P`, the most a minor run now can move into old
@@ -513,7 +507,7 @@ pub(in crate::gc) fn ask_open_full_limit(at: LimitAsk) -> bool {
     let precise = match at {
         LimitAsk::Minor | LimitAsk::Safepoint => true,
         LimitAsk::Alloc => false,
-        LimitAsk::Open | LimitAsk::PreMinor => GC_AT_DECLARED_SAFEPOINT.with(Cell::get),
+        LimitAsk::Open => GC_AT_DECLARED_SAFEPOINT.with(Cell::get),
     };
     if !precise && super::old_reclaim::defer_open_full_limit_to_precise_safepoint() {
         return false;
@@ -678,21 +672,7 @@ fn gc_start_budgeted_full_cycle(
     progress_kind: GcProgressKind,
     owed: FullOwed,
 ) -> BudgetedGcCycle {
-    gc_start_budgeted_full_cycle_with(
-        trigger_kind,
-        rebaseline,
-        progress_kind,
-        owed,
-        OpeningMinor::Run,
-    )
-}
-
-/// Whether a budgeted full runs its own opening minor.
-#[derive(Clone, Copy)]
-enum OpeningMinor {
-    Run,
-    /// The minor that just ran at this point is the opening minor.
-    AlreadyRan,
+    gc_start_budgeted_full_cycle_with(trigger_kind, rebaseline, progress_kind, owed)
 }
 
 /// R-WORK-COUNTS-SWEEP: the units the sweep of a full opened now walks, read
@@ -712,7 +692,6 @@ fn gc_start_budgeted_full_cycle_with(
     rebaseline: BudgetedGcRebaseline,
     progress_kind: GcProgressKind,
     owed: FullOwed,
-    opening: OpeningMinor,
 ) -> BudgetedGcCycle {
     // #9231: budgeted cycles construct GcCycleState directly instead of
     // entering through gc_collect_{minor,full}_with_trigger, so the lazy
@@ -730,7 +709,7 @@ fn gc_start_budgeted_full_cycle_with(
     // instructions and a longer pause, agent 11). It is a pause of this
     // low-pause cycle: a fallback (non-copying) minor takes the low-pause
     // veto and moves nothing (no old-page defrag, no heap rewrite).
-    if super::super::gen_gc_enabled() && matches!(opening, OpeningMinor::Run) {
+    if super::super::gen_gc_enabled() {
         let minor_started = std::time::Instant::now();
         let _ = super::super::gc_collect_minor_with_trigger_inner(
             GcTriggerSnapshot::capture(trigger_kind),

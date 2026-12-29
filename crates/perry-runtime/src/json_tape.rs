@@ -1179,8 +1179,8 @@ impl LazyArrayHeader {
 /// moving the tape out shrank it to ~88 bytes and the old-gen request was kept
 /// only because `json_tape_store` keyed a tape by its owner's address and the
 /// copying minor's flip ran no finalize hook, so a young header would have
-/// orphaned or leaked its tape. `GcMoveHookKind::LazyArrayTape` and
-/// `finalize_dead_copied_minor_from_space_lazy_tapes` remove both reasons.
+/// orphaned or leaked its tape. No header moves, and every collection finalizes
+/// the headers it frees, so neither reason holds.
 ///
 /// Pinning was expensive: a minor never sweeps old-gen, so a DEAD cluster held
 /// its whole element graph live through the remembered set until a full

@@ -461,13 +461,6 @@ impl ShapeDescriptor {
 pub(crate) struct ShapeRecordRef(std::ptr::NonNull<ShapeRecord>);
 
 impl ShapeRecordRef {
-    /// See [`ShapeRecord::holds_no_minor_edge`] (R-LEAF-NO-SCAN).
-    #[inline(always)]
-    pub(crate) fn holds_no_minor_edge(self, copy_young: bool) -> bool {
-        // SAFETY: a live slab record (type docs).
-        unsafe { (*self.0.as_ptr()).holds_no_minor_edge(copy_young) }
-    }
-
     /// See [`ShapeRecord::lanes_to_read`].
     #[inline(always)]
     pub(crate) fn lanes_to_read(self) -> Option<u64> {
@@ -480,16 +473,6 @@ impl ShapeRecordRef {
     pub(crate) fn carried_in_full_trace(self) -> bool {
         // SAFETY: a live slab record (type docs).
         unsafe { (*self.0.as_ptr()).has(RECORD_FLAG_CARRIED_SEEN) }
-    }
-
-    /// Does a minor's shape-table root visit this record's keys word
-    /// (`family_has_root_carrier`'s gate: an old carrier or a cache or
-    /// external owner)?
-    #[cfg(any(test, debug_assertions))]
-    pub(crate) fn keys_rooted_by_minor_table(self) -> bool {
-        // SAFETY: a live slab record (type docs).
-        let record = unsafe { &*self.0.as_ptr() };
-        record.has(RECORD_FLAG_OLD_CARRIER) || record.cache_carrier()
     }
 
     /// See [`ShapeRecord::proves_no_function_method_keys`].
@@ -1126,15 +1109,6 @@ fn note_shape_carrier_candidate(keys: u64) {
         return;
     }
     SHAPE_CARRIER_YOUNG_KEYS.with(|log| log.borrow_mut().note(keys));
-}
-
-/// Re-export of the id-list operation counters' report, so the collector does
-/// not have to name a private sibling module. One `[gc-idlist]` line per
-/// copying minor under `PERRY_GC_DIAG=1`; `elems_moved` is the falsifier for
-/// the swap-remove change.
-#[inline]
-pub(crate) fn id_list_report() {
-    shapes_store::id_list_report();
 }
 
 impl ShapeTableInner {

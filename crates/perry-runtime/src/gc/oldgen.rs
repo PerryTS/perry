@@ -1,12 +1,5 @@
 use super::*;
 
-pub(super) const MIN_TENURED_NURSERY_BYTES: usize = 16 * 1024 * 1024;
-pub(super) const MIN_CANDIDATE_BYTES: usize = 8 * 1024 * 1024;
-pub(super) const MIN_CANDIDATE_RATIO_PCT: u64 = 25;
-pub(super) const RSS_PRESSURE_BYTES: u64 = 192 * 1024 * 1024;
-pub(super) const RSS_HARD_PRESSURE_BYTES: u64 = 256 * 1024 * 1024;
-pub(super) const MAX_PREVIOUS_PAUSE_US: u64 = 20_000;
-
 #[derive(Clone, Copy, Default)]
 pub(super) struct EvacuationPolicySnapshot {
     pub(super) tenured_still_in_nursery_bytes: usize,
@@ -54,30 +47,6 @@ impl EvacuationPolicySnapshot {
         ((self.reclaimable_candidate_bytes as u128 * 100)
             / self.tenured_still_in_nursery_bytes as u128) as u64
     }
-
-    #[inline]
-    pub(super) fn effective_candidate_bytes(self) -> usize {
-        self.candidate_bytes
-            .saturating_add(self.old_page_selected_live_bytes)
-    }
-
-    #[inline]
-    pub(super) fn effective_reclaimable_candidate_bytes(self) -> usize {
-        self.reclaimable_candidate_bytes
-            .saturating_add(self.old_page_reclaimable_bytes)
-    }
-
-    #[inline]
-    pub(super) fn effective_reclaimable_candidate_ratio_pct(self) -> u64 {
-        let denominator = self
-            .tenured_still_in_nursery_bytes
-            .saturating_add(self.old_page_selected_live_bytes)
-            .saturating_add(self.old_page_reclaimable_bytes);
-        if denominator == 0 {
-            return 0;
-        }
-        ((self.effective_reclaimable_candidate_bytes() as u128 * 100) / denominator as u128) as u64
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -85,9 +54,6 @@ pub(super) struct EvacuationPolicyDecision {
     pub(super) allowed: bool,
     pub(super) considered: bool,
     pub(super) force: bool,
-    /// This collection is the idle-time compaction (`gc/idle_compact.rs`),
-    /// which exempts it from the PAUSE-BUDGET gate below and nothing else.
-    pub(super) idle: bool,
     pub(super) enabled: bool,
     pub(super) reason: &'static str,
     pub(super) snapshot: EvacuationPolicySnapshot,
@@ -99,7 +65,6 @@ impl Default for EvacuationPolicyDecision {
             allowed: true,
             considered: false,
             force: false,
-            idle: false,
             enabled: false,
             reason: "not_evaluated",
             snapshot: EvacuationPolicySnapshot::default(),

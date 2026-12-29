@@ -10,7 +10,6 @@
 //!
 //! Each test runs its subject and the twin that restores one wrong answer of
 //! the predicate (`died_sabotage`); the twin must give the other result.
-use super::super::dead_owner::died_sabotage;
 use super::super::*;
 use super::support::*;
 
@@ -446,29 +445,6 @@ fn utf16_index_kept(rooted: bool) -> bool {
 fn side_tables_drop_an_owner_that_dies_in_a_young_collection() {
     assert!(!on_fresh_heap(|| utf16_index_kept(false)));
     assert!(on_fresh_heap(|| utf16_index_kept(true)));
-}
-
-/// The predicate itself: an untraced promotion has no dead.
-#[test]
-fn nothing_dies_in_an_untraced_promotion() {
-    let died = |mode: u8, traced: bool| {
-        std::thread::spawn(move || {
-            let _guard = CopyingNurseryTestGuard::new(0);
-            let _mode = died_sabotage::Guard::arm(mode);
-            let s = young_leaf();
-            let header = unsafe { &*header_from_user_ptr(s as *const u8) };
-            [
-                crate::arena::HeapSpace::NurseryEden,
-                crate::arena::HeapSpace::PromotedYoung,
-            ]
-            .map(|space| died_in_this_minor(header, space, traced))
-        })
-        .join()
-        .unwrap()
-    };
-    assert_eq!(died(0, true), [true, true]);
-    assert_eq!(died(0, false), [false, false]);
-    assert_eq!(died(died_sabotage::UNTRACED_COUNTS, false), [true, true]);
 }
 
 mod grown;

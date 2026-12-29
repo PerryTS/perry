@@ -23,7 +23,6 @@ mod walk_origin;
 pub(super) use stack_maps::ensure_built as ensure_stack_maps_built;
 pub(super) use stack_maps::initialize as initialize_stack_maps;
 pub(super) use stack_maps::native_maps_active as native_stack_maps_active;
-pub(super) use stack_maps::publish_rewrite_walk_stats as stack_maps_publish_rewrite_walk_stats;
 pub(super) use stack_maps::record_native_stack_walk_source;
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
 pub(crate) use walk_origin::offering_entry_asm;
@@ -141,9 +140,8 @@ pub(super) struct MutableRootScannerEntry {
     pub(super) source: MutableRootScannerSource,
     pub(super) budgeted_scanner: Option<BudgetedMutableRootScanner>,
     pub(super) budgeted_state_factory: Option<BudgetedMutableRootScannerStateFactory>,
-    /// Registration-site name, for per-scanner root attribution
-    /// (`gc/scanner_profile.rs`, #7915). Diagnostics only — nothing in the
-    /// collector's control flow reads it.
+    /// Registration-site name. Diagnostics only — nothing in the collector's
+    /// control flow reads it.
     pub(super) name: &'static str,
 }
 
@@ -155,9 +153,12 @@ pub(super) enum RuntimeHandleSlot {
     /// rooted like `Nanbox`, and put back into the cell by the landing pad
     /// that truncates past it.
     NewTargetSave(u64),
+    #[cfg(target_arch = "wasm32")]
     NanboxCell(usize),
     RawPointer(usize),
+    #[cfg(target_arch = "wasm32")]
     RawString(usize),
+    #[cfg(target_arch = "wasm32")]
     RawBigInt(usize),
     /// The entry of a `RootedSlice` that was dropped below the top of the
     /// stack; popped when it reaches the top.
@@ -516,12 +517,6 @@ pub fn gc_register_root_scanner(scanner: fn(&mut dyn FnMut(f64))) {
     ROOT_SCANNERS.with(|scanners| {
         scanners.borrow_mut().push(scanner);
     });
-}
-
-pub(super) fn copy_only_root_scanner_counts() -> (usize, usize) {
-    let rust_scanners = ROOT_SCANNERS.with(|scanners| scanners.borrow().len());
-    let ffi_scanners = FFI_ROOT_SCANNERS.with(|scanners| scanners.borrow().len());
-    (rust_scanners, ffi_scanners)
 }
 
 /// Return the number of named native-package mutable-root scanners registered
@@ -1388,6 +1383,7 @@ pub(super) fn visit_global_root_slots(mut visit: impl FnMut(MutableRootSlot)) {
 
 /// Visit the root slots whose storage is owned by this runtime and can
 /// therefore be rewritten after evacuation.
+#[cfg(test)]
 pub(super) fn visit_mutable_root_slots(
     mut visit: impl FnMut(MutableRootSlot),
 ) -> stack_maps::NativeStackWalkStats {

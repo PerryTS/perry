@@ -509,16 +509,6 @@ impl MallocState {
         counters.survivor_bytes = counters.survivor_bytes.saturating_sub(bytes);
     }
 
-    #[inline]
-    pub(super) fn record_copied_minor_validation_lookup(&mut self, obj_type: Option<u8>) {
-        let index = obj_type
-            .map(malloc_kind_index)
-            .unwrap_or(MALLOC_KIND_UNKNOWN_INDEX);
-        let counters = &mut self.kind_telemetry[index];
-        counters.copied_minor_validation_lookups =
-            counters.copied_minor_validation_lookups.saturating_add(1);
-    }
-
     #[cfg(any(perry_diagnostics, test))]
     pub(super) fn take_kind_telemetry(
         &mut self,

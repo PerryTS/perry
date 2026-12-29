@@ -665,13 +665,6 @@ row: the test that reads one says what it does.
 | `PERRY_GC_MOVING_SAFEPOINT` | `0` | Moves objects between two turns of the event loop. |
 | `PERRY_GC_RESTORE_DIRTY_PAGES` | `0` off, `verify` compares (on) | Visits only changed pages after a collection. |
 | `PERRY_GC_SCAVENGE` | `0` | Uses the fast way to collect new objects. |
-| `PERRY_EXP_LAYAREA` | see the code | Experiment with one memory area per object layout; generated code does not use it now. |
-| `PERRY_EXP_LAYAREA_MODE` | `L`, `K`, `J`, `P`, `O`, `N`, `B` (`L`) | The same experiment: how an area grows. |
-| `PERRY_EXP_LAYAREA_FIRST` | bytes | The same experiment: size of the first area. |
-| `PERRY_EXP_LAYAREA_MAX` | bytes | The same experiment: size of the largest area. |
-| `PERRY_EXP_LAYAREA_PREFILL` | `0`, `1` | The same experiment: whether a new area is filled first. |
-| `PERRY_EXP_LAYAREA_STAT` | set | The same experiment: prints its counts at exit. |
-| `PERRY_EXP_LAYAREA_STAT_STATES` | set | The same experiment: prints one line per layout too. |
 | `PERRY_CONSERVATIVE_STACK_SCAN` | `auto`, `1`, `0` (`auto`) | Treats every stack value that looks like an address as one. |
 
 ## Runtime: tools

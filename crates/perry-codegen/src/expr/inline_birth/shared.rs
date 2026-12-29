@@ -185,7 +185,7 @@ fn empty_array_with(ctx: &mut FnCtx<'_>, helper: &str, slots: u64) -> String {
     const EK_OFFSET: u64 = SLOT0 - 8;
     let arena = crate::target_layout::inline_arena_layout(ctx.target_triple);
     let total_bytes = crate::target_layout::inline_array_birth_total_bytes(slots);
-    let state = crate::expr::load_arena_state_for(ctx, format!("a:{total_bytes}"), total_bytes);
+    let state = crate::expr::load_arena_state_for(ctx, total_bytes);
     let bump = crate::expr::arena_bump_bytes(ctx.target_triple, total_bytes).to_string();
     let blk = ctx.block();
     let (offset_field, offset) = super::arena_load(blk, &arena, &state, arena.offset);

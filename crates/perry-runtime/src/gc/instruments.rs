@@ -98,19 +98,6 @@ const _: () = assert!(std::mem::size_of::<Counter>() == 0);
 static COPYING_MINORS: Counter = Counter::new();
 static MOVED_OBJECTS: Counter = Counter::new();
 
-/// Called once per COMPLETED copying minor, with what it relocated.
-///
-/// `copied + promoted`, not `copied` alone: #7657 made the explicit-`gc()` path
-/// precise, which lets `gc/tenuring.rs` seed the adaptive threshold from these
-/// cycles, and on two ratchet probes survivors are now promoted on first copy
-/// rather than copied into survivor space. A `copied_objects > 0` liveness
-/// assertion would have been pinned permanently false on exactly those probes.
-#[inline]
-pub(crate) fn note_copying_minor_moved(copied_objects: usize, promoted_objects: usize) {
-    COPYING_MINORS.add(1);
-    MOVED_OBJECTS.add((copied_objects + promoted_objects) as u64);
-}
-
 /// How many COPYING minors have completed in this process.
 pub fn copying_minor_cycles() -> u64 {
     COPYING_MINORS.get()
@@ -168,13 +155,6 @@ pub(crate) fn note_incremental_step() {
 pub(crate) fn note_incremental_completion() {
     INCREMENTAL_COMPLETIONS.add(1);
     THREAD_INCREMENTAL_COMPLETIONS.with(|count| count.set(count.get().saturating_add(1)));
-}
-
-/// Budgeted cycles completed on the collection thread.  Failure diagnostics
-/// compare this with the value at the preceding verified minor, rather than
-/// using the process-wide count (which would mix independent agent heaps).
-pub(crate) fn incremental_completions_on_current_thread() -> u64 {
-    THREAD_INCREMENTAL_COMPLETIONS.with(Cell::get)
 }
 
 /// Budgeted incremental cycles started in this process.
@@ -463,12 +443,6 @@ static REMARK_TOTAL_US: Counter = Counter::new();
 static MINOR_TOTAL_US: Counter = Counter::new();
 /// Total microseconds spent inside synchronous `js_gc_collect` calls.
 static FULL_TOTAL_US: Counter = Counter::new();
-
-/// Record one copying minor's pause duration.
-#[inline]
-pub(crate) fn note_copying_minor_pause_us(us: u64) {
-    MINOR_TOTAL_US.add(us);
-}
 
 /// Record one synchronous full collection's wall duration.
 #[inline]

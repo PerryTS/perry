@@ -474,33 +474,6 @@ pub(crate) fn born(addr: usize, bytes: u32, n: u32) {
     }
 }
 
-/// The old-page evacuation moved the object at `old` to `new` (whose fresh
-/// header the census just numbered as a birth: taken back).
-pub(crate) fn evacuated(old: usize, new: usize, total: u32) {
-    let _ = with(|r| {
-        if !r.started {
-            return;
-        }
-        if let Some((addr, sample)) = r.last_born.take()
-            && addr == new
-        {
-            r.cnt -= 1;
-            r.bytes -= total as u64;
-            r.untrack_old(new);
-            if let Some(i) = sample {
-                if let Some(top) = r.stack.last_mut() {
-                    top.bs.retain(|&b| b != i);
-                }
-                r.bs[i as usize].n = 0;
-            }
-        }
-        // A tenured nursery object (or an old one) moves to the old arena.
-        if let Some(e) = r.young.remove(&old).or_else(|| r.untrack_old(old)) {
-            r.track(new, e);
-        }
-    });
-}
-
 pub(super) fn before_minor() {
     let _ = with(|r| {
         r.sync();

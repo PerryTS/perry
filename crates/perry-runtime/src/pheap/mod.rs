@@ -135,7 +135,7 @@ struct Heap {
     large_after_full: usize,
     young_budget: usize,
     /// A state was refilled by an entry that never
-    /// collects (`js_layarea_refill`); the next collecting entry asks the
+    /// collects (`alloc::refill`); the next collecting entry asks the
     /// trigger (`needs_refill`).
     trigger_owed: bool,
     old_bytes: usize,

@@ -901,7 +901,7 @@ fn indirect_closure_admission_accepts_the_eight_site_budget() {
 fn executable_allocations_reuse_the_existing_native_tls_cursor() {
     let ir = ir_for_target(tiny_factory_module(0), "x86_64-unknown-linux-gnu");
     assert!(ir.contains("@PERRY_INLINE_ARENA_STATE = external thread_local(localexec)"));
-    // Page heap: a small birth bumps the state of its size class (`expr::layout_arena_state`), a native
+    // Page heap: a small birth bumps the state of its size class (`expr::class_arena_state`), a native
     // TLS array beside the shared state; the shared state is no longer addressed by this module.
     assert!(ir.contains("@llvm.threadlocal.address.p0(ptr @PERRY_PHEAP_STATES)"));
     assert!(!ir.contains("call ptr @js_inline_arena_state()"));

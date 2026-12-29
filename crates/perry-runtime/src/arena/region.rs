@@ -122,8 +122,6 @@ const _: () = assert!(META % 4096 == 0 && ALIGN.is_power_of_two());
 pub(crate) enum Kind {
     NurseryBlock,
     OldBlock,
-    /// O1: collectible old backing excluded from every relocation policy.
-    CollectingHolder,
     LargeObject,
     #[cfg(target_os = "linux")]
     #[allow(dead_code)] // Reserved for the byte-store integration slice.
@@ -396,12 +394,7 @@ mod page_alignment_tests {
     #[test]
     fn every_block_kind_owns_whole_metadata_pages() {
         let page = super::super::GENERATION_PAGE_SIZE;
-        for kind in [
-            Kind::NurseryBlock,
-            Kind::OldBlock,
-            Kind::CollectingHolder,
-            Kind::LargeObject,
-        ] {
+        for kind in [Kind::NurseryBlock, Kind::OldBlock, Kind::LargeObject] {
             for len in [super::super::BLOCK_SIZE, 2 * super::super::BLOCK_SIZE] {
                 unsafe {
                     let data = map(kind, len);

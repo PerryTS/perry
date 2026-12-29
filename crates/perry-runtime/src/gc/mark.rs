@@ -161,10 +161,6 @@ pub(crate) struct ValidPointerSet {
 }
 
 impl ValidPointerSet {
-    pub(super) fn new() -> Self {
-        Self::for_cycle(false)
-    }
-
     /// The membership oracle of a cycle whose sweep frees unmarked malloc
     /// objects when `malloc_swept`.
     pub(super) fn for_cycle(malloc_swept: bool) -> Self {
@@ -183,10 +179,6 @@ impl ValidPointerSet {
     pub(crate) fn contains(&self, ptr: &usize) -> bool {
         classifier_valid_object_start(*ptr)
     }
-}
-
-pub(crate) fn build_valid_pointer_set() -> ValidPointerSet {
-    ValidPointerSet::new()
 }
 
 /// Test oracle: which addresses are objects the heap holds now.

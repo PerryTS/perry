@@ -560,25 +560,6 @@ impl GcMutableSlot {
         *self.slot
     }
 
-    #[inline(always)]
-    pub(in crate::gc) unsafe fn write(self, bits: u64) {
-        #[cfg(target_pointer_width = "32")]
-        if self.pointer_width {
-            debug_assert!(bits <= usize::MAX as u64);
-            *self.slot.cast::<usize>() = bits as usize;
-            return;
-        }
-        *self.slot = bits;
-    }
-
-    /// Is the slot's address outside old-gen? #10182: classified on demand (its
-    /// one reader asks at once), so the full mark no longer classifies per slot.
-    #[inline]
-    pub(in crate::gc) fn external(self) -> bool {
-        let generation = crate::arena::classify_heap_generation(self.slot as usize);
-        !matches!(generation, crate::arena::HeapGeneration::Old)
-    }
-
     #[inline]
     pub(in crate::gc) fn record_layout_read(self) {
         if let Some(kind) = self.layout_kind {

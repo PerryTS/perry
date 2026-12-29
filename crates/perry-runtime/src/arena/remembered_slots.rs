@@ -87,19 +87,6 @@ impl BlockMeta {
         }
     }
 
-    /// Every word, the header included; empty for a default value.
-    #[inline]
-    fn words(&self) -> &[u64] {
-        // SAFETY: the owned allocation, live until `drop`.
-        unsafe { self.0.as_ref() }
-    }
-
-    /// The object-start words.
-    #[inline]
-    pub(crate) fn starts(&self) -> &[u64] {
-        self.words().get(META_HEADER..).unwrap_or(&[])
-    }
-
     #[inline]
     pub(crate) fn starts_mut(&mut self) -> &mut [u64] {
         // SAFETY: the owned allocation, live until `drop`.
@@ -107,8 +94,11 @@ impl BlockMeta {
             .get_mut(META_HEADER..)
             .unwrap_or(&mut [])
     }
+}
 
+impl Drop for BlockMeta {
     /// Does the block own a remembered bitmap? (It does exactly while old.)
+    #[cfg(test)]
     #[inline]
     pub(crate) fn has_remembered(&self) -> bool {
         self.words().get(1).is_some_and(|&rs| rs != 0)
@@ -116,6 +106,7 @@ impl BlockMeta {
 
     /// Bytes allocated: the metadata plus the remembered mapping (address
     /// space; only its touched pages are resident).
+    #[cfg(test)]
     pub(crate) fn bytes(&self) -> usize {
         let rs = if self.has_remembered() {
             remembered_map_bytes(self.words()[0] as usize)
@@ -124,9 +115,7 @@ impl BlockMeta {
         };
         self.0.len() * std::mem::size_of::<u64>() + rs
     }
-}
 
-impl Drop for BlockMeta {
     fn drop(&mut self) {
         let starts = self.starts_ptr();
         if !starts.is_null() {
@@ -319,17 +308,6 @@ impl RememberedBits {
     #[inline(always)]
     pub(crate) unsafe fn peek_word(self, word: usize) -> u64 {
         *self.rs.add(word)
-    }
-
-    /// Remembered word `word`, read and zeroed. Its summary bit stays set
-    /// until [`Self::settle_word`]: the visit of the taken bits re-records the
-    /// slots that still name a young child.
-    #[inline(always)]
-    pub(crate) unsafe fn take_word(self, word: usize) -> u64 {
-        let w = self.rs.add(word);
-        let bits = *w;
-        *w = 0;
-        bits
     }
 
     /// Clear the summary bit of `word` if nothing re-recorded it.
@@ -631,6 +609,7 @@ pub(crate) fn remembered_slot_count() -> usize {
 }
 
 /// Drop every recorded slot (the young generation was promoted whole).
+#[cfg(test)]
 pub(crate) fn remembered_clear_all() {
     for bits in old_block_bits() {
         unsafe { bits.clear_all() };

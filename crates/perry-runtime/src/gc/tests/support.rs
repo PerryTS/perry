@@ -544,7 +544,6 @@ pub(super) fn reset_copying_nursery_runtime_test_state() {
     // earlier pinning test would otherwise leave every later copying test
     // running the preflight — masking the skip path entirely. Callers hold
     // the copying-nursery isolation lock, so this reset is not racy.
-    crate::gc::test_reset_young_pin_latch();
     activate_malloc_registry_for_tests();
     crate::object::test_clear_transition_cache_root();
     crate::object::test_clear_object_cache_roots();

@@ -87,24 +87,6 @@ pub(crate) fn old_gen_in_use_bytes_resync() {
     OLD_GEN_IN_USE_BYTES.with(|c| c.set(recomputed));
 }
 
-#[inline]
-pub(crate) fn active_survivor_space() -> HeapSpace {
-    ACTIVE_SURVIVOR.with(|active| match active.get() {
-        0 => HeapSpace::Survivor0,
-        1 => HeapSpace::Survivor1,
-        _ => HeapSpace::Unknown,
-    })
-}
-
-#[inline]
-pub(crate) fn inactive_survivor_space() -> HeapSpace {
-    match active_survivor_space() {
-        HeapSpace::Survivor0 => HeapSpace::Survivor1,
-        HeapSpace::Survivor1 => HeapSpace::Survivor0,
-        _ => HeapSpace::Unknown,
-    }
-}
-
 /// Gen-GC Phase C: is `addr` inside any nursery (= general
 /// `ARENA`) block? Hot-path predicate for the write barrier —
 /// "is the child of this store a young-gen pointer?". Backed by

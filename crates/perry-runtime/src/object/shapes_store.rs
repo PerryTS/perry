@@ -469,47 +469,6 @@ const _: () = assert!(LEAF_LANES[32] == 0x5555_5555_5555_5555);
 const _: () = assert!(crate::object::field_rep::REP_SLOTS as usize + 1 == LEAF_LANES.len());
 
 impl ShapeRecord {
-    /// R-LEAF-NO-SCAN (MINORCOST1 S1), the record's half: would a copying
-    /// minor's scan of a receiver carrying this record visit no slot and make
-    /// no note? True iff
-    /// * every one of its `n <= 32` live inline lanes is non-pointer and no
-    ///   lane is a ConstFn (the payload selection is pointer-free);
-    /// * it names no evaluation holder (`extras` is 0 or a tagged rollback
-    ///   parent: no boxed brands);
-    /// * its keys edge is rooted by the shape table for this minor and the
-    ///   old-carrier note would change nothing. A copy that stays young
-    ///   (`copy_young`: the scan makes no note for a nursery receiver) needs
-    ///   only the gate of the minor's table root, `OLD_CARRIER || cache_carrier`
-    ///   (`family_has_root_carrier`); every other receiver needs the note to
-    ///   be a no-op, both old-carrier flags set
-    ///   (`old_generation_carrier_already_noted`), which also roots the keys.
-    ///
-    /// The header and meta conditions are the collector's half
-    /// (`gc::copying_parent_facts::object_is_minor_leaf`).
-    #[inline(always)]
-    pub(crate) fn holds_no_minor_edge(&self, copy_young: bool) -> bool {
-        let Some(&lanes) = LEAF_LANES.get(self.live_inline_slot_count as usize) else {
-            return false;
-        };
-        #[cfg(test)]
-        let lanes = leaf_sabotage::lanes(lanes);
-        const NOTED: u8 = RECORD_FLAG_OLD_CARRIER | RECORD_FLAG_OLD_CARRIER_SEEN;
-        const ROOTED: u8 =
-            RECORD_FLAG_OLD_CARRIER | RECORD_FLAG_CACHE_CARRIER | RECORD_FLAG_EXTERNAL_CARRIER;
-        let flags = self.flags();
-        let rooted = if copy_young {
-            flags & ROOTED != 0
-        } else {
-            flags & NOTED == NOTED
-        };
-        #[cfg(test)]
-        let rooted = rooted || leaf_sabotage::claims_rooted();
-        (self.rep | self.rep >> 1) & lanes == lanes
-            && self.special_constfn_mask == 0
-            && (self.extras == 0 || self.extras & 1 != 0)
-            && rooted
-    }
-
     /// The live inline lanes whose words tell whether a receiver on this
     /// record holds a reference: the low bit of each two-bit `rep` lane that
     /// is not proven a non-pointer. `None` when lanes and extras do not cover
@@ -1980,25 +1939,6 @@ fn note_removal(elems_moved: usize) {
         st.elems_moved += elems_moved as u64;
         c.set(st);
     });
-}
-
-/// One `[gc-idlist]` line per copying minor under `PERRY_GC_DIAG=1`,
-/// cumulative. `elems_moved` is the rig falsifier for this change.
-pub(crate) fn id_list_report() {
-    if !crate::gc::diagnostic_hooks::enabled() {
-        return;
-    }
-    let st = ID_LIST_OP_STATS.with(std::cell::Cell::get);
-    if st.removals == 0 {
-        return;
-    }
-    eprintln!(
-        "[gc-idlist] removals={} elems_moved={} bytes_moved={} positions_scanned={}",
-        st.removals,
-        st.elems_moved,
-        st.elems_moved * 4,
-        st.positions_scanned,
-    );
 }
 
 /// A spilled id list: the ids, plus an `id -> index` map built once the list

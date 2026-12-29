@@ -383,22 +383,6 @@ pub(in crate::gc) fn maybe_schedule_old_reclaim_after_copied_minor() {
     }
 }
 
-/// #7902: a traced cycle contradicted the predictor that admitted `bytes` of
-/// untraced (assumed-live) promotion, so schedule the old-gen reclaim that can
-/// actually decide their liveness.
-///
-/// Nothing else will: the traced cycle measures only its own young generation,
-/// so it can neither identify nor reclaim a cohort the preceding untraced
-/// cycles already moved into old-gen. Left alone the bytes sit there until
-/// growth pressure fires — which it may not, because a phase-changed program's
-/// heap has stopped growing.
-pub(in crate::gc) fn request_old_reclaim_for_untraced_promotions(bytes: usize) {
-    if bytes == 0 {
-        return;
-    }
-    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
-}
-
 pub(in crate::gc) fn finish_full_old_reclaim_baseline(born_old: usize) {
     // Medium-parse pacing (2026-09-14): the full this baseline records is the
     // collection the drained bytes were being held for, so the debt is paid

@@ -362,27 +362,6 @@ pub(crate) fn placed(header: *mut u8, total: usize, obj_type: u8) {
     }
 }
 
-/// LIFE I2 A: the compiled inline path's slow call handed out `size` bytes
-/// at `raw` (its caller writes the header); charged to the countdown here.
-/// The sampler: the birth itself is charged here (the burst before it was
-/// charged at the write-back); when it crosses the sample point it is the
-/// sample, and the resync after it sets the next point.
-#[cfg(perry_gc_instruments)]
-pub(crate) fn inline_slow_alloc(raw: *mut u8, size: usize) {
-    if super::alloc_life::on() {
-        super::alloc_life::slow_alloc(raw as usize, size);
-        return;
-    }
-    let interval = current_interval();
-    #[cfg(test)]
-    if TEST_SABOTAGE.with(Cell::get) == 2 {
-        return;
-    }
-    if interval != 0 && countdown(size, interval) {
-        sample(size, crate::gc::GC_TYPE_OBJECT, true);
-    }
-}
-
 /// Tests: this thread's interval (0: the process one) and negative control.
 #[cfg(test)]
 pub(crate) fn set_test_interval(interval: usize, sabotage: u8) {

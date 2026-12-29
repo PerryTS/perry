@@ -313,25 +313,7 @@ pub(crate) fn image_has_stack_map_sections() -> bool {
 // `//` not `///`: rustdoc discards a doc comment on a macro invocation, and
 // `rustc-warnings` runs with `-D warnings`, so `///` here is a hard error in
 // that job (#8176). The text is worth keeping, so keep it as a plain comment.
-crate::perry_thread_local! {
-    /// The rewrite walk's stats for the CURRENT cycle, published so the
-    /// #7803 native-slot verifier can compare its own traversal against the
-    /// one that was supposed to rewrite (a rewrite walk that stopped early
-    /// and a verify walk that did not is the difference between "slot
-    /// skipped" and "slot unrewritable").
-    static LAST_REWRITE_WALK: std::cell::Cell<(usize, usize, usize)> =
-        const { std::cell::Cell::new((0, 0, 0)) };
-}
-
-pub(in crate::gc) fn publish_rewrite_walk_stats(stats: &NativeStackWalkStats) {
-    LAST_REWRITE_WALK.with(|c| {
-        c.set((
-            stats.frames_visited,
-            stats.records_matched,
-            stats.locations_visited,
-        ))
-    });
-}
+crate::perry_thread_local! {}
 
 /// Upper bound on how far a derived pointer may sit from its base before the
 /// rewrite refuses to touch it. LLVM only pairs a derived pointer with the
@@ -629,18 +611,15 @@ pub(super) struct ResolvedRoot {
 }
 
 impl ResolvedRoot {
-    /// Visit this slot with its provenance published for the pin-latch abort:
-    /// the walker resolved the owning function, record and address, and until
-    /// #7803 threw all of it away one call before the latch printed
-    /// `mutable_root_slots/native_stack` with no owner. Two `Cell` stores per
-    /// slot; the clear keeps a later phase from being blamed on this frame.
+    /// Visit this slot with its provenance published (the owning function, the
+    /// return address and the slot) for the diagnostics that name the holder of
+    /// a marked cell. The clear keeps a later phase from being blamed on this
+    /// frame.
     fn visit_with_context(self, visit: &mut impl FnMut(MutableRootSlot)) {
         super::super::pin::set_native_root_slot_context(Some(
             super::super::pin::NativeRootSlotContext {
                 ip: self.ip,
                 function_address: self.function_address,
-                dwarf_reg: self.dwarf_reg,
-                offset: self.offset,
                 slot_addr: self.address,
             },
         ));

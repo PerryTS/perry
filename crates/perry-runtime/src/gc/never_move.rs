@@ -54,19 +54,6 @@ pub(crate) fn promotes_now(obj_type: u8, reserved: u16) -> bool {
     header_is_never_move(obj_type, reserved)
 }
 
-/// Old-page evacuation must leave this object (and so its block) in place.
-///
-/// # Safety
-/// `header` points at a readable `GcHeader`.
-#[inline(always)]
-pub(crate) unsafe fn blocks_evacuation(header: *const GcHeader) -> bool {
-    #[cfg(test)]
-    if sabotage::evacuation_ignores_never_move() {
-        return false;
-    }
-    is_never_move(header)
-}
-
 /// Mark `addr` never-move (set-only). An already-old object starts counting
 /// as pinned on its page at once, so the next defragmentation selection does
 /// not pick its block before a sweep recounts the page.

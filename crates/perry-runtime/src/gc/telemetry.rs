@@ -391,17 +391,6 @@ pub(super) enum CopiedMinorFallbackReason {
     #[default]
     None,
     NotAttempted,
-    BarriersInactive,
-    ConservativeStack,
-    CopyOnlyRoots,
-    MallocRegistryUnavailable,
-    PinnedYoungRoot,
-    PinnedYoungDirtySlot,
-    PinnedYoungTransitive,
-    /// The caller asked for the non-copying fallback so old-page defrag could
-    /// be selected (`gc/idle_compact.rs`); the fast path was not declined on
-    /// its own merits.
-    IdleCompaction,
 }
 
 impl CopiedMinorFallbackReason {
@@ -411,14 +400,6 @@ impl CopiedMinorFallbackReason {
         match self {
             Self::None => "none",
             Self::NotAttempted => "not_attempted",
-            Self::BarriersInactive => "barriers_inactive",
-            Self::ConservativeStack => "conservative_stack",
-            Self::CopyOnlyRoots => "copy_only_roots",
-            Self::MallocRegistryUnavailable => "malloc_registry_unavailable",
-            Self::PinnedYoungRoot => "pinned_young_root",
-            Self::PinnedYoungDirtySlot => "pinned_young_dirty_slot",
-            Self::PinnedYoungTransitive => "pinned_young_transitive",
-            Self::IdleCompaction => "idle_compaction",
         }
     }
 }
@@ -457,12 +438,6 @@ pub(super) struct CopyingNurseryTraceStats {
     pub(super) malloc_validation_lookups: usize,
     pub(super) malloc_registry_rebuilds: u64,
     pub(super) malloc_sweep_due: bool,
-    /// #7645: the eligibility preflight's two young-graph walks were provably
-    /// no-ops (no young pin has ever been created, and the malloc-registry
-    /// question was already answered) and were skipped. This is the live-
-    /// subject flag for the "the second traversal is gone" claim: a row with
-    /// `eligible=true` and `preflight_skipped=false` did the old work.
-    pub(super) preflight_skipped: bool,
     pub(super) fallback_reason: CopiedMinorFallbackReason,
     /// #7742: this cycle promoted the young generation whole, in place —
     /// nothing was copied and nothing moved.
@@ -471,9 +446,6 @@ pub(super) struct CopyingNurseryTraceStats {
     /// row with `in_place_promotion=true` and zero here promoted nothing and
     /// proves nothing.
     pub(super) in_place_promoted_objects: usize,
-    /// Bytes promoted by that path — `promoted_bytes` minus what the same
-    /// cycle tenured by copy. The promoted cohort counts only these (#10241).
-    pub(super) in_place_promoted_bytes: usize,
     pub(super) in_place_promoted_blocks: usize,
     /// Bytes on the promoted blocks that were NOT live — the footprint this
     /// technique trades for the speed, retained until the next full.

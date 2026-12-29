@@ -226,25 +226,6 @@ fn rebuild_set_index(set: *mut SetHeader) {
     }
 }
 
-pub(crate) fn set_header_moved_for_gc(old_addr: usize, new_addr: usize) {
-    if old_addr == 0 || new_addr == 0 || old_addr == new_addr {
-        return;
-    }
-    unsafe {
-        // GC_STORE_AUDIT(POINTER_FREE): ownership transferred to the live copy.
-        let old = old_addr as *mut SetHeader;
-        (*old).store = ptr::null_mut();
-        (*old).elements = ptr::null_mut();
-    }
-    SET_FOREACH_STACK.with(|stack| {
-        for addr in stack.borrow_mut().iter_mut() {
-            if *addr == old_addr {
-                *addr = new_addr;
-            }
-        }
-    });
-}
-
 #[cfg(test)]
 pub(crate) unsafe fn finalize_set_side_allocation_for_gc(set: *mut SetHeader) {
     let store = std::mem::take(&mut (*set).store);

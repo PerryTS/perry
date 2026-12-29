@@ -6,91 +6,6 @@
 use super::region::Kind;
 use super::*;
 
-pub(super) fn allocate(total: usize, align: usize) -> *mut u8 {
-    // Existing collecting allocation contract; never hold an arena borrow
-    // across it.
-    //
-    // R-LARGE-BIRTH-LIVE (TRIGFULL1): an open budgeted full is not finished
-    // here. The birth is coloured (`init_young_header`: its bit, since a
-    // published extent records no TAMS) and is young, so that full neither
-    // sweeps nor promotes it (R-YOUNG-OUT); whatever it holds was reachable at
-    // the snapshot or born after it, so it owes the cycle no log.
-    crate::gc::gc_check_trigger();
-    let size = extent_size(total);
-    let data = super::block::block_pool_take(size).unwrap_or_else(|| unsafe {
-        let data = super::region::map(Kind::LargeObject, size);
-        if data.is_null() {
-            crate::gc::gc_try_emergency_reclaim();
-            let retry = super::region::map(Kind::LargeObject, size);
-            assert!(
-                !retry.is_null(),
-                "large leaf backing exhausted after emergency reclaim"
-            );
-            retry
-        } else {
-            data
-        }
-    });
-    publish(data, size, total, align)
-}
-
-/// [`allocate`] without its collection points, for a caller holding raw
-/// addresses (array growth): null when the backing cannot be had without
-/// collecting. The pressure is paid at the next precise poll.
-pub(super) fn allocate_no_collect(total: usize, align: usize) -> *mut u8 {
-    let size = extent_size(total);
-    let data = super::block::block_pool_take(size)
-        .unwrap_or_else(|| unsafe { super::region::map(Kind::LargeObject, size) });
-    if data.is_null() {
-        return data;
-    }
-    publish(data, size, total, align)
-}
-
-fn extent_size(total: usize) -> usize {
-    total
-        .checked_add(GENERATION_PAGE_SIZE - 1)
-        .expect("large leaf extent overflow")
-        & !(GENERATION_PAGE_SIZE - 1)
-}
-
-fn publish(data: *mut u8, size: usize, total: usize, align: usize) -> *mut u8 {
-    unsafe { super::region::advise(data, size, Kind::LargeObject) };
-    let mut block = ArenaBlock {
-        extent_kind: Kind::LargeObject,
-        data,
-        size,
-        bump_end: crate::arena::bump_end_for(size),
-        offset: 0,
-        object_starts: new_object_start_bitmap(size),
-        dead_cycles: 0,
-        old_free_holes: false,
-        pinned_summary: false,
-        idle_pages_discarded: false,
-    };
-    let raw = block
-        .alloc(total, align)
-        .expect("large leaf alignment exceeds backing");
-    super::page_meta::register_block_with_kind(
-        data as usize,
-        size,
-        HeapGeneration::Nursery,
-        HeapSpace::NurseryEden,
-        block.object_starts_ptr(),
-        Kind::LargeObject,
-    );
-    // Allocation cannot select this block as the ordinary bump target.
-    ARENA.with(|arena| unsafe {
-        let arena = &mut *arena.get();
-        arena.young_large_bytes += block.offset;
-        arena.note_allocation(total, false); // process debt, without old-large burst debt
-        install(arena, block);
-    });
-    ARENA_TOTAL_BYTES.with(|bytes| bytes.set(bytes.get().saturating_add(size)));
-    crate::gc::trigger_watermark::retire_trigger_watermark();
-    raw
-}
-
 fn install(arena: &mut Arena, block: ArenaBlock) {
     // A leaf must never occupy the ordinary allocator's current tombstone.
     let current = arena.current;
@@ -159,92 +74,16 @@ pub(crate) fn is_young_large_owner(addr: usize) -> bool {
         && exact_young_leaf_header(addr).is_some()
 }
 
-/// Headers of every young dedicated leaf owner, in block order.
-pub(crate) fn young_leaf_headers() -> Vec<*mut crate::gc::GcHeader> {
-    ARENA.with(|arena| unsafe {
-        (&*arena.get())
-            .blocks
-            .iter()
-            .filter(|b| !b.data.is_null() && b.extent_kind == Kind::LargeObject && b.offset != 0)
-            .map(|b| b.data.cast::<crate::gc::GcHeader>())
-            .collect()
-    })
-}
-
-/// Visit the header of every cell in Eden and both survivor halves, never a
-/// dedicated leaf extent. Reads block bounds and headers only; the callback
-/// runs with no arena borrow held. Parses blocks as the promotion stamp walk
-/// does: hop by the header size, stop at an implausible size.
-pub(crate) fn for_each_young_small_header(
-    mut visit: impl FnMut(*mut crate::gc::GcHeader),
-) -> usize {
-    super::sync_inline_arena_state();
-    let mut extents: Vec<(usize, usize, usize)> = Vec::new();
-    let mut collect = |blocks: &[ArenaBlock]| {
-        for b in blocks {
-            if !b.data.is_null() && b.offset != 0 && b.extent_kind != Kind::LargeObject {
-                extents.push((b.data as usize, b.offset, b.size));
-            }
-        }
-    };
-    ARENA.with(|arena| collect(unsafe { &(&*arena.get()).blocks }));
-    for idx in [0usize, 1usize] {
-        super::with_survivor_arena(idx, |arena| collect(&arena.blocks));
-    }
-    let mut headers = 0usize;
-    for (data, used, size) in extents {
-        let mut offset = 0usize;
-        while offset < used {
-            let aligned = (offset + 7) & !7;
-            if aligned >= used {
-                break;
-            }
-            let header = (data + aligned) as *mut crate::gc::GcHeader;
-            let total = unsafe { (*header).size } as usize;
-            if total < crate::gc::GC_HEADER_SIZE || total > size - aligned {
-                break;
-            }
-            visit(header);
-            headers += 1;
-            offset = aligned + total;
-        }
-    }
-    headers
-}
-
+#[inline]
+#[cfg(test)]
 pub(crate) fn is_large_storage(addr: usize) -> bool {
     classify_heap_storage_in_range(addr).is_some_and(|(_, _, _, large)| large)
 }
 
-/// Does a live young container exist? A leaf-only collection cannot decide
-/// one, so its presence selects the tracing minor. Walks block headers only.
-pub(crate) fn young_large_containers_exist() -> bool {
-    ARENA.with(|arena| unsafe {
-        (&*arena.get()).blocks.iter().any(|b| {
-            !b.data.is_null()
-                && b.extent_kind == Kind::LargeObject
-                && b.offset != 0
-                && !header_is_leaf(b.data.cast())
-        })
-    })
-}
-
-#[inline]
 unsafe fn header_is_leaf(header: *const crate::gc::GcHeader) -> bool {
     crate::gc::gc_type_info((*header).obj_type).is_some_and(|i| {
         i.pointer_free && i.rewrite_descriptor_kind == crate::gc::GcRewriteDescriptorKind::Leaf
     })
-}
-
-/// Finish a synchronous copying trace, after weak processing and before any
-/// from-space reset or quarantine. Survivors retain their mark for clear_marks.
-/// `promoted` receives every promoted container, now old at its unchanged
-/// address, so the cycle can remember its young and malloc children before
-/// its remembered-set rebuild is restored.
-pub(crate) fn finish_copied_young_large(
-    promoted: impl FnMut(*mut crate::gc::GcHeader),
-) -> ArenaResetStats {
-    finish(None, None, promoted)
 }
 
 /// A sliced/non-moving sweep has already finalized its dead headers and cleared

@@ -2969,21 +2969,6 @@ pub(crate) fn load_inline_arena_state(ctx: &mut FnCtx<'_>) -> String {
     load_inline_arena_state_impl(ctx)
 }
 
-/// Layout areas (`PERRY_EXP_LAYAREA`): `PERRY_EXP_LAYAREA=1` at compile time.
-pub(crate) fn layarea_enabled() -> bool {
-    layarea_mode() != 0
-}
-
-/// 0 = off, 1 = one state per layout key, 2 = every site uses state 0.
-pub(crate) fn layarea_mode() -> u8 {
-    static S: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *S.get_or_init(|| match std::env::var("PERRY_EXP_LAYAREA").as_deref() {
-        Ok("1") => 1,
-        Ok("2") => 2,
-        _ => 0,
-    })
-}
-
 /// Does a cell of `size` bytes (header included) have a size
 /// class whose state generated code can address? The state is a constant TLS
 /// offset, so the target needs executable TLS.
@@ -3007,9 +2992,8 @@ pub(crate) fn arena_bump_bytes(target: &str, size: u64) -> u64 {
 
 /// The bump state of the size class of `size`
 /// (`PERRY_PHEAP_STATES[class]`, 64 bytes each, same first three words as
-/// the shared `InlineArenaState`), or `None`: the shared state. The layout
-/// key of the layout areas is not used.
-pub(crate) fn layout_arena_state(ctx: &mut FnCtx<'_>, _key: String, size: u64) -> Option<String> {
+/// the shared `InlineArenaState`), or `None`: the shared state.
+pub(crate) fn class_arena_state(ctx: &mut FnCtx<'_>, size: u64) -> Option<String> {
     let class = pheap_class_of(ctx.target_triple, size)?;
     let base = ctx.func.entry_tls_address("PERRY_PHEAP_STATES");
     Some(ctx.block().gep(
@@ -3019,9 +3003,9 @@ pub(crate) fn layout_arena_state(ctx: &mut FnCtx<'_>, _key: String, size: u64) -
     ))
 }
 
-/// [`load_inline_arena_state`] or the layout's own state (layout areas).
-pub(crate) fn load_arena_state_for(ctx: &mut FnCtx<'_>, key: String, size: u64) -> String {
-    match layout_arena_state(ctx, key, size) {
+/// [`class_arena_state`], or [`load_inline_arena_state`] for a size without a class.
+pub(crate) fn load_arena_state_for(ctx: &mut FnCtx<'_>, size: u64) -> String {
+    match class_arena_state(ctx, size) {
         Some(state) => state,
         None => load_inline_arena_state(ctx),
     }

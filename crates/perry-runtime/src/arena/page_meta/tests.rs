@@ -107,29 +107,4 @@ mod page_generation_hasher_tests {
 }
 
 #[cfg(test)]
-mod block_range_tests {
-    use super::super::old_arena_block_range_index;
-
-    /// `old_arena_block_range_index` is the whole reason #9772's selection can
-    /// group pages by block, so it gets a test that can fail: gaps between
-    /// blocks must not be attributed to the block below them.
-    #[test]
-    fn block_range_lookup_respects_gaps_and_ends() {
-        // Two 1 MiB blocks with a 1 MiB hole between them.
-        let ranges = vec![
-            (0x1000_0000, 0x1010_0000, 7, 0x10_0000),
-            (0x1020_0000, 0x1030_0000, 9, 0x10_0000),
-        ];
-        assert_eq!(old_arena_block_range_index(&ranges, 0x1000_0000), Some(0));
-        assert_eq!(old_arena_block_range_index(&ranges, 0x100F_FFFF), Some(0));
-        // One past the end of block 0 is the gap, not block 0.
-        assert_eq!(old_arena_block_range_index(&ranges, 0x1010_0000), None);
-        assert_eq!(old_arena_block_range_index(&ranges, 0x1018_0000), None);
-        assert_eq!(old_arena_block_range_index(&ranges, 0x1020_0000), Some(1));
-        assert_eq!(old_arena_block_range_index(&ranges, 0x102F_FFFF), Some(1));
-        // Above every block, and below every block.
-        assert_eq!(old_arena_block_range_index(&ranges, 0x1030_0000), None);
-        assert_eq!(old_arena_block_range_index(&ranges, 0x0FFF_FFFF), None);
-        assert_eq!(old_arena_block_range_index(&[], 0x1000_0000), None);
-    }
-}
+mod block_range_tests {}

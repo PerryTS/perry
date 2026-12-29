@@ -946,13 +946,6 @@ impl GcCycleState {
         full_trace && !self.progress_kind.is_budgeted() && !self.mutator_window_after_snapshot
     }
 
-    /// The promoted-cohort survival probe reads marks only: any full trace
-    /// that completed with no return to the mutator has final marks, also a
-    /// budgeted full drained in the pause that opened it (R-LIMIT-ASKED).
-    fn trace_marks_final_without_window(&self, full_trace: bool) -> bool {
-        full_trace && !self.mutator_window_after_snapshot
-    }
-
     /// Whether a return to the mutator happened with the snapshot open.
     pub(super) fn mutator_window_opened(&self) -> bool {
         self.mutator_window_after_snapshot

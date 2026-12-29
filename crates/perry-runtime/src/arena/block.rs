@@ -544,6 +544,7 @@ impl ArenaBlock {
     }
 
     /// The exact object-start words (without the remembered set).
+    #[cfg(test)]
     #[inline]
     pub(crate) fn object_start_words(&self) -> &[u64] {
         self.object_starts.starts()
@@ -676,20 +677,6 @@ impl ArenaBlock {
             return None;
         }
         (self.data as usize).checked_add(aligned_offset)
-    }
-
-    #[inline]
-    pub(crate) fn alloc_excluding_pages(
-        &mut self,
-        size: usize,
-        align: usize,
-        excluded_pages: &crate::fast_hash::PtrHashSet<usize>,
-    ) -> Option<*mut u8> {
-        let start = self.allocation_start(size, align)?;
-        if address_span_overlaps_pages(start, size, excluded_pages) {
-            return None;
-        }
-        self.alloc(size, align)
     }
 }
 
@@ -953,12 +940,6 @@ impl Arena {
     /// here — a bypassed site silently skews the OldReclaim trigger.
     #[inline]
     fn try_block_alloc(&mut self, idx: usize, size: usize, align: usize) -> Option<*mut u8> {
-        if matches!(
-            self.blocks[idx].extent_kind,
-            super::region::Kind::CollectingHolder
-        ) {
-            return None;
-        }
         let before = self.blocks[idx].offset;
         if self.space == HeapSpace::NurseryEden
             && self.blocks[idx].bump_target()
@@ -973,50 +954,6 @@ impl Arena {
             super::inline::note_cycle_entry(self.blocks[idx].data, before);
         }
         let ptr = self.blocks[idx].alloc(size, align)?;
-        self.note_allocation(self.blocks[idx].offset - before, size >= 16 * 1024);
-        if self.generation == HeapGeneration::Old {
-            old_gen_in_use_bytes_add(self.blocks[idx].offset - before);
-        }
-        Some(ptr)
-    }
-
-    pub(crate) fn try_alloc_collecting_holder(
-        &mut self,
-        size: usize,
-        align: usize,
-    ) -> Option<*mut u8> {
-        let idx = self.blocks.iter().rposition(|b| {
-            matches!(b.extent_kind, super::region::Kind::CollectingHolder)
-                && !b.data.is_null()
-                && ((b.offset + align - 1) & !(align - 1))
-                    .checked_add(size)
-                    .is_some_and(|n| n <= b.bump_end)
-        })?;
-        let before = self.blocks[idx].offset;
-        let ptr = self.blocks[idx].alloc(size, align)?;
-        let bytes = self.blocks[idx].offset - before;
-        self.note_allocation(bytes, size >= 16 * 1024);
-        old_gen_in_use_bytes_add(bytes);
-        Some(ptr)
-    }
-
-    /// `try_block_alloc` twin for the page-excluding path.
-    #[inline]
-    fn try_block_alloc_excluding_pages(
-        &mut self,
-        idx: usize,
-        size: usize,
-        align: usize,
-        excluded_pages: &crate::fast_hash::PtrHashSet<usize>,
-    ) -> Option<*mut u8> {
-        if matches!(
-            self.blocks[idx].extent_kind,
-            super::region::Kind::CollectingHolder
-        ) {
-            return None;
-        }
-        let before = self.blocks[idx].offset;
-        let ptr = self.blocks[idx].alloc_excluding_pages(size, align, excluded_pages)?;
         self.note_allocation(self.blocks[idx].offset - before, size >= 16 * 1024);
         if self.generation == HeapGeneration::Old {
             old_gen_in_use_bytes_add(self.blocks[idx].offset - before);
@@ -1106,50 +1043,11 @@ impl Arena {
         new_idx
     }
 
-    fn alloc_fresh_block(&mut self, size: usize, align: usize) -> *mut u8 {
-        let idx = self.install_fresh_block(size);
-        self.try_block_alloc(idx, size, align)
-            .expect("Fresh block should have space")
-    }
-
-    fn alloc_fresh_block_excluding_pages(
-        &mut self,
-        size: usize,
-        align: usize,
-        excluded_pages: &crate::fast_hash::PtrHashSet<usize>,
-    ) -> *mut u8 {
-        loop {
-            let idx = self.install_fresh_block(size);
-            if let Some(ptr) =
-                self.try_block_alloc_excluding_pages(idx, size, align, excluded_pages)
-            {
-                return ptr;
-            }
-        }
-    }
-
     /// Fast path only: bump within the current block. Never collects, never
     /// pushes a block — so it is safe to call under a short `&mut` borrow.
     #[inline]
     pub(crate) fn try_alloc_current(&mut self, size: usize, align: usize) -> Option<*mut u8> {
         self.try_block_alloc(self.current, size, align)
-    }
-
-    /// Everything `alloc` does *after* the GC trigger: retry the (possibly
-    /// newly reset) current block, scan the other blocks, then install a fresh
-    /// one. Split out of `alloc` for #7022 — see [`arena_cell_alloc`].
-    #[inline]
-    pub(crate) fn alloc_after_gc(&mut self, size: usize, align: usize) -> *mut u8 {
-        if let Some(ptr) = self.try_alloc_after_gc(size, align) {
-            return ptr;
-        }
-        // Still no room anywhere — need a fresh block. C4b-δ:
-        // prefer reusing a tombstoned slot (a block released by
-        // `arena_reset_empty_blocks` after staying idle past the
-        // release threshold) over growing the Vec, so block_idx
-        // semantics stay bounded even on workloads that churn
-        // through nursery blocks.
-        self.alloc_fresh_block(size, align)
     }
 
     /// The part of [`Self::alloc_after_gc`] that can be satisfied from blocks
@@ -1185,68 +1083,6 @@ impl Arena {
         }
         None
     }
-
-    /// GC-free allocation. Used by paths that already run inside a collection
-    /// (`alloc_excluding_pages`) and by the tests; the collecting entry point
-    /// is [`arena_cell_alloc`].
-    #[inline]
-    pub(crate) fn alloc(&mut self, size: usize, align: usize) -> *mut u8 {
-        if let Some(ptr) = self.try_alloc_current(size, align) {
-            return ptr;
-        }
-        self.alloc_after_gc(size, align)
-    }
-
-    pub(crate) fn alloc_excluding_pages(
-        &mut self,
-        size: usize,
-        align: usize,
-        excluded_pages: &crate::fast_hash::PtrHashSet<usize>,
-    ) -> *mut u8 {
-        if excluded_pages.is_empty() {
-            return self.alloc(size, align);
-        }
-        if let Some(ptr) =
-            self.try_block_alloc_excluding_pages(self.current, size, align, excluded_pages)
-        {
-            return ptr;
-        }
-        for i in 0..self.blocks.len() {
-            // Dedicated large owners are never ordinary bump targets. The
-            // current block is always installed by the ordinary allocator;
-            // only this cold search can encounter a leaf-space block.
-            if i == self.current || self.blocks[i].extent_kind == super::region::Kind::LargeObject {
-                continue;
-            }
-            if let Some(ptr) = self.try_block_alloc_excluding_pages(i, size, align, excluded_pages)
-            {
-                self.set_current(i);
-                self.resync_inline_to_current();
-                return ptr;
-            }
-        }
-        self.alloc_fresh_block_excluding_pages(size, align, excluded_pages)
-    }
-}
-
-/// Reserve collecting-holder backing outside an arena borrow. The class
-/// lives on the existing block, and its objects use the normal old page index.
-pub(crate) unsafe fn arena_cell_alloc_collecting_holder(
-    arena: *mut Arena,
-    size: usize,
-    align: usize,
-) -> *mut u8 {
-    if let Some(ptr) = (*arena).try_alloc_collecting_holder(size, align) {
-        return ptr;
-    }
-    let mut fresh = reserve_arena_block_for(size, HeapGeneration::Old);
-    fresh.extent_kind = super::region::Kind::CollectingHolder;
-    let previous = (*arena).current;
-    (*arena).install_reserved_block(fresh);
-    (*arena).set_current(previous);
-    (*arena)
-        .try_alloc_collecting_holder(size, align)
-        .expect("fresh collecting-holder block")
 }
 
 /// Allocate from an arena that lives behind a thread-local `UnsafeCell`,

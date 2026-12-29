@@ -794,28 +794,6 @@ fn report_to_stderr(cause: &str) {
 #[cfg(not(unix))]
 fn install_signal_reporter() {}
 
-/// Re-layer the schedule reporter on top of a handler installed after it.
-///
-/// The from-space quarantine installs its own SIGSEGV/SIGBUS reporter lazily, on
-/// the first page-set retirement — i.e. always *after* this mode resolved, which
-/// happens at the first safepoint. Without this hook the quarantine's install
-/// would silently drop the seed line from precisely the pairing an investigator
-/// reaches for (`PERRY_GC_SCHEDULE_SEED=… PERRY_GC_PROTECT_FROMSPACE=1`). Called
-/// from `arena::quarantine::install_fault_reporter`; a no-op when this mode is
-/// off, so a quarantine-only run keeps exactly today's signal disposition.
-///
-/// Unix-only, and so is its single caller: on Windows the quarantine's
-/// `ProtectPages` mode has already degraded to poison-only because `mprotect` /
-/// `sigaction` are not exposed there, so there is no reporter to install and
-/// nothing to re-layer.
-#[cfg(unix)]
-pub(crate) fn reinstall_signal_reporter() {
-    if !REPORTER_INSTALLED.load(Ordering::SeqCst) {
-        return;
-    }
-    install_signal_reporter_inner();
-}
-
 #[cfg(unix)]
 fn install_signal_reporter() {
     install_signal_reporter_inner();

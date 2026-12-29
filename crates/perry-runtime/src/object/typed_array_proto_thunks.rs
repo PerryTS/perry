@@ -831,8 +831,7 @@ impl<'s> RootedUint8Buffer<'s> {
 /// per element, with its address RE-READ from the root before every call.
 ///
 /// **This is the live half of #8179.** A closure is an ordinary nursery
-/// allocation (`GC_TYPE_CLOSURE`, `GcAllocationPolicy::ArenaOrMalloc`, with a
-/// `GcMoveHookKind::ClosureDynamicProps` move hook — it both moves and dies),
+/// allocation (`GC_TYPE_CLOSURE`),
 /// and a callback handed in by a frameless caller — the arrow in
 /// `Uint8Array.prototype.map.call(u, v => v + 1)` — is reachable ONLY through
 /// a raw parameter plus the native stack, which an evacuating minor does not

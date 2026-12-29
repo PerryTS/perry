@@ -2017,7 +2017,6 @@ js_jsvalue_to_string_radix	ptr	f64,f64
 js_jsx	f64	f64,f64
 js_jsx_render_stream_from_value	f64	f64
 js_jsxs	f64	f64,f64
-js_layarea_refill	void	ptr,usize
 js_lazy_array_index_probe	f64	i64,i64
 js_le	i64	i64,i64
 js_link_path_module_parent	void	f64
