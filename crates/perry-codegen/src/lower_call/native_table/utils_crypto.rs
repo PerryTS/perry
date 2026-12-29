@@ -2,17 +2,15 @@ use super::*;
 
 pub(super) const UTILS_CRYPTO_ROWS: &[NativeModSig] = &[
     // ========== argon2 ==========
-    // Runtime FFI signatures take `*const StringHeader`, NOT NaN-boxed f64.
-    // NA_STR routes through `js_get_string_pointer_unified` to extract the
-    // raw pointer; NA_F64 would pass the f64 in d0 while the callee reads
-    // x0 → null/garbage StringHeader → "Invalid password" (#591).
+    // Every argument is raw bits: a password is a string or a Buffer, and the
+    // binding reads the options object itself.
     NativeModSig {
         module: "argon2",
         has_receiver: false,
         method: "hash",
         class_filter: None,
         runtime: "js_argon2_hash",
-        args: &[NA_STR],
+        args: &[NA_JSV, NA_JSV],
         ret: NR_GCPTR,
     },
     NativeModSig {
@@ -21,12 +19,21 @@ pub(super) const UTILS_CRYPTO_ROWS: &[NativeModSig] = &[
         method: "verify",
         class_filter: None,
         runtime: "js_argon2_verify",
-        args: &[NA_STR, NA_STR],
+        args: &[NA_JSV, NA_JSV, NA_JSV],
         ret: NR_GCPTR,
     },
+    NativeModSig {
+        module: "argon2",
+        has_receiver: false,
+        method: "needsRehash",
+        class_filter: None,
+        runtime: "js_argon2_needs_rehash",
+        args: &[NA_JSV, NA_JSV],
+        ret: NR_F64,
+    },
     // ========== bcrypt ==========
-    // Same ABI rule as argon2 above: password / hash args are
-    // `*const StringHeader`. `hash` and `hashSync` take their salt-or-rounds
+    // Password / hash args are `*const StringHeader`, which `NA_STR` extracts
+    // with `js_get_string_pointer_unified`. `hash` and `hashSync` take their salt-or-rounds
     // as raw bits (`NA_JSV`) so the binding can tell a salt string from a cost.
     NativeModSig {
         module: "bcrypt",

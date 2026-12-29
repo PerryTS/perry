@@ -456,6 +456,11 @@ const fn p_any(name: &'static str) -> ParamSpec {
     }
 }
 
+const ARGON2_OPTIONS: ParamSpec = ParamSpec::Named {
+    name: "options",
+    ty: TypeSpec::Any,
+    optional: true,
+};
 /// `bcrypt.genSalt` / `genSaltSync`: rounds is optional (node defaults to 10).
 const BCRYPT_ROUNDS: ParamSpec = ParamSpec::Named {
     name: "rounds",
