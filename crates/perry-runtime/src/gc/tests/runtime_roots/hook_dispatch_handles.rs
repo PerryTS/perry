@@ -54,7 +54,8 @@ fn test_async_resource_subclass_run_in_scope_roots_inputs_across_a_resolve_gc() 
 
 #[test]
 fn test_async_hook_option_lookup_roots_callbacks_across_copied_minor_gc() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
+    let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
+    crate::gc::testing::poison();
     let _async_hook_guard = AsyncHookRuntimeTestGuard::new();
     let _guard = CopyingNurseryTestGuard::new(0);
     let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -66,7 +67,7 @@ fn test_async_hook_option_lookup_roots_callbacks_across_copied_minor_gc() {
     let options = hook_options(&[(b"init", init)]);
 
     force_next_general_arena_alloc_slow();
-    trigger_guard.make_arena_trigger_due();
+    arm_birth_collection(&trigger_guard);
     let before = gc_collection_count();
     let scope = RuntimeHandleScope::new();
     let hook = scope.root_nanbox_f64(crate::async_hooks::js_async_hooks_create_hook(options));
@@ -80,12 +81,17 @@ fn test_async_hook_option_lookup_roots_callbacks_across_copied_minor_gc() {
     ));
 
     let (callback, _resource_bits) = crate::async_hooks::test_async_hooks_scanner_snapshot();
+    assert!(
+        crate::gc::kept_in_place(assert_callable_closure(ptr_bits(callback)), original),
+        "the collection must have reached the init callback at its address"
+    );
     assert_eq!(assert_callable_closure(ptr_bits(callback)), original);
 }
 
 #[test]
 fn test_closure_rest_dispatch_roots_args_during_rest_array_alloc_gc() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
+    let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
+    crate::gc::testing::poison();
     let _async_hook_guard = AsyncHookRuntimeTestGuard::new();
     let _guard = CopyingNurseryTestGuard::new(0);
     let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -99,7 +105,7 @@ fn test_closure_rest_dispatch_roots_args_during_rest_array_alloc_gc() {
     let args = [value];
 
     force_next_general_arena_alloc_slow();
-    trigger_guard.make_arena_trigger_due();
+    arm_birth_collection(&trigger_guard);
     let before = gc_collection_count();
     let result = unsafe {
         crate::closure::js_closure_call_array(
@@ -112,6 +118,10 @@ fn test_closure_rest_dispatch_roots_args_during_rest_array_alloc_gc() {
     let result_scope = RuntimeHandleScope::new();
     let result_root = result_scope.root_nanbox_f64(result);
     drain_scheduled_minor_gc(before, "rest-array creation");
+    assert!(
+        crate::gc::kept_in_place(result_root.get_nanbox_f64(), value),
+        "the collection must have reached the argument at its address"
+    );
     assert_string_value(result_root.get_nanbox_f64(), b"rest-dispatch");
 }
 

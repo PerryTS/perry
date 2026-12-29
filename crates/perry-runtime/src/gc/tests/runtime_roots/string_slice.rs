@@ -55,7 +55,8 @@ fn suffix_cursor_offsets_survive_source_evacuation_and_split_slice_owns_its_byte
 /// allocation. This mirrors the proven concat / dynamic-add tests in the parent.
 #[test]
 fn test_transient_runtime_handle_string_slice_gc() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
+    let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
+    crate::gc::testing::poison();
     let _guard = CopyingNurseryTestGuard::new(0);
     let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_runtime_handle_root_scanner_for_tests();
@@ -78,7 +79,7 @@ fn test_transient_runtime_handle_string_slice_gc() {
     // `string_copy_range`, the source would be swept/relocated out from under
     // the in-flight copy pointer.
     force_next_general_arena_alloc_slow();
-    trigger_guard.make_arena_trigger_due();
+    arm_birth_collection(&trigger_guard);
     let before = gc_collection_count();
     let result =
         crate::string::js_string_slice(s, SLICE_START as i32, (SLICE_START + SLICE_LEN) as i32);
@@ -90,6 +91,10 @@ fn test_transient_runtime_handle_string_slice_gc() {
     });
 
     unsafe {
+        assert!(
+            crate::gc::kept_in_place(s, s),
+            "the collection must have reached the source at its address"
+        );
         assert_eq!((*result).byte_len, SLICE_LEN as u32);
         assert_eq!((*result).utf16_len, SLICE_LEN as u32);
         let data = (result as *const u8).add(std::mem::size_of::<crate::StringHeader>());

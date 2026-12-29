@@ -1423,3 +1423,13 @@ pub(crate) fn full_collection_precise() {
     let _no_stack = ConservativeScanDisabledGuard::new();
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
 }
+
+/// Arms a young collection inside the next birth. The open runs are closed (a
+/// birth served from one asks nothing), the arena trigger is made due, and the
+/// nursery budget is spent (a no-collect birth is refused and falls back to
+/// its collecting entry).
+pub(super) fn arm_birth_collection(triggers: &GcTriggerThresholdTestGuard) {
+    crate::pheap::retire_all();
+    triggers.make_arena_trigger_due();
+    crate::pheap::set_young_budget(0);
+}
