@@ -419,7 +419,8 @@ impl ClangCompilePlan {
 /// are therefore off for every function perry emits: loop strength reduction
 /// (it steps a pointer `a - 8k` for `a[i - k]`, and keeps `q - p` beside `p`
 /// in place of `q`), and on aarch64 the backend's GEP split (it hoists
-/// `base + c * 8` with a negative `c`). Both are codegen-pipeline options of
+/// `base + c * 8` with a negative `c`). The first runs on the loops without
+/// an address (`inprocess/loop_reduce.cpp`). Both are codegen-pipeline options of
 /// the process (`inprocess::global_init`), and clang arguments on the external
 /// path. Not a proof that no other pass makes such a value: the pipeline test
 /// below pins the pass list so that a new LLVM cannot add one unseen.
