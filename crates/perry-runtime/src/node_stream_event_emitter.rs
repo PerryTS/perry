@@ -1530,10 +1530,8 @@ fn warn_listener_limit(target: f64, event: f64, list: f64, max: f64) {
 }
 
 /// node's `inspect(target, { depth: -1 })`, which is the constructor name in
-/// brackets and nothing else. Perry's `util.inspect` has no negative-depth
-/// mode (`builtins/console.rs`'s `decode_dir_depth_option` clamps any negative
-/// `depth` to 0, so it renders the object instead), so the value node's
-/// `getConstructorName` would find is read here directly.
+/// brackets and nothing else: the value node's `getConstructorName` would find,
+/// read directly.
 fn emitter_inspect_label(target: f64) -> String {
     let constructor = get_key(target, name_key(b"constructor"));
     if !is_callable_value(constructor) {

@@ -116,6 +116,25 @@ pub(in crate::builtins) fn console_args(m: &mut Model, call: CallId, name: &str)
     } else {
         (INSPECT_DEFAULT_LIMIT, true)
     };
+    if dir_opts {
+        // `sorted` can be a comparison function, called with texts. Behind a
+        // spread any argument can be the options.
+        let skipped = usize::from(c.spread.is_empty());
+        let sorted = m.node_l("console-dir-sorted");
+        let key = Key::Named(m.atom("sorted"));
+        for &options in c.args.iter().skip(skipped).chain(&elems) {
+            m.cons(
+                options,
+                Cons::Load {
+                    key,
+                    dst: sorted,
+                    region: m.thrown,
+                },
+            );
+        }
+        let r = m.reason("sorted option of console.dir");
+        m.sink_node(sorted, r);
+    }
     for (i, &a) in c.args.iter().enumerate() {
         let first = i == 0 && c.spread.is_empty();
         m.console_inspect(a, r, first, c.region, floor, ambient);

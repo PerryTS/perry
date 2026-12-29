@@ -2,6 +2,7 @@
 //! `Blob`, `Headers`, `ReadableStream`). Their state lives in the provider, so
 //! the provider names the object and lists its fields; the layout is here.
 
+use super::settings::user_options;
 use super::{
     InspectCustomHook, InspectSettings, InspectSettingsGuard, closure_ptr, format_jsvalue_for_json,
     inherited_inspect_custom_closure, inspect_settings, layout_object_parts,
@@ -64,10 +65,11 @@ pub(super) fn run_own_hook(handle: f64, this: Option<f64>, depth: usize) -> Opti
         Some(
             run_inspect_custom_hook(hook, this, &mut object, depth).unwrap_or_else(|| {
                 // The hook returned its context: show the object without it.
-                let _plain = InspectSettingsGuard::new(InspectSettings {
+                let settings = InspectSettings {
                     custom_inspect: false,
                     ..inspect_settings()
-                });
+                };
+                let _plain = InspectSettingsGuard::with_options(settings, user_options());
                 format_native_object(object, depth).unwrap_or_default()
             }),
         )
@@ -88,7 +90,7 @@ pub(super) fn format_native_object(value: f64, depth: usize) -> Option<String> {
 pub(super) fn format_described(value: f64, depth: usize, native: NativeInspect) -> String {
     let name = native.name;
     let settings = inspect_settings();
-    let past_limit = depth > settings.depth;
+    let past_limit = super::past_depth(depth);
     if !settings.custom_inspect {
         return if past_limit {
             super::special(format!("[{name}]"))
@@ -115,13 +117,9 @@ pub(super) fn format_described(value: f64, depth: usize, native: NativeInspect) 
     if entries.is_empty() {
         return format!("{name} {{}}");
     }
-    if settings.sorted {
-        crate::cold_sort::sort_by(&mut entries, |(_, left), (_, right)| left.cmp(right));
-    } else {
-        crate::cold_sort::sort_by_key(&mut entries, |(key, _)| {
-            crate::object::canonical_array_index(key).map_or(u64::MAX, u64::from)
-        });
-    }
+    crate::cold_sort::sort_by_key(&mut entries, |(key, _)| {
+        crate::object::canonical_array_index(key).map_or(u64::MAX, u64::from)
+    });
     let parts: Vec<String> = entries.into_iter().map(|(_, line)| line).collect();
     // Node measures the fields as a plain object and puts the name before it.
     format!("{name} {}", layout_object_parts(parts, None, None, 0))
@@ -178,7 +176,7 @@ mod tests {
         assert_eq!(text(2.0, 0, shallow), full);
 
         let sorted = InspectSettings {
-            sorted: true,
+            sorted: super::super::Sorted::ByText,
             ..default
         };
         assert_eq!(

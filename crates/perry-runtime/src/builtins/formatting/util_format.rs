@@ -419,8 +419,8 @@ pub extern "C" fn js_util_format_with_options(
             .unwrap_or(true);
     let getters = unsafe { crate::builtins::console::decode_dir_option(options, "getters") }
         .map_or(Getters::None, Getters::from_option);
-    let sorted = unsafe { crate::builtins::console::decode_dir_bool_option(options, "sorted") }
-        .unwrap_or(false);
+    let sorted = unsafe { crate::builtins::console::decode_dir_option(options, "sorted") }
+        .map_or(Sorted::No, Sorted::from_option);
     let compact = unsafe { crate::builtins::console::decode_dir_bool_option(options, "compact") }
         .unwrap_or(true);
     let colors = unsafe { crate::builtins::console::decode_dir_bool_option(options, "colors") }
@@ -462,7 +462,11 @@ pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
             crate::builtins::console::decode_dir_option(default_options, "getters")
         })
         .map_or(Getters::None, Getters::from_option);
-    let sorted = inspect_bool_option(options, default_options, "sorted").unwrap_or(false);
+    let sorted = unsafe { crate::builtins::console::decode_dir_option(options, "sorted") }
+        .or_else(|| unsafe {
+            crate::builtins::console::decode_dir_option(default_options, "sorted")
+        })
+        .map_or(Sorted::No, Sorted::from_option);
     let compact = inspect_bool_option(options, default_options, "compact").unwrap_or(true);
     let colors = inspect_bool_option(options, default_options, "colors").unwrap_or(false);
     let default = InspectSettings::DEFAULT;

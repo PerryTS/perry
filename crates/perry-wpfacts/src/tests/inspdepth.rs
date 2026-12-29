@@ -68,6 +68,19 @@ fn console_dir_with_a_depth_reads_to_that_depth() {
     assert!(!proven(&pf, "size"), "{}", pf.dump_text());
 }
 
+/// `console.dir` calls a `sorted` function and gets what it returns, also from
+/// options that a spread holds; it calls no other entry.
+#[test]
+fn console_dir_calls_its_comparison_function() {
+    let hands = |options: &str| {
+        let pf = facts_of(&format!("console.dir({{ b: 1, a: 2 }}, {options});"));
+        !proven(&pf, "size")
+    };
+    assert!(hands("{ sorted: (): any => s }"));
+    assert!(hands("...([{ sorted: (): any => s }] as [any])"));
+    assert!(!hands("{ other: (): any => s }"));
+}
+
 /// (c) node: an Error at depth 3 still shows its own `x` (errors.rs:107,
 /// no limit check); `x` is a function, whose own `y` is shown at depth 1,
 /// so `Deep` at depth 2 runs its hook.

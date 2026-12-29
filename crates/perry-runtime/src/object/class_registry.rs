@@ -160,10 +160,9 @@ pub(crate) use prototype_objects::{SYNTHETIC_CLASS_ID_END, test_alloc_synthetic_
 #[cfg(test)]
 pub(crate) use class_meta::test_text_encoding_stream_new_with_constructor;
 pub(crate) use class_meta::text_decoder_bool_option;
-pub(crate) use class_meta::{
+pub use class_meta::{
     CLASS_ID_COMPRESSION_STREAM, CLASS_ID_DECOMPRESSION_STREAM, CLASS_ID_TEXT_DECODER_STREAM,
-    CLASS_ID_TEXT_ENCODER_STREAM, identify_global_builtin_constructor, report_dispatch_miss,
-    text_encoding_stream_new_with_constructor,
+    CLASS_ID_TEXT_ENCODER_STREAM,
 };
 pub use class_meta::{
     CLASS_LENGTHS, CLASS_NAMES, class_length_for_id, class_name_for_id, class_ref_inspect_label,
@@ -171,6 +170,10 @@ pub use class_meta::{
     js_decompression_stream_new, js_register_class_id, js_register_class_length,
     js_register_class_name, js_register_class_source, js_register_class_source_static,
     js_text_decoder_stream_new, js_text_encoder_stream_new,
+};
+pub(crate) use class_meta::{
+    identify_global_builtin_constructor, report_dispatch_miss,
+    text_encoding_stream_new_with_constructor,
 };
 // ── prototype_methods.rs ────────────────────────────────────────────────────
 #[cfg(test)]

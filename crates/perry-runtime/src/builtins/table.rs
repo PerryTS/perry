@@ -5,6 +5,7 @@
 //! across arrays of objects/arrays/primitives, Maps, Sets, typed arrays, and
 //! single-object inputs.
 
+use super::arithmetic::ValueTypeofTag;
 #[cfg(feature = "ohos-napi")]
 use super::println;
 use super::*;
@@ -298,8 +299,11 @@ pub extern "C" fn js_console_table_with_properties(value: f64, properties: f64) 
             );
         }
         let jsval = JSValue::from_bits(value.to_bits());
-        if !jsval.is_reference() && !is_key(value) {
-            // Primitives just print via the dynamic logger.
+        let kind = crate::builtins::arithmetic::classify_value_typeof(value);
+        if !jsval.is_reference() && !is_key(value)
+            || matches!(kind, ValueTypeofTag::Function | ValueTypeofTag::Symbol)
+        {
+            // Only an object has a table.
             js_console_log_dynamic(value);
             return;
         }
@@ -380,8 +384,8 @@ pub extern "C" fn js_console_table_with_properties(value: f64, properties: f64) 
                 .collect();
             table_of_entries(&["Values"], &entries);
         } else {
-            // Unknown pointer kind — fall back to console.log
-            js_console_log_dynamic(value);
+            // A Date, a RegExp or an Error: its own keys, usually none.
+            table_of_rows(&data, only_properties);
         }
     }
 }

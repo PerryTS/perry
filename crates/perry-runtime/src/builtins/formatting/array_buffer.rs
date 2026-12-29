@@ -3,7 +3,7 @@ pub(super) unsafe fn format_array_buffer_value(
     label: &str,
     depth: usize,
 ) -> String {
-    if depth > super::inspect_settings().depth {
+    if super::past_depth(depth) {
         return super::special(format!("[{label}]"));
     }
     let base = label.to_string();
@@ -37,7 +37,7 @@ pub(super) unsafe fn format_data_view_value(
     buf_ptr: *const crate::buffer::BufferHeader,
     depth: usize,
 ) -> String {
-    if depth > super::inspect_settings().depth {
+    if super::past_depth(depth) {
         return super::special("[DataView]");
     }
     let len = crate::buffer::store::length(buf_ptr as usize);

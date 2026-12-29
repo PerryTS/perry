@@ -1648,68 +1648,26 @@ pub extern "C" fn js_console_clear() {
 /// Decode `options.depth` from a NaN-boxed `console.dir(value, options)`
 /// second arg. Mirrors Node:
 ///   - missing key / non-object options → return `None` (caller defaults to 2)
-///   - `null` → `Some(usize::MAX)` (unlimited)
-///   - non-negative integer → that many levels of nesting
-///   - negative or non-finite → clamp to 0 (matches Node's coerce-to-zero)
+///   - `null`, `Infinity` → `Some(isize::MAX)` (unlimited)
+///   - a number → that many levels of nesting; below 0 not even the value itself
 ///
 /// # Safety
 ///
 /// `options_value` must be a valid NaN-boxed JSValue.
-pub(crate) unsafe fn decode_dir_depth_option(options_value: f64) -> Option<usize> {
-    let jsval = JSValue::from_bits(options_value.to_bits());
-    if !jsval.is_pointer() {
-        return None;
+pub(crate) unsafe fn decode_dir_depth_option(options_value: f64) -> Option<isize> {
+    let v = JSValue::from_bits(decode_dir_option(options_value, "depth")?.to_bits());
+    if v.is_null() {
+        return Some(isize::MAX);
     }
-    let ptr: *const crate::array::ArrayHeader = jsval.as_pointer();
-    if ptr.is_null() || (ptr as usize) < 0x10000 || ((ptr as u64) >> 48) != 0 {
-        return None;
-    }
-    // Confirm this is a regular object before dereferencing as ObjectHeader.
-    let gc_header = (ptr as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-    if crate::gc_type_is_not_object!((*gc_header).obj_type) {
-        return None;
-    }
-    let obj_ptr = ptr as *const crate::object::ObjectHeader;
-    let keys_array_view = crate::object::object_keys(obj_ptr);
-    let keys_array = keys_array_view.arr();
-    if keys_array.is_null() {
-        return None;
-    }
-    let key_count = keys_array_view.count() as usize;
-    for i in 0..key_count {
-        let key_val = crate::array::js_array_get(keys_array, i as u32);
-        if !key_val.is_string() {
-            continue;
+    // Saturating; no value lies past a depth of NaN.
+    let limit = |n: f64| {
+        if n.is_nan() {
+            isize::MAX
+        } else {
+            n.floor() as isize
         }
-        let key_ptr = key_val.as_string_ptr();
-        if key_ptr.is_null() {
-            continue;
-        }
-        let key_len = (*key_ptr).byte_len as usize;
-        let key_data = (key_ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-        let key_bytes = std::slice::from_raw_parts(key_data, key_len);
-        if key_bytes != b"depth" {
-            continue;
-        }
-        let raw = f64::from_bits(crate::object::js_object_get_key_field(obj_ptr, i as u32).bits());
-        let v = JSValue::from_bits(raw.to_bits());
-        if v.is_null() {
-            return Some(usize::MAX);
-        }
-        if v.is_number() {
-            let n = v.as_number();
-            if n.is_nan() {
-                return Some(0);
-            }
-            if n.is_infinite() {
-                return if n > 0.0 { Some(usize::MAX) } else { Some(0) };
-            }
-            let n_i = n as i64;
-            return Some(if n_i < 0 { 0 } else { n_i as usize });
-        }
-        return None;
-    }
-    None
+    };
+    v.is_number().then(|| limit(v.as_number()))
 }
 
 /// Decode `options.showHidden` from a NaN-boxed `console.dir` second arg.
@@ -1804,7 +1762,7 @@ pub unsafe extern "C" fn js_console_dir_with_options(value: f64, options_value: 
     let custom_inspect = decode_dir_bool_option(options_value, "customInspect").unwrap_or(false);
     let getters =
         decode_dir_option(options_value, "getters").map_or(Getters::None, Getters::from_option);
-    let sorted = decode_dir_bool_option(options_value, "sorted").unwrap_or(false);
+    let sorted = decode_dir_option(options_value, "sorted").map_or(Sorted::No, Sorted::from_option);
     let compact = decode_dir_bool_option(options_value, "compact").unwrap_or(true);
     let colors = decode_dir_bool_option(options_value, "colors").unwrap_or(false);
     let default = InspectSettings::DEFAULT;
@@ -1823,7 +1781,7 @@ pub unsafe extern "C" fn js_console_dir_with_options(value: f64, options_value: 
     };
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
-    let options = if custom_inspect {
+    let options = if custom_inspect || sorted == Sorted::ByFunction {
         super::formatting::primitive_options(options_value)
     } else {
         f64::from_bits(crate::value::TAG_UNDEFINED)

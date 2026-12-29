@@ -2,7 +2,7 @@
 //! (lib/internal/util/inspect.js `formatValue`, `getUserOptions`).
 
 use super::settings::{
-    Getters, InspectSettings, InspectSettingsGuard, inspect_settings, user_options,
+    Getters, InspectSettings, InspectSettingsGuard, Sorted, inspect_settings, user_options,
 };
 use crate::closure::{ClosureHeader, JsThis, js_closure_alloc, js_closure_get_capture_ptr};
 use crate::gc::RuntimeHandleScope;
@@ -53,8 +53,9 @@ pub(super) fn overlay_user_options(forced: &[(&str, f64)]) -> f64 {
     merged.get_nanbox_f64()
 }
 
-/// The primitive entries of `options`. `console.dir` keeps what it is given,
-/// so a hook must not get a program function or object through it.
+/// The primitive entries of `options`, and `sorted`, which `console.dir` calls.
+/// It keeps what else it is given, so a hook must not get another program
+/// function or object through it.
 pub(crate) fn primitive_options(options: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
@@ -65,7 +66,7 @@ pub(crate) fn primitive_options(options: f64) -> f64 {
     for name in OPTION_NAMES {
         let value = get(options.get_nanbox_f64(), name);
         let kind = JSValue::from_bits(value.to_bits());
-        if !kind.is_undefined() && !kind.is_reference() {
+        if !kind.is_undefined() && (!kind.is_reference() || name == "sorted") {
             set(&copy, name, value);
         }
     }
@@ -118,7 +119,6 @@ pub(super) fn depth_and_options(level: usize) -> (f64, f64) {
         ("showHidden", settings.show_hidden),
         ("customInspect", settings.custom_inspect),
         ("showProxy", settings.show_proxy),
-        ("sorted", settings.sorted),
     ] {
         set(&options, name, boolean(value));
     }
@@ -126,7 +126,14 @@ pub(super) fn depth_and_options(level: usize) -> (f64, f64) {
     if Getters::from_option(get(options.get_nanbox_f64(), "getters")) != settings.getters {
         set(&options, "getters", settings.getters.to_option());
     }
-    if settings.depth != usize::MAX {
+    if settings.sorted != Sorted::ByFunction {
+        set(
+            &options,
+            "sorted",
+            boolean(settings.sorted == Sorted::ByText),
+        );
+    }
+    if settings.depth != isize::MAX {
         set(&options, "depth", settings.depth as f64);
     }
     if !settings.compact {

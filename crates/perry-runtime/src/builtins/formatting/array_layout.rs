@@ -192,8 +192,7 @@ pub(crate) fn reduce_array_entries(
 /// `format_view`, of which there is one per element kind.
 #[inline(never)]
 fn view_past_depth(name: &str, len: usize, depth: usize) -> Option<String> {
-    (len > 0 && depth > super::inspect_settings().depth)
-        .then(|| super::special(format!("[{name}]")))
+    (len > 0 && super::past_depth(depth)).then(|| super::special(format!("[{name}]")))
 }
 
 pub(crate) fn format_view(
