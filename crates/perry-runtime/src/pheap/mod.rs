@@ -542,12 +542,27 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
 /// This thread's heap. Callers keep the borrow short: never across a callback.
 #[inline]
 fn heap() -> &'static mut Heap {
-    unsafe { &mut *HEAP.0.get() }
+    let cell = crate::native_tls_addr!(HEAP, HeapCell, |hot| hot.pheap_heap);
+    // SAFETY: this thread's const-initialised, non-dropping static (or the
+    // hot cache's copy of its address), valid for the thread's life.
+    unsafe { &mut *(*cell).0.get() }
+}
+
+/// [`HEAP`]'s address on this thread, for `HotTls::fill`.
+pub(crate) fn heap_hot_addr() -> *mut u8 {
+    std::ptr::addr_of!(HEAP) as *mut u8
+}
+
+/// [`PERRY_PHEAP_STATES`]'s address on this thread, for `HotTls::fill`.
+pub(crate) fn states_hot_addr() -> *mut u8 {
+    std::ptr::addr_of!(PERRY_PHEAP_STATES) as *mut u8
 }
 
 #[inline]
 fn state(id: usize) -> *mut ClassState {
-    unsafe { (PERRY_PHEAP_STATES.0.get() as *mut ClassState).add(id) }
+    let states = crate::native_tls_addr!(PERRY_PHEAP_STATES, States, |hot| hot.pheap_states);
+    // SAFETY: as in `heap`; callers pass `id < STATES`.
+    unsafe { ((*states).0.get() as *mut ClassState).add(id) }
 }
 
 #[inline]
@@ -559,8 +574,8 @@ impl Heap {
     fn read_env(&mut self) {
         if !self.env_read {
             self.env_read = true;
-            self.gaps_first |= std::env::var_os("PHEAP_GAPS_FIRST").is_some();
-            self.verify |= std::env::var_os("PHEAP_VERIFY").is_some();
+            self.gaps_first |= crate::gc::env_flag_enabled("PHEAP_GAPS_FIRST");
+            self.verify |= crate::gc::env_flag_enabled("PHEAP_VERIFY");
             let sabotage = scan::sabotage_words();
             self.sabotage_births |= sabotage.contains(&"births");
             self.sabotage_edge |= sabotage.contains(&"edge");
@@ -569,7 +584,7 @@ impl Heap {
             self.sabotage_fullread |= sabotage.contains(&"fullread");
             self.sabotage_heldbound |= sabotage.contains(&"heldbound");
             self.sabotage_committed |= sabotage.contains(&"committed");
-            self.madvise_off |= std::env::var_os("PHEAP_NO_MADVISE").is_some();
+            self.madvise_off |= crate::gc::env_flag_enabled("PHEAP_NO_MADVISE");
             if let Ok(v) = std::env::var("PHEAP_YOUNG") {
                 self.young_rule = match (v.as_str(), v.parse::<usize>()) {
                     ("trace", _) => YoungRule::Trace,
@@ -580,8 +595,7 @@ impl Heap {
                     _ => self.young_rule,
                 };
             }
-            self.poison |=
-                std::env::var_os("PHEAP_POISON").is_some_and(|v| v != "0" && !v.is_empty());
+            self.poison |= crate::gc::env_flag_enabled("PHEAP_POISON");
             self.stress_every_slow |=
                 std::env::var("PHEAP_STRESS").is_ok_and(|v| v.split(',').any(|n| n == "everyslow"));
             if let Ok(v) = std::env::var("PHEAP_RETURN") {
@@ -698,7 +712,7 @@ pub fn full_only() -> bool {
 /// persistence, park and idle reclaim are synchronous fulls.
 pub fn young_enabled() -> bool {
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    !*crate::once_init::get_or_init(&OFF, || std::env::var_os("PHEAP_NO_YOUNG").is_some())
+    !*crate::once_init::get_or_init(&OFF, || crate::gc::env_flag_enabled("PHEAP_NO_YOUNG"))
 }
 
 /// A young collection is between `begin_young` and `finish_young`.
@@ -748,7 +762,7 @@ pub fn collector_only(what: &str) -> ! {
 /// [`PERRY_PHEAP_STATES`] (generated code passes its state to the slow arm).
 #[inline]
 pub fn state_index(state: *const u8) -> Option<usize> {
-    let off = (state as usize).wrapping_sub(PERRY_PHEAP_STATES.0.get() as usize);
+    let off = (state as usize).wrapping_sub(state(0) as usize);
     (off < STATES * 64).then_some(off / 64)
 }
 
@@ -1177,7 +1191,7 @@ pub fn report_at_exit() {
     poison::report();
     // `PHEAP_EXIT_REPORT` alone checks at exit only (the refill-time checks
     // of `PHEAP_VERIFY` walk the whole heap at every refill).
-    if !h.verify && std::env::var_os("PHEAP_EXIT_REPORT").is_none() {
+    if !h.verify && !crate::gc::env_flag_enabled("PHEAP_EXIT_REPORT") {
         return;
     }
     verify(When::Mutator, None);

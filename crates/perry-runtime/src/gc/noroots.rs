@@ -87,7 +87,7 @@ struct Pending {
     last: Marked,
 }
 
-thread_local! {
+crate::perry_thread_local! {
     static PENDING: std::cell::RefCell<Option<Pending>> = const { std::cell::RefCell::new(None) };
     static ALLOC_POINT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     // Diagnostic only (`PHEAP_KEEPS=who`): this collection's first stack scan was left to `after_trace`;

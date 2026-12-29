@@ -211,6 +211,8 @@ pub(crate) struct HotTls {
     pub(crate) agent_word_dir: *mut u8,
     pub(crate) typed_array_prototypes: *mut u8,
     pub(crate) builtin_prototype_nodes: *mut u8,
+    pub(crate) pheap_heap: *mut u8,
+    pub(crate) pheap_states: *mut u8,
 }
 
 /// Byte offsets generated code hard-codes into its inline hot-cache access
@@ -279,6 +281,8 @@ impl HotTls {
         agent_word_dir: std::ptr::null_mut(),
         typed_array_prototypes: std::ptr::null_mut(),
         builtin_prototype_nodes: std::ptr::null_mut(),
+        pheap_heap: std::ptr::null_mut(),
+        pheap_states: std::ptr::null_mut(),
     };
 }
 
@@ -333,6 +337,8 @@ fn fill(slots: *mut HotTls) {
         (*slots).agent_word_dir = crate::object::shapes::agent_word_dir_hot_addr();
         (*slots).typed_array_prototypes = crate::object::typed_array_chain::cells::hot_addr();
         (*slots).builtin_prototype_nodes = crate::object::layout_probe::nodes_hot_addr();
+        (*slots).pheap_heap = crate::pheap::heap_hot_addr();
+        (*slots).pheap_states = crate::pheap::states_hot_addr();
         // Last, and the field `hot()` tests: every other slot is already
         // written by the time this one is non-null, so a re-entrant call from
         // inside one of the providers above cannot observe a half-filled cache
@@ -1772,6 +1778,12 @@ mod tests {
             crate::object::layout_probe::nodes_hot_addr(),
             "builtin_prototype_nodes"
         );
+        assert_eq!(hot.pheap_heap, crate::pheap::heap_hot_addr(), "pheap_heap");
+        assert_eq!(
+            hot.pheap_states,
+            crate::pheap::states_hot_addr(),
+            "pheap_states"
+        );
     }
 
     /// No slot may be null after `hot()` — a null would mean `fill` skipped a
@@ -1804,6 +1816,8 @@ mod tests {
             ("agent_layout_image", hot.agent_layout_image),
             ("agent_word_dir", hot.agent_word_dir),
             ("typed_array_prototypes", hot.typed_array_prototypes),
+            ("pheap_heap", hot.pheap_heap),
+            ("pheap_states", hot.pheap_states),
         ] {
             assert!(!ptr.is_null(), "{name} slot was left null by fill()");
         }

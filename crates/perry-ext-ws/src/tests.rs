@@ -68,13 +68,10 @@ fn pending_message_reloads_relocated_listener_and_payload() {
     let _guard = GcTestGuard::new();
     perry_ffi::gc_register_mutable_root_scanner_named("perry-ext-ws", scan_ws_roots);
 
-    // The listener table is their only root.
-    let first_before = perry_runtime::closure::js_closure_alloc(
+    // The listener table is their only root: the first is in it before the
+    // second is born, and the birth runs without the table's lock.
+    let first = perry_runtime::closure::js_closure_alloc(
         perry_runtime::fn_info!(collect_from_message_listener, 1),
-        0,
-    ) as i64;
-    let second_before = perry_runtime::closure::js_closure_alloc(
-        perry_runtime::fn_info!(observe_message_after_collection, 1),
         0,
     ) as i64;
     let client_id = usize::MAX - 10_027;
@@ -82,10 +79,21 @@ fn pending_message_reloads_relocated_listener_and_payload() {
         client_id,
         WsClientListeners {
             agent: perry_ffi::agent_post::current_agent(),
-            listeners: HashMap::from([("message".to_string(), vec![first_before, second_before])]),
+            listeners: HashMap::from([("message".to_string(), vec![first])]),
             target: None,
         },
     );
+    let second_before = perry_runtime::closure::js_closure_alloc(
+        perry_runtime::fn_info!(observe_message_after_collection, 1),
+        0,
+    ) as i64;
+    WS_CLIENT_LISTENERS
+        .lock()
+        .unwrap()
+        .get_mut(&client_id)
+        .and_then(|client| client.listeners.get_mut("message"))
+        .expect("the listener table holds the first listener")
+        .push(second_before);
     FIRST_MESSAGE_BITS.store(0, Ordering::SeqCst);
     SECOND_MESSAGE_BITS.store(0, Ordering::SeqCst);
     SECOND_MESSAGE_CALLBACK.store(0, Ordering::SeqCst);

@@ -446,7 +446,8 @@ unsafe fn old_receiver_body() {
         for i in 0..3 {
             assert!(
                 unsafe {
-                    (*((obj as usize - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader))
+                    crate::value::addr_class::try_read_gc_header(obj as usize)
+                        .unwrap()
                         .gc_flags
                         & crate::pheap::REMEMBERED
                         != 0

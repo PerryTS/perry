@@ -1,0 +1,102 @@
+use super::super::poison::{HEADER, L_ZOMBIE, WORD};
+use super::super::region::{K_QUAR, Region};
+use super::*;
+
+fn word(a: usize) -> u64 {
+    unsafe { *(a as *const u64) }
+}
+fn kind(a: usize) -> u8 {
+    Region::of(a).kind(Region::page_index(a))
+}
+
+#[test]
+fn a_freed_cell_on_a_kept_page_holds_the_pattern_and_is_not_handed_out_again() {
+    set_poison(true);
+    let (a, dead, b) = (young(40, false), young(40, false), young(40, false));
+    let mut h = host(&[a, b]);
+    collect_young(&mut h);
+    assert_eq!(generation_of(dead), None);
+    assert_eq!(
+        (word(dead), word(dead + 8), word(dead + 32)),
+        (HEADER, WORD, WORD)
+    );
+    for _ in 0..300 {
+        let n = young(40, false);
+        assert!(
+            n & !(PAGE - 1) != a & !(PAGE - 1),
+            "the page of a freed cell was refilled"
+        );
+    }
+    // The next passes find the pattern intact; a full collection keeps a and b.
+    collect_young(&mut h);
+    collect_full(&mut h);
+    assert_eq!((word(dead), word(dead + 8)), (HEADER, WORD));
+    assert_eq!(
+        (generation_of(a), generation_of(b)),
+        (Some(Gen::Old), Some(Gen::Old))
+    );
+    thread_exit();
+}
+
+#[test]
+fn a_page_or_run_without_a_reached_cell_is_quarantined() {
+    set_poison(true);
+    let keep = young(40, false);
+    let mut h = host(&[keep]);
+    let small = young(200, false);
+    let fin = young(72, true);
+    let run = young(10 * PAGE - 16, false);
+    let own = young(600 * PAGE, false);
+    let mapped = committed_bytes();
+    collect_young(&mut h);
+    assert_eq!(h.finalized.len(), 1);
+    assert_eq!(
+        (kind(small), kind(fin), kind(run), kind(run + 9 * PAGE)),
+        (K_QUAR, K_QUAR, K_QUAR, K_QUAR)
+    );
+    assert!(
+        cell_of(small).is_none()
+            && cell_of(run).is_none()
+            && cell_of(own).is_none()
+            && cell_of(own + 300 * PAGE).is_none()
+    );
+    // The run with a mapping of its own is a zombie: listed, first page overwritten.
+    assert_eq!(
+        unsafe { *super::super::large::run_state(own - 16) },
+        L_ZOMBIE
+    );
+    assert_eq!(
+        (word(own), word(own + 8), committed_bytes()),
+        (HEADER, WORD, mapped)
+    );
+    // Nothing comes back: a new run does not take the freed one's pages.
+    let again = young(8 * PAGE - 16, false);
+    assert!(again != run && kind(again) != K_QUAR);
+    collect_young(&mut h);
+    collect_full(&mut h);
+    collect_full(&mut h);
+    assert_eq!(generation_of(keep), Some(Gen::Old));
+    thread_exit();
+}
+
+#[test]
+#[should_panic(expected = "was written after it was freed: word 2")]
+fn a_store_through_a_stale_reference_is_fatal_at_the_next_pass() {
+    set_poison(true);
+    let (a, dead) = (young(40, false), young(40, false));
+    let mut h = host(&[a]);
+    collect_young(&mut h);
+    unsafe { *((dead + 16) as *mut u64) = 1 };
+    collect_young(&mut h);
+}
+
+#[test]
+#[should_panic(expected = "was written after it was freed: word 3")]
+fn a_store_into_a_zombie_is_fatal_at_the_next_pass() {
+    set_poison(true);
+    let own = young(600 * PAGE, false);
+    let mut h = host(&[]);
+    collect_young(&mut h);
+    unsafe { *((own + 24) as *mut u64) = 1 };
+    collect_young(&mut h);
+}

@@ -25,14 +25,14 @@ NEVER_SHIPPED_NURSERY = r"PERRY_" r"NURSERY_MB"
 KNOB_RE = re.compile(
     rf"\b(?:PERRY_GEN_GC(?:_[A-Z0-9_]+)?|PERRY_GC_[A-Z0-9_]+|"
     rf"{NEVER_SHIPPED_NURSERY}|PERRY_WRITE_BARRIERS|PERRY_" r"SHADOW_STACK|"
-    rf"PERRY_" r"RS4GC|PERRY_STACKMAP_WALKER|PERRY_CONSERVATIVE_STACK_SCAN)\b"
+    rf"PERRY_" r"RS4GC|PERRY_STACKMAP_WALKER|PERRY_CONSERVATIVE_STACK_SCAN|PHEAP_[A-Z0-9_]*[A-Z0-9])\b"
 )
 # A knob is "owned" either by a direct environment read or by one of the two
 # shared boolean-ish readers (#7991) — the latter ARE environment reads, one
 # indirection away, and a knob routed through them must not read as unparsed.
 PARSER_RE = re.compile(
-    r"(?:std::env::var(?:_os)?|env_var|env_flag_enabled|env_default_on_enabled)"
-    r'\(\s*"(PERRY_[A-Z0-9_]+)"\s*\)'
+    r"(?:std::env::var(?:_os)?|env_var|env_flag_enabled|env_default_on_enabled|getenv)"
+    r'\(\s*c?"((?:PERRY|PHEAP)_[A-Z0-9_]+)"(?:\.as_ptr\(\))?\s*\)'
 )
 
 # #7991: a GC knob read for mere PRESENCE is a bug, not a style choice.
@@ -49,7 +49,7 @@ PARSER_RE = re.compile(
 # testable without touching the process environment
 # (`gc/tests/env_knob_parse.rs`).
 PRESENCE_ONLY_RE = re.compile(
-    r'std::env::var_os\(\s*"(PERRY_[A-Z0-9_]+)"\s*\)\s*\.\s*is_(?:some|none)\s*\(\s*\)'
+    r'std::env::var_os\(\s*"((?:PERRY|PHEAP)_[A-Z0-9_]+)"\s*\)\s*\.\s*is_(?:some|none)\s*\(\s*\)'
 )
 
 PARSER_ROOTS = (
@@ -147,7 +147,20 @@ def claim_text(rel: str, text: str) -> str:
     # msgmerge keeps the translation of a removed text as `#~`; no page shows it.
     if not rel.endswith((".po", ".pot")):
         return text
-    return "\n".join(line for line in text.splitlines() if not line.startswith("#~"))
+    # Its guess for a new text is marked fuzzy: mdbook-gettext shows the source
+    # text instead. The msgid of such an entry is a current text and counts.
+    kept = []
+    fuzzy = in_guess = False
+    for line in text.splitlines():
+        if not line.strip():
+            fuzzy = in_guess = False
+        elif line.startswith("#,"):
+            fuzzy = "fuzzy" in line
+        elif line.startswith("msgstr"):
+            in_guess = fuzzy
+        if not line.startswith(("#~", "#|")) and not in_guess:
+            kept.append(line)
+    return "\n".join(kept)
 
 
 def claimed_knobs(root: Path) -> dict[str, set[str]]:
@@ -203,6 +216,11 @@ def self_test() -> int:
         failures.append("an obsolete catalog entry was still claimed")
     if indirect not in kept:
         failures.append("a current catalog entry was exempted")
+    guess = f'#, fuzzy\nmsgid "{indirect}"\nmsgstr ""\n"{deleted}"\n'
+    if deleted in claim_text("docs/po/xx.po", guess) or indirect not in claim_text("docs/po/xx.po", guess):
+        failures.append("a fuzzy guess was claimed, or its source text exempted")
+    if deleted not in claim_text("docs/po/xx.po", guess.replace("#, fuzzy\n", "") + "\n" + guess):
+        failures.append("a confirmed translation was exempted")
     if deleted not in KNOB_RE.findall(claim_text("docs/current.md", catalog)):
         failures.append("the catalog exemption leaked into a non-catalog file")
 

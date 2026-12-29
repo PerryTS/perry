@@ -459,7 +459,7 @@ def invocations(ts):
 # Macros from outside the workspace that never invoke an argument by its name,
 # and the keywords that may precede `!(`.
 INERT = frozenset("""
-    addr_of addr_of_mut assert assert_eq assert_ne concat dbg debug_assert debug_assert_eq debug_assert_ne eprint
+    addr_of addr_of_mut asm assert assert_eq assert_ne concat dbg debug_assert debug_assert_eq debug_assert_ne eprint
     eprintln format format_args json matches offset_of panic print println stringify thread_local todo unimplemented
     unreachable vec write writeln if in match return while
 """.split())
