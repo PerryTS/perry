@@ -204,6 +204,7 @@ fn sanctioned(p: Protocol) -> bool {
             p,
             Protocol::ToPrimitive
                 | Protocol::ShallowInspect
+                | Protocol::InspectTag
                 | Protocol::Json
                 | Protocol::JsonValue
                 | Protocol::OwnKeys

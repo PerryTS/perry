@@ -71,7 +71,7 @@ pub(crate) const NODE_CORE_UTIL_BUFFER_ROWS: &[NativeModSig] = &[
         method: "isDeepStrictEqual",
         class_filter: None,
         runtime: "js_util_is_deep_strict_equal",
-        args: &[NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64],
         ret: NR_F64,
     },
     NativeModSig {

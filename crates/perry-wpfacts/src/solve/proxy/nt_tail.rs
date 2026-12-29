@@ -916,6 +916,7 @@ impl Model {
                     | Protocol::BufferFrom
                     | Protocol::HasInstance
                     | Protocol::ShallowInspect
+                    | Protocol::InspectTag
                     | Protocol::InspectTarget(_)),
                 region,
             } => {

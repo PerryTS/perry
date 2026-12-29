@@ -4654,7 +4654,7 @@ js_util_get_system_error_message	f64	f64
 js_util_get_system_error_name	f64	f64
 js_util_inherits	f64	f64,f64
 js_util_inspect	f64	f64,f64
-js_util_is_deep_strict_equal	f64	f64,f64
+js_util_is_deep_strict_equal	f64	f64,f64,f64
 js_util_mime_params_new	f64	
 js_util_mime_type_new	f64	f64
 js_util_parse_args	f64	f64

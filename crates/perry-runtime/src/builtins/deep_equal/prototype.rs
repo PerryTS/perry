@@ -149,13 +149,13 @@ mod tests {
 
             assert_eq!(
                 crate::value::js_is_truthy(crate::builtins::js_util_is_deep_strict_equal(
-                    lit_v, dyn_v
+                    lit_v, dyn_v, 0.0
                 )),
                 1
             );
             assert_eq!(
                 crate::value::js_is_truthy(crate::builtins::js_util_is_deep_strict_equal(
-                    inst_v, dyn_v
+                    inst_v, dyn_v, 0.0
                 )),
                 0
             );
