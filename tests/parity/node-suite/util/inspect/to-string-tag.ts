@@ -79,3 +79,8 @@ console.log(later);
 
 console.log(new TextEncoder(), [new TextEncoder()]);
 console.log(inspect(new TextEncoder(), { compact: false }), inspect({ a: new TextEncoder() }, { depth: 0 }));
+
+// A tag that names a class of `Intl` makes no instance of it.
+const withTag = (tag: string) => Object.defineProperty({ a: 1 }, Symbol.toStringTag, { value: tag });
+console.log(withTag("Intl.Fake"), withTag("Intl.NumberFormat"), withTag("Intl."));
+console.log(new Intl.Collator("en"), new Intl.ListFormat("en"), new Intl.PluralRules("en"));

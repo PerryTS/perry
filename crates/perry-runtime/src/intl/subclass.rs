@@ -180,6 +180,13 @@ pub(crate) unsafe fn intl_subclass_super(
     true
 }
 
+/// Whether `value` carries the brand `kind` of an `Intl.*` instance.
+pub(crate) fn has_intl_kind(value: f64, kind: &str) -> bool {
+    object_ptr_from_value(value).is_some_and(|obj| {
+        get_string_field(super::slot_holder(obj), KEY_KIND).as_deref() == Some(kind)
+    })
+}
+
 /// `value instanceof Intl.<Ctor>` (OrdinaryHasInstance) when the right operand
 /// is an Intl service constructor. Intl instances are plain heap objects whose
 /// `[[Prototype]]` is set to `Intl.<Ctor>.prototype` (via
@@ -221,9 +228,7 @@ pub(crate) fn intl_instanceof(value: f64, type_ref: f64) -> Option<bool> {
         }
     }
     // Brand arm: subclass instances re-homed by `intl_subclass_super`.
-    if let Some(obj) = object_ptr_from_value(value)
-        && get_string_field(super::slot_holder(obj), KEY_KIND).as_deref() == Some(expected_kind)
-    {
+    if has_intl_kind(value, expected_kind) {
         return Some(true);
     }
     // Prototype-walk arm: direct instances (and any fully-linked subclass).

@@ -94,19 +94,24 @@ pub(super) unsafe fn shown_tag(object: &mut *const ObjectHeader) -> Option<Strin
 /// Whether `object`, which no class of the program made, is an instance of the
 /// global class that `tag` names.
 pub(super) unsafe fn is_own_class(object: &mut *const ObjectHeader, tag: &str) -> bool {
-    // `Intl` holds its classes itself.
-    if !crate::object::is_global_this_builtin_constructor_name(tag) {
-        return tag.starts_with("Intl.");
-    }
-    // The constructor can be made here, which moves the object.
+    // The constructor can be made here, and a Proxy on the prototype chain runs
+    // its trap: both can move the object.
     let scope = crate::gc::RuntimeHandleScope::new();
     let holder = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(*object as i64));
-    let constructor = crate::object::builtin_constructor_value(tag);
+    let is_instance = if let Some(kind) = tag.strip_prefix("Intl.") {
+        // `Intl` holds its classes itself.
+        crate::intl::hooked::has_intl_kind(holder.get_nanbox_f64(), kind)
+    } else if crate::object::is_global_this_builtin_constructor_name(tag) {
+        let constructor = crate::object::builtin_constructor_value(tag);
+        crate::object::instanceof::ordinary_has_instance_prototype_walk(
+            holder.get_nanbox_f64(),
+            constructor,
+        )
+    } else {
+        false
+    };
     *object = crate::value::js_nanbox_get_pointer(holder.get_nanbox_f64()) as *const _;
-    crate::object::instanceof::ordinary_has_instance_prototype_walk(
-        holder.get_nanbox_f64(),
-        constructor,
-    )
+    is_instance
 }
 
 /// Node's `getPrefix`: a tag that ends in the constructor's name stands for it.
@@ -124,7 +129,58 @@ pub(super) fn prefix(constructor: &str, tag: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::prefix;
+    use super::{is_own_class, prefix};
+
+    extern "C" fn collect_and_return_target(
+        _closure: *const crate::closure::ClosureHeader,
+        _this: crate::codegen_abi::JsThis,
+        target: f64,
+    ) -> f64 {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let target = scope.root_nanbox_f64(target);
+        crate::gc::gc_collect_minor();
+        target.get_nanbox_f64()
+    }
+
+    /// The `getPrototypeOf` trap of a Proxy on the chain moves the object.
+    #[test]
+    fn the_object_is_read_again_after_a_prototype_trap() {
+        let check = || {
+            let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
+            let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+            let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+            crate::gc::gc_init();
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let new_object = || {
+                let object = crate::object::js_object_alloc(0, 1);
+                scope.root_nanbox_f64(crate::value::js_nanbox_pointer(object as i64))
+            };
+            let (target, handler) = (new_object(), new_object());
+            let trap = crate::closure::js_closure_alloc(
+                crate::fn_info!(collect_and_return_target, 1; with_declared(1)),
+                0,
+            );
+            let trap = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(trap as i64));
+            let key = crate::string::js_string_from_bytes(b"getPrototypeOf".as_ptr(), 14);
+            crate::object::js_object_set_field_by_name(
+                crate::value::js_nanbox_get_pointer(handler.get_nanbox_f64()) as *mut _,
+                key,
+                trap.get_nanbox_f64(),
+            );
+            let proxy =
+                crate::proxy::js_proxy_new(target.get_nanbox_f64(), handler.get_nanbox_f64());
+            let object = scope.root_nanbox_f64(crate::object::js_object_create(proxy));
+            let address = || crate::value::js_nanbox_get_pointer(object.get_nanbox_f64()) as usize;
+            let before = address();
+            let mut read = before as *const crate::object::ObjectHeader;
+            // SAFETY: `read` is the live object.
+            assert!(!unsafe { is_own_class(&mut read, "Map") });
+            assert_ne!(address(), before, "the trap moved the object");
+            assert_eq!(read as usize, address());
+        };
+        let thread = std::thread::Builder::new().stack_size(16 << 20);
+        thread.spawn(check).unwrap().join().unwrap();
+    }
 
     #[test]
     fn a_tag_that_names_the_constructor_replaces_it() {
