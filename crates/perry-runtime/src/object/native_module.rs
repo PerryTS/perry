@@ -47,6 +47,7 @@ pub(crate) use static_exports::{
     js_native_export_746c73_536563757265436f6e74657874 as tls_secure_context_export,
     js_native_export_6576656e7473_4576656e74456d6974746572 as event_emitter_export_value,
     js_native_export_6576656e7473_4576656e74456d69747465724173796e635265736f75726365 as event_emitter_async_resource_export_value,
+    js_native_export_726561646c696e65_496e74657266616365 as readline_interface_export,
     js_native_export_63727970746f_4365727469666963617465 as crypto_certificate_export,
     js_native_export_617373657274_417373657274 as assert_assert_export,
     js_native_export_617373657274_417373657274696f6e4572726f72 as assert_assertion_error_export,
