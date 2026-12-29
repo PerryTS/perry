@@ -178,6 +178,23 @@ impl<K: Copy + Ord> YoungLog<K> {
     }
 }
 
+/// The space of the object at `addr`, as the next minor will find it.
+///
+/// A page-heap cell is old when it has its mark and its age bit, and a full
+/// collection starts by clearing every mark: until the trace reaches an old
+/// cell again, `classify_heap_space` calls it young. Its header still tells:
+/// `TENURED` stays on an old cell, and a cell the full reaches gets it (it is
+/// old when the full ends).
+#[inline]
+pub(crate) fn minor_space(addr: usize) -> HeapSpace {
+    match crate::arena::classify_heap_space(addr) {
+        HeapSpace::NurseryEden if crate::pheap::old_in_full(addr - GC_HEADER_SIZE) => {
+            HeapSpace::Old
+        }
+        space => space,
+    }
+}
+
 /// Can a minor-scoped pass act on the object at `addr`?
 ///
 /// `false` is authoritative for ordinary old-generation space only: an old
@@ -195,7 +212,7 @@ pub(crate) fn addr_is_minor_relevant(addr: usize) -> bool {
     if addr == 0 {
         return false;
     }
-    match crate::arena::classify_heap_space(addr) {
+    match minor_space(addr) {
         HeapSpace::Old => false,
         HeapSpace::NurseryEden
         | HeapSpace::Survivor0
@@ -223,7 +240,7 @@ pub(crate) fn addr_is_minor_collectible(addr: usize) -> bool {
     if addr == 0 {
         return false;
     }
-    match crate::arena::classify_heap_space(addr) {
+    match minor_space(addr) {
         HeapSpace::NurseryEden
         | HeapSpace::Survivor0
         | HeapSpace::Survivor1

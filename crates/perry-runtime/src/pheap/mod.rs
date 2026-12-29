@@ -876,6 +876,14 @@ pub fn is_old(header: *mut u8) -> bool {
     unsafe { *flags_of(header) & GC_FLAG_TENURED != 0 }
 }
 
+/// A full collection is running and the cell with this header is old at its
+/// end. `begin_full` cleared the marks, so the bit rows cannot say it for a
+/// cell the trace has not reached yet; the header does.
+#[inline]
+pub fn old_in_full(header: usize) -> bool {
+    heap().mode == Mode::Full && is_old(header as *mut u8)
+}
+
 /// The first page of the large run whose cell has this header, if it is one.
 fn large_run_of(header: *mut u8) -> Option<usize> {
     let a = header as usize;
