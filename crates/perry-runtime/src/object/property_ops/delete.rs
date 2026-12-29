@@ -11,10 +11,10 @@ pub(crate) fn reflect_ordinary_delete_property_key(target: f64, property_key: f6
             unsafe { crate::symbol::js_object_delete_symbol_property(target, property_key) };
         return nanbox_bool(deleted != 0);
     }
-    if let Some((_writable, configurable)) = crate::object::obj_value_attrs(target, property_key) {
-        if !configurable {
-            return nanbox_bool(false);
-        }
+    if let Some((_writable, configurable)) = crate::object::obj_value_attrs(target, property_key)
+        && !configurable
+    {
+        return nanbox_bool(false);
     }
     // Non-configurable exotic own properties (an Array's `length`, a plain
     // function's `prototype`) have no entry in the ordinary descriptor table, so

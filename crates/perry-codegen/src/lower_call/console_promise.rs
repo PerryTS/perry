@@ -37,323 +37,200 @@ pub fn try_lower_console_call(
     callee: &Expr,
     args: &[Expr],
 ) -> Result<Option<String>> {
-    if let Expr::PropertyGet { property, .. } = callee {
-        if perry_hir::method_call::console_method(callee).is_some() {
-            // The intrinsic is what `console.<m>` holds only where the facts
-            // prove it; elsewhere read the property and call its value.
-            if !crate::builtin_proto::console_intrinsic_proven(ctx, callee) {
-                return crate::builtin_proto::lower_console_generic_call(ctx, property, args)
-                    .map(Some);
+    if let Expr::PropertyGet { property, .. } = callee
+        && perry_hir::method_call::console_method(callee).is_some()
+    {
+        // The intrinsic is what `console.<m>` holds only where the facts
+        // prove it; elsewhere read the property and call its value.
+        if !crate::builtin_proto::console_intrinsic_proven(ctx, callee) {
+            return crate::builtin_proto::lower_console_generic_call(ctx, property, args).map(Some);
+        }
+        // Catch-all for the entire console.* surface. Most of
+        // them are best-effort: we route the args through
+        // js_console_log_dynamic so the user at least sees the
+        // values, then return undefined-as-double. Spec-compliant
+        // dispatch (separate stderr for warn/error, dir's depth
+        // option, table's tabular layout) is a future improvement.
+        // Inspector console methods are no-ops, but JavaScript still
+        // evaluates every argument before invoking them. Keep arguments
+        // in source order and suppress output from the methods themselves.
+        if matches!(property.as_str(), "profile" | "profileEnd" | "timeStamp") {
+            for arg in args {
+                let _ = lower_expr(ctx, arg)?;
             }
-            // Catch-all for the entire console.* surface. Most of
-            // them are best-effort: we route the args through
-            // js_console_log_dynamic so the user at least sees the
-            // values, then return undefined-as-double. Spec-compliant
-            // dispatch (separate stderr for warn/error, dir's depth
-            // option, table's tabular layout) is a future improvement.
-            // Inspector console methods are no-ops, but JavaScript still
-            // evaluates every argument before invoking them. Keep arguments
-            // in source order and suppress output from the methods themselves.
-            if matches!(property.as_str(), "profile" | "profileEnd" | "timeStamp") {
-                for arg in args {
-                    let _ = lower_expr(ctx, arg)?;
-                }
-                ctx.block().call_void("js_console_noop", &[]);
-                return Ok(Some(double_literal(f64::from_bits(
-                    crate::nanbox::TAG_UNDEFINED,
-                ))));
-            }
-            // Zero-arg console.* calls — handle the truly nullary
-            // methods (groupEnd, clear) and the dataless variants of
-            // log/info/warn/error/debug (which print nothing). Methods
-            // with meaningful zero-arg semantics (count, countReset,
-            // time, timeEnd, timeLog with the implicit "default" label)
-            // intentionally fall through to the dedicated handler below.
-            if args.is_empty() {
-                match property.as_str() {
-                    "groupEnd" => {
-                        ctx.block().call_void("js_console_group_end", &[]);
-                        return Ok(Some(double_literal(f64::from_bits(
-                            crate::nanbox::TAG_UNDEFINED,
-                        ))));
-                    }
-                    "clear" => {
-                        ctx.block().call_void("js_console_clear", &[]);
-                        return Ok(Some(double_literal(f64::from_bits(
-                            crate::nanbox::TAG_UNDEFINED,
-                        ))));
-                    }
-                    "group" | "groupCollapsed" => {
-                        ctx.block().call_void("js_console_group_begin", &[]);
-                        return Ok(Some(double_literal(f64::from_bits(
-                            crate::nanbox::TAG_UNDEFINED,
-                        ))));
-                    }
-                    "count" | "countReset" | "time" | "timeEnd" | "timeLog" => {
-                        // Fall through to the dedicated handler below
-                        // which calls the runtime with the implicit
-                        // "default" label.
-                    }
-                    "log" | "info" | "debug" | "dirxml" => {
-                        // Issue #557: zero-arg console.log()/info()/debug()
-                        // emits a newline to stdout (matches Node/bun). The
-                        // *_spread runtime fns already print just `\n` when
-                        // their arg is null, so pass i64 0 directly.
-                        ctx.block()
-                            .call_void("js_console_log_spread", &[(I64, "0")]);
-                        return Ok(Some(double_literal(f64::from_bits(
-                            crate::nanbox::TAG_UNDEFINED,
-                        ))));
-                    }
-                    "warn" => {
-                        ctx.block()
-                            .call_void("js_console_warn_spread", &[(I64, "0")]);
-                        return Ok(Some(double_literal(f64::from_bits(
-                            crate::nanbox::TAG_UNDEFINED,
-                        ))));
-                    }
-                    "error" => {
-                        ctx.block()
-                            .call_void("js_console_error_spread", &[(I64, "0")]);
-                        return Ok(Some(double_literal(f64::from_bits(
-                            crate::nanbox::TAG_UNDEFINED,
-                        ))));
-                    }
-                    "trace" => {
-                        let val = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-                        ctx.block().call_void("js_console_trace", &[(DOUBLE, &val)]);
-                        return Ok(Some(double_literal(f64::from_bits(
-                            crate::nanbox::TAG_UNDEFINED,
-                        ))));
-                    }
-                    _ => {
-                        // Other zero-arg console.* methods (dir, assert,
-                        // etc.) — print nothing.
-                        return Ok(Some(double_literal(f64::from_bits(
-                            crate::nanbox::TAG_UNDEFINED,
-                        ))));
-                    }
-                }
-            }
-            // console.group / groupCollapsed with a label — push
-            // indent level and print the label.
-            if matches!(property.as_str(), "group" | "groupCollapsed") {
-                for a in args {
-                    let v = lower_expr(ctx, a)?;
-                    ctx.block()
-                        .call_void("js_console_log_dynamic", &[(DOUBLE, &v)]);
-                }
-                ctx.block().call_void("js_console_group_begin", &[]);
-                return Ok(Some(double_literal(f64::from_bits(
-                    crate::nanbox::TAG_UNDEFINED,
-                ))));
-            }
-            // console.trace([msg]) — `js_console_trace` formats the
-            // optional message and emits a native backtrace to stderr
-            // (issue #20).
-            if property == "trace" {
-                if args.is_empty() {
-                    let val = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-                    ctx.block().call_void("js_console_trace", &[(DOUBLE, &val)]);
-                } else {
-                    let cap = (args.len() as u32).to_string();
-                    with_rooted_group(ctx, 0, |ctx, group| {
-                        let acc = group.begin_array(ctx, &cap);
-                        for arg in args.iter() {
-                            let v = lower_expr(ctx, arg)?;
-                            group.push_array(ctx, acc, &v);
-                        }
-                        let current_arr = group.read_array(ctx, acc);
-                        ctx.block()
-                            .call_void("js_console_trace_spread", &[(I64, &current_arr)]);
-                        Ok(())
-                    })?;
-                }
-                return Ok(Some(double_literal(f64::from_bits(
-                    crate::nanbox::TAG_UNDEFINED,
-                ))));
-            }
-            // console.table(data[, properties]) — dedicated table renderer.
-            //
-            // #7649, two defects in five lines. `data` was lowered into a bare
-            // SSA register and then held across `properties`' lowering, which is
-            // arbitrary user code: `console.table(makeRows(), [churn()])` emits
-            // `%r1 = call @makeRows`, `%r2 = call @churn`, then reads `%r1` —
-            // and `root_reload` structurally cannot repair it, because a call
-            // result has no slot to be re-read from (#7280 taxonomy (c)+(d)).
-            // And the arity gate rejected three or more arguments, so
-            // `console.table(rows, cols, x)` fell through to the generic
-            // multi-arg console.log arm and printed the array instead of a
-            // table. Node ignores the surplus arguments; it does not stop being
-            // `console.table`.
-            if property == "table" && !args.is_empty() {
-                with_rooted_group(ctx, args.len(), |ctx, group| {
-                    let values = lower_console_args(ctx, group, args)?;
-                    if values.len() >= 2 {
-                        ctx.block().call_void(
-                            "js_console_table_with_properties",
-                            &[(DOUBLE, &values[0]), (DOUBLE, &values[1])],
-                        );
-                    } else {
-                        ctx.block()
-                            .call_void("js_console_table", &[(DOUBLE, &values[0])]);
-                    }
-                    Ok(())
-                })?;
-                return Ok(Some(double_literal(f64::from_bits(
-                    crate::nanbox::TAG_UNDEFINED,
-                ))));
-            }
-            // console.time(label) / timeEnd(label) / timeLog(label) —
-            // dedicated timer functions that track per-label Instants
-            // in a thread-local HashMap. Without this dispatch the
-            // label got routed through js_console_log_dynamic and just
-            // printed the string, losing the elapsed-time output.
-            if matches!(
-                property.as_str(),
-                "time" | "timeEnd" | "timeLog" | "count" | "countReset"
-            ) && !args.is_empty()
-            {
-                if property == "timeLog" && args.len() > 1 {
-                    // The label is an evaluated temporary held across the extra
-                    // arguments' evaluation, so it is rooted alongside the
-                    // accumulator (#6951) — both in one scope, released once.
-                    with_rooted_group(ctx, 1, |ctx, group| {
-                        let label = group.lower(ctx, &args[0], true)?;
-                        let cap = ((args.len() - 1) as u32).to_string();
-                        let acc = group.begin_array(ctx, &cap);
-                        for arg in args.iter().skip(1) {
-                            let extra = lower_expr(ctx, arg)?;
-                            group.push_array(ctx, acc, &extra);
-                        }
-                        let current_arr = group.read_array(ctx, acc);
-                        let v = group.reread(ctx, label)?;
-                        ctx.block().call_void(
-                            "js_console_time_log_spread",
-                            &[(DOUBLE, &v), (I64, &current_arr)],
-                        );
-                        Ok(())
-                    })?;
+            ctx.block().call_void("js_console_noop", &[]);
+            return Ok(Some(double_literal(f64::from_bits(
+                crate::nanbox::TAG_UNDEFINED,
+            ))));
+        }
+        // Zero-arg console.* calls — handle the truly nullary
+        // methods (groupEnd, clear) and the dataless variants of
+        // log/info/warn/error/debug (which print nothing). Methods
+        // with meaningful zero-arg semantics (count, countReset,
+        // time, timeEnd, timeLog with the implicit "default" label)
+        // intentionally fall through to the dedicated handler below.
+        if args.is_empty() {
+            match property.as_str() {
+                "groupEnd" => {
+                    ctx.block().call_void("js_console_group_end", &[]);
                     return Ok(Some(double_literal(f64::from_bits(
                         crate::nanbox::TAG_UNDEFINED,
                     ))));
                 }
-                let runtime_fn = match property.as_str() {
-                    "time" => "js_console_time_value",
-                    "timeEnd" => "js_console_time_end_value",
-                    "timeLog" => "js_console_time_log_value",
-                    "count" => "js_console_count_value",
-                    "countReset" => "js_console_count_reset_value",
-                    _ => unreachable!(),
-                };
-                // #7649's sibling: only the label is used, but every argument
-                // is EVALUATED, because node evaluates the whole list before
-                // the call. `console.time("t", sideEffect())` used to lower
-                // `args[0]` alone and drop the rest on the floor — the side
-                // effect simply never happened. With a single argument nothing
-                // is rooted and the emitted IR is unchanged.
-                with_rooted_group(ctx, args.len(), |ctx, group| {
-                    let values = lower_console_args(ctx, group, args)?;
-                    ctx.block().call_void(runtime_fn, &[(DOUBLE, &values[0])]);
+                "clear" => {
+                    ctx.block().call_void("js_console_clear", &[]);
+                    return Ok(Some(double_literal(f64::from_bits(
+                        crate::nanbox::TAG_UNDEFINED,
+                    ))));
+                }
+                "group" | "groupCollapsed" => {
+                    ctx.block().call_void("js_console_group_begin", &[]);
+                    return Ok(Some(double_literal(f64::from_bits(
+                        crate::nanbox::TAG_UNDEFINED,
+                    ))));
+                }
+                "count" | "countReset" | "time" | "timeEnd" | "timeLog" => {
+                    // Fall through to the dedicated handler below
+                    // which calls the runtime with the implicit
+                    // "default" label.
+                }
+                "log" | "info" | "debug" | "dirxml" => {
+                    // Issue #557: zero-arg console.log()/info()/debug()
+                    // emits a newline to stdout (matches Node/bun). The
+                    // *_spread runtime fns already print just `\n` when
+                    // their arg is null, so pass i64 0 directly.
+                    ctx.block()
+                        .call_void("js_console_log_spread", &[(I64, "0")]);
+                    return Ok(Some(double_literal(f64::from_bits(
+                        crate::nanbox::TAG_UNDEFINED,
+                    ))));
+                }
+                "warn" => {
+                    ctx.block()
+                        .call_void("js_console_warn_spread", &[(I64, "0")]);
+                    return Ok(Some(double_literal(f64::from_bits(
+                        crate::nanbox::TAG_UNDEFINED,
+                    ))));
+                }
+                "error" => {
+                    ctx.block()
+                        .call_void("js_console_error_spread", &[(I64, "0")]);
+                    return Ok(Some(double_literal(f64::from_bits(
+                        crate::nanbox::TAG_UNDEFINED,
+                    ))));
+                }
+                "trace" => {
+                    let val = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+                    ctx.block().call_void("js_console_trace", &[(DOUBLE, &val)]);
+                    return Ok(Some(double_literal(f64::from_bits(
+                        crate::nanbox::TAG_UNDEFINED,
+                    ))));
+                }
+                _ => {
+                    // Other zero-arg console.* methods (dir, assert,
+                    // etc.) — print nothing.
+                    return Ok(Some(double_literal(f64::from_bits(
+                        crate::nanbox::TAG_UNDEFINED,
+                    ))));
+                }
+            }
+        }
+        // console.group / groupCollapsed with a label — push
+        // indent level and print the label.
+        if matches!(property.as_str(), "group" | "groupCollapsed") {
+            for a in args {
+                let v = lower_expr(ctx, a)?;
+                ctx.block()
+                    .call_void("js_console_log_dynamic", &[(DOUBLE, &v)]);
+            }
+            ctx.block().call_void("js_console_group_begin", &[]);
+            return Ok(Some(double_literal(f64::from_bits(
+                crate::nanbox::TAG_UNDEFINED,
+            ))));
+        }
+        // console.trace([msg]) — `js_console_trace` formats the
+        // optional message and emits a native backtrace to stderr
+        // (issue #20).
+        if property == "trace" {
+            if args.is_empty() {
+                let val = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+                ctx.block().call_void("js_console_trace", &[(DOUBLE, &val)]);
+            } else {
+                let cap = (args.len() as u32).to_string();
+                with_rooted_group(ctx, 0, |ctx, group| {
+                    let acc = group.begin_array(ctx, &cap);
+                    for arg in args.iter() {
+                        let v = lower_expr(ctx, arg)?;
+                        group.push_array(ctx, acc, &v);
+                    }
+                    let current_arr = group.read_array(ctx, acc);
+                    ctx.block()
+                        .call_void("js_console_trace_spread", &[(I64, &current_arr)]);
                     Ok(())
                 })?;
-                return Ok(Some(double_literal(f64::from_bits(
-                    crate::nanbox::TAG_UNDEFINED,
-                ))));
             }
-            // Zero-arg time* / count* use the default label "default".
-            if matches!(
-                property.as_str(),
-                "time" | "timeEnd" | "timeLog" | "count" | "countReset"
-            ) && args.is_empty()
-            {
-                let sp_idx = ctx.strings.intern("default");
-                let sp_global = format!("@{}", ctx.strings.entry(sp_idx).handle_global);
-                let blk = ctx.block();
-                let sp_box = blk.load(DOUBLE, &sp_global);
-                let handle = blk.call(I64, "js_get_string_pointer_unified", &[(DOUBLE, &sp_box)]);
-                let runtime_fn = match property.as_str() {
-                    "time" => "js_console_time",
-                    "timeEnd" => "js_console_time_end",
-                    "timeLog" => "js_console_time_log",
-                    "count" => "js_console_count",
-                    "countReset" => "js_console_count_reset",
-                    _ => unreachable!(),
-                };
-                blk.call_void(runtime_fn, &[(I64, &handle)]);
-                return Ok(Some(double_literal(f64::from_bits(
-                    crate::nanbox::TAG_UNDEFINED,
-                ))));
-            }
-            // console.assert(cond[, ...messages]) — runtime helper
-            // checks the condition and only prints "Assertion failed: msg"
-            // when cond is falsy. Without this dedicated dispatch, the call
-            // fell through to the multi-arg console.log path which
-            // printed both cond and messages unconditionally ("true should
-            // not appear" / "false assertion failed message").
-            //
-            // Two shapes:
-            //   1. 0–1 message args → js_console_assert(cond, msg_ptr)
-            //   2. 2+ message args  → bundle into array, call
-            //      js_console_assert_spread(cond, arr_ptr) which formats
-            //      each element with format_jsvalue and joins with spaces.
-            if property == "assert" {
-                let cond_v = if args.is_empty() {
-                    double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-                } else {
-                    lower_expr(ctx, &args[0])?
-                };
-                if args.len() <= 1 {
-                    ctx.block()
-                        .call_void("js_console_assert", &[(DOUBLE, &cond_v), (I64, "0")]);
-                } else {
-                    // Multi-arg messages: bundle args[1..] into a heap
-                    // array and call the spread variant. The condition is an
-                    // evaluated temporary held across every message's
-                    // evaluation, so it shares the accumulator's scope.
-                    with_rooted_group(ctx, 1, |ctx, group| {
-                        let cond = group.adopt(ctx, &args[0], &cond_v, true);
-                        let cap = ((args.len() - 1) as u32).to_string();
-                        let acc = group.begin_array(ctx, &cap);
-                        for arg in args.iter().skip(1) {
-                            let v = lower_expr(ctx, arg)?;
-                            group.push_array(ctx, acc, &v);
-                        }
-                        let current_arr = group.read_array(ctx, acc);
-                        let cond_v = group.reread(ctx, cond)?;
-                        ctx.block().call_void(
-                            "js_console_assert_spread",
-                            &[(DOUBLE, &cond_v), (I64, &current_arr)],
-                        );
-                        Ok(())
-                    })?;
-                }
-                return Ok(Some(double_literal(f64::from_bits(
-                    crate::nanbox::TAG_UNDEFINED,
-                ))));
-            }
-            // console.dir(obj[, options]) — always routes through
-            // `js_console_dir_with_options` so the runtime can apply Node's
-            // dir-specific defaults (depth=2 #1199, showHidden=false #1200,
-            // customInspect=false #1201). Missing `options` arg becomes
-            // `undefined` and the option decoders fall back to their
-            // Node-compatible defaults.
-            //
-            // #7649, and the non-GC half is the one that shows up in output.
-            // `args[2..]` were lowered AFTER the call that produces the print,
-            // so `console.dir(x, y, sideEffect())` printed the object and only
-            // then ran `sideEffect` — node runs it first, because it evaluates
-            // the whole argument list before invoking anything. The GC half is
-            // `console.table`'s: `obj` was held in a bare register across
-            // `options`' lowering.
-            if property == "dir" && !args.is_empty() {
-                with_rooted_group(ctx, args.len(), |ctx, group| {
-                    let values = lower_console_args(ctx, group, args)?;
-                    let undef = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-                    let opts = values.get(1).cloned().unwrap_or(undef);
+            return Ok(Some(double_literal(f64::from_bits(
+                crate::nanbox::TAG_UNDEFINED,
+            ))));
+        }
+        // console.table(data[, properties]) — dedicated table renderer.
+        //
+        // #7649, two defects in five lines. `data` was lowered into a bare
+        // SSA register and then held across `properties`' lowering, which is
+        // arbitrary user code: `console.table(makeRows(), [churn()])` emits
+        // `%r1 = call @makeRows`, `%r2 = call @churn`, then reads `%r1` —
+        // and `root_reload` structurally cannot repair it, because a call
+        // result has no slot to be re-read from (#7280 taxonomy (c)+(d)).
+        // And the arity gate rejected three or more arguments, so
+        // `console.table(rows, cols, x)` fell through to the generic
+        // multi-arg console.log arm and printed the array instead of a
+        // table. Node ignores the surplus arguments; it does not stop being
+        // `console.table`.
+        if property == "table" && !args.is_empty() {
+            with_rooted_group(ctx, args.len(), |ctx, group| {
+                let values = lower_console_args(ctx, group, args)?;
+                if values.len() >= 2 {
                     ctx.block().call_void(
-                        "js_console_dir_with_options",
-                        &[(DOUBLE, &values[0]), (DOUBLE, &opts)],
+                        "js_console_table_with_properties",
+                        &[(DOUBLE, &values[0]), (DOUBLE, &values[1])],
+                    );
+                } else {
+                    ctx.block()
+                        .call_void("js_console_table", &[(DOUBLE, &values[0])]);
+                }
+                Ok(())
+            })?;
+            return Ok(Some(double_literal(f64::from_bits(
+                crate::nanbox::TAG_UNDEFINED,
+            ))));
+        }
+        // console.time(label) / timeEnd(label) / timeLog(label) —
+        // dedicated timer functions that track per-label Instants
+        // in a thread-local HashMap. Without this dispatch the
+        // label got routed through js_console_log_dynamic and just
+        // printed the string, losing the elapsed-time output.
+        if matches!(
+            property.as_str(),
+            "time" | "timeEnd" | "timeLog" | "count" | "countReset"
+        ) && !args.is_empty()
+        {
+            if property == "timeLog" && args.len() > 1 {
+                // The label is an evaluated temporary held across the extra
+                // arguments' evaluation, so it is rooted alongside the
+                // accumulator (#6951) — both in one scope, released once.
+                with_rooted_group(ctx, 1, |ctx, group| {
+                    let label = group.lower(ctx, &args[0], true)?;
+                    let cap = ((args.len() - 1) as u32).to_string();
+                    let acc = group.begin_array(ctx, &cap);
+                    for arg in args.iter().skip(1) {
+                        let extra = lower_expr(ctx, arg)?;
+                        group.push_array(ctx, acc, &extra);
+                    }
+                    let current_arr = group.read_array(ctx, acc);
+                    let v = group.reread(ctx, label)?;
+                    ctx.block().call_void(
+                        "js_console_time_log_spread",
+                        &[(DOUBLE, &v), (I64, &current_arr)],
                     );
                     Ok(())
                 })?;
@@ -361,58 +238,141 @@ pub fn try_lower_console_call(
                     crate::nanbox::TAG_UNDEFINED,
                 ))));
             }
-            // Single-arg fast path: just print directly. Pre-fix #345 this
-            // ignored the `property` and always called `js_console_log_*`,
-            // which collapsed `console.error("x")` and `console.warn("x")`
-            // onto stdout. Dispatch on property so each console method
-            // routes to its matching runtime fn (and stream).
-            if args.len() == 1 {
-                let arg = &args[0];
-                let v = if let Some(v) = lower_util_types_predicate_arg(ctx, arg)? {
-                    v
-                } else {
-                    lower_expr(ctx, arg)?
-                };
-                let runtime_fn = match property.as_str() {
-                    "info" => "js_console_info_spread",
-                    "debug" => "js_console_debug_spread",
-                    "warn" => "js_console_warn_spread",
-                    "error" => "js_console_error_spread",
-                    _ => "js_console_log_spread",
-                };
-                // The accumulator is allocated AFTER the argument, so
-                // `js_console_args_alloc` is itself a collection point with `v` live
-                // only in an SSA register. Root `v` across it (#6951). One
-                // release drops the value's slot and the accumulator's — a
-                // truncate is a stack cut, not a single pop.
+            let runtime_fn = match property.as_str() {
+                "time" => "js_console_time_value",
+                "timeEnd" => "js_console_time_end_value",
+                "timeLog" => "js_console_time_log_value",
+                "count" => "js_console_count_value",
+                "countReset" => "js_console_count_reset_value",
+                _ => unreachable!(),
+            };
+            // #7649's sibling: only the label is used, but every argument
+            // is EVALUATED, because node evaluates the whole list before
+            // the call. `console.time("t", sideEffect())` used to lower
+            // `args[0]` alone and drop the rest on the floor — the side
+            // effect simply never happened. With a single argument nothing
+            // is rooted and the emitted IR is unchanged.
+            with_rooted_group(ctx, args.len(), |ctx, group| {
+                let values = lower_console_args(ctx, group, args)?;
+                ctx.block().call_void(runtime_fn, &[(DOUBLE, &values[0])]);
+                Ok(())
+            })?;
+            return Ok(Some(double_literal(f64::from_bits(
+                crate::nanbox::TAG_UNDEFINED,
+            ))));
+        }
+        // Zero-arg time* / count* use the default label "default".
+        if matches!(
+            property.as_str(),
+            "time" | "timeEnd" | "timeLog" | "count" | "countReset"
+        ) && args.is_empty()
+        {
+            let sp_idx = ctx.strings.intern("default");
+            let sp_global = format!("@{}", ctx.strings.entry(sp_idx).handle_global);
+            let blk = ctx.block();
+            let sp_box = blk.load(DOUBLE, &sp_global);
+            let handle = blk.call(I64, "js_get_string_pointer_unified", &[(DOUBLE, &sp_box)]);
+            let runtime_fn = match property.as_str() {
+                "time" => "js_console_time",
+                "timeEnd" => "js_console_time_end",
+                "timeLog" => "js_console_time_log",
+                "count" => "js_console_count",
+                "countReset" => "js_console_count_reset",
+                _ => unreachable!(),
+            };
+            blk.call_void(runtime_fn, &[(I64, &handle)]);
+            return Ok(Some(double_literal(f64::from_bits(
+                crate::nanbox::TAG_UNDEFINED,
+            ))));
+        }
+        // console.assert(cond[, ...messages]) — runtime helper
+        // checks the condition and only prints "Assertion failed: msg"
+        // when cond is falsy. Without this dedicated dispatch, the call
+        // fell through to the multi-arg console.log path which
+        // printed both cond and messages unconditionally ("true should
+        // not appear" / "false assertion failed message").
+        //
+        // Two shapes:
+        //   1. 0–1 message args → js_console_assert(cond, msg_ptr)
+        //   2. 2+ message args  → bundle into array, call
+        //      js_console_assert_spread(cond, arr_ptr) which formats
+        //      each element with format_jsvalue and joins with spaces.
+        if property == "assert" {
+            let cond_v = if args.is_empty() {
+                double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
+            } else {
+                lower_expr(ctx, &args[0])?
+            };
+            if args.len() <= 1 {
+                ctx.block()
+                    .call_void("js_console_assert", &[(DOUBLE, &cond_v), (I64, "0")]);
+            } else {
+                // Multi-arg messages: bundle args[1..] into a heap
+                // array and call the spread variant. The condition is an
+                // evaluated temporary held across every message's
+                // evaluation, so it shares the accumulator's scope.
                 with_rooted_group(ctx, 1, |ctx, group| {
-                    let held = group.adopt(ctx, arg, &v, true);
-                    let acc = group.begin_console_args(ctx, "1");
-                    let v = group.reread(ctx, held)?;
-                    group.push_console_arg(ctx, acc, &v);
+                    let cond = group.adopt(ctx, &args[0], &cond_v, true);
+                    let cap = ((args.len() - 1) as u32).to_string();
+                    let acc = group.begin_array(ctx, &cap);
+                    for arg in args.iter().skip(1) {
+                        let v = lower_expr(ctx, arg)?;
+                        group.push_array(ctx, acc, &v);
+                    }
                     let current_arr = group.read_array(ctx, acc);
-                    ctx.block().call_void(runtime_fn, &[(I64, &current_arr)]);
+                    let cond_v = group.reread(ctx, cond)?;
+                    ctx.block().call_void(
+                        "js_console_assert_spread",
+                        &[(DOUBLE, &cond_v), (I64, &current_arr)],
+                    );
                     Ok(())
                 })?;
-                return Ok(Some(double_literal(f64::from_bits(
-                    crate::nanbox::TAG_UNDEFINED,
-                ))));
             }
-            // Multi-arg: bundle all args into a heap array and call
-            // js_console_log_spread, which uses the runtime's
-            // format_jsvalue (Node-style util.inspect output for
-            // objects/arrays). This is more accurate than
-            // js_jsvalue_to_string which only does the JS toString
-            // protocol (returns "[object Object]" for plain objects).
-            //
-            // #6951: the accumulator is the only reference to every argument
-            // already pushed, and it lives in an SSA register across the
-            // evaluation of every argument still to come. `console.log("label",
-            // allocatingCall())` therefore lost its label — the array was swept
-            // mid-statement and the following push landed in recycled memory.
-            // Keep it in a temp root and re-read it, so it survives and follows
-            // an evacuating cycle.
-            let cap = (args.len() as u32).to_string();
+            return Ok(Some(double_literal(f64::from_bits(
+                crate::nanbox::TAG_UNDEFINED,
+            ))));
+        }
+        // console.dir(obj[, options]) — always routes through
+        // `js_console_dir_with_options` so the runtime can apply Node's
+        // dir-specific defaults (depth=2 #1199, showHidden=false #1200,
+        // customInspect=false #1201). Missing `options` arg becomes
+        // `undefined` and the option decoders fall back to their
+        // Node-compatible defaults.
+        //
+        // #7649, and the non-GC half is the one that shows up in output.
+        // `args[2..]` were lowered AFTER the call that produces the print,
+        // so `console.dir(x, y, sideEffect())` printed the object and only
+        // then ran `sideEffect` — node runs it first, because it evaluates
+        // the whole argument list before invoking anything. The GC half is
+        // `console.table`'s: `obj` was held in a bare register across
+        // `options`' lowering.
+        if property == "dir" && !args.is_empty() {
+            with_rooted_group(ctx, args.len(), |ctx, group| {
+                let values = lower_console_args(ctx, group, args)?;
+                let undef = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+                let opts = values.get(1).cloned().unwrap_or(undef);
+                ctx.block().call_void(
+                    "js_console_dir_with_options",
+                    &[(DOUBLE, &values[0]), (DOUBLE, &opts)],
+                );
+                Ok(())
+            })?;
+            return Ok(Some(double_literal(f64::from_bits(
+                crate::nanbox::TAG_UNDEFINED,
+            ))));
+        }
+        // Single-arg fast path: just print directly. Pre-fix #345 this
+        // ignored the `property` and always called `js_console_log_*`,
+        // which collapsed `console.error("x")` and `console.warn("x")`
+        // onto stdout. Dispatch on property so each console method
+        // routes to its matching runtime fn (and stream).
+        if args.len() == 1 {
+            let arg = &args[0];
+            let v = if let Some(v) = lower_util_types_predicate_arg(ctx, arg)? {
+                v
+            } else {
+                lower_expr(ctx, arg)?
+            };
             let runtime_fn = match property.as_str() {
                 "info" => "js_console_info_spread",
                 "debug" => "js_console_debug_spread",
@@ -420,16 +380,16 @@ pub fn try_lower_console_call(
                 "error" => "js_console_error_spread",
                 _ => "js_console_log_spread",
             };
-            with_rooted_group(ctx, 0, |ctx, group| {
-                let acc = group.begin_console_args(ctx, &cap);
-                for arg in args.iter() {
-                    let v = if let Some(v) = lower_util_types_predicate_arg(ctx, arg)? {
-                        v
-                    } else {
-                        lower_expr(ctx, arg)?
-                    };
-                    group.push_console_arg(ctx, acc, &v);
-                }
+            // The accumulator is allocated AFTER the argument, so
+            // `js_console_args_alloc` is itself a collection point with `v` live
+            // only in an SSA register. Root `v` across it (#6951). One
+            // release drops the value's slot and the accumulator's — a
+            // truncate is a stack cut, not a single pop.
+            with_rooted_group(ctx, 1, |ctx, group| {
+                let held = group.adopt(ctx, arg, &v, true);
+                let acc = group.begin_console_args(ctx, "1");
+                let v = group.reread(ctx, held)?;
+                group.push_console_arg(ctx, acc, &v);
                 let current_arr = group.read_array(ctx, acc);
                 ctx.block().call_void(runtime_fn, &[(I64, &current_arr)]);
                 Ok(())
@@ -438,6 +398,45 @@ pub fn try_lower_console_call(
                 crate::nanbox::TAG_UNDEFINED,
             ))));
         }
+        // Multi-arg: bundle all args into a heap array and call
+        // js_console_log_spread, which uses the runtime's
+        // format_jsvalue (Node-style util.inspect output for
+        // objects/arrays). This is more accurate than
+        // js_jsvalue_to_string which only does the JS toString
+        // protocol (returns "[object Object]" for plain objects).
+        //
+        // #6951: the accumulator is the only reference to every argument
+        // already pushed, and it lives in an SSA register across the
+        // evaluation of every argument still to come. `console.log("label",
+        // allocatingCall())` therefore lost its label — the array was swept
+        // mid-statement and the following push landed in recycled memory.
+        // Keep it in a temp root and re-read it, so it survives and follows
+        // an evacuating cycle.
+        let cap = (args.len() as u32).to_string();
+        let runtime_fn = match property.as_str() {
+            "info" => "js_console_info_spread",
+            "debug" => "js_console_debug_spread",
+            "warn" => "js_console_warn_spread",
+            "error" => "js_console_error_spread",
+            _ => "js_console_log_spread",
+        };
+        with_rooted_group(ctx, 0, |ctx, group| {
+            let acc = group.begin_console_args(ctx, &cap);
+            for arg in args.iter() {
+                let v = if let Some(v) = lower_util_types_predicate_arg(ctx, arg)? {
+                    v
+                } else {
+                    lower_expr(ctx, arg)?
+                };
+                group.push_console_arg(ctx, acc, &v);
+            }
+            let current_arr = group.read_array(ctx, acc);
+            ctx.block().call_void(runtime_fn, &[(I64, &current_arr)]);
+            Ok(())
+        })?;
+        return Ok(Some(double_literal(f64::from_bits(
+            crate::nanbox::TAG_UNDEFINED,
+        ))));
     }
     Ok(None)
 }
@@ -1304,8 +1303,8 @@ pub fn try_lower_native_method_str_dispatch(
             // non-DataView receiver that happens to share the method name
             // keeps its generic dispatch semantics (same #5525 guarded-
             // fast-path shape as typed-array index access).
-            if matches!(class_name_opt.as_deref(), Some("DataView") | None) {
-                if let Some(reg) = crate::try_lower!(
+            if matches!(class_name_opt.as_deref(), Some("DataView") | None)
+                && let Some(reg) = crate::try_lower!(
                     ctx,
                     super::dataview_intrinsic::try_emit_data_view_accessor(
                         ctx,
@@ -1315,9 +1314,9 @@ pub fn try_lower_native_method_str_dispatch(
                         args,
                         call_byte_offset,
                     )
-                )? {
-                    return Ok(Some(reg));
-                }
+                )?
+            {
+                return Ok(Some(reg));
             }
             // #7154: `recv.m(f())` evaluates the receiver first and the
             // arguments second — spec order, and codegen follows it. That left
@@ -1527,10 +1526,10 @@ pub fn class_builtin_collection_kind(ctx: &FnCtx<'_>, cls_name: &str) -> Option<
             // builtin `Map`/`Set` heritage itself.
             return normalize(c.as_str());
         };
-        if let Some(parent) = ci.extends_name.as_deref() {
-            if let Some(kind) = normalize(parent) {
-                return Some(kind);
-            }
+        if let Some(parent) = ci.extends_name.as_deref()
+            && let Some(kind) = normalize(parent)
+        {
+            return Some(kind);
         }
         cur = ci.extends_name.clone();
         depth += 1;
@@ -1579,10 +1578,10 @@ pub fn class_extends_builtin_array(ctx: &FnCtx<'_>, cls_name: &str) -> bool {
             // `Array` heritage itself.
             return is_array_name(c.as_str());
         };
-        if let Some(parent) = ci.extends_name.as_deref() {
-            if is_array_name(parent) {
-                return true;
-            }
+        if let Some(parent) = ci.extends_name.as_deref()
+            && is_array_name(parent)
+        {
+            return true;
         }
         cur = ci.extends_name.clone();
         depth += 1;

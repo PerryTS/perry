@@ -211,10 +211,7 @@ fn construct_event(
 ) -> *mut ObjectHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
-    let detail = match detail {
-        Some(value) => Some(scope.root_nanbox_f64(value)),
-        None => None,
-    };
+    let detail = detail.map(|value| scope.root_nanbox_f64(value));
     note_constructed();
     // The constructor's reads, in node's order, before the birth: the type
     // string, then the three flags.
@@ -264,10 +261,7 @@ fn init_event_fields(
     let scope = crate::gc::RuntimeHandleScope::new();
     let event = scope.root_raw_mut_ptr(event);
     let options = scope.root_nanbox_f64(options);
-    let detail = match detail {
-        Some(value) => Some(scope.root_nanbox_f64(value)),
-        None => None,
-    };
+    let detail = detail.map(|value| scope.root_nanbox_f64(value));
     let type_ptr = string_from_value(type_value);
     event.with_mut_ptr(|ptr| {
         set_event_field(
@@ -1429,10 +1423,10 @@ unsafe fn bound_event_target(
 ) -> *mut ObjectHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(this.as_f64());
-    if let Some(target) = value_as_ptr::<ObjectHeader>(receiver.get_nanbox_f64()) {
-        if is_event_target(target) {
-            return value_as_ptr::<ObjectHeader>(receiver.get_nanbox_f64()).unwrap();
-        }
+    if let Some(target) = value_as_ptr::<ObjectHeader>(receiver.get_nanbox_f64())
+        && is_event_target(target)
+    {
+        return value_as_ptr::<ObjectHeader>(receiver.get_nanbox_f64()).unwrap();
     }
     crate::fs::validate::throw_type_error_with_code(
         "Value of \"this\" must be of type EventTarget",

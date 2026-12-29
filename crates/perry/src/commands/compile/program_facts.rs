@@ -215,10 +215,10 @@ pub(crate) fn module_roots(ctx: &super::CompilationContext) -> Vec<String> {
             if !worker_paths.contains(&import.source) {
                 continue;
             }
-            if let Some(target) = import.resolved_path.as_ref().map(PathBuf::from) {
-                if ctx.native_modules.contains_key(&target) {
-                    roots.insert(target);
-                }
+            if let Some(target) = import.resolved_path.as_ref().map(PathBuf::from)
+                && ctx.native_modules.contains_key(&target)
+            {
+                roots.insert(target);
             }
         }
     }
@@ -346,13 +346,14 @@ pub(super) fn configure(args: &mut super::types::CompileArgs) -> anyhow::Result<
             anyhow::bail!("--facts-memory {memory}: expected a number of gigabytes or unlimited");
         }
         unsafe { std::env::set_var(facts_memory::VARIABLE, memory) };
-    } else if let Ok(memory) = std::env::var(facts_memory::VARIABLE) {
-        if !memory.trim().is_empty() && facts_memory::parse(&memory).is_none() {
-            anyhow::bail!(
-                "{}={memory}: expected a number of gigabytes or unlimited",
-                facts_memory::VARIABLE
-            );
-        }
+    } else if let Ok(memory) = std::env::var(facts_memory::VARIABLE)
+        && !memory.trim().is_empty()
+        && facts_memory::parse(&memory).is_none()
+    {
+        anyhow::bail!(
+            "{}={memory}: expected a number of gigabytes or unlimited",
+            facts_memory::VARIABLE
+        );
     }
     Ok(())
 }
@@ -470,7 +471,7 @@ fn env_count(name: &str) -> Option<u64> {
             eprintln!(
                 "error: {name}={v} is not a count (a non-negative integer: 1000000000, 1_000_000_000 or 1e9)"
             );
-            std::process::exit(2);
+            crate::compile_line::exit(2);
         }
     }
 }
@@ -626,7 +627,7 @@ pub(crate) fn run(
     let activation_stopped = activation
         .as_ref()
         .is_some_and(|a| a.bound_error().is_some());
-    if let Some(message) = activation_stopped.then(&out_of_memory).flatten() {
+    if let Some(message) = activation_stopped.then(out_of_memory).flatten() {
         stopped(message, "the activation pass stopped at the memory limit");
         return Ok(None);
     }
@@ -640,7 +641,7 @@ pub(crate) fn run(
             "the activation pass stopped at its limit",
         );
         if std::env::var("PERRY_FACTS_ONLY").is_ok_and(|v| v == "1") {
-            std::process::exit(0);
+            crate::compile_line::exit(0);
         }
         return Ok(None);
     }
@@ -729,7 +730,7 @@ pub(crate) fn run(
     // Production mode (owner 2026-12-17): past its limit the program is
     // compiled with no facts (`stats.aborted`; `run` returns `None` below,
     // as with the pass off) and the build goes on.
-    if let Some(message) = pf.stats.aborted.then(&out_of_memory).flatten() {
+    if let Some(message) = pf.stats.aborted.then(out_of_memory).flatten() {
         stopped(message, "stopped at the memory limit");
     } else if let Some(e) = pf.bound_error.as_deref() {
         let pts = !e.contains("max_work");
@@ -755,7 +756,7 @@ pub(crate) fn run(
     // held: its facts never reach codegen; the compile stops here.
     if std::env::var_os("PERRY_FACTS_LEDGER").is_some_and(|v| !v.is_empty()) {
         eprintln!("perry: wpfacts: ledger written; compile stopped (PERRY_FACTS_LEDGER)");
-        std::process::exit(0);
+        crate::compile_line::exit(0);
     }
     let elapsed = started.elapsed().as_secs_f64() * 1000.0;
     if std::env::var_os("PERRY_LIFE_CENSUS").is_some_and(|v| !v.is_empty()) {
@@ -924,7 +925,7 @@ pub(crate) fn run(
     if std::env::var("PERRY_FACTS_ONLY").is_ok_and(|v| v == "1") {
         // Analysis-only run (precision reports, checkers): stop after the
         // dump, before codegen.
-        std::process::exit(0);
+        crate::compile_line::exit(0);
     }
     // A phase that claims nothing (past its limit, R-ACT-CLOSED) hands
     // codegen what the pass off hands it: every reader fails closed.
@@ -1143,24 +1144,23 @@ fn elision_for(
             .iter()
             .filter(|s| s.module as usize == module && s.is_call)
         {
-            if let Some(c) = s.method_call_certificate() {
-                if let Some((symbol, abi)) = pf
+            if let Some(c) = s.method_call_certificate()
+                && let Some((symbol, abi)) = pf
                     .module_paths
                     .get(c.module as usize)
                     .and_then(|p| holder_symbol(p, c.class, c.function, &s.key, Member::Method))
-                {
-                    out.method_calls.insert(
-                        (s.byte_offset, s.key.clone()),
-                        (
-                            c.class,
-                            c.function,
-                            symbol,
-                            abi,
-                            c.nullable,
-                            c.direct_imported_instance(),
-                        ),
-                    );
-                }
+            {
+                out.method_calls.insert(
+                    (s.byte_offset, s.key.clone()),
+                    (
+                        c.class,
+                        c.function,
+                        symbol,
+                        abi,
+                        c.nullable,
+                        c.direct_imported_instance(),
+                    ),
+                );
             }
         }
         for s in pf
@@ -1611,10 +1611,12 @@ fn elision_for(
         {
             out.undef_number_inputs.insert(*id);
         }
-        if !b.other && b.class_ids.is_empty() && b.prims == prim::NUM | prim::UNDEF {
-            if let Some(range) = b.int_range {
-                out.undef_integer_ranges.insert(*id, range);
-            }
+        if !b.other
+            && b.class_ids.is_empty()
+            && b.prims == prim::NUM | prim::UNDEF
+            && let Some(range) = b.int_range
+        {
+            out.undef_integer_ranges.insert(*id, range);
         }
         // The negative control `numinput` claims a Number binding for
         // anything that may hold a Number.
@@ -1669,17 +1671,17 @@ fn elision_for(
         // its fields by value (`perry_codegen::value_records`). The
         // template's literal must be born in this module (its class is
         // this module's, or it stays an `Expr::Object`).
-        if let perry_wpfacts::Rep::Record(r) = b.rep {
-            if let Some(layout) = record_layout(pf, path, r.tmpl) {
-                out.record_layouts.insert(r.tmpl, layout);
-                out.record_locals.insert(
-                    *id,
-                    perry_codegen::FactsRecRep {
-                        tmpl: r.tmpl,
-                        opt: r.opt,
-                    },
-                );
-            }
+        if let perry_wpfacts::Rep::Record(r) = b.rep
+            && let Some(layout) = record_layout(pf, path, r.tmpl)
+        {
+            out.record_layouts.insert(r.tmpl, layout);
+            out.record_locals.insert(
+                *id,
+                perry_codegen::FactsRecRep {
+                    tmpl: r.tmpl,
+                    opt: r.opt,
+                },
+            );
         }
         if b.length_number {
             out.length_number_inputs.insert(*id);

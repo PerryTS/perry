@@ -30,10 +30,10 @@ fn lower_src(src: &str) -> Module {
 
 fn find_local_type<'m>(module: &'m Module, name: &str) -> &'m Type {
     for s in &module.init {
-        if let Stmt::Let { name: n, ty, .. } = s {
-            if n == name {
-                return ty;
-            }
+        if let Stmt::Let { name: n, ty, .. } = s
+            && n == name
+        {
+            return ty;
         }
     }
     panic!("binding {name} not found in module.init");

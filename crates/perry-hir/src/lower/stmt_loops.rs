@@ -58,7 +58,7 @@ pub(crate) fn lazy_or_index_elem(
     } else {
         Expr::IndexGet {
             element_offset: 0,
-            byte_offset: byte_offset,
+            byte_offset,
             byte_end: 0,
             object: Box::new(Expr::LocalGet(arr_id)),
             index: Box::new(Expr::LocalGet(idx_id)),
@@ -1124,15 +1124,15 @@ pub(super) fn lower_stmt_for_of_inner(
     }
 
     let mut record = use_lazy_iter.then(|| {
-        if crate::destructuring::spread_free_array_literal(&for_of_stmt.right).is_some() {
-            if let Expr::Array(values, _) = &arr_expr {
-                return crate::iterator_record::IteratorRecordPlan::literal(
-                    ctx,
-                    values.clone(),
-                    &mut module.init,
-                    for_of_stmt.span.lo.0,
-                );
-            }
+        if crate::destructuring::spread_free_array_literal(&for_of_stmt.right).is_some()
+            && let Expr::Array(values, _) = &arr_expr
+        {
+            return crate::iterator_record::IteratorRecordPlan::literal(
+                ctx,
+                values.clone(),
+                &mut module.init,
+                for_of_stmt.span.lo.0,
+            );
         }
         crate::iterator_record::IteratorRecordPlan::new_typed(
             ctx,

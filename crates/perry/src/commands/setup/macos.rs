@@ -522,17 +522,16 @@ pub fn export_cert_from_keychain(
         if !line.starts_with(|c: char| c.is_ascii_digit()) {
             continue;
         }
-        if let Some(quote_start) = line.find('"') {
-            if let Some(quote_end) = line.rfind('"') {
-                if quote_end > quote_start {
-                    let name = &line[quote_start + 1..quote_end];
-                    let after_paren = line.find(") ").map(|i| i + 2).unwrap_or(0);
-                    let hash_end = line.find(" \"").unwrap_or(line.len());
-                    if hash_end > after_paren {
-                        let hash = line[after_paren..hash_end].trim().to_string();
-                        identities.push((hash, name.to_string()));
-                    }
-                }
+        if let Some(quote_start) = line.find('"')
+            && let Some(quote_end) = line.rfind('"')
+            && quote_end > quote_start
+        {
+            let name = &line[quote_start + 1..quote_end];
+            let after_paren = line.find(") ").map(|i| i + 2).unwrap_or(0);
+            let hash_end = line.find(" \"").unwrap_or(line.len());
+            if hash_end > after_paren {
+                let hash = line[after_paren..hash_end].trim().to_string();
+                identities.push((hash, name.to_string()));
             }
         }
     }

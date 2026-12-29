@@ -439,7 +439,7 @@ fn instantiate_with_import_callbacks(
                     import_kind,
                 )
             })
-            .unwrap_or(std::ptr::null_mut());
+            .unwrap_or_default();
         if !resolved.is_null() {
             let external = extern_in(resolved, module.0.generation).ok_or_else(|| {
                 WasmHostError::Link(format!(
@@ -475,10 +475,9 @@ fn instantiate_with_import_callbacks(
                         callback_module.as_str(),
                         "wasi_snapshot_preview1" | "wasi_unstable"
                     ) && callback_name == "proc_exit"
+                        && let Some(Val::I32(code)) = params.first()
                     {
-                        if let Some(Val::I32(code)) = params.first() {
-                            callback_exit_code.store(*code, Ordering::Relaxed);
-                        }
+                        callback_exit_code.store(*code, Ordering::Relaxed);
                     }
                     if let Some(callback) = import_callback {
                         let mut arg_kinds = Vec::with_capacity(params.len());

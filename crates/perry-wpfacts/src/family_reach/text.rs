@@ -308,10 +308,10 @@ impl Scan<'_, '_, '_> {
             }
             _ => {}
         }
-        if let Some(object) = computed_receiver(e) {
-            if self.sentinel(object) || self.global_object(object) {
-                self.all(&|| "L3:the global object under a key that is not a constant".into());
-            }
+        if let Some(object) = computed_receiver(e)
+            && (self.sentinel(object) || self.global_object(object))
+        {
+            self.all(&|| "L3:the global object under a key that is not a constant".into());
         }
         if let Some((object, key)) = static_member(e) {
             if self.sentinel(object) || self.global_object(object) {
@@ -321,14 +321,13 @@ impl Scan<'_, '_, '_> {
                 self.global_member(&name, &key, e);
             } else if let Some((inner, proto)) = static_member(object) {
                 // `Name.prototype.member`.
-                if proto == "prototype" {
-                    if let Some(name) = self.named_global(inner) {
-                        if ix.entry(&format!("{name}.prototype.{key}")).is_some() {
-                            self.member_receivers.insert(addr(object));
-                            let entry = format!("{name}.prototype.{key}");
-                            (self.mark)(ix.entry(&entry).unwrap_or(0), &|| format!("L3:{entry}"));
-                        }
-                    }
+                if proto == "prototype"
+                    && let Some(name) = self.named_global(inner)
+                    && ix.entry(&format!("{name}.prototype.{key}")).is_some()
+                {
+                    self.member_receivers.insert(addr(object));
+                    let entry = format!("{name}.prototype.{key}");
+                    (self.mark)(ix.entry(&entry).unwrap_or(0), &|| format!("L3:{entry}"));
                 }
             }
         }
@@ -358,10 +357,9 @@ impl Scan<'_, '_, '_> {
         | Expr::PropertyUpdate {
             object, property, ..
         } = e
+            && (self.sentinel(object) || self.global_object(object))
         {
-            if self.sentinel(object) || self.global_object(object) {
-                self.global_value(property);
-            }
+            self.global_value(property);
         }
     }
 }
@@ -395,12 +393,14 @@ fn strings(text: &str, out: &mut FxHashSet<String>) {
             j += 1;
         }
         // A name or key has no escape.
-        if plain && j <= bytes.len() && j - start <= 64 {
-            if let Some(s) = text.get(start..j) {
-                if !s.is_empty() && !out.contains(s) {
-                    out.insert(s.to_owned());
-                }
-            }
+        if plain
+            && j <= bytes.len()
+            && j - start <= 64
+            && let Some(s) = text.get(start..j)
+            && !s.is_empty()
+            && !out.contains(s)
+        {
+            out.insert(s.to_owned());
         }
         i = j + 1;
     }

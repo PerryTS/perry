@@ -10,10 +10,10 @@ use super::*;
 
 fn require_url_receiver(name: &str, this: crate::closure::JsThis) -> *mut ObjectHeader {
     let this = this.as_f64();
-    if let Some(obj) = object_from_f64(this) {
-        if is_url_object_shape(obj) {
-            return obj;
-        }
+    if let Some(obj) = object_from_f64(this)
+        && is_url_object_shape(obj)
+    {
+        return obj;
     }
     let message = format!("Value of URL.prototype.{name} called on an incompatible receiver");
     let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);

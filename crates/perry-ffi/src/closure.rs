@@ -396,6 +396,22 @@ impl JsClosure {
     }
 }
 
+/// Own the source declaration of a native body-info expression.
+/// The build producer consumes the realm facts; runtime code receives the
+/// original initializer, preserving its static identity and ABI.
+#[macro_export]
+macro_rules! realm_decl {
+    (info_expr $expression:expr_2021; realm { $($facts:tt)* }) => {
+        $expression
+    };
+    (info $info:item realm { $($facts:tt)* }) => {
+        $info
+    };
+    // A declaration with nothing to emit (an effects-only block above a
+    // body): read by the realm-table build only.
+    ($($facts:tt)*) => {};
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -417,20 +433,4 @@ mod tests {
         unsafe { set_closure_capture_f64(closure, 0, 42.0) };
         assert_eq!(unsafe { closure_capture_f64(closure, 0) }, 42.0);
     }
-}
-
-/// Own the source declaration of a native body-info expression.
-/// The build producer consumes the realm facts; runtime code receives the
-/// original initializer, preserving its static identity and ABI.
-#[macro_export]
-macro_rules! realm_decl {
-    (info_expr $expression:expr_2021; realm { $($facts:tt)* }) => {
-        $expression
-    };
-    (info $info:item realm { $($facts:tt)* }) => {
-        $info
-    };
-    // A declaration with nothing to emit (an effects-only block above a
-    // body): read by the realm-table build only.
-    ($($facts:tt)*) => {};
 }

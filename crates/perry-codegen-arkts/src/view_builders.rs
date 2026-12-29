@@ -181,15 +181,14 @@ pub(crate) fn scan_module_level_addchild_in_expr(
         object: None,
         ..
     } = e
+        && module == "perry/ui"
+        && method == "widgetAddChild"
+        && args.len() == 2
+        && let Expr::LocalGet(target_id) = &args[0]
+        && module_locals.contains(target_id)
     {
-        if module == "perry/ui" && method == "widgetAddChild" && args.len() == 2 {
-            if let Expr::LocalGet(target_id) = &args[0] {
-                if module_locals.contains(target_id) {
-                    *found = Some(*target_id);
-                    return;
-                }
-            }
-        }
+        *found = Some(*target_id);
+        return;
     }
     // Don't recurse into closures — only the outer function body counts
     // for primary-target detection. (We will still handle the closure
@@ -447,14 +446,12 @@ pub(crate) fn scan_closure_body_for_view_builder_calls_in_expr<'a>(
     if matches!(e, Expr::Closure { .. }) {
         return;
     }
-    if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = e {
-        if let Expr::FuncRef(id) = callee.as_ref() {
-            if let Some(b) = lookup.get(id) {
-                if seen.insert(*id) {
-                    out.push(*b);
-                }
-            }
-        }
+    if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = e
+        && let Expr::FuncRef(id) = callee.as_ref()
+        && let Some(b) = lookup.get(id)
+        && seen.insert(*id)
+    {
+        out.push(*b);
     }
     match e {
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {

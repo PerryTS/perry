@@ -205,7 +205,7 @@ pub(super) fn is_live_map(addr: usize) -> bool {
 
 #[cfg(test)]
 pub(crate) unsafe fn finalize_map_side_allocation_for_gc(map: *mut MapHeader) {
-    let store = std::mem::replace(&mut (*map).store, ptr::null_mut());
+    let store = std::mem::take(&mut (*map).store);
     if !store.is_null() {
         finalize_owned_store(store.cast(), true);
     }

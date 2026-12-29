@@ -249,15 +249,15 @@ mod tests {
         };
 
         let args = proto.run_args(&spec);
-        assert!(args.contains(&"run".to_string()));
-        assert!(args.contains(&"--name".to_string()));
-        assert!(args.contains(&"web".to_string()));
-        assert!(args.contains(&"-p".to_string()));
-        assert!(args.contains(&"80:80".to_string()));
-        assert!(args.contains(&"-e".to_string()));
-        assert!(args.contains(&"FOO=BAR".to_string()));
-        assert!(args.contains(&"--rm".to_string()));
-        assert!(args.contains(&"nginx".to_string()));
+        assert!(args.iter().any(|i| i == "run"));
+        assert!(args.iter().any(|i| i == "--name"));
+        assert!(args.iter().any(|i| i == "web"));
+        assert!(args.iter().any(|i| i == "-p"));
+        assert!(args.iter().any(|i| i == "80:80"));
+        assert!(args.iter().any(|i| i == "-e"));
+        assert!(args.iter().any(|i| i == "FOO=BAR"));
+        assert!(args.iter().any(|i| i == "--rm"));
+        assert!(args.iter().any(|i| i == "nginx"));
     }
 
     #[test]
@@ -392,7 +392,7 @@ mod tests {
             "expected --security-opt no-new-privileges:true; got {:?}",
             args
         );
-        assert!(args.contains(&"--read-only".to_string()));
+        assert!(args.iter().any(|i| i == "--read-only"));
         assert!(
             args.windows(2)
                 .any(|w| w[0] == "--user" && w[1] == "nobody")
@@ -520,7 +520,7 @@ mod tests {
             &spec.image,
             proto.security_args(&spec.security_profile()),
         );
-        assert!(args.contains(&"--read-only".to_string()));
+        assert!(args.iter().any(|i| i == "--read-only"));
         assert!(
             !args.iter().any(|s| s.contains("seccomp")),
             "apple argv must not contain seccomp; got {:?}",
@@ -667,16 +667,16 @@ mod tests {
         };
 
         let args = proto.run_args(&spec);
-        assert!(args.contains(&"--privileged".to_string()));
-        assert!(args.contains(&"--user".to_string()));
-        assert!(args.contains(&"nobody".to_string()));
-        assert!(args.contains(&"--workdir".to_string()));
-        assert!(args.contains(&"/tmp".to_string()));
-        assert!(args.contains(&"--cap-add".to_string()));
-        assert!(args.contains(&"NET_ADMIN".to_string()));
-        assert!(args.contains(&"--cap-drop".to_string()));
-        assert!(args.contains(&"ALL".to_string()));
-        assert!(args.contains(&"--read-only".to_string()));
+        assert!(args.iter().any(|i| i == "--privileged"));
+        assert!(args.iter().any(|i| i == "--user"));
+        assert!(args.iter().any(|i| i == "nobody"));
+        assert!(args.iter().any(|i| i == "--workdir"));
+        assert!(args.iter().any(|i| i == "/tmp"));
+        assert!(args.iter().any(|i| i == "--cap-add"));
+        assert!(args.iter().any(|i| i == "NET_ADMIN"));
+        assert!(args.iter().any(|i| i == "--cap-drop"));
+        assert!(args.iter().any(|i| i == "ALL"));
+        assert!(args.iter().any(|i| i == "--read-only"));
     }
 
     #[test]
@@ -689,10 +689,10 @@ mod tests {
         };
 
         let args = proto.run_args(&spec);
-        assert!(args.contains(&"run".to_string()));
-        assert!(args.contains(&"--detach".to_string()));
-        assert!(args.contains(&"--rm".to_string()));
-        assert!(args.contains(&"alpine".to_string()));
+        assert!(args.iter().any(|i| i == "run"));
+        assert!(args.iter().any(|i| i == "--detach"));
+        assert!(args.iter().any(|i| i == "--rm"));
+        assert!(args.iter().any(|i| i == "alpine"));
     }
 
     #[test]
@@ -760,9 +760,9 @@ mod tests {
         let proto = AppleContainerProtocol;
         let args = proto.list_args(true);
         assert_eq!(args[0], "list");
-        assert!(args.contains(&"--format".to_string()));
-        assert!(args.contains(&"json".to_string()));
-        assert!(args.contains(&"--all".to_string()));
+        assert!(args.iter().any(|i| i == "--format"));
+        assert!(args.iter().any(|i| i == "json"));
+        assert!(args.iter().any(|i| i == "--all"));
         assert!(
             !args.iter().any(|s| s == "ps"),
             "apple/container must NOT emit `ps`; got {:?}",
@@ -1042,16 +1042,12 @@ mod tests {
             .map(|w| w[1].as_str())
             .collect();
         assert!(
-            label_pairs
-                .iter()
-                .any(|s| *s == "perry.compose.project=myproj"),
+            label_pairs.contains(&"perry.compose.project=myproj"),
             "expected project label; got {:?}",
             label_pairs
         );
         assert!(
-            label_pairs
-                .iter()
-                .any(|s| *s == "perry.compose.spec_hash=abcd1234"),
+            label_pairs.contains(&"perry.compose.spec_hash=abcd1234"),
             "expected spec_hash label; got {:?}",
             label_pairs
         );

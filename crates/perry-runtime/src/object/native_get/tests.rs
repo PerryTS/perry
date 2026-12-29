@@ -597,7 +597,7 @@ fn the_settled_miss_is_taken_only_for_plain_ordinary_receivers() {
     let plain = plain_object("a", 1.0);
     assert_eq!(settled(plain, "a"), Some(1.0f64.to_bits()));
     assert_eq!(settled(plain, "missing"), Some(undefined));
-    assert_eq!(settled(plain, "toString").is_some(), true);
+    assert!(settled(plain, "toString").is_some());
     assert_ne!(settled(plain, "toString"), Some(undefined));
     // Symbol-keyed reads stay with the generic ladder.
     assert_eq!(settled(plain, "@@iterator"), None);

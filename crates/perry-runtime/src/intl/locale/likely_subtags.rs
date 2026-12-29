@@ -182,10 +182,10 @@ fn maximize_triple(
     // Resolve a `und` language using the script (then the default mapping).
     let mut lang = language.to_string();
     if lang == "und" {
-        if let Some(s) = &script {
-            if let Some(l) = lang_for_script(s) {
-                lang = l.to_string();
-            }
+        if let Some(s) = &script
+            && let Some(l) = lang_for_script(s)
+        {
+            lang = l.to_string();
         }
         if lang == "und" {
             lang = "en".to_string();

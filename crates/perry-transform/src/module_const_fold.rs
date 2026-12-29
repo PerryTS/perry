@@ -65,11 +65,10 @@ fn fold_module_consts(module: &mut Module) {
             init: Some(init),
             ..
         } = stmt
+            && is_foldable_literal(init)
         {
-            if is_foldable_literal(init) {
-                consts.insert(*id, init.clone());
-                decl_index.insert(*id, index);
-            }
+            consts.insert(*id, init.clone());
+            decl_index.insert(*id, index);
         }
     }
     if consts.is_empty() {
@@ -399,11 +398,11 @@ fn fold_expr(expr: &mut Expr, consts: &HashMap<LocalId, Expr>) {
     if perry_hir::tdz_check::for_each_check_value_mut(expr, &mut |value| fold_expr(value, consts)) {
         return;
     }
-    if let Expr::LocalGet(id) = expr {
-        if let Some(lit) = consts.get(id) {
-            *expr = lit.clone();
-            return;
-        }
+    if let Expr::LocalGet(id) = expr
+        && let Some(lit) = consts.get(id)
+    {
+        *expr = lit.clone();
+        return;
     }
     if let Expr::Closure {
         body,
@@ -621,10 +620,10 @@ fn rewrite_stmts(
     let mut visible = visible.clone();
     for stmt in stmts.iter_mut() {
         rewrite_stmt(stmt, consts, &visible);
-        if let Stmt::Let { id, .. } = stmt {
-            if consts.contains_key(id) {
-                visible.insert(*id);
-            }
+        if let Stmt::Let { id, .. } = stmt
+            && consts.contains_key(id)
+        {
+            visible.insert(*id);
         }
     }
 }
@@ -676,15 +675,15 @@ fn rewrite_expr(expr: &mut Expr, consts: &HashMap<LocalId, String>, visible: &Ha
     // (`lower::expr_assign`). The key read has no effect and cannot throw, so
     // only the key operand changes; an index-like literal keeps the indexed
     // path, as its source spelling does.
-    if let Expr::PutValueSet { key, .. } = expr {
-        if let Expr::LocalGet(id) = key.as_ref() {
-            let name = consts
-                .get(id)
-                .filter(|name| visible.contains(id) && !is_numeric_index_string(name))
-                .cloned();
-            if let Some(name) = name {
-                **key = Expr::String(name);
-            }
+    if let Expr::PutValueSet { key, .. } = expr
+        && let Expr::LocalGet(id) = key.as_ref()
+    {
+        let name = consts
+            .get(id)
+            .filter(|name| visible.contains(id) && !is_numeric_index_string(name))
+            .cloned();
+        if let Some(name) = name {
+            **key = Expr::String(name);
         }
     }
     // `walk_expr_children_mut` does not descend into a closure's STATEMENT

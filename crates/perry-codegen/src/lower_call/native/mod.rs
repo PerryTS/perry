@@ -291,98 +291,98 @@ pub(crate) fn lower_native_method_call(
     // ws, pg, mongodb, better-sqlite3, etc. These were in the
     // old Cranelift codegen's dispatch table but lost in the v0.5.0
     // LLVM cutover.
-    if object.is_none() {
-        if let Some(sig) = native_module_lookup(module, false, method, class_name) {
-            // perry/thread thread-safety check: the closure passed to
-            // parallelMap / parallelFilter / spawn must not write to any
-            // variable declared outside its own body. Each worker thread
-            // gets its own deep-copied snapshot of ordinary captures, and
-            // module-level variables live in global slots that would race
-            // across workers — either way, writes are silently lost or
-            // corrupted relative to user expectations. Enforce at compile
-            // time so the docs' promise is real.
-            //
-            // Note we can't rely on the closure's `mutable_captures` field
-            // alone: the HIR filters module-level IDs out of `captures`
-            // via `filter_module_level_captures` (see lower.rs:457), so a
-            // top-level `let counter = 0; parallelMap(data, () => counter++)`
-            // ends up with `captures: [], mutable_captures: []` even though
-            // the body obviously writes to `counter`. Instead, walk the
-            // body ourselves and flag any LocalSet/Update whose target
-            // isn't a parameter or a `let` introduced inside the body.
-            // WASI spawn is a same-agent deferred task, so it neither
-            // copies captures nor crosses heaps. The worker-only hazards
-            // below do not apply to that sequential fallback.
-            if module == "perry/thread"
-                && !(ctx.target_triple.starts_with("wasm32") && method == "spawn")
-            {
-                let closure_arg = match method {
-                    "parallelMap" | "parallelFilter" => args.get(1),
-                    "spawn" => args.first(),
-                    _ => None,
-                };
-                if let Some(callback) = closure_arg {
-                    match callback {
-                        Expr::Closure {
-                            func_id,
-                            is_async,
-                            params,
-                            body,
-                            ..
-                        } => {
-                            let mut inner_ids: std::collections::HashSet<
-                                perry_hir::types::LocalId,
-                            > = params.iter().map(|p| p.id).collect();
-                            for stmt in body {
-                                collect_closure_introduced_ids(stmt, &mut inner_ids);
-                            }
-                            let mut outer_writes: Vec<perry_hir::types::LocalId> = Vec::new();
-                            for stmt in body {
-                                find_outer_writes_stmt(stmt, &inner_ids, &mut outer_writes);
-                            }
-                            if let Some(&first_outer) = outer_writes.first() {
-                                anyhow::bail!(
-                                    "perry/thread: closure passed to `{}` writes to outer variable (LocalId {}) — \
+    if object.is_none()
+        && let Some(sig) = native_module_lookup(module, false, method, class_name)
+    {
+        // perry/thread thread-safety check: the closure passed to
+        // parallelMap / parallelFilter / spawn must not write to any
+        // variable declared outside its own body. Each worker thread
+        // gets its own deep-copied snapshot of ordinary captures, and
+        // module-level variables live in global slots that would race
+        // across workers — either way, writes are silently lost or
+        // corrupted relative to user expectations. Enforce at compile
+        // time so the docs' promise is real.
+        //
+        // Note we can't rely on the closure's `mutable_captures` field
+        // alone: the HIR filters module-level IDs out of `captures`
+        // via `filter_module_level_captures` (see lower.rs:457), so a
+        // top-level `let counter = 0; parallelMap(data, () => counter++)`
+        // ends up with `captures: [], mutable_captures: []` even though
+        // the body obviously writes to `counter`. Instead, walk the
+        // body ourselves and flag any LocalSet/Update whose target
+        // isn't a parameter or a `let` introduced inside the body.
+        // WASI spawn is a same-agent deferred task, so it neither
+        // copies captures nor crosses heaps. The worker-only hazards
+        // below do not apply to that sequential fallback.
+        if module == "perry/thread"
+            && !(ctx.target_triple.starts_with("wasm32") && method == "spawn")
+        {
+            let closure_arg = match method {
+                "parallelMap" | "parallelFilter" => args.get(1),
+                "spawn" => args.first(),
+                _ => None,
+            };
+            if let Some(callback) = closure_arg {
+                match callback {
+                    Expr::Closure {
+                        func_id,
+                        is_async,
+                        params,
+                        body,
+                        ..
+                    } => {
+                        let mut inner_ids: std::collections::HashSet<perry_hir::types::LocalId> =
+                            params.iter().map(|p| p.id).collect();
+                        for stmt in body {
+                            collect_closure_introduced_ids(stmt, &mut inner_ids);
+                        }
+                        let mut outer_writes: Vec<perry_hir::types::LocalId> = Vec::new();
+                        for stmt in body {
+                            find_outer_writes_stmt(stmt, &inner_ids, &mut outer_writes);
+                        }
+                        if let Some(&first_outer) = outer_writes.first() {
+                            anyhow::bail!(
+                                "perry/thread: closure passed to `{}` writes to outer variable (LocalId {}) — \
                                      this is not allowed because each worker thread receives a deep-copied \
                                      snapshot of captured values (and module-level slots are not shared across \
                                      workers in the way ordinary TS globals appear to be), so writes would be \
                                      silently lost or corrupted relative to user expectations. Return values \
                                      from the closure and aggregate them on the main thread instead. \
                                      See docs/src/threading/overview.md#no-shared-mutable-state.",
-                                    method,
-                                    first_outer,
-                                );
-                            }
-                            // #6185 Tier-1 containment: reject async work,
-                            // nested thread primitives, and reads of
-                            // heap-typed module globals inside the worker
-                            // body. Each is a cross-heap unsoundness: the
-                            // await loop drains process-global queues on
-                            // whatever thread runs it, and module globals
-                            // are process-wide slots read in place
-                            // (bypassing the capture deep-copy).
-                            let worker_is_async =
-                                *is_async || ctx.async_step_closures.contains(func_id);
-                            let hazard = if worker_is_async {
-                                Some(ThreadClosureHazard::AsyncClosure)
-                            } else {
-                                let hazardous_ids = hazardous_module_global_ids(
-                                    ctx.module_globals,
-                                    &ctx.module_global_proven_types,
-                                );
-                                find_thread_hazard_in_body(
-                                    body,
-                                    &hazardous_ids,
-                                    ctx.async_step_closures,
-                                )
-                            };
-                            match hazard {
-                                None => {}
-                                Some(
-                                    ThreadClosureHazard::AsyncClosure | ThreadClosureHazard::Await,
-                                ) => {
-                                    anyhow::bail!(
-                                        "perry/thread: closure passed to `{}` must be synchronous — it is \
+                                method,
+                                first_outer,
+                            );
+                        }
+                        // #6185 Tier-1 containment: reject async work,
+                        // nested thread primitives, and reads of
+                        // heap-typed module globals inside the worker
+                        // body. Each is a cross-heap unsoundness: the
+                        // await loop drains process-global queues on
+                        // whatever thread runs it, and module globals
+                        // are process-wide slots read in place
+                        // (bypassing the capture deep-copy).
+                        let worker_is_async =
+                            *is_async || ctx.async_step_closures.contains(func_id);
+                        let hazard = if worker_is_async {
+                            Some(ThreadClosureHazard::AsyncClosure)
+                        } else {
+                            let hazardous_ids = hazardous_module_global_ids(
+                                ctx.module_globals,
+                                ctx.module_global_proven_types,
+                            );
+                            find_thread_hazard_in_body(
+                                body,
+                                &hazardous_ids,
+                                ctx.async_step_closures,
+                            )
+                        };
+                        match hazard {
+                            None => {}
+                            Some(
+                                ThreadClosureHazard::AsyncClosure | ThreadClosureHazard::Await,
+                            ) => {
+                                anyhow::bail!(
+                                    "perry/thread: closure passed to `{}` must be synchronous — it is \
                                          (or contains) an async closure or `await`. An `await` inside a \
                                          worker runs the process-wide completion/timer pump on the worker \
                                          thread: it can steal another thread's completion, fire foreign-heap \
@@ -391,25 +391,25 @@ pub(crate) fn lower_native_method_call(
                                          (use-after-free; issue #6185). Do the async work on the main thread \
                                          and pass plain data into the worker, or return a value from the \
                                          worker and `await` the {} result on the main thread instead.",
-                                        method,
-                                        method,
-                                    );
-                                }
-                                Some(ThreadClosureHazard::NestedThreadCall(inner)) => {
-                                    anyhow::bail!(
-                                        "perry/thread: `{}` may not be called inside a closure passed to \
+                                    method,
+                                    method,
+                                );
+                            }
+                            Some(ThreadClosureHazard::NestedThreadCall(inner)) => {
+                                anyhow::bail!(
+                                    "perry/thread: `{}` may not be called inside a closure passed to \
                                          `{}` — nested thread primitives make the worker pump the \
                                          process-global thread-completion queue, which can deserialize \
                                          another thread's result into the wrong arena (issue #6185). \
                                          Restructure so all `spawn`/`parallelMap`/`parallelFilter` calls \
                                          happen on the main thread.",
-                                        inner,
-                                        method,
-                                    );
-                                }
-                                Some(ThreadClosureHazard::ModuleGlobalAccess(id)) => {
-                                    anyhow::bail!(
-                                        "perry/thread: closure passed to `{}` accesses a module-scope \
+                                    inner,
+                                    method,
+                                );
+                            }
+                            Some(ThreadClosureHazard::ModuleGlobalAccess(id)) => {
+                                anyhow::bail!(
+                                    "perry/thread: closure passed to `{}` accesses a module-scope \
                                          variable (LocalId {}) whose value is a heap object (object, array, \
                                          function, Map/Set, class instance, ...). Module-level bindings are \
                                          process-wide slots read in place — they do NOT go through the \
@@ -421,39 +421,38 @@ pub(crate) fn lower_native_method_call(
                                          `const name = (...) => ...`. Primitive module globals (numbers, \
                                          strings, booleans) are unaffected. \
                                          See docs/src/threading/overview.md#no-shared-mutable-state.",
-                                        method,
-                                        id,
-                                    );
-                                }
+                                    method,
+                                    id,
+                                );
                             }
                         }
-                        // Named-function callback bypass: `function worker(n) { counter++; }
-                        // parallelMap(xs, worker)` is semantically identical to the inline-
-                        // closure form we check above, but we don't have the callee's HIR
-                        // body accessible from FnCtx (only `func_names: FuncId -> String`,
-                        // not the full function table). Bail with a helpful diagnostic
-                        // pointing the user at the inline-closure workaround. Pure
-                        // function workers work fine when wrapped (`(x) => worker(x)`);
-                        // this just closes the compile-time safety bypass that silently
-                        // let outer-writing named functions through.
-                        Expr::FuncRef(_) | Expr::LocalGet(_) | Expr::ExternFuncRef { .. } => {
-                            anyhow::bail!(
-                                "perry/thread: `{}` callback must be an inline arrow/closure, not a \
+                    }
+                    // Named-function callback bypass: `function worker(n) { counter++; }
+                    // parallelMap(xs, worker)` is semantically identical to the inline-
+                    // closure form we check above, but we don't have the callee's HIR
+                    // body accessible from FnCtx (only `func_names: FuncId -> String`,
+                    // not the full function table). Bail with a helpful diagnostic
+                    // pointing the user at the inline-closure workaround. Pure
+                    // function workers work fine when wrapped (`(x) => worker(x)`);
+                    // this just closes the compile-time safety bypass that silently
+                    // let outer-writing named functions through.
+                    Expr::FuncRef(_) | Expr::LocalGet(_) | Expr::ExternFuncRef { .. } => {
+                        anyhow::bail!(
+                            "perry/thread: `{}` callback must be an inline arrow/closure, not a \
                                  named function reference. Compile-time thread-safety analysis can only \
                                  inspect inline closures today; a named function could write to outer \
                                  variables which would be silently lost on the deep-copy worker boundary. \
                                  Workaround: wrap the named function in an inline closure — \
                                  `{}(xs, (x) => myFn(x))`. See docs/src/threading/overview.md#no-shared-mutable-state.",
-                                method,
-                                method,
-                            );
-                        }
-                        _ => {}
+                            method,
+                            method,
+                        );
                     }
+                    _ => {}
                 }
             }
-            return lower_native_module_dispatch(ctx, sig, None, args);
         }
+        return lower_native_module_dispatch(ctx, sig, None, args);
     }
 
     // #1002: native `util.format` / `util.formatWithOptions`. The HIR
@@ -518,46 +517,46 @@ pub(crate) fn lower_native_method_call(
     // generic `PropertyGet` call. Preserve the receiver and route through the
     // runtime's method dispatcher so per-instance streams, indentation, and
     // counters are used instead of the process-global console helpers.
-    if module == "console" && class_name == Some("Console") {
-        if let Some(recv) = object {
-            // #11789 sweep: the receiver is held across every argument, each
-            // of which is held across the ones after it.
-            let (recv_box, lowered_args, call_group) =
-                super::lower_operands_rooted(ctx, recv, args)?;
+    if module == "console"
+        && class_name == Some("Console")
+        && let Some(recv) = object
+    {
+        // #11789 sweep: the receiver is held across every argument, each
+        // of which is held across the ones after it.
+        let (recv_box, lowered_args, call_group) = super::lower_operands_rooted(ctx, recv, args)?;
 
-            let (args_ptr, args_len) = if lowered_args.is_empty() {
-                ("null".to_string(), "0".to_string())
-            } else {
-                let n = lowered_args.len();
-                let buf = ctx.func.alloca_entry_array(DOUBLE, n);
-                {
-                    let blk = ctx.block();
-                    for (i, value) in lowered_args.iter().enumerate() {
-                        let slot = blk.gep(DOUBLE, &buf, &[(I64, &i.to_string())]);
-                        blk.store(DOUBLE, value, &slot);
-                    }
+        let (args_ptr, args_len) = if lowered_args.is_empty() {
+            ("null".to_string(), "0".to_string())
+        } else {
+            let n = lowered_args.len();
+            let buf = ctx.func.alloca_entry_array(DOUBLE, n);
+            {
+                let blk = ctx.block();
+                for (i, value) in lowered_args.iter().enumerate() {
+                    let slot = blk.gep(DOUBLE, &buf, &[(I64, &i.to_string())]);
+                    blk.store(DOUBLE, value, &slot);
                 }
-                (buf, n.to_string())
-            };
+            }
+            (buf, n.to_string())
+        };
 
-            let method_idx = ctx.strings.intern(method);
-            let entry = ctx.strings.entry(method_idx);
-            let bytes_global = format!("@{}", entry.bytes_global);
-            let name_len = entry.byte_len.to_string();
-            let result = ctx.block().call(
-                DOUBLE,
-                "js_native_call_method",
-                &[
-                    (DOUBLE, &recv_box),
-                    (PTR, &bytes_global),
-                    (I64, &name_len),
-                    (PTR, &args_ptr),
-                    (I64, &args_len),
-                ],
-            );
-            call_group.release(ctx);
-            return Ok(result);
-        }
+        let method_idx = ctx.strings.intern(method);
+        let entry = ctx.strings.entry(method_idx);
+        let bytes_global = format!("@{}", entry.bytes_global);
+        let name_len = entry.byte_len.to_string();
+        let result = ctx.block().call(
+            DOUBLE,
+            "js_native_call_method",
+            &[
+                (DOUBLE, &recv_box),
+                (PTR, &bytes_global),
+                (I64, &name_len),
+                (PTR, &args_ptr),
+                (I64, &args_len),
+            ],
+        );
+        call_group.release(ctx);
+        return Ok(result);
     }
 
     // Receiver-less native method calls (e.g. plugin::setConfig(...)

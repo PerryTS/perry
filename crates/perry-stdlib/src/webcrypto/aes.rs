@@ -680,10 +680,10 @@ pub(super) unsafe fn extract_chacha20_poly1305_args(
         return None;
     }
     let iv = required_field_bytes(algo_bits.get_nanbox_u64(), b"iv", "AeadParams");
-    if let Some(tag_length) = object_field_number(algo_bits.get_nanbox_u64(), b"tagLength") {
-        if tag_length != 128 {
-            return None;
-        }
+    if let Some(tag_length) = object_field_number(algo_bits.get_nanbox_u64(), b"tagLength")
+        && tag_length != 128
+    {
+        return None;
     }
     let aad = object_field_bytes(algo_bits.get_nanbox_u64(), b"additionalData").unwrap_or_default();
     let key_addr = strip_ptr(key_bits.get_nanbox_u64());

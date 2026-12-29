@@ -37,15 +37,15 @@ fn preserve_builtin_constructor_value(
     argument: &ast::Expr,
     lowered: Expr,
 ) -> Expr {
-    if let Some(name) = global_builtin_constructor_name(ctx, argument) {
-        if matches!(&lowered, Expr::GlobalGet(0)) {
-            return Expr::PropertyGet {
-                byte_end: 0,
-                byte_offset: argument.span().lo.0,
-                object: Box::new(Expr::GlobalGet(0)),
-                property: name,
-            };
-        }
+    if let Some(name) = global_builtin_constructor_name(ctx, argument)
+        && matches!(&lowered, Expr::GlobalGet(0))
+    {
+        return Expr::PropertyGet {
+            byte_end: 0,
+            byte_offset: argument.span().lo.0,
+            object: Box::new(Expr::GlobalGet(0)),
+            property: name,
+        };
     }
     lowered
 }
@@ -65,9 +65,9 @@ pub(super) fn try_object_statics(
     if obj_name == "Object"
         && !ctx.shadows_unqualified_global("Object")
         && !super::super::call_has_spread_arg(call)
+        && let Some(method_name) = super::super::static_call_prop_name(&member.prop)
     {
-        if let Some(method_name) = super::super::static_call_prop_name(&member.prop) {
-            match method_name {
+        match method_name {
                 "keys" => {
                     let obj = args.first().cloned().unwrap_or(Expr::Undefined);
                     return Ok(Ok(Expr::ObjectKeys(Box::new(obj))));
@@ -399,7 +399,6 @@ pub(super) fn try_object_statics(
                 }
                 _ => {} // Fall through to generic handling
             }
-        }
     }
 
     Ok(Err(args))

@@ -111,19 +111,17 @@ pub fn try_lower_native_chain_method_call(
     if let Expr::PropertyGet {
         object, property, ..
     } = callee
+        && let Some(module) = native_receiver_module(object.as_ref())
+        && super::native_module_lookup(module, true, property, None).is_some()
     {
-        if let Some(module) = native_receiver_module(object.as_ref()) {
-            if super::native_module_lookup(module, true, property, None).is_some() {
-                return Ok(Some(super::lower_native_method_call(
-                    ctx,
-                    module,
-                    None,
-                    property,
-                    Some(object.as_ref()),
-                    args,
-                )?));
-            }
-        }
+        return Ok(Some(super::lower_native_method_call(
+            ctx,
+            module,
+            None,
+            property,
+            Some(object.as_ref()),
+            args,
+        )?));
     }
     Ok(None)
 }
@@ -499,30 +497,30 @@ pub fn try_lower_closure_typed_local_call(
                 .versioned_indexed_loop_facts
                 .last()
                 .map(|fact| fact.guard_mode.clone())
+                && callback_local_id == *id
+                && callback_arity == lowered_args.len()
             {
-                if callback_local_id == *id && callback_arity == lowered_args.len() {
-                    let context_bits = ctx.block().ptrtoint(&context, I64);
-                    let context_box = ctx.block().bitcast_i64_to_double(&context_bits);
-                    // The versioned-loop clone repurposes JS argument 0 for
-                    // the caller's deopt context (see `codegen/closure.rs`).
-                    let mut direct_args: Vec<String> = lowered_args.to_vec();
-                    direct_args[0] = context_box;
-                    // The exact clone marks the caller's counter for an
-                    // immediate side exit before any cold arm that can run
-                    // user code or collect. Hot returns cannot collect; cold
-                    // returns never observe caller-side cached heap handles.
-                    // An arrow (the versioned-loop clone admits only arrows):
-                    // lexical `this`, so the receiver parameter is unread.
-                    let value = crate::expr::body_call::emit_js_body_call_gc_leaf(
-                        ctx.block(),
-                        &target,
-                        &closure_handle,
-                        crate::expr::body_call::JS_THIS_UNDEFINED,
-                        &direct_args,
-                    );
-                    callee_group.release(ctx);
-                    return Ok(Some(value));
-                }
+                let context_bits = ctx.block().ptrtoint(&context, I64);
+                let context_box = ctx.block().bitcast_i64_to_double(&context_bits);
+                // The versioned-loop clone repurposes JS argument 0 for
+                // the caller's deopt context (see `codegen/closure.rs`).
+                let mut direct_args: Vec<String> = lowered_args.to_vec();
+                direct_args[0] = context_box;
+                // The exact clone marks the caller's counter for an
+                // immediate side exit before any cold arm that can run
+                // user code or collect. Hot returns cannot collect; cold
+                // returns never observe caller-side cached heap handles.
+                // An arrow (the versioned-loop clone admits only arrows):
+                // lexical `this`, so the receiver parameter is unread.
+                let value = crate::expr::body_call::emit_js_body_call_gc_leaf(
+                    ctx.block(),
+                    &target,
+                    &closure_handle,
+                    crate::expr::body_call::JS_THIS_UNDEFINED,
+                    &direct_args,
+                );
+                callee_group.release(ctx);
+                return Ok(Some(value));
             }
             if let Some(target) = ctx
                 .resolved_plain_callback_targets
@@ -590,7 +588,7 @@ pub fn try_lower_closure_typed_local_call(
                     .unwrap_or(lowered_args.len());
                 if direct_closure_body(ctx, *id, lowered_args.len()).is_some() {
                     let closure_fn =
-                        crate::symbol_names::closure(&ctx.strings.module_prefix(), func_id);
+                        crate::symbol_names::closure(ctx.strings.module_prefix(), func_id);
                     let site_id = emit_typed_feedback_register_site(
                         ctx,
                         TypedFeedbackKind::ClosureCall,
@@ -847,8 +845,8 @@ pub(crate) fn emit_known_closure_body_call(
         .cloned()
         .unwrap_or_default();
     if let Some(typed_param_reps) = typed_f64_param_reps {
-        let typed_fn = crate::codegen::typed_f64_closure_name(&closure_fn);
-        let generic_closure_fn = crate::codegen::generic_closure_body_name(&closure_fn);
+        let typed_fn = crate::codegen::typed_f64_closure_name(closure_fn);
+        let generic_closure_fn = crate::codegen::generic_closure_body_name(closure_fn);
         // The body's entry contract, the tiers its public entry runs
         // (`codegen::typed_entry::emit_tiered_entry_dispatch`), here at the
         // call: tier 1 admits an ordered double as it is (one compare);
@@ -861,7 +859,7 @@ pub(crate) fn emit_known_closure_body_call(
             .collect();
         let capture_guard = crate::codegen::emit_typed_capture_guard(
             ctx.block(),
-            &closure_handle,
+            closure_handle,
             &typed_capture_reps,
         );
         let and_all = |blk: &mut crate::block::LlBlock, parts: Vec<String>| -> Option<String> {
@@ -926,7 +924,7 @@ pub(crate) fn emit_known_closure_body_call(
         }
         let mut typed_args: Vec<(crate::types::LlvmType, &str)> =
             Vec::with_capacity(typed_args_storage.len() + 1);
-        typed_args.push((I64, &closure_handle));
+        typed_args.push((I64, closure_handle));
         typed_args.extend(
             typed_args_storage
                 .iter()
@@ -943,9 +941,9 @@ pub(crate) fn emit_known_closure_body_call(
         let generic_value = crate::expr::body_call::emit_js_body_call(
             ctx.block(),
             crate::expr::body_call::JsBody::Symbol(&generic_closure_fn),
-            &closure_handle,
+            closure_handle,
             direct_this_bits,
-            &lowered_args,
+            lowered_args,
         );
         let after_generic = ctx.block().label.clone();
         if !ctx.block().is_terminated() {
@@ -979,8 +977,8 @@ pub(crate) fn emit_known_closure_body_call(
         );
         result
     } else if let Some(typed_param_reps) = typed_i32_param_reps {
-        let typed_fn = crate::codegen::typed_i32_closure_name(&closure_fn);
-        let generic_closure_fn = crate::codegen::generic_closure_body_name(&closure_fn);
+        let typed_fn = crate::codegen::typed_i32_closure_name(closure_fn);
+        let generic_closure_fn = crate::codegen::generic_closure_body_name(closure_fn);
         let mut typed_guard: Option<String> = None;
         for (value, rep) in lowered_args.iter().zip(typed_param_reps.iter()) {
             let ok = crate::codegen::emit_typed_arg_guard(ctx.block(), *rep, value);
@@ -991,7 +989,7 @@ pub(crate) fn emit_known_closure_body_call(
         }
         if let Some(capture_guard) = crate::codegen::emit_typed_capture_guard(
             ctx.block(),
-            &closure_handle,
+            closure_handle,
             &typed_capture_reps,
         ) {
             typed_guard = Some(match typed_guard {
@@ -1024,7 +1022,7 @@ pub(crate) fn emit_known_closure_body_call(
         }
         let mut typed_args: Vec<(crate::types::LlvmType, &str)> =
             Vec::with_capacity(typed_args_storage.len() + 1);
-        typed_args.push((I64, &closure_handle));
+        typed_args.push((I64, closure_handle));
         typed_args.extend(
             typed_args_storage
                 .iter()
@@ -1042,9 +1040,9 @@ pub(crate) fn emit_known_closure_body_call(
         let generic_value = crate::expr::body_call::emit_js_body_call(
             ctx.block(),
             crate::expr::body_call::JsBody::Symbol(&generic_closure_fn),
-            &closure_handle,
+            closure_handle,
             direct_this_bits,
-            &lowered_args,
+            lowered_args,
         );
         let after_generic = ctx.block().label.clone();
         if !ctx.block().is_terminated() {
@@ -1079,8 +1077,8 @@ pub(crate) fn emit_known_closure_body_call(
         );
         result
     } else if let Some(typed_param_reps) = typed_string_param_reps {
-        let typed_fn = crate::codegen::typed_string_closure_name(&closure_fn);
-        let generic_closure_fn = crate::codegen::generic_closure_body_name(&closure_fn);
+        let typed_fn = crate::codegen::typed_string_closure_name(closure_fn);
+        let generic_closure_fn = crate::codegen::generic_closure_body_name(closure_fn);
         let mut typed_guard: Option<String> = None;
         for (value, rep) in lowered_args.iter().zip(typed_param_reps.iter()) {
             let ok = crate::codegen::emit_typed_arg_guard(ctx.block(), *rep, value);
@@ -1091,7 +1089,7 @@ pub(crate) fn emit_known_closure_body_call(
         }
         if let Some(capture_guard) = crate::codegen::emit_typed_capture_guard(
             ctx.block(),
-            &closure_handle,
+            closure_handle,
             &typed_capture_reps,
         ) {
             typed_guard = Some(match typed_guard {
@@ -1124,7 +1122,7 @@ pub(crate) fn emit_known_closure_body_call(
         }
         let mut typed_args: Vec<(crate::types::LlvmType, &str)> =
             Vec::with_capacity(typed_args_storage.len() + 1);
-        typed_args.push((I64, &closure_handle));
+        typed_args.push((I64, closure_handle));
         typed_args.extend(
             typed_args_storage
                 .iter()
@@ -1144,9 +1142,9 @@ pub(crate) fn emit_known_closure_body_call(
         let generic_value = crate::expr::body_call::emit_js_body_call(
             ctx.block(),
             crate::expr::body_call::JsBody::Symbol(&generic_closure_fn),
-            &closure_handle,
+            closure_handle,
             direct_this_bits,
-            &lowered_args,
+            lowered_args,
         );
         let after_generic = ctx.block().label.clone();
         if !ctx.block().is_terminated() {
@@ -1181,8 +1179,8 @@ pub(crate) fn emit_known_closure_body_call(
         );
         result
     } else if let Some(typed_param_reps) = typed_i1_param_reps {
-        let typed_fn = crate::codegen::typed_i1_closure_name(&closure_fn);
-        let generic_closure_fn = crate::codegen::generic_closure_body_name(&closure_fn);
+        let typed_fn = crate::codegen::typed_i1_closure_name(closure_fn);
+        let generic_closure_fn = crate::codegen::generic_closure_body_name(closure_fn);
         let mut typed_guard: Option<String> = None;
         for (value, rep) in lowered_args.iter().zip(typed_param_reps.iter()) {
             let ok = crate::codegen::emit_typed_arg_guard(ctx.block(), *rep, value.as_str());
@@ -1193,7 +1191,7 @@ pub(crate) fn emit_known_closure_body_call(
         }
         if let Some(capture_guard) = crate::codegen::emit_typed_capture_guard(
             ctx.block(),
-            &closure_handle,
+            closure_handle,
             &typed_capture_reps,
         ) {
             typed_guard = Some(match typed_guard {
@@ -1226,7 +1224,7 @@ pub(crate) fn emit_known_closure_body_call(
         }
         let mut typed_args: Vec<(crate::types::LlvmType, &str)> =
             Vec::with_capacity(typed_args_storage.len() + 1);
-        typed_args.push((I64, &closure_handle));
+        typed_args.push((I64, closure_handle));
         typed_args.extend(
             typed_args_storage
                 .iter()
@@ -1245,9 +1243,9 @@ pub(crate) fn emit_known_closure_body_call(
         let generic_value = crate::expr::body_call::emit_js_body_call(
             ctx.block(),
             crate::expr::body_call::JsBody::Symbol(&generic_closure_fn),
-            &closure_handle,
+            closure_handle,
             direct_this_bits,
-            &lowered_args,
+            lowered_args,
         );
         let after_generic = ctx.block().label.clone();
         if !ctx.block().is_terminated() {
@@ -1293,10 +1291,10 @@ pub(crate) fn emit_known_closure_body_call(
     } else {
         crate::expr::body_call::emit_js_body_call(
             ctx.block(),
-            crate::expr::body_call::JsBody::Symbol(&closure_fn),
-            &closure_handle,
+            crate::expr::body_call::JsBody::Symbol(closure_fn),
+            closure_handle,
             direct_this_bits,
-            &lowered_args,
+            lowered_args,
         )
     }
 }

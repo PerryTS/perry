@@ -438,10 +438,10 @@ unsafe fn ecdh_call(handle: i64, method: &str, args: &[f64]) -> Result<EcdhResul
         }
         "computeSecret" | "dhComputeSecret" => {
             let bytes = ecdh_key_arg(args, 0, 1)?;
-            if let Some(private) = keys.private.as_deref() {
-                if curve.public_point(private) != keys.public {
-                    return Err(EcdhError::KeyPair);
-                }
+            if let Some(private) = keys.private.as_deref()
+                && curve.public_point(private) != keys.public
+            {
+                return Err(EcdhError::KeyPair);
             }
             let peer = curve.parse_point(&bytes).ok_or(EcdhError::PeerKey)?;
             // No key, or a peer at infinity.

@@ -15,24 +15,23 @@ pub(super) fn try_proxy_call(
     args: Vec<Expr>,
     has_spread: bool,
 ) -> Result<Expr, Vec<Expr>> {
-    if !has_spread {
-        if let ast::Callee::Expr(callee_expr) = &call.callee {
-            if let ast::Expr::Ident(ident) = callee_expr.as_ref() {
-                let name = ident.sym.to_string();
-                if ctx.is_proxy_local(&name) {
-                    if let Some(id) = ctx.lookup_local(&name) {
-                        return Ok(Expr::ProxyApply {
-                            proxy: Box::new(Expr::LocalGet(id)),
-                            args,
-                        });
-                    }
-                }
-                if let Some(proxy_name) = ctx.proxy_revoke_locals.get(&name).cloned() {
-                    if let Some(id) = ctx.lookup_local(&proxy_name) {
-                        return Ok(Expr::ProxyRevoke(Box::new(Expr::LocalGet(id))));
-                    }
-                }
-            }
+    if !has_spread
+        && let ast::Callee::Expr(callee_expr) = &call.callee
+        && let ast::Expr::Ident(ident) = callee_expr.as_ref()
+    {
+        let name = ident.sym.to_string();
+        if ctx.is_proxy_local(&name)
+            && let Some(id) = ctx.lookup_local(&name)
+        {
+            return Ok(Expr::ProxyApply {
+                proxy: Box::new(Expr::LocalGet(id)),
+                args,
+            });
+        }
+        if let Some(proxy_name) = ctx.proxy_revoke_locals.get(&name).cloned()
+            && let Some(id) = ctx.lookup_local(&proxy_name)
+        {
+            return Ok(Expr::ProxyRevoke(Box::new(Expr::LocalGet(id))));
         }
     }
     Err(args)
@@ -65,32 +64,31 @@ pub(super) fn try_object_static_alias_call(
     args: Vec<Expr>,
     has_spread: bool,
 ) -> Result<Expr, Vec<Expr>> {
-    if !has_spread {
-        if let ast::Callee::Expr(callee_expr) = &call.callee {
-            if let ast::Expr::Ident(ident) = callee_expr.as_ref() {
-                let name = ident.sym.to_string();
-                if let Some(id) = ctx.lookup_local(&name) {
-                    if let Some(method) = ctx.object_static_method_aliases.get(&id) {
-                        let byte_offset = crate::lower::call_token(call);
-                        let access = if let Some(method) = method.strip_prefix("Response.") {
-                            Expr::NativeMethodCall {
-                                byte_offset,
-                                module: "fetch".to_string(),
-                                class_name: None,
-                                object: None,
-                                method: method.to_string(),
-                                args,
-                            }
-                        } else if method == "Array.isArray" {
-                            let value = args.first().cloned().unwrap_or(Expr::Undefined);
-                            Expr::ArrayIsArray(Box::new(value))
-                        } else {
-                            build_object_static_method_call(method, args)
-                        };
-                        return Ok(ctx.guard_builtin_alias(id, &name, access, byte_offset));
-                    }
+    if !has_spread
+        && let ast::Callee::Expr(callee_expr) = &call.callee
+        && let ast::Expr::Ident(ident) = callee_expr.as_ref()
+    {
+        let name = ident.sym.to_string();
+        if let Some(id) = ctx.lookup_local(&name)
+            && let Some(method) = ctx.object_static_method_aliases.get(&id)
+        {
+            let byte_offset = crate::lower::call_token(call);
+            let access = if let Some(method) = method.strip_prefix("Response.") {
+                Expr::NativeMethodCall {
+                    byte_offset,
+                    module: "fetch".to_string(),
+                    class_name: None,
+                    object: None,
+                    method: method.to_string(),
+                    args,
                 }
-            }
+            } else if method == "Array.isArray" {
+                let value = args.first().cloned().unwrap_or(Expr::Undefined);
+                Expr::ArrayIsArray(Box::new(value))
+            } else {
+                build_object_static_method_call(method, args)
+            };
+            return Ok(ctx.guard_builtin_alias(id, &name, access, byte_offset));
         }
     }
     Err(args)
@@ -108,20 +106,19 @@ pub(super) fn try_array_static_alias_call(
     args: Vec<Expr>,
     has_spread: bool,
 ) -> Result<Expr, Vec<Expr>> {
-    if !has_spread {
-        if let ast::Callee::Expr(callee_expr) = &call.callee {
-            if let ast::Expr::Ident(ident) = callee_expr.as_ref() {
-                let name = ident.sym.to_string();
-                if let Some(id) = ctx.lookup_local(&name) {
-                    if matches!(
-                        ctx.array_static_method_aliases.get(&id).map(String::as_str),
-                        Some("isArray")
-                    ) {
-                        let value = args.first().cloned().unwrap_or(Expr::Undefined);
-                        return Ok(Expr::ArrayIsArray(Box::new(value)));
-                    }
-                }
-            }
+    if !has_spread
+        && let ast::Callee::Expr(callee_expr) = &call.callee
+        && let ast::Expr::Ident(ident) = callee_expr.as_ref()
+    {
+        let name = ident.sym.to_string();
+        if let Some(id) = ctx.lookup_local(&name)
+            && matches!(
+                ctx.array_static_method_aliases.get(&id).map(String::as_str),
+                Some("isArray")
+            )
+        {
+            let value = args.first().cloned().unwrap_or(Expr::Undefined);
+            return Ok(Expr::ArrayIsArray(Box::new(value)));
         }
     }
     Err(args)

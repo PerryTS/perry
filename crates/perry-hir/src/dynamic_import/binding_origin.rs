@@ -159,20 +159,20 @@ where
     } else {
         None
     };
-    if let Some((source, kind)) = import {
-        if lookup(&source).is_some() {
-            return match kind {
-                ImportBindingKind::Value(imported) => {
-                    resolve_exported_binding(&source, &imported, true, lookup, seen)
-                }
-                ImportBindingKind::Namespace(deferred) => Some(BindingOrigin {
-                    source_module: source.clone(),
-                    source_local: String::new(),
-                    namespace_of: Some(source),
-                    namespace_deferred: deferred,
-                }),
-            };
-        }
+    if let Some((source, kind)) = import
+        && lookup(&source).is_some()
+    {
+        return match kind {
+            ImportBindingKind::Value(imported) => {
+                resolve_exported_binding(&source, &imported, true, lookup, seen)
+            }
+            ImportBindingKind::Namespace(deferred) => Some(BindingOrigin {
+                source_module: source.clone(),
+                source_local: String::new(),
+                namespace_of: Some(source),
+                namespace_deferred: deferred,
+            }),
+        };
     }
 
     // `const _null = ...; export { _null as null }` maps the export name back
@@ -183,10 +183,10 @@ where
             local: source,
             exported,
         } = export
+            && exported == local
+            && source != local
         {
-            if exported == local && source != local {
-                return resolve_exported_binding(module_name, source, false, lookup, seen);
-            }
+            return resolve_exported_binding(module_name, source, false, lookup, seen);
         }
     }
 

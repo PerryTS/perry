@@ -179,12 +179,12 @@ fn test_compose_project_name_scopes_volumes_networks_and_labels() {
 
         let state = backend.state.lock().unwrap();
         assert!(
-            state.volumes.contains(&"myproj_data".to_string()),
+            state.volumes.iter().any(|i: &String| i == "myproj_data"),
             "volume must be project-scoped as myproj_data; got {:?}",
             state.volumes
         );
         assert!(
-            state.networks.contains(&"myproj_appnet".to_string()),
+            state.networks.iter().any(|i: &String| i == "myproj_appnet"),
             "network must be project-scoped as myproj_appnet; got {:?}",
             state.networks
         );

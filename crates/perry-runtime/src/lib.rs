@@ -837,10 +837,10 @@ pub(crate) mod stdlib_pump {
     /// point runs (e.g. `js_node_http_create_server`).
     #[unsafe(no_mangle)]
     pub extern "C" fn js_register_aux_pump(f: extern "C" fn() -> i32) {
-        if let Ok(mut pumps) = AUX_PUMPS.lock() {
-            if !pumps.contains(&f) {
-                pumps.push(f);
-            }
+        if let Ok(mut pumps) = AUX_PUMPS.lock()
+            && !pumps.contains(&f)
+        {
+            pumps.push(f);
         }
     }
 
@@ -858,10 +858,10 @@ pub(crate) mod stdlib_pump {
     #[unsafe(no_mangle)]
     pub extern "C" fn js_register_agent_aux_pump(f: extern "C" fn() -> i32) {
         js_register_aux_pump(f);
-        if let Ok(mut pumps) = AUX_AGENT_PUMPS.lock() {
-            if !pumps.contains(&f) {
-                pumps.push(f);
-            }
+        if let Ok(mut pumps) = AUX_AGENT_PUMPS.lock()
+            && !pumps.contains(&f)
+        {
+            pumps.push(f);
         }
     }
 
@@ -886,10 +886,10 @@ pub(crate) mod stdlib_pump {
     /// pointer.
     #[unsafe(no_mangle)]
     pub extern "C" fn js_register_aux_tick_begin(f: extern "C" fn()) {
-        if let Ok(mut hooks) = AUX_TICK_BEGIN_HOOKS.lock() {
-            if !hooks.contains(&f) {
-                hooks.push(f);
-            }
+        if let Ok(mut hooks) = AUX_TICK_BEGIN_HOOKS.lock()
+            && !hooks.contains(&f)
+        {
+            hooks.push(f);
         }
     }
 
@@ -927,11 +927,11 @@ pub(crate) mod stdlib_pump {
     /// ext crate reports live handles (e.g. a listening HTTP server).
     #[unsafe(no_mangle)]
     pub extern "C" fn js_register_aux_has_active(f: extern "C" fn() -> i32) {
-        if let Ok(mut fns) = AUX_HAS_ACTIVE.lock() {
-            if !fns.contains(&f) {
-                fns.push(f);
-                AUX_HAS_ACTIVE_LEN.store(fns.len(), Ordering::Release);
-            }
+        if let Ok(mut fns) = AUX_HAS_ACTIVE.lock()
+            && !fns.contains(&f)
+        {
+            fns.push(f);
+            AUX_HAS_ACTIVE_LEN.store(fns.len(), Ordering::Release);
         }
     }
 

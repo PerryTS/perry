@@ -46,9 +46,9 @@ fn two_level_hits_load_live_data_and_fail_on_shadowing() {
         let top = plain(b"value", 7.0);
         let mid = inherited(top);
         let recv = inherited(mid);
-        let mut memo = ReadSiteMemo::EMPTY;
+        let memo = ReadSiteMemo::EMPTY;
         assert_eq!(
-            data(prime(dir, recv, STRING_TAG | key as u64, hash, &mut memo)),
+            data(prime(dir, recv, STRING_TAG | key as u64, hash, &memo)),
             7.0f64.to_bits()
         );
         assert_eq!(
@@ -95,13 +95,13 @@ fn accessor_hits_reload_the_holder_pair() {
         );
         let recv = inherited(proto);
         let key = atom(b"value");
-        let mut memo = ReadSiteMemo::EMPTY;
+        let memo = ReadSiteMemo::EMPTY;
         let found = prime(
             dir,
             recv,
             STRING_TAG | key as u64,
             crate::string::property_atom_hash(key),
-            &mut memo,
+            &memo,
         );
         assert_eq!(raw_getter(found), first as *const () as usize);
         assert_eq!(
@@ -142,13 +142,13 @@ fn a_different_receiver_with_the_same_shape_reads_its_own_slot() {
         let two = plain(b"value", 2.0);
         assert_eq!((*one).parent_class_id, (*two).parent_class_id);
         let key = atom(b"value");
-        let mut memo = ReadSiteMemo::EMPTY;
+        let memo = ReadSiteMemo::EMPTY;
         prime(
             dir,
             one,
             STRING_TAG | key as u64,
             crate::string::property_atom_hash(key),
-            &mut memo,
+            &memo,
         )
         .unwrap();
         assert_eq!(data(lookup(dir, two, &memo)), 2.0f64.to_bits());
@@ -293,12 +293,12 @@ fn an_own_hole_reads_live_presence_before_using_its_tail() {
             7.0,
             "the fixture must have ordinary inherited Get semantics"
         );
-        let mut memo = ReadSiteMemo::EMPTY;
+        let memo = ReadSiteMemo::EMPTY;
         assert!(
             ordinary_word(recv).is_some(),
             "the fresh fixture must be memo-admissible"
         );
-        let primed = prime(dir, recv, word, hash, &mut memo);
+        let primed = prime(dir, recv, word, hash, &memo);
         assert!(
             primed.is_some(),
             "the optional slot must retain its prototype tail"
@@ -335,23 +335,20 @@ fn a_decline_is_a_shape_checked_answer_that_never_displaces_a_proof() {
         let b = plain(b"other", 2.0);
         crate::object::js_object_set_field_by_name(b, atom(b"more"), 3.0);
         assert_ne!((*a).parent_class_id, (*b).parent_class_id);
-        let mut memo = ReadSiteMemo::EMPTY;
-        decline(b, &mut memo);
+        let memo = ReadSiteMemo::EMPTY;
+        decline(b, &memo);
         assert!(declined(b, &memo));
         assert!(!declined(a, &memo), "the decline names b's shape only");
         assert!(lookup(dir, b, &memo).is_none());
         assert!(
-            collect(dir, b, word, hash, &mut memo).is_none(),
+            collect(dir, b, word, hash, &memo).is_none(),
             "a declined shape is not derived again"
         );
         assert!(declined(b, &memo));
         // A receiver of another shape still derives, replacing the decline.
-        assert_eq!(
-            data(collect(dir, a, word, hash, &mut memo)),
-            1.0f64.to_bits()
-        );
+        assert_eq!(data(collect(dir, a, word, hash, &memo)), 1.0f64.to_bits());
         let proof = memo.snapshot();
-        decline(b, &mut memo);
+        decline(b, &memo);
         assert_eq!(memo.snapshot(), proof, "a decline never displaces a proof");
         assert_eq!(data(lookup(dir, a, &memo)), 1.0f64.to_bits());
     }

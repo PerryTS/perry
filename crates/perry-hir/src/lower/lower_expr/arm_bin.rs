@@ -57,15 +57,13 @@ pub(crate) fn lower_bin_expr(ctx: &mut LoweringContext, bin: &ast::BinExpr) -> R
         // brand directly at the shared lowering point.
         if matches!(bin.right.as_ref(), ast::Expr::Ident(ident)
             if matches!(ctx.lookup_native_module(ident.sym.as_ref()), Some(("events", Some("EventEmitter")))))
+            && let ast::Expr::Ident(session) = bin.left.as_ref()
+            && matches!(
+                ctx.lookup_native_instance(session.sym.as_ref()),
+                Some(("inspector", "Session"))
+            )
         {
-            if let ast::Expr::Ident(session) = bin.left.as_ref() {
-                if matches!(
-                    ctx.lookup_native_instance(session.sym.as_ref()),
-                    Some(("inspector", "Session"))
-                ) {
-                    return Ok(Expr::Bool(true));
-                }
-            }
+            return Ok(Expr::Bool(true));
         }
         let expr = Box::new(lower_expr(ctx, &bin.left)?);
         // Right side can be an identifier (ClassName) or member expression (Module.ClassName)
@@ -237,13 +235,14 @@ pub(crate) fn lower_bin_expr(ctx: &mut LoweringContext, bin: &ast::BinExpr) -> R
             // point (#6728), and `utf16_len` / `isWellFormed` depend on that.
             // Rather than restate those rules here, non-ASCII literals keep
             // the runtime path they have today.
-            if let (Expr::String(l), Expr::String(r)) = (left.as_ref(), right.as_ref()) {
-                if l.is_ascii() && r.is_ascii() {
-                    let mut folded = String::with_capacity(l.len() + r.len());
-                    folded.push_str(l);
-                    folded.push_str(r);
-                    return Ok(Expr::String(folded));
-                }
+            if let (Expr::String(l), Expr::String(r)) = (left.as_ref(), right.as_ref())
+                && l.is_ascii()
+                && r.is_ascii()
+            {
+                let mut folded = String::with_capacity(l.len() + r.len());
+                folded.push_str(l);
+                folded.push_str(r);
+                return Ok(Expr::String(folded));
             }
             Ok(Expr::Binary {
                 byte_offset: bin.span.lo.0,

@@ -85,14 +85,12 @@ pub extern "C" fn js_array_field_head_store(holder: f64, key: f64, head: f64) {
         let described = flags & crate::gc::OBJ_FLAG_HAS_DESCRIPTORS != 0;
         // A class instance's declared field: its layout names the slot, read
         // and stored with nothing between that could change either.
-        if !described {
-            if let Some(slot) = super::layout_desc::family_overwrite_slot(object, bytes) {
-                let held = super::js_object_get_field(object, slot);
-                if forwards_to(f64::from_bits(held.bits()), head) {
-                    super::store_object_field_slot(object, slot as usize, head.to_bits());
-                }
-                return;
+        if !described && let Some(slot) = super::layout_desc::family_overwrite_slot(object, bytes) {
+            let held = super::js_object_get_field(object, slot);
+            if forwards_to(f64::from_bits(held.bits()), head) {
+                super::store_object_field_slot(object, slot as usize, head.to_bits());
             }
+            return;
         }
         let held = super::own_data_field_by_name(object, name);
         if held.is_some_and(|held| forwards_to(f64::from_bits(held.bits()), head))

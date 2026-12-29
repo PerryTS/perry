@@ -151,10 +151,10 @@ impl<R: AsyncRead + Unpin> ReadMessage<R> {
             // time spent waiting for a guest to consume a full bounded queue.
             match self.next(io, None, between).await? {
                 OwnedEvent::Data(bytes) => {
-                    if let Err(error) = output.push(bytes).await {
-                        if !discard_closed || !output.consumer_closed() {
-                            return Err(error);
-                        }
+                    if let Err(error) = output.push(bytes).await
+                        && (!discard_closed || !output.consumer_closed())
+                    {
+                        return Err(error);
                     }
                 }
                 OwnedEvent::Trailers(fields_) => trailers = Some(fields(fields_, self.context)?),

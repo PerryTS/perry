@@ -11,12 +11,12 @@ fn extract_ffi_symbols(source: &str) -> HashSet<String> {
     for line in source.lines() {
         let trimmed = line.trim();
         // Match: pub extern "C" fn perry_...(
-        if let Some(rest) = trimmed.strip_prefix("pub extern \"C\" fn ") {
-            if let Some(paren) = rest.find('(') {
-                let name = &rest[..paren];
-                if name.starts_with("perry_ui_") || name.starts_with("perry_system_") {
-                    symbols.insert(name.to_string());
-                }
+        if let Some(rest) = trimmed.strip_prefix("pub extern \"C\" fn ")
+            && let Some(paren) = rest.find('(')
+        {
+            let name = &rest[..paren];
+            if name.starts_with("perry_ui_") || name.starts_with("perry_system_") {
+                symbols.insert(name.to_string());
             }
         }
     }

@@ -125,9 +125,9 @@ pub(crate) fn enter_let(ctx: &mut FnCtx<'_>, id: u32, init: Option<&Expr>) -> Lo
 fn stores(ctx: &FnCtx<'_>, parent: &Expr, child: &Expr) -> bool {
     let is = |e: &Expr| std::ptr::eq(e, child);
     match parent {
-        Expr::GlobalSet(_, v) => is(&**v),
-        Expr::LocalSet(id, v) => ctx.module_globals.contains_key(id) && is(&**v),
-        Expr::PropertySet { value, .. } | Expr::IndexSet { value, .. } => is(&**value),
+        Expr::GlobalSet(_, v) => is(v),
+        Expr::LocalSet(id, v) => ctx.module_globals.contains_key(id) && is(v),
+        Expr::PropertySet { value, .. } | Expr::IndexSet { value, .. } => is(value),
         Expr::Object(fields) => fields.iter().any(|(_, v)| is(v)),
         // A plain object literal lowers to `new __AnonShape_*(values...)`:
         // the literal shape has no constructor, its values are its fields.
@@ -137,9 +137,9 @@ fn stores(ctx: &FnCtx<'_>, parent: &Expr, child: &Expr) -> bool {
             ctx.classes
                 .get(class_name)
                 .is_some_and(|c| c.is_literal_shape())
-                && args.iter().any(|a| is(a))
+                && args.iter().any(&is)
         }
-        Expr::Array(elems, _) => elems.iter().any(|e| is(e)),
+        Expr::Array(elems, _) => elems.iter().any(is),
         _ => false,
     }
 }

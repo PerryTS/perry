@@ -334,10 +334,10 @@ impl PathModuleState {
                 guard,
             } => {
                 let number = number as usize;
-                if let Some(&record) = self.guarded.get(number) {
-                    if record != NO_RECORD {
-                        return Some(record);
-                    }
+                if let Some(&record) = self.guarded.get(number)
+                    && record != NO_RECORD
+                {
+                    return Some(record);
                 }
                 if create == Create::No {
                     return None;
@@ -809,10 +809,10 @@ impl PathModuleRegistry {
         };
         let mut found = Vec::new();
         for (record, entry) in state.records.iter().enumerate() {
-            if let (true, Some(exports)) = (unfinished(entry), entry.exports) {
-                if let Some(path) = state.path_of(record as u32) {
-                    found.push((path, exports));
-                }
+            if let (true, Some(exports)) = (unfinished(entry), entry.exports)
+                && let Some(path) = state.path_of(record as u32)
+            {
+                found.push((path, exports));
             }
         }
         found

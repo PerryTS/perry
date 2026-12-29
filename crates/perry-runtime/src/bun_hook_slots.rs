@@ -14,9 +14,7 @@ pub(crate) fn js_bun_stderr() -> f64 {
 }
 static DECORATE_BUN_PLUGIN: Hook<fn(f64) -> f64> = Hook::empty();
 pub(crate) fn decorate_bun_plugin(value: f64) -> f64 {
-    DECORATE_BUN_PLUGIN
-        .get()
-        .map_or_else(|| value, |run| run(value))
+    DECORATE_BUN_PLUGIN.get().map_or(value, |run| run(value))
 }
 fn undefined() -> f64 {
     f64::from_bits(crate::value::TAG_UNDEFINED)

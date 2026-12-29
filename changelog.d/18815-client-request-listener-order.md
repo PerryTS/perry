@@ -1,0 +1,1 @@
+The callback of `http.request(options, callback)` is an entry of the request's `'response'` listeners: a listener put before it runs first, and `listeners()`, `rawListeners()`, `listenerCount()` and `removeListener()` see it. Listeners of a `ClientRequest` have the request as `this`. A `once` wrapper from `rawListeners()` fires at most once.

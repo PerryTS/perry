@@ -151,6 +151,17 @@ pub(crate) fn jsvalue_string_content(value: f64) -> Option<String> {
         Some(crate::util_usv::printable_text(bytes).into_owned())
     }
 }
+
+/// The WTF-8 bytes of a string-shaped JSValue, lone surrogates kept, for the
+/// inspect quoting that escapes them.
+pub(crate) fn jsvalue_string_wtf8(value: f64) -> Option<Vec<u8>> {
+    let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    let (ptr, len) = crate::string::str_bytes_from_jsvalue(value, &mut scratch)?;
+    if ptr.is_null() {
+        return Some(Vec::new());
+    }
+    Some(unsafe { std::slice::from_raw_parts(ptr, len as usize) }.to_vec())
+}
 /// Format a BigInt JSValue as its Node literal form (digits + `n`),
 /// e.g. `5n`, `-12345678901234567890n`. Returns `"0n"` on a null ptr
 /// rather than panicking so the formatter stays infallible.
@@ -835,14 +846,14 @@ unsafe fn format_object_value(
 ) -> String {
     // The object's `[util.inspect.custom]` hook replaces its text, before the
     // back-edge check and the depth cap as in Node.
-    if inspect_settings().custom_inspect {
-        if let Some(hook) = inspect_custom_hook(&mut obj_ptr) {
-            let mut object = crate::value::js_nanbox_pointer(obj_ptr as i64);
-            if let Some(text) = run_inspect_custom_hook(hook, None, &mut object, depth) {
-                return text;
-            }
-            obj_ptr = crate::value::js_nanbox_get_pointer(object) as *const _;
+    if inspect_settings().custom_inspect
+        && let Some(hook) = inspect_custom_hook(&mut obj_ptr)
+    {
+        let mut object = crate::value::js_nanbox_pointer(obj_ptr as i64);
+        if let Some(text) = run_inspect_custom_hook(hook, None, &mut object, depth) {
+            return text;
         }
+        obj_ptr = crate::value::js_nanbox_get_pointer(object) as *const _;
     }
     format_object_without_hook(obj_ptr, depth)
 }
@@ -862,10 +873,10 @@ unsafe fn format_object_without_hook(
     if let Err(back_edge) = circular::enter(obj_ptr as usize) {
         return back_edge;
     }
-    if depth > inspect_settings().depth {
-        if let Some(text) = boxed_primitives::boxed_primitive_past_depth(obj_ptr) {
-            return circular::finish(text);
-        }
+    if depth > inspect_settings().depth
+        && let Some(text) = boxed_primitives::boxed_primitive_past_depth(obj_ptr)
+    {
+        return circular::finish(text);
     }
     circular::finish(format_object_as_json(obj_ptr, depth))
 }
@@ -1348,10 +1359,11 @@ unsafe fn format_object_as_json(
             body
         };
     }
-    if inspect_settings().custom_inspect && !past_depth {
-        if let Some(body) = format_abort_object(obj_ptr as *mut crate::object::ObjectHeader) {
-            return body;
-        }
+    if inspect_settings().custom_inspect
+        && !past_depth
+        && let Some(body) = format_abort_object(obj_ptr as *mut crate::object::ObjectHeader)
+    {
+        return body;
     }
 
     let boxed_base = boxed_primitives::boxed_primitive_base_for_object(obj_ptr);
@@ -1503,12 +1515,11 @@ unsafe fn format_object_as_json(
 
         // Hide a boxed String's character index properties (`"0".."len-1"`):
         // they are rendered by the `[String: '…']` base, not the body.
-        if let Some(char_count) = boxed_string_char_count {
-            if let Ok(idx) = key_str.parse::<usize>() {
-                if idx < char_count {
-                    continue;
-                }
-            }
+        if let Some(char_count) = boxed_string_char_count
+            && let Ok(idx) = key_str.parse::<usize>()
+            && idx < char_count
+        {
+            continue;
         }
 
         // `String` exotic objects always have a non-enumerable own `length`.
@@ -1569,21 +1580,21 @@ unsafe fn format_object_as_json(
 
     // A plain object's index store holds its index keys (ascending), which
     // its layout does not name: they print first, as `Object.keys` lists them.
-    if let Some(view) = crate::array::subclass_elements::own_elements(addr()) {
-        if view.plain {
-            for index in own_index_keys(view) {
-                // Re-read per element: formatting a value can run user code.
-                let Some(bits) = crate::array::subclass_elements::own_elements(addr())
-                    .filter(|view| view.plain)
-                    .and_then(|view| crate::array::subclass_elements::view_get(view, index))
-                else {
-                    continue;
-                };
-                let key_str = index.to_string();
-                let value_str = format_jsvalue_for_json(f64::from_bits(bits), depth + 1);
-                let rendered = property_entry(&key_str, true, &value_str);
-                string_parts.push((key_str, rendered));
-            }
+    if let Some(view) = crate::array::subclass_elements::own_elements(addr())
+        && view.plain
+    {
+        for index in own_index_keys(view) {
+            // Re-read per element: formatting a value can run user code.
+            let Some(bits) = crate::array::subclass_elements::own_elements(addr())
+                .filter(|view| view.plain)
+                .and_then(|view| crate::array::subclass_elements::view_get(view, index))
+            else {
+                continue;
+            };
+            let key_str = index.to_string();
+            let value_str = format_jsvalue_for_json(f64::from_bits(bits), depth + 1);
+            let rendered = property_entry(&key_str, true, &value_str);
+            string_parts.push((key_str, rendered));
         }
     }
 
@@ -1918,8 +1929,8 @@ fn format_jsvalue_for_json(value: f64, depth: usize) -> String {
             // A string value is quoted and escaped the way node's
             // `util.inspect` prints it. SSO + heap strings handled
             // identically via the central decoder.
-            let s = jsvalue_string_content(value).unwrap_or_default();
-            array_layout::inspect_string_value(&s, depth)
+            let s = jsvalue_string_wtf8(value).unwrap_or_default();
+            array_layout::inspect_wtf8_value(&s, depth)
         } else if jsval.is_bigint() {
             let ptr = jsval.as_bigint_ptr();
             if ptr.is_null() {

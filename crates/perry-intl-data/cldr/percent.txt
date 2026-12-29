@@ -1,0 +1,206 @@
+ar	arab/percent	#,##0%
+ar	arab/sym/percentSign	٪؜
+ar	latn/sym/percentSign	‎%‎
+ar-SA	latn/sym/percentSign	٪
+ar-SO	latn/sym/percentSign	٪
+as	beng/percent	#,##,##0%
+as	beng/sym/percentSign	%
+as	latn/percent	#,##,##0%
+az-Arab	arabext/percent	#,##0%
+az-Arab	arabext/sym/percentSign	٪
+bas	latn/percent	#,##0 %
+be	latn/percent	#,##0 %
+bgc	deva/percent	#,##0%
+bgc	deva/sym/percentSign	%
+bgn	arabext/percent	#,##0%
+bgn	arabext/sym/percentSign	٪
+bgn	latn/sym/percentSign	٪
+bho	deva/percent	#,##0%
+bho	deva/sym/percentSign	%
+blo	latn/percent	% #,#0;% -#,#0
+bm-Nkoo	nkoo/percent	#,##0%
+bm-Nkoo	nkoo/sym/percentSign	%
+bn	beng/percent	#,##0%
+bn	beng/sym/percentSign	%
+bn	latn/percent	#,##,##0%
+bo	tibt/percent	#,##0%
+bo	tibt/sym/percentSign	%
+br	latn/percent	#,##0 %
+brx	deva/percent	#,##,##0%
+brx	deva/sym/percentSign	%
+brx	latn/percent	#,##,##0%
+bua	latn/percent	#,##0 %
+ca	latn/percent	#,##0 %
+ccp	cakm/percent	#,##0%
+ccp	cakm/sym/percentSign	%
+ccp	latn/percent	#,##,##0%
+ce	latn/percent	#,##0 %
+ckb	arab/percent	#,##0 %
+ckb	arab/sym/percentSign	٪
+cs	latn/percent	#,##0 %
+cv	latn/percent	#,##0 %
+da	latn/percent	#,##0 %
+de	latn/percent	#,##0 %
+de-CH	latn/percent	#,##0%
+de-LI	latn/percent	#,##0%
+doi	deva/percent	#,##0%
+doi	deva/sym/percentSign	%
+dsb	latn/percent	#,##0 %
+dua	latn/percent	#,##0 %
+dv	arab/percent	#,##0%
+dv	arab/sym/percentSign	٪؜
+dz	latn/percent	#,##,##0 %
+dz	tibt/percent	#,##,##0 %
+dz	tibt/sym/percentSign	%
+en-AT	latn/percent	#,##0 %
+en-DE	latn/percent	#,##0 %
+en-DK	latn/percent	#,##0 %
+en-FI	latn/percent	#,##0 %
+en-IN	latn/percent	#,##,##0%
+en-NO	latn/percent	#,##0 %
+en-SE	latn/percent	#,##0 %
+es	latn/percent	#,##0 %
+es-419	latn/percent	#,##0%
+eu	latn/percent	% #,##0
+fa	arabext/percent	#,##0%
+fa	arabext/sym/percentSign	٪
+ff-Adlm	adlm/percent	#,##0%
+ff-Adlm	adlm/sym/percentSign	%
+fi	latn/percent	#,##0 %
+fo	latn/percent	#,##0 %
+fr	latn/percent	#,##0 %
+fr-CH	latn/percent	#,##0%
+gl	latn/percent	#,##0 %
+gsw	latn/percent	#,##0 %
+gu	gujr/percent	#,##0%
+gu	gujr/sym/percentSign	%
+gu	latn/percent	#,##,##0%
+ha-Arab	arab/percent	#,##0%
+ha-Arab	arab/sym/percentSign	٪؜
+hi	deva/percent	#,##,##0%
+hi	deva/sym/percentSign	%
+hi	latn/percent	#,##,##0%
+hnj	hmnp/percent	#,##0%
+hnj	hmnp/sym/percentSign	%
+hr	latn/percent	#,##0 %
+hsb	latn/percent	#,##0 %
+jv	java/percent	#,##0%
+jv	java/sym/percentSign	%
+kl	latn/percent	#,##0 %
+km	khmr/percent	#,##0%
+km	khmr/sym/percentSign	%
+kn	knda/percent	#,##0%
+kn	knda/sym/percentSign	%
+kok	deva/percent	#,##0%
+kok	deva/sym/percentSign	%
+ks	arabext/percent	#,##0%
+ks	arabext/sym/percentSign	٪
+ksh	latn/percent	#,##0 %
+ku	latn/percent	%#,##0
+kxv-Deva	deva/percent	#,##0%
+kxv-Deva	deva/sym/percentSign	%
+kxv-Orya	orya/percent	#,##0%
+kxv-Orya	orya/sym/percentSign	%
+kxv-Telu	telu/percent	#,##0%
+kxv-Telu	telu/sym/percentSign	%
+lb	latn/percent	#,##0 %
+lo	laoo/percent	#,##0%
+lo	laoo/sym/percentSign	%
+lrc	arabext/percent	#,##0%
+lrc	arabext/sym/percentSign	٪
+lt	latn/percent	#,##0 %
+mai	deva/percent	#,##0%
+mai	deva/sym/percentSign	%
+mk	latn/percent	#,##0 %
+ml	mlym/percent	#,##0%
+ml	mlym/sym/percentSign	%
+mn-Mong	mong/percent	#,##0%
+mn-Mong	mong/sym/percentSign	%
+mni	beng/percent	#,##0%
+mni	beng/sym/percentSign	%
+mni-Mtei	mtei/percent	#,##0%
+mni-Mtei	mtei/sym/percentSign	%
+mr	deva/percent	#,##0%
+mr	deva/sym/percentSign	%
+mww	hmnp/percent	#,##0%
+mww	hmnp/sym/percentSign	%
+my	mymr/percent	#,##0%
+my	mymr/sym/percentSign	%
+mzn	arabext/percent	#,##0%
+mzn	arabext/sym/percentSign	٪
+nds	latn/percent	#,##0 %
+ne	deva/percent	#,##,##0%
+ne	deva/sym/percentSign	%
+no	latn/percent	#,##0 %
+nqo	nkoo/percent	#,##0%
+nqo	nkoo/sym/percentSign	%
+oc	latn/percent	#,##0 %
+or	orya/percent	#,##0%
+or	orya/sym/percentSign	%
+pa	guru/percent	#,##,##0%
+pa	guru/sym/percentSign	%
+pa	latn/percent	#,##,##0%
+pa-Arab	arabext/percent	#,##0%
+pa-Arab	arabext/sym/percentSign	٪
+ps	arabext/percent	#,##0%
+ps	arabext/sym/percentSign	٪
+qu	latn/percent	#,##0 %
+raj	deva/percent	#,##0%
+raj	deva/sym/percentSign	%
+rn	latn/percent	#,##0 %
+ro	latn/percent	#,##0 %
+root	latn/percent	#,##0%
+root	latn/sym/percentSign	%
+ru	latn/percent	#,##0 %
+sa	deva/percent	#,##,##0%
+sa	deva/sym/percentSign	%
+sa	latn/percent	#,##,##0%
+sat	olck/percent	#,##0%
+sat	olck/sym/percentSign	%
+sat-Deva	deva/percent	#,##0%
+sat-Deva	deva/sym/percentSign	%
+sd	arab/percent	#,##0%
+sd	arab/sym/percentSign	٪؜
+sdh	arab/percent	#,##0%
+sdh	arab/sym/percentSign	٪؜
+se	latn/percent	#,##0 %
+sk	latn/percent	#,##0 %
+sl	latn/percent	#,##0 %
+smn	latn/percent	#,##0 %
+sv	latn/percent	#,##0 %
+ta	latn/percent	#,##,##0%
+ta	tamldec/percent	#,##,##0%
+ta	tamldec/sym/percentSign	%
+ta-MY	latn/percent	#,##0%
+ta-MY	tamldec/percent	#,##0%
+ta-SG	latn/percent	#,##0%
+ta-SG	tamldec/percent	#,##0%
+te	telu/percent	#,##0%
+te	telu/sym/percentSign	%
+th	thai/percent	#,##0%
+th	thai/sym/percentSign	%
+tk	latn/percent	#,##0 %
+tr	latn/percent	%#,##0
+tt	latn/percent	#,##0 %
+ug	arabext/percent	#,##0%
+ug	arabext/sym/percentSign	٪
+ur	arabext/percent	#,##0%
+ur	arabext/sym/percentSign	%
+uz-Arab	arabext/percent	#,##0%
+uz-Arab	arabext/sym/percentSign	٪
+vai	vaii/percent	#,##0%
+vai	vaii/sym/percentSign	%
+vai-Latn	vaii/percent	#,##0%
+vai-Latn	vaii/sym/percentSign	%
+xnr	deva/percent	#,##,##0%
+xnr	deva/sym/percentSign	%
+xnr	latn/percent	#,##,##0%
+yue	hanidec/percent	#,##0%
+yue	hanidec/sym/percentSign	%
+yue-Hans	hanidec/percent	#,##0%
+yue-Hans	hanidec/sym/percentSign	%
+zgh	latn/percent	#,##0 %
+zh	hanidec/percent	#,##0%
+zh	hanidec/sym/percentSign	%
+zh-Hant	hanidec/percent	#,##0%
+zh-Hant	hanidec/sym/percentSign	%

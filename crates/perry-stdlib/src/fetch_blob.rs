@@ -158,11 +158,11 @@ unsafe fn append_one_blob_part(part: f64, out: &mut Vec<u8>, native_endings: boo
     let top16 = bits >> 48;
     // A Blob subclass instance keeps its native handle in its backing.
     let native = perry_runtime::object::js_fetch_unwrap_handle(part);
-    if top16 == (perry_runtime::value::HANDLE_TAG >> 48) || native.to_bits() != bits {
-        if let Some(body) = blob_bytes_clone(handle_id(native)) {
-            out.extend_from_slice(&body);
-            return;
-        }
+    if (top16 == (perry_runtime::value::HANDLE_TAG >> 48) || native.to_bits() != bits)
+        && let Some(body) = blob_bytes_clone(handle_id(native))
+    {
+        out.extend_from_slice(&body);
+        return;
     }
     if top16 == 0x7FFD {
         let addr = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;

@@ -216,10 +216,10 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
         // program that links perry-ext-net (`install_client_socket_arm`); when
         // ext-net is linked its own handle-method extension (`dispatch.rs`,
         // registered with the runtime) also answers these calls first.
-        if let Some(arm) = TLS_CLIENT_SOCKET.get() {
-            if let Some(value) = arm(handle, method, args) {
-                return value;
-            }
+        if let Some(arm) = TLS_CLIENT_SOCKET.get()
+            && let Some(value) = arm(handle, method, args)
+        {
+            return value;
         }
 
         match method {
@@ -462,6 +462,9 @@ pub unsafe fn dispatch_tls_property(handle: i64, property: &str) -> Option<f64> 
     flow::property(handle, property)
 }
 
+#[allow(unused_imports)]
+use crate::common::wrapper_imports::*;
+
 #[cfg(test)]
 mod static_method_name_tests {
     use super::*;
@@ -556,6 +559,3 @@ mod static_method_name_tests {
         );
     }
 }
-
-#[allow(unused_imports)]
-use crate::common::wrapper_imports::*;

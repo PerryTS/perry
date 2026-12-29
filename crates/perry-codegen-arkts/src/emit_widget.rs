@@ -40,29 +40,24 @@ pub(crate) fn emit_widget(
     // { obj: LocalGet(state_id), property: "text" }, args: [] } where
     // state_id is in the registry. Emit a reactive Text using the
     // registered synth_id + initial value (uses the v3.2 path).
-    if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = expr {
-        if args.is_empty() {
-            if let Expr::PropertyGet {
-                object, property, ..
-            } = callee.as_ref()
-            {
-                if property == "text" {
-                    if let Expr::LocalGet(state_id) = object.as_ref() {
-                        if let Some(binding) = state_registry.get(state_id) {
-                            text_slots.push(TextSlot {
-                                original_id: binding.synth_id.clone(),
-                                field_id: sanitize_text_id(&binding.synth_id),
-                                initial: binding.initial_str.clone(),
-                            });
-                            return format!(
-                                "Text(this.text_{}).fontSize(20)",
-                                sanitize_text_id(&binding.synth_id)
-                            );
-                        }
-                    }
-                }
-            }
-        }
+    if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = expr
+        && args.is_empty()
+        && let Expr::PropertyGet {
+            object, property, ..
+        } = callee.as_ref()
+        && property == "text"
+        && let Expr::LocalGet(state_id) = object.as_ref()
+        && let Some(binding) = state_registry.get(state_id)
+    {
+        text_slots.push(TextSlot {
+            original_id: binding.synth_id.clone(),
+            field_id: sanitize_text_id(&binding.synth_id),
+            initial: binding.initial_str.clone(),
+        });
+        return format!(
+            "Text(this.text_{}).fontSize(20)",
+            sanitize_text_id(&binding.synth_id)
+        );
     }
     let resolved = resolve(expr, bindings);
     match &resolved {
@@ -274,10 +269,10 @@ pub(crate) fn emit_widget(
             // directly (see those functions); Modifier mutations are
             // append-only and apply to *every* widget kind so we handle
             // them here unconditionally.
-            if let Some(id) = local_hint {
-                if let Some(muts) = mutations.get(&id) {
-                    out.push_str(&emit_modifier_mutations(muts));
-                }
+            if let Some(id) = local_hint
+                && let Some(muts) = mutations.get(&id)
+            {
+                out.push_str(&emit_modifier_mutations(muts));
             }
             out
         }

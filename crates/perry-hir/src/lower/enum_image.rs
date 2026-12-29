@@ -190,15 +190,15 @@ impl Visit for Writes {
         self.scoped(scope_of(block.span), |w| block.visit_children_with(w));
     }
     fn visit_var_decl(&mut self, decl: &ast::VarDecl) {
-        if decl.kind == ast::VarDeclKind::Var {
-            if let Some(&(scope, true)) = self.stack.last() {
-                let writes = self.scopes.get_mut(&scope).unwrap();
-                for d in &decl.decls {
-                    if let ast::Pat::Ident(id) = &d.name {
-                        writes.vars.insert(id.id.sym.to_string());
-                        if d.init.is_some() {
-                            writes.initialized.insert(id.id.sym.to_string());
-                        }
+        if decl.kind == ast::VarDeclKind::Var
+            && let Some(&(scope, true)) = self.stack.last()
+        {
+            let writes = self.scopes.get_mut(&scope).unwrap();
+            for d in &decl.decls {
+                if let ast::Pat::Ident(id) = &d.name {
+                    writes.vars.insert(id.id.sym.to_string());
+                    if d.init.is_some() {
+                        writes.initialized.insert(id.id.sym.to_string());
                     }
                 }
             }
@@ -364,10 +364,10 @@ impl Visit for Walk {
         // Only `var`: `let E = (...)(E || {})` reads `E` in its dead zone.
         if decl.kind == ast::VarDeclKind::Var {
             for d in &decl.decls {
-                if let (ast::Pat::Ident(name), Some(init)) = (&d.name, d.init.as_deref()) {
-                    if let ast::Expr::Call(call) = strip_parens(init) {
-                        self.consider(call, Some(&name.id.sym));
-                    }
+                if let (ast::Pat::Ident(name), Some(init)) = (&d.name, d.init.as_deref())
+                    && let ast::Expr::Call(call) = strip_parens(init)
+                {
+                    self.consider(call, Some(&name.id.sym));
                 }
             }
         }
@@ -460,26 +460,26 @@ fn enum_stores(param: &str, body: &[ast::Stmt]) -> Result<Vec<(String, EnumValue
                 }
                 let prop = member_of(&outer.left, param).ok_or("body")?;
                 // `P[P["k"] = n] = "k"`: the member and its reverse entry.
-                if let ast::MemberProp::Computed(c) = prop {
-                    if let ast::Expr::Assign(inner) = strip_parens(&c.expr) {
-                        if inner.op != ast::AssignOp::Assign {
-                            return Err("body");
-                        }
-                        let key = static_key(member_of(&inner.left, param).ok_or("body")?)
-                            .ok_or("body")?;
-                        let n = number(&inner.right).ok_or("value")?;
-                        match strip_parens(&outer.right) {
-                            ast::Expr::Lit(ast::Lit::Str(s))
-                                if s.value.as_str() == Some(key.as_str()) => {}
-                            _ => return Err("value"),
-                        }
-                        if key == "__proto__" {
-                            return Err("proto_key");
-                        }
-                        stores.push((key.clone(), EnumValue::Number(n)));
-                        stores.push((crate::js_number_to_string(n), EnumValue::String(key)));
-                        continue;
+                if let ast::MemberProp::Computed(c) = prop
+                    && let ast::Expr::Assign(inner) = strip_parens(&c.expr)
+                {
+                    if inner.op != ast::AssignOp::Assign {
+                        return Err("body");
                     }
+                    let key =
+                        static_key(member_of(&inner.left, param).ok_or("body")?).ok_or("body")?;
+                    let n = number(&inner.right).ok_or("value")?;
+                    match strip_parens(&outer.right) {
+                        ast::Expr::Lit(ast::Lit::Str(s))
+                            if s.value.as_str() == Some(key.as_str()) => {}
+                        _ => return Err("value"),
+                    }
+                    if key == "__proto__" {
+                        return Err("proto_key");
+                    }
+                    stores.push((key.clone(), EnumValue::Number(n)));
+                    stores.push((crate::js_number_to_string(n), EnumValue::String(key)));
+                    continue;
                 }
                 // `P["k"] = v`.
                 let key = static_key(prop).ok_or("body")?;
@@ -509,7 +509,7 @@ fn static_key(prop: &ast::MemberProp) -> Option<String> {
         ast::MemberProp::Ident(id) => Some(id.sym.to_string()),
         ast::MemberProp::Computed(c) => match strip_parens(&c.expr) {
             ast::Expr::Lit(ast::Lit::Str(s)) => s.value.as_str().map(str::to_string),
-            other => number(other).map(|n| crate::js_number_to_string(n)),
+            other => number(other).map(crate::js_number_to_string),
         },
         ast::MemberProp::PrivateName(_) => None,
     }

@@ -20,14 +20,17 @@ pub(super) fn annotate_parse_error(
     was_cjs_wrapped: bool,
 ) -> anyhow::Error {
     if !was_cjs_wrapped {
-        return e;
+        let name = path.to_string_lossy();
+        let shown = crate::commands::lower_diagnostic::render_compile_lower_error;
+        return match shown(&e, &name, parsed_source) {
+            Some(text) => anyhow::anyhow!(text),
+            None => e.context(format!("Failed to parse {name}")),
+        };
     }
-    let msg = format!("{}", e);
-    let span_re = perry_perex::tooling::Regex::new(r"\((\d+)\.\.(\d+),").ok();
-    let offset = span_re
-        .as_ref()
-        .and_then(|re| re.captures(&msg))
-        .and_then(|cap| cap.get(1)?.as_str().parse::<usize>().ok());
+    let msg = format!("Failed to parse {}: {e}", path.display());
+    let offset = e
+        .downcast_ref::<perry_parser::SyntaxFailure>()
+        .map(|failure| failure.span.lo.0.saturating_sub(1) as usize);
     let excerpt = offset.and_then(|lo| excerpt_around_offset(parsed_source, lo));
 
     let mut extra = format!(

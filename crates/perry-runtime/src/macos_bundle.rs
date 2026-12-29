@@ -20,13 +20,12 @@
 pub extern "C" fn perry_macos_bundle_chdir() {
     #[cfg(target_os = "macos")]
     {
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(resources) = bundle_resources_dir(&exe) {
-                if resources.is_dir() {
-                    let _ = std::env::set_current_dir(&resources);
-                    crate::agent_state::process_dir_changed();
-                }
-            }
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(resources) = bundle_resources_dir(&exe)
+            && resources.is_dir()
+        {
+            let _ = std::env::set_current_dir(&resources);
+            crate::agent_state::process_dir_changed();
         }
     }
 }

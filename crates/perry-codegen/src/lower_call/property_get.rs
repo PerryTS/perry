@@ -394,10 +394,10 @@ pub fn try_lower_property_get_method_call(
     // call to a native builtin from the property name alone and reads the
     // receiver afterwards, so a deferred receiver takes the generic split
     // dispatch (callee first) that `ns.export(arg())` already uses.
-    if let Expr::ExternFuncRef { name, .. } = object.as_ref() {
-        if ctx.deferred_namespace_imports.contains(name) {
-            return Ok(None);
-        }
+    if let Expr::ExternFuncRef { name, .. } = object.as_ref()
+        && ctx.deferred_namespace_imports.contains(name)
+    {
+        return Ok(None);
     }
     // A receiver annotated a typed array whose values the facts do not prove
     // typed arrays (`method_site`): the ordinary method call, before any arm

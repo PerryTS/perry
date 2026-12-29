@@ -277,11 +277,11 @@ fn read_flat(source: f64) -> Fields {
         let known = fields.len();
         push_field(&mut fields, name, item(index + 1));
         // A repeated name is one field of several values.
-        if let Some((name, values)) = fields.get(known).cloned() {
-            if let Some(first) = fields[..known].iter().position(|(key, _)| *key == name) {
-                fields[first].1.extend(values);
-                fields.pop();
-            }
+        if let Some((name, values)) = fields.get(known).cloned()
+            && let Some(first) = fields[..known].iter().position(|(key, _)| *key == name)
+        {
+            fields[first].1.extend(values);
+            fields.pop();
         }
     }
     fields

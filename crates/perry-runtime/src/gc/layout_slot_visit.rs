@@ -61,11 +61,9 @@ impl HeapChildSlotIterator {
         debug_assert_eq!(*cursor, 0, "the inline walk replaces the whole iteration");
         if !*raw_numeric_recorded {
             *raw_numeric_recorded = true;
-            if *raw_numeric_object_slots != 0 {
-                if DIAGNOSTICS {
-                    record_layout_raw_numeric_object_field_range_skipped(*raw_numeric_object_slots)
-                };
-            }
+            if *raw_numeric_object_slots != 0 && DIAGNOSTICS {
+                record_layout_raw_numeric_object_field_range_skipped(*raw_numeric_object_slots)
+            };
         }
         let bits = *bits;
         *cursor = slot_count;
@@ -197,16 +195,16 @@ pub(super) unsafe fn visit_gc_layout_slot_descriptors_generic<const DIAGNOSTICS:
                 .with_layout(HeapChildSlotReadKind::Prefix),
         );
     }
-    if crate::gc_type_is_object!((*header).obj_type) {
-        if let Some(slot) = crate::object::shapes::evaluation_holder_slot(
+    if crate::gc_type_is_object!((*header).obj_type)
+        && let Some(slot) = crate::object::shapes::evaluation_holder_slot(
             child_slots.object_shape,
             full_trace_active(),
-        ) {
-            visit(
-                GcMutableSlotDescriptor::Slot(GcMutableSlot::runtime_root(slot))
-                    .with_layout(HeapChildSlotReadKind::Prefix),
-            );
-        }
+        )
+    {
+        visit(
+            GcMutableSlotDescriptor::Slot(GcMutableSlot::runtime_root(slot))
+                .with_layout(HeapChildSlotReadKind::Prefix),
+        );
     }
     if let Some(slot) = child_slots.take_meta_child_slot() {
         // The meta word of an object, closure or array is a raw machine
@@ -238,26 +236,20 @@ pub(super) unsafe fn visit_gc_layout_slot_descriptors_generic<const DIAGNOSTICS:
             if DIAGNOSTICS {
                 record_layout_pointer_free_range_skipped(range.slot_count())
             };
-            if raw_numeric_array {
-                if DIAGNOSTICS {
-                    record_layout_raw_numeric_array_range_skipped(range.slot_count())
-                };
-            }
-            if raw_numeric_object_slots != 0 {
-                if DIAGNOSTICS {
-                    record_layout_raw_numeric_object_field_range_skipped(raw_numeric_object_slots)
-                };
-            }
+            if raw_numeric_array && DIAGNOSTICS {
+                record_layout_raw_numeric_array_range_skipped(range.slot_count())
+            };
+            if raw_numeric_object_slots != 0 && DIAGNOSTICS {
+                record_layout_raw_numeric_object_field_range_skipped(raw_numeric_object_slots)
+            };
             visit(GcMutableSlotDescriptor::PointerFreeRange(range));
         }
         HeapPayloadSlotScan::AllPointers {
             raw_numeric_object_slots,
         } => {
-            if raw_numeric_object_slots != 0 {
-                if DIAGNOSTICS {
-                    record_layout_raw_numeric_object_field_range_skipped(raw_numeric_object_slots)
-                };
-            }
+            if raw_numeric_object_slots != 0 && DIAGNOSTICS {
+                record_layout_raw_numeric_object_field_range_skipped(raw_numeric_object_slots)
+            };
             // Same slot set the `Masked` arm below would emit one-at-a-time
             // (`AllPointers` yields every index in `0..slot_count`), handed over
             // as a contiguous range so `scan_dirty_object_slots` can intersect
@@ -634,10 +626,9 @@ unsafe fn visit_gc_rewrite_slot_descriptors_with<
             let trace_link = !crate::buffer::bytes::b4_sabotage("view_edge");
             #[cfg(not(test))]
             let trace_link = true;
-            if trace_link {
-                if let Some(slot) = crate::buffer::store::gc_link_slot(user_ptr as usize) {
-                    visit(pointer_slot(slot));
-                }
+            if trace_link && let Some(slot) = crate::buffer::store::gc_link_slot(user_ptr as usize)
+            {
+                visit(pointer_slot(slot));
             }
         }
         GcRewriteDescriptorKind::WeakStorage => {
@@ -764,48 +755,6 @@ pub(super) unsafe fn visit_gc_rewrite_slot_descriptors_shared<const DIAGNOSTICS:
     visit_gc_rewrite_slot_descriptors_with::<DIAGNOSTICS, true>(header, visit);
 }
 
-/// Test-only sabotage for the inline mask walk
-/// ([`HeapChildSlotIterator::take_inline_mask_word`]): a fast path that
-/// enumerates a DIFFERENT set than the iterator it replaces must be caught, so
-/// the witnesses arm this and REQUIRE the failure. Its witnesses are
-/// `gc::tests::layout_inline_mask`.
-#[cfg(test)]
-pub(crate) mod inline_mask_sabotage {
-    use std::cell::Cell;
-
-    /// Forget the mask's highest slot — the one a cursor-or-limit mistake
-    /// loses, and the one no `0..slot_count` spot check would look at.
-    pub(crate) const DROP_TOP: u8 = 1;
-
-    thread_local! {
-        static PERTURB: Cell<u8> = const { Cell::new(0) };
-    }
-
-    #[inline]
-    pub(crate) fn perturb(word: u64) -> u64 {
-        let armed = PERTURB.with(Cell::get);
-        if armed & DROP_TOP != 0 && word != 0 {
-            return word & !(1u64 << (63 - word.leading_zeros()));
-        }
-        word
-    }
-
-    pub(crate) struct Guard(u8);
-
-    impl Guard {
-        pub(crate) fn arm(what: u8) -> Self {
-            Self(PERTURB.with(|p| p.replace(p.get() | what)))
-        }
-    }
-
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            let prior = self.0;
-            PERTURB.with(|p| p.set(prior));
-        }
-    }
-}
-
 /// ObjectFields already proves the exact carrier. Enumerate its descriptor
 /// directly instead of constructing a general child iterator and unpacking
 /// it again at every prefix/payload boundary. Slot custody, ordering, full
@@ -864,11 +813,9 @@ unsafe fn visit_object_layout_slots<const DIAGNOSTICS: bool, F>(
             if DIAGNOSTICS {
                 record_layout_pointer_free_range_skipped(payload.slot_count())
             };
-            if raw_numeric_object_slots != 0 {
-                if DIAGNOSTICS {
-                    record_layout_raw_numeric_object_field_range_skipped(raw_numeric_object_slots)
-                };
-            }
+            if raw_numeric_object_slots != 0 && DIAGNOSTICS {
+                record_layout_raw_numeric_object_field_range_skipped(raw_numeric_object_slots)
+            };
             visit(GcMutableSlotDescriptor::PointerFreeRange(payload));
         }
         HeapPayloadSlotSelection::Masked {
@@ -876,11 +823,9 @@ unsafe fn visit_object_layout_slots<const DIAGNOSTICS: bool, F>(
             raw_numeric_object_slots,
             ..
         } => {
-            if raw_numeric_object_slots != 0 {
-                if DIAGNOSTICS {
-                    record_layout_raw_numeric_object_field_range_skipped(raw_numeric_object_slots)
-                };
-            }
+            if raw_numeric_object_slots != 0 && DIAGNOSTICS {
+                record_layout_raw_numeric_object_field_range_skipped(raw_numeric_object_slots)
+            };
             match mask {
                 LayoutSlotMask::Inline(bits) => {
                     let count = payload.slot_count().min(64);
@@ -912,5 +857,47 @@ unsafe fn visit_object_layout_slots<const DIAGNOSTICS: bool, F>(
             range: payload,
             layout_kind: Some(HeapChildSlotReadKind::Unknown),
         }),
+    }
+}
+
+/// Test-only sabotage for the inline mask walk
+/// ([`HeapChildSlotIterator::take_inline_mask_word`]): a fast path that
+/// enumerates a DIFFERENT set than the iterator it replaces must be caught, so
+/// the witnesses arm this and REQUIRE the failure. Its witnesses are
+/// `gc::tests::layout_inline_mask`.
+#[cfg(test)]
+pub(crate) mod inline_mask_sabotage {
+    use std::cell::Cell;
+
+    /// Forget the mask's highest slot — the one a cursor-or-limit mistake
+    /// loses, and the one no `0..slot_count` spot check would look at.
+    pub(crate) const DROP_TOP: u8 = 1;
+
+    thread_local! {
+        static PERTURB: Cell<u8> = const { Cell::new(0) };
+    }
+
+    #[inline]
+    pub(crate) fn perturb(word: u64) -> u64 {
+        let armed = PERTURB.with(Cell::get);
+        if armed & DROP_TOP != 0 && word != 0 {
+            return word & !(1u64 << (63 - word.leading_zeros()));
+        }
+        word
+    }
+
+    pub(crate) struct Guard(u8);
+
+    impl Guard {
+        pub(crate) fn arm(what: u8) -> Self {
+            Self(PERTURB.with(|p| p.replace(p.get() | what)))
+        }
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let prior = self.0;
+            PERTURB.with(|p| p.set(prior));
+        }
     }
 }

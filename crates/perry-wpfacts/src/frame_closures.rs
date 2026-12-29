@@ -482,7 +482,7 @@ pub fn solve(pf: &ProgramFacts, modules: &[(String, &Module)]) -> FrameClosures 
         .iter()
         .enumerate()
         .filter(|(_, e)| !e.effects.is_empty())
-        .map(|(i, e)| (fn_key(NATIVE_UNIT, i as u32), declared_fates(&e.effects)))
+        .map(|(i, e)| (fn_key(NATIVE_UNIT, i as u32), declared_fates(e.effects)))
         .collect();
     let fates = Fates::compute_units(&solve_units, &proof, seeds);
     let names: FxHashMap<FnKey, &str> = proof.natives.iter().map(|(n, k)| (*k, *n)).collect();
@@ -533,7 +533,7 @@ pub fn solve(pf: &ProgramFacts, modules: &[(String, &Module)]) -> FrameClosures 
             }
         }
     }
-    sites.sort_by(|a, b| (a.module, a.func_id).cmp(&(b.module, b.func_id)));
+    sites.sort_by_key(|a| (a.module, a.func_id));
     sites.dedup_by(|a, b| (a.module, a.func_id) == (b.module, b.func_id));
     FrameClosures {
         sites,
@@ -716,7 +716,7 @@ mod tests {
             .iter()
             .find(|e| e.name == name)
             .unwrap_or_else(|| panic!("{name} is a realm native"));
-        declared_fates(&e.effects).arg(i)
+        declared_fates(e.effects).arg(i)
     }
 
     /// The array callbacks drop their callback (only `calls(arg(0), ..)`);

@@ -74,7 +74,7 @@ its README has the versions and how to regenerate it.
 | Feature | Adds | In a program |
 |---|---|---|
 | `intl-datetime` | Date ranges, date styles, day periods | if it uses `Intl.DateTimeFormat` |
-| `intl-display-names` | Names of languages, regions, scripts and currencies | if it contains the name `DisplayNames` |
+| `intl-display-names` | Names of languages, regions, scripts and currencies; the percent patterns of `Intl.NumberFormat` | if it contains the name `DisplayNames` |
 | `intl-collation` | Sorting rules of each language | only in a runtime you build with it |
 | `intl-full-data` | All of formatting, and word segmentation by dictionary | only in a runtime you build with it |
 

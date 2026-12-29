@@ -211,17 +211,17 @@ pub(in crate::derive) fn native_root(m: &Model, tm: TmplId) -> Option<String> {
     for _ in 0..=m.tmpls.len() {
         let c = cur?;
         let tpl = &m.tmpls[c as usize];
-        if let Some((_, n)) = &tpl.native_parent {
-            if !crate::builtins::native_parent_summarized(n) {
-                return Some(if c == tm {
-                    "E21 native parent without a summary".into()
-                } else {
-                    format!(
-                        "E21 native parent without a summary on ancestor {}",
-                        name(c)
-                    )
-                });
-            }
+        if let Some((_, n)) = &tpl.native_parent
+            && !crate::builtins::native_parent_summarized(n)
+        {
+            return Some(if c == tm {
+                "E21 native parent without a summary".into()
+            } else {
+                format!(
+                    "E21 native parent without a summary on ancestor {}",
+                    name(c)
+                )
+            });
         }
         if c != tm
             && m.tmpl_toks(c)

@@ -51,7 +51,7 @@ fn reads_resolve_on_the_concrete_collection_chain() {
         // Rule R-FAM: under an unknown key the member is the family
         // summary that denotes it.
         let summarized = m.nodes[n].pts.to_sorted().into_iter().any(|t| {
-            crate::builtins::summary_natives(&m, t).contains(&Native::Member {
+            crate::builtins::summary_natives(m, t).contains(&Native::Member {
                 identity,
                 holder: None,
             })

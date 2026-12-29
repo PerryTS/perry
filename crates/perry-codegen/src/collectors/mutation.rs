@@ -125,10 +125,10 @@ fn any_top_level_expr(
                 if any_top_level_expr(then_branch, pred) {
                     return true;
                 }
-                if let Some(eb) = else_branch {
-                    if any_top_level_expr(eb, pred) {
-                        return true;
-                    }
+                if let Some(eb) = else_branch
+                    && any_top_level_expr(eb, pred)
+                {
+                    return true;
                 }
             }
             Stmt::While { condition, body } | Stmt::DoWhile { body, condition } => {
@@ -145,20 +145,20 @@ fn any_top_level_expr(
                 update,
                 body,
             } => {
-                if let Some(init_stmt) = init {
-                    if any_top_level_expr(std::slice::from_ref(init_stmt), pred) {
-                        return true;
-                    }
+                if let Some(init_stmt) = init
+                    && any_top_level_expr(std::slice::from_ref(init_stmt), pred)
+                {
+                    return true;
                 }
-                if let Some(c) = condition {
-                    if pred(c) {
-                        return true;
-                    }
+                if let Some(c) = condition
+                    && pred(c)
+                {
+                    return true;
                 }
-                if let Some(u) = update {
-                    if pred(u) {
-                        return true;
-                    }
+                if let Some(u) = update
+                    && pred(u)
+                {
+                    return true;
                 }
                 if any_top_level_expr(body, pred) {
                     return true;
@@ -173,15 +173,15 @@ fn any_top_level_expr(
                 if any_top_level_expr(body, pred) {
                     return true;
                 }
-                if let Some(c) = catch {
-                    if any_top_level_expr(&c.body, pred) {
-                        return true;
-                    }
+                if let Some(c) = catch
+                    && any_top_level_expr(&c.body, pred)
+                {
+                    return true;
                 }
-                if let Some(f) = finally {
-                    if any_top_level_expr(f, pred) {
-                        return true;
-                    }
+                if let Some(f) = finally
+                    && any_top_level_expr(f, pred)
+                {
+                    return true;
                 }
             }
             Stmt::Switch {
@@ -193,10 +193,10 @@ fn any_top_level_expr(
                     return true;
                 }
                 for c in cases {
-                    if let Some(t) = &c.test {
-                        if pred(t) {
-                            return true;
-                        }
+                    if let Some(t) = &c.test
+                        && pred(t)
+                    {
+                        return true;
                     }
                     if any_top_level_expr(&c.body, pred) {
                         return true;
@@ -331,10 +331,10 @@ pub fn expr_has_mutation(e: &perry_hir::Expr, id: u32) -> bool {
             ..
         } if ARRAY_MUTATORS.contains(&method.as_str()) && is_local_get_chain(obj, id) => true,
         Expr::NativeMethodCall { object, args, .. } => {
-            if let Some(o) = object {
-                if expr_has_mutation(o, id) {
-                    return true;
-                }
+            if let Some(o) = object
+                && expr_has_mutation(o, id)
+            {
+                return true;
             }
             args.iter().any(|a| expr_has_mutation(a, id))
         }

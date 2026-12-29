@@ -231,7 +231,7 @@ fn a_local_class_declaration_is_its_static_record() {
             id: next_local,
             name: name.to_string(),
             ty: perry_hir::types::Type::Any,
-            default: default.then(|| perry_hir::Expr::Number(1.0)),
+            default: default.then_some(perry_hir::Expr::Number(1.0)),
             decorators: Vec::new(),
             is_rest: false,
             optional: false,

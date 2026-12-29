@@ -102,7 +102,7 @@ fn unknown_id_require_reads_every_module() {
     let got = per_read(&facts(&s));
     assert_eq!(got.len(), 1, "{s}");
     for c in ["A", "B"] {
-        assert!(got[0].contains(&c.to_string()), "{got:?}: {s}");
+        assert!(got[0].iter().any(|i| i == c), "{got:?}: {s}");
     }
 }
 
@@ -149,7 +149,7 @@ fn literal_index_of_an_array() {
     let got = per_read(&facts(s));
     assert_eq!(got.len(), 1, "{s}");
     for c in ["A", "C"] {
-        assert!(got[0].contains(&c.to_string()), "{got:?}: {s}");
+        assert!(got[0].iter().any(|i| i == c), "{got:?}: {s}");
     }
 }
 

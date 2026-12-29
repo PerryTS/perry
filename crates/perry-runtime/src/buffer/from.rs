@@ -810,12 +810,12 @@ pub extern "C" fn js_uint8array_view(
                 "Start offset {byte_offset} is outside the bounds of the buffer"
             ));
         }
-        if let Some(requested) = requested {
-            if byte_offset.saturating_add(requested) > total_len {
-                crate::fs::validate::throw_range_error_with_code(&format!(
-                    "Invalid typed array length: {requested}"
-                ));
-            }
+        if let Some(requested) = requested
+            && byte_offset.saturating_add(requested) > total_len
+        {
+            crate::fs::validate::throw_range_error_with_code(&format!(
+                "Invalid typed array length: {requested}"
+            ));
         }
         let start = byte_offset.clamp(0, total_len) as i32;
         let len = match requested {
@@ -882,9 +882,7 @@ pub(super) fn array_buffer_to_index(value: f64) -> i32 {
 /// sharing the same pointer.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_buffer_new(size: i32) -> *mut BufferHeader {
-    let buf = zeroed_array_buffer_storage(size);
-
-    buf
+    zeroed_array_buffer_storage(size)
 }
 
 #[unsafe(no_mangle)]

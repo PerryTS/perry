@@ -240,28 +240,29 @@ impl Model {
                 .get(reason as usize)
                 .is_some_and(|s| !s.is_empty());
         if let Some(d) = &mut self.diagnostic {
-            if ruled && !d.pred.contains_key(&dst) {
-                if let Some(&b) = d.seed_by.last().or(d.escaping.last()) {
-                    d.top_by.entry(dst).or_insert(b);
-                }
+            if ruled
+                && !d.pred.contains_key(&dst)
+                && let Some(&b) = d.seed_by.last().or(d.escaping.last())
+            {
+                d.top_by.entry(dst).or_insert(b);
             }
-            if let Some(c) = &mut d.census {
-                if !c.arrivals.contains_key(&dst) {
-                    let inj = c.inject_at.take().filter(|(n, _)| *n == dst);
-                    let seq = c.tick();
-                    c.arrivals.insert(
-                        dst,
-                        Arrival {
-                            seq,
-                            src: if inj.is_some() { NO_NODE } else { src },
-                            cause: d.cause_node.unwrap_or(NO_NODE),
-                            call: d.cur_call.unwrap_or(u32::MAX),
-                            parent: d.escaping.last().copied().unwrap_or(u32::MAX),
-                            injected: inj.is_some(),
-                            gate: inj.and_then(|(_, g)| g),
-                        },
-                    );
-                }
+            if let Some(c) = &mut d.census
+                && !c.arrivals.contains_key(&dst)
+            {
+                let inj = c.inject_at.take().filter(|(n, _)| *n == dst);
+                let seq = c.tick();
+                c.arrivals.insert(
+                    dst,
+                    Arrival {
+                        seq,
+                        src: if inj.is_some() { NO_NODE } else { src },
+                        cause: d.cause_node.unwrap_or(NO_NODE),
+                        call: d.cur_call.unwrap_or(u32::MAX),
+                        parent: d.escaping.last().copied().unwrap_or(u32::MAX),
+                        injected: inj.is_some(),
+                        gate: inj.and_then(|(_, g)| g),
+                    },
+                );
             }
             d.pred.entry(dst).or_insert_with(|| {
                 (

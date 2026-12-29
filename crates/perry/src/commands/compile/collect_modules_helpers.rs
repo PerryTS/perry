@@ -126,10 +126,10 @@ pub(super) fn file_loader_import_sources(module: &swc_ecma_ast::Module) -> HashS
                         })
                         .or(Some(options))
                 });
-                if let (Some(source), Some(attributes)) = (source, attributes) {
-                    if requests_asset_path(attributes) {
-                        self.0.insert(source.to_string());
-                    }
+                if let (Some(source), Some(attributes)) = (source, attributes)
+                    && requests_asset_path(attributes)
+                {
+                    self.0.insert(source.to_string());
                 }
             }
             call.visit_children_with(self);

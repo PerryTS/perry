@@ -237,7 +237,7 @@ impl Model {
                             let trailing = c.ordered_spreads.get(i).map_or_else(
                                 || {
                                     c.spread_pos
-                                        .map_or(true, |s| s.fixed as usize == c.args.len())
+                                        .is_none_or(|s| s.fixed as usize == c.args.len())
                                 },
                                 |s| s.before == c.args.len(),
                             );
@@ -470,7 +470,7 @@ pub(in crate::builtins) fn function_method(
                     first_arg_fixed: false,
                     spread_pos: None,
                     this,
-                    args: c.args_from(1).iter().copied().collect(),
+                    args: c.args_from(1).to_vec(),
                     spread: c.spread.clone(),
                     ret: c.ret,
                     site: c.site,
@@ -620,19 +620,19 @@ pub(in crate::builtins) fn function_method(
             // `return(v)` runs PromiseResolve(%Promise%, v) before the step
             // (27.6.3.9 AsyncGeneratorAwaitReturn, 27.2.4.7): it reads
             // `constructor` off a promise argument.
-            if matches!(name, Some("return") | None) {
-                if let Some(&value) = c.arg(0) {
-                    let k = m.atom("constructor");
-                    let cn = m.node_l("promise-resolve-constructor");
-                    m.cons(
-                        value,
-                        Cons::Load {
-                            key: Key::Named(k),
-                            dst: cn,
-                            region: m.thrown,
-                        },
-                    );
-                }
+            if matches!(name, Some("return") | None)
+                && let Some(&value) = c.arg(0)
+            {
+                let k = m.atom("constructor");
+                let cn = m.node_l("promise-resolve-constructor");
+                m.cons(
+                    value,
+                    Cons::Load {
+                        key: Key::Named(k),
+                        dst: cn,
+                        region: m.thrown,
+                    },
+                );
             }
             // It rejects: the shared cell.
             let thrown = m.thrown;

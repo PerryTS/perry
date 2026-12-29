@@ -179,6 +179,10 @@ pub(crate) fn run_feature_installer() {
         }
     }
     if ran {
+        #[allow(
+            clippy::needless_return,
+            reason = "a test or debug build continues below"
+        )]
         return;
     }
     #[cfg(test)]

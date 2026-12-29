@@ -255,7 +255,7 @@ pub extern "C" fn perry_updater_verify_signature(
 ///
 /// Manifest schemaVersion 2+ uses this path. v1 manifests stay on
 /// `perry_updater_verify_signature` (digest-only) for backwards
-/// compatibility; the @perry/updater TS wrapper dispatches based on
+/// compatibility; `checkForUpdate` dispatches based on
 /// schemaVersion.
 ///
 /// `sig_b64`: base64-encoded 64-byte Ed25519 signature.
@@ -346,7 +346,7 @@ pub extern "C" fn perry_updater_verify_signature_v2(
 // ============================================================================
 
 /// Write a sentinel JSON payload to a path. Caller passes the full JSON string;
-/// schema is owned by the TS layer (`@perry/updater`). Returns 1 on
+/// schema is owned by the TypeScript half of `perry/updater`. Returns 1 on
 /// success, 0 on any IO failure.
 ///
 /// Creates the parent directory if missing. The write is atomic: writes to
@@ -365,10 +365,10 @@ pub extern "C" fn perry_updater_write_sentinel(
         None => return 0,
     };
 
-    if let Some(parent) = std::path::Path::new(&path).parent() {
-        if !parent.as_os_str().is_empty() {
-            let _ = std::fs::create_dir_all(parent);
-        }
+    if let Some(parent) = std::path::Path::new(&path).parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = std::fs::create_dir_all(parent);
     }
 
     let tmp = format!("{}.tmp", path);

@@ -384,10 +384,10 @@ pub fn body_calls_func(stmts: &[Stmt], target_id: FuncId) -> bool {
     fn check_expr(expr: &Expr, target_id: FuncId) -> bool {
         match expr {
             Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
-                if let Expr::FuncRef(fid) = callee.as_ref() {
-                    if *fid == target_id {
-                        return true;
-                    }
+                if let Expr::FuncRef(fid) = callee.as_ref()
+                    && *fid == target_id
+                {
+                    return true;
                 }
                 check_expr(callee, target_id) || args.iter().any(|a| check_expr(a, target_id))
             }

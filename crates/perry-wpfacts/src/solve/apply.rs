@@ -46,7 +46,7 @@ impl Model {
             Cons::ClassBindingSet { src } => self.write_class_binding(toks, src),
             Cons::RestSpread { .. } => self.apply_rest_spread(n, c, toks),
             Cons::Identity { .. }
-            | Cons::Detached { .. }
+            | Cons::Detached
             | Cons::HasProp { .. }
             | Cons::ChainSet { .. }
             | Cons::ChainRecv { .. }
@@ -64,9 +64,9 @@ impl Model {
             | Cons::RestLen { .. }
             | Cons::LenPermuted { .. }
             | Cons::CopyLen { .. }
-            | Cons::IndexHole { .. }
+            | Cons::IndexHole
             | Cons::IndexHoleIn { .. }
-            | Cons::IndexKept { .. }
+            | Cons::IndexKept
             | Cons::MapEntryAt { .. }
             | Cons::OwnValues { .. }
             | Cons::OwnKeys { .. }
@@ -134,7 +134,7 @@ impl Model {
             | Cons::DefineKey { .. }
             | Cons::DefineAll { .. }
             | Cons::DefineDesc { .. }
-            | Cons::AddsKeys { .. }
+            | Cons::AddsKeys
             | Cons::Implicit { .. }
             | Cons::BoundCall { .. }
             | Cons::HasInstance { .. }
@@ -227,7 +227,7 @@ impl Model {
             | Cons::NativeThis { .. } => self.apply_args(n, c, toks, prim),
             Cons::ThisInst { .. }
             | Cons::ProxyCallee { .. }
-            | Cons::BuiltinCallee { .. }
+            | Cons::BuiltinCallee
             | Cons::NativeParent { .. }
             | Cons::NewTargetHard { .. } => self.apply_callees(n, c, toks, prim),
         }

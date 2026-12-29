@@ -872,15 +872,15 @@ pub(crate) fn collect_canonical_str_ineligible_locals(stmts: &[perry_hir::Stmt])
                     right,
                     ..
                 } => {
-                    if let Expr::LocalGet(id) = left.as_ref() {
-                        if !syntactic_str(right, self.declared) {
-                            self.out.insert(*id);
-                        }
+                    if let Expr::LocalGet(id) = left.as_ref()
+                        && !syntactic_str(right, self.declared)
+                    {
+                        self.out.insert(*id);
                     }
-                    if let Expr::LocalGet(id) = right.as_ref() {
-                        if !syntactic_str(left, self.declared) {
-                            self.out.insert(*id);
-                        }
+                    if let Expr::LocalGet(id) = right.as_ref()
+                        && !syntactic_str(left, self.declared)
+                    {
+                        self.out.insert(*id);
                     }
                 }
                 _ => {}

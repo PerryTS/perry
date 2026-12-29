@@ -190,12 +190,14 @@ fn generated_reference_walk_distinguishes_registration_and_executable_uses() {
         "call void @js_register_class_constructor(i64 %ptr)",
     ]
     .map(String::from);
-    assert!(!executable_references(&lines).contains(&"dead".to_string()));
+    assert!(!executable_references(&lines).iter().any(|i| i == "dead"));
     let mut lines = lines.to_vec();
     lines.push("store i64 %ptr, ptr @published".into());
-    assert!(executable_references(&lines).contains(&"dead".to_string()));
+    assert!(executable_references(&lines).iter().any(|i| i == "dead"));
     assert!(
-        executable_references(&["%x = call double @dead()".into()]).contains(&"dead".to_string())
+        executable_references(&["%x = call double @dead()".into()])
+            .iter()
+            .any(|i| i == "dead")
     );
 }
 
@@ -282,7 +284,7 @@ fn actual_generated_body_capture_rejects_missing_semantic_root() {
     let b = f.create_block("entry");
     b.call(crate::types::DOUBLE, &symbol, &[]);
     b.ret(crate::types::I32, "0");
-    c.capture("entry.ts", &mut llmod).unwrap();
+    c.capture("entry.ts", &llmod).unwrap();
     assert!(
         c.check()
             .unwrap_err()

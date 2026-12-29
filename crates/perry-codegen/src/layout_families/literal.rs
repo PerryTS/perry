@@ -331,8 +331,8 @@ mod tests {
             .wrapping_add(crate::runtime_abi::LAYOUT_ROW_BIAS)
             & crate::runtime_abi::LAYOUT_ROW_MASK;
         assert!(
-            row >= crate::runtime_abi::NATIVE_LAYOUT_ROWS
-                && row < crate::runtime_abi::LAYOUT_ROW_LIMIT,
+            (crate::runtime_abi::NATIVE_LAYOUT_ROWS..crate::runtime_abi::LAYOUT_ROW_LIMIT)
+                .contains(&row),
             "literal family must carry an ordinary static DPA word"
         );
         assert!(

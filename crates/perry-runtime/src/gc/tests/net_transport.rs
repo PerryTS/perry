@@ -153,15 +153,15 @@ extern "C" fn link_sink(completion: *const NetCompletion) {
         crate::closure::js_closure_set_capture_f64(tick, 0, link.0 as f64);
         crate::builtins::js_queue_next_tick(tick as i64);
     }
-    if c.kind == NET_ATTEMPT {
-        if let Some(hook) = ON_ATTEMPT.with(Cell::get) {
-            hook(link, c);
-        }
+    if c.kind == NET_ATTEMPT
+        && let Some(hook) = ON_ATTEMPT.with(Cell::get)
+    {
+        hook(link, c);
     }
-    if c.kind == NET_DATA {
-        if let Some(hook) = ON_DATA.with(Cell::get) {
-            hook(link);
-        }
+    if c.kind == NET_DATA
+        && let Some(hook) = ON_DATA.with(Cell::get)
+    {
+        hook(link);
     }
 }
 

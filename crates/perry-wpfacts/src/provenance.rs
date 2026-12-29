@@ -713,37 +713,37 @@ impl Model {
                 self.prov_edge_text("e", src, n)
             );
             // A Symbol arrival: the node's and the source's Symbol identities.
-            if let WVal::Prim(b) = v {
-                if b & crate::model::prim::SYMBOL != 0 {
-                    let sy = |m: &Self, x: NodeId| -> String {
-                        if x == NO_NODE || x as usize >= m.nodes.len() {
-                            return "-".into();
-                        }
-                        match m.nodes[x as usize].syms {
-                            crate::model::STRS_NONE => "none".into(),
-                            s if s < crate::model::STRS_SET0 => format!("TOP({s})"),
-                            s => m
-                                .str_atoms(s)
-                                .iter()
-                                .map(|&a| {
-                                    m.atoms
-                                        .get(a as usize)
-                                        .map_or("?".to_string(), |s| s.to_string())
-                                })
-                                .collect::<Vec<_>>()
-                                .join(","),
-                        }
-                    };
-                    eprintln!("WHY SYMS n{n}={} src n{src}={}", sy(self, n), sy(self, src));
-                }
+            if let WVal::Prim(b) = v
+                && b & crate::model::prim::SYMBOL != 0
+            {
+                let sy = |m: &Self, x: NodeId| -> String {
+                    if x == NO_NODE || x as usize >= m.nodes.len() {
+                        return "-".into();
+                    }
+                    match m.nodes[x as usize].syms {
+                        crate::model::STRS_NONE => "none".into(),
+                        s if s < crate::model::STRS_SET0 => format!("TOP({s})"),
+                        s => m
+                            .str_atoms(s)
+                            .iter()
+                            .map(|&a| {
+                                m.atoms
+                                    .get(a as usize)
+                                    .map_or("?".to_string(), |s| s.to_string())
+                            })
+                            .collect::<Vec<_>>()
+                            .join(","),
+                    }
+                };
+                eprintln!("WHY SYMS n{n}={} src n{src}={}", sy(self, n), sy(self, src));
             }
             // `PERRY_FACTS_WHY_CHAIN_TOK=<tok>` (diagnostic): the token's
             // first-arrival chain into the selected node.
-            if let WVal::Tok(t) = v {
-                if env("PERRY_FACTS_WHY_CHAIN_TOK").and_then(|s| s.parse::<Tok>().ok()) == Some(t) {
-                    let header = format!("WHY solve={solve} CHAIN n{n} value={}", self.why_val(v));
-                    self.why_emit(header, n, vec![v], false);
-                }
+            if let WVal::Tok(t) = v
+                && env("PERRY_FACTS_WHY_CHAIN_TOK").and_then(|s| s.parse::<Tok>().ok()) == Some(t)
+            {
+                let header = format!("WHY solve={solve} CHAIN n{n} value={}", self.why_val(v));
+                self.why_emit(header, n, vec![v], false);
             }
         }
         if check {
@@ -796,16 +796,16 @@ impl Model {
             let shown = self.why_fn(n);
             let w = self.prov.as_mut().and_then(|p| p.why.as_mut()).unwrap();
             w.sel_checked.insert(n);
-            if let Some(fname) = fname {
-                if let Some(i) = w.sel.iter().position(|s| {
+            if let Some(fname) = fname
+                && let Some(i) = w.sel.iter().position(|s| {
                     s.node.is_none() && fname.contains(s.fnsub.as_str()) && s.what == label
-                }) {
-                    w.sel_nodes.insert(n, i);
-                    eprintln!(
-                        "WHY select n{n} solve={} fn={shown} label={label} sel={} by=label",
-                        w.solve, w.sel[i].raw
-                    );
-                }
+                })
+            {
+                w.sel_nodes.insert(n, i);
+                eprintln!(
+                    "WHY select n{n} solve={} fn={shown} label={label} sel={} by=label",
+                    w.solve, w.sel[i].raw
+                );
             }
         }
         let w = self.prov.as_mut().and_then(|p| p.why.as_mut()).unwrap();
@@ -892,16 +892,16 @@ impl Model {
             .unwrap_or(crate::model::NO_FN);
         // An instance slot: its function is its original's.
         let mut pre = String::new();
-        if f == crate::model::NO_FN {
-            if let Some(&o) = w.inst_orig.get(&n) {
-                f = self
-                    .node_fn
-                    .get(o as usize)
-                    .copied()
-                    .unwrap_or(crate::model::NO_FN);
-                let l = self.labels.get(o as usize).copied().unwrap_or("?");
-                pre = format!("of-n{o}:{l}@");
-            }
+        if f == crate::model::NO_FN
+            && let Some(&o) = w.inst_orig.get(&n)
+        {
+            f = self
+                .node_fn
+                .get(o as usize)
+                .copied()
+                .unwrap_or(crate::model::NO_FN);
+            let l = self.labels.get(o as usize).copied().unwrap_or("?");
+            pre = format!("of-n{o}:{l}@");
         }
         if f == crate::model::NO_FN {
             return if pre.is_empty() { "-".into() } else { pre };

@@ -136,18 +136,40 @@ fn run(
     use_color: bool,
     verbose: u8,
 ) -> Result<CompileResult> {
-    // `wasi`, `wasip2`, the WASI triples and `--wasi-preview` name Perry's WASI
-    // targets; fold them first so every later `args.target` read sees one name.
     let _strip_tmp = super::strip_dedup::StripTmpGuard;
     perry_wpfacts::forget_disk();
     let _line = compile_line::show(format, args.quiet, verbose);
     let mut args = args;
+    args.input = crate::commands::run::resolve_entry_file(Some(&args.input))?;
+    let folders = [
+        output_folder(&args).unwrap_or(Path::new(".")).to_path_buf(),
+        std::env::temp_dir(),
+    ];
+    run_with_input(args, parse_cache, walks, format, use_color, verbose)
+        .map_err(|error| disk_space::explain(error, folders.iter().map(PathBuf::as_path)))
+}
+
+fn output_folder(args: &CompileArgs) -> Option<&Path> {
+    let folder = args.output.as_deref()?.parent()?;
+    (!folder.as_os_str().is_empty()).then_some(folder)
+}
+
+fn run_with_input(
+    mut args: CompileArgs,
+    parse_cache: Option<&mut ParseCache>,
+    walks: Option<&mut KeptWalks>,
+    format: OutputFormat,
+    use_color: bool,
+    verbose: u8,
+) -> Result<CompileResult> {
     if let Some(resolved) = args.target.as_deref().and_then(super::web_target::resolve) {
         if let Some(warning) = resolved.warning {
             eprintln!("{warning}");
         }
         args.target = Some(resolved.name.into());
     }
+    // `wasi`, `wasip2`, the WASI triples and `--wasi-preview` name Perry's WASI
+    // targets; fold them first so every later `args.target` read sees one name.
     args.target = super::resolve_wasi_target(args.target.take(), args.wasi_preview.as_deref())?;
     // The flag is folded into `target`; the build-cache key hashes the whole args.
     args.wasi_preview = None;
@@ -158,6 +180,11 @@ fn run(
     // object is emitted for the host triple.
     validate_explicit_target(args.target.as_deref())?;
     explicit_target::validate_brotli(args.brotli, args.target.as_deref())?;
+    if let Some(folder) = output_folder(&args) {
+        // The linker writes there minutes from now, and creates no folder.
+        fs::create_dir_all(folder)
+            .with_context(|| format!("Cannot create the output folder {}", folder.display()))?;
+    }
     if args.target.as_deref() == Some(explicit_target::WEB_PAGE_TARGET) {
         #[cfg(feature = "target-wasi")]
         return web_runtime::compile(args, parse_cache, format, use_color, verbose);
@@ -1087,10 +1114,11 @@ fn compile_target(
         let result = module_job::compile_module_job(&module_job_env, path, owned_hir, opts);
         // The summary of all failures waits for the last module; a large
         // program reaches it long after this one.
-        if let Err(error) = &result {
-            if codegen_progress_enabled && total_codegen_modules > 1 {
-                eprintln!("[perry] codegen: module {} FAILED: {error}", path.display());
-            }
+        if let Err(error) = &result
+            && codegen_progress_enabled
+            && total_codegen_modules > 1
+        {
+            eprintln!("[perry] codegen: module {} FAILED: {error}", path.display());
         }
         result
     };

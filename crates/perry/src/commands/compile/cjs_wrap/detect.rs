@@ -397,9 +397,7 @@ fn skip_js_trivia(mut source: &str) -> &str {
     loop {
         source = source.trim_start();
         if let Some(comment) = source.strip_prefix("//") {
-            let Some(end) =
-                comment.find(|ch: char| matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
-            else {
+            let Some(end) = comment.find(['\n', '\r', '\u{2028}', '\u{2029}']) else {
                 return "";
             };
             source = &comment[end..];

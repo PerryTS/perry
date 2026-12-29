@@ -1120,10 +1120,9 @@ impl Model {
                 .collect()
             };
             eprintln!(
-                "perry: wpfacts forindiag   proto names={:?} computed={} foreign={} acc={:?} written={:?} writers={:?}",
+                "perry: wpfacts forindiag   proto names={:?} computed={} foreign=false acc={:?} written={:?} writers={:?}",
                 self.proto_names(t).map(|v| v.len()),
                 self.tmpls[tm as usize].has_computed_members,
-                false,
                 names(&mut self.accessor_keys.get(&t).into_iter().flatten().copied()),
                 names(&mut self.field_keys.get(&t).into_iter().flatten().copied()),
                 names(

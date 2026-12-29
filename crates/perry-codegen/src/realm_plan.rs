@@ -299,14 +299,13 @@ pub fn cell_symbol(name: &str) -> String {
     if name == "%Global%" {
         return "perry_realm_global".into();
     }
-    if let Some(owner) = name.strip_suffix(".prototype") {
-        if !owner.is_empty()
-            && owner
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        {
-            return format!("perry_realm_{owner}_prototype");
-        }
+    if let Some(owner) = name.strip_suffix(".prototype")
+        && !owner.is_empty()
+        && owner
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        return format!("perry_realm_{owner}_prototype");
     }
     format!(
         "perry_realm_cell_{}",

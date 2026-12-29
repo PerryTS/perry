@@ -684,10 +684,10 @@ fn parse_maps(text: &[u8]) -> Vec<(usize, usize)> {
     for line in text.split(|&c| c == b'\n') {
         let range = line.split(|&c| c == b' ').next().unwrap_or_default();
         let mut it = range.split(|&c| c == b'-');
-        if let (Some(lo), Some(hi)) = (it.next().and_then(hex), it.next().and_then(hex)) {
-            if lo < hi {
-                v.push((lo, hi));
-            }
+        if let (Some(lo), Some(hi)) = (it.next().and_then(hex), it.next().and_then(hex))
+            && lo < hi
+        {
+            v.push((lo, hi));
         }
     }
     v
@@ -738,11 +738,10 @@ pub(crate) fn mark_live(
         for bits in found.drain(..) {
             if let Some((i, m)) =
                 cell_of(&headers, bits).and_then(|i| Some((i, marked.get_mut(i)?)))
+                && !*m
             {
-                if !*m {
-                    *m = true;
-                    work.push(i);
-                }
+                *m = true;
+                work.push(i);
             }
         }
         let Some(&h) = work.pop().and_then(|i| headers.get(i)) else {

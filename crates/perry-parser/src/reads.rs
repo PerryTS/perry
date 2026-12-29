@@ -817,10 +817,10 @@ impl Answers {
             self.written = written;
             self.known.clear();
         }
-        if let Some(known) = self.known.get(&read.path) {
-            if let Some((_, answer)) = known.iter().find(|(ask, _)| *ask == read.ask) {
-                return *answer == read.answer;
-            }
+        if let Some(known) = self.known.get(&read.path)
+            && let Some((_, answer)) = known.iter().find(|(ask, _)| *ask == read.ask)
+        {
+            return *answer == read.answer;
         }
         let answer = FileRead::now(read.ask, &read.path);
         BuildLog::note(read.ask, &read.path, &answer);

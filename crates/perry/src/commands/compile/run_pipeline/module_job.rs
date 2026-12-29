@@ -98,7 +98,7 @@ pub(super) fn compile_module_job(
     let hir_module = &owned_hir;
     let module_name = hir_module.name.clone();
     let _completion = ModuleCodegenCompletion {
-        completed: &codegen_modules_completed,
+        completed: codegen_modules_completed,
         total: total_codegen_modules,
         started: codegen_started,
         enabled: codegen_progress_enabled,
@@ -203,7 +203,7 @@ pub(super) fn compile_module_job(
             // against the providers computed from HIR, exactly as a fresh
             // compile is: the same source links (or is refused) the same
             // way cold and warm.
-            check_module_providers(&program_providers, &hir_module.name, &cached_symbols)?;
+            check_module_providers(program_providers, &hir_module.name, &cached_symbols)?;
             // #7167: `-o` must name the same file whether the object cache
             // was warm or cold. A linking compile can hand the linker the
             // cache path directly — the bytes are the bytes and nothing
@@ -313,7 +313,7 @@ pub(super) fn compile_module_job(
         format!(
             "Error compiling module '{}' ({}) with --backend llvm: {:#}",
             module_name,
-            path.display(),
+            crate::cli::paths::plain_paths(&path.to_string_lossy()),
             e
         )
     })?;
@@ -332,7 +332,7 @@ pub(super) fn compile_module_job(
     let reduced_key = cache_key;
     let cache_key = cache_key.map(|_| entry.key);
     let emitted_ffi_symbols = perry_codegen::ext_registry::take_module_capture();
-    check_module_providers(&program_providers, &module_name, &emitted_ffi_symbols)?;
+    check_module_providers(program_providers, &module_name, &emitted_ffi_symbols)?;
     validate_module_ffi_symbols(
         &ctx.native_routing,
         &module_name,
@@ -435,7 +435,7 @@ impl Drop for ModuleCodegenCompletion<'_> {
             *said = (done != self.total).then(Instant::now);
         } else {
             let report_step = (self.total / 20).max(1);
-            if done != self.total && done % report_step != 0 {
+            if done != self.total && !done.is_multiple_of(report_step) {
                 return;
             }
         }
@@ -476,6 +476,92 @@ fn validate_module_ffi_symbols(
         .map_err(|error| {
             format!("{source} module '{module}' has no provider for a native symbol:\n{error}")
         })
+}
+
+/// Runs every module's codegen job on the pool, largest estimate first, and
+/// returns one result per module in `codegen_modules` order.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_all(
+    module_pool: &rayon::ThreadPool,
+    module_jobs: usize,
+    codegen_budget: &std::sync::Arc<perry_codegen::workers::CodegenBudget>,
+    module_start_order: &[usize],
+    module_memory_estimates: &[u64],
+    codegen_modules: &[PathBuf],
+    module_inputs: &[std::sync::Mutex<
+        Option<(
+            perry_hir::Module,
+            Result<perry_codegen::CompileOptions, String>,
+        )>,
+    >],
+    slice_shape_ids: &(impl Fn(&PathBuf, &mut perry_codegen::CompileOptions) + Sync),
+    compile_module_job: &(
+         impl Fn(
+        &PathBuf,
+        perry_hir::Module,
+        Result<perry_codegen::CompileOptions, String>,
+    ) -> Result<NativeObjectArtifact, String>
+         + Sync
+     ),
+) -> Vec<Result<NativeObjectArtifact, String>> {
+    let compile_results: Vec<Result<NativeObjectArtifact, String>> =
+        super::super::module_schedule::run_module_jobs(
+            module_pool,
+            module_jobs,
+            codegen_budget,
+            module_start_order,
+            module_memory_estimates,
+            |index, charge| {
+                let path = &codegen_modules[index];
+                let (hir_module, mut opts) = module_inputs[index]
+                    .lock()
+                    .expect("module input poisoned")
+                    .take()
+                    .expect("module job runs exactly once");
+                if let Ok(opts) = &mut opts {
+                    slice_shape_ids(path, opts);
+                }
+                let module_name = hir_module.name.clone();
+                let callable_count = module_codegen_callable_count(&hir_module);
+                let memory_trace = perry_codegen::workers::memory_trace_enabled();
+                let resident_before = if memory_trace {
+                    perry_codegen::workers::reset_peak_resident();
+                    perry_codegen::workers::resident_bytes()
+                } else {
+                    None
+                };
+                let started = Instant::now();
+                let result = perry_codegen::workers::with_budget(codegen_budget, charge, || {
+                    crate::compile_line::module_job(index, || {
+                        compile_module_job(path, hir_module, opts)
+                    })
+                });
+                if std::env::var("PERRY_CODEGEN_UNIT_TIMINGS").is_ok() || memory_trace {
+                    let mib = |bytes: u64| bytes as f64 / 1_048_576.0;
+                    let peak = resident_before
+                        .zip(perry_codegen::workers::resident_bytes())
+                        .map(|((rss, _), (_, hwm))| {
+                            format!(
+                                "; resident {:.0} MiB before, peak +{:.0} MiB",
+                                mib(rss),
+                                mib(hwm.saturating_sub(rss))
+                            )
+                        })
+                        .unwrap_or_default();
+                    let outcome = if result.is_ok() { "finished" } else { "FAILED" };
+                    eprintln!(
+                        "[perry] codegen: module job {} {outcome} in {:.2}s (source {} bytes, {} callables, estimate {:.0} MiB{peak})",
+                        module_name,
+                        started.elapsed().as_secs_f64(),
+                        fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+                        callable_count,
+                        mib(module_memory_estimates[index]),
+                    );
+                }
+                result
+            },
+        );
+    compile_results
 }
 
 #[cfg(test)]
@@ -535,90 +621,4 @@ mod native_symbol_admission_tests {
             .is_ok()
         );
     }
-}
-
-/// Runs every module's codegen job on the pool, largest estimate first, and
-/// returns one result per module in `codegen_modules` order.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn run_all(
-    module_pool: &rayon::ThreadPool,
-    module_jobs: usize,
-    codegen_budget: &std::sync::Arc<perry_codegen::workers::CodegenBudget>,
-    module_start_order: &[usize],
-    module_memory_estimates: &[u64],
-    codegen_modules: &[PathBuf],
-    module_inputs: &[std::sync::Mutex<
-        Option<(
-            perry_hir::Module,
-            Result<perry_codegen::CompileOptions, String>,
-        )>,
-    >],
-    slice_shape_ids: &(impl Fn(&PathBuf, &mut perry_codegen::CompileOptions) + Sync),
-    compile_module_job: &(
-         impl Fn(
-        &PathBuf,
-        perry_hir::Module,
-        Result<perry_codegen::CompileOptions, String>,
-    ) -> Result<NativeObjectArtifact, String>
-         + Sync
-     ),
-) -> Vec<Result<NativeObjectArtifact, String>> {
-    let compile_results: Vec<Result<NativeObjectArtifact, String>> =
-        super::super::module_schedule::run_module_jobs(
-            &module_pool,
-            module_jobs,
-            &codegen_budget,
-            &module_start_order,
-            &module_memory_estimates,
-            |index, charge| {
-                let path = &codegen_modules[index];
-                let (hir_module, mut opts) = module_inputs[index]
-                    .lock()
-                    .expect("module input poisoned")
-                    .take()
-                    .expect("module job runs exactly once");
-                if let Ok(opts) = &mut opts {
-                    slice_shape_ids(path, opts);
-                }
-                let module_name = hir_module.name.clone();
-                let callable_count = module_codegen_callable_count(&hir_module);
-                let memory_trace = perry_codegen::workers::memory_trace_enabled();
-                let resident_before = if memory_trace {
-                    perry_codegen::workers::reset_peak_resident();
-                    perry_codegen::workers::resident_bytes()
-                } else {
-                    None
-                };
-                let started = Instant::now();
-                let result = perry_codegen::workers::with_budget(&codegen_budget, charge, || {
-                    crate::compile_line::module_job(index, || {
-                        compile_module_job(path, hir_module, opts)
-                    })
-                });
-                if std::env::var("PERRY_CODEGEN_UNIT_TIMINGS").is_ok() || memory_trace {
-                    let mib = |bytes: u64| bytes as f64 / 1_048_576.0;
-                    let peak = resident_before
-                        .zip(perry_codegen::workers::resident_bytes())
-                        .map(|((rss, _), (_, hwm))| {
-                            format!(
-                                "; resident {:.0} MiB before, peak +{:.0} MiB",
-                                mib(rss),
-                                mib(hwm.saturating_sub(rss))
-                            )
-                        })
-                        .unwrap_or_default();
-                    let outcome = if result.is_ok() { "finished" } else { "FAILED" };
-                    eprintln!(
-                        "[perry] codegen: module job {} {outcome} in {:.2}s (source {} bytes, {} callables, estimate {:.0} MiB{peak})",
-                        module_name,
-                        started.elapsed().as_secs_f64(),
-                        fs::metadata(path).map(|m| m.len()).unwrap_or(0),
-                        callable_count,
-                        mib(module_memory_estimates[index]),
-                    );
-                }
-                result
-            },
-        );
-    compile_results
 }

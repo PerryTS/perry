@@ -34,7 +34,7 @@ pub(super) fn emit(llmod: &mut LlModule, prefix: &str, _is_entry: bool, async_de
     for dep in async_deps {
         llmod.declare_function(&format!("{dep}__init"), VOID, &[]);
     }
-    let f = llmod.define_function(&format!("{prefix}__deferred_namespace"), DOUBLE, vec![]);
+    let f = llmod.define_function(format!("{prefix}__deferred_namespace"), DOUBLE, vec![]);
     f.create_block("entry");
     f.create_block("create");
     f.create_block("return");
@@ -96,7 +96,7 @@ pub(super) fn emit_readiness(
         ready = b.and(I32, &ready, &value);
     }
     b.ret(I32, &ready);
-    let f = llmod.define_function(&format!("{prefix}__deferred_ready"), I32, vec![]);
+    let f = llmod.define_function(format!("{prefix}__deferred_ready"), I32, vec![]);
     f.create_block("entry");
     let b = f.block_mut(0).unwrap();
     // A TLA program evaluates through the async record, so no module defines

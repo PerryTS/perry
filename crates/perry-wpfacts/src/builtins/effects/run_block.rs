@@ -524,12 +524,11 @@ pub(super) fn run_block(
                 );
                 if let (RealmSlotRoot::Callee, [], RealmSlotStep::Internal(k)) =
                     (dst.root, inner, st)
+                    && k != CALLEE_SELF
                 {
-                    if k != CALLEE_SELF {
-                        let at = run.callee_slot(m, k);
-                        m.edge(value, at);
-                        continue;
-                    }
+                    let at = run.callee_slot(m, k);
+                    m.edge(value, at);
+                    continue;
                 }
                 let base = if inner.is_empty() {
                     run.root(m, dst.root).nodes
@@ -755,19 +754,20 @@ pub(crate) fn strkey_set(
         })
     })?;
     for f in entry.effects.iter() {
-        if let RealmEffect::Coerce { slot, protocol: p } = f {
-            if slot.root == arg && slot.steps.is_empty() {
-                let reason = m.reason(&format!("{} coerces its {}", entry.name, slot_text(slot)));
-                let proto = protocol(*p);
-                m.cons(
-                    src,
-                    Cons::Implicit {
-                        reason,
-                        proto,
-                        region: m.thrown,
-                    },
-                );
-            }
+        if let RealmEffect::Coerce { slot, protocol: p } = f
+            && slot.root == arg
+            && slot.steps.is_empty()
+        {
+            let reason = m.reason(&format!("{} coerces its {}", entry.name, slot_text(slot)));
+            let proto = protocol(*p);
+            m.cons(
+                src,
+                Cons::Implicit {
+                    reason,
+                    proto,
+                    region: m.thrown,
+                },
+            );
         }
     }
     let names: Vec<String> = holder

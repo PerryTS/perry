@@ -152,7 +152,7 @@ thread_local! {
     /// pass follows forwarding and drops dead holders; the full/fallback
     /// cycles drop dead holders via `prune_dead_weak_holders`.
     static WEAK_HOLDERS: RefCell<crate::fast_hash::PtrHashSet<usize>> =
-        RefCell::new(crate::fast_hash::new_ptr_hash_set());
+        const { RefCell::new(crate::fast_hash::new_ptr_hash_set()) };
 }
 
 /// True while at least one live weak-target holder is registered on this
@@ -594,7 +594,7 @@ pub(crate) unsafe fn is_weak_target_trace_slot(
             .cast::<storage::WeakStorage>();
         let offset = (slot as usize).wrapping_sub((*table).entries() as usize);
         return offset < (*table).len as usize * std::mem::size_of::<storage::Entry>()
-            && offset % std::mem::size_of::<u64>() == 0
+            && offset.is_multiple_of(std::mem::size_of::<u64>())
             && (*(*table)
                 .entries()
                 .add(offset / std::mem::size_of::<storage::Entry>()))

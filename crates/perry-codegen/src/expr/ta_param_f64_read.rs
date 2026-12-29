@@ -105,10 +105,10 @@ fn checked_typed_array_f64_kind(
     let Expr::LocalGet(id) = object else {
         return None;
     };
-    if let Some(view) = ctx.receiver_descriptors.buffer_view(id) {
-        if !view_leaves_receiver_to_guarded_read(view) {
-            return None;
-        }
+    if let Some(view) = ctx.receiver_descriptors.buffer_view(id)
+        && !view_leaves_receiver_to_guarded_read(view)
+    {
+        return None;
     }
     // Class proof: first the function-local proof, then — for a MODULE-GLOBAL
     // typed array (allocated once at module scope and read inside functions,
@@ -286,7 +286,7 @@ fn lower_checked_typed_array_f64_load(
         let idx_i64 = blk.zext(I32, &idx_i32, I64);
         let shift = elem_size.trailing_zeros().to_string();
         let off = blk.shl(I64, &idx_i64, &shift);
-        let addr = blk.add(I64, &data_base, &off);
+        let addr = blk.add(I64, data_base, &off);
         let ptr = blk.inttoptr(I64, &addr);
         let raw_elem =
             super::byte_cell::lane_load(blk, super::byte_cell::LaneMem::shared(), elem_ty, &ptr);

@@ -304,11 +304,11 @@ impl<'a> Gen<'a> {
                     || c.extends_name.is_some()
                     || c.extends_expr.is_some()
                     || c.native_extends.is_some();
-                if let Some(&tm) = self.mods[mi].classes.get(&c.name) {
-                    if derived || fx.class == Some(tm) {
-                        let t = self.m.tok(TokKind::ClassObj(tm));
-                        self.m.add_tok(out, t);
-                    }
+                if let Some(&tm) = self.mods[mi].classes.get(&c.name)
+                    && (derived || fx.class == Some(tm))
+                {
+                    let t = self.m.tok(TokKind::ClassObj(tm));
+                    self.m.add_tok(out, t);
                 }
             }
         }

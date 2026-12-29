@@ -36,8 +36,8 @@ fn as_number(v: JSValue) -> Option<f64> {
 
 /// `util.inspect(value)`: a string is quoted.
 fn inspected(value: f64) -> String {
-    match jsvalue_string_content(value) {
-        Some(text) => super::array_layout::quote_inspect_string(&text),
+    match super::jsvalue_string_wtf8(value) {
+        Some(text) => super::array_layout::quote_inspect_wtf8(&text),
         None => text(value),
     }
 }

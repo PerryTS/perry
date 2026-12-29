@@ -152,10 +152,10 @@ unsafe fn apply_function(f: LLVMValueRef) -> Vec<LLVMValueRef> {
         while !block.is_null() {
             let mut inst = LLVMGetFirstInstruction(block);
             while !inst.is_null() {
-                if calls_js_body(f, inst) {
-                    if let Some(shape) = returned(inst) {
-                        sites.push(Site { call: inst, shape });
-                    }
+                if calls_js_body(f, inst)
+                    && let Some(shape) = returned(inst)
+                {
+                    sites.push(Site { call: inst, shape });
                 }
                 inst = LLVMGetNextInstruction(inst);
             }
@@ -259,17 +259,14 @@ unsafe fn merged_tail_calls(f: LLVMValueRef) -> Vec<(LLVMValueRef, LLVMBasicBloc
                 if !LLVMIsACallInst(inst).is_null()
                     && LLVMGetTailCallKind(inst) == LLVMTailCallKind::LLVMTailCallKindTail
                     && calls_js_body(f, inst)
-                {
-                    if let Some(Shape::Branch {
+                    && let Some(Shape::Branch {
                         dead_stores,
                         first,
                         pop: None,
                     }) = returned(inst)
-                    {
-                        if dead_stores.is_empty() {
-                            found.push((inst, first));
-                        }
-                    }
+                    && dead_stores.is_empty()
+                {
+                    found.push((inst, first));
                 }
                 inst = LLVMGetNextInstruction(inst);
             }

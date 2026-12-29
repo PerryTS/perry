@@ -104,9 +104,7 @@ fn blob_field<'a>(text: &'a str, key: &str) -> Option<Cow<'a, str>> {
             }
             None
         } else {
-            let end = value
-                .find(|c: char| c == ',' || c == '}')
-                .unwrap_or(value.len());
+            let end = value.find([',', '}']).unwrap_or(value.len());
             Some(Cow::Borrowed(value[..end].trim()))
         };
     }
@@ -221,10 +219,11 @@ pub fn skip_reason(config: Option<&EmbeddedUpdateConfig>, env: CheckEnv<'_>) -> 
     // The app's own switch first: the person setting `MYAPP_NO_UPDATE_CHECK`
     // is being specific, and specificity should not be overridable by anything
     // more general.
-    if let Some(name) = config.skip_env.as_deref() {
-        if !name.is_empty() && is_present(env.app_skip) {
-            return Some(SkipReason::AppOptOut);
-        }
+    if let Some(name) = config.skip_env.as_deref()
+        && !name.is_empty()
+        && is_present(env.app_skip)
+    {
+        return Some(SkipReason::AppOptOut);
     }
     // Then the two global spellings. `NO_UPDATE_NOTIFIER` is honoured because
     // somebody who sets it has already told every tool on the machine what they
@@ -1801,7 +1800,7 @@ mod primitive_tests {
         // the empty case rather than mutating it.
         let empty = String::new();
         assert!(empty.is_empty());
-        assert_eq!(config_to_json(&config()).is_empty(), false);
+        assert!(!config_to_json(&config()).is_empty());
     }
 
     /// ★ The gh-registry token rule stays on this side. A TS caller that forgot
