@@ -82,17 +82,36 @@ pub(super) fn format_native_object(value: f64, depth: usize) -> Option<String> {
         return Some(text);
     }
     // An object holds its native state, or a subclass its handle, in a private
-    // element: an object without one is no provider's.
+    // element, or has the class of a stream's reader or transform: any other
+    // object is no provider's.
     if crate::native_payload::any_object(value).is_some_and(|object| {
         // SAFETY: a live ordinary object.
         let summary = unsafe { crate::object::key_attrs::object_summary(object) };
-        summary & crate::object::key_attrs::SUMMARY_PRIVATE == 0
+        summary & crate::object::key_attrs::SUMMARY_PRIVATE == 0 && !has_stream_class(object)
     }) {
         return None;
     }
     let value = subclass_handle(value).unwrap_or(value);
     let native = describe(value)?;
     Some(format_described(value, depth, native))
+}
+
+/// Whether the object is a reader or a transform that perry-stdlib names by
+/// its class id alone.
+fn has_stream_class(object: *const crate::object::ObjectHeader) -> bool {
+    use crate::native_class_ids::{WEB_RS_BYOB_READER, WEB_RS_DEFAULT_READER};
+    use crate::object;
+    // SAFETY: a live ordinary object.
+    let class_id = object::member_class_id(unsafe { (*object).class_id });
+    matches!(
+        class_id,
+        WEB_RS_DEFAULT_READER
+            | WEB_RS_BYOB_READER
+            | object::CLASS_ID_COMPRESSION_STREAM
+            | object::CLASS_ID_DECOMPRESSION_STREAM
+            | object::CLASS_ID_TEXT_ENCODER_STREAM
+            | object::CLASS_ID_TEXT_DECODER_STREAM
+    )
 }
 
 /// The text of `value` with the name and the fields of `native`.
