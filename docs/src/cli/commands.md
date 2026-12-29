@@ -313,7 +313,7 @@ perry login
 
 ## updater
 
-Signs updates for an app that updates itself with `@perry/updater`. See
+Signs updates for an app that updates itself with `perry/updater`. See
 [Update checks in your apps](../updater/overview.md).
 
 ```bash
