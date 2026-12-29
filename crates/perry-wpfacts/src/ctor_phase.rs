@@ -514,25 +514,12 @@ fn analyze_body_i<'a>(
     pairs: bool,
 ) -> CtorPhase {
     let mut w = W {
-        own: false,
-        this_vars: BTreeSet::new(),
-        pairs,
         inert,
         setters,
-        callees,
-        visiting: Vec::new(),
-        present,
         class_ctor,
-        shapes,
-        ph: CtorPhase::default(),
         methods,
-        late: BTreeSet::new(),
-        read_before: BTreeSet::new(),
-        exits: Vec::new(),
         order,
-        aliases: BTreeSet::new(),
-        alias_pending: BTreeSet::new(),
-        alias_early: BTreeSet::new(),
+        ..W::new(shapes, present, callees, pairs)
     };
     let mut st = St::start();
     // A base constructor defines its fields right after binding `this`,
@@ -586,29 +573,15 @@ pub(crate) fn own_keys(
     pairs: bool,
 ) -> (Vec<String>, Vec<String>) {
     let (shapes, present, callees) = (BTreeMap::new(), BTreeSet::new(), BTreeMap::new());
+    let this_vars = this_vars(params, body);
     let mut w = W {
         own: true,
-        this_vars: this_vars(params, body),
-        pairs,
         inert: true,
-        setters: None,
-        callees: &callees,
-        visiting: Vec::new(),
-        present: &present,
-        class_ctor: false,
-        shapes: &shapes,
-        ph: CtorPhase::default(),
-        methods: BTreeSet::new(),
-        late: BTreeSet::new(),
-        read_before: BTreeSet::new(),
-        exits: Vec::new(),
-        order: None,
-        aliases: BTreeSet::new(),
-        alias_pending: BTreeSet::new(),
-        alias_early: BTreeSet::new(),
+        aliases: this_vars.clone(),
+        alias_pending: this_vars.clone(),
+        this_vars,
+        ..W::new(&shapes, &present, &callees, pairs)
     };
-    w.aliases = w.this_vars.clone();
-    w.alias_pending = w.this_vars.clone();
     let mut st = St::start();
     for d in params.iter().filter_map(|p| p.default.as_ref()) {
         w.expr(&mut st, d);
@@ -667,7 +640,37 @@ impl St {
     }
 }
 
-impl W<'_> {
+impl<'a> W<'a> {
+    /// A walk that has seen nothing, with every optional rule off.
+    fn new(
+        shapes: &'a BTreeMap<String, Vec<String>>,
+        present: &'a BTreeSet<String>,
+        callees: &'a BTreeMap<String, &'a perry_hir::Function>,
+        pairs: bool,
+    ) -> Self {
+        W {
+            pairs,
+            shapes,
+            ph: CtorPhase::default(),
+            methods: BTreeSet::new(),
+            late: BTreeSet::new(),
+            read_before: BTreeSet::new(),
+            exits: Vec::new(),
+            class_ctor: false,
+            order: None,
+            present,
+            aliases: BTreeSet::new(),
+            alias_pending: BTreeSet::new(),
+            alias_early: BTreeSet::new(),
+            callees,
+            visiting: Vec::new(),
+            inert: false,
+            setters: None,
+            own: false,
+            this_vars: BTreeSet::new(),
+        }
+    }
+
     /// `e` is `this`, or one of [`Self::this_vars`].
     fn is_this(&self, e: &Expr) -> bool {
         matches!(e, Expr::This) || matches!(e, Expr::LocalGet(id) if self.this_vars.contains(id))
