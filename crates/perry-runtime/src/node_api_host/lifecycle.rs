@@ -136,6 +136,30 @@ pub unsafe extern "C" fn napi_async_destroy(env: NapiEnv, context: NapiAsyncCont
     }
 }
 
+/// The receiver of a callback as an object. `undefined` and `null` are none:
+/// the call ends there, with a `TypeError` pending.
+unsafe fn callback_receiver(env: NapiEnv, recv: NapiValue) -> Result<NapiValue, NapiStatus> {
+    let bits = value_bits(env, recv)
+        .map_err(|status| set_status(env, status, "receiver is not a live handle"))?;
+    if matches!(bits, crate::value::TAG_UNDEFINED | crate::value::TAG_NULL) {
+        napi_throw_type_error(
+            env,
+            std::ptr::null(),
+            c"Cannot convert undefined or null to object".as_ptr(),
+        );
+        return Err(set_status(
+            env,
+            NapiStatus::ObjectExpected,
+            "receiver must be an object",
+        ));
+    }
+    let mut object = std::ptr::null_mut();
+    match napi_coerce_to_object(env, recv, &mut object) {
+        NapiStatus::Ok => Ok(object),
+        status => Err(status),
+    }
+}
+
 /// `napi_make_callback` without a context: async id 0 with the receiver as
 /// its resource, an empty `AsyncLocalStorage` and no before or after hook.
 unsafe fn make_contextless_callback(
@@ -180,6 +204,10 @@ pub unsafe extern "C" fn napi_make_callback(
     argv: *const NapiValue,
     result: *mut NapiValue,
 ) -> NapiStatus {
+    let recv = match callback_receiver(env, recv) {
+        Ok(recv) => recv,
+        Err(status) => return status,
+    };
     if context.is_null() {
         return make_contextless_callback(env, recv, function, argc, argv, result);
     }

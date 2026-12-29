@@ -165,28 +165,33 @@ pub fn fix_local_native_instances(module: &mut Module) {
     }
 }
 
-/// The constructors a program may name like its own classes, `Database` of
-/// `better-sqlite3` and `Transpiler` of `bun`, by the local name an import of
-/// the native module gives them. A `node:sqlite` `DatabaseSync` is an ordinary
-/// object and is not listed.
+/// `Database` of `better-sqlite3`, which a program may name like a class of its
+/// own, by the local names an import of the native module gives it. A
+/// `node:sqlite` `DatabaseSync` is an ordinary object and is not listed.
 fn imported_native_classes(module: &Module) -> HashMap<String, (String, String)> {
     let mut classes = HashMap::new();
+    if crate::bs3_owner() {
+        return classes;
+    }
     for import in &module.imports {
-        let class = match import.source.as_str() {
-            "better-sqlite3" if !crate::bs3_owner() => "Database",
-            "bun" => "Transpiler",
-            _ => continue,
-        };
-        if !import.has_native_value_bindings() {
+        if import.source != "better-sqlite3" || !import.has_native_value_bindings() {
             continue;
         }
         for specifier in &import.specifiers {
             let local = match specifier {
-                ImportSpecifier::Named { local, .. } | ImportSpecifier::Default { local } => local,
-                ImportSpecifier::Namespace { .. } => continue,
+                ImportSpecifier::Default { local } => local,
+                ImportSpecifier::Named { imported, local }
+                    if imported == "default" || imported == "Database" =>
+                {
+                    local
+                }
+                _ => continue,
             };
-            if local == class && !module.classes.iter().any(|class| class.name == *local) {
-                classes.insert(local.clone(), (import.source.clone(), class.to_string()));
+            if !module.classes.iter().any(|class| class.name == *local) {
+                classes.insert(
+                    local.clone(),
+                    (import.source.clone(), "Database".to_string()),
+                );
             }
         }
     }

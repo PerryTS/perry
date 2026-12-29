@@ -120,7 +120,7 @@ fn a_callback_needs_no_context_but_a_context_must_be_live() {
             ),
             NapiStatus::Ok
         );
-        let mut call = |context: usize| {
+        let mut call = |context: usize, receiver: NapiValue| {
             napi_make_callback(
                 env,
                 context as NapiAsyncContext,
@@ -131,8 +131,29 @@ fn a_callback_needs_no_context_but_a_context_must_be_live() {
                 &mut result,
             )
         };
-        assert_eq!(call(0x40), NapiStatus::InvalidArg);
-        assert_eq!(call(0), NapiStatus::Ok);
+        assert_eq!(call(0x40, receiver), NapiStatus::InvalidArg);
+        assert_eq!(call(0, receiver), NapiStatus::Ok);
+        assert_eq!(call(0, arguments[0]), NapiStatus::Ok);
     }
     assert_eq!(read_int32(env, result), 5);
+    let mut undefined = std::ptr::null_mut();
+    let mut pending = false;
+    unsafe {
+        assert_eq!(napi_get_undefined(env, &mut undefined), NapiStatus::Ok);
+        let null = std::ptr::null_mut();
+        assert_eq!(
+            napi_make_callback(
+                env,
+                null,
+                undefined,
+                function,
+                0,
+                std::ptr::null(),
+                null.cast()
+            ),
+            NapiStatus::ObjectExpected
+        );
+        assert_eq!(napi_is_exception_pending(env, &mut pending), NapiStatus::Ok);
+    }
+    assert!(pending);
 }

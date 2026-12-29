@@ -1176,6 +1176,12 @@ fn a_native_class_name_from_another_package_is_not_native() {
         [true, true]
     );
     assert_eq!(
+        native_calls(
+            r#"import Database from "./own.js"; import { Transpiler as T } from "bun"; const tool = new T(); tool.transformSync("a");"#
+        ),
+        [false, true]
+    );
+    assert_eq!(
         native_calls(r#"import Database from "./own.js"; import { Transpiler } from "./own.js";"#),
         [false, false]
     );

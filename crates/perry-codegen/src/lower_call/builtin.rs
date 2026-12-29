@@ -199,9 +199,11 @@ pub(super) fn lower_sqlite_database_ctor<'a>(
     ))
 }
 
+/// `binding` is the local name in the source, which an import may have given.
 pub(super) fn lower_builtin_new<'a>(
     ctx: &mut FnCtx<'_>,
     class_name: &str,
+    binding: &str,
     args: &'a [Expr],
     group: &mut RootedGroup<'a>,
 ) -> Result<Option<String>> {
@@ -228,8 +230,13 @@ pub(super) fn lower_builtin_new<'a>(
         "Transpiler" => Some(&["bun"]),
         _ => None,
     };
+    let binding_src = ctx.imported_class_sources.get(binding);
+    let other_export = ctx
+        .imported_class_original_names
+        .get(binding)
+        .is_some_and(|original| original != class_name && original != "default");
     if let Some(sources) = required_sources
-        && !import_src.is_some_and(|src| sources.contains(&src))
+        && (other_export || !binding_src.is_some_and(|src| sources.contains(&src.as_str())))
     {
         return Ok(None);
     }
@@ -1556,7 +1563,7 @@ pub(crate) fn lower_global_intrinsic_new(
         return Ok(None);
     }
     let mut group = rooting::open_rooted_group(args.len() + 1);
-    let result = lower_builtin_new(ctx, class_name, args, &mut group);
+    let result = lower_builtin_new(ctx, class_name, class_name, args, &mut group);
     group.release(ctx);
     result
 }
