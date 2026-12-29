@@ -1209,6 +1209,8 @@ unsafe fn run_inspect_custom_hook(
     if crate::value::JSValue::from_bits(ret.to_bits()).is_any_string() {
         return Some(jsvalue_string_content(ret).unwrap_or_default());
     }
+    // The lengths stay those the value began with, whatever the hook changed.
+    let _lengths = settings::keep_lengths();
     // #1251: a non-string result is formatted at the hook's own `depth`.
     Some(format_jsvalue(ret, depth))
 }

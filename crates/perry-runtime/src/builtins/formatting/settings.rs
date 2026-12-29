@@ -181,6 +181,17 @@ pub(super) fn begin_default_lengths() -> Option<InspectSettingsGuard> {
     Some(InspectSettingsGuard::with_options(settings, user_options()))
 }
 
+/// Puts the lengths in force as if they were asked for: a value inspected
+/// below does not read the defaults again.
+pub(super) fn keep_lengths() -> InspectSettingsGuard {
+    let settings = InspectSettings {
+        max_array_length: Some(max_array_length()),
+        break_length: Some(break_length()),
+        ..inspect_settings()
+    };
+    InspectSettingsGuard::with_options(settings, user_options())
+}
+
 /// The `maxArrayLength` of the program's `options`, infinite for null. A getter
 /// runs, which can move every object: root what is used after.
 pub(crate) fn max_array_length_option(options: f64) -> Option<f64> {
