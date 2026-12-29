@@ -104,7 +104,7 @@ fn run(valid: bool) {
         let connected = scope.root_addr(closure(perry_ffi::js_function_info!(connection, 1; with_flags(perry_ffi::FN_BUILTIN)), boxed(holder.get())));
         server.listeners.insert("connection".into(), vec![connected.get()]);
         let server = perry_ffi::register_handle(server);
-        let (listener, port, _) = super::super::listen(server, "127.0.0.1", 0, 128, None, false, true, 6000).unwrap();
+        let (listener, port, _) = super::super::listen(server, "127.0.0.1", 0, 128, None, false.into(), true, 6000).unwrap();
         let listener = scope.root_nanbox(listener);
         let (go, admitted) = std::sync::mpsc::channel();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();

@@ -2955,8 +2955,8 @@ fn artifact_records_native_module_handle_and_promise_boundary_boxing() {
         Stmt::Expr(native_module_call("net", "Socket", Vec::new())),
         Stmt::Return(
             Some(native_module_call(
-                "perry/ads",
-                "js_ads_interstitial_show",
+                "perry/container",
+                "listImages",
                 Vec::new(),
             )),
             0,

@@ -1324,9 +1324,10 @@ pub(crate) fn consume_internal_message(worker: f64, message: f64) -> bool {
                     crate::cluster_sched::indexed::remove(handle, request, &key);
                 } else if let Some(address) = field(b"address").and_then(|s| s.parse().ok()) {
                     let backlog = number_field(message.get_nanbox_f64(), b"backlog") as u32;
+                    let ipv6_only = number_field(message.get_nanbox_f64(), b"ipv6Only") != 0;
                     let rr = !scheduling_policy_is_sched_none();
                     crate::cluster_sched::indexed::query(
-                        handle, request, &key, address, backlog, rr,
+                        handle, request, &key, address, backlog, ipv6_only, rr,
                     );
                 }
             }
@@ -1372,10 +1373,10 @@ fn primary_handle_query_server(worker: f64, message: f64) {
     let host = value_to_string(get_field(message, b"host")).unwrap_or_default();
     let req_port = number_field(message, b"port");
     let addr_type = number_field(message, b"addressType");
-    let rr = number_field(message, b"rr") != 0;
+    let mode = crate::cluster_sched::ListenMode::from_bits(number_field(message, b"rr"));
 
     let resolved =
-        crate::cluster_sched::primary_handle_query(handle, &host, req_port, addr_type, rr);
+        crate::cluster_sched::primary_handle_query(handle, &host, req_port, addr_type, mode);
     let port = resolved.map(|p| p as i32).unwrap_or(-1);
     let json = format!(
         "{{\"cmd\":\"NODE_CLUSTER\",\"act\":\"queryServerReply\",\"reqKey\":\"{}\",\"port\":{}}}",

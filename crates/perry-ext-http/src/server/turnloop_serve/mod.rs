@@ -304,7 +304,7 @@ pub(crate) fn listen(
     port: u16,
     backlog: u32,
     tls: Option<std::sync::Arc<perry_ext_net::ServerTls>>,
-    reuse_port: bool,
+    options: tl::BindOptions,
     no_delay: bool,
     idle_close_ms: u64,
 ) -> Result<(f64, u16, String), tl::NetError> {
@@ -330,15 +330,7 @@ pub(crate) fn listen(
     .ok_or_else(|| tl::error_from_os(None, "listen"))?;
     let state = scope.root_nanbox(net::server_state(listener.get()));
     net::own_set(state.get(), "httpIdleCloseMs", idle_close_ms as f64);
-    let bound = net::listen_tcp(
-        listener.get(),
-        host,
-        port,
-        backlog,
-        reuse_port,
-        no_delay,
-        tls,
-    )?;
+    let bound = net::listen_tcp(listener.get(), host, port, backlog, options, no_delay, tls)?;
     Ok((listener.get(), bound.port, bound.address))
 }
 

@@ -368,7 +368,7 @@ fn chunk_bytes(handle: Handle, chunk: f64, encoding: f64) -> Vec<u8> {
     if !text || !is_string_value(encoding) {
         encoding = undefined();
     } else if unsafe { js_buffer_is_encoding(encoding) } == 0 {
-        let name = unsafe { extract_string_value(encoding) }.unwrap_or_default();
+        let name = extract_string_value(encoding).unwrap_or_default();
         if !name.is_empty() && request_of(handle).is_some_and(|request| request.out.chunked) {
             perry_ffi::throw_with_code(
                 &format!("Unknown encoding: {name}"),

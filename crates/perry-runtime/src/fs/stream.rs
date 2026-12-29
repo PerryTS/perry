@@ -732,21 +732,6 @@ fn close_stream_fd(id: usize, force: bool) -> Option<bool> {
     Some(should_emit_close)
 }
 
-/// A terminal stream's registry record must not keep its object graph alive
-/// (listener closures and the stream object itself, all visited by
-/// `scan_fs_stream_roots_mut`). The slim record stays so the late-listener
-/// replay arms in `stream_on_common` answer from the terminal booleans.
-fn release_stream_roots(id: usize) {
-    STREAM_REGISTRY.with(|registry| {
-        if let Some(state) = registry.borrow_mut().get_mut(&id) {
-            state.object_value = f64::from_bits(crate::value::TAG_UNDEFINED);
-            if let FdOwner::FileHandle(handle) = &mut state.owner {
-                *handle = f64::from_bits(crate::value::TAG_UNDEFINED);
-            }
-        }
-    });
-}
-
 fn throw_plain_type_error_value(message: &str) -> ! {
     let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
     crate::exception::throw_core(crate::error::CoreError::type_error(msg))

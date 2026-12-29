@@ -327,11 +327,11 @@ pub fn listen_tcp(
     host: &str,
     port: u16,
     backlog: u32,
-    reuse_port: bool,
+    options: tl::BindOptions,
     no_delay: bool,
     tls_config: Option<std::sync::Arc<crate::ServerTls>>,
 ) -> Result<tl::Endpoint, tl::NetError> {
-    crate::payload_server::listen_tcp(owner, host, port, backlog, reuse_port, no_delay, tls_config)
+    crate::payload_server::listen_tcp(owner, host, port, backlog, options, no_delay, tls_config)
 }
 
 /// Listen on a Unix socket or a Windows named pipe.

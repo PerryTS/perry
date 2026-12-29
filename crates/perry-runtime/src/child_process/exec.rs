@@ -490,13 +490,16 @@ fn cp_promisified_run(command: Command, cmd_str: String, program: String, opts: 
     let mode = cp_read_output_mode(opts.get_nanbox_f64(), true);
     let abort_signal =
         cp_read_abort_signal(opts.get_nanbox_f64()).map(|signal| scope.root_nanbox_f64(signal));
-    let promise = crate::promise::js_promise_new();
+    // The callback's birth and the child's object can collect.
+    let promise = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+        crate::promise::js_promise_new() as i64,
+    ));
 
     let cb = js_closure_alloc(
         crate::fn_info!(cp_promise_settle_cb, 3; with_declared(3)),
         1,
     );
-    js_closure_set_capture_ptr(cb, 0, cp_box_ptr(promise as *const u8).to_bits() as i64);
+    js_closure_set_capture_ptr(cb, 0, promise.get_nanbox_f64().to_bits() as i64);
     let cb_val = crate::value::js_nanbox_pointer(cb as i64);
     let child = reactor::cp_exec_async(
         command,
@@ -509,11 +512,11 @@ fn cp_promisified_run(command: Command, cmd_str: String, program: String, opts: 
     );
     crate::object::exotic_expando::value_store(
         crate::object::exotic_expando::ExoticKind::Promise,
-        promise as usize,
+        crate::value::js_nanbox_get_pointer(promise.get_nanbox_f64()) as usize,
         "child",
         child.to_bits(),
     );
-    crate::value::js_nanbox_pointer(promise as i64)
+    promise.get_nanbox_f64()
 }
 
 extern "C" fn cp_promisified_exec(

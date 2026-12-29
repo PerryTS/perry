@@ -23,13 +23,6 @@ fn alloc_closed_readable() -> usize {
     id
 }
 
-/// A closed writable stream (the band ids recycle through `idalloc`).
-fn alloc_closed_writable() -> usize {
-    let id = alloc_writable(0, 0, 0, 1.0);
-    with_ws(WsRef(id), |s| s.state = WritableState::Closed).unwrap();
-    id
-}
-
 /// A write of a writer that holds the lock of `writable`.
 pub(super) unsafe fn write_chunk(writable: usize, chunk: f64) -> *mut Promise {
     writable_stream_write(writable, 0, chunk)
@@ -58,60 +51,101 @@ fn stream_ids_live_outside_pointer_tag_small_handle_band() {
     );
 }
 
-#[test]
-fn terminal_stream_ids_recycle_after_quarantine_eviction() {
-    let _serial = serial_guard();
-    idalloc::test_reset_pools();
-    idalloc::set_quarantine_limit_for_test(2);
-    let ids: Vec<usize> = (0..3)
-        .map(|_| {
-            let id = alloc_closed_writable();
-            idalloc::retire_writable_terminal(id);
-            id
-        })
-        .collect();
-    idalloc::set_quarantine_limit_for_test(idalloc::DEFAULT_QUARANTINE);
-    // The third retire overflowed the quarantine of 2: the oldest id lost its
-    // registry entry (eviction really cleans up)…
-    assert!(
-        !ws_exists(WsRef(ids[0])),
-        "evicted id must leave the registry"
-    );
-    assert!(
-        ws_exists(WsRef(ids[2])),
-        "quarantined id keeps its registry entry"
-    );
-    // …and the allocator hands it back, oldest first, before any fresh id.
-    let reused = next_stream_id();
-    assert_eq!(reused, ids[0], "evicted id recycles FIFO");
-    assert!((STREAM_HANDLE_ID_START..STREAM_HANDLE_ID_END).contains(&reused));
-    // With the free list drained the allocator is back on fresh ids.
-    let fresh = alloc_writable(0, 0, 0, 1.0);
-    assert_ne!(fresh, reused);
+/// Full traces: the first after the last access of a record keeps it.
+fn collect_twice() {
+    for _ in 0..2 {
+        perry_runtime::gc::js_gc_collect();
+    }
 }
 
+/// A dropped stream goes, open or closed, with its writer and its transform;
+/// whatever a value still names keeps its id, a closed stream too.
 #[test]
-fn retire_is_idempotent_per_id() {
+fn an_id_lives_as_long_as_something_names_it() {
     let _serial = serial_guard();
-    idalloc::test_reset_pools();
-    idalloc::set_quarantine_limit_for_test(idalloc::DEFAULT_QUARANTINE);
-    let id = alloc_closed_writable();
-    idalloc::retire_writable_terminal(id);
-    idalloc::retire_writable_terminal(id);
-    assert_eq!(
-        idalloc::test_pool_occurrences(id),
-        1,
-        "an id may sit in the pools at most once — twice means double-alloc"
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let transform = || unsafe {
+        let undefined = f64::from_bits(TAG_UNDEFINED);
+        stream_id(js_transform_stream_new(
+            undefined, undefined, undefined, undefined, undefined,
+        ))
+    };
+    let locked = || {
+        let stream = alloc_writable(0, 0, 0, 1.0);
+        let Ok(writer) = writable::acquire_writer(WsRef(stream)) else {
+            panic!("a new stream is not locked");
+        };
+        (stream, writer)
+    };
+    let dropped = alloc_writable(0, 0, 0, 1.0);
+    let (dropped_locked, dropped_writer) = locked();
+    let dropped_transform = TsRef(transform());
+    let dropped_side = with_ts(dropped_transform, |t| t.writable_handle).unwrap();
+
+    let closed = alloc_writable(0, 0, 0, 1.0);
+    with_ws(WsRef(closed), |s| s.state = WritableState::Closed).unwrap();
+    let (held_locked, held_writer) = locked();
+    let held_transform = TsRef(transform());
+    let held_side = with_ts(held_transform, |t| t.writable_handle).unwrap();
+    let held_controller = alloc_writable(0, 0, 0, 1.0);
+    // The writer names its stream, the writable side its transform, and a
+    // controller is a word of its own.
+    for held in [
+        stream_value(closed),
+        held_writer.value(),
+        stream_value(held_side),
+        state::writable_controller_value(held_controller),
+    ] {
+        scope.root_nanbox_f64(held);
+    }
+
+    settle_starts();
+    perry_runtime::gc::js_gc_collect();
+    assert!(ws_exists(WsRef(dropped)), "a Rust frame may still hold it");
+    collect_twice();
+    for stream in [dropped, dropped_locked, dropped_side] {
+        assert!(!ws_exists(WsRef(stream)), "nothing names {stream:#x}");
+    }
+    assert!(!writer_exists(dropped_writer));
+    assert!(!ts_exists(dropped_transform));
+    for stream in [closed, held_locked, held_side, held_controller] {
+        assert!(ws_exists(WsRef(stream)), "{stream:#x} is named");
+    }
+    assert!(writer_exists(held_writer));
+    assert!(ts_exists(held_transform));
+    let reused: Vec<usize> = (0..5).map(|_| next_stream_id()).collect();
+    assert!(
+        reused.contains(&dropped) && !reused.contains(&closed),
+        "only a released id is given out again"
     );
 }
 
+/// The trace that releases an id deletes the weak entries keyed by it, and
+/// what a stream holds stays: a queued Response is named by nothing else.
 #[test]
-fn live_stream_ids_never_enter_the_pool() {
+fn a_weak_entry_goes_with_its_stream() {
+    use perry_runtime::weakref::{js_weakmap_get, js_weakmap_new, js_weakmap_set};
     let _serial = serial_guard();
-    idalloc::test_reset_pools();
-    let id = alloc_writable(0, 0, 0, 1.0);
-    idalloc::retire_writable_terminal(id); // Writable → not terminal
-    assert_eq!(idalloc::test_pool_occurrences(id), 0);
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let map = js_weakmap_new();
+    let map = scope.root_nanbox_f64(perry_runtime::value::js_nanbox_pointer(map as i64));
+    let stream = || stream_value(alloc_writable(0, 0, 0, 1.0));
+    let (dropped, held, queued) = (stream(), stream(), stream());
+    scope.root_nanbox_f64(held);
+    for (key, value) in [(dropped, 1.0), (held, 2.0), (queued, 3.0)] {
+        js_weakmap_set(map.get_nanbox_f64(), key, value);
+    }
+    let holder = stream_id(held);
+    with_ws(WsRef(holder), |s| {
+        s.write_queue
+            .push_back((queued.to_bits(), std::ptr::null_mut(), 1.0))
+    });
+    collect_twice();
+    collect_twice();
+    let entry = |key: f64| js_weakmap_get(map.get_nanbox_f64(), key).to_bits();
+    assert_eq!(entry(dropped), TAG_UNDEFINED);
+    assert_eq!(entry(held), 2.0f64.to_bits());
+    assert_eq!(entry(queued), 3.0f64.to_bits());
 }
 
 /// #12862: a keep-alive fetch whose small body is fully queued and closed

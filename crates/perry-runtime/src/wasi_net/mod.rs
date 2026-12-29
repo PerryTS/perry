@@ -308,9 +308,11 @@ pub fn tcp_listen(
     subsystem: u8,
     addr: SocketAddr,
     backlog: u32,
-    reuse_port: bool,
+    options: impl Into<abi::BindOptions>,
     nodelay: bool,
 ) -> NetResult<SocketAddr> {
+    // An IPv6 socket of WASI takes no IPv4 client in any case.
+    let reuse_port = options.into().reuse_port;
     initialize();
     STATE.with(|state| {
         let mut state = state.borrow_mut();

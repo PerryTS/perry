@@ -18,15 +18,10 @@ pub async fn perry_container_run_capability(
     cmd: &[&str],
     grants: &CapabilityGrants,
 ) -> Result<ContainerLogs, ContainerError> {
-    let digest = verification::verify_image(image).await.map_err(|e| {
-        ContainerError::VerificationFailed {
-            image: image.to_string(),
-            reason: e,
-        }
-    })?;
+    let image = verification::verify_image(image).await?;
 
     let spec = ContainerSpec {
-        image: format!("{}@{}", image, digest),
+        image,
         name: Some(format!("perry-cap-{}-{}", name, rand::random::<u32>())),
         ports: Some(vec![]),
         volumes: Some(vec![]),

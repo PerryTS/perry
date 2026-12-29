@@ -721,7 +721,6 @@ them: `PERRY_REJECTION_DIAG`, `PERRY_MT_PROFILE`, `PERRY_FAMILY_DIAG`, `PERRY_BI
 | `PERRY_FIELD_REPR_VERIFY` | `1` | Checks how the fields of each object are stored at every collection. |
 | `PERRY_THENABLE_VERIFY` | `1` | Checks the fast test for a `then` method against the full one. |
 | `PERRY_HANDLE_OFF_MUTATOR_FATAL` | `1` | Stops the program when a native handle is freed on a wrong thread. |
-| `PERRY_STREAM_ID_QUARANTINE` | number | Sets how long the number of a closed stream is not used again. |
 | `PERRY_P6_DEBUG` | `1` | Prints the steps of HTTP client requests. |
 | `PERRY_DETERMINISTIC_NET` | `1` | Answers DNS and UDP inside the process, for tests that must not use the network. |
 | `PERRY_DYN_FAST_SCOPE` | `1` | Uses a faster lookup of variables in interpreted code; an experiment. |
