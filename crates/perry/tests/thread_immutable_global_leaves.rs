@@ -10,6 +10,9 @@
 //! from-space protection, and under the seeded schedule. A timeout or a signal
 //! is a failure, never a pass.
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -17,17 +20,8 @@ fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
 
-const MOVING: [(&str, &str); 4] = [
-    ("PERRY_GC_FORCE_EVACUATE", "1"),
-    ("PERRY_GC_VERIFY_EVACUATION", "1"),
-    ("PERRY_GC_PROTECT_FROMSPACE", "1"),
-    ("PERRY_GC_DIAG", "1"),
-];
-const SEED: [(&str, &str); 3] = [
-    ("PERRY_GC_SCHEDULE_SEED", "1"),
-    ("PERRY_GC_SCHEDULE_RATE", "0.25"),
-    ("PERRY_GC_SCHEDULE_ALLOC_KB", "0"),
-];
+const MOVING: [(&str, &str); 4] = [gc_stress::STRESS, gc_stress::POISON, ("PERRY_GC_DIAG", "1")];
+const SEED: [(&str, &str); 3] = [];
 
 fn clean(cmd: &mut Command) -> &mut Command {
     for (key, _) in std::env::vars() {

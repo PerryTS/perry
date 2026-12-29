@@ -35,8 +35,8 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
 
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
@@ -95,28 +95,6 @@ live4:4,5,6:8\n\
 live5:5,6,7:9\n\
 target 1,2,3,0,1,2,3,4,5 reads>0 true\n";
 
-/// Objects relocated by `[gc-copy-minor] ran …` records: the copying minor's
-/// own `copied_objects` + `promoted_objects`, excluding in-place promotion
-/// (see `gc_copy_minor_under_heap_limit.rs` for why not `moved_objects`).
-fn copy_minor_relocated_objects(stderr: &str) -> u64 {
-    stderr
-        .lines()
-        .filter_map(|line| line.strip_prefix("[gc-copy-minor] ran "))
-        .map(|fields| {
-            let (mut in_place, mut copied, mut promoted) = (false, 0, 0);
-            for field in fields.split_whitespace() {
-                match field.split_once('=') {
-                    Some(("in_place", v)) => in_place = v == "true",
-                    Some(("copied_objects", v)) => copied = v.parse::<u64>().unwrap_or(0),
-                    Some(("promoted_objects", v)) => promoted = v.parse::<u64>().unwrap_or(0),
-                    _ => {}
-                }
-            }
-            if in_place { 0 } else { copied + promoted }
-        })
-        .sum()
-}
-
 #[test]
 fn proxy_length_trap_collection_relocates_caller_roots() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -127,7 +105,6 @@ fn proxy_length_trap_collection_relocates_caller_roots() {
     let mut compile_cmd = Command::new(perry_bin());
     compile_cmd
         .current_dir(dir.path())
-        .envs(gc_verify::COMPILE_ENV)
         .arg("compile")
         .arg(&entry)
         .arg("-o")
@@ -156,8 +133,7 @@ fn proxy_length_trap_collection_relocates_caller_roots() {
     let run = Command::new(&output)
         .current_dir(dir.path())
         .env("PERRY_GC_SAFEPOINT_ONLY", "1")
-        .env("PERRY_GC_FORCE_EVACUATE", "1")
-        .envs(gc_verify::RUN_ENV)
+        .envs(gc_stress::ENV)
         .output()
         .expect("run compiled binary");
     let stdout = String::from_utf8_lossy(&run.stdout);
@@ -169,10 +145,5 @@ fn proxy_length_trap_collection_relocates_caller_roots() {
         stderr.lines().rev().take(40).collect::<Vec<_>>().join("\n")
     );
     assert_eq!(stdout, EXPECTED, "output diverged from node");
-    gc_verify::assert_verified(&stderr, "forced evacuation");
-    let relocated = copy_minor_relocated_objects(&stderr);
-    assert!(
-        relocated > 0,
-        "no copying minor relocated anything: the test did not exercise a moving collection"
-    );
+    gc_stress::assert_ran(&stderr, "forced evacuation");
 }

@@ -24,6 +24,9 @@
 //! entry calls removed, this test aborts with
 //! "the native root scan ran before the stack-map index was built".
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -36,7 +39,8 @@ const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GC_SCAVENGE_NURSERY_MB",
     "PERRY_GC_MOVING_SAFEPOINT",
     "PERRY_GC_MOVING_LOOP_POLLS",
-    "PERRY_GC_FORCE_EVACUATE",
+    "PHEAP_STRESS",
+    "PHEAP_POISON",
     "PERRY_CONSERVATIVE_STACK_SCAN",
     "PERRY_WRITE_BARRIERS",
     "PERRY_GC_INCREMENTAL",
@@ -100,7 +104,7 @@ fn a_budgeted_cycle_builds_the_stack_map_index_before_scanning_roots() {
     remove_gc_env_overrides(&mut run_command);
     let run = run_command
         .env("PERRY_GC_HEAP_LIMIT", "8")
-        .env("PERRY_GC_FORCE_EVACUATE", "1")
+        .envs(gc_stress::ENV)
         .output()
         .expect("run compiled binary");
 

@@ -22,8 +22,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
 
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
@@ -72,7 +72,6 @@ fn compile(dir: &Path) -> PathBuf {
     std::fs::write(&entry, SOURCE).expect("write entry");
     let compile = Command::new(perry_bin())
         .current_dir(dir)
-        .envs(gc_verify::SCHEDULED.compile_env())
         .arg("compile")
         .arg(&entry)
         .arg("-o")
@@ -96,11 +95,11 @@ fn run(bin: &Path, dir: &Path, tape_mode: Option<&str>, moving_gc: bool) -> Outp
         command.env("PERRY_JSON_TAPE", mode);
     }
     if moving_gc {
-        command.envs(gc_verify::SCHEDULED.run_env());
+        command.envs(gc_stress::ENV);
     }
     let out = command.output().expect("run compiled binary");
     if moving_gc {
-        gc_verify::assert_output_verified(&out, "moving gc");
+        gc_stress::assert_output_ran(&out, "moving gc");
     }
     out
 }

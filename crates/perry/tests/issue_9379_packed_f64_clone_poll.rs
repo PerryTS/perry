@@ -29,8 +29,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
 
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
@@ -56,7 +56,6 @@ fn compile(dir: &Path, source: &str) -> (PathBuf, String) {
     std::fs::write(&entry, source).expect("write entry");
     let compile = Command::new(perry_bin())
         .current_dir(dir)
-        .envs(gc_verify::COMPILE_ENV)
         .arg("compile")
         .arg(&entry)
         .arg("-o")
@@ -108,14 +107,11 @@ fn run(bin: &Path, dir: &Path, gc_stress: bool) -> Output {
     let mut command = Command::new(bin);
     command.current_dir(dir);
     if gc_stress {
-        command
-            .env("PERRY_GC_HEAP_LIMIT", "8")
-            .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .envs(gc_verify::RUN_ENV);
+        command.env("PERRY_GC_HEAP_LIMIT", "8").envs(gc_stress::ENV);
     }
     let out = command.output().expect("run compiled binary");
     if gc_stress {
-        gc_verify::assert_output_verified(&out, "moving gc");
+        gc_stress::assert_output_ran(&out, "moving gc");
     }
     out
 }

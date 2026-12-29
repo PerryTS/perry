@@ -2,6 +2,9 @@
 //! the spread call is the plain call's dispatch tower (method selected before
 //! the arguments, a proven array read in place).
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::Once;
@@ -13,8 +16,8 @@ const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GC_SCAVENGE_NURSERY_MB",
     "PERRY_GC_MOVING_SAFEPOINT",
     "PERRY_GC_MOVING_LOOP_POLLS",
-    "PERRY_GC_FORCE_EVACUATE",
-    "PERRY_GC_VERIFY_EVACUATION",
+    "PHEAP_STRESS",
+    "PHEAP_POISON",
     "PERRY_CONSERVATIVE_STACK_SCAN",
     "PERRY_WRITE_BARRIERS",
     "PERRY_GC_INCREMENTAL",
@@ -135,8 +138,7 @@ fn run(binary: &Path, dir: &Path, moving_gc: bool) -> String {
         command
             .env("PERRY_GC_SCAVENGE", "1")
             .env("PERRY_GC_SCAVENGE_NURSERY_MB", "1")
-            .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .env("PERRY_GC_VERIFY_EVACUATION", "1")
+            .envs(gc_stress::ENV)
             .env("PERRY_GC_INCREMENTAL", "0");
     }
     let output = command.output().expect("run compiled fixture");
@@ -167,8 +169,7 @@ fn run_failure(binary: &Path, dir: &Path, moving_gc: bool) -> Output {
         command
             .env("PERRY_GC_SCAVENGE", "1")
             .env("PERRY_GC_SCAVENGE_NURSERY_MB", "1")
-            .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .env("PERRY_GC_VERIFY_EVACUATION", "1")
+            .envs(gc_stress::ENV)
             .env("PERRY_GC_INCREMENTAL", "0");
     }
     let output = command.output().expect("run failing compiled fixture");

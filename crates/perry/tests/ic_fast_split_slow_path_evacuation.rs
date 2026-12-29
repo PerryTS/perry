@@ -18,6 +18,9 @@
 //! continuations `CannotCollect` makes the evacuating run fault in retired
 //! from-space (`[gc-fromspace-protect] FAULT`, obj_type=1).
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -42,10 +45,8 @@ const GC_ENV: &[&str] = &[
     "PERRY_GC_SCHEDULE_SEED",
     "PERRY_GC_SCHEDULE_RATE",
     "PERRY_GC_SCHEDULE_ALLOC_KB",
-    "PERRY_GC_FORCE_EVACUATE",
-    "PERRY_GC_VERIFY_EVACUATION",
-    "PERRY_GC_PROTECT_FROMSPACE",
-    "PERRY_GC_PROTECT_FROMSPACE_DEPTH",
+    "PHEAP_STRESS",
+    "PHEAP_POISON",
     "PERRY_CONSERVATIVE_STACK_SCAN",
 ];
 
@@ -96,27 +97,9 @@ fn run(bin: &Path, dir: &Path, scheduled: bool) -> Output {
         cmd.env_remove(key);
     }
     if scheduled {
-        cmd.env("PERRY_GC_SCHEDULE_SEED", "11528")
-            .env("PERRY_GC_SCHEDULE_RATE", "1")
-            .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .env("PERRY_GC_VERIFY_EVACUATION", "1")
-            .env("PERRY_GC_PROTECT_FROMSPACE", "1")
-            .env("PERRY_GC_PROTECT_FROMSPACE_DEPTH", "64");
+        cmd.envs(gc_stress::ENV);
     }
     cmd.output().expect("run compiled binary")
-}
-
-fn verdict_field(stderr: &str, field: &str) -> u64 {
-    stderr
-        .lines()
-        .rev()
-        .filter(|line| line.contains("[gc-schedule]"))
-        .find_map(|line| {
-            line.split_ascii_whitespace()
-                .find_map(|part| part.strip_prefix(&format!("{field}=")))
-                .and_then(|value| value.parse().ok())
-        })
-        .unwrap_or_else(|| panic!("scheduled run reported no numeric {field}\n{stderr}"))
 }
 
 #[test]
@@ -158,10 +141,5 @@ fn slow_arms_that_run_allocating_user_code_keep_the_callers_values_relocated() {
         String::from_utf8_lossy(&scheduled.stdout)
     );
     assert_eq!(String::from_utf8_lossy(&scheduled.stdout), NODE_ORACLE);
-    for field in ["copying_minors", "moved_objects"] {
-        assert!(
-            verdict_field(&stderr, field) > 0,
-            "the evacuating run never exercised {field}: a green run proves nothing\n{stderr}"
-        );
-    }
+    gc_stress::assert_ran(&stderr, "stress run");
 }

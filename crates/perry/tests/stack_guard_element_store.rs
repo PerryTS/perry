@@ -15,6 +15,9 @@
 //! one past its length, or hold a pointer the collector does not know.
 #![cfg(unix)]
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -159,16 +162,16 @@ fn an_overflow_at_an_element_store_leaves_the_array_unchanged() {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr),
         );
-        for evacuate in ["0", "1"] {
+        for stress in [false, true] {
             let out = Command::new(&exe)
                 .current_dir(dir.path())
-                .env("PERRY_GC_FORCE_EVACUATE", evacuate)
+                .envs(gc_stress::ENV.into_iter().filter(|_| stress))
                 .output()
                 .expect("run the program");
             let stdout = String::from_utf8_lossy(&out.stdout);
             assert!(
                 out.status.success() && stdout == "bad 0 stored true\n",
-                "{name}, forced evacuation {evacuate}: status {:?}\n{}\n{}",
+                "{name}, stress run {stress}: status {:?}\n{}\n{}",
                 out.status,
                 stdout.lines().take(20).collect::<Vec<_>>().join("\n"),
                 String::from_utf8_lossy(&out.stderr),

@@ -2,6 +2,9 @@
 //! Array subclasses, including an inner array derived from the guarded outer
 //! indexed read, receive direct-load fast loop versions with generic side exits.
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -54,9 +57,7 @@ fn run(binary: &Path, dir: &Path, moving_gc: bool) -> Output {
     let mut command = Command::new(binary);
     command.current_dir(dir);
     if moving_gc {
-        command
-            .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .env("PERRY_GC_VERIFY_EVACUATION", "1");
+        command.envs(gc_stress::ENV);
     }
     command.output().expect("run compiled fixture")
 }

@@ -15,6 +15,9 @@
 //! block's `B.prototype.j = 6` patched the first block's `B`, and the reported
 //! program printed `undefined` where node prints `6`.
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -48,8 +51,7 @@ fn same_named_classes_keep_their_own_identity() {
     );
     let run = Command::new(&output)
         .current_dir(dir.path())
-        .env("PERRY_GC_FORCE_EVACUATE", "1")
-        .env("PERRY_GC_POISON_FROMSPACE", "1")
+        .envs(gc_stress::ENV)
         .output()
         .expect("run compiled binary");
     let stdout = String::from_utf8_lossy(&run.stdout);

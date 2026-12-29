@@ -18,6 +18,9 @@
 //! overflow properties is a separate pre-existing gap (#4879). Wide object
 //! literals are avoided too (compile-time blowup, #4880).
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -73,8 +76,7 @@ fn compile_and_run(source: &str) -> std::process::Output {
     );
 
     let mut run = Command::new(&output);
-    run.env("PERRY_GC_FORCE_EVACUATE", "1")
-        .env("PERRY_GC_VERIFY_EVACUATION", "1");
+    run.envs(gc_stress::ENV);
     run_compiled_binary_with_timeout(run, COMPILED_BINARY_TIMEOUT)
 }
 

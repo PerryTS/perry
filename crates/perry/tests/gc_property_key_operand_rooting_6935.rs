@@ -61,6 +61,9 @@
 //! `common_methods` method-call forms), `js_object_has_property`, and the proxy
 //! `target_set` forward-to-target write.
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -104,8 +107,7 @@ fn compile_and_run_forced_evacuation(dir: &std::path::Path, source: &str) -> Str
 
     let run = Command::new(&output)
         .current_dir(dir)
-        .env("PERRY_GC_FORCE_EVACUATE", "1")
-        .env("PERRY_GC_VERIFY_EVACUATION", "1")
+        .envs(gc_stress::ENV)
         .output()
         .expect("run compiled binary");
     assert!(

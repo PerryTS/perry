@@ -4,6 +4,9 @@
 //! with forced evacuation so the returned shape-owned key array is proven to
 //! stay valid across moving collections.
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -14,9 +17,11 @@ fn perry_bin() -> PathBuf {
 fn run_fixture(binary: &std::path::Path, force_evacuation: bool) -> Output {
     let mut command = Command::new(binary);
     if force_evacuation {
-        command.env("PERRY_GC_FORCE_EVACUATE", "1");
+        command.envs(gc_stress::ENV);
     } else {
-        command.env_remove("PERRY_GC_FORCE_EVACUATE");
+        command
+            .env_remove("PHEAP_STRESS")
+            .env_remove("PHEAP_POISON");
     }
     command.output().expect("run compiled #8694 fixture")
 }

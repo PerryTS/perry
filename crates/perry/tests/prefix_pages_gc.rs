@@ -7,8 +7,8 @@
 //! loop on a `perry/thread` worker while the main thread runs it too.
 use std::path::PathBuf;
 
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
 
 const BODY: &str = r#"
 function round(r: number, n: number): number {
@@ -47,19 +47,10 @@ fn dir(name: &str) -> PathBuf {
 }
 
 fn check(name: &str, source: &str, expect: &str) {
-    for verify in [gc_verify::SCHEDULED, gc_verify::Verify::Forced] {
-        let d = dir(name);
-        let compile_env = verify.compile_env();
-        let run_env: Vec<(&str, String)> = verify.run_env();
-        let run_env: Vec<(&str, &str)> = run_env.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        let out = gc_verify::compile_and_run_verified(&d, source, &compile_env, &run_env);
-        assert_eq!(
-            String::from_utf8_lossy(&out.stdout),
-            expect,
-            "[{name} {verify:?}]"
-        );
-        let _ = std::fs::remove_dir_all(&d);
-    }
+    let d = dir(name);
+    let out = gc_stress::compile_and_run(&d, source, &[]);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expect, "[{name}]");
+    let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]

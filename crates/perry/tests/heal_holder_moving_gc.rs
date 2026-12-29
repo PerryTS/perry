@@ -12,8 +12,8 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
 
 const SRC: &str = r#"
 class Bag {
@@ -87,7 +87,6 @@ fn healed_old_holders_keep_young_heads_through_moving_collections() {
         .arg("--no-auto-optimize")
         .env("PERRY_SAVE_LL", &ll_dir)
         // The evacuation verifier is compiled in only if a GC diagnostics knob is on WHILE COMPILING.
-        .envs(gc_verify::COMPILE_ENV)
         .output()
         .expect("compile heal fixture");
     assert!(
@@ -116,18 +115,21 @@ fn healed_old_holders_keep_young_heads_through_moving_collections() {
 
     for (label, envs) in [
         ("default", &[][..]),
-        ("forced evacuation", &[("PERRY_GC_FORCE_EVACUATE", "1")][..]),
+        (
+            "forced evacuation",
+            &[gc_stress::STRESS, gc_stress::POISON][..],
+        ),
     ] {
         let mut run = Command::new(&binary);
-        run.env_remove("PERRY_GC_FORCE_EVACUATE")
-            .env_remove("PERRY_GC_VERIFY_EVACUATION")
+        run.env_remove("PHEAP_STRESS")
+            .env_remove("PHEAP_POISON")
             .env_remove("PERRY_GC_DIAG");
         for (k, v) in envs {
             run.env(k, v);
         }
-        let verified = envs.contains(&("PERRY_GC_FORCE_EVACUATE", "1"));
+        let verified = envs.contains(&gc_stress::STRESS);
         if verified {
-            run.envs(gc_verify::RUN_ENV);
+            run.envs(gc_stress::ENV);
         }
         let out = run.output().expect("run heal fixture");
         assert!(
@@ -140,7 +142,7 @@ fn healed_old_holders_keep_young_heads_through_moving_collections() {
         if verified {
             // A build without the diagnostic collector body verifies nothing
             // and prints no pass line: that must fail, not pass silently.
-            gc_verify::assert_output_verified(&out, label);
+            gc_stress::assert_output_ran(&out, label);
         }
     }
 }

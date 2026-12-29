@@ -38,6 +38,9 @@
 //! dead instrument. Both arms of this test's sabotage check abort identically if
 //! that is forgotten, which reads exactly like a proven sabotage.
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -146,13 +149,6 @@ fn measure_callbacks_survive_an_evacuating_minor_mid_layout() {
         .arg("-o")
         .arg(&output)
         .env("PERRY_RUNTIME_DIR", runtime_dir())
-        // The instruments live in perry-runtime's `default` features, but the
-        // auto-optimize rebuild PRUNES them unless an instrument knob (or this
-        // flag) is set at COMPILE time. Without it the binary aborts at startup
-        // the moment `PERRY_GC_PROTECT_FROMSPACE` is set at run time — which is
-        // deliberate: an instrument that silently did nothing would turn this
-        // gate green against both bugs.
-        .env("PERRY_GC_INSTRUMENTS", "1")
         .output()
         .expect("run perry compile");
     assert!(
@@ -164,8 +160,7 @@ fn measure_callbacks_survive_an_evacuating_minor_mid_layout() {
 
     let run = Command::new(&output)
         .current_dir(root)
-        .env("PERRY_GC_FORCE_EVACUATE", "1")
-        .env("PERRY_GC_PROTECT_FROMSPACE", "1")
+        .envs(gc_stress::ENV)
         .output()
         .expect("run compiled binary");
     let stdout = String::from_utf8_lossy(&run.stdout);

@@ -8,6 +8,9 @@
 //! would silently break. `PERRY_LOOP_PROPERTY_HOIST=0` restores the old
 //! lowering, and every program here must produce identical output either way.
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -45,8 +48,7 @@ fn run(bin: &Path, dir: &Path) -> Output {
         .current_dir(dir)
         // The hoisted value is an ordinary local, so it is GC-tracked like any
         // other binding; forcing evacuation proves that rather than assuming it.
-        .env("PERRY_GC_FORCE_EVACUATE", "1")
-        .env("PERRY_GC_VERIFY_EVACUATION", "1")
+        .envs(gc_stress::ENV)
         .output()
         .expect("run compiled binary")
 }

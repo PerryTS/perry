@@ -9,6 +9,9 @@
 //! site confirms its prime against that read, so it would decline and the
 //! stale value would go out.
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -42,8 +45,7 @@ fn reads_follow_a_relinked_prototype() {
         let run = Command::new(&output)
             .arg(n)
             .current_dir(dir.path())
-            .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .env("PERRY_GC_POISON_FROMSPACE", "1")
+            .envs(gc_stress::ENV)
             .output()
             .expect("run compiled binary");
         let stdout = String::from_utf8_lossy(&run.stdout);

@@ -14,6 +14,9 @@
 //! every marked non-pinned nursery object is stress-copied and any stale
 //! slot panics loudly instead of reading garbage.
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -44,8 +47,7 @@ fn compile_and_run_forced_evacuation(dir: &std::path::Path, source: &str) -> Str
 
     let run = Command::new(&output)
         .current_dir(dir)
-        .env("PERRY_GC_FORCE_EVACUATE", "1")
-        .env("PERRY_GC_VERIFY_EVACUATION", "1")
+        .envs(gc_stress::ENV)
         .output()
         .expect("run compiled binary");
     assert!(

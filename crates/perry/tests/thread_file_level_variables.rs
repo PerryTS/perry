@@ -5,6 +5,9 @@
 //! (`commands/compile/thread_reach.rs`), a TypeError on the worker otherwise
 //! (`perry-codegen` `codegen/thread_guard.rs`).
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -59,7 +62,7 @@ fn runs(source: &str, lib: Option<&str>, expected: &[&str]) {
     for evacuate in [false, true] {
         let mut cmd = Command::new(&exe);
         if evacuate {
-            cmd.env("PERRY_GC_FORCE_EVACUATE", "1");
+            cmd.envs(gc_stress::ENV);
         }
         let run = cmd.output().expect("run program");
         let text = String::from_utf8_lossy(&run.stdout);

@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
 
 const RUN_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -21,7 +21,6 @@ fn compile_and_run(source: &str) -> String {
 
     let compile = Command::new(perry_bin())
         .current_dir(dir.path())
-        .envs(gc_verify::COMPILE_ENV)
         .arg("compile")
         .arg(&entry)
         .arg("--no-cache")
@@ -39,8 +38,7 @@ fn compile_and_run(source: &str) -> String {
     let mut child = Command::new(&output)
         .current_dir(dir.path())
         .env("PERRY_GC_HEAP_LIMIT", "8")
-        .env("PERRY_GC_FORCE_EVACUATE", "1")
-        .envs(gc_verify::RUN_ENV)
+        .envs(gc_stress::ENV)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -69,7 +67,7 @@ fn compile_and_run(source: &str) -> String {
         String::from_utf8_lossy(&run.stdout),
         String::from_utf8_lossy(&run.stderr)
     );
-    gc_verify::assert_output_verified(&run, "moving gc");
+    gc_stress::assert_output_ran(&run, "moving gc");
     String::from_utf8_lossy(&run.stdout).into_owned()
 }
 

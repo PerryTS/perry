@@ -19,8 +19,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
 
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
@@ -272,7 +272,6 @@ fn compile(dir: &Path) -> (PathBuf, String) {
     std::fs::write(&entry, FIXTURE).expect("write fixture");
     let compile = Command::new(perry_bin())
         .current_dir(dir)
-        .envs(gc_verify::COMPILE_ENV)
         .arg("compile")
         .arg(&entry)
         .arg("-o")
@@ -394,14 +393,14 @@ fn run(bin: &Path, dir: &Path, env: &[(&str, &str)]) -> String {
         cmd.env(k, v);
     }
     // A run that asks for the verifier must show it ran.
-    let verified = env.contains(&gc_verify::COMPILE_ENV[0]);
+    let verified = env.contains(&gc_stress::ENV[0]);
     if verified {
-        cmd.envs(gc_verify::RUN_ENV);
+        cmd.envs(gc_stress::ENV);
     }
     let out = cmd.output().expect("run compiled fixture");
     assert_success(&format!("compiled fixture {env:?}"), &out);
     if verified {
-        gc_verify::assert_output_verified(&out, &format!("{env:?}"));
+        gc_stress::assert_output_ran(&out, &format!("{env:?}"));
     }
     String::from_utf8(out.stdout).expect("utf-8")
 }
@@ -465,14 +464,7 @@ fn every_closure_birth_fills_every_cell_capture_slot() {
     assert_eq!(run(&bin, dir.path(), &[]), expected, "plain run");
     // Moving-collection witness: births and capture reads while cells move.
     assert_eq!(
-        run(
-            &bin,
-            dir.path(),
-            &[
-                ("PERRY_GC_FORCE_EVACUATE", "1"),
-                ("PERRY_GC_VERIFY_EVACUATION", "1"),
-            ],
-        ),
+        run(&bin, dir.path(), &[gc_stress::STRESS, gc_stress::POISON,],),
         expected,
         "forced evacuation"
     );
@@ -484,8 +476,8 @@ fn every_closure_birth_fills_every_cell_capture_slot() {
                 dir.path(),
                 &[
                     ("PERRY_GC_SCAVENGE_NURSERY_MB", mb),
-                    ("PERRY_GC_FORCE_EVACUATE", "1"),
-                    ("PERRY_GC_VERIFY_EVACUATION", "1"),
+                    gc_stress::STRESS,
+                    gc_stress::POISON,
                 ],
             ),
             expected,

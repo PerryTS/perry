@@ -21,6 +21,9 @@
 //! the rewritten read return the slot's cached address instead of re-loading
 //! the global turns the forced-evacuation arm red.
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -50,8 +53,8 @@ const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GC_SCAVENGE_NURSERY_MB",
     "PERRY_GC_MOVING_SAFEPOINT",
     "PERRY_GC_MOVING_LOOP_POLLS",
-    "PERRY_GC_FORCE_EVACUATE",
-    "PERRY_GC_VERIFY_EVACUATION",
+    "PHEAP_STRESS",
+    "PHEAP_POISON",
     "PERRY_GC_DIAG",
     "PERRY_CONSERVATIVE_STACK_SCAN",
     "PERRY_WRITE_BARRIERS",
@@ -60,27 +63,6 @@ const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GC_SCHEDULE_SEED",
     "PERRY_GC_SCHEDULE_RATE",
 ];
-
-/// Objects relocated by the copying minor, from its own `[gc-copy-minor] ran`
-/// records (in-place block promotion moves nothing and is not counted).
-fn copy_minor_relocated_objects(stderr: &str) -> u64 {
-    stderr
-        .lines()
-        .filter_map(|line| line.strip_prefix("[gc-copy-minor] ran "))
-        .map(|fields| {
-            let (mut in_place, mut copied, mut promoted) = (false, 0u64, 0u64);
-            for field in fields.split_whitespace() {
-                match field.split_once('=') {
-                    Some(("in_place", v)) => in_place = v == "true",
-                    Some(("copied_objects", v)) => copied = v.parse().unwrap_or(0),
-                    Some(("promoted_objects", v)) => promoted = v.parse().unwrap_or(0),
-                    _ => {}
-                }
-            }
-            if in_place { 0 } else { copied + promoted }
-        })
-        .sum()
-}
 
 fn traced_ir(dir: &Path) -> String {
     let mut all = String::new();
@@ -142,11 +124,7 @@ fn global_backed_roots_survive_evacuation_when_rematerialized() {
         remat_reads.join("\n")
     );
 
-    let forced: &[(&str, &str)] = &[
-        ("PERRY_GC_FORCE_EVACUATE", "1"),
-        ("PERRY_GC_VERIFY_EVACUATION", "1"),
-        ("PERRY_GC_DIAG", "1"),
-    ];
+    let forced: &[(&str, &str)] = &[gc_stress::STRESS, gc_stress::POISON, ("PERRY_GC_DIAG", "1")];
     let mut arms: Vec<(String, Vec<(&str, &str)>, bool)> = vec![
         ("default".into(), vec![], false),
         ("forced-evacuation".into(), forced.to_vec(), true),
@@ -156,10 +134,10 @@ fn global_backed_roots_survive_evacuation_when_rematerialized() {
         env.push(("PERRY_GC_SCAVENGE_NURSERY_MB", mb));
         arms.push((format!("forced-evacuation nursery={mb}MB"), env, true));
     }
-    // Control: full mark-sweep never moves anything.
+    // Control: every collection is a full one.
     arms.push(("PERRY_GEN_GC=0".into(), vec![("PERRY_GEN_GC", "0")], false));
 
-    for (label, env, must_move) in &arms {
+    for (label, env, must_collect) in &arms {
         let mut cmd = Command::new(&output);
         cmd.current_dir(dir.path());
         for key in GC_ENV_OVERRIDES {
@@ -182,13 +160,8 @@ fn global_backed_roots_survive_evacuation_when_rematerialized() {
             "[{label}] a rematerialized string literal or class-keys array read \
              a stale address"
         );
-        if *must_move {
-            let moved = copy_minor_relocated_objects(&stderr);
-            assert!(
-                moved > 0,
-                "[{label}] no copying minor relocated anything, so this arm \
-                 proved nothing about stale addresses"
-            );
+        if *must_collect {
+            gc_stress::assert_ran(&stderr, label);
         }
     }
 }

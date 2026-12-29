@@ -29,6 +29,9 @@
 //! fire; that knob is silent at this size, which is exactly why the from-space
 //! scan is the one armed here.
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -94,16 +97,16 @@ fn retained_chain_ring_keeps_every_next_edge_scannable() {
         String::from_utf8_lossy(&compile.stderr)
     );
 
-    // The layout-blind whole-heap scan: aborts on the FIRST surviving word that
-    // points into from-space, whatever the object's declared layout claims.
+    // A field the class's pointer mask leaves out is not traced: what only it names is freed at
+    // the next birth, and the walk over the chains reads poisoned memory.
     let run = Command::new(&output)
         .current_dir(dir.path())
-        .env("PERRY_GC_FROMSPACE_SCAN_ABORT", "1")
+        .envs(gc_stress::ENV)
         .output()
         .expect("run compiled binary");
     assert!(
         run.status.success(),
-        "the from-space scan found a dropped edge (exit {:?}) — a record field \
+        "the stress run lost an object (exit {:?}) — a record field \
          typed from a `null`-initialized local was left out of the class's GC \
          pointer mask (#10348)\nstdout:\n{}\nstderr:\n{}",
         run.status.code(),
