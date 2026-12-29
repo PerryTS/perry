@@ -196,11 +196,8 @@ pub(crate) fn call(
             plan,
             true,
             |ctx| {
-                crate::lower_call::apply_field_initializers_recursive(
-                    ctx,
-                    &class.name,
-                    crate::lower_call::FieldInitMode::AncestorsOnly,
-                )?;
+                let staged = fields_before_parent_body(ctx, class);
+                crate::lower_call::apply_field_initializers_recursive(ctx, &class.name, staged)?;
                 // Codegen's own call node, after the facts. It keeps the
                 // source `super(...)`'s position: an Error-family base marks
                 // that line where it captures the stack (ERRLINE1).
@@ -212,6 +209,27 @@ pub(crate) fn call(
             |ctx| super::super_constructor::call_live(ctx, class, args, byte_offset),
         )
     })
+}
+
+/// The fields to install before the parent body that `class`'s `super()` runs in
+/// place. That body is the nearest constructor above `class`. When it is not the
+/// root's, its own `super()` may install the root's fields itself, and staging
+/// them here as well ran every root initializer twice.
+fn fields_before_parent_body(ctx: &FnCtx<'_>, class: &Class) -> crate::lower_call::FieldInitMode {
+    let mut parent = class.extends_name.as_deref();
+    for _ in 0..64 {
+        let Some(owner) = parent.and_then(|name| ctx.classes.get(name).copied()) else {
+            break;
+        };
+        if owner.constructor.is_some() {
+            return crate::lower_call::FieldInitMode::UpToInclusive(owner.name.clone());
+        }
+        if ctx.imported_class_ctors.contains_key(&owner.name) {
+            break;
+        }
+        parent = owner.extends_name.as_deref();
+    }
+    crate::lower_call::FieldInitMode::AncestorsOnly
 }
 
 /// Share large parent bodies at a standalone default-derived entry. Its

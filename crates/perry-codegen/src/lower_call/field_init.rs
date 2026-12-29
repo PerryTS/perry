@@ -530,7 +530,8 @@ fn root_fields_run_at_own_super(ctx: &FnCtx<'_>, root: &str) -> bool {
 }
 
 /// Does `class_name`'s own constructor reach its parent ONLY through
-/// `super(...spread)` lowered to `js_super_construct_apply`?
+/// `super(...spread)` lowered to `js_super_construct_apply`, or through a body
+/// run in place whose own `super()` is live?
 ///
 /// That runtime helper runs the parent's registered standalone constructor on
 /// the same `this` (every local class registers one), and that constructor
@@ -600,6 +601,16 @@ pub(crate) fn ctor_super_reruns_parent_ctor(ctx: &FnCtx<'_>, class_name: &str) -
                         return false;
                     };
                     ancestor = next.to_string();
+                }
+                // The body that runs in place next may have a live `super()`:
+                // `class C extends B { constructor() { super(); } }` over the
+                // same form of `B`, whose parent has fields, no constructor and
+                // a builtin or dynamic parent. That `super()` runs the parent's
+                // whole constructor, the root's fields included.
+                if ctx.classes.get(&ancestor).is_some_and(|body| {
+                    crate::expr::super_constructor::requires_live(ctx, body)
+                }) {
+                    return true;
                 }
                 current = ancestor;
             }
