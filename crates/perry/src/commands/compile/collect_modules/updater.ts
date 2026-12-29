@@ -313,11 +313,12 @@ export async function initUpdater(options: InitOptions = {}): Promise<void> {
   // path and the user can call `markHealthy()` explicitly instead.
   const proc = (globalThis as any).process;
   if (proc && typeof proc.on === "function") {
-    // "exit" also comes after an uncaught error, which is a crash.
-    let crashed = false;
-    proc.on("uncaughtExceptionMonitor", () => { crashed = true; });
-    proc.on("exit", () => {
-      if (!crashed) clearLifecycleQuietly(lifecycle, "graceful exit");
+    // "exit" also comes after an uncaught error, which is a crash unless the
+    // program handled it and went on to a normal end.
+    let failed = false;
+    proc.on("uncaughtExceptionMonitor", () => { failed = true; });
+    proc.on("exit", (code: number) => {
+      if (!failed || code === 0) clearLifecycleQuietly(lifecycle, "graceful exit");
     });
   }
 }

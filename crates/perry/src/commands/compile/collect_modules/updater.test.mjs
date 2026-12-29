@@ -26,6 +26,7 @@ async function loadUpdater(overrides = {}) {
   const clearedTimers = [];
   const exits = [];
   const exitHandlers = [];
+  const errorHandlers = [];
   const clears = [];
   const writes = [];
   const native = {
@@ -69,6 +70,7 @@ async function loadUpdater(overrides = {}) {
       exit: (code) => exits.push(code),
       on: (event, callback) => {
         if (event === "exit") exitHandlers.push(callback);
+        if (event === "uncaughtExceptionMonitor") errorHandlers.push(callback);
       },
     },
   });
@@ -97,6 +99,7 @@ async function loadUpdater(overrides = {}) {
     clearedTimers,
     exits,
     exitHandlers,
+    errorHandlers,
     clears,
     writes,
     native,
@@ -200,6 +203,20 @@ test("a stale exit hook cannot clear a newer generation", async () => {
     assert.equal(ctx.sentinel, armed("generation-2"));
   } finally {
     await ctx.restore();
+  }
+});
+
+test("only an uncaught error that ends the program counts as a crash", async () => {
+  for (const [code, cleared] of [[0, true], [1, false]]) {
+    const ctx = await loadUpdater({ sentinel: armed("generation-1") });
+    try {
+      await ctx.updater.initUpdater({ crashLoopThreshold: 3 });
+      ctx.errorHandlers.at(-1)();
+      ctx.exitHandlers.at(-1)(code);
+      assert.equal(ctx.sentinel === "", cleared, `exit code ${code}`);
+    } finally {
+      await ctx.restore();
+    }
   }
 });
 
