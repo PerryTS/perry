@@ -125,7 +125,10 @@ impl LinkPlan {
             .chain([seed_verify])
             .filter(|name| *name != "PATH")
         {
-            inputs.debug(name, &std::env::var_os(name));
+            inputs.debug(
+                name,
+                &super::super::super::compile_env::compile_env_value(name),
+            );
         }
         Self {
             slots,

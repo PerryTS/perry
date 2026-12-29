@@ -226,8 +226,7 @@ pub struct FactsConfig {
     /// OPTIMISTIC rule, default off, measurement only (owner 2026-11-12;
     /// `PERRY_FACTS_OPTIMISTIC_JSON_KEY=1`): `Model::json_key_optimistic`.
     pub optimistic_json_key: bool,
-    /// DECISIONS 217: `--allow-computed-proto-writes`
-    /// (`PERRY_ALLOW_COMPUTED_PROTO_WRITES=1`). On: a [[Set]] whose key is
+    /// DECISIONS 217: `--allow-computed-proto-writes`. On: a [[Set]] whose key is
     /// computed or copied may name `"__proto__"` where the key's values say so
     /// (the Node treatment, no runtime guard). Off (default): only the source
     /// literal `__proto__` stores under it; codegen guards the rest.
@@ -2400,9 +2399,9 @@ pub fn typed_array_sites_enabled() -> bool {
     method_sites::typed_array_enabled()
 }
 
-/// `PERRY_PROGRAM_FACTS=0` turns the pass off (every fact off; digest 0).
-pub fn enabled_from_env() -> bool {
-    perry_hir::fact_flags::switch_on("PERRY_PROGRAM_FACTS")
+/// `--facts off` turns the pass off (every fact off; digest 0).
+pub fn enabled() -> bool {
+    !perry_hir::compile_settings::get().no_program_facts
 }
 
 /// Rule DYN-SRC is on unless `PERRY_FACTS_DYNSRC=0` (its A/B arm).

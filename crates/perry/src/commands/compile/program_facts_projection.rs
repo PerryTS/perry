@@ -282,7 +282,7 @@ pub(crate) fn array_chain_facts(pf: Option<&perry_wpfacts::ProgramFacts>) -> (bo
 }
 
 pub(crate) fn namespace_pairs_on() -> bool {
-    perry_wpfacts::enabled_from_env() && std::env::var("PERRY_NS_PAIRS").as_deref() != Ok("0")
+    perry_wpfacts::enabled() && std::env::var("PERRY_NS_PAIRS").as_deref() != Ok("0")
 }
 
 /// The directories compiler-generated modules (the CommonJS support module,

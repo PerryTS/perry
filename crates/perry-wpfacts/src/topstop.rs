@@ -142,7 +142,7 @@ pub struct StopTop {
     /// solve goes on (nothing printed, no exit).
     #[cfg(test)]
     pub(crate) flow: Option<Vec<FlowArrival>>,
-    /// `PERRY_FACTS_STOP_AT_UNKNOWN` / `PERRY_FACTS_UNKNOWN_SEEDS`
+    /// `--facts-stop-at` / `--facts-list-unknown`
     /// (`unknown_seeds`): where each ⊤ is born and what it reaches.
     pub(crate) seeds: Option<Box<crate::unknown_seeds::Seeds>>,
 }
@@ -234,7 +234,7 @@ impl StopTop {
             || std::env::var("PERRY_FACTS_STOP_ON_ANYKEY").ok().as_deref() == Some("1");
         let top = (capture && !anykey_capture)
             || std::env::var("PERRY_FACTS_STOP_ON_TOP").ok().as_deref() == Some("1");
-        let seeds = crate::unknown_seeds::Seeds::from_env();
+        let seeds = crate::unknown_seeds::Seeds::from_settings();
         if !top && !anykey && seeds.is_none() {
             return None;
         }

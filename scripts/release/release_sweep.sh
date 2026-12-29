@@ -151,7 +151,6 @@ sweep_record_versions "$output_dir"
 # Export shared env every tier can read
 export PERRY_RELEASE_SWEEP_OUTPUT="$output_dir"
 export PERRY_RELEASE_SWEEP_QUICK="$opt_quick"
-export PERRY_RELEASE_SWEEP_HOST="$(sweep_host_detect)"
 
 # ---------------------------------------------------------------------------
 # Tier loop

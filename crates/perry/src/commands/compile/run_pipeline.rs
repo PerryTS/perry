@@ -330,7 +330,7 @@ fn compile_target(
             .values()
             .map(module_codegen_callable_count)
             .sum(),
-        analysed: perry_wpfacts::enabled_from_env(),
+        analysed: perry_wpfacts::enabled(),
     });
 
     if let Some(result) =
