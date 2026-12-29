@@ -446,7 +446,11 @@ function go() {
 }
 go();",
         None,
-        &["rejected true", "main 3"],
+        &[
+            "rejected true perry/thread: a worker cannot read a variable that a class captured",
+            "The class was evaluated more than once",
+            "main 3",
+        ],
     );
 }
 

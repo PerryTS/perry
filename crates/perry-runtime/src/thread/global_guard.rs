@@ -6,12 +6,24 @@
 //! with collection held off: a guard sits between two instructions of its
 //! emitter, which did not make its values visible to a collector there.
 
+/// How the compiler's name of a class capture starts (`module_globals_emit.rs`).
+const CAPTURED: &str = "a variable that ";
+
 unsafe fn refuse(verb: &str, name: *const u8, len: u32) -> ! {
     let name = String::from_utf8_lossy(std::slice::from_raw_parts(name, len as usize));
-    let message = format!(
-        "perry/thread: a worker cannot {verb} {name}. File-level variables belong to the main \
-         thread; return values from the worker, or share memory with SharedArrayBuffer and Atomics"
-    );
+    let message = if name.starts_with(CAPTURED) {
+        format!(
+            "perry/thread: a worker cannot read {name}. The class was evaluated more than once, or \
+             the value cannot be copied to a thread; declare the class in the function that the \
+             thread runs"
+        )
+    } else {
+        format!(
+            "perry/thread: a worker cannot {verb} {name}. File-level variables belong to the main \
+             thread; return values from the worker, or share memory with SharedArrayBuffer and \
+             Atomics"
+        )
+    };
     crate::gc::gc_suppress();
     let text = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
     let error = crate::error::CoreError::type_error(text);
