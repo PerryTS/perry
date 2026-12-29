@@ -823,7 +823,7 @@ fn a_key_cert_and_a_named_context_follow_the_version_and_not_the_ciphers() {
         assert_eq!(asking.tls13(), version == VERSIONS[1]);
 
         let accepted = tls.accepted();
-        accepted.asked("localhost", &asking);
+        accepted.asked(Some("localhost"), &asking);
         accepted.set_key_cert(api()).unwrap();
         accepted.answer(Some(tls.selected(1, || options(&[])).unwrap()));
         let connection = (accepted.config(), accepted.clone());

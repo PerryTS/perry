@@ -211,14 +211,15 @@ pub(super) unsafe extern "C" fn handshake(
     let state = scope.root_nanbox(net::state(socket.get()));
     net::own_set(state.get(), "httpServer", server.get());
     let on_error = perry_ffi::alloc_closure(perry_ffi::js_function_info!(handshake_error, 1), 0);
-    let on_error = scope.root_nanbox(object::value(on_error as i64));
-    net::once(socket.get(), "error", on_error.get());
+    net::once(socket.get(), "error", object::value(on_error as i64));
     let on_secure = perry_ffi::alloc_closure(perry_ffi::js_function_info!(secure, 0), 0);
     net::once(socket.get(), "secure", object::value(on_secure as i64));
     if config.asks() {
         net::set_server_callbacks(socket.get(), object::tls_callbacks(server.get()));
         // A callback can destroy its socket, which tells no `'error'`.
-        net::once(socket.get(), "close", on_error.get());
+        let on_close =
+            perry_ffi::alloc_closure(perry_ffi::js_function_info!(handshake_closed, 1), 0);
+        net::once(socket.get(), "close", object::value(on_close as i64));
     }
     if let Err(message) = net::install_server_tls(socket.get(), &config) {
         net::destroy_error(socket.get(), "ERR_TLS_HANDSHAKE_FAILED", &message);
@@ -233,15 +234,30 @@ unsafe extern "C" fn secure(_: *const RawClosureHeader, this: JsThis) -> f64 {
     net::emit(server, "secureConnection", &[socket.get()])
 }
 
+/// `'close'` with an error follows the `'error'` that told it.
+unsafe extern "C" fn handshake_closed(
+    closure: *const RawClosureHeader,
+    this: JsThis,
+    had_error: f64,
+) -> f64 {
+    if had_error.to_bits() == JsValue::TRUE.bits() {
+        return undefined();
+    }
+    let scope = TransientRootScope::enter();
+    let socket = scope.root_nanbox(this.as_f64());
+    let error = net::hung_up();
+    // SAFETY: the values are live, and the listener does not read its closure.
+    unsafe { handshake_error(closure, JsThis::from_f64(socket.get()), error) }
+}
+
 unsafe extern "C" fn handshake_error(_: *const RawClosureHeader, this: JsThis, error: f64) -> f64 {
     let scope = TransientRootScope::enter();
     let socket = scope.root_nanbox(this.as_f64());
     let error = scope.root_nanbox(error);
     let state = scope.root_nanbox(net::state(socket.get()));
-    let Some(error) = net::handshake_refusal(state.get(), error.get()) else {
+    if !net::handshake_failed(state.get()) {
         return undefined();
-    };
-    let error = scope.root_nanbox(error);
+    }
     let server = net::record_get(state.get(), "httpServer");
     net::emit(server, "tlsClientError", &[error.get(), socket.get()])
 }

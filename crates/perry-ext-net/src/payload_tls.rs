@@ -362,7 +362,7 @@ pub(crate) fn hang_up(owner: f64) {
 }
 
 /// Not rooted.
-pub(crate) fn hung_up() -> f64 {
+pub fn hung_up() -> f64 {
     socket::error("ECONNRESET", "socket hang up")
 }
 
@@ -698,6 +698,7 @@ fn follow(owner: f64, link: OwnerLink, mut asked: Asked, callback: bool) {
                 asked = next;
             }
             Asked::Start(bytes) => {
+                note_hello(link, None);
                 let _account = p::AccountSocket(link);
                 // SAFETY: the projection ends before the drive, which can run JS.
                 let started = unsafe {
@@ -720,6 +721,15 @@ fn follow(owner: f64, link: OwnerLink, mut asked: Asked, callback: bool) {
     }
 }
 
+/// Tells the choice of a certificate what the hello said.
+fn note_hello(link: OwnerLink, name: Option<&str>) {
+    // SAFETY: a callback-free read of a projected payload.
+    let layer = unsafe { p::socket_ptr(link).ok().map(|it| &(*it).ext.tls) };
+    if let Some(asking) = layer.and_then(|it| it.as_ref()?.asking.as_ref()) {
+        with_accepted(link, |accepted| accepted.asked(name, asking));
+    }
+}
+
 /// `None` when the connection is gone.
 fn next_question(link: OwnerLink) -> Option<Asked> {
     // SAFETY: a callback-free use of a projected payload.
@@ -734,11 +744,7 @@ fn asks(state: f64, link: OwnerLink, field: &str, name: Option<&str>) -> f64 {
     let state = scope.root_nanbox(state);
     if let Some(name) = name {
         p::record_set(state.get(), "servername", events::string(name));
-        // SAFETY: a callback-free read of a projected payload.
-        let layer = unsafe { p::socket_ptr(link).ok().map(|it| &(*it).ext.tls) };
-        if let Some(asking) = layer.and_then(|it| it.as_ref()?.asking.as_ref()) {
-            with_accepted(link, |accepted| accepted.asked(name, asking));
-        }
+        note_hello(link, Some(name));
     }
     let callback = scope.root_nanbox(p::record_get(state.get(), field));
     p::record_set(state.get(), field, p::undefined());

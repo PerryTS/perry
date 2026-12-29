@@ -211,7 +211,7 @@ unsafe fn fill_from_queue(
 /// `getReader({ mode: "byob" })` routed through a direct
 /// `new ReadableStreamBYOBReader(stream)` construction (#4915).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_readable_stream_get_byob_reader(stream_handle: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_readable_stream_get_byob_reader(stream_handle: f64) -> f64 {
     let stream_handle = js_stream_unwrap_handle(stream_handle);
     let id = stream_id(stream_handle);
     let is_byte_stream = {
@@ -244,7 +244,10 @@ pub unsafe extern "C" fn js_readable_stream_get_byob_reader(stream_handle: f64) 
 /// `reader.read(view)` — BYOB read into a caller-supplied buffer.
 /// Default readers ignore the argument and behave like `read()`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_reader_read_with_view(reader_handle: f64, view: f64) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_reader_read_with_view(
+    reader_handle: f64,
+    view: f64,
+) -> *mut Promise {
     // Every step below can allocate: the arguments, the promise, the stream and
     // the transferred view are read back from their roots.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
@@ -457,7 +460,9 @@ pub(super) unsafe fn drop_auto_allocated(held: &state::Held<'_>) {
 /// outstanding on this byte stream, or a default read with an
 /// `autoAllocateChunkSize`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_readable_stream_controller_byob_request(stream_handle: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_readable_stream_controller_byob_request(
+    stream_handle: f64,
+) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let held = state::Held::new(&scope, controller_stream_id(stream_handle));
     park_auto_allocated(held.id());

@@ -205,9 +205,12 @@ impl Asking {
 }
 
 impl Accepted {
-    /// A callback is asked about a client that sent `name`.
-    pub fn asked(&self, name: &str, asking: &Asking) {
-        let _ = self.requested_name.set(name.to_owned());
+    /// What is known of a client whose hello was read, before a callback or the
+    /// handshake.
+    pub fn asked(&self, name: Option<&str>, asking: &Asking) {
+        if let Some(name) = name {
+            let _ = self.requested_name.set(name.to_owned());
+        }
         let _ = self.tls13.set(asking.tls13());
     }
 

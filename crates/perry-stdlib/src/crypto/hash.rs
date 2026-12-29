@@ -3,7 +3,9 @@ use super::*;
 /// Create SHA256 hash of data
 /// crypto.createHash('sha256').update(data).digest('hex') -> string
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_sha256(data_ptr: *const StringHeader) -> *mut StringHeader {
+pub(crate) unsafe extern "C" fn js_crypto_sha256(
+    data_ptr: *const StringHeader,
+) -> *mut StringHeader {
     let data = match string_from_header(data_ptr) {
         Some(d) => d,
         None => return std::ptr::null_mut(),
@@ -26,7 +28,7 @@ pub unsafe extern "C" fn js_crypto_sha256(data_ptr: *const StringHeader) -> *mut
 /// Pointer is passed as `i64` so the codegen can feed either a NaN-unboxed
 /// Buffer handle or a StringHeader pointer through the same FFI slot.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_sha256_bytes(
+pub(crate) unsafe extern "C" fn js_crypto_sha256_bytes(
     data_ptr: i64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
     let bytes = utf8_bytes_from_ptr(data_ptr);
@@ -47,7 +49,11 @@ pub unsafe extern "C" fn js_crypto_sha256_bytes(
 /// Returns 1 on valid signature, 0 on any error (size mismatch, malformed key,
 /// signature mismatch).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_ed25519_verify(msg_ptr: i64, sig_ptr: i64, pk_ptr: i64) -> i32 {
+pub(crate) unsafe extern "C" fn js_crypto_ed25519_verify(
+    msg_ptr: i64,
+    sig_ptr: i64,
+    pk_ptr: i64,
+) -> i32 {
     use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 
     let msg = utf8_bytes_from_ptr(msg_ptr);
@@ -78,7 +84,7 @@ pub unsafe extern "C" fn js_crypto_ed25519_verify(msg_ptr: i64, sig_ptr: i64, pk
 /// Create MD5 hash of data
 /// crypto.createHash('md5').update(data).digest('hex') -> string
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_md5(data_ptr: *const StringHeader) -> *mut StringHeader {
+pub(crate) unsafe extern "C" fn js_crypto_md5(data_ptr: *const StringHeader) -> *mut StringHeader {
     let data = match string_from_header(data_ptr) {
         Some(d) => d,
         None => return std::ptr::null_mut(),

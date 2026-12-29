@@ -4,7 +4,7 @@ use super::*;
 use perry_runtime::tls::certificate::{Trusted, certificate_chain_object, certificate_object};
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_socket_get_protocol(handle: i64) -> f64 {
+pub extern "C" fn js_tls_socket_get_protocol(handle: i64) -> f64 {
     if let Some(metadata) = perry_runtime::tls::tls_client_metadata(handle) {
         return metadata
             .protocol
@@ -21,28 +21,33 @@ pub unsafe extern "C" fn js_tls_socket_get_protocol(handle: i64) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_socket_get_cipher(handle: i64) -> f64 {
-    if !is_tls_socket_handle(handle) {
-        return undefined();
-    }
-    let negotiated = match perry_runtime::tls::tls_client_metadata(handle) {
-        Some(client) => client.cipher.zip(client.protocol),
-        None => {
-            let sockets = sockets().lock().unwrap();
-            let socket = sockets.get(&handle);
-            socket.and_then(|it| it.cipher.clone().zip(it.protocol.clone()))
+pub extern "C" fn js_tls_socket_get_cipher(handle: i64) -> f64 {
+    unsafe {
+        if !is_tls_socket_handle(handle) {
+            return undefined();
         }
-    };
-    let Some(((name, standard), version)) = negotiated else {
-        return undefined();
-    };
-    json_value_from_str(&format!(
-        "{{\"name\":\"{name}\",\"standardName\":\"{standard}\",\"version\":\"{version}\"}}"
-    ))
+        let negotiated = match perry_runtime::tls::tls_client_metadata(handle) {
+            Some(client) => client.cipher.zip(client.protocol),
+            None => {
+                let sockets = sockets().lock().unwrap();
+                let socket = sockets.get(&handle);
+                socket.and_then(|it| it.cipher.clone().zip(it.protocol.clone()))
+            }
+        };
+        let Some(((name, standard), version)) = negotiated else {
+            return undefined();
+        };
+        json_value_from_str(&format!(
+            "{{\"name\":\"{name}\",\"standardName\":\"{standard}\",\"version\":\"{version}\"}}"
+        ))
+    }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_socket_get_peer_certificate(handle: i64, detailed: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_tls_socket_get_peer_certificate(
+    handle: i64,
+    detailed: f64,
+) -> f64 {
     if !is_tls_socket_handle(handle) {
         return undefined();
     }
@@ -67,7 +72,7 @@ pub unsafe extern "C" fn js_tls_socket_get_peer_certificate(handle: i64, detaile
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_socket_get_certificate(handle: i64) -> f64 {
+pub extern "C" fn js_tls_socket_get_certificate(handle: i64) -> f64 {
     if !is_tls_socket_handle(handle) {
         return undefined();
     }
@@ -86,19 +91,19 @@ pub unsafe extern "C" fn js_tls_socket_get_certificate(handle: i64) -> f64 {
 
 /// rustls does not give out its sessions, so there is never one to return.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_socket_get_session(_handle: i64) -> f64 {
+pub extern "C" fn js_tls_socket_get_session(_handle: i64) -> f64 {
     undefined()
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_socket_is_session_reused(handle: i64) -> f64 {
+pub extern "C" fn js_tls_socket_is_session_reused(handle: i64) -> f64 {
     let reused = perry_runtime::tls::tls_client_metadata(handle)
         .is_some_and(|metadata| metadata.session_reused);
     f64::from_bits(JSValue::bool(reused).bits())
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_socket_export_keying_material(
+pub(crate) unsafe extern "C" fn js_tls_socket_export_keying_material(
     handle: i64,
     length: f64,
     label_bits: i64,
@@ -128,44 +133,48 @@ pub unsafe extern "C" fn js_tls_socket_export_keying_material(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_socket_get_ephemeral_key_info(handle: i64) -> f64 {
-    if sockets()
-        .lock()
-        .unwrap()
-        .get(&handle)
-        .is_some_and(|socket| socket.server_side)
-    {
-        return f64::from_bits(JSValue::null().bits());
+pub extern "C" fn js_tls_socket_get_ephemeral_key_info(handle: i64) -> f64 {
+    unsafe {
+        if sockets()
+            .lock()
+            .unwrap()
+            .get(&handle)
+            .is_some_and(|socket| socket.server_side)
+        {
+            return f64::from_bits(JSValue::null().bits());
+        }
+        if !is_tls_socket_handle(handle) {
+            return undefined();
+        }
+        json_value_from_str("{\"type\":\"ECDH\",\"name\":\"X25519\",\"size\":253}")
     }
-    if !is_tls_socket_handle(handle) {
-        return undefined();
-    }
-    json_value_from_str("{\"type\":\"ECDH\",\"name\":\"X25519\",\"size\":253}")
 }
 
 /// rustls gives neither side's Finished message.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_socket_get_finished(_handle: i64) -> f64 {
+pub extern "C" fn js_tls_socket_get_finished(_handle: i64) -> f64 {
     undefined()
 }
 
 /// See [`js_tls_socket_get_finished`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_socket_get_peer_finished(_handle: i64) -> f64 {
+pub extern "C" fn js_tls_socket_get_peer_finished(_handle: i64) -> f64 {
     undefined()
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_socket_get_shared_sigalgs(handle: i64) -> f64 {
-    if !is_tls_socket_handle(handle) {
-        return undefined();
+pub extern "C" fn js_tls_socket_get_shared_sigalgs(handle: i64) -> f64 {
+    unsafe {
+        if !is_tls_socket_handle(handle) {
+            return undefined();
+        }
+        if perry_runtime::tls::is_tls_client_handle(handle) {
+            // OpenSSL has the list on the server's side of the handshake.
+            let empty = perry_runtime::array::js_array_alloc(0);
+            return f64::from_bits(JSValue::object_ptr(empty.cast()).bits());
+        }
+        shared_signature_algorithms()
     }
-    if perry_runtime::tls::is_tls_client_handle(handle) {
-        // OpenSSL has the list on the server's side of the handshake.
-        let empty = perry_runtime::array::js_array_alloc(0);
-        return f64::from_bits(JSValue::object_ptr(empty.cast()).bits());
-    }
-    shared_signature_algorithms()
 }
 
 pub(super) unsafe fn shared_signature_algorithms() -> f64 {
@@ -173,7 +182,7 @@ pub(super) unsafe fn shared_signature_algorithms() -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_socket_set_key_cert(handle: i64, value: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_tls_socket_set_key_cert(handle: i64, value: f64) -> f64 {
     if !is_tls_socket_handle(handle) {
         return undefined();
     }
@@ -237,17 +246,17 @@ unsafe fn tls_socket_get_x509_certificate(handle: i64, peer: bool) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_socket_get_x509_certificate(handle: i64) -> f64 {
-    tls_socket_get_x509_certificate(handle, false)
+pub extern "C" fn js_tls_socket_get_x509_certificate(handle: i64) -> f64 {
+    unsafe { tls_socket_get_x509_certificate(handle, false) }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_socket_get_peer_x509_certificate(handle: i64) -> f64 {
-    tls_socket_get_x509_certificate(handle, true)
+pub extern "C" fn js_tls_socket_get_peer_x509_certificate(handle: i64) -> f64 {
+    unsafe { tls_socket_get_x509_certificate(handle, true) }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_socket_set_max_send_fragment(handle: i64, size: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_tls_socket_set_max_send_fragment(handle: i64, size: f64) -> f64 {
     let js = JSValue::from_bits(size.to_bits());
     if !js.is_number() {
         throw_type_error(

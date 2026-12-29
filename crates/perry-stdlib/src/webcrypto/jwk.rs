@@ -13,7 +13,7 @@ use crate::crypto::util::{set_object_string_field, set_object_value_field};
 /// `extractable` and `keyUsages` are stored on the returned key and
 /// enforced by later WebCrypto operations.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_webcrypto_import_key(
+pub(crate) unsafe extern "C" fn js_webcrypto_import_key(
     format_bits: f64,
     key_bits: f64,
     algo_bits: f64,
@@ -230,11 +230,10 @@ unsafe fn import_key(
             && (format_lower == "spki" || format_lower == "pkcs8" || format_lower == "jwk")
         {
             let hash = extract_algorithm_hash(algo_bits.get_nanbox_u64(), HashAlgo::Sha1);
-            let kind = if format_lower == "spki" {
-                KeyKind::Public
-            } else if format_lower == "pkcs8" {
-                KeyKind::Private
-            } else if object_field_string(key_bits.get_nanbox_u64(), b"d").is_some() {
+            let kind = if format_lower == "pkcs8"
+                || (format_lower != "spki"
+                    && object_field_string(key_bits.get_nanbox_u64(), b"d").is_some())
+            {
                 KeyKind::Private
             } else {
                 KeyKind::Public
@@ -469,7 +468,10 @@ unsafe fn import_key(
 /// internally: raw secret bytes / SEC1 public points, SPKI public DER,
 /// or PKCS#8 private DER.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_webcrypto_export_key(format_bits: f64, key_bits: f64) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_webcrypto_export_key(
+    format_bits: f64,
+    key_bits: f64,
+) -> *mut Promise {
     rejecting(|| export_key(format_bits, key_bits))
 }
 

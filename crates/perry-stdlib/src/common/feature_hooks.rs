@@ -46,8 +46,6 @@ pub(crate) type HandleArm = unsafe fn(i64) -> Option<f64>;
 
 /// Run `$body` once per process. Every install goes through this, so calling
 /// an install twice (directly and through an implying feature) is harmless.
-// Unused only in a build with no optional feature at all.
-#[allow(unused_macros)]
 macro_rules! install_once {
     ($body:block) => {{
         static ONCE: std::sync::Once = std::sync::Once::new();
@@ -79,14 +77,10 @@ pub extern "C" fn js_stdlib_register_feature_installer(installer: extern "C" fn(
 pub(crate) fn run_feature_installer() {
     if let Some(installer) = FEATURE_INSTALLER.get() {
         installer();
-        #[allow(
-            clippy::needless_return,
-            reason = "a test or debug build continues below"
-        )]
-        return;
+    } else {
+        #[cfg(test)]
+        js_stdlib_install_compiled();
     }
-    #[cfg(test)]
-    js_stdlib_install_compiled();
 }
 
 /// Install every optional feature this archive was compiled with, except the
@@ -96,24 +90,26 @@ pub(crate) fn run_feature_installer() {
 /// calls this; perry's link step installs the program's selected features.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_stdlib_install_compiled() {
-    #[cfg(feature = "bundled-streams")]
-    js_stdlib_install_bundled_streams();
-    #[cfg(feature = "streams-compression")]
-    js_stdlib_install_streams_compression();
-    #[cfg(feature = "bundled-events")]
-    js_stdlib_install_events();
-    #[cfg(feature = "database-sqlite")]
-    js_stdlib_install_database_sqlite();
-    #[cfg(feature = "crypto")]
-    js_stdlib_install_crypto();
-    #[cfg(feature = "tls-runtime")]
-    js_stdlib_install_tls_runtime();
-    #[cfg(feature = "compression-gzip")]
-    js_stdlib_install_compression_gzip();
-    #[cfg(feature = "web-fetch")]
-    js_stdlib_install_web_fetch();
-    #[cfg(feature = "turnloop-http-client")]
-    js_stdlib_install_turnloop_http_client();
+    install_once!({
+        #[cfg(feature = "bundled-streams")]
+        js_stdlib_install_bundled_streams();
+        #[cfg(feature = "streams-compression")]
+        js_stdlib_install_streams_compression();
+        #[cfg(feature = "bundled-events")]
+        js_stdlib_install_events();
+        #[cfg(feature = "database-sqlite")]
+        js_stdlib_install_database_sqlite();
+        #[cfg(feature = "crypto")]
+        js_stdlib_install_crypto();
+        #[cfg(feature = "tls-runtime")]
+        js_stdlib_install_tls_runtime();
+        #[cfg(feature = "compression-gzip")]
+        js_stdlib_install_compression_gzip();
+        #[cfg(feature = "web-fetch")]
+        js_stdlib_install_web_fetch();
+        #[cfg(feature = "turnloop-http-client")]
+        js_stdlib_install_turnloop_http_client();
+    });
 }
 
 #[cfg(feature = "bundled-streams")]
@@ -216,7 +212,7 @@ pub extern "C" fn js_stdlib_install_external_net_pump() {
         // A child's stdio pipes are net sockets; the hook runs at the first one.
         #[cfg(not(target_arch = "wasm32"))]
         perry_runtime::child_process::set_net_provider_install(
-            super::wrapper_imports::js_ext_net_nm_install,
+            crate::common::wrapper_imports::js_ext_net_nm_install,
         );
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         super::dispatch::install_external_net();

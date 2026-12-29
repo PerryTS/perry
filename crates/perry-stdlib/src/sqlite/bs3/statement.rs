@@ -539,7 +539,7 @@ unsafe fn row(vm: *mut ffi::sqlite3_stmt, raw: bool, safe: bool) -> f64 {
 pub(super) unsafe fn set_locked(this: f64, locked: bool) {
     statement(this).locked = locked;
 }
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(super) unsafe fn bind_once(this: f64, args: &Root<'_>) {
     let scope = Scope::new();
     let this = scope.root_nanbox_f64(this);

@@ -112,15 +112,17 @@ unsafe fn try_dispatch_external_http_client(
             | "rawListeners"
             | "listenerCount"
             | "eventNames"
-    ) && js_ext_http_agent_is_handle(handle) != 0
+    ) && crate::common::wrapper_imports::js_ext_http_agent_is_handle(handle) != 0
     {
-        return Some(js_ext_http_agent_dispatch_method(
-            handle,
-            method_name_ptr,
-            method_name_len,
-            args_ptr,
-            args_len,
-        ));
+        return Some(
+            crate::common::wrapper_imports::js_ext_http_agent_dispatch_method(
+                handle,
+                method_name_ptr,
+                method_name_len,
+                args_ptr,
+                args_len,
+            ),
+        );
     }
 
     let args = if args_len > 0 && !args_ptr.is_null() {
@@ -135,7 +137,7 @@ unsafe fn try_dispatch_external_http_client(
         return None;
     }
 
-    if js_ext_http_client_incoming_message_is_handle(handle) == 0 {
+    if crate::common::wrapper_imports::js_ext_http_client_incoming_message_is_handle(handle) == 0 {
         return None;
     }
 
@@ -244,7 +246,7 @@ fn static_stream_method_name(handle: i64, name: &[u8]) -> Option<&'static str> {
 /// Dispatch a method call on a handle-based object. `HANDLE_METHOD_NOT_RUN`
 /// when no arm runs the name: an arm answers only for a name its kind has.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_handle_method_dispatch(
+pub(crate) unsafe extern "C" fn js_handle_method_dispatch(
     handle: i64,
     method_name_ptr: *const u8,
     method_name_len: usize,
@@ -591,9 +593,11 @@ unsafe fn arm_http_server(handle: i64, method_name: &str, args: &[f64]) -> Optio
                 | "off"
                 | "@@__perry_wk_asyncDispose"
         );
-        if is_http_server_method && unsafe { js_ext_http_server_is_handle(handle) } != 0 {
+        if is_http_server_method
+            && unsafe { crate::common::wrapper_imports::js_ext_http_server_is_handle(handle) } != 0
+        {
             return Some(unsafe {
-                js_ext_http_server_dispatch_method(
+                crate::common::wrapper_imports::js_ext_http_server_dispatch_method(
                     handle,
                     method_name.as_ptr(),
                     method_name.len(),
@@ -654,10 +658,12 @@ unsafe fn arm_http_server(handle: i64, method_name: &str, args: &[f64]) -> Optio
                 | "__get_remotePort"
         );
         if is_incoming_message_method
-            && unsafe { js_ext_http_incoming_message_is_handle(handle) } != 0
+            && unsafe {
+                crate::common::wrapper_imports::js_ext_http_incoming_message_is_handle(handle)
+            } != 0
         {
             return Some(unsafe {
-                js_ext_http_incoming_message_dispatch_method(
+                crate::common::wrapper_imports::js_ext_http_incoming_message_dispatch_method(
                     handle,
                     method_name.as_ptr(),
                     method_name.len(),
@@ -716,10 +722,12 @@ unsafe fn arm_http_server(handle: i64, method_name: &str, args: &[f64]) -> Optio
                 | "__get_connection"
         );
         if is_server_response_method
-            && unsafe { js_ext_http_server_response_is_handle(handle) } != 0
+            && unsafe {
+                crate::common::wrapper_imports::js_ext_http_server_response_is_handle(handle)
+            } != 0
         {
             return Some(unsafe {
-                js_ext_http_server_response_dispatch_method(
+                crate::common::wrapper_imports::js_ext_http_server_response_dispatch_method(
                     handle,
                     method_name.as_ptr(),
                     method_name.len(),
@@ -744,9 +752,12 @@ unsafe fn arm_http_server(handle: i64, method_name: &str, args: &[f64]) -> Optio
                 | "settings"
                 | "goaway"
         );
-        if is_h2_session_method && unsafe { js_ext_http2_session_is_handle(handle) } != 0 {
+        if is_h2_session_method
+            && unsafe { crate::common::wrapper_imports::js_ext_http2_session_is_handle(handle) }
+                != 0
+        {
             return Some(unsafe {
-                js_ext_http2_session_dispatch_method(
+                crate::common::wrapper_imports::js_ext_http2_session_dispatch_method(
                     handle,
                     method_name.as_ptr(),
                     method_name.len(),
@@ -771,9 +782,11 @@ unsafe fn arm_http_server(handle: i64, method_name: &str, args: &[f64]) -> Optio
                 | "respondWithFile"
                 | "sendTrailers"
         );
-        if is_h2_stream_method && unsafe { js_ext_http2_stream_is_handle(handle) } != 0 {
+        if is_h2_stream_method
+            && unsafe { crate::common::wrapper_imports::js_ext_http2_stream_is_handle(handle) } != 0
+        {
             return Some(unsafe {
-                js_ext_http2_stream_dispatch_method(
+                crate::common::wrapper_imports::js_ext_http2_stream_dispatch_method(
                     handle,
                     method_name.as_ptr(),
                     method_name.len(),
@@ -806,7 +819,11 @@ unsafe fn arm_http_client_pause_resume(
     // receiver is the whole fix here.
     {
         if matches!(method_name, "pause" | "resume")
-            && unsafe { js_ext_http_client_incoming_message_is_handle(handle) } != 0
+            && unsafe {
+                crate::common::wrapper_imports::js_ext_http_client_incoming_message_is_handle(
+                    handle,
+                )
+            } != 0
         {
             return Some(nanbox_handle_value(handle));
         }
@@ -824,7 +841,7 @@ unsafe fn arm_external_net(handle: i64, method_name: &str, args: &[f64]) -> Opti
     // the well-known flip strips bundled-net. Same dispatch contract,
     // but routes through extern "C" symbols perry-ext-net provides.
     {
-        if unsafe { js_ext_net_is_socket_handle(handle) } != 0 {
+        if unsafe { crate::common::wrapper_imports::js_ext_net_is_socket_handle(handle) } != 0 {
             return Some(dispatch_external_net_socket(handle, method_name, args));
         }
         if let Some(v) = crate::common::net_method_values::dispatch_external_server_method(
@@ -916,7 +933,7 @@ pub(super) fn install_tls() {
 
 #[cfg(feature = "external-http-client-pump")]
 unsafe fn is_http_agent(handle: i64, _name: &str) -> bool {
-    js_ext_http_agent_is_handle(handle) != 0
+    crate::common::wrapper_imports::js_ext_http_agent_is_handle(handle) != 0
 }
 #[cfg(feature = "external-http-client-pump")]
 pub(super) fn install_external_http_client() {
@@ -950,6 +967,3 @@ pub(super) fn install_fetch() {
 #[cfg(test)]
 #[path = "method_names_tests.rs"]
 mod method_names_tests;
-
-#[allow(unused_imports)]
-use crate::common::wrapper_imports::*;

@@ -273,7 +273,9 @@ pub(super) fn keep(handle: i64, socket: &TlsSocketState) {
         ..Flow::default()
     };
     if socket.live_transport {
-        crate::common::handle::with_handle(handle, |closed: &TlsHandle| closed.last.set(last));
+        crate::common::handle::with_handle(handle, |closed: &TlsHandle| {
+            let _ = closed.last.set(last);
+        });
         if let Some(error) = flow.error {
             handle_expando_set(handle, CLOSE_ERROR_KEY, error);
         }

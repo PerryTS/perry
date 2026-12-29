@@ -104,7 +104,7 @@ unsafe fn register(prime: Vec<u8>, generator: Vec<u8>, is_group: bool) -> f64 {
 /// `crypto.createDiffieHellman(sizeOrKey[, keyEncoding][, generator][,
 /// generatorEncoding])`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_crypto_create_diffie_hellman(
+pub(crate) unsafe extern "C-unwind" fn js_crypto_create_diffie_hellman(
     size_or_key: f64,
     second: f64,
     third: f64,
@@ -116,7 +116,7 @@ pub unsafe extern "C-unwind" fn js_crypto_create_diffie_hellman(
 
 /// `crypto.getDiffieHellman(name)`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_crypto_get_diffie_hellman(name: f64) -> f64 {
+pub(crate) unsafe extern "C-unwind" fn js_crypto_get_diffie_hellman(name: f64) -> f64 {
     if !JSValue::from_bits(name.to_bits()).is_any_string() {
         throw_type_error_with_code("Group name must be a string", "ERR_INVALID_ARG_TYPE");
     }
@@ -141,6 +141,8 @@ pub fn diffie_hellman_method(handle: i64, name: &str) -> Option<bool> {
     crate::common::with_handle::<DiffieHellmanHandle, bool, _>(handle, |h| !(setter && h.is_group))
 }
 
+/// # Safety
+/// `args` holds live values of the calling agent.
 pub unsafe fn dispatch_diffie_hellman(handle: i64, method: &str, args: &[f64]) -> f64 {
     dh_call(handle, method, args)
         .and_then(|result| result.into_value())
@@ -216,39 +218,41 @@ unsafe fn dh_call(handle: i64, method: &str, args: &[f64]) -> Result<DhResult, D
     }
 }
 
-pub unsafe fn dispatch_diffie_hellman_property(handle: i64, property: &str) -> f64 {
-    let name: &'static str = match property {
-        "verifyError" => {
-            let Some(h) = get_handle_mut::<DiffieHellmanHandle>(handle) else {
-                return nanbox_undefined();
-            };
-            let flags = h
-                .verify_error
-                .get_or_init(|| verify_error(&h.prime, &h.generator));
-            return f64::from(*flags);
+pub fn dispatch_diffie_hellman_property(handle: i64, property: &str) -> f64 {
+    unsafe {
+        let name: &'static str = match property {
+            "verifyError" => {
+                let Some(h) = get_handle_mut::<DiffieHellmanHandle>(handle) else {
+                    return nanbox_undefined();
+                };
+                let flags = h
+                    .verify_error
+                    .get_or_init(|| verify_error(&h.prime, &h.generator));
+                return f64::from(*flags);
+            }
+            "generateKeys" => "dhGenerateKeys",
+            "computeSecret" => "dhComputeSecret",
+            "getPrime" => "dhGetPrime",
+            "getGenerator" => "dhGetGenerator",
+            "getPublicKey" => "dhGetPublicKey",
+            "getPrivateKey" => "dhGetPrivateKey",
+            "setPublicKey" => "setPublicKey",
+            "setPrivateKey" => "setPrivateKey",
+            _ => return nanbox_undefined(),
+        };
+        unsafe extern "C" {
+            fn js_class_method_bind(
+                instance: f64,
+                method_name_ptr: *const u8,
+                method_name_len: usize,
+            ) -> f64;
         }
-        "generateKeys" => "dhGenerateKeys",
-        "computeSecret" => "dhComputeSecret",
-        "getPrime" => "dhGetPrime",
-        "getGenerator" => "dhGetGenerator",
-        "getPublicKey" => "dhGetPublicKey",
-        "getPrivateKey" => "dhGetPrivateKey",
-        "setPublicKey" => "setPublicKey",
-        "setPrivateKey" => "setPrivateKey",
-        _ => return nanbox_undefined(),
-    };
-    unsafe extern "C" {
-        fn js_class_method_bind(
-            instance: f64,
-            method_name_ptr: *const u8,
-            method_name_len: usize,
-        ) -> f64;
+        js_class_method_bind(
+            nanbox_pointer_f64(handle as usize),
+            name.as_ptr(),
+            name.len(),
+        )
     }
-    js_class_method_bind(
-        nanbox_pointer_f64(handle as usize),
-        name.as_ptr(),
-        name.len(),
-    )
 }
 
 #[cfg(test)]

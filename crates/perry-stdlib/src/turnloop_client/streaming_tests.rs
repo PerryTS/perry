@@ -39,7 +39,7 @@ fn consumer_credit_bounds_native_buffers_and_cancel_disconnects() {
             .set_write_timeout(Some(Duration::from_secs(3)))
             .unwrap();
         let mut request = [0; 4096];
-        socket.read(&mut request).unwrap();
+        assert_ne!(socket.read(&mut request).unwrap(), 0);
         socket
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 134217728\r\n\r\n")
             .unwrap();
@@ -128,7 +128,7 @@ thread_local! {
 fn resume_done(_: usize, outcome: Outcome) {
     RESUME_RESULT.with(|result| {
         *result.borrow_mut() = Some(match outcome {
-            Outcome::Ok(response) => Ok(response.body),
+            Outcome::Ok { body } => Ok(body),
             Outcome::Err(error) => Err(format!("{}: {}", error.code, error.message)),
         });
     });
@@ -384,7 +384,7 @@ fn dropped_paused_consumer_is_aborted_at_the_keep_alive_check() {
             .set_write_timeout(Some(Duration::from_secs(3)))
             .unwrap();
         let mut request = [0; 4096];
-        socket.read(&mut request).unwrap();
+        assert_ne!(socket.read(&mut request).unwrap(), 0);
         socket
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 134217728\r\n\r\n")
             .unwrap();
