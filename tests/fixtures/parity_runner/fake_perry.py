@@ -3,6 +3,10 @@
 import os
 import re
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tooling"))
+from fake_program import CRASH, write_program
 
 args = sys.argv[1:]
 out = args[args.index("-o") + 1]
@@ -14,7 +18,7 @@ if ("--target" in args) != out.endswith(".html") or (
     sys.exit(1)
 text = open(source, encoding="utf-8").read()
 if "// perry-compile-signal" in text:
-    os.kill(os.getpid(), __import__("signal").SIGSEGV)
+    exec(CRASH)
 if "// perry-compile-fail" in text:
     print("error: cannot compile")
     sys.exit(1)
@@ -22,7 +26,7 @@ lines = re.findall(r"^// perry-out: ?(.*)$", text, re.M)
 exit_code = re.search(r"^// perry-exit: (\d+)$", text, re.M)
 sleep = re.search(r"^// perry-sleep: (\d+)$", text, re.M)
 body = [
-    "import os, signal, sys, time",
+    "import os, sys, time",
     "print(%r, end='')" % "".join(line + "\n" for line in lines),
     "print(os.environ.get('PARITY_PROBE', ''), end='')",
     "sys.stdout.flush()",
@@ -30,8 +34,10 @@ body = [
 if sleep:
     body.append("time.sleep(%s)" % sleep.group(1))
 if "// perry-signal" in text:
-    body.append("os.kill(os.getpid(), signal.SIGSEGV)")
+    body.append(CRASH)
 body.append("sys.exit(%s)" % (exit_code.group(1) if exit_code else 0))
-with open(out, "w", encoding="utf-8") as handle:
-    handle.write("#!%s\n%s\n" % (sys.executable, "\n".join(body)))
-os.chmod(out, 0o755)
+body = "\n".join(body) + "\n"
+if out.endswith((".html", ".js")):  # A page, which the stand-in node runs.
+    Path(out).write_text(body, encoding="utf-8")
+else:
+    write_program(Path(out), body)

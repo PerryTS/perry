@@ -43,7 +43,7 @@ pub fn create(label_ptr: *const u8, on_change: f64) -> i64 {
 
         let changed = Callback::new(on_change);
         on_event(&switch, event::VALUE_CHANGED, move |switch| {
-            let on: bool = unsafe { msg_send![switch, isOn] };
+            let on: bool = msg_send![switch, isOn];
             changed.call(|| perry_ui::js::boolean(on));
         });
 

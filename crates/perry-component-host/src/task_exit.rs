@@ -97,10 +97,10 @@ impl Prepared {
                 .func_new(hook, |mut store, _, params, results| {
                     debug_assert!(params.is_empty() && results.is_empty());
                     let task = store.async_call_stack()?.next();
-                    if let Some(task) = task {
-                        if let Some(origin) = store.data().origins.registry.exact(task) {
-                            store.data().task_exits.candidate(task, origin);
-                        }
+                    if let Some(task) = task
+                        && let Some(origin) = store.data().origins.registry.exact(task)
+                    {
+                        store.data().task_exits.candidate(task, origin);
                     }
                     Ok(())
                 })?;

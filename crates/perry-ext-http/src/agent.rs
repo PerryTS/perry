@@ -398,14 +398,7 @@ unsafe fn read_closure_field(obj_f64: f64, field: &str) -> i64 {
             Some(b) => b,
             None => return 0,
         };
-        let upper = bits >> 48;
-        if upper == 0x7FFD {
-            (bits & PTR_MASK) as i64
-        } else if upper == 0 && bits >= 0x10000 {
-            bits as i64
-        } else {
-            0
-        }
+        crate::client_outgoing::callback_from_bits(bits as i64)
     }
 }
 
@@ -539,6 +532,10 @@ pub extern "C" fn js_ext_http_agent_is_handle(handle: Handle) -> i32 {
     }
 }
 
+/// Read a property that an Agent keeps in its native record, or inherits.
+///
+/// # Safety
+/// `property_ptr` is null or points to `property_len` readable bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_agent_dispatch_property(
     handle: Handle,
@@ -595,6 +592,10 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_property(
 /// #4904: writes to the settings a dynamically-dispatched Agent keeps in its
 /// native record (`agent.maxSockets = 4`). Returns 1 when claimed; any other
 /// name, a method's included, is an ordinary own property of the handle.
+///
+/// # Safety
+/// `property_ptr` is null or points to `property_len` readable bytes, and `value`
+/// is the NaN-boxed bits of a live value of the calling agent.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_agent_dispatch_property_set(
     handle: Handle,
@@ -647,6 +648,12 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_property_set(
     }
 }
 
+/// Call a method of an Agent by name.
+///
+/// # Safety
+/// `method_ptr` is null or points to `method_len` readable bytes. `args_ptr` holds
+/// `args_len` NaN-boxed values, each live and rooted by the caller: the method can
+/// run JS and collect.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_agent_dispatch_method(
     handle: Handle,
@@ -835,11 +842,19 @@ unsafe fn agent_new_with_protocol(options_f64: f64, default_protocol: &str) -> H
     }
 }
 
+/// `new http.Agent(options)`.
+///
+/// # Safety
+/// `options_f64` is the NaN-boxed bits of a live value of the calling agent.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_agent_new(options_f64: f64) -> Handle {
     unsafe { listening(agent_new_with_protocol(options_f64, "http:")) }
 }
 
+/// `new https.Agent(options)`.
+///
+/// # Safety
+/// `options_f64` is the NaN-boxed bits of a live value of the calling agent.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_agent_new(options_f64: f64) -> Handle {
     unsafe { listening(agent_new_with_protocol(options_f64, "https:")) }
@@ -1162,7 +1177,7 @@ mod tests {
         let handle = unsafe { js_http_agent_new(f64::from_bits(TAG_UNDEFINED)) };
         let agent = get_handle_mut::<AgentHandle>(handle).expect("handle should resolve");
         assert!(agent.protocol.is_none() && !agent.secure);
-        assert_eq!(agent.keep_alive, false);
+        assert!(!agent.keep_alive);
         assert_eq!(agent.keep_alive_msecs, 1000.0);
         assert_eq!(agent.agent_keep_alive_timeout_buffer, 1000.0);
         assert!(agent.max_sockets.is_infinite());

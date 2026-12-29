@@ -358,11 +358,11 @@ fn unborn_namespace_constructor(name: &str) -> usize {
 /// # Safety
 /// `keys` is the live global's key view, under the caller's no-move scope;
 /// `sso` outlives the returned text.
-unsafe fn property_key_text_of_slot<'a>(
+unsafe fn property_key_text_of_slot(
     keys: super::ObjectKeys,
     slot: usize,
-    sso: &'a mut [u8; crate::value::SHORT_STRING_MAX_LEN],
-) -> Option<&'a [u8]> {
+    sso: &mut [u8; crate::value::SHORT_STRING_MAX_LEN],
+) -> Option<&[u8]> {
     if keys.is_null() {
         return None;
     }
@@ -510,10 +510,10 @@ pub extern "C" fn js_builtin_namespace_contract_check(
         });
         // A sealed function member must still be that function; a data
         // member (or one the realm never had) is not checked here.
-        if let Some(sealed) = sealed.filter(|id| id.is_some()) {
-            if now != sealed {
-                violated(i, member, "the member is not the function the realm sealed");
-            }
+        if let Some(sealed) = sealed.filter(|id| id.is_some())
+            && now != sealed
+        {
+            violated(i, member, "the member is not the function the realm sealed");
         }
     }
 }

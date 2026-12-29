@@ -47,18 +47,12 @@ pub(crate) fn set_field_by_name_object_tail(
     // `length` in its store: no index key ever becomes a shape property.
     if let Some((backed_obj, elements)) =
         unsafe { crate::array::subclass_elements::backed(obj as usize) }
+        && let Some(elements_key) = unsafe { crate::array::subclass_elements::key_of_header(key) }
     {
-        if let Some(elements_key) = unsafe { crate::array::subclass_elements::key_of_header(key) } {
-            unsafe {
-                crate::array::subclass_elements::set_by_key(
-                    backed_obj,
-                    elements,
-                    elements_key,
-                    value,
-                )
-            };
-            return;
-        }
+        unsafe {
+            crate::array::subclass_elements::set_by_key(backed_obj, elements, elements_key, value)
+        };
+        return;
     }
     // A plain object's index key lives in its elements store (or takes one):
     // no index key becomes a layout property beside a store.
@@ -130,29 +124,29 @@ pub(crate) fn set_field_by_name_object_tail(
             // evacuation and growth. The array's traced property bag owns
             // accessor facts in its shape and getter/setter pairs in its slots;
             // resolving a growth alias reaches that same holder.
-            if crate::array::array_has_named_layout(obj as *const crate::array::ArrayHeader) {
-                if let Some(acc) = get_accessor_descriptor(obj as usize, name) {
-                    if acc.set != 0 {
-                        let closure = (acc.set & crate::value::POINTER_MASK)
-                            as *const crate::closure::ClosureHeader;
-                        if !closure.is_null() {
-                            let receiver = crate::value::js_nanbox_pointer(obj as i64);
-                            crate::closure::js_closure_call1(
-                                closure,
-                                crate::closure::JsThis::from_f64(receiver),
-                                value,
-                            );
-                        }
-                    } else {
-                        crate::error::throw_immutable_write(0, name);
+            if crate::array::array_has_named_layout(obj as *const crate::array::ArrayHeader)
+                && let Some(acc) = get_accessor_descriptor(obj as usize, name)
+            {
+                if acc.set != 0 {
+                    let closure = (acc.set & crate::value::POINTER_MASK)
+                        as *const crate::closure::ClosureHeader;
+                    if !closure.is_null() {
+                        let receiver = crate::value::js_nanbox_pointer(obj as i64);
+                        crate::closure::js_closure_call1(
+                            closure,
+                            crate::closure::JsThis::from_f64(receiver),
+                            value,
+                        );
                     }
-                    return;
+                } else {
+                    crate::error::throw_immutable_write(0, name);
                 }
+                return;
             }
-            if let Some(attrs) = super::get_property_attrs(obj as usize, name) {
-                if !attrs.writable() {
-                    return;
-                }
+            if let Some(attrs) = super::get_property_attrs(obj as usize, name)
+                && !attrs.writable()
+            {
+                return;
             }
             if crate::array::array_is_frozen(arr) {
                 return;
@@ -215,9 +209,7 @@ pub(crate) fn set_field_by_name_object_tail(
             let key_ptr = (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
             let key_len = (*key).byte_len as usize;
             let key_bytes = std::slice::from_raw_parts(key_ptr, key_len);
-            if key_bytes == b"disposed"
-                && !super::object_ops::own_key_present(obj as *mut ObjectHeader, key)
-            {
+            if key_bytes == b"disposed" && !super::object_ops::own_key_present(obj, key) {
                 crate::error::throw_immutable_write(0, "disposed");
             }
         }
@@ -228,10 +220,10 @@ pub(crate) fn set_field_by_name_object_tail(
             // statically link the namespace override machinery. Unarmed +
             // matching class_id is unreachable (only the arming bootstrap
             // assigns NATIVE_MODULE_CLASS_ID).
-            if let Some(ops) = super::nm_namespace_ops() {
-                if (ops.field_set_override)(obj, key, value) {
-                    return;
-                }
+            if let Some(ops) = super::nm_namespace_ops()
+                && (ops.field_set_override)(obj, key, value)
+            {
+                return;
             }
         }
 
@@ -272,7 +264,7 @@ pub(crate) fn set_field_by_name_object_tail(
         // Own descriptors are per-key: a descriptor on another key does not
         // disqualify this store, but an accessor on this key must reach the
         // short-circuit below.
-        let obj_class_id = (*obj).class_id;
+        let obj_class_id = crate::object::class_registry::member_class_id((*obj).class_id);
         // #6595: class objects are excluded by their authoritative ShapeId
         // kind — their
         // writes must always reach the `mirror_class_object_static_write`
@@ -341,9 +333,9 @@ pub(crate) fn set_field_by_name_object_tail(
         if !plan_fast
             && !key.is_null()
             && (key as usize) > 0x10000
-            && !super::object_ops::own_key_present(obj as *mut ObjectHeader, key)
+            && !super::object_ops::own_key_present(obj, key)
         {
-            let class_id = (*obj).class_id;
+            let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
             if class_id != 0 {
                 let key_bytes = {
                     let name_ptr =
@@ -468,7 +460,7 @@ pub(crate) fn set_field_by_name_object_tail(
             || key.is_null()
             || !super::plain_data_write_may_intercept(
                 obj as usize,
-                (*obj).class_id,
+                crate::object::class_registry::member_class_id((*obj).class_id),
                 f64::from_bits(JSValue::string_ptr(key as *mut _).bits()),
             );
         if !chain_clear {
@@ -791,26 +783,26 @@ pub(crate) fn set_field_by_name_object_tail(
         // throw "Cannot assign to read only property" on a plain `{}` (Next.js
         // app-page-turbo runtime's `exports.Fragment = …`). A fresh allocation
         // has the flag clear, so it skips the stale lookup entirely.
-        if !plan_fast && has_own_descriptors {
-            if let Some(ref k) = incoming_key {
-                if let Some(acc) = super::super::get_accessor_descriptor_bytes(obj as usize, k) {
-                    if acc.set != 0 {
-                        let closure = (acc.set & crate::value::POINTER_MASK)
-                            as *const crate::closure::ClosureHeader;
-                        if !closure.is_null() {
-                            let receiver = crate::value::js_nanbox_pointer(obj as i64);
-                            crate::closure::js_closure_call1(
-                                closure,
-                                crate::closure::JsThis::from_f64(receiver),
-                                value,
-                            );
-                        }
-                    } else {
-                        crate::error::throw_immutable_write(0, &key_to_str_for_diag(key));
-                    }
-                    return;
+        if !plan_fast
+            && has_own_descriptors
+            && let Some(ref k) = incoming_key
+            && let Some(acc) = super::super::get_accessor_descriptor_bytes(obj as usize, k)
+        {
+            if acc.set != 0 {
+                let closure =
+                    (acc.set & crate::value::POINTER_MASK) as *const crate::closure::ClosureHeader;
+                if !closure.is_null() {
+                    let receiver = crate::value::js_nanbox_pointer(obj as i64);
+                    crate::closure::js_closure_call1(
+                        closure,
+                        crate::closure::JsThis::from_f64(receiver),
+                        value,
+                    );
                 }
+            } else {
+                crate::error::throw_immutable_write(0, &key_to_str_for_diag(key));
             }
+            return;
         }
 
         // An object with an overflow (§3.4) is its own order authority:
@@ -827,10 +819,9 @@ pub(crate) fn set_field_by_name_object_tail(
                     let own_name = crate::string::OwnedStringBytes::copy_of_key(key);
                     if let Some(attrs) =
                         super::super::get_property_attrs_bytes(obj as usize, own_name.as_bytes())
+                        && !attrs.writable()
                     {
-                        if !attrs.writable() {
-                            crate::error::throw_immutable_write(0, &name);
-                        }
+                        crate::error::throw_immutable_write(0, &name);
                     }
                 } else {
                     crate::error::throw_immutable_write(1, &name);
@@ -1046,15 +1037,12 @@ pub(crate) fn set_field_by_name_object_tail(
                 // read only property" on a plain `{}` (Next.js app-page-turbo
                 // runtime's `exports.Fragment = …`). A fresh allocation has the
                 // flag clear, so it skips the lookup entirely.
-                if has_own_descriptors {
-                    if let Some(ref k) = incoming_key {
-                        if let Some(attrs) = super::super::get_property_attrs_bytes(obj as usize, k)
-                        {
-                            if !attrs.writable() {
-                                crate::error::throw_immutable_write(0, &key_to_str_for_diag(key));
-                            }
-                        }
-                    }
+                if has_own_descriptors
+                    && let Some(ref k) = incoming_key
+                    && let Some(attrs) = super::super::get_property_attrs_bytes(obj as usize, k)
+                    && !attrs.writable()
+                {
+                    crate::error::throw_immutable_write(0, &key_to_str_for_diag(key));
                 }
                 let i = crate::object::key_attrs::key_storage_slot(keys, i as u32) as usize;
                 if i < alloc_limit {

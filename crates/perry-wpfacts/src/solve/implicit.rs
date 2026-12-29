@@ -9,9 +9,10 @@ impl Model {
     /// modeled (⊤, a bound function's target), `lhs` is
     /// passed to unknown code: it escapes.
     pub fn has_instance(&mut self, t: Tok, reason: u32, lhs: NodeId) {
-        self.instanceof_walk(lhs);
+        self.proto_chain_walk(lhs);
         let unknown = t == TOP || matches!(self.toks[t as usize], TokKind::Bound(_));
         if unknown {
+            self.has_instance_hooks.push(lhs);
             self.sink_node(lhs, reason);
             match self.toks[t as usize] {
                 // `instanceof` a bound function runs its target's.
@@ -65,23 +66,31 @@ impl Model {
         self.add_tok(recv, t);
     }
 
-    /// OrdinaryHasInstance (7.3.22 steps 5-6) walks the left side's chain
-    /// with O.[[GetPrototypeOf]]() until it meets C.prototype or null. An
-    /// ordinary link runs no code there; a Proxy (the value itself, or one
-    /// on its chain) runs its `getPrototypeOf` trap and the forward
-    /// (10.5.1, `Cons::ProtoOf` on it), and the walk goes on from what that
-    /// returns: the walk node holds every link (`ProtoOf` of the left side
-    /// and of the walk node itself). Made for every left side that meets
-    /// InstanceofOperator, once per node: a superset where `@@hasInstance`
-    /// is another function than Function.prototype's, which walks nothing.
-    pub(crate) fn instanceof_walk(&mut self, lhs: NodeId) {
-        if !self.idx_done.insert((lhs, TOP, lhs, IDX_INSTANCEOF_WALK)) {
+    /// The walk of a value's chain with V.[[GetPrototypeOf]]() until it
+    /// meets the object looked for or null: OrdinaryHasInstance (7.3.22
+    /// steps 5-6, V the left side) and Object.prototype.isPrototypeOf
+    /// (20.1.3.3 step 3, V the argument). An ordinary link runs no code
+    /// there; a Proxy (the value itself, or one on its chain) runs its
+    /// `getPrototypeOf` trap and the forward (10.5.1, `Cons::ProtoOf` on
+    /// it), and the walk goes on from what that returns: the walk node holds
+    /// every link (`ProtoOf` of the value and of the walk node itself). Once
+    /// per node. For `instanceof` a superset where `@@hasInstance` is another
+    /// function than Function.prototype's, which walks nothing.
+    pub(crate) fn proto_chain_walk(&mut self, v: NodeId) {
+        if !self.idx_done.insert((v, TOP, v, IDX_PROTO_CHAIN_WALK)) {
             return;
         }
-        let w = self.node_l("instanceof-chain");
-        self.nodes[w as usize].frame = self.nodes[lhs as usize].frame;
-        self.cons(lhs, Cons::ProtoOf { dst: w });
+        self.proto_chain(v);
+    }
+
+    /// The node of every link of the chain of `v`'s values, `v` itself
+    /// excluded, each read with [[GetPrototypeOf]] (`proto_chain_walk`).
+    pub(crate) fn proto_chain(&mut self, v: NodeId) -> NodeId {
+        let w = self.node_l("proto-chain");
+        self.nodes[w as usize].frame = self.nodes[v as usize].frame;
+        self.cons(v, Cons::ProtoOf { dst: w });
         self.cons(w, Cons::ProtoOf { dst: w });
+        w
     }
 
     /// The argument node of the `@@hasInstance` call on `t`, one per token.
@@ -93,6 +102,15 @@ impl Model {
         self.nodes[a as usize].frame = 0;
         self.has_instance_arg.insert(t, a);
         a
+    }
+
+    /// `call` runs `callee`: an `instanceof` whose method is not the intrinsic
+    /// one hands its left side to that method.
+    pub(super) fn note_has_instance_hook(&mut self, call: CallId, callee: Tok) {
+        if self.has_instance_calls.contains(&call) && !self.is_function_has_instance(callee) {
+            let arg = self.calls[call as usize].args[0];
+            self.has_instance_hooks.push(arg);
+        }
     }
 
     /// JSON's touch of `t` reads its own values only (`implicit`): a callable
@@ -496,8 +514,7 @@ impl Model {
         if implsrc_on() {
             let kind = format!("{:?}", self.toks[t as usize]);
             eprintln!(
-                "perry: wpfacts implsrc: tok={t} marker={} done={} proto={proto:?} reason={:?} name={:?} kind={}",
-                false,
+                "perry: wpfacts implsrc: tok={t} marker=false done={} proto={proto:?} reason={:?} name={:?} kind={}",
                 self.implicit_done.contains_key(&(t, proto)),
                 self.reasons[reason as usize],
                 self.tok_name(t),
@@ -730,8 +747,12 @@ impl Model {
             site: 0,
             region: throw,
             fwd_of: None,
+            own_to: None,
         });
         self.protocol_calls.insert(call);
+        if proto == Protocol::HasInstance {
+            self.has_instance_calls.insert(call);
+        }
         self.why_mint(call, Some(t), reason);
         self.rel(|| format!("implicitcall {call} {t} {ret} {arg}"));
         if implsrc_on() {

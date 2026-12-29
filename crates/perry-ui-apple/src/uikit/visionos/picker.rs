@@ -21,7 +21,7 @@ pub fn create(_label_ptr: *const u8, _on_change: f64, _style: i64) -> i64 {
         // segmented-control-backed path is stable in the simulator. See PR #127.
         // TODO(visionos): wire `style` through once this migrates off the
         // UILabel fallback and back onto a native picker implementation.
-        let label = unsafe { str_from_header(_label_ptr) };
+        let label = str_from_header(_label_ptr);
         let label_cls = objc2::runtime::AnyClass::get(c"UILabel").unwrap();
         let obj: *mut AnyObject = msg_send![label_cls, new];
         let text = NSString::from_str(&label);
@@ -66,12 +66,12 @@ pub fn set_selected(handle: i64, index: i64) {
             ps.borrow_mut().insert(handle, index);
         });
         PICKER_ITEMS.with(|pi| {
-            if let Some(items) = pi.borrow().get(&handle) {
-                if let Some(item) = items.get(index.max(0) as usize) {
-                    let ns_title = NSString::from_str(item);
-                    unsafe {
-                        let _: () = msg_send![&*view, setText: &*ns_title];
-                    }
+            if let Some(items) = pi.borrow().get(&handle)
+                && let Some(item) = items.get(index.max(0) as usize)
+            {
+                let ns_title = NSString::from_str(item);
+                unsafe {
+                    let _: () = msg_send![&*view, setText: &*ns_title];
                 }
             }
         });

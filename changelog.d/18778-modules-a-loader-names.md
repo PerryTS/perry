@@ -1,0 +1,1 @@
+A builtin that only a loader call names is linked in more forms: a `createRequire` function called with a cast, a template, a constant or a concatenation, or as `load?.("http")`. Its functions returned `undefined`.

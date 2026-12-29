@@ -5,8 +5,8 @@ This page is for programs that you ship outside an app store. There are two sepa
 - [A notice](#a-notice): the program tells its user that a newer version exists. Works on
   macOS, Linux and Windows.
 - [An installer](#an-installer): the program downloads the new version, checks its
-  signature, replaces itself and starts again. **Works on macOS, and on Linux for a program
-  that is one file. It does not install on Windows.**
+  signature, replaces itself and starts again. **Works on macOS, and on Linux and Windows for
+  a program that is one file.**
 
 App stores update their own apps; on phones, tablets, watches and TVs both parts do nothing.
 For updates of Perry itself, see [Updates](../cli/updates.md).
@@ -94,18 +94,25 @@ deleted.
 
 ## An installer
 
-The package `@perry/updater` does the whole update. **It is not on npm**: copy
-[`packages/perry-updater`](https://github.com/PerryTS/perry/tree/main/packages/perry-updater)
-from Perry's repository into your project.
+`perry/updater` is part of Perry and does the whole update; there is nothing to install. A
+project with its own copy of the older `@perry/updater` can keep it, or delete it and import
+the same names from `perry/updater`.
 
 | System | What it replaces |
 |---|---|
-| macOS | a single program, or a whole `.app` |
+| macOS | a single program. For a whole `.app`, see [your own installer](#your-own-installer) |
 | Linux | a single program or an AppImage, not a directory |
-| Windows | nothing: the installation fails and leaves the old version in place |
+| Windows | a single program, not a directory |
 
-It writes only where the user may write, so not to `/Applications` of another user or to
-system directories. It has no partial downloads and no channels such as "beta".
+It writes only where the user may write, so not to `/Applications` of another user, to
+`C:\Program Files` or to system directories. There `download` stops at once with an error that
+names the folder; it never asks for more rights. It has no partial downloads and no channels
+such as "beta".
+
+It replaces the program and nothing beside it, on every system. The folder
+`<program>.perry-native` of a program with [native addons](../packages/porting.md#native-addons)
+stays as it is, and the new version refuses an addon that it was not built with. Use an
+installer for a release that changes an addon. Only a whole `.app` on macOS contains the folder.
 
 ### 1. Make a key pair
 
@@ -147,29 +154,18 @@ A JSON file at an `https://` address, with one entry for each system:
 ```
 
 The systems are `darwin-aarch64`, `darwin-x86_64`, `linux-x86_64`, `linux-aarch64`,
-`windows-x86_64` and `windows-aarch64`. Use `schemaVersion` 2: its signature covers the
-SHA-256 and the version. Version 1 signs only the SHA-256, so an attacker could offer an old
-program under a new number.
+`windows-x86_64` and `windows-aarch64`. `perry/updater` accepts only `schemaVersion` 2, whose
+signature covers the SHA-256 and the version. `size` is required: a download that is longer or
+shorter is refused, and so is a program of more than 1 GiB.
 
 ### 4. Check and install
 
-```typescript,no-test
-import { checkForUpdate, initUpdater } from "@perry/updater";
-
-await initUpdater();      // early in the program: goes back if the new version crashes
-
-const update = await checkForUpdate({
-  manifestUrl: "https://updates.example.com/myapp.json",
-  publicKey: "BASE64_ED25519_PUBKEY",
-  currentVersion: "1.4.0",
-});
-if (update !== null) {
-  await update.download((done, total) => console.log(`${done} of ${total}`));
-  await update.installAndRelaunch();   // ends this process
-}
+```typescript
+{{#include ../../examples/updater/snippets.ts:update}}
 ```
 
-`checkForUpdate` returns `null` when there is nothing newer or no entry for this system.
+`checkForUpdate` returns `null` when there is nothing newer or no entry for this system. Every
+address must begin with `https://`, except on this computer.
 
 `initUpdater` notices when a new version crashes again and again while it starts, and puts the
 old one back. The settings are `crashLoopThreshold` (default 2), `healthCheckMs` (default one
@@ -182,12 +178,17 @@ program loses the memory of its last update.
 ### If something goes wrong
 
 The old version is copied to `<program>.prev` first, and the new one then takes its place in
-one step. If the power fails in between, one of the two is in place, whole. Do not run two
-updates at the same time, and do not use a network drive.
+one step. If the power fails in between, one of the two is in place, whole. If the system
+refuses to start the new version, the old one comes back at once. Do not use a network drive.
+
+On Windows, copies that are still open go on with the old version, and `initUpdater` deletes
+their file at a later start. A disk without hard links, such as FAT, needs two steps: if the
+power fails between them, rename `<program>.prev` back.
 
 ## Your own installer
 
-The functions that `@perry/updater` uses are in `perry/updater`:
+`perry/updater` also has the parts of the update. `installUpdate` replaces a whole `.app` when
+the new one is unpacked beside it:
 
 ```typescript
 {{#include ../../examples/updater/snippets.ts:imports-low-level}}
@@ -197,7 +198,7 @@ The functions that `@perry/updater` uses are in `perry/updater`:
 |---|---|
 | `compareVersions(current, other)` | `-1`: `other` is newer, `0`: equal, `1`: older, `-2`: not a version |
 | `verifyHash(file, sha256)` | `1`: correct, `0`: not |
-| `verifySignatureV2(…)`, `verifySignature(…)` | the same, for a manifest of version 2 or 1 |
+| `verifySignatureV2(file, signature, publicKey, version)` | the same, for a signature of `perry updater sign` |
 | `computeFileSha256(file)` | the hash, or `""` |
 | `installUpdate(staged, target)`, `performRollback(target)` | `1`: done, `0`: failed and nothing changed |
 | `relaunch(program)` | process number, or `-1` |
@@ -206,7 +207,7 @@ The functions that `@perry/updater` uses are in `perry/updater`:
 | `writeSentinel(path, text)`, `clearSentinel(path)` | `1`: done, `0`: failed |
 | `readSentinel(path)` | the text |
 
-Check the file, then install and start it. This example has a manifest of version 1:
+Check the file, then install and start it:
 
 ```typescript
 {{#include ../../examples/updater/snippets.ts:verify-file}}

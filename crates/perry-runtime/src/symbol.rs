@@ -49,10 +49,10 @@ pub(crate) use properties::{
     class_static_symbol_keys_for_class, clone_symbol_entries_for_obj_ptr,
     define_symbol_data_property, get_symbol_property_attrs, inspect_custom_symbol_ptr,
     install_async_dispose, js_object_define_symbol_accessor, js_object_delete_symbol_property,
-    js_object_has_own_symbol_property, reflect_symbol_getter_closure_bits,
-    set_symbol_property_attrs, set_symbol_property_with_strictness,
-    symbol_accessor_descriptor_bits, symbol_property_is_enumerable,
-    symbol_property_is_non_writable, symbol_property_root_bits,
+    js_object_has_own_symbol_property, plain_object_lacks_inspect_custom,
+    reflect_symbol_getter_closure_bits, set_symbol_property_attrs,
+    set_symbol_property_with_strictness, symbol_accessor_descriptor_bits,
+    symbol_property_is_enumerable, symbol_property_is_non_writable, symbol_property_root_bits,
 };
 pub use properties::{
     class_static_symbol_lookup, class_static_symbol_lookup_in_chain,
@@ -76,7 +76,7 @@ pub(crate) use iterator::{
     iterator_from_method,
 };
 pub use iterator::{
-    js_get_iterator, js_iterator_result_validate, js_object_get_own_property_symbols,
+    iterator_of, js_get_iterator, js_iterator_result_validate, js_object_get_own_property_symbols,
     js_to_primitive,
 };
 
@@ -830,11 +830,11 @@ mod wellknown_desc_tests {
 /// `PERRY_GC_CENSUS`: the `Symbol.for` registry.
 pub(crate) fn symbol_registry_census() -> crate::gc::census::SideTableRow {
     use crate::gc::census::map_bytes;
-    if let Ok(g) = SYMBOL_REGISTRY.lock() {
-        if let Some(m) = g.as_ref() {
-            let inner: usize = m.keys().map(|k| k.capacity()).sum();
-            return ("symbol.registry", m.len(), map_bytes(m) + inner);
-        }
+    if let Ok(g) = SYMBOL_REGISTRY.lock()
+        && let Some(m) = g.as_ref()
+    {
+        let inner: usize = m.keys().map(|k| k.capacity()).sum();
+        return ("symbol.registry", m.len(), map_bytes(m) + inner);
     }
     ("symbol.registry", 0, 0)
 }

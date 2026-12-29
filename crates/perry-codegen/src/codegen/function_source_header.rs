@@ -7,7 +7,7 @@
 //! `toString().includes("[native code]")` probes, and drops the remaining
 //! ~6 MB of unique function source on a tsc-sized bundle.
 //!
-//! Opt in with `--function-source=header` or `PERRY_FUNCTION_SOURCE=header`.
+//! Opt in with `--function-source=header`.
 //! Full source is the default so `fn.toString()` stays spec-identical and
 //! first-party worker serialization (`perry-threads`) keeps working.
 
@@ -27,10 +27,7 @@ pub(super) fn function_source_header_mode() -> bool {
     if let Some(overridden) = HEADER_MODE_OVERRIDE.with(Cell::get) {
         return overridden;
     }
-    matches!(
-        std::env::var("PERRY_FUNCTION_SOURCE").as_deref(),
-        Ok("header") | Ok("elide")
-    )
+    perry_hir::compile_settings::get().function_source_header
 }
 
 /// RAII override for unit tests. Restores the previous override on drop so
@@ -140,10 +137,10 @@ pub(super) fn elide_class_sources(hir: &HirModule) -> Option<HashMap<u32, perry_
 }
 
 fn header_name(hir: &HirModule, func: &Function) -> String {
-    if let Some(display) = hir.closure_display_names.get(&func.id) {
-        if is_user_visible_name(display) {
-            return display.clone();
-        }
+    if let Some(display) = hir.closure_display_names.get(&func.id)
+        && is_user_visible_name(display)
+    {
+        return display.clone();
     }
     if is_user_visible_name(&func.name) {
         func.name.clone()
@@ -219,10 +216,10 @@ fn function_by_id(hir: &HirModule, id: FuncId) -> Option<&Function> {
         return Some(func);
     }
     for class in &hir.classes {
-        if let Some(ctor) = &class.constructor {
-            if ctor.id == id {
-                return Some(ctor);
-            }
+        if let Some(ctor) = &class.constructor
+            && ctor.id == id
+        {
+            return Some(ctor);
         }
         for func in class
             .methods

@@ -516,7 +516,6 @@ pub struct CompileOptions {
     /// in the `compile_module` rayon worker is a cheap reference bump
     /// instead of duplicating the (potentially large) `Vec<String>` of
     /// every translated string.
-    #[allow(clippy::type_complexity)]
     pub i18n_table: Option<
         std::sync::Arc<(
             Vec<String>,
@@ -530,8 +529,8 @@ pub struct CompileOptions {
 
     /// When true, emit LLVM `reassoc` per-instruction fast-math flags on
     /// every f64 op. Off by default — Perry produces bit-exact output
-    /// with Node's f64 arithmetic. On (via `--fast-math`,
-    /// `PERRY_FAST_MATH=1`, or `perry.fastMath: true` in package.json),
+    /// with Node's f64 arithmetic. On (via `--fast-math`
+    /// or `perry.fastMath: true` in package.json),
     /// the optimizer is permitted to reassociate FP chains, producing
     /// observable 1-ULP differences from Node in exchange for better
     /// vectorization of tight reductions. See `fp_contract_mode` for the
@@ -816,6 +815,9 @@ pub struct ImportedClass {
     /// ends in the HIR-synthesized `arguments` slot (after any user rest). That
     /// slot receives a packed array of EVERY argument (#10484).
     pub constructor_has_synthetic_arguments: bool,
+    /// Whether a constructor of the class or of a class above it may read
+    /// `new.target` (set by the constructor contracts).
+    pub constructor_reads_new_target: bool,
     /// Whether the source class has instance fields that require initializer replay.
     pub has_instance_fields: bool,
     /// Method names defined on this class.
@@ -1101,6 +1103,8 @@ pub(crate) struct ImportedCtor {
     /// True when the constructor's last param is the synthesized `arguments`
     /// slot, which receives every argument packed into one array.
     pub has_synthetic_arguments: bool,
+    /// See [`ImportedClass::constructor_reads_new_target`].
+    pub reads_new_target: bool,
 }
 
 impl ImportedCtor {

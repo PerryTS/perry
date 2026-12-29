@@ -289,10 +289,8 @@ impl<'a> Gen<'a> {
                 (matches!(
                     object.as_ref(),
                     Expr::LocalGet(_) | Expr::ExternFuncRef { .. }
-                ) && checked.map_or(
-                    true,
-                    |id| matches!(object.as_ref(), Expr::LocalGet(h) if *h == id),
-                ))
+                ) && checked
+                    .is_none_or(|id| matches!(object.as_ref(), Expr::LocalGet(h) if *h == id)))
                 .then_some(form)
             }
             _ => None,

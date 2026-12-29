@@ -176,12 +176,12 @@ pub(crate) fn resolve_subpath_import(
     let mut dir = importer_path.parent();
     while let Some(d) = dir {
         let pkg_json_path = d.join("package.json");
-        if pkg_json_path.ask_is_file() {
-            if let Some(imports) = read_imports_map(&pkg_json_path) {
-                // Nearest package.json WITH an `imports` object wins; its
-                // verdict is final (no further walking).
-                return resolve_imports_field(specifier, d, &pkg_json_path, &imports, conditions);
-            }
+        if pkg_json_path.ask_is_file()
+            && let Some(imports) = read_imports_map(&pkg_json_path)
+        {
+            // Nearest package.json WITH an `imports` object wins; its
+            // verdict is final (no further walking).
+            return resolve_imports_field(specifier, d, &pkg_json_path, &imports, conditions);
         }
         // Never cross a node_modules boundary into an outer package's scope.
         if d.file_name().is_some_and(|n| n == "node_modules") {
@@ -212,19 +212,19 @@ fn resolve_imports_field(
     conditions: &[&str],
 ) -> Result<SubpathImportOutcome, SubpathImportError> {
     // Exact (non-pattern) key.
-    if !specifier.contains('*') {
-        if let Some(target) = imports.get(specifier) {
-            return Ok(resolve_target(
-                specifier,
-                package_dir,
-                package_json,
-                target,
-                "",
-                false,
-                conditions,
-            )?
-            .unwrap_or(SubpathImportOutcome::NotDefined));
-        }
+    if !specifier.contains('*')
+        && let Some(target) = imports.get(specifier)
+    {
+        return Ok(resolve_target(
+            specifier,
+            package_dir,
+            package_json,
+            target,
+            "",
+            false,
+            conditions,
+        )?
+        .unwrap_or(SubpathImportOutcome::NotDefined));
     }
 
     // Wildcard keys: best match = longest prefix before the `*`, ties broken
@@ -339,8 +339,8 @@ fn resolve_target(
         // that fails to resolve falls through to the next condition.
         serde_json::Value::Object(map) => {
             for cond in conditions {
-                if let Some(value) = map.get(*cond) {
-                    if let Some(outcome) = resolve_target(
+                if let Some(value) = map.get(*cond)
+                    && let Some(outcome) = resolve_target(
                         key,
                         package_dir,
                         package_json,
@@ -348,9 +348,9 @@ fn resolve_target(
                         captured,
                         pattern,
                         conditions,
-                    )? {
-                        return Ok(Some(outcome));
-                    }
+                    )?
+                {
+                    return Ok(Some(outcome));
                 }
             }
             Ok(None)

@@ -293,10 +293,10 @@ fn parse_section(task: SectionTask<'_>, dis: &Disassembler) -> Vec<Node> {
                 .push((relocs[ri].1.clone(), relocs[ri].2.clone()));
             // A table addressed rip-relative: the rel32 field ends the
             // instruction, so the field's addend locates the table.
-            if relocs[ri].0 + 4 == addr + len as u64 {
-                if let Some(t) = tables.get(&relocs[ri].0) {
-                    ins.jump_table = Some(t.clone());
-                }
+            if relocs[ri].0 + 4 == addr + len as u64
+                && let Some(t) = tables.get(&relocs[ri].0)
+            {
+                ins.jump_table = Some(t.clone());
             }
             ri += 1;
         }
@@ -469,10 +469,10 @@ pub fn build_graph(archives: &[PathBuf]) -> Result<Graph> {
                     let Some(section) = symbol.section_index() else {
                         continue;
                     };
-                    if let object::SymbolFlags::MachO { n_desc, .. } = symbol.flags() {
-                        if n_desc.0 & object::macho::N_ALT_ENTRY.0 != 0 {
-                            alt_entries.insert(symbol.address());
-                        }
+                    if let object::SymbolFlags::MachO { n_desc, .. } = symbol.flags()
+                        && n_desc.0 & object::macho::N_ALT_ENTRY.0 != 0
+                    {
+                        alt_entries.insert(symbol.address());
                     }
                     if sym.is_empty()
                         || symbol.kind() == object::SymbolKind::Section && fmt != Format::Coff

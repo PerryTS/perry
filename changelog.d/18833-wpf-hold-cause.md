@@ -1,0 +1,1 @@
+Program facts: when the analysis starts again because the program runs code from text, the second pass keeps that fact from its start. Before, it had to find the place again, and in some programs it did not: the facts were then proven as if no such code ran, which could give a wrong value.

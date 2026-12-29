@@ -197,7 +197,7 @@ fn same_call_returned_array_uses_array_index_store_and_evaluates_receiver_once()
         "the proven array receiver must not enter the generic Proxy-compatible PutValue ladder:\n{write_ir}"
     );
     assert_eq!(
-        outside_learned_arms(&write_ir)
+        outside_learned_arms(write_ir)
             .matches("call double @perry_method_call_return_array_put_value_ts__Store__getData(")
             .count(),
         1,
@@ -215,7 +215,7 @@ fn same_call_returned_array_uses_array_length_store_and_evaluates_receiver_once(
         "a call with an Array return type must use ArraySetLength semantics:\n{clear_ir}"
     );
     assert_eq!(
-        outside_learned_arms(&clear_ir)
+        outside_learned_arms(clear_ir)
             .matches("call double @perry_method_call_return_array_put_value_ts__Store__getData(")
             .count(),
         1,
@@ -256,7 +256,7 @@ fn distinct_call_receiver_stays_on_explicit_receiver_put_value_path() {
         "the distinct receiver must be passed to the generic PutValue helper:\n{write_ir}"
     );
     assert_eq!(
-        outside_learned_arms(&write_ir)
+        outside_learned_arms(write_ir)
             .matches("call double @perry_method_call_return_array_put_value_ts__Store__getData(")
             .count(),
         2,

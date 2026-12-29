@@ -4,13 +4,6 @@
 //! `nm_general_closures!` macro is supplied by the parent module.
 use super::*;
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_v8(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {
@@ -128,13 +121,6 @@ pub(crate) unsafe fn nm_dispatch_v8(ctx: &NmCtx, module_name: &str, method_name:
     }
 }
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_vm(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {
@@ -175,13 +161,6 @@ pub(crate) unsafe fn nm_dispatch_vm(ctx: &NmCtx, module_name: &str, method_name:
     }
 }
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_wasi(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {
@@ -218,13 +197,6 @@ pub(crate) unsafe fn nm_dispatch_wasi(ctx: &NmCtx, module_name: &str, method_nam
     }
 }
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_zlib(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {
@@ -258,7 +230,7 @@ pub(crate) unsafe fn nm_dispatch_zlib(ctx: &NmCtx, module_name: &str, method_nam
             let ptr =
                 crate::value::JS_NATIVE_ZLIB_DISPATCH.load(std::sync::atomic::Ordering::SeqCst);
             if ptr.is_null() {
-                NOT_RUN
+                missing_export(module_name, method_name)
             } else {
                 let dispatch: unsafe extern "C" fn(*const u8, usize, *const f64, usize) -> f64 =
                     std::mem::transmute(ptr);

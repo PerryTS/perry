@@ -192,7 +192,13 @@ pub(crate) unsafe fn throw_definition_rejected(
 ) -> ! {
     let obj = f64::from_bits(receiver.get_nanbox_u64());
     if crate::proxy_hooks::proxy_is_proxy(obj) != 0 {
-        throw_object_type_error(b"'defineProperty' on proxy: trap returned falsish");
+        let name = describe_value_for_type_error(key.get_nanbox_f64());
+        let message =
+            format!("'defineProperty' on proxy: trap returned falsish for property '{name}'");
+        let string = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
+        drop(message);
+        drop(name);
+        crate::exception::throw_core(crate::error::CoreError::type_error(string));
     }
     let current = scope.root_nanbox_f64(js_object_get_own_property_descriptor(
         obj,
@@ -440,7 +446,7 @@ pub(crate) unsafe fn apply_property_descriptor(
             // unrelated `"Symbol(...)"` expando that symbol lookup cannot see.
             if crate::symbol::js_is_symbol(key_handle.get_nanbox_f64()) != 0 {
                 return super::define_symbol_property::define_symbol_property(
-                    &scope,
+                    scope,
                     f64::from_bits(obj_value_handle.get_nanbox_u64()),
                     f64::from_bits(obj_value_handle.get_nanbox_u64()),
                     key_handle.get_nanbox_f64(),
@@ -600,7 +606,7 @@ pub(crate) unsafe fn apply_property_descriptor(
                 crate::symbol::CLASS_STATIC_SYMBOLS_LATCH.arm();
                 let owner = super::super::class_value::class_value_ptr(target_cid);
                 return super::define_symbol_property::define_symbol_property(
-                    &scope,
+                    scope,
                     f64::from_bits(crate::JSValue::pointer(owner.cast()).bits()),
                     obj_value,
                     key_value,
@@ -641,17 +647,16 @@ pub(crate) unsafe fn apply_property_descriptor(
                             )
                         })
                     };
-                    if let Some((attrs, accessor, value)) = current {
-                        if !attrs.configurable()
-                            && !nonconfigurable_redefine_allowed(
-                                attrs,
-                                accessor,
-                                f64::from_bits(value),
-                                descriptor,
-                            )
-                        {
-                            return false;
-                        }
+                    if let Some((attrs, accessor, value)) = current
+                        && !attrs.configurable()
+                        && !nonconfigurable_redefine_allowed(
+                            attrs,
+                            accessor,
+                            f64::from_bits(value),
+                            descriptor,
+                        )
+                    {
+                        return false;
                     }
                 }
 
@@ -675,14 +680,18 @@ pub(crate) unsafe fn apply_property_descriptor(
                     let set_field = descriptor.read_named(b"set");
                     let set_field = scope.root_nanbox_u64(set_field.bits());
                     let get_bits = has_get.then(|| {
-                        (get_field.get_nanbox_u64() != crate::value::TAG_UNDEFINED)
-                            .then(|| get_field.get_nanbox_u64())
-                            .unwrap_or(0)
+                        if get_field.get_nanbox_u64() != crate::value::TAG_UNDEFINED {
+                            get_field.get_nanbox_u64()
+                        } else {
+                            0
+                        }
                     });
                     let set_bits = has_set.then(|| {
-                        (set_field.get_nanbox_u64() != crate::value::TAG_UNDEFINED)
-                            .then(|| set_field.get_nanbox_u64())
-                            .unwrap_or(0)
+                        if set_field.get_nanbox_u64() != crate::value::TAG_UNDEFINED {
+                            set_field.get_nanbox_u64()
+                        } else {
+                            0
+                        }
                     });
                     let class_value = f64::from_bits(obj_value_handle.get_nanbox_u64());
 
@@ -816,7 +825,7 @@ pub(crate) unsafe fn apply_property_descriptor(
         if let Some(closure_ptr) = target_closure_ptr {
             if crate::symbol::js_is_symbol(key_value) != 0 {
                 return super::define_symbol_property::define_symbol_property(
-                    &scope, obj_value, obj_value, key_value, descriptor,
+                    scope, obj_value, obj_value, key_value, descriptor,
                 );
             }
             // #6943: `js_string_coerce` on an object key runs a user
@@ -900,23 +909,18 @@ pub(crate) unsafe fn apply_property_descriptor(
             // spec-permitted bounds (#2843). The built-in `name`/`length` slots
             // are configurable per spec, so a redefine of those still flows
             // through unguarded. The shared core mirrors the plain-object path.
-            if let Some(cur_attrs) = existing_attrs {
-                if !cur_attrs.configurable() {
-                    let cur_accessor =
-                        super::super::get_accessor_descriptor(closure_ptr, &key_rust);
-                    let cur_value = if cur_accessor.is_none() {
-                        crate::closure::closure_get_dynamic_prop(closure_ptr, &key_rust)
-                    } else {
-                        f64::from_bits(crate::value::TAG_UNDEFINED)
-                    };
-                    if !nonconfigurable_redefine_allowed(
-                        cur_attrs,
-                        cur_accessor,
-                        cur_value,
-                        descriptor,
-                    ) {
-                        return false;
-                    }
+            if let Some(cur_attrs) = existing_attrs
+                && !cur_attrs.configurable()
+            {
+                let cur_accessor = super::super::get_accessor_descriptor(closure_ptr, &key_rust);
+                let cur_value = if cur_accessor.is_none() {
+                    crate::closure::closure_get_dynamic_prop(closure_ptr, &key_rust)
+                } else {
+                    f64::from_bits(crate::value::TAG_UNDEFINED)
+                };
+                if !nonconfigurable_redefine_allowed(cur_attrs, cur_accessor, cur_value, descriptor)
+                {
+                    return false;
                 }
             }
 
@@ -1126,19 +1130,25 @@ pub(crate) unsafe fn apply_property_descriptor(
         if let Some(ok) = array_outcome {
             return ok;
         }
-        // A namespace's read-only constant: its module's table, not a stored key,
-        // is the current property, and a compatible definition changes nothing.
-        if let Some(enumerable) = super::super::nm_namespace_hooks::nm_readonly_constant(
+        // A namespace's fixed member: its module's table, not a stored key, is the
+        // current property. A compatible definition can change only a writable one.
+        if let Some((attrs, is_accessor)) = super::super::nm_namespace_hooks::nm_fixed_attrs(
             obj,
             f64::from_bits(crate::value::JSValue::string_ptr(key_str).bits()),
         ) {
+            if is_accessor && (descriptor.has(DESC_VALUE) || descriptor.has(DESC_WRITABLE)) {
+                return false;
+            }
             let current = across!(js_object_get_field_by_name(obj, key_str));
-            return nonconfigurable_redefine_allowed(
-                PropertyAttrs::new(false, enumerable, false),
+            let allowed = across!(nonconfigurable_redefine_allowed(
+                attrs,
                 None,
                 f64::from_bits(current.bits()),
                 descriptor,
-            );
+            ));
+            if !allowed || !attrs.writable() {
+                return allowed;
+            }
         }
         // #2843: validate frozen / sealed / non-extensible invariants BEFORE
         // any mutation, so a rejected definition leaves the object untouched.
@@ -1205,7 +1215,28 @@ pub(crate) unsafe fn apply_property_descriptor(
         let prior_get_slot = scope.root_nanbox_u64(existing_accessor.map(|a| a.get).unwrap_or(0));
         let prior_set_slot = scope.root_nanbox_u64(existing_accessor.map(|a| a.set).unwrap_or(0));
 
+        let is_namespace = (*obj).class_id == NATIVE_MODULE_CLASS_ID;
+        let member_key = f64::from_bits(crate::value::JSValue::string_ptr(key_str).bits());
+        // An accessor that the module's table describes and no slot holds.
+        let is_table_accessor = is_namespace
+            && !had_existing_accessor
+            && super::super::nm_namespace_hooks::nm_is_fs_accessor(obj, member_key);
+        let becomes_data =
+            !has_accessor && (descriptor.has(DESC_VALUE) || descriptor.has(DESC_WRITABLE));
+        if is_namespace && becomes_data {
+            super::super::nm_namespace_hooks::nm_replace_fs_accessor(obj, member_key);
+        }
+
         if has_accessor {
+            // A new key of a builtin module is present once the module's table
+            // has it. Reads ask for the accessor first.
+            if is_namespace && existing_attrs.is_none() {
+                across!(store_namespace_member(
+                    obj,
+                    key_str,
+                    f64::from_bits(crate::value::TAG_UNDEFINED),
+                ));
+            }
             // Store the accessor closures in the side table. Ensure the key is present
             // in the object's keys_array so lookups (hasOwn, getOwnPropertyDescriptor,
             // keys) can see it.
@@ -1273,7 +1304,18 @@ pub(crate) unsafe fn apply_property_descriptor(
             // while a generic descriptor on an existing accessor leaves it intact.
             let (desc_has_value, desc_has_writable) =
                 (descriptor.has(DESC_VALUE), descriptor.has(DESC_WRITABLE));
-            let is_data = desc_has_value || desc_has_writable;
+            // A member of a builtin module has its value in the module's table,
+            // not in a slot: a descriptor without `value` keeps that value, and
+            // gives a new key `undefined`.
+            let value_slot = scope.root_nanbox_u64(descriptor.read(DESC_VALUE).bits());
+            let fills_member = is_namespace && !desc_has_value && !had_existing_accessor;
+            let keeps_value = existing_attrs.is_some() && !(is_table_accessor && becomes_data);
+            if fills_member && keeps_value {
+                let current = across!(js_object_get_field_by_name(obj, key_str));
+                value_slot.set_nanbox_u64(current.bits());
+            }
+            let stores_value = desc_has_value || fills_member;
+            let is_data = desc_has_writable || stores_value;
 
             if is_data {
                 // Converting to / redefining as a data property. Clear any
@@ -1288,21 +1330,27 @@ pub(crate) unsafe fn apply_property_descriptor(
                 // / frozen guard (invariants already enforced above). When
                 // `value` is omitted (a `{ writable: ... }`-only descriptor on a
                 // brand-new property) the value defaults to `undefined`.
-                if desc_has_value {
-                    let value_bits = descriptor.read(DESC_VALUE).bits();
+                if stores_value {
                     across!(define_property_force_store_value(
                         obj,
                         key_str,
-                        f64::from_bits(value_bits),
+                        value_slot.get_nanbox_f64(),
                     ));
+                    if is_namespace {
+                        across!(store_namespace_member(
+                            obj,
+                            key_str,
+                            value_slot.get_nanbox_f64(),
+                        ));
+                    }
                 } else if had_existing_accessor {
                     // Accessor → data with no `value`: the value becomes the
                     // data default `undefined`.
-                    across!(define_property_force_store_value(
-                        obj,
-                        key_str,
-                        f64::from_bits(crate::value::TAG_UNDEFINED),
-                    ));
+                    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+                    across!(define_property_force_store_value(obj, key_str, undefined));
+                    if is_namespace {
+                        across!(store_namespace_member(obj, key_str, undefined));
+                    }
                 } else {
                     across!(ensure_key_in_keys_array(obj, key_str));
                 }
@@ -1325,9 +1373,7 @@ pub(crate) unsafe fn apply_property_descriptor(
         // Accessor → data conversion: the current property has no
         // [[Writable]], so an omitted `writable` defaults to FALSE (the
         // retained-attrs rule doesn't apply across the kind switch).
-        let accessor_to_data = had_existing_accessor
-            && !has_accessor
-            && (descriptor.has(DESC_VALUE) || descriptor.has(DESC_WRITABLE));
+        let accessor_to_data = (had_existing_accessor || is_table_accessor) && becomes_data;
         let writable_flag = descriptor.flag(b"writable");
         let enumerable_flag = descriptor.flag(b"enumerable");
         let configurable_flag = descriptor.flag(b"configurable");
@@ -1350,6 +1396,18 @@ pub(crate) unsafe fn apply_property_descriptor(
         );
         super::super::arguments_object_after_define(obj, key_str, descriptor);
         true
+    }
+}
+
+/// Stores a defined value where an assignment to the namespace stores it: every
+/// reader of a namespace asks for stored members there.
+unsafe fn store_namespace_member(
+    obj: *mut ObjectHeader,
+    key: *const crate::StringHeader,
+    value: f64,
+) {
+    if let Some(ops) = super::super::nm_namespace_ops() {
+        (ops.field_set_override)(obj, key, value);
     }
 }
 

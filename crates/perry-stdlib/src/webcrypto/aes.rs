@@ -577,7 +577,6 @@ pub(super) unsafe fn extract_aes_cbc_args(
 /// algorithm-name + iv (+ optional aad) from the algorithm object, plus
 /// the raw key bytes (validating they came from an AES-GCM importKey)
 /// and the data bytes. Returns `None` if any required piece is missing.
-
 pub(super) fn increment_ctr_counter(counter: &mut [u8; 16], length: u32) {
     let n = u128::from_be_bytes(*counter);
     let mask = if length == 128 {
@@ -680,10 +679,10 @@ pub(super) unsafe fn extract_chacha20_poly1305_args(
         return None;
     }
     let iv = required_field_bytes(algo_bits.get_nanbox_u64(), b"iv", "AeadParams");
-    if let Some(tag_length) = object_field_number(algo_bits.get_nanbox_u64(), b"tagLength") {
-        if tag_length != 128 {
-            return None;
-        }
+    if let Some(tag_length) = object_field_number(algo_bits.get_nanbox_u64(), b"tagLength")
+        && tag_length != 128
+    {
+        return None;
     }
     let aad = object_field_bytes(algo_bits.get_nanbox_u64(), b"additionalData").unwrap_or_default();
     let key_addr = strip_ptr(key_bits.get_nanbox_u64());

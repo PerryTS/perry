@@ -46,6 +46,46 @@ pub(super) struct DhKeys {
     pub(super) public: Option<Vec<u8>>,
 }
 
+/// The prototype a program reads from the node:crypto class `export`.
+fn class_prototype(export: extern "C" fn(i32) -> f64) -> f64 {
+    unsafe extern "C" {
+        fn js_nm_install_crypto();
+    }
+    // A named import can create an object without installing the module's
+    // constructors, which give a prototype its parent.
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    INSTALLED.call_once(|| unsafe { js_nm_install_crypto() });
+    perry_runtime::object::constructor_prototype_value(export(0))
+}
+
+fn is_handle_of<T: Send + Sync + 'static>(handle: i64) -> bool {
+    crate::common::with_handle::<T, _, _>(handle, |_| ()).is_some()
+}
+
+/// The prototype of an `X509Certificate` handle.
+pub unsafe fn certificate_prototype(handle: i64) -> Option<f64> {
+    is_handle_of::<X509Handle>(handle)
+        .then(|| class_prototype(perry_runtime::object::x509_certificate_export_value))
+}
+
+/// The prototype of a signing or key agreement handle. A program calls their
+/// methods in loops, so a method call does not ask for it.
+pub unsafe fn handle_prototype(handle: i64) -> Option<f64> {
+    use perry_runtime::object as exports;
+    let export = if is_handle_of::<SignHandle>(handle) {
+        exports::sign_export_value
+    } else if is_handle_of::<VerifyHandle>(handle) {
+        exports::verify_export_value
+    } else if is_handle_of::<EcdhHandle>(handle) {
+        exports::ecdh_export_value
+    } else if crate::common::with_handle(handle, |dh: &DiffieHellmanHandle| dh.is_group)? {
+        exports::diffie_hellman_group_export_value
+    } else {
+        exports::diffie_hellman_export_value
+    };
+    Some(class_prototype(export))
+}
+
 // ───────────────────────────────────────────────────────────────────
 // #1367: node:crypto X509Certificate. `new X509Certificate(pem|der)`
 // parses the cert and exposes Node's read-only properties. Parsing uses

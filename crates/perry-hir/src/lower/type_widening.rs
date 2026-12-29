@@ -141,10 +141,10 @@ fn visit_expr(expr: &Expr, out: &mut WidenSets, env: &HirTypeEnv) {
         while let Expr::Conditional { else_expr, .. } = last {
             last = else_expr;
         }
-        if let Expr::LocalSet(target, rhs) = last {
-            if matches!(rhs.as_ref(), Expr::LocalGet(from) if from == id) {
-                note_write(*target, value, out, env);
-            }
+        if let Expr::LocalSet(target, rhs) = last
+            && matches!(rhs.as_ref(), Expr::LocalGet(from) if from == id)
+        {
+            note_write(*target, value, out, env);
         }
     }
     if let Expr::Closure { params, body, .. } = expr {

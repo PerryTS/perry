@@ -37,7 +37,7 @@ pub enum JavaScriptPlatform {
 pub enum FactsMode {
     // Past the `--facts-budget` the build finishes without whole-program optimization.
     Production,
-    // No whole-program analysis (`PERRY_PROGRAM_FACTS=0`).
+    // No whole-program analysis.
     Off,
     // No budget: the analysis stops at the first value it cannot know, or lists
     // every one with `--facts-list-unknown`.
@@ -554,9 +554,6 @@ pub struct JsModule {
     /// Source code of the JS module
     pub source: String,
     /// Module specifier used in imports (e.g., "lodash", "./utils.js")
-    // #854: descriptive field on the JsModule record; not read on the
-    // current V8-free path but kept for the module-graph contract.
-    #[allow(dead_code)]
     pub specifier: String,
 }
 
@@ -794,8 +791,8 @@ pub struct CompilationContext {
     /// capture stage and re-installed on the lowering thread per module.
     pub precompile_results: HashMap<(String, u32), String>,
     /// Resolved `--fast-math` setting for this build. Default false.
-    /// Sources, last wins: `perry.fastMath` in package.json → env var
-    /// `PERRY_FAST_MATH=1` → CLI `--fast-math`. Drives the per-instruction
+    /// Sources, last wins: `perry.fastMath` in package.json → CLI
+    /// `--fast-math`. Drives the per-instruction
     /// LLVM `reassoc` FMF emission in `perry-codegen` and is hashed into
     /// the per-module object cache key so toggling it invalidates cached
     /// `.o` bytes.
@@ -1041,6 +1038,10 @@ pub struct CompilationContext {
     /// (`RealmTop::DynamicModule`). Every CommonJS
     /// wrapper is one, so a reader also looks at the lowered module.
     pub possible_events_loads: std::collections::BTreeSet<PathBuf>,
+    /// What each module takes from the runtime, kept when
+    /// [`Self::checks_stdlib_uses`].
+    pub stdlib_uses:
+        BTreeMap<PathBuf, std::collections::BTreeSet<perry_hir::stdlib_reach::StdlibUse>>,
     /// A module uses the global object as a value (`globalThis[k]`, `show(
     /// globalThis)`), which reaches every global by a run-time key. Like a
     /// dynamic-code site, this is reach the source never names:
@@ -1467,6 +1468,11 @@ impl CompilationContext {
 }
 
 impl CompilationContext {
+    /// Does a setting judge what modules take from the runtime?
+    pub fn checks_stdlib_uses(&self) -> bool {
+        self.lockdown || !self.permissions.is_empty() || !self.allowed_hosts.is_empty()
+    }
+
     /// Does a linked native addon reach `reach`? An addon reaches what its
     /// Node-API imports reach; an open one (`World`) reaches everything.
     pub fn native_addons_reach(&self, reach: perry_runtime_manifest::NodeApiReach) -> bool {
@@ -1652,6 +1658,7 @@ impl CompilationContext {
             uses_node_test: false,
             uses_get_builtin_module: false,
             possible_events_loads: Default::default(),
+            stdlib_uses: Default::default(),
             global_object_escapes: false,
             reached_by_run_time_key: Default::default(),
             reaches_node_module_by_value: false,

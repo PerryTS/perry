@@ -18,9 +18,11 @@ import fsDefault from "node:fs";
 import { readFileSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { readFile as readFileP } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const base = "/tmp/perry_gap_10452_fs_read_error_shapes";
-fs.rmSync(base, { recursive: true, force: true });
+const base = fs.mkdtempSync(join(tmpdir(), "perry_gap_10452_fs_read_error_shapes-"));
+process.on("exit", () => fs.rmSync(base, { recursive: true, force: true }));
 fs.mkdirSync(base + "/dir", { recursive: true });
 const missing = base + "/missing.txt";
 const missingParent = base + "/no-such-dir/child.txt";
@@ -28,8 +30,10 @@ const dir = base + "/dir";
 const ok = base + "/ok.txt";
 fs.writeFileSync(ok, "hello");
 
+const clean = (text: any) => (typeof text === "string" ? text.replaceAll(base, "<base>") : text);
+
 function shape(e: any): string {
-  const fields = { code: e.code, errno: e.errno, syscall: e.syscall, path: e.path, message: e.message };
+  const fields = { code: e.code, errno: e.errno, syscall: e.syscall, path: clean(e.path), message: clean(e.message) };
   return JSON.stringify(fields) + " keys=" + Object.keys(e).join(",") + " isError=" + (e instanceof Error);
 }
 

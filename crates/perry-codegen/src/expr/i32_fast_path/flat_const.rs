@@ -83,7 +83,7 @@ fn lower_key(ctx: &mut FnCtx<'_>, key: &Expr, len: usize) -> Result<String> {
         &ctx.i32_counter_slots,
         ctx.flat_const_arrays,
         &ctx.array_row_aliases,
-        &ctx.integer_locals,
+        ctx.integer_locals,
         &ctx.const_number_locals,
         ctx.clamp3_functions,
         ctx.clamp_u8_functions,

@@ -30,13 +30,6 @@ deliberate act CLAUDE.md describes. This checker only guarantees that every
 place naming a Node version either derives it from the authoritative file or
 carries a written, still-accurate exemption.
 
-It also does not police measurement *outputs*
-(`benchmarks/results/public-node-bun-v1.json`,
-`benchmarks/honest_bench/results/metadata.json`). Those are already tied to
-`benchmarks/public-baseline-config.json` by `public_baseline.validate_public`,
-and a second implementation of that policy would be a place for the two to
-disagree.
-
 Usage:
     python3 scripts/check/check_node_version_consistency.py             # check
     python3 scripts/check/check_node_version_consistency.py --self-test # check me
@@ -83,11 +76,6 @@ MIRRORS: tuple[tuple[str, str, str], ...] = (
         "matrix",
     ),
     (
-        "llms.txt",
-        r"pinned Node oracle \((\d+\.\d+\.\d+)\)",
-        "matrix",
-    ),
-    (
         "tests/parity/node-compat-matrix.baseline.json",
         r'"nodeVersion":\s*"(\d+\.\d+\.\d+)"',
         "matrix",
@@ -98,7 +86,7 @@ MIRRORS: tuple[tuple[str, str, str], ...] = (
 # repo has paid for most often (CLAUDE.md, "Four ways a gate can be unable to
 # fail", item 4), so both populations have a floor that must itself be able to
 # fail -- see self_test().
-MIN_MIRRORS = 4
+MIN_MIRRORS = 3
 MIN_WORKFLOW_PINS = 20
 
 
@@ -184,26 +172,6 @@ EXEMPTIONS: tuple[Exemption, ...] = (
             "oracle. Major literal for the same reason as release-packages.yml."
         ),
         locator=_workflow_pins,
-    ),
-    Exemption(
-        path="benchmarks/public-baseline-config.json",
-        value="v22.23.1",
-        major_tracks_oracle=False,
-        reason=(
-            "PUBLISHED PERFORMANCE BASELINE -- KNOWN STALE, AND NOT EDITABLE ALONE. "
-            "This file is in public_baseline.HARNESS_PATHS, so its bytes feed the "
-            "artifact's harness_fingerprint; and validate_public() separately "
-            "compares this value against benchmarks/results/public-node-bun-v1.json's "
-            "recorded runtime version. Changing it without regenerating turns the "
-            "REQUIRED lint job red (measured: ci_public_baseline_check.py exits 2). "
-            "The pin and the measurement are therefore atomic by design (#7282/#7958). "
-            "To clear this exemption: on the quiet M1 mini (perry@perry-macos.local, "
-            "the host recorded in the artifact), set toolchains.node to the oracle and "
-            "run ./benchmarks/run_public_baseline.sh -- ~2h, and it enforces "
-            "<=25% CPU active for 60 consecutive seconds before each of five "
-            "components. Then delete this entry; leaving it stale fails this check."
-        ),
-        locator=lambda text: [json.loads(text)["toolchains"]["node"]],
     ),
 )
 
@@ -357,11 +325,11 @@ def self_test() -> int:
         failures.append("rule 1 does not catch a drifted version restatement")
 
     # Rule 1b: a marker deleted by rewording is caught, not silently skipped.
-    reworded = _read("llms.txt").replace(
-        f"pinned Node oracle ({real['matrix']})", "pinned Node oracle", 1
+    reworded = _read("AGENTS.md").replace(
+        f"The oracle is Node `{real['gap']}`", "The oracle is Node", 1
     )
     if not any(
-        "matched nothing" in f for f in check(reader=fake_reader({"llms.txt": reworded}))
+        "matched nothing" in f for f in check(reader=fake_reader({"AGENTS.md": reworded}))
     ):
         failures.append("rule 1 does not catch a marker removed by rewording")
 

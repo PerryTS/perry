@@ -30,7 +30,6 @@ pub fn handle_expando_set(handle: i64, name: &str, value: f64) {
 /// Releasing or reusing an existing native payload drops its bag word. The
 /// replacement record starts without a bag, so descriptor and data state
 /// cannot cross handle generations.
-
 pub fn handle_expando_clear(handle: i64) {
     if handle == 0 {
         return;
@@ -76,7 +75,9 @@ pub fn handle_expando_get(handle: i64, name: &str) -> Option<f64> {
         }
         return Some(crate::closure::js_closure_call0(
             closure,
-            crate::closure::JsThis::from_f64(crate::value::js_nanbox_handle(handle)),
+            crate::closure::JsThis::from_f64(super::field_get_set::accessor_receiver_or(
+                crate::value::js_nanbox_handle(handle),
+            )),
         ));
     }
     unsafe { bag_data_get(bag, name) }

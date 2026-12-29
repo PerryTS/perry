@@ -62,6 +62,7 @@ use turnloop::{
 };
 
 pub mod abi;
+pub use abi::BindOptions;
 pub mod census;
 mod closing;
 mod defer_eof;
@@ -516,6 +517,96 @@ pub(crate) fn listen_opts(backlog: u32, reuse_port: bool, nodelay: bool) -> List
     }
 }
 
+fn open_listener(
+    driver: &mut turnloop::Loop,
+    addr: SocketAddr,
+    backlog: u32,
+    options: BindOptions,
+    nodelay: bool,
+) -> NetResult<Handle> {
+    // turnloop binds an IPv6 listener as the system makes it: for both families
+    // on Unix, for IPv6 alone on Windows and WASI.
+    #[cfg(windows)]
+    if addr.is_ipv6() && !options.ipv6_only && !options.reuse_port {
+        return dual_stack_socket(addr, backlog, nodelay)
+            .map_err(Error::from)
+            .and_then(turnloop::Detached::from_socket)
+            .and_then(|listener| driver.attach(listener, transport::LINK_NULL))
+            .map_err(|e| map_error(e, "listen"));
+    }
+    #[cfg(unix)]
+    if options.ipv6_only && addr.is_ipv6() {
+        let socket = ipv6_only_listener(addr, backlog, options.reuse_port, nodelay)
+            .map_err(|e| errors::from_os(e.raw_os_error().unwrap_or(libc::EIO), "listen"))?;
+        return turnloop::Detached::from_listener_fd(socket.into())
+            .and_then(|listener| driver.attach(listener, transport::LINK_NULL))
+            .map_err(|e| map_error(e, "listen"));
+    }
+    driver
+        .tcp_listen(addr, &listen_opts(backlog, options.reuse_port, nodelay))
+        .map_err(|e| map_error(e, "listen"))
+}
+
+/// `IPV6_V6ONLY` must be set before the bind, and turnloop has no option for
+/// it. An accepted connection takes `TCP_NODELAY` from its listener.
+#[cfg(unix)]
+fn ipv6_only_listener(
+    addr: SocketAddr,
+    backlog: u32,
+    reuse_port: bool,
+    nodelay: bool,
+) -> std::io::Result<socket2::Socket> {
+    use socket2::{Domain, Protocol, Socket, Type};
+    let socket = Socket::new(Domain::IPV6, Type::STREAM, Some(Protocol::TCP))?;
+    socket.set_only_v6(true)?;
+    socket.set_reuse_address(true)?;
+    if reuse_port {
+        socket.set_reuse_port(true)?;
+    }
+    socket.set_tcp_nodelay(nodelay)?;
+    socket.set_nonblocking(true)?;
+    socket.bind(&addr.into())?;
+    socket.listen(backlog.min(i32::MAX as u32) as i32)?;
+    Ok(socket)
+}
+
+#[cfg(windows)]
+fn dual_stack_socket(
+    addr: SocketAddr,
+    backlog: u32,
+    nodelay: bool,
+) -> std::io::Result<AdoptedSocket> {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{SO_EXCLUSIVEADDRUSE, SOL_SOCKET, setsockopt};
+
+    let socket = socket2::Socket::new(
+        socket2::Domain::IPV6,
+        socket2::Type::STREAM,
+        Some(socket2::Protocol::TCP),
+    )?;
+    // Fails only on a host without IPv4, where there is nothing to share.
+    let _ = socket.set_only_v6(false);
+    let exclusive = 1i32;
+    // SAFETY: a live socket and an initialized integer option.
+    let set = unsafe {
+        setsockopt(
+            socket.as_raw_socket() as usize,
+            SOL_SOCKET,
+            SO_EXCLUSIVEADDRUSE,
+            (&raw const exclusive).cast(),
+            size_of::<i32>() as i32,
+        )
+    };
+    if set != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // An accepted socket inherits the option from its listener.
+    socket.set_tcp_nodelay(nodelay)?;
+    socket.bind(&addr.into())?;
+    socket.listen(backlog.min(i32::MAX as u32) as i32)?;
+    Ok(socket.into())
+}
+
 /// Returns the *actual* local address, which is what `server.address()` must
 /// report after a `listen(0)` ephemeral bind.
 pub fn tcp_listen(
@@ -523,14 +614,12 @@ pub fn tcp_listen(
     subsystem: u8,
     addr: SocketAddr,
     backlog: u32,
-    reuse_port: bool,
+    options: impl Into<BindOptions>,
     nodelay: bool,
 ) -> NetResult<SocketAddr> {
+    let options = options.into();
     with_driver(|driver| {
-        let opts = listen_opts(backlog, reuse_port, nodelay);
-        let handle = driver
-            .tcp_listen(addr, &opts)
-            .map_err(|e| map_error(e, "listen"))?;
+        let handle = open_listener(driver, addr, backlog, options, nodelay)?;
         let local = driver.local_addr(handle).unwrap_or(addr);
         let mut entry = Entry::new(handle, subsystem, true);
         entry.local = Some(local);
@@ -827,11 +916,11 @@ pub fn timer_park(id: i64) -> NetResult<()> {
         return Ok(());
     };
     with_driver(|driver| {
-        if let Some(at) = driver.now().checked_add(PARK_AHEAD) {
-            if driver.timer_reset(handle, at) {
-                census::note_timer_park();
-                return Ok(());
-            }
+        if let Some(at) = driver.now().checked_add(PARK_AHEAD)
+            && driver.timer_reset(handle, at)
+        {
+            census::note_timer_park();
+            return Ok(());
         }
         // Expired, closing, or a clock near the end of its range: fall back to
         // the destroying path, which is what the caller asked for.
@@ -1255,10 +1344,10 @@ pub(crate) fn dispatch(completion: Completion) {
             #[cfg(windows)]
             with_driver(|driver| {
                 NET.with(|net| {
-                    if let Some(entry) = net.borrow_mut().entries.get_mut(&id) {
-                        if entry.pipe_eof_timer.is_some() {
-                            let _ = windows_pipe::arm_eof(driver, Name::Id(id), entry);
-                        }
+                    if let Some(entry) = net.borrow_mut().entries.get_mut(&id)
+                        && entry.pipe_eof_timer.is_some()
+                    {
+                        let _ = windows_pipe::arm_eof(driver, Name::Id(id), entry);
                     }
                 })
             });

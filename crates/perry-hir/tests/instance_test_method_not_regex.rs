@@ -13,11 +13,10 @@ fn lower(src: &str) -> Module {
 
 fn module_has_method_call(module: &Module, name: &str) -> bool {
     fn has(expr: &perry_hir::Expr, name: &str) -> bool {
-        if let perry_hir::Expr::Call { callee, .. } = expr {
-            if matches!(callee.as_ref(), perry_hir::Expr::PropertyGet { property, .. } if property == name)
-            {
-                return true;
-            }
+        if let perry_hir::Expr::Call { callee, .. } = expr
+            && matches!(callee.as_ref(), perry_hir::Expr::PropertyGet { property, .. } if property == name)
+        {
+            return true;
         }
         let mut found = false;
         perry_hir::walker::walk_expr_children(expr, &mut |child| found |= has(child, name));

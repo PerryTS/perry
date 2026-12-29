@@ -42,10 +42,10 @@ pub(super) fn facts_for(pf: &perry_wpfacts::ProgramFacts, path: &str) -> Arc<Fac
         out.this_of = b.this_of.iter().map(|(id, b)| (*id, binding(b))).collect();
     }
     for t in &pf.templates {
-        if let Some(id) = t.class_id {
-            if let Some(why) = t.hard.as_ref().or(t.chain.as_ref()) {
-                out.class_refusals.insert(id, why.clone());
-            }
+        if let Some(id) = t.class_id
+            && let Some(why) = t.hard.as_ref().or(t.chain.as_ref())
+        {
+            out.class_refusals.insert(id, why.clone());
         }
     }
     let mut ambiguous = BTreeSet::new();
@@ -116,12 +116,12 @@ pub(super) fn facts_for(pf: &perry_wpfacts::ProgramFacts, path: &str) -> Arc<Fac
             ..Default::default()
         };
         // Duplicate source coordinates must not silently select one verdict.
-        if let Some((_, old)) = out.sites.get(&key) {
-            if old != &reason {
-                ambiguous.insert(key.clone());
-                out.sites.remove(&key);
-                continue;
-            }
+        if let Some((_, old)) = out.sites.get(&key)
+            && old != &reason
+        {
+            ambiguous.insert(key.clone());
+            out.sites.remove(&key);
+            continue;
         }
         out.sites.insert(key, (recv, reason));
     }
@@ -145,13 +145,14 @@ pub(super) fn emit(binary: &Path) -> Result<()> {
         .collect();
     let mut symbols = BTreeMap::new();
     for symbol in file.symbols() {
-        if symbol.is_definition() && symbol.kind() == object::SymbolKind::Text {
-            if let Ok(name) = symbol.name() {
-                symbols.insert(
-                    name.to_owned(),
-                    serde_json::json!({"address": symbol.address(), "size": symbol.size()}),
-                );
-            }
+        if symbol.is_definition()
+            && symbol.kind() == object::SymbolKind::Text
+            && let Ok(name) = symbol.name()
+        {
+            symbols.insert(
+                name.to_owned(),
+                serde_json::json!({"address": symbol.address(), "size": symbol.size()}),
+            );
         }
     }
     let mut sections = Vec::new();
@@ -183,7 +184,7 @@ pub(super) fn emit(binary: &Path) -> Result<()> {
         let mut removed = false;
         for tool in ["llvm-objcopy", "objcopy"] {
             let mut command = std::process::Command::new(tool);
-            if std::env::var_os("PERRY_DEBUG_SYMBOLS").is_none() {
+            if !perry_hir::compile_settings::get().debug_symbols {
                 command.arg("--strip-debug");
             }
             match command

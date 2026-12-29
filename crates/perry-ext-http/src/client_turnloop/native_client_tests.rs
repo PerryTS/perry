@@ -50,9 +50,7 @@ fn drive_until(mut done: impl FnMut() -> bool) {
     while !done() {
         assert!(Instant::now() < until, "native HTTP client stalled");
         perry_runtime::event_pump::js_loop_turn_bounded(2);
-        unsafe {
-            crate::js_http_process_pending();
-        }
+        crate::js_http_process_pending();
         perry_runtime::promise::js_promise_run_microtasks();
     }
 }
@@ -69,8 +67,10 @@ fn request(owner: f64, upgrade: bool, port: u16, secure: bool, callback: i64) ->
     });
     let listener = crate::ClientEventListener::persistent(callback);
     let request = perry_ffi::register_handle(ClientRequestHandle {
-        response_callback: if upgrade { 0 } else { callback },
-        listeners: HashMap::from_iter(upgrade.then(|| ("upgrade".into(), vec![listener]))),
+        listeners: HashMap::from([(
+            if upgrade { "upgrade" } else { "response" }.into(),
+            vec![listener],
+        )]),
         out: crate::client_stream::Outgoing::new(raw_headers, false),
         agent_key: format!("127.0.0.1:{port}:"),
         connection: crate::agent::Connection::Native,
@@ -440,9 +440,7 @@ fn a_parked_socket_expires_on_its_unreferenced_deadline() {
                 "the deadline of a parked socket must expire"
             );
             perry_runtime::event_pump::js_loop_turn_bounded(2);
-            unsafe {
-                crate::js_http_process_pending();
-            }
+            crate::js_http_process_pending();
         }
         assert_eq!(crate::js_ext_http_client_inflight(), 0);
         assert_eq!(

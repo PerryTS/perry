@@ -80,11 +80,15 @@ pub fn call_native_object(module: &mut hir::Module, symbol: &dyn Fn(&str) -> Str
             continue;
         };
         let at = function.byte_offset;
+        let (symbol, returned) = (symbol(&function.name), result.map_or(Type::Void, js_type));
+        // Declared, so that no pass takes the symbol for a global variable.
+        let types = vec![Type::Any; function.params.len()];
+        (module.extern_funcs).push((symbol.clone(), types, returned.clone()));
         let call = Expr::Call {
             callee: Box::new(Expr::ExternFuncRef {
-                name: symbol(&function.name),
+                name: symbol,
                 param_types: Vec::new(),
-                return_type: result.map_or(Type::Void, js_type),
+                return_type: returned.clone(),
             }),
             args: function
                 .params
@@ -100,7 +104,7 @@ pub fn call_native_object(module: &mut hir::Module, symbol: &dyn Fn(&str) -> Str
             Some(_) => vec![Stmt::Return(Some(call), at)],
             None => vec![Stmt::Expr(call)],
         };
-        function.return_type = result.map_or(Type::Void, js_type);
+        function.return_type = returned;
         // The conversion checks what a caller passes, so nothing is assumed.
         for param in &mut function.params {
             param.ty = Type::Any;

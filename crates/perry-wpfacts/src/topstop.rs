@@ -142,7 +142,7 @@ pub struct StopTop {
     /// solve goes on (nothing printed, no exit).
     #[cfg(test)]
     pub(crate) flow: Option<Vec<FlowArrival>>,
-    /// `PERRY_FACTS_STOP_AT_UNKNOWN` / `PERRY_FACTS_UNKNOWN_SEEDS`
+    /// `--facts-stop-at` / `--facts-list-unknown`
     /// (`unknown_seeds`): where each ⊤ is born and what it reaches.
     pub(crate) seeds: Option<Box<crate::unknown_seeds::Seeds>>,
 }
@@ -234,7 +234,7 @@ impl StopTop {
             || std::env::var("PERRY_FACTS_STOP_ON_ANYKEY").ok().as_deref() == Some("1");
         let top = (capture && !anykey_capture)
             || std::env::var("PERRY_FACTS_STOP_ON_TOP").ok().as_deref() == Some("1");
-        let seeds = crate::unknown_seeds::Seeds::from_env();
+        let seeds = crate::unknown_seeds::Seeds::from_settings();
         if !top && !anykey && seeds.is_none() {
             return None;
         }
@@ -1014,15 +1014,18 @@ impl Model {
         if src_ok {
             inputs.push(src);
         }
-        if let Some((_, _, sink)) = esc {
-            if sink != NO_NODE && !inputs.contains(&sink) {
-                inputs.push(sink);
-            }
+        if let Some((_, _, sink)) = esc
+            && sink != NO_NODE
+            && !inputs.contains(&sink)
+        {
+            inputs.push(sink);
         }
-        if let Some((rn, _)) = rule_any {
-            if rn != NO_NODE && (rn as usize) < self.nodes.len() && !inputs.contains(&rn) {
-                inputs.insert(0, rn);
-            }
+        if let Some((rn, _)) = rule_any
+            && rn != NO_NODE
+            && (rn as usize) < self.nodes.len()
+            && !inputs.contains(&rn)
+        {
+            inputs.insert(0, rn);
         }
         if inputs.is_empty() {
             b.push_str("  input:   none (the rule adds ⊤ directly, no node is read)\n");
@@ -1126,18 +1129,17 @@ impl Model {
             .unwrap_or(crate::model::NO_FN);
         if f != crate::model::NO_FN {
             let fi = &self.funcs[f as usize];
-            if fi.this == n || fi.ret == n {
-                if let Some(&p) = s.fn_pos.get(&(f as u32)) {
-                    return p;
-                }
+            if (fi.this == n || fi.ret == n)
+                && let Some(&p) = s.fn_pos.get(&{ f })
+            {
+                return p;
             }
         }
-        if let Some((t, _)) = self.fields.iter().find(|&(_, &v)| v == n).map(|(k, _)| *k) {
-            if let crate::model::TokKind::Func(f, _) = self.toks[t as usize] {
-                if let Some(&p) = s.fn_pos.get(&(f as u32)) {
-                    return p;
-                }
-            }
+        if let Some((t, _)) = self.fields.iter().find(|&(_, &v)| v == n).map(|(k, _)| *k)
+            && let crate::model::TokKind::Func(f, _) = self.toks[t as usize]
+            && let Some(&p) = s.fn_pos.get(&{ f })
+        {
+            return p;
         }
         s.origins.node_pos(n)
     }

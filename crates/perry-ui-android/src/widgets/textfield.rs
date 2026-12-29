@@ -125,7 +125,7 @@ pub fn set_string_str(handle: i64, text: &str) {
                 &[JValue::Object(view_ref.as_obj()), JValue::Object(&jstr)],
             );
             if env.exception_check() {
-                let _ = env.exception_clear();
+                env.exception_clear();
             }
             unsafe {
                 let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
@@ -145,32 +145,27 @@ pub fn get_string(handle: i64) -> *const u8 {
                 jni::jni_sig!("()Landroid/text/Editable;"),
                 &[],
             );
-            if let Ok(text_val) = text_result {
-                if let Ok(text_obj) = text_val.l() {
-                    if !text_obj.is_null() {
-                        let jstr_result = env.call_method(
-                            &text_obj,
-                            jni::jni_str!("toString"),
-                            jni::jni_sig!("()Ljava/lang/String;"),
-                            &[],
-                        );
-                        if let Ok(jstr_val) = jstr_result {
-                            if let Ok(jstr) = jstr_val.l() {
-                                let jstr = unsafe {
-                                    jni::objects::JString::from_raw(env, jstr.into_raw())
-                                };
-                                if let Ok(rust_str) = jstr.try_to_string(env) {
-                                    let text = perry_ui::js::raw_string(&rust_str);
-                                    unsafe {
-                                        let _ = jni_bridge::pop_local_frame(
-                                            env,
-                                            &jni::objects::JObject::null(),
-                                        );
-                                    }
-                                    return Some(text as *const u8);
-                                }
-                            }
+            if let Ok(text_val) = text_result
+                && let Ok(text_obj) = text_val.l()
+                && !text_obj.is_null()
+            {
+                let jstr_result = env.call_method(
+                    &text_obj,
+                    jni::jni_str!("toString"),
+                    jni::jni_sig!("()Ljava/lang/String;"),
+                    &[],
+                );
+                if let Ok(jstr_val) = jstr_result
+                    && let Ok(jstr) = jstr_val.l()
+                {
+                    let jstr = unsafe { jni::objects::JString::from_raw(env, jstr.into_raw()) };
+                    if let Ok(rust_str) = jstr.try_to_string(env) {
+                        let text = perry_ui::js::raw_string(&rust_str);
+                        unsafe {
+                            let _ =
+                                jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
                         }
+                        return Some(text as *const u8);
                     }
                 }
             }

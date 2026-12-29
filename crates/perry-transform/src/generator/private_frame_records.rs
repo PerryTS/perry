@@ -62,10 +62,9 @@ pub(super) fn normalize(stmts: &[Stmt], child: u32) -> Vec<Stmt> {
                 init: Some(Expr::LocalGet(input)),
                 ..
             } = s
+                && *input == child
             {
-                if *input == child {
-                    out.push(*id)
-                }
+                out.push(*id)
             }
             for b in crate::closure_local_inline::nested_stmt_lists(s) {
                 declarations_in(b, child, out)
@@ -78,12 +77,12 @@ pub(super) fn normalize(stmts: &[Stmt], child: u32) -> Vec<Stmt> {
     for record in declarations {
         let mut flags = Vec::new();
         visit_stmts(stmts, &mut |e| {
-            if let Expr::LocalSet(flag, value) = e {
-                if let Some([Expr::LocalSet(id, value)]) = rt(value, "arrayRecordNeedsIterator") {
-                    if *id == record && get(value, record) {
-                        flags.push(*flag)
-                    }
-                }
+            if let Expr::LocalSet(flag, value) = e
+                && let Some([Expr::LocalSet(id, value)]) = rt(value, "arrayRecordNeedsIterator")
+                && *id == record
+                && get(value, record)
+            {
+                flags.push(*flag)
             }
         });
         if flags.len() != 1 || counts.get(&record).copied() != Some(6) {
@@ -97,10 +96,10 @@ pub(super) fn normalize(stmts: &[Stmt], child: u32) -> Vec<Stmt> {
             if let Some(payload) = payload_shape(e, record, flag) {
                 payloads.push(payload)
             }
-            if let Expr::LocalSet(id, _) = e {
-                if *id == flag {
-                    flag_writes += 1
-                }
+            if let Expr::LocalSet(id, _) = e
+                && *id == flag
+            {
+                flag_writes += 1
             }
             if matches!(e,Expr::Update {id,..} if *id==flag) {
                 bad = true
@@ -111,15 +110,14 @@ pub(super) fn normalize(stmts: &[Stmt], child: u32) -> Vec<Stmt> {
         }
         let payload = payloads[0];
         visit_stmts(stmts, &mut |e| {
-            if let Expr::LocalSet(id, value) = e {
-                if *id == payload
-                    && !matches!(value.as_ref(), Expr::Undefined)
-                    && payload_shape(value, record, flag) != Some(payload)
-                    && !matches!(value.as_ref(),Expr::Conditional {condition,then_expr,else_expr, ..}
+            if let Expr::LocalSet(id, value) = e
+                && *id == payload
+                && !matches!(value.as_ref(), Expr::Undefined)
+                && payload_shape(value, record, flag) != Some(payload)
+                && !matches!(value.as_ref(),Expr::Conditional {condition,then_expr,else_expr, ..}
                         if mode(condition,flag) && matches!(then_expr.as_ref(),Expr::GetIterator(input) if get(input,record)) && get(else_expr,record))
-                {
-                    bad = true
-                }
+            {
+                bad = true
             }
             if matches!(e,Expr::Update {id,..} if *id==payload) {
                 bad = true
@@ -158,14 +156,14 @@ pub(super) fn normalize(stmts: &[Stmt], child: u32) -> Vec<Stmt> {
                 args,
                 ..
             } = e
+                && module == "__perry_runtime"
+                && args.first().is_some_and(|e| mode(e, flag))
             {
-                if module == "__perry_runtime" && args.first().is_some_and(|e| mode(e, flag)) {
-                    if method == "arrayRecordForBound" && args.len() == 5 {
-                        args[1] = Expr::Undefined;
-                    }
-                    if method == "arrayRecordForValue" && args.len() == 3 {
-                        args[2] = Expr::Undefined;
-                    }
+                if method == "arrayRecordForBound" && args.len() == 5 {
+                    args[1] = Expr::Undefined;
+                }
+                if method == "arrayRecordForValue" && args.len() == 3 {
+                    args[2] = Expr::Undefined;
                 }
             }
             perry_hir::walker::walk_expr_children_mut(e, &mut |e| {
@@ -177,11 +175,10 @@ pub(super) fn normalize(stmts: &[Stmt], child: u32) -> Vec<Stmt> {
                 right,
                 ..
             } = e
+                && let (Expr::Bool(a), Expr::Bool(b)) = (left.as_ref(), right.as_ref())
             {
-                if let (Expr::Bool(a), Expr::Bool(b)) = (left.as_ref(), right.as_ref()) {
-                    *e = Expr::Bool(a == b);
-                    return;
-                }
+                *e = Expr::Bool(a == b);
+                return;
             }
             if let Expr::Conditional {
                 condition,
@@ -189,22 +186,21 @@ pub(super) fn normalize(stmts: &[Stmt], child: u32) -> Vec<Stmt> {
                 else_expr,
                 ..
             } = e
+                && let Expr::Bool(yes) = condition.as_ref()
             {
-                if let Expr::Bool(yes) = condition.as_ref() {
-                    *e = if *yes {
-                        then_expr.as_ref().clone()
-                    } else {
-                        else_expr.as_ref().clone()
-                    };
-                }
+                *e = if *yes {
+                    then_expr.as_ref().clone()
+                } else {
+                    else_expr.as_ref().clone()
+                };
             }
         }
         fn list(stmts: &mut [Stmt], child: u32, record: u32, flag: u32, payload: u32) {
             for s in stmts {
-                if let Stmt::Let { id, init, .. } = s {
-                    if *id == record {
-                        *init = Some(Expr::Undefined)
-                    }
+                if let Stmt::Let { id, init, .. } = s
+                    && *id == record
+                {
+                    *init = Some(Expr::Undefined)
                 }
                 crate::closure_local_inline::for_each_expr_in_stmt_mut(s, &mut |e| {
                     rewrite(e, child, record, flag, payload)

@@ -614,7 +614,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 &[
                     (I64, &arr_handle),
                     (I64, &cb_handle),
-                    (I32, &has_init),
+                    (I32, has_init),
                     (DOUBLE, &init_use),
                 ],
             );
@@ -816,12 +816,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     )?;
                     let new_handle = {
                         let blk = ctx.block();
-                        let new_handle = blk.call(
+
+                        blk.call(
                             I64,
                             "js_set_add_string",
                             &[(I64, &set_handle), (I64, &value_ref.value)],
-                        );
-                        new_handle
+                        )
                     };
                     record_collection_string_key_selected(
                         ctx,
@@ -1077,12 +1077,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         let s_handle = reread_set_receiver(ctx, group, &s_handle_unrooted, "has")?;
                         let i32_v = {
                             let blk = ctx.block();
-                            let i32_v = blk.call(
+
+                            blk.call(
                                 I32,
                                 "js_set_has_string",
                                 &[(I64, &s_handle), (I64, &value_ref.value)],
-                            );
-                            i32_v
+                            )
                         };
                         record_collection_string_key_selected(
                             ctx,
@@ -1331,12 +1331,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             reread_set_receiver(ctx, group, &s_handle_unrooted, "delete")?;
                         let i32_v = {
                             let blk = ctx.block();
-                            let i32_v = blk.call(
+
+                            blk.call(
                                 I32,
                                 "js_set_delete_string",
                                 &[(I64, &s_handle), (I64, &value_ref.value)],
-                            );
-                            i32_v
+                            )
                         };
                         record_collection_string_key_selected(
                             ctx,

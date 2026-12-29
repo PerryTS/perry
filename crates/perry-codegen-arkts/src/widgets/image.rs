@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 /// `Image(src)` / `ImageFile(src)` → `Image('src').width('100%').height(200)`.

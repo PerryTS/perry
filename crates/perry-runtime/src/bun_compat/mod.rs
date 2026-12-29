@@ -549,10 +549,10 @@ pub extern "C" fn js_bun_write(dest: f64, data: f64) -> f64 {
         return promise_rejected(f64::from_bits(JSValue::pointer(err as *const u8).bits()));
     };
 
-    if let Some(parent) = std::path::Path::new(&path).parent() {
-        if !parent.as_os_str().is_empty() {
-            let _ = crate::agent_state::fs::create_dir_all(parent);
-        }
+    if let Some(parent) = std::path::Path::new(&path).parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = crate::agent_state::fs::create_dir_all(parent);
     }
     match crate::agent_state::fs::write(&path, &bytes) {
         Ok(()) => promise_value(bytes.len() as f64),

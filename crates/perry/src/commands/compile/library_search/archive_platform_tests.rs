@@ -35,6 +35,7 @@ const ELF_X64: u16 = 62;
 const MACHO_ARM64: u32 = 0x0100_000c;
 const MACHO_X64: u32 = 0x0100_0007;
 const COFF_X64: u16 = 0x8664;
+const COFF_ARM64: u16 = 0xaa64;
 
 /// An archive whose first member is LLVM bitcode, as in a thin-LTO build.
 fn archive(dir: &Path, object: &[u8]) -> PathBuf {
@@ -115,7 +116,13 @@ fn an_archive_is_matched_by_format_and_architecture() {
 #[test]
 fn a_host_link_takes_any_archive() {
     let dir = tempfile::tempdir().unwrap();
-    let path = archive(dir.path(), &elf(ELF_ARM64));
+    // A Windows host names its triple, so there it takes its own archives.
+    let object = match std::env::consts::ARCH {
+        "aarch64" if cfg!(windows) => coff(COFF_ARM64),
+        _ if cfg!(windows) => coff(COFF_X64),
+        _ => elf(ELF_ARM64),
+    };
+    let path = archive(dir.path(), &object);
     assert_eq!(
         locate_among(vec![path.clone()], LIB, None).unwrap().link,
         path

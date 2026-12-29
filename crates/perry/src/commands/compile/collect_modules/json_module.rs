@@ -31,13 +31,15 @@ pub(super) fn synthesize_json_module(raw: &str, canonical: &Path) -> Result<Stri
         .map(|p| perry_hir::source_remap::baked_path_of(p).into_owned())
         .unwrap_or_default();
 
+    let node_modules = perry_hir::source_remap::baked_child(&dir, "node_modules");
+
     // As a CommonJS wrapper's factory, this one makes and publishes the
     // record: a reload after `delete require.cache[path]` caches the new
     // record, not one the runtime makes.
     Ok(format!(
         "function __perry_json_factory() {{\n\
          const value = JSON.parse({serialized});\n\
-         const record = {{ exports: value, __perry_cjs_record: true, id: {path:?}, path: {dir:?}, filename: {path:?}, loaded: false, children: [], parent: undefined, paths: [{dir:?} + '/node_modules'], require: undefined }};\n\
+         const record = {{ exports: value, __perry_cjs_record: true, id: {path:?}, path: {dir:?}, filename: {path:?}, loaded: false, children: [], parent: undefined, paths: [{node_modules:?}], require: undefined }};\n\
          __perry_register_path_module_partial({path:?}, record, __perry_json_factory);\n\
          __perry_register_path_module({path:?}, record);\n\
          return value;\n\

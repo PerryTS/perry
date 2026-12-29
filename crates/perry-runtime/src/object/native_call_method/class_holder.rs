@@ -294,7 +294,7 @@ pub(crate) unsafe fn next_holder(
     if word != 0 {
         let v = crate::JSValue::from_bits(word);
         if v.is_pointer() {
-            return Ok(Some(v.as_pointer::<ObjectHeader>() as *const ObjectHeader));
+            return Ok(Some(v.as_pointer::<ObjectHeader>()));
         }
         return if word == crate::value::TAG_NULL {
             Ok(None)
@@ -380,14 +380,15 @@ unsafe fn chain_method_admitting(
         };
         // A class evaluation's copy of a family layout: the record this walk
         // reads anyway names the family (`layout_desc::family_desc_of`).
-        if !static_family && word & crate::object::layout_desc::LAYOUT_SHADOW_BIT == 0 {
-            if let Some(d) = crate::object::layout_desc::evaluation_layout_desc(
+        if !static_family
+            && word & crate::object::layout_desc::LAYOUT_SHADOW_BIT == 0
+            && let Some(d) = crate::object::layout_desc::evaluation_layout_desc(
                 record.family_desc_index_plus_one(),
-            ) {
-                family = crate::object::layout_desc::desc_own_key(d, key.bytes, key.hash);
-                if let Some(data) = family_data(family) {
-                    return data;
-                }
+            )
+        {
+            family = crate::object::layout_desc::desc_own_key(d, key.bytes, key.hash);
+            if let Some(data) = family_data(family) {
+                return data;
             }
         }
         let keys = record.keys() as usize as *const ArrayHeader;
@@ -727,7 +728,7 @@ unsafe fn guarded_class_instance_prototype(obj: *const ObjectHeader) -> *const O
 fn word_object(word: u64) -> *const ObjectHeader {
     let v = crate::JSValue::from_bits(word);
     if v.is_pointer() {
-        v.as_pointer::<ObjectHeader>() as *const ObjectHeader
+        v.as_pointer::<ObjectHeader>()
     } else {
         std::ptr::null()
     }
@@ -903,10 +904,9 @@ fn is_user_function_value(value: u64, key: &MethodKey<'_>) -> bool {
                 (*(addr as *const crate::closure::ClosureHeader))
                     .info
                     .as_ref()
-            } {
-                if info.flags & crate::codegen_abi::FN_COMPILED_BODY != 0 {
-                    return true;
-                }
+            } && info.flags & crate::codegen_abi::FN_COMPILED_BODY != 0
+            {
+                return true;
             }
         }
     }

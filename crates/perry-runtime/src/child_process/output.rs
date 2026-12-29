@@ -129,6 +129,15 @@ pub(crate) struct CpExit {
     pub(crate) signal: Option<i32>,
 }
 
+/// An exit code of Windows is a DWORD, so `process.exit(-1)` reads 4294967295.
+pub(crate) fn cp_exit_code_number(code: i32) -> f64 {
+    if cfg!(windows) {
+        code as u32 as f64
+    } else {
+        code as f64
+    }
+}
+
 pub(crate) fn cp_decode_status(status: &std::process::ExitStatus) -> CpExit {
     #[cfg(unix)]
     let signal = {
@@ -270,12 +279,16 @@ fn cp_make_range_error(message: &str, extra: &[(&str, CpErrField)]) -> f64 {
     )
 }
 
-pub(crate) fn cp_abort_error(cmd: Option<&str>) -> f64 {
+/// The error of a child that `signal` ended; its `cause` is the signal's reason.
+pub(crate) fn cp_abort_error(signal: f64, cmd: Option<&str>) -> f64 {
+    use crate::event_target_hook_slots::{abort_signal_ptr_from_value, js_abort_signal_reason};
     // Each key and value string allocates: the error object and each value
     // are rooted across them (see `cp_make_error_with_class`).
     let scope = crate::gc::RuntimeHandleScope::new();
+    let reason = abort_signal_ptr_from_value(signal).map(js_abort_signal_reason);
+    let reason = reason.map(|reason| scope.root_nanbox_f64(reason));
     crate::object::js_register_class_extends_error(CP_ABORT_ERROR_CLASS_ID);
-    let obj = scope.root_raw_mut_ptr(crate::object::js_object_alloc(CP_ABORT_ERROR_CLASS_ID, 4));
+    let obj = scope.root_raw_mut_ptr(crate::object::js_object_alloc(CP_ABORT_ERROR_CLASS_ID, 5));
     let set = |key: &str, value: f64| {
         let value = scope.root_nanbox_f64(value);
         let kp = js_string_from_bytes(key.as_ptr(), key.len() as u32);
@@ -287,10 +300,17 @@ pub(crate) fn cp_abort_error(cmd: Option<&str>) -> f64 {
     if let Some(cmd) = cmd {
         set("cmd", cp_box_string(cmd));
     }
-    let hidden = crate::object::PropertyAttrs::new(true, false, true);
-    obj.with_const_ptr(|p: *const u8| {
-        crate::object::set_property_attrs(p as usize, "message".to_string(), hidden)
-    });
+    let hide = |key: &str| {
+        let hidden = crate::object::PropertyAttrs::new(true, false, true);
+        obj.with_const_ptr(|p: *const u8| {
+            crate::object::set_property_attrs(p as usize, key.to_string(), hidden)
+        });
+    };
+    hide("message");
+    if let Some(reason) = reason {
+        set("cause", reason.get_nanbox_f64());
+        hide("cause");
+    }
     obj.with_const_ptr(cp_box_ptr)
 }
 
@@ -309,82 +329,28 @@ pub(crate) fn cp_output_array(stdout: f64, stderr: f64) -> f64 {
     cp_box_ptr(arr as *const u8)
 }
 
-/// The `(code, signal, killed)` callback-error fields, matching Node: `code` is
-/// the numeric exit code, or the signal name when the child was killed by a
-/// signal (and on spawn failure, the errno string); `signal` is the signal name
-/// or `null`; `killed` is `true` only when terminated by a signal. Strings are
-/// made by the error builder, at their store.
-fn cp_error_code_signal(run: &CpRun) -> (CpErrField<'static>, CpErrField<'static>, f64) {
-    use CpErrField::{Str, Value};
-    if let Some((errno_code, _)) = run.spawn_error {
-        return (Str(errno_code), Value(TAG_NULL_F64), TAG_FALSE_F64);
-    }
-    match (run.code, run.signal) {
-        (_, Some(sig)) => {
-            let name = cp_signal_name(sig);
-            (Str(name), Str(name), TAG_TRUE_F64)
-        }
-        (Some(c), None) => (Value(c as f64), Value(TAG_NULL_F64), TAG_FALSE_F64),
-        (None, None) => (Value(TAG_NULL_F64), Value(TAG_NULL_F64), TAG_FALSE_F64),
-    }
-}
-
-/// Build the `(err, stdout, stderr)` callback error for a failed exec/execFile
-/// run — Node attaches `code`/`signal`/`killed`/`cmd` (plus `errno`/`syscall`/
-/// `path` on spawn failure). `cmd` is the human-readable command string;
-/// `file` is the program actually launched (Node's spawn-failure `syscall`/
-/// `path`/message use the file alone, while `.cmd` keeps the display string —
-/// `execFile("x", ["a"])` ENOENT reads `syscall: "spawn x"`, `cmd: "x a"`). #1935.
+/// The callback error of an exec/execFile child that ran and failed, with
+/// Node's `code`/`killed`/`signal`/`cmd`. `code` is null when a signal ended the
+/// child; `killed` tells whether this process sent one or the timeout fired.
+/// `cmd` is the human-readable command string. #1935.
 /// `exceeded` names the stream whose output passed `maxBuffer`, if one did.
-pub(crate) fn cp_exec_callback_error(run: &CpRun, exceeded: &str, cmd: &str, file: &str) -> f64 {
+pub(crate) fn cp_exec_callback_error(run: &CpRun, killed: bool, exceeded: &str, cmd: &str) -> f64 {
     use CpErrField::{Str, Value};
-    if let Some((errno_code, _)) = run.spawn_error {
-        let syscall = format!("spawn {file}");
-        let message = format!("{syscall} {errno_code}");
-        return cp_make_error(
+    if let Some(CpRunError::MaxBuffer) = run.run_error {
+        let message = format!("{exceeded} maxBuffer length exceeded");
+        return cp_make_range_error(
             &message,
             &[
-                ("code", Str(errno_code)),
-                ("errno", Value(cp_errno_number(errno_code))),
-                ("syscall", Str(&syscall)),
-                ("path", Str(file)),
+                ("code", Str("ERR_CHILD_PROCESS_STDIO_MAXBUFFER")),
                 ("cmd", Str(cmd)),
-                ("killed", Value(TAG_FALSE_F64)),
-                ("signal", Value(TAG_NULL_F64)),
             ],
         );
     }
-    if let Some(run_error) = run.run_error {
-        match run_error {
-            CpRunError::MaxBuffer => {
-                let message = format!("{exceeded} maxBuffer length exceeded");
-                return cp_make_range_error(
-                    &message,
-                    &[
-                        ("code", Str("ERR_CHILD_PROCESS_STDIO_MAXBUFFER")),
-                        ("cmd", Str(cmd)),
-                    ],
-                );
-            }
-            CpRunError::Timeout => {
-                let signal = run.signal.map(cp_signal_name).unwrap_or("SIGTERM");
-                let message = format!(
-                    "Command failed: {cmd}\n{}",
-                    String::from_utf8_lossy(&run.stderr)
-                );
-                return cp_make_error(
-                    &message,
-                    &[
-                        ("code", Value(TAG_NULL_F64)),
-                        ("killed", Value(TAG_TRUE_F64)),
-                        ("signal", Str(signal)),
-                        ("cmd", Str(cmd)),
-                    ],
-                );
-            }
-        }
-    }
-    let (code, signal, killed) = cp_error_code_signal(run);
+    let (code, signal) = match (run.code, run.signal) {
+        (_, Some(signal)) => (TAG_NULL_F64, Str(cp_signal_name(signal))),
+        (Some(code), None) => (cp_exit_code_number(code), Value(TAG_NULL_F64)),
+        (None, None) => (TAG_NULL_F64, Value(TAG_NULL_F64)),
+    };
     // Node's message is `Command failed: <cmd>\n<stderr>`.
     let message = format!(
         "Command failed: {cmd}\n{}",
@@ -393,8 +359,11 @@ pub(crate) fn cp_exec_callback_error(run: &CpRun, exceeded: &str, cmd: &str, fil
     cp_make_error(
         &message,
         &[
-            ("code", code),
-            ("killed", Value(killed)),
+            ("code", Value(code)),
+            (
+                "killed",
+                Value(if killed { TAG_TRUE_F64 } else { TAG_FALSE_F64 }),
+            ),
             ("signal", signal),
             ("cmd", Str(cmd)),
         ],
@@ -412,7 +381,7 @@ pub(crate) fn cp_sync_error(run: &CpRun, cmd: &str, stdout: f64, stderr: f64) ->
     let stdout = scope.root_nanbox_f64(stdout);
     let stderr = scope.root_nanbox_f64(stderr);
     let status = match run.code {
-        Some(c) => c as f64,
+        Some(c) => cp_exit_code_number(c),
         None => TAG_NULL_F64,
     };
     let signal = match run.signal {

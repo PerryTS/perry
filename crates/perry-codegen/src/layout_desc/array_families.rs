@@ -513,13 +513,11 @@ pub fn assign_birth_layouts(hir: &mut Module) {
     }
     let mut set = |e: &mut Expr| {
         let at = e as *const Expr as usize;
-        if let Expr::Array(_, layout)
-        | Expr::ArraySlice { layout, .. }
-        | Expr::ArrayFrom(_, layout) = e
+        if let Expr::Array(_, layout) | Expr::ArraySlice { layout, .. } | Expr::ArrayFrom(_, layout) =
+            e
+            && let Some(found) = layouts.get(&at)
         {
-            if let Some(found) = layouts.get(&at) {
-                *layout = Some(found.clone());
-            }
+            *layout = Some(found.clone());
         }
     };
     for_each_birth_mut(hir, &mut set);

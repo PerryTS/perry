@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 /// Phase 2 v5: emit ArkUI `ForEach(<array>, (__item) => { <body> })`
@@ -10,22 +9,13 @@ use crate::*;
 /// that resolves to a top-level binding (via `bindings`). Other shapes
 /// (e.g., complex computed expressions) fall back to a degraded inline
 /// emit so the build doesn't break.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_for_each(
     array: &Expr,
     callback: &Expr,
-    bindings: &HashMap<LocalId, Expr>,
     depth: usize,
-    callbacks: &mut Vec<Expr>,
-    text_slots: &mut Vec<TextSlot>,
-    arkts_locals: &HashMap<LocalId, String>,
-    classes: &[Class],
-    state_registry: &HashMap<LocalId, StateBinding>,
-    lazy_sources: &mut Vec<LazyDataSource>,
-    extras: &mut HarvestExtras,
-    mutations: &HashMap<LocalId, Vec<MutationEntry>>,
+    walk: &mut HarvestWalk<'_>,
 ) -> String {
-    let array_src = arkts_array_source(array, bindings);
+    let array_src = arkts_array_source(array, walk.bindings);
     let (param_id, body_expr) = match callback {
         Expr::Closure { params, body, .. } if !params.is_empty() => {
             // The closure body is a Vec<Stmt>; we expect a single return-
@@ -43,22 +33,7 @@ pub(crate) fn emit_for_each(
     let outer_indent = "    ".repeat(depth);
     let (param_name, body_str) = match (param_id, body_expr) {
         (Some(pid), Some(body)) => {
-            let mut locals = arkts_locals.clone();
-            locals.insert(pid, "__item".to_string());
-            let inner = emit_widget(
-                &body,
-                bindings,
-                depth + 1,
-                callbacks,
-                text_slots,
-                &locals,
-                classes,
-                state_registry,
-                lazy_sources,
-                extras,
-                mutations,
-                None,
-            );
+            let inner = walk.emit_item(pid, &body, depth + 1);
             ("__item".to_string(), inner)
         }
         _ => (
@@ -95,11 +70,11 @@ pub(crate) fn arkts_array_source(e: &Expr, bindings: &HashMap<LocalId, Expr>) ->
         Expr::LocalGet(_id) => {
             // Look up the binding's init expr; if it's an Array literal,
             // serialize. Otherwise fall through to empty.
-            if let Expr::LocalGet(id) = e {
-                if let Some(Expr::Array(items, _)) = bindings.get(id) {
-                    let parts: Vec<String> = items.iter().map(arkts_value_literal).collect();
-                    return format!("[{}]", parts.join(", "));
-                }
+            if let Expr::LocalGet(id) = e
+                && let Some(Expr::Array(items, _)) = bindings.get(id)
+            {
+                let parts: Vec<String> = items.iter().map(arkts_value_literal).collect();
+                return format!("[{}]", parts.join(", "));
             }
             // Phase 2 v5 limitation: complex array sources need real
             // ArkTS-side state binding. Emit a placeholder.

@@ -435,7 +435,7 @@ pub(super) fn compile_method(
     let _ = lf.create_block("entry");
     let _verify_body = crate::verify_facts::body_scope(&lf.name);
     crate::verify_facts::raw_body_entry(lf, method.id);
-    let _cold = crate::verify_facts::cold_body(method.id);
+    let _cold = crate::verify_facts::cold_body(lf, method.id);
 
     let current_closure_slot = if generator_owner {
         lf.reserve_shadow_slot().map(|idx| {
@@ -1493,7 +1493,7 @@ pub(super) fn compile_method(
                         // Load `this` from the this_stack.
                         let this_slot = ctx.this_stack.last().cloned();
                         let this_box = if let Some(ref slot) = this_slot {
-                            ctx.block().load(DOUBLE, &slot)
+                            ctx.block().load(DOUBLE, slot)
                         } else {
                             undef_lit.clone()
                         };
@@ -1575,80 +1575,78 @@ pub(super) fn compile_method(
             if builtin_parent_runtime.is_none()
                 && dynamic_parent_owner.is_some()
                 && !parent_is_uncallable_builtin
-            {
-                if let Some(cid) = dynamic_parent_owner
+                && let Some(cid) = dynamic_parent_owner
                     .as_deref()
                     .and_then(|owner| ctx.class_ids.get(owner))
                     .copied()
                     .filter(|c| *c != 0)
-                {
-                    let undef_lit =
-                        crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-                    let mut lowered_args: Vec<String> = Vec::with_capacity(method.params.len());
-                    for p in &method.params {
-                        if let Some(slot) = ctx.locals.get(&p.id).cloned() {
-                            lowered_args.push(ctx.block().load(DOUBLE, &slot));
-                        } else {
-                            lowered_args.push(undef_lit.clone());
-                        }
-                    }
-                    let parent_val = ctx.block().call(
-                        DOUBLE,
-                        "js_get_dynamic_parent_value",
-                        &[(crate::types::I32, &cid.to_string())],
-                    );
-                    let (args_ptr, args_len) = if lowered_args.is_empty() {
-                        ("null".to_string(), "0".to_string())
+            {
+                let undef_lit =
+                    crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+                let mut lowered_args: Vec<String> = Vec::with_capacity(method.params.len());
+                for p in &method.params {
+                    if let Some(slot) = ctx.locals.get(&p.id).cloned() {
+                        lowered_args.push(ctx.block().load(DOUBLE, &slot));
                     } else {
-                        let buf_reg = ctx.func.alloca_entry_array(DOUBLE, lowered_args.len());
-                        for (i, a_val) in lowered_args.iter().enumerate() {
-                            let slot =
-                                ctx.block()
-                                    .gep(DOUBLE, &buf_reg, &[(I64, &format!("{}", i))]);
-                            ctx.block().store(DOUBLE, a_val, &slot);
-                        }
-                        let ptr_reg = ctx.block().next_reg();
-                        ctx.block().emit_raw(format!(
-                            "{} = getelementptr [{} x double], ptr {}, i64 0, i64 0",
-                            ptr_reg,
-                            lowered_args.len(),
-                            buf_reg
-                        ));
-                        (ptr_reg, lowered_args.len().to_string())
-                    };
-                    let this_box = match ctx.this_stack.last().cloned() {
-                        Some(slot) => ctx.block().load(DOUBLE, &slot),
-                        None => undef_lit.clone(),
-                    };
-                    let nt_save = crate::rooting::new_target_save_for_super(&mut ctx);
-                    let construct_site = crate::expr::new_dynamic::construct_site(&mut ctx);
-                    let parent_result = ctx.block().call(
+                        lowered_args.push(undef_lit.clone());
+                    }
+                }
+                let parent_val = ctx.block().call(
+                    DOUBLE,
+                    "js_get_dynamic_parent_value",
+                    &[(crate::types::I32, &cid.to_string())],
+                );
+                let (args_ptr, args_len) = if lowered_args.is_empty() {
+                    ("null".to_string(), "0".to_string())
+                } else {
+                    let buf_reg = ctx.func.alloca_entry_array(DOUBLE, lowered_args.len());
+                    for (i, a_val) in lowered_args.iter().enumerate() {
+                        let slot = ctx
+                            .block()
+                            .gep(DOUBLE, &buf_reg, &[(I64, &format!("{}", i))]);
+                        ctx.block().store(DOUBLE, a_val, &slot);
+                    }
+                    let ptr_reg = ctx.block().next_reg();
+                    ctx.block().emit_raw(format!(
+                        "{} = getelementptr [{} x double], ptr {}, i64 0, i64 0",
+                        ptr_reg,
+                        lowered_args.len(),
+                        buf_reg
+                    ));
+                    (ptr_reg, lowered_args.len().to_string())
+                };
+                let this_box = match ctx.this_stack.last().cloned() {
+                    Some(slot) => ctx.block().load(DOUBLE, &slot),
+                    None => undef_lit.clone(),
+                };
+                let nt_save = crate::rooting::new_target_save_for_super(&mut ctx);
+                let construct_site = crate::expr::new_dynamic::construct_site(&mut ctx);
+                let parent_result = ctx.block().call(
+                    DOUBLE,
+                    "js_class_value_super_construct_site",
+                    &[
+                        (DOUBLE, &parent_val),
+                        (DOUBLE, &this_box),
+                        (crate::types::PTR, &args_ptr),
+                        (I64, &args_len),
+                        (crate::types::PTR, &construct_site),
+                    ],
+                );
+                if let Some(save) = nt_save.as_ref() {
+                    crate::rooting::new_target_restore(&mut ctx, save);
+                }
+                if let Some(this_slot) = ctx.this_stack.last().cloned() {
+                    let current_this = ctx.block().load(DOUBLE, &this_slot);
+                    let bound_this = ctx.block().call(
                         DOUBLE,
-                        "js_class_value_super_construct_site",
+                        "js_ctor_return_override",
                         &[
-                            (DOUBLE, &parent_val),
-                            (DOUBLE, &this_box),
-                            (crate::types::PTR, &args_ptr),
-                            (I64, &args_len),
-                            (crate::types::PTR, &construct_site),
+                            (DOUBLE, &current_this),
+                            (DOUBLE, &parent_result),
+                            (crate::types::I32, "0"),
                         ],
                     );
-                    if let Some(save) = nt_save.as_ref() {
-                        crate::rooting::new_target_restore(&mut ctx, save);
-                    }
-                    if let Some(this_slot) = ctx.this_stack.last().cloned() {
-                        let current_this = ctx.block().load(DOUBLE, &this_slot);
-                        let bound_this = ctx.block().call(
-                            DOUBLE,
-                            "js_ctor_return_override",
-                            &[
-                                (DOUBLE, &current_this),
-                                (DOUBLE, &parent_result),
-                                (crate::types::I32, "0"),
-                            ],
-                        );
-                        ctx.block().store(DOUBLE, &bound_this, &this_slot);
-                    }
+                    ctx.block().store(DOUBLE, &bound_this, &this_slot);
                 }
             }
 
@@ -1662,62 +1660,63 @@ pub(super) fn compile_method(
             // `Construct` such as RegExp `split`), and it skipped the base as an
             // uncallable builtin, so those got a plain object with no
             // `[[RegExpMatcher]]` / buffer / typed-array slots.
-            if builtin_parent_runtime.is_none() && local_parent_ctor.is_none() {
-                if let Some(base) = crate::lower_call::exotic_builtin_base_in_chain(&ctx, class) {
-                    let base = base.to_string();
-                    let undef_lit =
-                        crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-                    let mut forwarded: Vec<String> = Vec::with_capacity(method.params.len());
-                    for fp in &method.params {
-                        match ctx.locals.get(&fp.id).cloned() {
-                            Some(slot) => {
-                                let loaded = ctx.block().load(DOUBLE, &slot);
-                                forwarded.push(loaded);
-                            }
-                            None => forwarded.push(undef_lit.clone()),
+            if builtin_parent_runtime.is_none()
+                && local_parent_ctor.is_none()
+                && let Some(base) = crate::lower_call::exotic_builtin_base_in_chain(&ctx, class)
+            {
+                let base = base.to_string();
+                let undef_lit =
+                    crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+                let mut forwarded: Vec<String> = Vec::with_capacity(method.params.len());
+                for fp in &method.params {
+                    match ctx.locals.get(&fp.id).cloned() {
+                        Some(slot) => {
+                            let loaded = ctx.block().load(DOUBLE, &slot);
+                            forwarded.push(loaded);
                         }
+                        None => forwarded.push(undef_lit.clone()),
                     }
-                    let (args_ptr, args_len) = if forwarded.is_empty() {
-                        ("null".to_string(), "0".to_string())
-                    } else {
-                        let buf = ctx.func.alloca_entry_array(DOUBLE, forwarded.len());
-                        for (index, value) in forwarded.iter().enumerate() {
-                            let slot = ctx.block().gep(DOUBLE, &buf, &[(I64, &index.to_string())]);
-                            ctx.block().store(DOUBLE, value, &slot);
-                        }
-                        let ptr = ctx.block().next_reg();
-                        ctx.block().emit_raw(format!(
-                            "{} = getelementptr [{} x double], ptr {}, i64 0, i64 0",
-                            ptr,
-                            forwarded.len(),
-                            buf
-                        ));
-                        (ptr, forwarded.len().to_string())
-                    };
-                    let class_id = ctx
-                        .class_ids
-                        .get(&class.name)
-                        .copied()
-                        .unwrap_or(0)
-                        .to_string();
-                    let name_idx = ctx.strings.intern(&base);
-                    let entry = ctx.strings.entry(name_idx);
-                    let name_bytes = format!("@{}", entry.bytes_global);
-                    let name_len = entry.byte_len.to_string();
-                    let constructed = ctx.block().call(
-                        DOUBLE,
-                        "js_builtin_subclass_construct",
-                        &[
-                            (crate::types::I32, &class_id),
-                            (crate::types::PTR, &name_bytes),
-                            (I64, &name_len),
-                            (crate::types::PTR, &args_ptr),
-                            (I64, &args_len),
-                        ],
-                    );
-                    if let Some(this_slot) = ctx.this_stack.last().cloned() {
-                        ctx.block().store(DOUBLE, &constructed, &this_slot);
+                }
+                let (args_ptr, args_len) = if forwarded.is_empty() {
+                    ("null".to_string(), "0".to_string())
+                } else {
+                    let buf = ctx.func.alloca_entry_array(DOUBLE, forwarded.len());
+                    for (index, value) in forwarded.iter().enumerate() {
+                        let slot = ctx.block().gep(DOUBLE, &buf, &[(I64, &index.to_string())]);
+                        ctx.block().store(DOUBLE, value, &slot);
                     }
+                    let ptr = ctx.block().next_reg();
+                    ctx.block().emit_raw(format!(
+                        "{} = getelementptr [{} x double], ptr {}, i64 0, i64 0",
+                        ptr,
+                        forwarded.len(),
+                        buf
+                    ));
+                    (ptr, forwarded.len().to_string())
+                };
+                let class_id = ctx
+                    .class_ids
+                    .get(&class.name)
+                    .copied()
+                    .unwrap_or(0)
+                    .to_string();
+                let name_idx = ctx.strings.intern(&base);
+                let entry = ctx.strings.entry(name_idx);
+                let name_bytes = format!("@{}", entry.bytes_global);
+                let name_len = entry.byte_len.to_string();
+                let constructed = ctx.block().call(
+                    DOUBLE,
+                    "js_builtin_subclass_construct",
+                    &[
+                        (crate::types::I32, &class_id),
+                        (crate::types::PTR, &name_bytes),
+                        (I64, &name_len),
+                        (crate::types::PTR, &args_ptr),
+                        (I64, &args_len),
+                    ],
+                );
+                if let Some(this_slot) = ctx.this_stack.last().cloned() {
+                    ctx.block().store(DOUBLE, &constructed, &this_slot);
                 }
             }
 
@@ -1853,6 +1852,7 @@ pub(super) fn compile_method(
                 || class.native_extends.is_some()
                 || class.extends_expr.is_some(),
             family_run: None,
+            this_replaced: false,
             bind_watch: None,
         };
         ctx.inline_ctor_return.push(target.clone());
@@ -1933,11 +1933,11 @@ pub(super) fn compile_method(
         crate::verify_facts::life_measure::ctor_return(&mut ctx, &target.result_slot)?;
     }
 
-    if !ctx.block().is_terminated() {
-        if let Some(r) = ctx.sig_record_return {
-            // A completion without `return` is the absent record.
-            super::record_sig::lower_return(&mut ctx, r, None)?;
-        }
+    if !ctx.block().is_terminated()
+        && let Some(r) = ctx.sig_record_return
+    {
+        // A completion without `return` is the absent record.
+        super::record_sig::lower_return(&mut ctx, r, None)?;
     }
     if !ctx.block().is_terminated() && ctx.sig_return == Some(super::FactsRep::I32) {
         // P2: the facts prove an I32 entry never completes normally.

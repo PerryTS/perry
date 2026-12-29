@@ -99,7 +99,6 @@ crates/perry-runtime/src/child_process.rs:
   - js_child_process_spawn_detached
   - js_child_process_spawn_sync
 crates/perry-runtime/src/closure.rs:
-  - js_argon2_hash_options
   - js_await_js_promise
   - js_closure_call10
   - js_closure_call11

@@ -497,10 +497,11 @@ fn store_alloc_cell(brand: u8, len: u32, init: Init<'_>) -> *mut BufferHeader {
     let capacity = byte_len as u32;
     #[cfg(perry_gc_instruments)]
     crate::wpfacts_check::family::byte_cell_born(brand, len);
-    let ptr = match init {
+
+    match init {
         Init::Shared => {
             assert_eq!(brand, crate::gc::GC_TYPE_BUFFER_SHARED_ARRAY_BUFFER);
-            return crate::shared_sab::alloc_shared_sab_impl(capacity);
+            crate::shared_sab::alloc_shared_sab_impl(capacity)
         }
         Init::Foreign(data) => super::header::alloc_foreign(brand, data, len),
         Init::AdoptBacking(backing) => super::header::alloc_backing(brand, backing, len),
@@ -547,8 +548,7 @@ fn store_alloc_cell(brand: u8, len: u32, init: Init<'_>) -> *mut BufferHeader {
             }
             ptr
         }
-    };
-    ptr
+    }
 }
 
 #[cfg(test)]

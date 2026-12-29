@@ -127,7 +127,7 @@ impl Preds {
     }
 
     fn add(&mut self, s: NodeId, d: NodeId) {
-        if self.len % Self::BLOCK == 0 {
+        if self.len.is_multiple_of(Self::BLOCK) {
             self.edges.push(Vec::with_capacity(Self::BLOCK as usize));
         }
         self.len += 1;
@@ -197,6 +197,10 @@ pub(crate) fn solve(m: &mut Model, copies: &crate::copies::Copies) {
                         f(src, *dst)
                     }
                     Cons::Guard { from, dst, .. } if filters => f(*from, *dst),
+                    Cons::Meet { arg, part, dst } if filters => {
+                        f(*arg, *dst);
+                        f(*part, *dst)
+                    }
                     _ => {}
                 }
             }

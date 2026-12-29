@@ -400,7 +400,6 @@ pub(super) fn compile_typed_i32_closure(
 /// `closure_captures` field on `FnCtx` carries the LocalId → capture
 /// index map; `current_closure_ptr` carries the closure pointer SSA
 /// value name.
-#[allow(clippy::too_many_arguments)]
 /// The [`ReturnedCapture`](crate::fn_info::ReturnedCapture) of a closure body
 /// that is exactly `return <captured binding>`, decided from the maps the
 /// body's own `LocalGet` lowering reads (`expr/literals_vars.rs`): an unboxed
@@ -727,7 +726,7 @@ pub(super) fn compile_closure(
     crate::verify_facts::raw_body_entry(lf, func_id);
     // The caller of a versioned loop's callback keeps raw handles and relies on
     // the signal its inline arms give before any runtime call.
-    let _cold = (!versioned_loop_callback).then(|| crate::verify_facts::cold_body(func_id));
+    let _cold = (!versioned_loop_callback).then(|| crate::verify_facts::cold_body(lf, func_id));
 
     let versioned_loop_deopt_context = versioned_loop_callback.then(|| {
         let scratch_param = params
@@ -1089,13 +1088,13 @@ pub(super) fn compile_closure(
         &facts_int32_lets,
     );
     crate::collectors::bigint64_locals::refine(&mut native_facts, body, &[], &cross_module.wpfacts);
-    if !versioned_loop_callback {
-        if let Some(callback_shapes) = cross_module.array_callback_shapes.get(&func_id) {
-            native_facts
-                .shape_stability
-                .shape_proven_ptr_locals
-                .extend(callback_shapes.clone());
-        }
+    if !versioned_loop_callback
+        && let Some(callback_shapes) = cross_module.array_callback_shapes.get(&func_id)
+    {
+        native_facts
+            .shape_stability
+            .shape_proven_ptr_locals
+            .extend(callback_shapes.clone());
     }
     // Closed World 5d: the most fixed type of every body local, by
     // construction under this body's entry proofs (none for a generic
@@ -1225,8 +1224,7 @@ pub(super) fn compile_closure(
             &cross_module.scope_map,
             &cross_module.target_triple,
         )
-    } else if crate::expr::box_capture_entry_cells_enabled()
-        && !is_async
+    } else if !is_async
         // Match the repsel context gate: generator wrappers and CPS async-step
         // closures route locals through shared cells, and their entry blocks
         // have re-entry semantics this cache has not been audited against.
@@ -1284,7 +1282,6 @@ pub(super) fn compile_closure(
     // are loaded and stored per use through the base. A group that cache
     // already roots reuses that root.
     let scope_capture_bases = if !trusted_box_captures
-        && crate::expr::box_capture_entry_cells_enabled()
         && !is_async
         && !cross_module.local_generator_funcs.contains(&func_id)
         && !cross_module.async_step_closures.contains(&func_id)
@@ -2043,23 +2040,21 @@ pub(super) fn compile_closure(
             sig_body.is_some(),
         );
     }
-    if !trusted_box_captures {
-        if let Some(kind) = typed_public_trampoline {
-            let capture_reps = cross_module
-                .typed_closure_capture_reps
-                .get(&func_id)
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
-            emit_public_typed_closure_trampoline(
-                llmod,
-                func_id,
-                closure_expr,
-                module_prefix,
-                &llvm_name,
-                kind,
-                capture_reps,
-            )?;
-        }
+    if !trusted_box_captures && let Some(kind) = typed_public_trampoline {
+        let capture_reps = cross_module
+            .typed_closure_capture_reps
+            .get(&func_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        emit_public_typed_closure_trampoline(
+            llmod,
+            func_id,
+            closure_expr,
+            module_prefix,
+            &llvm_name,
+            kind,
+            capture_reps,
+        )?;
     }
     Ok(())
 }

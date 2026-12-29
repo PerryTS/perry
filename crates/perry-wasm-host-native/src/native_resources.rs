@@ -53,6 +53,11 @@ fn complete(result: Option<Result<Extern, WasmHostError>>, error: *mut *mut c_ch
         }
     }
 }
+/// Create a memory in the current generation: an external ticket, or null with
+/// the reason in `error`.
+///
+/// # Safety
+/// `error` is null or writable for one pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_wasm_host_memory_new_v2(
     limits: LimitsV2,
@@ -74,6 +79,12 @@ pub unsafe extern "C" fn perry_wasm_host_memory_new_v2(
         error,
     )
 }
+/// Create a table filled with `value`: an external ticket, or null with the
+/// reason in `error`.
+///
+/// # Safety
+/// If `value.kind` is 5 (funcref) and `value.bits` is not 0, the bits are a live
+/// external ticket. `error` is null or writable for one pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_wasm_host_table_new_v2(
     limits: LimitsV2,
@@ -114,6 +125,12 @@ pub unsafe extern "C" fn perry_wasm_host_table_new_v2(
         error,
     )
 }
+/// Create a global that holds `value`: an external ticket, or null with the
+/// reason in `error`.
+///
+/// # Safety
+/// If `value.kind` is 5 (funcref) and `value.bits` is not 0, the bits are a live
+/// external ticket. `error` is null or writable for one pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_wasm_host_global_new_v2(
     value: ValueV2,
@@ -142,6 +159,10 @@ pub unsafe extern "C" fn perry_wasm_host_global_new_v2(
     )
 }
 /// Return family2 Memory/3 Table/4 Global, exact actual type and limits.
+///
+/// # Safety
+/// `handle` is null or a live external ticket of this thread. `family`,
+/// `value_type` and `limits` are each null or writable for one value.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_wasm_host_resource_info_v2(
     handle: *mut c_void,
@@ -207,6 +228,13 @@ pub unsafe extern "C" fn perry_wasm_host_resource_info_v2(
     })
     .unwrap_or(0)
 }
+/// Write the value kinds of a function's parameters and results. With both
+/// buffers null it writes the two lengths alone.
+///
+/// # Safety
+/// `handle` is null or a live external ticket of this thread. `param_len` and
+/// `result_len` are each null or writable for one value. `params` and `results`
+/// are each null or writable for as many bytes as their capacity says.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_wasm_host_function_signature_v2(
     handle: *mut c_void,
@@ -251,6 +279,12 @@ pub unsafe extern "C" fn perry_wasm_host_function_signature_v2(
 }
 /// op0 Global.get,1 Global.set,2 Table.get,3 Table.set,4 Table.grow,
 /// 5 Memory.grow. Returned funcref tickets transfer only on successful return.
+///
+/// # Safety
+/// `handle` is null or a live external ticket of this thread. `out` is null or
+/// writable for one value, `error` null or writable for one pointer. For the
+/// operations that store (1, 3, 4), if `value.kind` is 5 (funcref) and
+/// `value.bits` is not 0, the bits are a live external ticket.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_wasm_host_resource_op_v2(
     handle: *mut c_void,
@@ -340,6 +374,12 @@ struct Lease {
     _lease: wasmi::NativeMemoryLease,
     generation: host_runtime::Gen,
 }
+/// Pin the current allocation of a memory. The caller gives `out.lease` back to
+/// `perry_wasm_host_memory_lease_drop_v2`.
+///
+/// # Safety
+/// `handle` is null or a live external ticket of this thread. `out` is null or
+/// writable for one record.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_wasm_host_memory_lease_v2(
     handle: *mut c_void,
@@ -373,6 +413,11 @@ pub unsafe extern "C" fn perry_wasm_host_memory_lease_v2(
     })
     .unwrap_or(0)
 }
+/// Release a lease; its `data` pointer is dead from here on.
+///
+/// # Safety
+/// `lease` is null or the `lease` of a `MemoryLeaseV2` of this thread that was
+/// not dropped yet, and nobody reads the memory through its `data` any more.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_wasm_host_memory_lease_drop_v2(lease: *mut c_void) {
     if lease.is_null() {

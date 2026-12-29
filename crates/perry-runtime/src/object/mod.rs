@@ -106,8 +106,9 @@ pub(crate) mod assert;
 mod bigint_dispatch;
 pub(crate) mod buffer_dispatch;
 mod class_accessor_guard;
+pub(crate) mod class_changes;
 mod class_constructors;
-mod class_env;
+pub(crate) mod class_env;
 mod class_gc_roots;
 mod class_handles;
 pub mod class_image;
@@ -194,6 +195,7 @@ pub(crate) use global_this::{
 #[path = "runtime_layouts/builtin_chain_image.rs"]
 pub(crate) mod builtin_chain_image;
 mod builtin_method;
+pub(crate) use builtin_method::call_enters;
 pub(crate) mod builtin_namespace;
 pub mod builtin_proto;
 pub(crate) mod builtin_proto_entries;
@@ -296,6 +298,7 @@ pub(crate) use native_module_registry::{
 mod literal_constructor;
 mod native_module_stream;
 pub(crate) mod native_this_alias;
+pub(crate) mod node_http_plain_fields;
 pub(crate) mod node_http_prototypes;
 mod node_http_server;
 mod object_literal_ops;
@@ -887,6 +890,10 @@ impl ObjectHotTables {
 /// on the next lookup. Below this threshold, the linear scan is
 /// faster than the hash overhead (memory access, cache footprint).
 const KEYS_INDEX_THRESHOLD: u32 = 32;
+
+/// From this many keys on, a lookup that only consults the index builds it: a
+/// scan per key takes quadratic time.
+const KEYS_INDEX_BUILD_THRESHOLD: u32 = 1024;
 
 pub(crate) mod key_owner;
 #[path = "keys_lookup.rs"]

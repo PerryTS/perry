@@ -38,6 +38,7 @@
 //! The id route (`super::dispatch`'s maps) stays as it is until each binding
 //! converts; [`owns`] is the transitional fork.
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::net::SocketAddr;
@@ -535,16 +536,14 @@ pub unsafe fn tcp_listen(
     link: OwnerLink,
     addr: SocketAddr,
     backlog: u32,
-    reuse_port: bool,
+    options: impl Into<BindOptions>,
     nodelay: bool,
 ) -> NetResult<SocketAddr> {
+    let options = options.into();
     let (c, _) = bind(core, link, "listen")?;
     idle_or(c, "listen")?;
     with_driver(|driver| {
-        let opts = listen_opts(backlog, reuse_port, nodelay);
-        let handle = driver
-            .tcp_listen(addr, &opts)
-            .map_err(|e| map_error(e, "listen"))?;
+        let handle = open_listener(driver, addr, backlog, options, nodelay)?;
         let local = driver.local_addr(handle).unwrap_or(addr);
         let mut entry = Entry::new(handle, c.route, true);
         entry.local = Some(local);
@@ -563,12 +562,13 @@ pub(crate) unsafe fn cluster_listen(
     addr: SocketAddr,
     explicit_host: bool,
     backlog: u32,
+    ipv6_only: bool,
 ) -> NetResult<crate::cluster_sched::indexed::Registration> {
     let (c, name) = bind(core, link, "listen")?;
     idle_or(c, "listen")?;
     use crate::cluster_sched::indexed::ListenerDescriptor;
     let (registration, descriptor, local) =
-        crate::cluster_sched::indexed::Registration::open(addr, explicit_host, backlog)
+        crate::cluster_sched::indexed::Registration::open(addr, explicit_host, backlog, ipv6_only)
             .map_err(|e| errors::from_os(e.raw_os_error().unwrap_or(libc::EIO), "listen"))?;
     let result = with_driver(|driver| {
         let (detached, rr) = match descriptor {
@@ -1053,12 +1053,32 @@ pub unsafe fn read_stop(core: *mut TransportCore, link: OwnerLink) -> NetResult<
 ///
 /// # Safety
 /// See [`bind`].
-pub unsafe fn write(
+pub unsafe fn write<'a>(
     core: *mut TransportCore,
     link: OwnerLink,
-    bytes: Vec<u8>,
+    bytes: impl Into<Cow<'a, [u8]>>,
     user: u64,
 ) -> NetResult<usize> {
+    // SAFETY: the caller's.
+    unsafe { write_two(core, link, &[], bytes, user) }
+}
+
+/// [`write`] of `head` and `bytes` behind it as one write. Borrowed bytes are
+/// copied only when the kernel does not take them at once.
+///
+/// # Safety
+/// See [`bind`].
+pub unsafe fn write_two<'a>(
+    core: *mut TransportCore,
+    link: OwnerLink,
+    head: &'a [u8],
+    bytes: impl Into<Cow<'a, [u8]>>,
+    user: u64,
+) -> NetResult<usize> {
+    let bytes = write_queue::Bytes {
+        head,
+        body: bytes.into(),
+    };
     let (c, name) = bind(core, link, "write")?;
     with_driver(|driver| unsafe {
         let queued = accept_write(driver, c, name, link, bytes, user);
@@ -1096,20 +1116,20 @@ pub unsafe fn shutdown(core: *mut TransportCore, link: OwnerLink, user: u64) -> 
 pub unsafe fn close(core: *mut TransportCore, link: OwnerLink) -> NetResult<bool> {
     let (c, name) = bind(core, link, "close")?;
     with_driver(|driver| {
-        if let Some(timer) = c.deadline.take() {
-            if driver.close(timer, name.token(OP_TIMER)).is_err() {
-                release(link);
-            }
+        if let Some(timer) = c.deadline.take()
+            && driver.close(timer, name.token(OP_TIMER)).is_err()
+        {
+            release(link);
         }
         let plan = c.plan.take();
         if let Some(op) = plan.as_ref().and_then(|plan| plan.op) {
             // Its terminal (`Cancelled`) result carries the resolve's ref.
             driver.cancel(op);
         }
-        if let Some(timer) = plan.as_ref().and_then(|plan| plan.timer) {
-            if driver.close(timer, name.token(OP_ATTEMPT)).is_err() {
-                release(link);
-            }
+        if let Some(timer) = plan.as_ref().and_then(|plan| plan.timer)
+            && driver.close(timer, name.token(OP_ATTEMPT)).is_err()
+        {
+            release(link);
         }
         c.backlog = Backlog::default();
         let Some(mut entry) = c.entry.take() else {
@@ -1331,11 +1351,11 @@ pub unsafe fn deadline_park(core: *mut TransportCore, link: OwnerLink) -> NetRes
         return Ok(());
     };
     with_driver(|driver| {
-        if let Some(at) = driver.now().checked_add(PARK_AHEAD) {
-            if driver.timer_reset(timer, at) {
-                census::note_timer_park();
-                return Ok(());
-            }
+        if let Some(at) = driver.now().checked_add(PARK_AHEAD)
+            && driver.timer_reset(timer, at)
+        {
+            census::note_timer_park();
+            return Ok(());
         }
         c.deadline = None;
         census::note_submit(OP_TIMER);
@@ -1383,7 +1403,7 @@ unsafe fn accept_write(
     c: &mut TransportCore,
     name: Name,
     link: OwnerLink,
-    bytes: Vec<u8>,
+    bytes: write_queue::Bytes<'_>,
     user: u64,
 ) -> NetResult<usize> {
     let retrying = c.plan.as_ref().is_some_and(|p| p.retrying);
@@ -1415,7 +1435,7 @@ unsafe fn accept_write(
                 if c.backlog.shutdown.is_some() {
                     return Err(bad("write"));
                 }
-                c.backlog.push(bytes, user);
+                c.backlog.push(bytes.into_rest(0), user);
             }
         }
         // Resolving, or between two attempts of a plan.
@@ -1423,7 +1443,7 @@ unsafe fn accept_write(
             if c.backlog.shutdown.is_some() {
                 return Err(bad("write"));
             }
-            c.backlog.push(bytes, user);
+            c.backlog.push(bytes.into_rest(0), user);
         }
         _ => return Err(not_found("write")),
     }
@@ -1479,6 +1499,10 @@ unsafe fn flush(
         }
         let bytes = std::mem::take(&mut backlog.bytes);
         let mut writes = std::mem::take(&mut backlog.writes);
+        let bytes = write_queue::Bytes {
+            head: &[],
+            body: bytes.into(),
+        };
         let submitted = write_queue::submit_bytes_eager(driver, name, entry, bytes).and_then(
             |eager| match eager {
                 Eager::Whole => Ok((usize::MAX, unsafe {
@@ -1518,19 +1542,19 @@ unsafe fn flush(
     {
         return None;
     }
-    if failure.is_none() {
-        if let Some(user) = backlog.shutdown.take() {
-            match write_queue::submit_shutdown(driver, name, entry, user) {
-                // A Windows pipe drain is a job, not a handle operation: it
-                // holds its own ref until its terminal result.
-                Ok(true) => hold(link),
-                Ok(false) => {}
-                Err(e) => {
-                    failure = Some(Failure {
-                        error: map_error(e, "shutdown"),
-                        users: vec![user],
-                    })
-                }
+    if failure.is_none()
+        && let Some(user) = backlog.shutdown.take()
+    {
+        match write_queue::submit_shutdown(driver, name, entry, user) {
+            // A Windows pipe drain is a job, not a handle operation: it
+            // holds its own ref until its terminal result.
+            Ok(true) => hold(link),
+            Ok(false) => {}
+            Err(e) => {
+                failure = Some(Failure {
+                    error: map_error(e, "shutdown"),
+                    users: vec![user],
+                })
             }
         }
     }
@@ -2012,13 +2036,12 @@ unsafe fn dispatch_stream(
                     route,
                     cell: link.0,
                 };
-                if let Some(entry) = c.entry.as_mut() {
-                    if entry.pipe_eof_timer.is_some() {
-                        let created =
-                            with_driver(|driver| windows_pipe::arm_eof(driver, name, entry));
-                        if matches!(created, Some(Ok(true))) {
-                            hold(link);
-                        }
+                if let Some(entry) = c.entry.as_mut()
+                    && entry.pipe_eof_timer.is_some()
+                {
+                    let created = with_driver(|driver| windows_pipe::arm_eof(driver, name, entry));
+                    if matches!(created, Some(Ok(true))) {
+                        hold(link);
                     }
                 }
             }
@@ -2178,11 +2201,12 @@ unsafe fn report_failed_write(link: OwnerLink, handle: Option<Handle>) -> bool {
 /// # Safety
 /// The parked EOF's ref pins `link`'s cell.
 pub(super) unsafe fn deliver_parked_eof(link: OwnerLink, handle: Option<Handle>) {
-    if !TEARDOWN.with(Cell::get) && np::link_event_owner(link).is_some() {
-        if let Some(c) = current(link, handle) {
-            let route = c.route;
-            sink::emit(route, NetCompletion::eof(link.0 as i64).linked());
-        }
+    if !TEARDOWN.with(Cell::get)
+        && np::link_event_owner(link).is_some()
+        && let Some(c) = current(link, handle)
+    {
+        let route = c.route;
+        sink::emit(route, NetCompletion::eof(link.0 as i64).linked());
     }
     release(link);
 }

@@ -91,10 +91,10 @@ fn collect(
                     "{name}: metadata projection needs a nondefault fact"
                 ));
             }
-            if let Some(previous) = declarations.insert(name.clone(), fields.clone()) {
-                if previous != fields {
-                    return Err(format!("{name}: shared projection has conflicting facts"));
-                }
+            if let Some(previous) = declarations.insert(name.clone(), fields.clone())
+                && previous != fields
+            {
+                return Err(format!("{name}: shared projection has conflicting facts"));
             }
         }
     }

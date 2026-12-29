@@ -25,24 +25,23 @@ pub(super) fn propagate_enum_reexports(
                     )),
                     _ => None,
                 };
-                if let Some((source, re_export_names)) = source_str {
-                    if let Some((resolved_source, _)) =
-                        resolve_import_with_context(source, path, &ctx)
-                    {
-                        let source_path_str = resolved_source.to_string_lossy().to_string();
-                        for ((src_path, enum_name), members) in exported_enums.iter() {
-                            if src_path == &source_path_str {
-                                let (propagate, exported_name) = match re_export_names {
-                                    Some((imported, exported)) => {
-                                        (enum_name == imported, exported.to_string())
-                                    }
-                                    None => (true, enum_name.clone()),
-                                };
-                                if propagate {
-                                    let key = (path_str.clone(), exported_name);
-                                    if !exported_enums.contains_key(&key) {
-                                        new_enum_entries.push((key, members.clone()));
-                                    }
+                if let Some((source, re_export_names)) = source_str
+                    && let Some((resolved_source, _)) =
+                        resolve_import_with_context(source, path, ctx)
+                {
+                    let source_path_str = resolved_source.to_string_lossy().to_string();
+                    for ((src_path, enum_name), members) in exported_enums.iter() {
+                        if src_path == &source_path_str {
+                            let (propagate, exported_name) = match re_export_names {
+                                Some((imported, exported)) => {
+                                    (enum_name == imported, exported.to_string())
+                                }
+                                None => (true, enum_name.clone()),
+                            };
+                            if propagate {
+                                let key = (path_str.clone(), exported_name);
+                                if !exported_enums.contains_key(&key) {
+                                    new_enum_entries.push((key, members.clone()));
                                 }
                             }
                         }
@@ -163,7 +162,7 @@ pub(super) fn resolve_imported_type_aliases(ctx: &mut CompilationContext) {
                 let Some((source, names)) = re_export else {
                     continue;
                 };
-                let Some((resolved_source, _)) = resolve_import_with_context(source, path, &ctx)
+                let Some((resolved_source, _)) = resolve_import_with_context(source, path, ctx)
                 else {
                     continue;
                 };

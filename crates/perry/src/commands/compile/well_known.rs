@@ -91,9 +91,8 @@ pub struct WellKnownBinding {
     /// carries no npm provenance pin.
     pub node_builtin: bool,
     /// When set, this row is an **alias** for another binding (a
-    /// package subpath like `mysql2/promise`, or a bare-name alias like
-    /// `fetch` → `node-fetch`) and shares that binding's provenance
-    /// instead of carrying its own pin.
+    /// platform package like `@parcel/watcher-darwin-arm64`) and shares that
+    /// binding's provenance instead of carrying its own pin.
     pub alias_of: Option<String>,
     /// How faithful this wrapper is to the npm package's public API.
     /// Governs whether auto-preference over an on-disk `node_modules`
@@ -446,7 +445,8 @@ mod tests {
     /// stay `Partial` and are never silently treated as complete drop-ins.
     #[test]
     fn shipped_subset_bindings_are_partial() {
-        for name in ["@parcel/watcher"] {
+        {
+            let name = "@parcel/watcher";
             let b = lookup_well_known(name).unwrap_or_else(|| panic!("{name} registered"));
             assert_eq!(
                 b.compat,

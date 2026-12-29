@@ -9,7 +9,6 @@ use super::*;
 /// no `this` parameter. Mostly identical to `compile_function` but
 /// the LLVM symbol name is scoped by module, class id, class name, and
 /// method name instead of `perry_fn_<modprefix>__<name>`.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::codegen) fn compile_static_method(
     llmod: &mut LlModule,
     class: &perry_hir::Class,
@@ -57,7 +56,7 @@ pub(in crate::codegen) fn compile_static_method(
     if !generator_owner {
         llmod.add_raw_global(format!(
             "{class_value_slot} = private {}global double 0.0, align 8",
-            if llmod.program_has_worker {
+            if llmod.slots_per_agent() {
                 "thread_local "
             } else {
                 ""
@@ -93,7 +92,7 @@ pub(in crate::codegen) fn compile_static_method(
     let _ = lf.create_block("entry");
     let _verify_body = crate::verify_facts::body_scope(&lf.name);
     crate::verify_facts::raw_body_entry(lf, f.id);
-    let _cold = crate::verify_facts::cold_body(f.id);
+    let _cold = crate::verify_facts::cold_body(lf, f.id);
 
     let current_closure_slot = if generator_owner {
         lf.reserve_shadow_slot().map(|idx| {

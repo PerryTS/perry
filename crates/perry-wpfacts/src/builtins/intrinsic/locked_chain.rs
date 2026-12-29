@@ -25,6 +25,12 @@ pub(crate) fn object_proto_lacks(name: &str) -> bool {
     members::member(members::Family::Object, name).is_none()
 }
 
+/// Is a builtin object of kind `what` born with a null [[Prototype]] (a
+/// match's `groups`, a null-prototype realm record)?
+pub(crate) fn born_without_proto(what: &str) -> bool {
+    members::bobj_family(what) == Family::Box && members::box_chain(what) == members::BoxChain::Null
+}
+
 /// OHOP: `%Object.prototype%`'s intrinsic description holds `name` as a
 /// method (`hasOwnProperty`, `toString`, ...; `constructor` and the
 /// `__proto__` accessor are none): `derive::object_proto_member`.
@@ -211,16 +217,15 @@ pub(crate) fn locked_chain_defines(m: &Model, t: Tok, a: Atom) -> bool {
     // A RegExp, a Date, a Map/Set/String iterator: the locked prototype
     // (`members::image_locked_prototype`) defines `a` when its declaration
     // holds it (a locked absent key is final too, and defines nothing).
-    if let TokKind::Obj(tm, _) = m.toks[t as usize] {
-        if let TmplKind::BObj { what, .. } = m.tmpls[tm as usize].kind {
-            if let Some((holder, _)) = members::image_locked_prototype(what) {
-                return m.declarations.named(holder, m).is_some_and(|h| {
-                    m.declarations
-                        .property(h, &m.atoms[a as usize], m)
-                        .is_some()
-                });
-            }
-        }
+    if let TokKind::Obj(tm, _) = m.toks[t as usize]
+        && let TmplKind::BObj { what, .. } = m.tmpls[tm as usize].kind
+        && let Some((holder, _)) = members::image_locked_prototype(what)
+    {
+        return m.declarations.named(holder, m).is_some_and(|h| {
+            m.declarations
+                .property(h, &m.atoms[a as usize], m)
+                .is_some()
+        });
     }
     lock_family(m, t).is_some_and(|f| members::member(f, &m.atoms[a as usize]).is_some())
 }

@@ -379,7 +379,7 @@ pub(super) unsafe fn try_emit(
     {
         return false;
     }
-    let elements = crate::array::array_elements_ptr(arr as *const crate::ArrayHeader).cast::<u64>();
+    let elements = crate::array::array_elements_ptr(arr).cast::<u64>();
     let Some(first) = record(*elements) else {
         return false;
     };

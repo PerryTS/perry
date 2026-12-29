@@ -18,7 +18,12 @@ sha2 = "0.11"
 perry-codec.workspace = true
 ed25519-dalek = "3.0"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
 [dev-dependencies]
+# These tests link the runtime without a compiled program.
+perry-runtime = { workspace = true, features = ["test-layout-descriptors"] }
 tempfile.workspace = true
 
 # Detached spawn (the only thing this crate used libc for) now routes

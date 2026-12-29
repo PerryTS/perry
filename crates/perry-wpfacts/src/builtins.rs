@@ -52,10 +52,6 @@ pub(crate) mod regex_tail;
 pub(crate) mod string_methods;
 pub(crate) mod typed_array_methods;
 mod undeclared;
-#[cfg(test)]
-pub(crate) mod effects_for_tests {
-    pub(crate) use super::effects::{interpretable, run_native};
-}
 
 pub(crate) use accessor_lookup::{
     annexb_lookup, annexb_lookup_prim, is_realm_accessor, lookup_native_descriptor,
@@ -67,7 +63,8 @@ pub use call_effects::dynamic_code::{
 };
 pub(crate) use call_effects::dynamic_code::{
     drain_ns_pair_replay, dynamic_function, dynamic_function_ctor, function_ctor_call,
-    function_ctor_runs_code, indirect_eval, interp_replaced_pair_call,
+    function_ctor_runs_code, indirect_eval, interp_replaced_pair_call, runs_source_text,
+    source_text_site, vm_native,
 };
 pub(crate) use call_effects::host_events::{
     WorkerSite, dynamic_module_raise, host_report_readers, is_worker_constructor, worker_construct,
@@ -89,7 +86,7 @@ use call_effects::site_births::{
 };
 use call_effects::unknown::{
     Recv, implicit_args, unknown_method, unknown_method_at, unknown_method_proto,
-    unknown_ns_method, unknown_prim_method,
+    unknown_method_reason, unknown_ns_method, unknown_prim_method,
 };
 pub(crate) use collections::construct_into;
 pub(crate) use collections::name_fold_own;
@@ -102,6 +99,7 @@ pub(crate) use constructors::{
 };
 pub(crate) use effects::strkey_set;
 pub(crate) use effects::{DeclaredArm, internal_atom};
+pub(crate) use effects::{callback_channel, holds_pool_natives, reaches_pool, realm_reaches_pools};
 pub(crate) use effects::{
     construct_layout, declared_initializer, declared_member, declared_member_receiver,
     declared_proto_getter, declared_proto_method, declared_receiver_method, declared_static,
@@ -116,9 +114,9 @@ pub(crate) use intrinsic::family::{NativeFamily, declared_box, declared_family, 
 #[cfg(test)]
 pub(crate) use intrinsic::locked_chain::lock_key;
 pub(crate) use intrinsic::locked_chain::{
-    chain_holder, family_chain_lacks, function_chain_lacks, locked_chain_defines,
-    locked_chain_read, native_chain, native_locked, object_chain_locked, object_final_read,
-    object_proto_lacks, object_proto_method, proto_read_final, url_attribute,
+    born_without_proto, chain_holder, family_chain_lacks, function_chain_lacks,
+    locked_chain_defines, locked_chain_read, native_chain, native_locked, object_chain_locked,
+    object_final_read, object_proto_lacks, object_proto_method, proto_read_final, url_attribute,
 };
 pub(crate) use intrinsic::member_native::{anyfall, canonical_native, native_model};
 use intrinsic::member_native::{
@@ -150,7 +148,7 @@ pub(crate) use methods::{accessor_callable, accessor_receiver, annexb_define, pr
 use namespace_calls::dispatch::error_tok;
 pub(crate) use namespace_calls::dispatch::is_extensible_ops;
 pub use namespace_calls::dispatch::{
-    MODULE_INSTANCE_REQUIRE, call_builtin_ns, module_instance_require,
+    MODULE_INSTANCE_REQUIRE, call_builtin_ns, call_builtin_tok, module_instance_require,
 };
 pub(crate) use namespace_calls::host_calls::ns_is_ordinary;
 use namespace_calls::host_calls::{console_args, host_call, stream_write};
@@ -217,7 +215,8 @@ use proto_chain::enumeration::is_site_builtin;
 pub(crate) use proto_chain::enumeration::{
     array_chain, builtin_proto_value, enum_error, enum_free_buffer, enum_free_fn,
     enum_free_instance, enum_free_link_obj, enum_free_ns, enum_free_proto_ns, enum_free_seed,
-    enum_top_written, enum_top_written_any, given_chain, global_enumerable_keys, ordinary_box,
+    enum_top_written, enum_top_written_any, error_kind_proto_values, given_chain,
+    global_enumerable_keys, ordinary_box,
 };
 use proto_chain::family_any::any_written;
 pub(crate) use proto_chain::family_any::chain_written_only;
@@ -229,9 +228,10 @@ pub(crate) use proto_chain::links::{
 };
 pub(crate) use proto_chain::own_props::{
     bobj_may_be_array, error_own_props_are_stores, is_collection, iterates_indices,
-    ns_may_be_array, own_values_filled, realm_born_without_own_props, realm_declares_own_props,
-    realm_function_own_props_unenumerable, realm_object_own_props_unenumerable,
-    realm_own_props_unenumerable, wrapper_may_wrap_string, wrapper_own_props_are_stores,
+    iterator_born_without_own_props, ns_may_be_array, own_values_filled,
+    realm_born_without_own_props, realm_declares_own_props, realm_function_own_props_unenumerable,
+    realm_object_own_props_unenumerable, realm_own_props_unenumerable, wrapper_may_wrap_string,
+    wrapper_own_props_are_stores,
 };
 use proto_chain::seeds::seed_family;
 pub(crate) use proto_chain::seeds::{
@@ -284,4 +284,8 @@ pub(crate) fn ns_prim_member(ns: BuiltinNs, name: &str) -> bool {
         members::ns_member(ns, name),
         Some(Some(members::Mem::Prim(_)))
     )
+}
+#[cfg(test)]
+pub(crate) mod effects_for_tests {
+    pub(crate) use super::effects::{interpretable, run_native};
 }

@@ -65,7 +65,7 @@ fn for_in_over_a_json_subject_keeps_every_key() {
         "const o: any = {}; o.a = new A(); o.b = new B(); m.set(o); m.set(JSON.parse(process.argv[2]));",
         BODY,
     ));
-    assert!(read_classes(&pf, "p").contains(&"B".to_string()));
+    assert!(read_classes(&pf, "p").iter().any(|i| i == "B"));
 }
 
 #[test]
@@ -85,7 +85,7 @@ fn for_in_over_a_subject_written_under_an_unknown_key_keeps_every_key() {
         "const o: any = {}; o.a = new A(); o[process.argv[2]] = new B(); m.set(o);",
         BODY,
     ));
-    assert!(read_classes(&pf, "p").contains(&"B".to_string()));
+    assert!(read_classes(&pf, "p").iter().any(|i| i == "B"));
 }
 
 #[test]
@@ -94,7 +94,7 @@ fn for_in_whose_body_reassigns_its_key_keeps_its_stores() {
         "const o: any = {}; o.a = new A(); o.b = new B(); m.set(o);",
         "const n = v[k]; k = \"a\"; this[k] = n;",
     ));
-    assert!(read_classes(&pf, "p").contains(&"B".to_string()));
+    assert!(read_classes(&pf, "p").iter().any(|i| i == "B"));
 }
 
 /// `for (k in undefined)` and `for (k in null)` run no iteration (14.7.5.6

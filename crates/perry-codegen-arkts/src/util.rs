@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 // ----- helpers -----
@@ -312,8 +311,8 @@ pub(crate) fn sanitize_for_block_comment(s: &str) -> String {
 ///   1. drainToast loop → promptAction.showToast({message})
 ///   2. drainTextUpdate loop → this.applyTextUpdate(id, value)
 ///   3. drainVisibilityUpdate loop → this.applyVisibilityUpdate(id, hidden)  [v3.5]
-/// `invokeCallback` itself is emitted by the caller because it varies
-/// (callN with N-arg widgets, plus ArkUI's per-widget onChange shape).
+///      `invokeCallback` itself is emitted by the caller because it varies
+///      (callN with N-arg widgets, plus ArkUI's per-widget onChange shape).
 pub(crate) fn drain_loop_body() -> String {
     "let __t = perryEntry.drainToast();\n    \
      while (__t !== undefined) { \
@@ -354,13 +353,12 @@ pub(crate) fn stack_axis_align_enum(
     if let Expr::NativeMethodCall {
         module: m, method, ..
     } = init
+        && m == "perry/ui"
     {
-        if m == "perry/ui" {
-            return match method.as_str() {
-                "HStack" => "VerticalAlign",
-                _ => "HorizontalAlign",
-            };
-        }
+        return match method.as_str() {
+            "HStack" => "VerticalAlign",
+            _ => "HorizontalAlign",
+        };
     }
     "HorizontalAlign"
 }

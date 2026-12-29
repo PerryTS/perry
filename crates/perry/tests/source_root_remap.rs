@@ -1,4 +1,4 @@
-//! Regression test: `--source-root` / `PERRY_SOURCE_ROOT` bakes module paths
+//! Regression test: `--source-root` bakes module paths
 //! relative to a root instead of the build directory.
 //!
 //! A module under the root sees `<root>/a/b.js` as `<target>/a/b.js` in
@@ -109,16 +109,18 @@ fn source_root_rebases_baked_paths_onto_slash() {
 }
 
 #[test]
-fn source_root_target_and_env_vars() {
+fn source_root_target_replaces_the_root() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let (project, entry) = write_project(tmp.path());
     let stdout = compile_and_run(
         &entry,
-        &[],
         &[
-            ("PERRY_SOURCE_ROOT", project.to_str().unwrap()),
-            ("PERRY_SOURCE_ROOT_TARGET", "/app"),
+            "--source-root",
+            project.to_str().unwrap(),
+            "--source-root-target",
+            "/app",
         ],
+        &[],
     );
     assert_eq!(stdout, expected("/app"));
 }

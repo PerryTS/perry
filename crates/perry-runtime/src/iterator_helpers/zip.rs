@@ -190,11 +190,10 @@ pub(super) unsafe extern "C" fn zip_thunk(
             }
             push(&padding, value);
         }
-        if using {
-            if let Err(caught) = catch_thrown(|| super::close_normal(padding_iter.get_nanbox_f64()))
-            {
-                close_and_rethrow(iters.get_nanbox_f64(), None, caught);
-            }
+        if using
+            && let Err(caught) = catch_thrown(|| super::close_normal(padding_iter.get_nanbox_f64()))
+        {
+            close_and_rethrow(iters.get_nanbox_f64(), None, caught);
         }
     }
     new_zip(

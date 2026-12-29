@@ -4,9 +4,9 @@
 The realm dumper (`scripts/test/realm_dump.ts`) reflects over `globalThis`, which
 makes its own realm reach R top: compiled plainly it always carries the full
 image. Two modes compare its canonical descriptor graph with checked-in
-references in `realm-dumps/`, byte for byte:
+references in `tests/fixtures/realm/`, byte for byte:
 
-* R-restricted, per witness program (`realm-dumps/programs/<p>.ts`): the
+* R-restricted, per witness program (`tests/fixtures/realm/programs/<p>.ts`): the
   witness is compiled with `PERRY_REALM_REACH=1` and its R must equal the
   checked-in `<p>.names.json`. The dumper is then compiled with the test-only
   compiler-driver input `PERRY_REALM_REACH_NAMES=<p>.names.json`, which sets
@@ -48,7 +48,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import realm_dump  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-REFS = ROOT / "realm-dumps"
+REFS = ROOT / "tests/fixtures/realm"
 DUMPER = ROOT / "scripts/test" / "realm_dump.ts"
 PROGRAMS = ["hello", "lad-04-classes", "lad-07-json", "node-imports"]
 # The dump binary runs in one fixed environment on every arm and host.
@@ -193,7 +193,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--perry", required=True)
     ap.add_argument("--output", type=Path, default=ROOT / "target" / "realm-diff")
-    ap.add_argument("--regenerate", action="store_true", help="rewrite realm-dumps/ (base arm only)")
+    ap.add_argument("--regenerate", action="store_true", help="rewrite tests/fixtures/realm/ (base arm only)")
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--only", nargs="*", help="limit to these programs and/or 'full'")
     args = ap.parse_args()

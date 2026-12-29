@@ -431,7 +431,8 @@ pub(super) extern "C" fn thenable_job_resolve_fn(
     if thenable_job_take_guard(guard_arr) {
         promise_resolve_assimilating(promise, value);
     }
-    0.0
+    // ECMA-262 27.2.1.3.2 step 16: the resolve function returns undefined.
+    f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
 /// `thenable_job_reject_fn`'s info: an anonymous built-in resolving function (ECMA-262
@@ -455,7 +456,8 @@ pub(super) extern "C" fn thenable_job_reject_fn(
     if thenable_job_take_guard(guard_arr) {
         js_promise_reject(promise, reason);
     }
-    0.0
+    // ECMA-262 27.2.1.3.1 step 7: the reject function returns undefined.
+    f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
 /// Is `promise` rejected, or fulfilled with a primitive? Its reaction then
@@ -562,10 +564,10 @@ extern "C" fn promise_resolve_thenable_job(
             };
         }
     });
-    if let Err(reason) = result {
-        if thenable_job_take_guard(live_guard()) {
-            js_promise_reject(live_promise() as *mut Promise, reason);
-        }
+    if let Err(reason) = result
+        && thenable_job_take_guard(live_guard())
+    {
+        js_promise_reject(live_promise() as *mut Promise, reason);
     }
     0.0
 }

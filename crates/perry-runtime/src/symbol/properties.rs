@@ -12,13 +12,52 @@ use crate::string::{StringHeader, js_string_from_bytes};
 /// Used by the inspect formatter to detect the hook without iterating every
 /// symbol entry. Refs #1201.
 pub(crate) fn inspect_custom_symbol_ptr() -> usize {
+    /// The registry's symbol once found: it is never freed, moved or replaced.
+    static FOUND: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let found = FOUND.load(Ordering::Acquire);
+    if found != 0 {
+        return found;
+    }
     let guard = SYMBOL_REGISTRY.lock().unwrap();
-    if let Some(map) = guard.as_ref() {
-        if let Some(&ptr) = map.get("nodejs.util.inspect.custom") {
-            return ptr;
-        }
+    if let Some(map) = guard.as_ref()
+        && let Some(&ptr) = map.get("nodejs.util.inspect.custom")
+    {
+        FOUND.store(ptr, Ordering::Release);
+        return ptr;
     }
     0
+}
+
+/// Is `obj` a plain record (no class; an object literal's anonymous one does
+/// not count), on the default prototype or on none, that has no own
+/// `[util.inspect.custom]` (`sym`)? Then [`js_object_get_symbol_property`]
+/// answers `undefined` for it: it reads the own keys and a recorded prototype,
+/// and this object has none. The runtime itself puts the symbol on
+/// `URLSearchParams.prototype`, so its existence alone says nothing about a
+/// program's objects (#18821). `false` proves nothing. Runs no code and
+/// allocates nothing.
+pub(crate) unsafe fn plain_object_lacks_inspect_custom(obj: f64, sym: f64) -> bool {
+    // A host can answer a symbol read of any object.
+    if cfg!(feature = "native-host-objects") {
+        return false;
+    }
+    let bits = obj.to_bits();
+    let Some(header) = crate::value::addr_class::pointer_value_header(bits) else {
+        return false;
+    };
+    if !crate::gc_type_is_object!(header.obj_type)
+        || header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
+    {
+        return false;
+    }
+    let object = (bits & POINTER_MASK) as *const crate::object::ObjectHeader;
+    crate::object::shapes::object_is_plain_record(object)
+        && matches!(
+            crate::object::shapes::object_prototype_word(object),
+            0 | crate::value::TAG_NULL
+        )
+        && !crate::object::is_class_object_ptr(object as *const u8)
+        && own_symbol_slot(obj, sym).is_none()
 }
 
 pub(crate) fn clone_symbol_entries_for_obj_ptr(src_obj_ptr: usize) -> Vec<(usize, u64)> {
@@ -369,12 +408,10 @@ unsafe fn set_symbol_property(obj_f64: f64, sym_f64: f64, value_f64: f64, store:
             && sym_key == meta_key
             && crate::value::JSValue::from_bits(obj_f64.to_bits()).is_handle()
             && value_f64.to_bits() == TAG_UNDEFINED
+            && let Some(existing) = symbol_property_root_bits(obj_key, sym_key)
+            && existing != TAG_UNDEFINED
         {
-            if let Some(existing) = symbol_property_root_bits(obj_key, sym_key) {
-                if existing != TAG_UNDEFINED {
-                    return value_f64;
-                }
-            }
+            return value_f64;
         }
     }
     // `Array.prototype[Symbol.iterator] = fn` disables the array fast path in
@@ -430,14 +467,10 @@ unsafe fn set_symbol_property(obj_f64: f64, sym_f64: f64, value_f64: f64, store:
                 if !ptr.is_null()
                     && crate::value::addr_class::is_above_handle_band(ptr as usize)
                     && accessors::symbol_may_have_accessor(sym_key)
-                {
-                    if let Some((_, set_bits)) =
+                    && let Some((_, set_bits)) =
                         super::get::inherited_symbol_accessor(lookup, sym_f64)
-                    {
-                        return accessors::invoke_symbol_accessor_setter(
-                            set_bits, obj_f64, value_f64,
-                        );
-                    }
+                {
+                    return accessors::invoke_symbol_accessor_setter(set_bits, obj_f64, value_f64);
                 }
             }
         }
@@ -454,19 +487,19 @@ unsafe fn set_symbol_property(obj_f64: f64, sym_f64: f64, value_f64: f64, store:
     // plus `is_valid_obj_ptr` is not enough: Web Fetch handles
     // (Request/Response/Headers) live above that floor, and
     // `Reflect.set(new Request(url), sym, v)` read an unmapped GcHeader.
-    if (obj_f64.to_bits() >> 48) == 0x7FFD {
-        if let Some(gc) = crate::value::addr_class::try_read_gc_header(obj_key) {
-            let flags = gc._reserved;
-            let refused = if has_own_data {
-                flags & crate::gc::OBJ_FLAG_FROZEN != 0
-                    || get_symbol_property_attrs(obj_key, sym_key)
-                        .is_some_and(|attrs| !attrs.writable())
-            } else {
-                flags & crate::gc::OBJ_FLAG_NO_EXTEND != 0
-            };
-            if refused {
-                return refuse(store, obj_f64, sym_f64, value_f64);
-            }
+    if (obj_f64.to_bits() >> 48) == 0x7FFD
+        && let Some(gc) = crate::value::addr_class::try_read_gc_header(obj_key)
+    {
+        let flags = gc._reserved;
+        let refused = if has_own_data {
+            flags & crate::gc::OBJ_FLAG_FROZEN != 0
+                || get_symbol_property_attrs(obj_key, sym_key)
+                    .is_some_and(|attrs| !attrs.writable())
+        } else {
+            flags & crate::gc::OBJ_FLAG_NO_EXTEND != 0
+        };
+        if refused {
+            return refuse(store, obj_f64, sym_f64, value_f64);
         }
     }
     accessors::clear_symbol_accessor_property(obj_key, sym_key);
@@ -497,12 +530,12 @@ pub(crate) fn symbol_property_is_non_writable(obj_f64: f64, sym_f64: f64) -> boo
     }
     // Only heap receivers carry the GC integrity flag word; see
     // `set_symbol_property` for why this must reject the whole handle band.
-    if (obj_f64.to_bits() >> 48) == 0x7FFD {
-        if let Some(gc) = unsafe { crate::value::addr_class::try_read_gc_header(obj_key) } {
-            let flags = gc._reserved;
-            if flags & crate::gc::OBJ_FLAG_FROZEN != 0 {
-                return true;
-            }
+    if (obj_f64.to_bits() >> 48) == 0x7FFD
+        && let Some(gc) = unsafe { crate::value::addr_class::try_read_gc_header(obj_key) }
+    {
+        let flags = gc._reserved;
+        if flags & crate::gc::OBJ_FLAG_FROZEN != 0 {
+            return true;
         }
     }
     get_symbol_property_attrs(obj_key, sym_key).is_some_and(|attrs| !attrs.writable())

@@ -201,12 +201,12 @@ pub(super) fn find_llvm_tool(tool_name: &str) -> Option<PathBuf> {
     } else {
         "which"
     };
-    if let Ok(output) = Command::new(which_cmd).arg(tool_name).output() {
-        if output.status.success() {
-            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if !path.is_empty() {
-                return Some(PathBuf::from(path.lines().next().unwrap_or(&path)));
-            }
+    if let Ok(output) = Command::new(which_cmd).arg(tool_name).output()
+        && output.status.success()
+    {
+        let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !path.is_empty() {
+            return Some(PathBuf::from(path.lines().next().unwrap_or(&path)));
         }
     }
 
@@ -386,14 +386,14 @@ pub(super) fn find_lld_link() -> Option<PathBuf> {
         return Some(standalone);
     }
     // PATH fallback.
-    if let Ok(output) = Command::new("where").arg("lld-link").output() {
-        if output.status.success() {
-            let s = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if let Some(first) = s.lines().next() {
-                let p = PathBuf::from(first);
-                if p.exists() {
-                    return Some(p);
-                }
+    if let Ok(output) = Command::new("where").arg("lld-link").output()
+        && output.status.success()
+    {
+        let s = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if let Some(first) = s.lines().next() {
+            let p = PathBuf::from(first);
+            if p.exists() {
+                return Some(p);
             }
         }
     }
@@ -1307,10 +1307,10 @@ pub(super) fn collect_library_candidates_from(
     // the perry binary is copied to /usr/local/bin but the source tree lives
     // elsewhere). Checked first so an explicit override always wins.
     for env_var in ["PERRY_RUNTIME_DIR", "PERRY_LIB_DIR"] {
-        if let Ok(dir) = std::env::var(env_var) {
-            if !dir.is_empty() {
-                candidates.push(PathBuf::from(&dir).join(name));
-            }
+        if let Ok(dir) = std::env::var(env_var)
+            && !dir.is_empty()
+        {
+            candidates.push(PathBuf::from(&dir).join(name));
         }
     }
 
@@ -1603,7 +1603,7 @@ fn locate_optional_archive(name: &str, target: Option<&str>, program: &str) -> O
             ..
         }) => {
             eprintln!("error: {program} links `{name}`; {message}");
-            std::process::exit(1);
+            crate::compile_line::exit(1);
         }
         Err(Missed { refused: None, .. }) => None,
     }
@@ -1696,10 +1696,10 @@ pub(super) fn find_harmonyos_sdk() -> Option<PathBuf> {
         None
     }
 
-    if let Ok(env_path) = std::env::var("OHOS_SDK_HOME") {
-        if let Some(sdk) = normalize(PathBuf::from(env_path)) {
-            return Some(sdk);
-        }
+    if let Ok(env_path) = std::env::var("OHOS_SDK_HOME")
+        && let Some(sdk) = normalize(PathBuf::from(env_path))
+    {
+        return Some(sdk);
     }
 
     let home = std::env::var("HOME").ok().map(PathBuf::from);

@@ -22,7 +22,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from benchmarks.gc_ratchet.gc_ratchet import (
+from benchmarks.gates.gc_ratchet.gc_ratchet import (
     code_tree_hash,
     compile_probe,
     ALL_METRICS,
@@ -53,7 +53,7 @@ from benchmarks.gc_ratchet.gc_ratchet import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-TOLERANCES_PATH = REPO_ROOT / "benchmarks" / "gc_ratchet" / "tolerances.json"
+TOLERANCES_PATH = REPO_ROOT / "benchmarks" / "gates" / "gc_ratchet" / "tolerances.json"
 
 
 def _artifact_with_synthetic_receipt():
@@ -267,9 +267,9 @@ class CurrentCounterDeterminismTests(unittest.TestCase):
             for name in ("01_probe", "02_other"):
                 (probes_dir / f"{name}.ts").write_text("// stub\n", encoding="utf-8")
             with mock.patch(
-                "benchmarks.gc_ratchet.gc_ratchet.compile_probe", return_value=Path("stub")
+                "benchmarks.gates.gc_ratchet.gc_ratchet.compile_probe", return_value=Path("stub")
             ), mock.patch(
-                "benchmarks.gc_ratchet.gc_ratchet.run_once",
+                "benchmarks.gates.gc_ratchet.gc_ratchet.run_once",
                 side_effect=[run()] * 4 + [run(1500002)] + [run()] * 5,
             ) as runner:
                 result = measure(
@@ -325,7 +325,7 @@ class CurrentCounterDeterminismTests(unittest.TestCase):
                 ))
 
     def test_array_growth_exclusions_match_the_recorded_samples(self):
-        receipt = json.loads((REPO_ROOT / "benchmarks/gc_ratchet/evidence/9790-array-growth-pacing.json").read_text(encoding="utf-8"))
+        receipt = json.loads((REPO_ROOT / "benchmarks/gates/gc_ratchet/evidence/9790-array-growth-pacing.json").read_text(encoding="utf-8"))
         entries = _shipped_tolerances()["probe_overrides"]["07_array_grow_evacuate"]
         self.assertEqual(set(entries), {"copied_bytes", "freed_bytes"})
         for metric, entry in entries.items():
@@ -828,7 +828,7 @@ class ArtifactValidationTests(unittest.TestCase):
         self.assertEqual(
             artifact["tolerances"],
             _shipped_tolerances(),
-            "benchmarks/gc_ratchet/tolerances.json and the copy embedded in the pinned "
+            "benchmarks/gates/gc_ratchet/tolerances.json and the copy embedded in the pinned "
             "artifact disagree; re-pin, or sync the artifact deliberately",
         )
 
@@ -860,7 +860,7 @@ class ProbeOverrideTests(unittest.TestCase):
     """
 
     def test_large_eden_capacity_exclusion_has_live_same_binary_evidence(self):
-        evidence_path = REPO_ROOT / "benchmarks/gc_ratchet/evidence/9829-recovery.json"
+        evidence_path = REPO_ROOT / "benchmarks/gates/gc_ratchet/evidence/9829-recovery.json"
         evidence = json.loads(evidence_path.read_text(encoding="utf-8"))["capacity_variance"]
         runs = evidence["runs"]
         self.assertGreaterEqual(len(runs), MIN_EXCLUSION_RUNS)
@@ -1493,6 +1493,7 @@ class ProbeRunEnvParsingTests(unittest.TestCase):
         source = (
             REPO_ROOT
             / "benchmarks"
+            / "gates"
             / "gc_ratchet"
             / "probes"
             / "13_large_eden_survivors.ts"
@@ -1511,7 +1512,7 @@ class ProbeRunEnvParsingTests(unittest.TestCase):
         # losing either line leaves a probe that still passes, still collects,
         # and no longer reaches the cap it exists to hold.
         source = (
-            REPO_ROOT / "benchmarks" / "gc_ratchet" / "probes" / "14_grow_then_churn.ts"
+            REPO_ROOT / "benchmarks" / "gates" / "gc_ratchet" / "probes" / "14_grow_then_churn.ts"
         )
         self.assertEqual(
             probe_run_env(source),
@@ -1713,7 +1714,7 @@ class RebaseStableProvenanceTests(unittest.TestCase):
     """
 
     def test_the_shipped_baseline_records_a_code_tree(self):
-        baseline = Path(__file__).resolve().parents[3] / "benchmarks" / "gc_ratchet" / "baseline" / "gc-ratchet-v1.json"
+        baseline = Path(__file__).resolve().parents[3] / "benchmarks" / "gates" / "gc_ratchet" / "baseline" / "gc-ratchet-v1.json"
         artifact = json.loads(baseline.read_text(encoding="utf-8"))
         self.assertIn(
             "code_tree",

@@ -13,7 +13,7 @@
 //!  E1 no top-level `return` ([`has_top_level_return`]) and no `var` of a path
 //!     binding ([`redeclares_path_binding`]);
 //!  E2 no top-level `this`, `arguments` or `new.target`
-//!     (`end_exports::top_level_receiver_uses`): the factory's call receiver
+//!     (`perry_hir::lower::top_level_receiver_uses`): the factory's call receiver
 //!     and arguments have no module-scope counterpart;
 //!  E3 the body declares no name the module scope already binds or reads
 //!     outside the body ([`body_collides`]).
@@ -29,7 +29,7 @@ fn parse(text: &str, path: &Path, stem: &str) -> Option<ast::Module> {
 
 /// E2 on the module's source. A source that does not parse stays a factory.
 pub(super) fn reads_top_level_receiver(source: &str, path: &Path) -> bool {
-    parse(source, path, "flat").is_none_or(|m| super::end_exports::top_level_receiver_uses(&m))
+    parse(source, path, "flat").is_none_or(|m| perry_hir::lower::top_level_receiver_uses(&m))
 }
 
 /// E1 on the module's source: a `return` outside every function body, at

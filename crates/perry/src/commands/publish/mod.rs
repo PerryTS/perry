@@ -254,10 +254,8 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
 
     // --- Resolve CPU baseline (#6125) — see resolve_build_march ---
     let build_march = resolve_build_march(args.march.as_deref(), config.build.as_ref());
-    if is_linux {
-        if let (OutputFormat::Text, Some(march)) = (&format, &build_march) {
-            println!("  CPU:       {} baseline", style(march).bold());
-        }
+    if is_linux && let (OutputFormat::Text, Some(march)) = (&format, &build_march) {
+        println!("  CPU:       {} baseline", style(march).bold());
     }
 
     // --- Resolve server URL ---
@@ -290,15 +288,15 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
     };
 
     // Update perry.toml if version changed
-    if version != toml_version {
-        if let Ok(content) = fs::read_to_string(&perry_toml_path) {
-            let updated = content.replace(
-                &format!("version = \"{}\"", toml_version),
-                &format!("version = \"{}\"", version),
-            );
-            if updated != content {
-                fs::write(&perry_toml_path, &updated).ok();
-            }
+    if version != toml_version
+        && let Ok(content) = fs::read_to_string(&perry_toml_path)
+    {
+        let updated = content.replace(
+            &format!("version = \"{}\"", toml_version),
+            &format!("version = \"{}\"", version),
+        );
+        if updated != content {
+            fs::write(&perry_toml_path, &updated).ok();
         }
     }
 
@@ -546,11 +544,11 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
             }
             save_config(&saved)?;
             // Re-read perry.toml since setup may have updated it
-            if let Ok(content) = fs::read_to_string(&perry_toml_path) {
-                if let Ok(reloaded) = toml::from_str::<PerryToml>(&content) {
-                    ios_distribute = reloaded.ios.as_ref().and_then(|i| i.distribute.clone());
-                    config = reloaded;
-                }
+            if let Ok(content) = fs::read_to_string(&perry_toml_path)
+                && let Ok(reloaded) = toml::from_str::<PerryToml>(&content)
+            {
+                ios_distribute = reloaded.ios.as_ref().and_then(|i| i.distribute.clone());
+                config = reloaded;
             }
             println!();
         }
@@ -1029,10 +1027,10 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
             {
                 println!("  Signing:   Google Cloud KMS (EV code signing)");
             }
-        } else if is_ios || is_macos || is_tvos || is_watchos {
-            if let Some(ref id) = apple_identity {
-                println!("  Signing:   {id}");
-            }
+        } else if (is_ios || is_macos || is_tvos || is_watchos)
+            && let Some(ref id) = apple_identity
+        {
+            println!("  Signing:   {id}");
         }
         if is_android && android_distribute.as_deref() == Some("playstore") {
             println!("  Distribute: Google Play");
@@ -1412,31 +1410,30 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
         let body = resp.text();
 
         // Handle specific error codes with helpful messages
-        if let Ok(err_json) = serde_json::from_str::<serde_json::Value>(&body) {
-            if let Some(code) = err_json
+        if let Ok(err_json) = serde_json::from_str::<serde_json::Value>(&body)
+            && let Some(code) = err_json
                 .get("error")
                 .and_then(|e| e.get("code"))
                 .and_then(|c| c.as_str())
-            {
-                match code {
-                    "PUBLISH_LIMIT_REACHED" => {
-                        let msg = err_json
-                            .get("error")
-                            .and_then(|e| e.get("message"))
-                            .and_then(|m| m.as_str())
-                            .unwrap_or("Monthly publish limit reached");
-                        bail!("{msg}");
-                    }
-                    "ACCOUNT_REQUIRED" => {
-                        let msg = err_json
-                            .get("error")
-                            .and_then(|e| e.get("message"))
-                            .and_then(|m| m.as_str())
-                            .unwrap_or("Account required for multiple projects");
-                        bail!("{msg}");
-                    }
-                    _ => {}
+        {
+            match code {
+                "PUBLISH_LIMIT_REACHED" => {
+                    let msg = err_json
+                        .get("error")
+                        .and_then(|e| e.get("message"))
+                        .and_then(|m| m.as_str())
+                        .unwrap_or("Monthly publish limit reached");
+                    bail!("{msg}");
                 }
+                "ACCOUNT_REQUIRED" => {
+                    let msg = err_json
+                        .get("error")
+                        .and_then(|e| e.get("message"))
+                        .and_then(|m| m.as_str())
+                        .unwrap_or("Account required for multiple projects");
+                    bail!("{msg}");
+                }
+                _ => {}
             }
         }
 
@@ -1631,10 +1628,10 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
                     }
                 }
                 ServerMessage::Log { line, stream, .. } => {
-                    if let Some(ref pb) = pb {
-                        if stream == "stderr" {
-                            pb.println(format!("    {}", style(&line).dim()));
-                        }
+                    if let Some(ref pb) = pb
+                        && stream == "stderr"
+                    {
+                        pb.println(format!("    {}", style(&line).dim()));
                     }
                 }
                 ServerMessage::Progress { percent, .. } => {
@@ -1718,98 +1715,99 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
         }
 
         // Download artifact
-        if build_success && !args.no_download {
-            if let (Some(url), Some(name)) = (download_url, artifact_name) {
-                if let OutputFormat::Text = format {
-                    print!("  Downloading {name}...");
-                    std::io::stdout().flush().ok();
-                }
-
-                fs::create_dir_all(&args.output)?;
-                // `name` is supplied verbatim by the build server over the
-                // WebSocket. Reduce it to a bare, traversal-free file name so a
-                // malicious hub cannot write outside the output directory
-                // (GHSA-x55v-q459-68ch).
-                let safe_name = sanitize_artifact_name(&name)?;
-                let dest = args.output.join(&safe_name);
-
-                if let Some(ref src_path) = download_path {
-                    // `download_path` is also server-controlled. A filesystem
-                    // path is only meaningful when the hub shares this machine's
-                    // filesystem; honoring it for a remote hub would let a
-                    // malicious server copy out any file the user can read
-                    // (GHSA-x55v-q459-68ch, Path B). Fall back to HTTP otherwise.
-                    if !server_is_local(&server_url) {
-                        bail!(
-                            "the build server {server_url} sent a file path ({src_path}) instead of a download, so Perry did not read it"
-                        );
-                    }
-                    // Local path available (self-hosted hub on this machine) - copy directly
-                    fs::copy(src_path, &dest)
-                        .with_context(|| format!("Failed to copy artifact from {src_path}"))?;
-                } else {
-                    // Remote hub - download via HTTP
-                    let full_url = if url.starts_with("http://") || url.starts_with("https://") {
-                        url.clone()
-                    } else {
-                        format!("{server_url}{url}")
-                    };
-                    // Buffered rather than streamed, exactly as before — the
-                    // base64 sniff below needs the whole body anyway. The
-                    // default 32 MiB ceiling would refuse a real app bundle, so
-                    // it is raised here rather than in the default.
-                    let resp = client
-                        .clone()
-                        .max_body(2 * 1024 * 1024 * 1024)
-                        .execute(Request::get(&full_url))
-                        .context("Failed to download artifact")?;
-
-                    if !resp.is_success() {
-                        bail!("Download failed: {}", resp.status);
-                    }
-
-                    let bytes = resp.body;
-                    // The hub may store artifacts as base64 (perry runtime doesn't
-                    // decode Buffer.from(data, 'base64')). Detect and decode.
-                    let data = if bytes.len() > 4
-                        && bytes.iter().all(|&b| {
-                            b.is_ascii_alphanumeric()
-                                || b == b'+'
-                                || b == b'/'
-                                || b == b'='
-                                || b == b'\n'
-                                || b == b'\r'
-                        }) {
-                        use perry_codec::base64::Engine;
-                        perry_codec::base64::engine::general_purpose::STANDARD
-                            .decode(&bytes)
-                            .unwrap_or(bytes)
-                    } else {
-                        bytes.to_vec()
-                    };
-                    fs::write(&dest, &data)?;
-                }
-
-                if let OutputFormat::Text = format {
-                    println!(
-                        " {} → {}",
-                        style("done").green(),
-                        style(dest.display()).bold()
-                    );
-                    println!();
-                }
-
-                if cfg!(target_os = "macos") && matches!(format, OutputFormat::Text) {
-                    println!(
-                        "  {} {}",
-                        style("Ready!").green().bold(),
-                        style(format!("Open with: open {}", dest.display())).dim()
-                    );
-                    println!();
-                }
-
-                downloaded = true;
+        if build_success
+            && !args.no_download
+            && let (Some(url), Some(name)) = (download_url, artifact_name)
+        {
+            if let OutputFormat::Text = format {
+                print!("  Downloading {name}...");
+                std::io::stdout().flush().ok();
             }
+
+            fs::create_dir_all(&args.output)?;
+            // `name` is supplied verbatim by the build server over the
+            // WebSocket. Reduce it to a bare, traversal-free file name so a
+            // malicious hub cannot write outside the output directory
+            // (GHSA-x55v-q459-68ch).
+            let safe_name = sanitize_artifact_name(&name)?;
+            let dest = args.output.join(&safe_name);
+
+            if let Some(ref src_path) = download_path {
+                // `download_path` is also server-controlled. A filesystem
+                // path is only meaningful when the hub shares this machine's
+                // filesystem; honoring it for a remote hub would let a
+                // malicious server copy out any file the user can read
+                // (GHSA-x55v-q459-68ch, Path B). Fall back to HTTP otherwise.
+                if !server_is_local(&server_url) {
+                    bail!(
+                        "the build server {server_url} sent a file path ({src_path}) instead of a download, so Perry did not read it"
+                    );
+                }
+                // Local path available (self-hosted hub on this machine) - copy directly
+                fs::copy(src_path, &dest)
+                    .with_context(|| format!("Failed to copy artifact from {src_path}"))?;
+            } else {
+                // Remote hub - download via HTTP
+                let full_url = if url.starts_with("http://") || url.starts_with("https://") {
+                    url.clone()
+                } else {
+                    format!("{server_url}{url}")
+                };
+                // Buffered rather than streamed, exactly as before — the
+                // base64 sniff below needs the whole body anyway. The
+                // default 32 MiB ceiling would refuse a real app bundle, so
+                // it is raised here rather than in the default.
+                let resp = client
+                    .clone()
+                    .max_body(2 * 1024 * 1024 * 1024)
+                    .execute(Request::get(&full_url))
+                    .context("Failed to download artifact")?;
+
+                if !resp.is_success() {
+                    bail!("Download failed: {}", resp.status);
+                }
+
+                let bytes = resp.body;
+                // The hub may store artifacts as base64 (perry runtime doesn't
+                // decode Buffer.from(data, 'base64')). Detect and decode.
+                let data = if bytes.len() > 4
+                    && bytes.iter().all(|&b| {
+                        b.is_ascii_alphanumeric()
+                            || b == b'+'
+                            || b == b'/'
+                            || b == b'='
+                            || b == b'\n'
+                            || b == b'\r'
+                    }) {
+                    use perry_codec::base64::Engine;
+                    perry_codec::base64::engine::general_purpose::STANDARD
+                        .decode(&bytes)
+                        .unwrap_or(bytes)
+                } else {
+                    bytes.to_vec()
+                };
+                fs::write(&dest, &data)?;
+            }
+
+            if let OutputFormat::Text = format {
+                println!(
+                    " {} → {}",
+                    style("done").green(),
+                    style(dest.display()).bold()
+                );
+                println!();
+            }
+
+            if cfg!(target_os = "macos") && matches!(format, OutputFormat::Text) {
+                println!(
+                    "  {} {}",
+                    style("Ready!").green().bold(),
+                    style(format!("Open with: open {}", dest.display())).dim()
+                );
+                println!();
+            }
+
+            downloaded = true;
         }
         break; // terminal result handled above
     } // end 'ws_loop

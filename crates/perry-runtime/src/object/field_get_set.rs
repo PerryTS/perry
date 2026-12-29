@@ -268,6 +268,9 @@ pub(crate) use class_object_template::{
     class_object_set_instance_layout, class_object_template_cell, evaluation_instance_layout,
     record_instance_link, set_static_method_home, static_method_value, template_instance,
 };
+pub(crate) use class_object_template::{
+    CTOR_CAPS_KEY, js_class_evaluation_object_with_parent, js_class_object_set_ctor_caps,
+};
 pub(crate) mod entries_shape;
 pub(crate) mod enumeration;
 mod exotic_named_read;
@@ -344,9 +347,10 @@ impl FieldLookupCaches {
 // `object/mod.rs`'s `pub use field_get_set::*`), and so sibling modules can
 // reach the cross-module helpers via their own `use super::*;`.
 pub(crate) use accessors::{
-    accessor_receiver_override_armed, accessor_receiver_override_begin,
-    accessor_receiver_override_end, accessor_receiver_override_take,
-    array_prototype_property_value, invoke_accessor_getter, invoke_accessor_setter,
+    accessor_receiver_or, accessor_receiver_override_armed, accessor_receiver_override_begin,
+    accessor_receiver_override_clear, accessor_receiver_override_end,
+    accessor_receiver_override_take, array_prototype_property_value,
+    debug_assert_accessor_receiver_disarmed, invoke_accessor_getter, invoke_accessor_setter,
     is_typed_array_prototype, js_object_get_key_field, object_accessor_at_with_live,
     object_field_at_with_live, object_key_field_at_with_keys, object_property_at_with_live,
     ordinary_object_prototype_property_value, own_accessor_get_by_bytes, own_data_field_by_name,
@@ -373,6 +377,7 @@ pub use enumeration::{
     js_object_entries_value, js_object_keys, js_object_keys_value, js_object_values,
     js_object_values_value,
 };
+pub(crate) use field_ops::object_member_class_id;
 pub use field_ops::{
     js_object_free, js_object_get_class_id, js_object_get_field_f64, js_object_set_field,
     js_object_set_field_f64, js_object_set_keys, js_object_to_value, js_value_to_object,

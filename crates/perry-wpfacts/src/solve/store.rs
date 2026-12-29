@@ -486,14 +486,14 @@ impl Model {
         // SKINROOT12: a same-key copy's named `__proto__` store runs into
         // `t` only once the copy's own store into `t` may name `__proto__`
         // (its key is the copy's key: B.2.2.1.2 applies under that key only).
-        if let Some(copy) = self.stores.get(site as usize).and_then(|s| s.proto_of) {
-            if !self.proto_copy_hit.contains(&(copy, t)) {
-                self.proto_copy_wait
-                    .entry((copy, t))
-                    .or_default()
-                    .push((src, site));
-                return;
-            }
+        if let Some(copy) = self.stores.get(site as usize).and_then(|s| s.proto_of)
+            && !self.proto_copy_hit.contains(&(copy, t))
+        {
+            self.proto_copy_wait
+                .entry((copy, t))
+                .or_default()
+                .push((src, site));
+            return;
         }
         // A call binding its rest array's argument at a known position
         // (`Model::rest_elem_node`), or a store under one constant index
@@ -536,13 +536,13 @@ impl Model {
         }
         // A class private field: what its class's code stores (`private_field`);
         // on an object of this unit, its own field too.
-        if let Key::Named(a) = key {
-            if self.is_private_atom(a) {
-                let p = self.private_field(a);
-                self.edge(src, p);
-                if !self.owns_private(t) {
-                    return;
-                }
+        if let Key::Named(a) = key
+            && self.is_private_atom(a)
+        {
+            let p = self.private_field(a);
+            self.edge(src, p);
+            if !self.owns_private(t) {
+                return;
             }
         }
         // A String key set on a declared object whose prototype declares a
@@ -692,73 +692,71 @@ impl Model {
         // canonical numeric String, which no global binding read names
         // unless its name is one (rule W10-IDX: its own field,
         // `global_num_field`, never the any-String field).
-        if let Key::Any(shape) = key {
-            if (shape != 0 || num_only)
-                && builtins::global_object(self, t)
-                && (!self.global_any_off || self.symbol_only_shape(shape))
-                && !self.key_names_known_str(key, "__proto__")
-            {
-                // With `--allow-computed-proto-writes` the unknown String
-                // may be `"__proto__"` (`store_key_names_proto`): that one
-                // case is the named store, which runs the setter on the
-                // global object (B.2.2.1.2); every other String is the own
-                // property below.
-                if !num_only && !self.own_define_site(site) && self.store_key_names_proto(key) {
-                    let pk = Key::Named(self.atom("__proto__"));
-                    self.store_into(t, pk, src, site);
-                }
-                let (ga, replay) = if num_only {
-                    (builtins::global_num_field(self), self.elem_key())
-                } else {
-                    (builtins::global_any_field(self, shape), key)
-                };
-                self.edge(src, ga);
-                // G2's native global lookup reads a String name. Its replay
-                // cannot consume a property whose key is always a Symbol.
-                if !self.symbol_only_shape(shape) {
-                    self.global_any_stores.push((t, replay, src, site));
-                }
-                return;
+        if let Key::Any(shape) = key
+            && (shape != 0 || num_only)
+            && builtins::global_object(self, t)
+            && (!self.global_any_off || self.symbol_only_shape(shape))
+            && !self.key_names_known_str(key, "__proto__")
+        {
+            // With `--allow-computed-proto-writes` the unknown String
+            // may be `"__proto__"` (`store_key_names_proto`): that one
+            // case is the named store, which runs the setter on the
+            // global object (B.2.2.1.2); every other String is the own
+            // property below.
+            if !num_only && !self.own_define_site(site) && self.store_key_names_proto(key) {
+                let pk = Key::Named(self.atom("__proto__"));
+                self.store_into(t, pk, src, site);
             }
+            let (ga, replay) = if num_only {
+                (builtins::global_num_field(self), self.elem_key())
+            } else {
+                (builtins::global_any_field(self, shape), key)
+            };
+            self.edge(src, ga);
+            // G2's native global lookup reads a String name. Its replay
+            // cannot consume a property whose key is always a Symbol.
+            if !self.symbol_only_shape(shape) {
+                self.global_any_stores.push((t, replay, src, site));
+            }
+            return;
         }
         // A program-owned global: an ordinary field of the global object
         // (one field per key, whichever token stored it).
-        if let Key::Named(a) = key {
-            if builtins::global_object(self, t)
-                && (builtins::global_user_key(self, &self.atoms[a as usize])
-                    || builtins::program_global_fn(self, &self.atoms[a as usize]))
-            {
-                // The field takes the value whichever was solved first, this
-                // store or an unmodeled write of the key: code that holds
-                // the global object reads the key by name off this field
-                // (`global_field_read_by_unknown`). Past such a write the
-                // store also keeps the path below.
-                let written = builtins::native_written_but_program_accessor(self, t, a);
-                let g = self.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
-                let f = builtins::global_field(self, g, a);
-                self.edge(src, f);
-                if !written {
-                    // NS-OWN-ACC: a [[Set]] of the key finds the accessor the
-                    // program defined under it on the global object
-                    // (`Object.defineProperty(globalThis, "parseInt", { set })`)
-                    // and calls its setter with the receiver as `this`
-                    // (ECMA-262 10.1.9.2 OrdinarySetWithOwnDescriptor step 7),
-                    // now or once it is installed (`accessor_walk` files the
-                    // visit). A definition is no [[Set]] (`own_define_site`).
-                    if !self.own_define_site(site) && !self.ns_own_acc_sabotage {
-                        let origin = self.store_recv.unwrap_or(t);
-                        let region = self.store_region.unwrap_or(self.thrown);
-                        self.accessor_walk(origin, t, key, ChainAct::Store(src, region));
-                    }
-                    // A key the global-store escape rule keeps (owner 11-24;
-                    // a run-time-read name is not one: its runtime call hangs
-                    // on this field, `Gen::runtime_global_handlers`) hands the
-                    // stored value on (`tok_store`), beside the field.
-                    if builtins::global_store_escapes(self, t, key) {
-                        self.with_b(|m| builtins::tok_store(m, t, key, src));
-                    }
-                    return;
+        if let Key::Named(a) = key
+            && builtins::global_object(self, t)
+            && (builtins::global_user_key(self, &self.atoms[a as usize])
+                || builtins::program_global_fn(self, &self.atoms[a as usize]))
+        {
+            // The field takes the value whichever was solved first, this
+            // store or an unmodeled write of the key: code that holds
+            // the global object reads the key by name off this field
+            // (`global_field_read_by_unknown`). Past such a write the
+            // store also keeps the path below.
+            let written = builtins::native_written_but_program_accessor(self, t, a);
+            let g = self.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
+            let f = builtins::global_field(self, g, a);
+            self.edge(src, f);
+            if !written {
+                // NS-OWN-ACC: a [[Set]] of the key finds the accessor the
+                // program defined under it on the global object
+                // (`Object.defineProperty(globalThis, "parseInt", { set })`)
+                // and calls its setter with the receiver as `this`
+                // (ECMA-262 10.1.9.2 OrdinarySetWithOwnDescriptor step 7),
+                // now or once it is installed (`accessor_walk` files the
+                // visit). A definition is no [[Set]] (`own_define_site`).
+                if !self.own_define_site(site) && !self.ns_own_acc_sabotage {
+                    let origin = self.store_recv.unwrap_or(t);
+                    let region = self.store_region.unwrap_or(self.thrown);
+                    self.accessor_walk(origin, t, key, ChainAct::Store(src, region));
                 }
+                // A key the global-store escape rule keeps (owner 11-24;
+                // a run-time-read name is not one: its runtime call hangs
+                // on this field, `Gen::runtime_global_handlers`) hands the
+                // stored value on (`tok_store`), beside the field.
+                if builtins::global_store_escapes(self, t, key) {
+                    self.with_b(|m| builtins::tok_store(m, t, key, src));
+                }
+                return;
             }
         }
         // `undefined`, `NaN` and `Infinity` are non-writable,
@@ -769,24 +767,23 @@ impl Model {
         // code can make it writable again (10.1.6.3 step 5), as for a store
         // under an unknown String key (`global_any_names`). The entries loop
         // of rule EK stores its done branch's `undefined` key so.
-        if let Key::Named(a) = key {
-            if !elem
-                && builtins::global_object(self, t)
-                && matches!(
-                    self.atoms[a as usize].as_str(),
-                    "undefined" | "NaN" | "Infinity"
-                )
-            {
-                return;
-            }
+        if let Key::Named(a) = key
+            && !elem
+            && builtins::global_object(self, t)
+            && matches!(
+                self.atoms[a as usize].as_str(),
+                "undefined" | "NaN" | "Infinity"
+            )
+        {
+            return;
         }
         // A class constructor's own `prototype` is non-writable and
         // non-configurable (`final_class_proto`): a [[Set]] writes nothing (a
         // strict one throws the runtime's TypeError), a definition throws.
-        if let Key::Named(a) = key {
-            if self.final_class_proto(t, a) {
-                return;
-            }
+        if let Key::Named(a) = key
+            && self.final_class_proto(t, a)
+        {
+            return;
         }
         // A [[Set]] that meets the realm's accessor without a setter
         // (`navigator` on the global object) writes nothing; in strict code
@@ -950,6 +947,13 @@ impl Model {
                     self.json_relink.insert(t);
                 }
                 self.given_prototype(t, src);
+            }
+            // The setter's O is the Receiver: a Proxy whose [[Set]] the
+            // target `t` forwards runs its own [[SetPrototypeOf]].
+            if let Some(r) = self.store_recv
+                && let TokKind::Proxy(p) = self.toks[r as usize]
+            {
+                self.proxy_set_proto(p, src);
             }
             // Rule PROTO-SET: a computed key known to spell `"__proto__"`
             // makes an own property only where the setter may not run, as

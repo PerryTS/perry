@@ -286,6 +286,8 @@ fn module_node_module_paths_vec(from: &str) -> Vec<String> {
             .unwrap_or_else(|_| std::path::PathBuf::from("."))
             .join(current);
     }
+    // One spelling of the separator, also where the caller's text has another.
+    current = current.components().collect();
     let mut out = Vec::new();
     loop {
         out.push(current.join("node_modules").to_string_lossy().into_owned());
@@ -298,19 +300,19 @@ fn module_node_module_paths_vec(from: &str) -> Vec<String> {
 
 fn module_resolve_file(path: &std::path::Path) -> Option<std::path::PathBuf> {
     if path.is_file() {
-        return Some(std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()));
+        return Some(crate::fs::real_path(path).unwrap_or_else(|_| path.to_path_buf()));
     }
     for ext in ["js", "json", "node"] {
         let candidate = path.with_extension(ext);
         if candidate.is_file() {
-            return Some(std::fs::canonicalize(&candidate).unwrap_or(candidate));
+            return Some(crate::fs::real_path(&candidate).unwrap_or(candidate));
         }
     }
     if path.is_dir() {
         for ext in ["js", "json", "node"] {
             let candidate = path.join(format!("index.{ext}"));
             if candidate.is_file() {
-                return Some(std::fs::canonicalize(&candidate).unwrap_or(candidate));
+                return Some(crate::fs::real_path(&candidate).unwrap_or(candidate));
             }
         }
     }
@@ -493,7 +495,7 @@ pub extern "C" fn js_module_instance_load(this: crate::closure::JsThis, filename
     let cache = scope.root_nanbox_f64(crate::object::module_cjs_cache_value());
     let key = js_string_from_bytes(filename_string.as_ptr(), filename_string.len() as u32);
     crate::object::js_object_delete_field(
-        module_object_ptr(cache.get_nanbox_f64()).unwrap_or(std::ptr::null()) as *mut _,
+        module_object_ptr(cache.get_nanbox_f64()).unwrap_or_default() as *mut _,
         key,
     );
     module_set_field(
@@ -646,13 +648,11 @@ fn find_nearest_package_json(specifier: &str, base: &str) -> Option<String> {
                 .join(&package_name)
                 .join("package.json");
             if candidate.is_file() {
-                let canonical = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+                let canonical = crate::fs::real_path(&candidate).unwrap_or(candidate);
                 return Some(canonical.to_string_lossy().into_owned());
             }
-            match dir.parent() {
-                Some(parent) => dir = parent.to_path_buf(),
-                None => return None,
-            }
+            let parent = dir.parent()?;
+            dir = parent.to_path_buf()
         }
     }
 
@@ -675,13 +675,12 @@ fn find_nearest_package_json(specifier: &str, base: &str) -> Option<String> {
     loop {
         let candidate = dir.join("package.json");
         if candidate.is_file() {
+            // Node leaves the `\\?\` of Windows on this one.
             let canonical = std::fs::canonicalize(&candidate).unwrap_or(candidate);
             return Some(canonical.to_string_lossy().into_owned());
         }
-        match dir.parent() {
-            Some(parent) => dir = parent.to_path_buf(),
-            None => return None,
-        }
+        let parent = dir.parent()?;
+        dir = parent.to_path_buf()
     }
 }
 

@@ -359,13 +359,12 @@ fn private_storage_key_by_id(
     let slot = (hash.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as usize;
     PRIVATE_STORAGE_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        if let Some(entry) = &cache[slot] {
-            if entry.class_id == class_id
-                && entry.evaluation_id == evaluation_id
-                && entry.name == name
-            {
-                return entry.key.clone();
-            }
+        if let Some(entry) = &cache[slot]
+            && entry.class_id == class_id
+            && entry.evaluation_id == evaluation_id
+            && entry.name == name
+        {
+            return entry.key.clone();
         }
         let spelling = private_storage_spelling(class_id, evaluation_id, name);
         let key = std::rc::Rc::new(PrivateStorageKey {

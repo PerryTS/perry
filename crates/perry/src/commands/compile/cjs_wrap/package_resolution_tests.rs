@@ -35,7 +35,7 @@ fn cjs_bare_require_uses_package_require_export_condition() {
     )
     .expect("write CJS entry");
 
-    let entry = dir.path().join("entry.js");
+    let entry = dir.path().canonicalize().unwrap().join("entry.js");
     let compile_packages = HashSet::from(["dual-entry".to_string()]);
     let wrapped = wrap_commonjs_for_target(
         "const WebSocket = require('dual-entry');\nmodule.exports = WebSocket;\n",
@@ -101,7 +101,7 @@ fn lazy_require_of_compiled_package_uses_resolved_path_after_sources_are_removed
         .join("index.js")
         .canonicalize()
         .expect("canonical target");
-    let target = serde_json::to_string(&target.to_string_lossy()).unwrap();
+    let target = serde_json::to_string(&perry_hir::source_remap::baked_path_of(&target)).unwrap();
     assert!(
         wrapped.contains(&format!("__perry_cjs_cache[{target}]"))
             && wrapped.contains("if (__perry_cjs_rec_0 !== undefined) {"),
@@ -139,7 +139,7 @@ fn require_resolve_static_files_return_canonical_filenames() {
         let case = format!(
             "if (specifier === {}) return {};",
             serde_json::to_string(specifier).unwrap(),
-            serde_json::to_string(&expected.to_string_lossy()).unwrap()
+            serde_json::to_string(&perry_hir::source_remap::baked_path_of(&expected)).unwrap()
         );
         assert!(
             wrapped.contains(&case),
@@ -199,7 +199,7 @@ fn a_package_with_an_es_source_beside_its_commonjs_entry_is_no_static_edge() {
     )
     .unwrap();
     fs::write(package.join("index.js"), "exports.a = 1;\n").unwrap();
-    let entry = dir.path().join("entry.cjs");
+    let entry = dir.path().canonicalize().unwrap().join("entry.cjs");
     let packages = HashSet::from(["side".to_string()]);
     let source = "exports.a = require('side').a;\n";
     let wrap = || wrap_commonjs_for_target(source, &entry, None, false, Some(&packages));

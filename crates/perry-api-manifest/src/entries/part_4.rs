@@ -123,6 +123,7 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     internal_method("buffer", "isBuffer", false, None),
     internal_method("buffer", "isEncoding", false, None),
     internal_method("buffer", "byteLength", false, None),
+    internal_method("buffer", "compare", false, None),
     // Issue #800: WHATWG base64 aliases exposed from node:buffer.
     method("buffer", "atob", false, None),
     method("buffer", "btoa", false, None),
@@ -275,14 +276,6 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     // method surface; only the constructor's default protocol differs.
     class("https", "Agent"),
     method("https", "Agent", false, None),
-    // --- node-fetch (perry-ext-fetch) — also exposes the Web Fetch
-    //     API classes (Headers, Request, Response, Blob, FormData). ---
-    method("node-fetch", "default", false, None),
-    class("node-fetch", "Headers"),
-    class("node-fetch", "Request"),
-    class("node-fetch", "Response"),
-    class("node-fetch", "Blob"),
-    class("node-fetch", "FormData"),
     // --- perry/ui: every PERRY_UI_TABLE row (crates/perry-dispatch), or the
     //     #463 gate defers a supported call to a throw; perry-hir's
     //     `every_perry_dispatch_row_is_a_manifest_member` enforces it. ---
@@ -423,7 +416,6 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("perry/ui", "sheetDismiss", false, None),
     method("perry/ui", "frameSplitCreate", false, None),
     method("perry/ui", "frameSplitAddChild", false, None),
-    method("perry/ui", "AdBanner", false, None),
     method("perry/ui", "scrollviewSetChild", false, None),
     method("perry/ui", "scrollViewSetChild", false, None),
     method("perry/ui", "scrollViewGetOffset", false, None),
@@ -728,7 +720,7 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("perry/i18n", "ShortDate", false, None),
     method("perry/i18n", "LongDate", false, None),
     method("perry/i18n", "Raw", false, None),
-    // --- perry/updater — auto-derivable from PERRY_UPDATER_TABLE. ---
+    // --- perry/updater — PERRY_UPDATER_TABLE. ---
     method("perry/updater", "getEmbeddedConfig", false, None),
     method("perry/updater", "embeddedCheckUrl", false, None),
     method("perry/updater", "embeddedCheckHeaders", false, None),
@@ -748,6 +740,10 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("perry/updater", "installUpdate", false, None),
     method("perry/updater", "performRollback", false, None),
     method("perry/updater", "relaunch", false, None),
+    // Written in TypeScript: collect_modules/updater.ts of the compiler.
+    method("perry/updater", "checkForUpdate", false, None),
+    method("perry/updater", "initUpdater", false, None),
+    method("perry/updater", "markHealthy", false, None),
     // --- perry/media — auto-derivable from PERRY_MEDIA_TABLE. ---
     method("perry/media", "createPlayer", false, None),
     method("perry/media", "play", false, None),
@@ -890,8 +886,7 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("perry/tools", "param", false, None),
     method("perry/tools", "appIntent", false, None),
     method("perry/tools", "dispatch", false, None),
-    // --- fetch — well-known alias for perry-ext-fetch. Same surface
-    //     as node-fetch (the more common alias above). ---
+    // --- fetch — the Web Fetch API of perry-stdlib. ---
     method("fetch", "default", false, None),
     class("fetch", "Headers"),
     class("fetch", "Request"),
@@ -1200,42 +1195,6 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     // HTTP_STATUS_* values. `@hono/node-server` imports it by name (#1651).
     property("http2", "constants"),
     property("http2", "sensitiveHeaders"),
-    // --- @perryts/pdf (issue #516) ---
-    // Minimal PDF creation API. The five FFI entry points exported
-    // by crates/perry-ext-pdf. Param shapes intentionally loose
-    // here (mostly `p_any`) — codegen's NATIVE_MODULE_TABLE rows
-    // tighten them. createPdf takes a single options object and
-    // returns a numeric handle; pdfAddText/pdfAddLine accept
-    // positional args.
-    method_sig(
-        "@perryts/pdf",
-        "createPdf",
-        false,
-        None,
-        &[p_any("opts")],
-        TypeSpec::Number,
-    ),
-    method("@perryts/pdf", "pdfAddText", false, None),
-    method("@perryts/pdf", "pdfAddLine", false, None),
-    method("@perryts/pdf", "pdfNewPage", false, None),
-    method("@perryts/pdf", "pdfSave", false, None),
-    // --- perry/ads (issue #867) ---
-    // Six FFI entry points exported by crates/perry-ext-ads.
-    // Promise-returning load / show pairs for interstitial and
-    // rewarded ads; sync handle-returning create + destroy pair
-    // for the banner widget. Listed here so the manifest's
-    // unimplemented-API check (#463) accepts them when a user
-    // writes `import { js_ads_interstitial_show } from "perry/ads"`.
-    // The MVP returns structured `{ error: "no-sdk-linked" }`
-    // placeholders; real Google Mobile Ads SDK integration is
-    // tracked under the same issue.
-    method("perry/ads", "js_ads_interstitial_load", false, None),
-    method("perry/ads", "js_ads_interstitial_show", false, None),
-    method("perry/ads", "js_ads_rewarded_load", false, None),
-    method("perry/ads", "js_ads_rewarded_show", false, None),
-    method("perry/ads", "js_ads_banner_create", false, None),
-    method("perry/ads", "js_ads_banner_destroy", false, None),
-    method("perry/ads", "js_ads_request_consent", false, None),
     // --- "bun" module / Bun globals shim pack (issue #6560) ---
     // Tier 0 of Bun-app support (driver: opencode). `Bun.stringWidth`,
     // `Bun.file` / `Bun.write`, `Bun.stdin/stdout/stderr`, `Bun.hash`

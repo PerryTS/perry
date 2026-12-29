@@ -610,7 +610,7 @@ pub(crate) unsafe fn ordinary_object_prototype_property_value(
     if super::super::class_registry::is_class_object_ptr(obj as *const u8) {
         return class_object_function_prototype_value(obj, key);
     }
-    let class_id = (*obj).class_id;
+    let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
     // Declared ES class instances have a registered class id, but still end
     // their implicit prototype chain at Object.prototype.  Their class
     // methods/accessors have already been consulted before this fallback, so
@@ -706,6 +706,14 @@ crate::perry_thread_local! {
     /// `accessor_receiver_override_begin` returns rides a bare Rust local
     /// through the walk and is republished by `_end`. Rooting the cell
     /// protects the ARMED value, not the saved one.
+    ///
+    /// A throw skips `_end`. Every landing pad disarms the cell instead
+    /// ([`accessor_receiver_override_clear`]), so a getter read after the
+    /// `catch` never binds the receiver of the read that threw. That is exact
+    /// for a compiled `try` because user code is entered with the cell empty
+    /// (each getter call and Proxy hop takes it first; debug builds check it
+    /// in `closure::body_call`). A Rust-side catch can sit inside an armed
+    /// read; `exception::trap` puts back the value it was entered with.
     static ACCESSOR_RECEIVER_OVERRIDE: std::cell::Cell<Option<f64>>
         = const { std::cell::Cell::new(None) };
 }
@@ -715,10 +723,10 @@ pub(crate) fn scan_accessor_receiver_override_root_mut(
     visitor: &mut crate::gc::RuntimeRootVisitor<'_>,
 ) {
     ACCESSOR_RECEIVER_OVERRIDE.with(|cell| {
-        if let Some(mut value) = cell.get() {
-            if visitor.visit_nanbox_f64_slot(&mut value) {
-                cell.set(Some(value));
-            }
+        if let Some(mut value) = cell.get()
+            && visitor.visit_nanbox_f64_slot(&mut value)
+        {
+            cell.set(Some(value));
         }
     });
 }
@@ -737,10 +745,34 @@ pub(crate) fn accessor_receiver_override_take() -> Option<f64> {
     ACCESSOR_RECEIVER_OVERRIDE.with(|c| c.take())
 }
 
+/// `this` for a getter found on `holder`: the receiver a prototype read
+/// published, taken, else `holder`. One copy, for the exotic holders.
+#[inline(never)]
+pub(crate) fn accessor_receiver_or(holder: f64) -> f64 {
+    accessor_receiver_override_take().unwrap_or(holder)
+}
+
 pub(crate) fn accessor_receiver_override_armed() -> bool {
     ACCESSOR_RECEIVER_OVERRIDE.with(|c| c.get().is_some())
 }
 
+/// Landing pad: whatever read armed the cell was abandoned by the throw.
+pub(crate) fn accessor_receiver_override_clear() {
+    ACCESSOR_RECEIVER_OVERRIDE.with(|c| c.set(None));
+}
+
+/// The premise of [`accessor_receiver_override_clear`], checked wherever the
+/// runtime enters a function body.
+#[inline(always)]
+pub(crate) fn debug_assert_accessor_receiver_disarmed() {
+    debug_assert!(
+        !accessor_receiver_override_armed(),
+        "a function body is entered with an accessor receiver armed"
+    );
+}
+
+/// Always inline: one store on the path of every read that forwards to a target.
+#[inline(always)]
 pub(crate) fn accessor_receiver_override_end(prev: Option<f64>) {
     ACCESSOR_RECEIVER_OVERRIDE.with(|c| c.set(prev));
 }
@@ -912,10 +944,7 @@ pub(crate) unsafe fn object_property_at_with_live(
 ) -> JSValue {
     let word = super::super::key_attrs::key_word(keys, position);
     if word as u8 & super::super::key_attrs::ENTRY_ACCESSOR != 0 {
-        return match object_accessor_at_with_live(obj, keys, position, live) {
-            Some(value) => value,
-            None => JSValue::undefined(),
-        };
+        return object_accessor_at_with_live(obj, keys, position, live).unwrap_or_default();
     }
     if crate::object::overflow::is_table(keys) {
         return JSValue::from_bits(
@@ -1014,13 +1043,13 @@ pub(crate) unsafe fn primitive_builtin_prototype_property(
     // inside `invoke_accessor_getter` — not the prototype object the accessor
     // happens to live on (which a plain field read below would hand it).
     {
-        if let Some(name) = crate::string::header_str_checked(key) {
-            if let Some(acc) = get_accessor_descriptor(proto_ptr as usize, name) {
-                if acc.get == 0 {
-                    return Some(JSValue::undefined());
-                }
-                return Some(invoke_accessor_getter(acc.get, receiver));
+        if let Some(name) = crate::string::header_str_checked(key)
+            && let Some(acc) = get_accessor_descriptor(proto_ptr as usize, name)
+        {
+            if acc.get == 0 {
+                return Some(JSValue::undefined());
             }
+            return Some(invoke_accessor_getter(acc.get, receiver));
         }
     }
     // #10482: the direct-accessor short-circuit just above only covers an

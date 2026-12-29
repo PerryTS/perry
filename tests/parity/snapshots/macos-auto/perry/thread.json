@@ -7,13 +7,6 @@
       "added": "2026-12-23",
       "category": "untriaged",
       "reason": ""
-    },
-    "perry/thread/thread-realm-caches": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
     }
   }
 }

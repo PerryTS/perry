@@ -74,7 +74,7 @@ pub(crate) fn resolve_prebuilt_ext_libs(
                 eprintln!(
                     "error: `{module}` links the prebuilt wrapper archive `{filename}`; {message}"
                 );
-                std::process::exit(1);
+                crate::compile_line::exit(1);
             }
             Err(_) => None,
         };
@@ -87,7 +87,7 @@ pub(crate) fn resolve_prebuilt_ext_libs(
                  instrumented `_instr` archives a compile with an instrument knob links).",
                 binding.krate
             );
-            std::process::exit(1);
+            crate::compile_line::exit(1);
         };
         if matches!(format, OutputFormat::Text) {
             println!(

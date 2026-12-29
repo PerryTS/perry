@@ -61,7 +61,7 @@ pub(super) fn control(linker: &mut Linker<()>) -> Signals {
 }
 
 pub(super) fn ready<F: std::future::Future>(future: F) -> F::Output {
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     for _ in 0..256 {
         if let Some(result) = block_on(poll_once(future.as_mut())) {
             return result;

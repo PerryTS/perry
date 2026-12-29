@@ -22,27 +22,12 @@ use super::*;
 pub(in crate::child_process) fn cp_exec_async(
     command: Command,
     cmd_str: String,
-    public_spawnfile: Option<String>,
+    file: String,
     cb_val: f64,
     run_options: CpRunOptions,
     mode: CpOutput,
     abort_signal: Option<f64>,
 ) -> f64 {
-    // The program actually launched (`sh` for exec, the file for execFile) —
-    // Node's spawn-failure error keys `syscall`/`path`/message off this, not
-    // off the display command string.
-    let file = {
-        let program = command.get_program().to_string_lossy();
-        #[cfg(unix)]
-        if program == "sh" {
-            "/bin/sh".to_string()
-        } else {
-            program.into_owned()
-        }
-        #[cfg(not(unix))]
-        program.into_owned()
-    };
-
     let timeout = run_options.timeout();
     let kill_signal = run_options.kill_signal();
     let methods: [(&str, CpFn); 11] = [
@@ -90,12 +75,7 @@ pub(in crate::child_process) fn cp_exec_async(
     cp_set_field(cp.get_nanbox_f64(), b"signalCode", TAG_NULL_F64);
     cp_set_field(cp.get_nanbox_f64(), b"killed", TAG_FALSE_F64);
     cp_set_field(cp.get_nanbox_f64(), b"connected", TAG_FALSE_F64);
-    // `cp_command_for_program` may resolve a bare executable against PATH to
-    // keep macOS on `posix_spawn`, but Node exposes the caller's original
-    // `execFile` spelling through `ChildProcess.spawnfile`. Keep the resolved
-    // path above for launch-error metadata and publish the explicit spelling
-    // when that API supplied one. `exec` continues to expose its real shell.
-    let spawnfile = cp_box_string(public_spawnfile.as_deref().unwrap_or(&file));
+    let spawnfile = cp_box_string(&file);
     cp_set_field(cp.get_nanbox_f64(), b"spawnfile", spawnfile);
 
     let encoding = cp_exec_encoding(&mode);
@@ -109,6 +89,7 @@ pub(in crate::child_process) fn cp_exec_async(
         file,
         exceeded: None,
         timed_out: false,
+        _timer: None,
         settled: false,
     });
     cp_exec_launch(
@@ -218,11 +199,12 @@ fn cp_exec_launch(
                 child,
                 None,
                 false,
-                timeout,
+                None,
                 kill_signal,
             );
             // The reactor only runs on a later pump, so the pending callback is
             // in place before any event of this child is handled.
+            exec._timer = timeout.map(|timeout| cp_start_timeout(handle, timeout, kill_signal));
             exec.cb_bits = cb.get_nanbox_u64();
             if let Some(lc) = cp_live_lock().as_mut().and_then(|map| map.get_mut(&handle)) {
                 lc.exec = Some(exec);
@@ -244,7 +226,7 @@ fn cp_exec_launch(
                 cp_set_output_encoding(cp.get_nanbox_f64(), encoding);
             }
             exec.cb_bits = cb.get_nanbox_u64();
-            cp_exec_spawn_failed(cp.get_nanbox_f64(), exec, &error)
+            cp_exec_spawn_failed(cp.get_nanbox_f64(), exec, &error, &command)
         }
     }
 }
@@ -335,6 +317,7 @@ fn cp_exec_launch(
                 stdout_obj.get_nanbox_f64(),
                 stderr_obj.get_nanbox_f64(),
             );
+            exec._timer = timeout.map(|timeout| cp_start_timeout(handle, timeout, kill_signal));
 
             exec.cb_bits = cb.get_nanbox_u64();
             {
@@ -394,11 +377,7 @@ fn cp_exec_launch(
                 Ok(status) => (status.code(), None),
                 Err(_) => (Some(-1), None),
             });
-            cp_spawn_waiter(
-                handle,
-                waiter,
-                timeout.map(|timeout| (timeout, kill_signal)),
-            );
+            cp_spawn_waiter(handle, waiter, None);
             cp_install_exec_abort_signal(
                 handle,
                 abort_signal.map(|signal| signal.get_nanbox_f64()),
@@ -408,7 +387,7 @@ fn cp_exec_launch(
         }
         Err(error) => {
             exec.cb_bits = cb.get_nanbox_u64();
-            cp_exec_spawn_failed(cp.get_nanbox_f64(), exec, &error)
+            cp_exec_spawn_failed(cp.get_nanbox_f64(), exec, &error, &command)
         }
     }
 }
@@ -419,43 +398,44 @@ fn cp_install_exec_abort_signal(handle: u64, signal: Option<f64>) {
     cp_install_abort_signal(handle, signal, cp_undefined());
 }
 
-/// Could not spawn at all (ENOENT, EACCES…). Build the same callback error
-/// the sync path produced and fire it on a later tick, then the child's
+/// Could not spawn at all (ENOENT, EACCES…). Build `spawn`'s launch error, with
+/// `cmd` for a callback, and fire it on a later tick, then the child's
 /// `'error'` and `'close'`.
-fn cp_exec_spawn_failed(cp: f64, exec: Box<CpExecPending>, error: &std::io::Error) -> f64 {
+fn cp_exec_spawn_failed(
+    cp: f64,
+    exec: Box<CpExecPending>,
+    error: &std::io::Error,
+    command: &Command,
+) -> f64 {
     // The callback arguments allocate: the ChildProcess and the callback are
     // rooted across them.
     let scope = crate::gc::RuntimeHandleScope::new();
     let cp = scope.root_nanbox_f64(cp);
     let cb = scope.root_nanbox_u64(exec.cb_bits);
-    let run = CpRun {
-        stdout: Vec::new(),
-        stderr: Vec::new(),
-        stdout_piped: true,
-        stderr_piped: true,
-        code: None,
-        signal: None,
-        pid: None,
-        spawn_error: Some((super::super::cp_io_error_code(error), error.to_string())),
-        run_error: None,
-    };
-    let has_cb = !crate::fs::extract_closure_ptr(cb.get_nanbox_f64()).is_null();
-    // Node adds the command to the error only for a callback.
-    let err = scope.root_nanbox_f64(if has_cb {
-        super::super::cp_exec_callback_error(&run, "", &exec.cmd, &exec.file)
-    } else {
-        let code = super::super::cp_io_error_code(error);
-        let syscall = format!("spawn {}", exec.file);
-        let message = format!("{syscall} {code}");
-        super::super::cp_make_launch_error(&message, code, &syscall, &exec.file, None)
-    });
+    let code = super::super::cp_io_error_code(error);
+    let syscall = format!("spawn {}", exec.file);
+    let args: Vec<String> = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let err = scope.root_nanbox_f64(super::super::cp_make_launch_error(
+        &format!("{syscall} {code}"),
+        code,
+        &syscall,
+        &exec.file,
+        Some(&args),
+    ));
+    if !crate::fs::extract_closure_ptr(cb.get_nanbox_f64()).is_null() {
+        let cmd = cp_box_string(&exec.cmd);
+        cp_set_field(err.get_nanbox_f64(), b"cmd", cmd);
+    }
     // Empty output always boxes.
     let [out, errout] = [exec.stdout, exec.stderr].map(|output| {
         let value = output.into_value();
         scope.root_nanbox_f64(value.unwrap_or(TAG_NULL_F64))
     });
     cp_set_field(cp.get_nanbox_f64(), b"__cpError", err.get_nanbox_f64());
-    let errno = super::super::cp_errno_number(super::super::cp_io_error_code(error));
+    let errno = super::super::cp_errno_number(code);
     let exit_code = js_closure_alloc(
         crate::fn_info!(cp_exec_failed_exit_code, 0; with_declared(0)),
         2,
@@ -610,8 +590,10 @@ pub(super) fn cp_exec_collect(handle: u64, stderr: bool, chunk: f64) {
             exec.run_options.kill_signal()
         })
     });
-    if let Some(Some(signal)) = kill {
-        cp_live_kill_signal(handle, signal);
+    if let Some(Some(signal)) = kill
+        && let Some(cp_bits) = cp_live_kill_signum(handle, signal)
+    {
+        cp_set_field(f64::from_bits(cp_bits), b"killed", TAG_TRUE_F64);
     }
 }
 
@@ -620,7 +602,7 @@ pub(super) fn cp_exec_collect(handle: u64, stderr: bool, chunk: f64) {
 /// callback, which is not called again when the child closes. Returns what the
 /// child's other `'error'` listeners get: the same error, or what the callback
 /// threw.
-pub(super) fn cp_abort_child(handle: u64, cp: f64) -> f64 {
+pub(super) fn cp_abort_child(handle: u64, cp: f64, signal: f64) -> f64 {
     let taken = with_pending_exec(handle, |exec| {
         exec.settled = true;
         let text = exec.encoding;
@@ -632,10 +614,11 @@ pub(super) fn cp_abort_child(handle: u64, cp: f64) -> f64 {
         )
     });
     let Some((cb_bits, stdout, stderr, cmd)) = taken else {
-        return cp_abort_error(None);
+        return cp_abort_error(signal, None);
     };
     let scope = crate::gc::RuntimeHandleScope::new();
     let cp = scope.root_nanbox_f64(cp);
+    let signal = scope.root_nanbox_f64(signal);
     let cb = scope.root_nanbox_u64(cb_bits);
     #[cfg(unix)]
     for stream in [&b"stdout"[..], b"stderr"] {
@@ -645,7 +628,10 @@ pub(super) fn cp_abort_child(handle: u64, cp: f64) -> f64 {
     let _ = cp;
     let has_cb = !crate::fs::extract_closure_ptr(cb.get_nanbox_f64()).is_null();
     // Node names the command on the error just before it calls the callback.
-    let error = scope.root_nanbox_f64(cp_abort_error(has_cb.then_some(cmd.as_str())));
+    let error = scope.root_nanbox_f64(cp_abort_error(
+        signal.get_nanbox_f64(),
+        has_cb.then_some(cmd.as_str()),
+    ));
     if !has_cb {
         return error.get_nanbox_f64();
     }
@@ -688,6 +674,7 @@ fn cp_call_exec_callback(cb: f64, err: f64, stdout: f64, stderr: f64) {
 /// length` (its join of the decoded chunks), after the captured output is
 /// released.
 pub(super) fn cp_exec_fire_close(
+    handle: u64,
     exec: Box<CpExecPending>,
     code: Option<i32>,
     signal: Option<i32>,
@@ -700,7 +687,10 @@ pub(super) fn cp_exec_fire_close(
     // allocate and may collect: the callback is rooted across them.
     let scope = crate::gc::RuntimeHandleScope::new();
     let cb = scope.root_nanbox_u64(exec.cb_bits);
-    let Ok((err, out, errout)) = cp_exec_close_args(*exec, code, signal, pid) else {
+    let killed = cp_lookup_cp_bits(handle)
+        .map(|cp_bits| cp_get_field(f64::from_bits(cp_bits), b"killed"))
+        .is_some_and(|killed| killed.to_bits() == TAG_TRUE_F64.to_bits());
+    let Ok((err, out, errout)) = cp_exec_close_args(*exec, killed, code, signal, pid) else {
         crate::string::throw_invalid_string_length()
     };
     cp_call_exec_callback(cb.get_nanbox_f64(), err, out, errout);
@@ -709,23 +699,12 @@ pub(super) fn cp_exec_fire_close(
 /// The `(err, stdout, stderr)` of a finished exec child; consumes its record.
 fn cp_exec_close_args(
     exec: CpExecPending,
+    killed: bool,
     code: Option<i32>,
     signal: Option<i32>,
     pid: i32,
 ) -> Result<(f64, f64, f64), crate::buffer::StringTooLong> {
-    let run_error = if exec.exceeded.is_some() {
-        Some(CpRunError::MaxBuffer)
-    } else if exec.timed_out {
-        Some(CpRunError::Timeout)
-    } else {
-        None
-    };
-    // A timeout maps to Node's `(code: null, signal: killSignal)` shape.
-    let (code, signal) = if exec.timed_out {
-        (None, Some(exec.run_options.kill_signal()))
-    } else {
-        (code, signal)
-    };
+    let run_error = exec.exceeded.map(|_| CpRunError::MaxBuffer);
     let mut run = CpRun {
         stdout: Vec::new(),
         stderr: Vec::new(),
@@ -749,7 +728,7 @@ fn cp_exec_close_args(
         TAG_NULL_F64
     } else {
         let exceeded = exec.exceeded.unwrap_or_default();
-        super::super::cp_exec_callback_error(&run, exceeded, &exec.cmd, &exec.file)
+        super::super::cp_exec_callback_error(&run, killed || exec.timed_out, exceeded, &exec.cmd)
     };
     Ok((err, stdout.get_nanbox_f64(), stderr.get_nanbox_f64()))
 }

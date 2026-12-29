@@ -392,20 +392,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     // so this aggregate is currently unread.
     let _is_library_output = is_dylib || is_staticlib;
     let exe_path = match args.output.clone() {
-        // #4771: a user-supplied `-o NAME` without an extension won't launch
-        // from PowerShell/cmd on a Windows target (and `.dll`/`.lib` are the
-        // expected library shapes). Default the extension to the
-        // target-appropriate one unless the user already gave one (e.g.
-        // `-o app.appx` is respected verbatim). Non-Windows targets keep the
-        // bare name — Unix executables are conventionally extension-less.
-        Some(p) => {
-            let is_windows_output = is_windows_target(target.as_deref());
-            if is_windows_output && p.extension().is_none() {
-                p.with_extension(windows_default_output_extension(is_dylib, is_staticlib))
-            } else {
-                p
-            }
-        }
+        Some(p) => output_path::requested_output_path(p, is_dylib, is_staticlib, target.as_deref()),
         // The default output path when no `-o` is given. Lives in
         // `compile/output_path.rs` so the build cache fingerprints the same
         // file this link is about to write (#5740).
@@ -768,10 +755,10 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     // Approved Node-API payloads are a relocatable authenticated sibling of
     // the executable. Run this even on a link-cache hit so a changed payload
     // refreshes distribution bytes without needlessly relinking the host.
-    if let Some(sidecar) = stage_native_addon_sidecar(&ctx, &exe_path, target.as_deref())? {
-        if matches!(format, OutputFormat::Text) {
-            println!("Wrote Node-API sidecar: {}", sidecar.display());
-        }
+    if let Some(sidecar) = stage_native_addon_sidecar(&ctx, &exe_path, target.as_deref())?
+        && matches!(format, OutputFormat::Text)
+    {
+        println!("Wrote Node-API sidecar: {}", sidecar.display());
     }
 
     platform_staging::stage(
@@ -788,10 +775,10 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     if let Some(report) = &reach_report {
         report.finish(&exe_path)?;
     }
-    if let Some(report) = source_need {
-        if let Err(e) = report.finish(&exe_path) {
-            eprintln!("[source-need] warning: {e:#}");
-        }
+    if let Some(report) = source_need
+        && let Err(e) = report.finish(&exe_path)
+    {
+        eprintln!("[source-need] warning: {e:#}");
     }
 
     // Finish editing the executable before copying/sealing an app bundle.
@@ -860,10 +847,10 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         obj_fingerprints.iter().filter_map(Clone::clone).collect();
 
     emit_attestation_sidecar(&ctx, &exe_path, format);
-    if let Some(layout) = macos_bundle_layout.as_ref() {
-        if exe_path != layout.executable {
-            emit_attestation_sidecar(&ctx, &layout.executable, format);
-        }
+    if let Some(layout) = macos_bundle_layout.as_ref()
+        && exe_path != layout.executable
+    {
+        emit_attestation_sidecar(&ctx, &layout.executable, format);
     }
 
     print_binary_size(format, &exe_path);

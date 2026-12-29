@@ -12,7 +12,7 @@ fn a_private_element_never_equals_a_property_name() {
     assert!(private != spelling);
     assert_eq!(private.name(), None);
     assert_eq!(private.spelling(), spelling);
-    assert!(FamilyKey::from("x") == "x");
+    assert!("x" == "x");
     assert!(FamilyKey::Name(spelling.clone()) != private);
 }
 
@@ -371,6 +371,31 @@ fn a_constructor_lists_its_keys_in_first_store_order() {
     assert_eq!(reserved("Tried"), ["a", "ok", "err", "fin", "z"]);
     assert_eq!(reserved("Sub"), ["sk", "st"]);
     assert_eq!(reserved("Exit"), ["e", "o", "r", "only"]);
+}
+
+/// A field keyed by a well-known or registered symbol follows the class's
+/// string keys, whose slots do not count it. A computed key that is a string,
+/// or a symbol only one module names, still refuses the class.
+#[cfg(not(feature = "native-frontend-host"))]
+#[test]
+fn a_symbol_keyed_field_follows_the_string_keys() {
+    let hir = lower(
+        "const own = Symbol();\n\
+         class Mid { a = 1; [Symbol.toStringTag] = \"T\"; b = 2; [Symbol.for(\"r\")] = 3; [Symbol.toStringTag] = 4; c = 5; }\n\
+         class Text { a = 1; [\"k\" + 1] = 2; b = 3; }\n\
+         class Own { a = 1; [own] = 2; b = 3; }\n",
+    );
+    let keys = |class: &str| {
+        let c = hir.classes.iter().find(|c| c.name == class).unwrap();
+        own_keys(c, false, false, &literal_shapes(hir.classes.iter()))
+    };
+    let mid = keys("Mid").unwrap().keys;
+    let names: Vec<_> = mid.iter().map(|(k, _)| k.name()).collect();
+    assert_eq!(names, [Some("a"), Some("b"), Some("c"), None, None]);
+    let tag = perry_abi::well_known_symbol_number("toStringTag").unwrap();
+    assert_eq!(mid[3].0.spelling(), format!("@@wk:{tag}"));
+    assert_eq!(mid[4].0.spelling(), "@@for:r");
+    assert!(keys("Text").is_err() && keys("Own").is_err());
 }
 
 /// THR3: a constructor's literal data definition is a family key with

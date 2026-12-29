@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 pub(crate) fn walk_for_set_hidden_targets_in_stmts(
@@ -12,11 +11,11 @@ pub(crate) fn walk_for_set_hidden_targets_in_stmts(
 
 /// Variant for walking module.init: descends through nested control flow
 /// + sub-exprs WITHOUT recording any widgetSetHidden targets it sees at
-/// the outer scope, but when it encounters an `Expr::Closure`, switches
-/// to the unrestricted target-recording walker for the closure body. This
-/// is what makes "module-init top-level widgetSetHidden stays static" work
-/// while "widgetSetHidden inside an onClick closure earns a binding"
-/// also work — same module, different scope.
+///   the outer scope, but when it encounters an `Expr::Closure`, switches
+///   to the unrestricted target-recording walker for the closure body. This
+///   is what makes "module-init top-level widgetSetHidden stays static" work
+///   while "widgetSetHidden inside an onClick closure earns a binding"
+///   also work — same module, different scope.
 pub(crate) fn walk_init_for_closure_targets(
     stmts: &[Stmt],
     out: &mut std::collections::BTreeSet<LocalId>,
@@ -425,12 +424,11 @@ pub(crate) fn walk_for_funcref_calls_top_level_in_stmts(
     out: &mut std::collections::HashSet<perry_hir::types::FuncId>,
 ) {
     for stmt in stmts {
-        if let Stmt::Expr(e) = stmt {
-            if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = e {
-                if let Expr::FuncRef(id) = callee.as_ref() {
-                    out.insert(*id);
-                }
-            }
+        if let Stmt::Expr(e) = stmt
+            && let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = e
+            && let Expr::FuncRef(id) = callee.as_ref()
+        {
+            out.insert(*id);
         }
     }
 }

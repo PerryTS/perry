@@ -116,10 +116,10 @@ pub extern "C" fn js_headers_from_value(init: f64) -> f64 {
 /// The list a `HeadersInit` value describes, without allocating a Headers
 /// object for it (`new Request(input, { headers })`).
 pub(super) unsafe fn headers_store_from_init(init: f64) -> HeadersStore {
-    if perry_runtime::proxy_hooks::proxy_is_proxy(init) == 0 {
-        if let Some(store) = headers_store_of(init) {
-            return store;
-        }
+    if perry_runtime::proxy_hooks::proxy_is_proxy(init) == 0
+        && let Some(store) = headers_store_of(init)
+    {
+        return store;
     }
     let handle = js_headers_from_value(init);
     headers_store_of(handle).unwrap_or_default()

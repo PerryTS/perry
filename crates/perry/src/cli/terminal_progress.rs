@@ -12,9 +12,26 @@ use std::{
 /// How long a compile runs before its line appears.
 const COMPILE_DELAY: Duration = Duration::from_secs(1);
 
+/// A terminal to draw on.
+pub struct Terminal {
+    pub out: Box<dyn std::io::Write + Send>,
+    /// Its columns now.
+    pub width: Box<dyn Fn() -> usize + Send>,
+}
+
+impl From<console::Term> for Terminal {
+    fn from(term: console::Term) -> Self {
+        let screen = term.clone();
+        Self {
+            out: Box::new(term),
+            width: Box::new(move || screen.size().1.into()),
+        }
+    }
+}
+
 struct State {
     /// The terminal the bar is on.
-    term: console::Term,
+    term: Terminal,
     /// The bar is the line of a compile ([`compile_line`]).
     compile: bool,
     /// The last line drawn, while it is on the screen.
@@ -42,8 +59,7 @@ impl ProgressBar {
     }
     /// The line of a whole compile on `term`: the length is 100 once the
     /// percentage is known, the message is the step.
-    #[cfg(unix)]
-    pub fn compile(term: console::Term) -> Self {
+    pub fn compile(term: Terminal) -> Self {
         let bar = Self::create(None, false, false, true);
         {
             let mut state = bar.shared.0.lock().unwrap();
@@ -64,7 +80,7 @@ impl ProgressBar {
         Self {
             shared: Arc::new((
                 Mutex::new(State {
-                    term: console::Term::stderr(),
+                    term: console::Term::stderr().into(),
                     compile: false,
                     drawn: None,
                     open_line: false,
@@ -153,7 +169,7 @@ impl ProgressBar {
             out.extend_from_slice(CLEAR.as_bytes());
         }
         out.extend_from_slice(text);
-        let _ = std::io::Write::write_all(&mut state.term, &out);
+        let _ = state.term.out.write_all(&out);
         state.open_line = *last != b'\n';
         draw(&mut state, true);
     }
@@ -177,7 +193,7 @@ impl ProgressBar {
             if let Some(message) = message {
                 out.push_str(&format!("  {message}\n"));
             }
-            let _ = state.term.write_str(&out);
+            let _ = state.term.out.write_all(out.as_bytes());
         }
         self.shared.1.notify_all();
     }
@@ -204,7 +220,7 @@ fn draw(state: &mut State, force: bool) {
     }
     state.last = Instant::now();
     state.frame += 1;
-    let width = usize::from(state.term.size().1).saturating_sub(1).max(1);
+    let width = (state.term.width)().saturating_sub(1).max(1);
     let line = match state.compile {
         true => {
             let percent = state.length.map(|_| state.position);
@@ -214,7 +230,7 @@ fn draw(state: &mut State, force: bool) {
     };
     let clipped = console::truncate_str(&line, width, "…").into_owned();
     if state.drawn.as_ref() != Some(&clipped) {
-        let _ = state.term.write_str(&format!("{CLEAR}{clipped}"));
+        let _ = write!(state.term.out, "{CLEAR}{clipped}");
         state.drawn = Some(clipped);
     }
 }

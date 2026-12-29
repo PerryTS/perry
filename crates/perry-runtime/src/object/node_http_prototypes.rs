@@ -377,7 +377,7 @@ fn method_info(name: &str) -> *const crate::closure::JsFunctionInfo {
                 crate::object::MetaReason::HttpPrototypes,
             );
             if !meta.is_null() {
-                crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state) as *const u64);
+                crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state));
                 (*meta).native_state = nop.get_nanbox_u64();
                 crate::gc::runtime_write_barrier_slot(
                     meta as usize,
@@ -489,60 +489,6 @@ pub unsafe extern "C" fn js_node_http_response_head_fields(response: f64, out: *
         };
     }
     on_layout
-}
-
-/// The own enumerable string-keyed data properties of a plain object, as
-/// `(key, value)` words in `out`, in enumeration order; `-1` for any object
-/// this cannot prove plain (attributes, accessors, overflow storage, an
-/// array-index key) or with more than `cap` keys. Runs no code, allocates
-/// nothing.
-///
-/// # Safety
-/// `value` is a live value and `out` has room for `2 * cap` words.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_node_http_plain_fields(value: f64, out: *mut u64, cap: u32) -> i32 {
-    let Some(obj) = crate::object::field_get_set::runtime_read_site::object_receiver(value) else {
-        return -1;
-    };
-    if crate::object::object_has_descriptors(obj as usize) {
-        return -1;
-    }
-    if !crate::object::shapes::shape_object_kind_for_word(LayoutWord((*obj).parent_class_id))
-        .is_some_and(|kind| kind.is_ordinary_layout())
-    {
-        return -1;
-    }
-    let Some(shape) = crate::object::shapes::object_shape_descriptor(obj) else {
-        return -1;
-    };
-    let keys = shape.keys as usize as *const crate::array::ArrayHeader;
-    let count = shape.logical_key_count;
-    if count == 0 {
-        return 0;
-    }
-    if keys.is_null()
-        || !crate::value::addr_class::is_above_handle_band(keys as usize)
-        || count > cap
-        || count > crate::object::object_inline_capacity(obj)
-        || !crate::object::key_attrs::keys_plain_slots(keys, count)
-        || !crate::object::key_attrs::keys_attrs(keys).is_null()
-    {
-        return -1;
-    }
-    let (names, len) = crate::object::keys_array_dense_slots_resolved(keys);
-    if (count as usize) > len {
-        return -1;
-    }
-    let fields = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
-    for i in 0..count as usize {
-        let (key, value) = ((*names.add(i)).to_bits(), *fields.add(i));
-        if value == crate::value::TAG_HOLE || !JSValue::from_bits(key).is_any_string() {
-            return -1;
-        }
-        *out.add(2 * i) = key;
-        *out.add(2 * i + 1) = value;
-    }
-    count as i32
 }
 
 unsafe fn captured_name(closure: *const ClosureHeader) -> (*const u8, usize) {
@@ -683,12 +629,11 @@ extern "C" fn http_getter_thunk(
             b"trailersDistinct" => return distinct_view(field(b"rawTrailers")),
             b"writableObjectMode" => return bool_value(false),
             b"errored" => return f64::from_bits(crate::value::TAG_NULL),
-            b"writableNeedDrain" => {
-                if crate::value::js_is_truthy(field(b"destroyed")) != 0
-                    || crate::value::js_is_truthy(field(b"finished")) != 0
-                {
-                    return bool_value(false);
-                }
+            b"writableNeedDrain"
+                if (crate::value::js_is_truthy(field(b"destroyed")) != 0
+                    || crate::value::js_is_truthy(field(b"finished")) != 0) =>
+            {
+                return bool_value(false);
             }
             _ => {}
         }
@@ -867,10 +812,10 @@ impl HeaderView {
 /// writes hold across reads.
 fn message_header_view(receiver: f64, view: HeaderView) -> f64 {
     // A request on its layout holds the view in its slot: one load.
-    if let Some(current) = incoming_field(receiver, view.slot()) {
-        if crate::value::js_is_truthy(current) != 0 {
-            return current;
-        }
+    if let Some(current) = incoming_field(receiver, view.slot())
+        && crate::value::js_is_truthy(current) != 0
+    {
+        return current;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(receiver);
@@ -1029,17 +974,17 @@ extern "C" fn http_setter_thunk(
             return undefined();
         }
     }
-    if let Some(target) = native_receiver(receiver) {
-        if let Some(dispatch) = crate::object::class_handles::handle_property_set_dispatch() {
-            unsafe {
-                dispatch(
-                    (target.to_bits() & crate::value::POINTER_MASK) as i64,
-                    name_ptr,
-                    name_len,
-                    value,
-                )
-            };
-        }
+    if let Some(target) = native_receiver(receiver)
+        && let Some(dispatch) = crate::object::class_handles::handle_property_set_dispatch()
+    {
+        unsafe {
+            dispatch(
+                (target.to_bits() & crate::value::POINTER_MASK) as i64,
+                name_ptr,
+                name_len,
+                value,
+            )
+        };
     }
     undefined()
 }
@@ -1104,16 +1049,17 @@ struct Parsed<'a, 's> {
 fn socket_readable_hwm(socket: f64) -> f64 {
     use crate::object::{field_get_set, layout_probe};
     let key = crate::runtime_state_key!(b"readableHighWaterMark");
-    if !layout_probe::verify::on() && !layout_probe::diag_enabled() {
-        if let Some(obj) = field_get_set::runtime_read_site::object_receiver(socket) {
-            // SAFETY: the live ordinary receiver and atom are used before
-            // anything can collect. A declined getter has run no code.
-            if let Some(value) = crate::string::atom_lookup(key.bytes, key.hash)
-                .and_then(|atom| unsafe { layout_probe::probe_accessor(obj, atom) })
-                .and_then(|accessor| unsafe { field_get_set::call_getter(obj, accessor) })
-            {
-                return value;
-            }
+    if !layout_probe::verify::on()
+        && !layout_probe::diag_enabled()
+        && let Some(obj) = field_get_set::runtime_read_site::object_receiver(socket)
+    {
+        // SAFETY: the live ordinary receiver and atom are used before
+        // anything can collect. A declined getter has run no code.
+        if let Some(value) = crate::string::atom_lookup(key.bytes, key.hash)
+            .and_then(|atom| unsafe { layout_probe::probe_accessor(obj, atom) })
+            .and_then(|accessor| unsafe { field_get_set::call_getter(obj, accessor) })
+        {
+            return value;
         }
     }
     key.read_value(socket)

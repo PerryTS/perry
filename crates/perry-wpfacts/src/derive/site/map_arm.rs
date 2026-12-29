@@ -15,7 +15,6 @@ use super::*;
 
 /// Is the Map arm of call site `s` proven over the receiver tokens `toks`
 /// (a set no source left a value out of)?
-#[allow(clippy::too_many_arguments)]
 pub(super) fn map_arm(
     m: &Model,
     by_id: &FxHashMap<TmplId, &TemplateFacts>,

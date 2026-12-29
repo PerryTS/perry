@@ -693,6 +693,16 @@ pub(crate) fn namespace(m: &mut Model, ns: BuiltinNs, name: Option<&str>) {
     observe_tok(m, t, key);
 }
 
+/// `namespace(m, ns, None)` for the token `t` of `ns`, which the caller
+/// holds: a kind has one token.
+#[inline]
+pub(crate) fn namespace_tok(m: &mut Model, t: Tok) {
+    if m.family_reach.on {
+        debug_assert_eq!(m.tok_index.get(&m.toks[t as usize]), Some(&t));
+        observe_named(m, t, "");
+    }
+}
+
 /// `observe_tok` for a member name that is no atom of the model.
 fn observe_named(m: &mut Model, t: Tok, name: &str) {
     if matches!(
@@ -860,18 +870,22 @@ impl Verdicts {
     }
 }
 
-/// L2 from the model's own tables: every token the solve minted is a value
-/// the program may hold.
+/// L2 from the model's own tables: every token the program may hold
+/// (`TokenValues::held`). A token only a question names, a prototype asked
+/// for a write of a key, is no value of the program.
 fn observe_tokens(m: &Model, v: &mut Verdicts) {
     let ix = index();
     for (t, kind) in m.toks.iter().enumerate() {
+        if !m.toks.held(t as Tok) {
+            continue;
+        }
         match kind {
             TokKind::Builtin(BuiltinNs::Other | BuiltinNs::GlobalThis) => {}
             TokKind::Builtin(_) => {
-                if let Some(shape) = m.native_shape(t as Tok) {
-                    if let Some(&set) = ix.holders.get(shape.name) {
-                        v.mark(set, || format!("L2:{} is held as a value", shape.name));
-                    }
+                if let Some(shape) = m.native_shape(t as Tok)
+                    && let Some(&set) = ix.holders.get(shape.name)
+                {
+                    v.mark(set, || format!("L2:{} is held as a value", shape.name));
                 }
             }
             TokKind::BuiltinFn(Native::Member { identity, .. }) => {
@@ -954,7 +968,7 @@ fn closed_world(g: &crate::r#gen::Gen, dynamic_code: Option<&str>) -> Verdicts {
     let keys = if v.full() {
         Vec::new()
     } else {
-        text::scan(g, &mut |set, why| v.mark(set, || why()))
+        text::scan(g, &mut |set, why| v.mark(set, why))
     };
     // L4: what a live family requires.
     loop {
@@ -979,9 +993,16 @@ fn closed_world(g: &crate::r#gen::Gen, dynamic_code: Option<&str>) -> Verdicts {
     }
 }
 
+/// `PERRY_FACTS_FAMILY_REACH=closed`, read once: every unbounded ⊤ origin
+/// asks.
+fn closed_env() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_FAMILY_REACH").as_deref() == Ok("closed"))
+}
+
 /// The closed-world diagnostic is asked for.
 fn closed_requested(m: &Model) -> bool {
-    m.explain || std::env::var("PERRY_FACTS_FAMILY_REACH").as_deref() == Ok("closed")
+    m.explain || closed_env()
 }
 
 /// Derive family reach after the fixpoint.
@@ -1040,10 +1061,10 @@ pub(crate) fn derive(g: &crate::r#gen::Gen, cfg: &crate::FactsConfig) -> FamilyR
     }
     // Test-only negative control (`PERRY_FACTS_SABOTAGE=famreach:<family>`):
     // the fact says `never` for a family whatever the rules found.
-    if let Some(family) = sabotage.and_then(|s| s.strip_prefix("famreach:")) {
-        if let Some(i) = families::family_index(family) {
-            v.why[i] = None;
-        }
+    if let Some(family) = sabotage.and_then(|s| s.strip_prefix("famreach:"))
+        && let Some(i) = families::family_index(family)
+    {
+        v.why[i] = None;
     }
     FamilyReach {
         families: v.verdicts(),
@@ -1242,9 +1263,12 @@ fn top_origin_slow(
                 0
             };
             let s = &mut m.family_reach;
+            if s.top_unbounded.len() >= max {
+                return;
+            }
             let file = at.file().rsplit_once("src/").map_or(at.file(), |(_, f)| f);
             let w = format!("{file}:{}", at.line());
-            if s.top_unbounded.len() < max && !s.top_unbounded.contains(&w) {
+            if !s.top_unbounded.contains(&w) {
                 s.top_unbounded.push(w);
             }
         }
@@ -1254,9 +1278,7 @@ fn top_origin_slow(
 /// Whether an unbounded origin's reason is recorded (the closed-world
 /// diagnostic).
 pub(crate) fn want_unbounded_why(m: &Model, bound: Option<TopBound>) -> bool {
-    bound.is_none()
-        && m.family_reach.on
-        && std::env::var("PERRY_FACTS_FAMILY_REACH").as_deref() == Ok("closed")
+    bound.is_none() && m.family_reach.on && closed_env()
 }
 
 /// Record the reason of an unbounded origin at `at` (diagnostic).

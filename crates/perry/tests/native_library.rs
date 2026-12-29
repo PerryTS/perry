@@ -1,6 +1,9 @@
 //! `--output-type cdylib`: a shared C library made of native files only. A C
 //! program declares its functions by hand and calls them.
 
+// `--output-type cdylib` is refused on Windows.
+#![cfg(not(windows))]
+
 use object::{Object, ObjectSymbol};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -447,7 +450,7 @@ fn the_library_needs_only_the_c_library() {
             .filter(|line| line.contains("(NEEDED)"))
             .map(in_brackets)
             .collect();
-        assert!(needed.contains(&"libc.so.6".to_string()), "{text}");
+        assert!(needed.iter().any(|i| i == "libc.so.6"), "{text}");
         for name in &needed {
             assert!(
                 ["libc.so.6", "libm.so.6"].contains(&name.as_str()),

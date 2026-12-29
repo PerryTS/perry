@@ -81,8 +81,18 @@ function run(prices: number[]) {
 }
 ```
 
-Both rules also hold for the functions that the thread calls. Where the compiler cannot tell which
-function that is, the access throws a `TypeError` in the thread.
+Both rules also hold for the functions that the thread calls. The error names the variable and the
+line. Where the compiler cannot tell which function that is, such as a callback or a method with a
+computed name, the access throws a `TypeError` in the thread. The variables that a class declared
+inside a function uses are copied like the function's own, and so are its static fields. A class with
+a computed member name cannot be sent when it uses variables of the function or is made more than
+once, and a thread cannot return a class of that kind: both are a `TypeError`. So is sending one
+whose methods, accessors or prototype the program changed after its declaration, and one with a
+static member whose name is computed or a symbol. A copy does not run getters: a property with a
+getter is `undefined` in it.
+
+**Be given by its name.** Write the function in place, `spawn(() => work(1))` and not
+`spawn(work)`, so that the compiler can check it.
 
 **Wait.** The function cannot be `async`, use `await`, or start other threads. Do that on the main
 thread.

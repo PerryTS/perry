@@ -118,8 +118,8 @@ fn utf16le_decode(bytes: &[u8]) -> String {
     // Walk u16 code units, lossy-decode (unpaired surrogates → U+FFFD)
     // to mirror Node/ICU's "lossy" default for the buffer.transcode
     // path. Odd-length input drops the trailing byte, matching Node.
-    let chunks = bytes.chunks_exact(2);
-    let u16_iter = chunks.map(|c| u16::from_le_bytes([c[0], c[1]]));
+    let chunks = bytes.as_chunks::<2>().0;
+    let u16_iter = chunks.iter().map(|&c| u16::from_le_bytes(c));
     char::decode_utf16(u16_iter)
         .map(|r| r.unwrap_or('\u{FFFD}'))
         .collect()

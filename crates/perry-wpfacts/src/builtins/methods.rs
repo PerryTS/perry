@@ -278,15 +278,15 @@ pub fn prim_method(m: &mut Model, prim: u16, key: Key, call: CallId) {
     if native_waits(m, NativeRecv::Prim(prim), key, call) {
         return;
     }
-    if let Key::Named(a) = key {
-        if matches!(
+    if let Key::Named(a) = key
+        && matches!(
             members::prim_member(prim, &m.atoms[a as usize]),
             Some(Mem::Fn)
-        ) {
-            m.diagnostic_builtin(call, |m| {
-                format!("primitive({prim}).{}", m.atoms[a as usize])
-            });
-        }
+        )
+    {
+        m.diagnostic_builtin(call, |m| {
+            format!("primitive({prim}).{}", m.atoms[a as usize])
+        });
     }
 
     if prim & (prim::NULL | prim::UNDEF) == prim {
@@ -324,12 +324,8 @@ pub fn prim_method(m: &mut Model, prim: u16, key: Key, call: CallId) {
             }
             ret_prim(m, call, prim::STR);
         }
-        Some(Mem::Fn)
-            if matches!(
-                name.as_str(),
-                "hasOwnProperty" | "propertyIsEnumerable" | "isPrototypeOf"
-            ) =>
-        {
+        Some(Mem::Fn) if name == "isPrototypeOf" => is_prototype_of(m, call),
+        Some(Mem::Fn) if matches!(name.as_str(), "hasOwnProperty" | "propertyIsEnumerable") => {
             implicit_args(m, call, "ToPropertyKey", Protocol::ToPrimitive);
             ret_prim(m, call, prim::BOOL);
         }
@@ -699,10 +695,11 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
     };
     // A builtin function's `constructor` is the Function constructor (E14).
     // (A computed key that may name it: `ns_method_computed`.)
-    if let (TokKind::Builtin(ns), Key::Named(_)) = (&m.toks[t as usize], key) {
-        if members::ns_chain(*ns) == Family::Function && m.key_may_name_str(key, "constructor") {
-            return call_builtin_ns(m, BuiltinNs::Function, call);
-        }
+    if let (TokKind::Builtin(ns), Key::Named(_)) = (&m.toks[t as usize], key)
+        && members::ns_chain(*ns) == Family::Function
+        && m.key_may_name_str(key, "constructor")
+    {
+        return call_builtin_ns(m, BuiltinNs::Function, call);
     }
     // A well-known-symbol method is a named member of the intrinsic chain
     // where the chain is described (a function value, an array, a described
@@ -838,6 +835,12 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
                         }
                         let a = m.atom(n);
                         own_method_inner(m, t, Key::Named(a), call);
+                    }
+                    // A function the declaration holds under a registered
+                    // symbol the key may be (`exec[promisify.custom](cmd)`).
+                    let callee = m.node_l("function-symbol-member");
+                    if loads::function_symbol_load(m, t, key, callee) {
+                        m.bind_via(callee, call, t);
                     }
                 }
             }
@@ -1125,7 +1128,7 @@ fn bobj_chain_members(m: &mut Model, what: &'static str, key: Key) -> Option<(Ve
         }
     }
     let families: Vec<Family> = match fam {
-        Family::Wrapper => members::prim_families(WRAPPED).into_iter().collect(),
+        Family::Wrapper => members::prim_families(WRAPPED).collect(),
         Family::Box => match members::box_chain(what) {
             members::BoxChain::Object => vec![Family::Object],
             members::BoxChain::Array => vec![Family::Array],
@@ -1183,17 +1186,16 @@ pub fn proto_method(m: &mut Model, p: Tok, origin: Tok, key: Key, call: CallId) 
     if native_waits(m, NativeRecv::Proto(p, origin), key, call) {
         return;
     }
-    if matches!(m.toks[p as usize], TokKind::ObjectProto) {
-        if let Key::Named(a) = key {
-            if matches!(
-                members::member(Family::Object, &m.atoms[a as usize]),
-                Some(Mem::Fn)
-            ) {
-                m.diagnostic_builtin(call, |m| {
-                    format!("Object.prototype.{}", m.atoms[a as usize])
-                });
-            }
-        }
+    if matches!(m.toks[p as usize], TokKind::ObjectProto)
+        && let Key::Named(a) = key
+        && matches!(
+            members::member(Family::Object, &m.atoms[a as usize]),
+            Some(Mem::Fn)
+        )
+    {
+        m.diagnostic_builtin(call, |m| {
+            format!("Object.prototype.{}", m.atoms[a as usize])
+        });
     }
     let prev = m.cur_this.replace(origin);
     proto_method_inner(m, p, origin, key, call);
@@ -1272,39 +1274,50 @@ pub fn object_proto_method_prims(m: &mut Model, prim: u16, call: CallId) {
 /// A call of `BuiltinNs::ObjectProtoOwn(own)`, whatever its receiver
 /// (ToObject(this) throws on `undefined`/`null`, reads nothing else):
 /// `hasOwnProperty` / `propertyIsEnumerable` convert their key and answer
-/// a boolean; `isPrototypeOf` answers a boolean (its argument is only
-/// walked: no conversion).
+/// a boolean; `isPrototypeOf` is `is_prototype_of`.
 pub(super) fn object_proto_own_call(m: &mut Model, own: crate::model::ProtoOwn, call: CallId) {
-    if own != crate::model::ProtoOwn::IsPrototypeOf {
-        // The key only: further arguments are ignored.
-        let c = m.calls[call as usize].clone();
-        let r = m.reason("ToPropertyKey");
-        for &k in c.args.iter().take(1).chain(c.spread.iter()) {
+    if own == crate::model::ProtoOwn::IsPrototypeOf {
+        return is_prototype_of(m, call);
+    }
+    // The key only: further arguments are ignored.
+    let c = m.calls[call as usize].clone();
+    let r = m.reason("ToPropertyKey");
+    for &k in c.args.iter().take(1).chain(c.spread.iter()) {
+        m.cons(
+            k,
+            Cons::Implicit {
+                reason: r,
+                proto: Protocol::ToPrimitive,
+                region: m.thrown,
+            },
+        );
+    }
+    // 20.1.3.2 / 20.1.3.4: this.[[GetOwnProperty]](key), with `this` the
+    // receiver a `.call` / method form gives the function.
+    let idx = c.args.first().copied().unwrap_or(NO_NODE);
+    match (m.cur_this, c.this.clone()) {
+        (Some(t), _) | (None, ThisArg::Tok(t)) => own_prop_recv(m, call, "hasown-recv", t, idx),
+        (None, ThisArg::Node(n)) => {
             m.cons(
-                k,
-                Cons::Implicit {
-                    reason: r,
-                    proto: Protocol::ToPrimitive,
-                    region: m.thrown,
+                n,
+                Cons::OwnProp {
+                    key: Key::any(),
+                    idx,
                 },
             );
         }
-        // 20.1.3.2 / 20.1.3.4: this.[[GetOwnProperty]](key), with `this` the
-        // receiver a `.call` / method form gives the function.
-        let idx = c.args.first().copied().unwrap_or(NO_NODE);
-        match (m.cur_this, c.this.clone()) {
-            (Some(t), _) | (None, ThisArg::Tok(t)) => own_prop_recv(m, call, "hasown-recv", t, idx),
-            (None, ThisArg::Node(n)) => {
-                m.cons(
-                    n,
-                    Cons::OwnProp {
-                        key: Key::any(),
-                        idx,
-                    },
-                );
-            }
-            (None, ThisArg::Undef) => {}
-        }
+        (None, ThisArg::Undef) => {}
+    }
+    ret_prim(m, call, prim::BOOL);
+}
+
+/// Object.prototype.isPrototypeOf(V) (20.1.3.3): the walk of V's chain
+/// with [[GetPrototypeOf]] (`Model::proto_chain_walk`), its result a
+/// boolean. V is not converted, and `this` is only compared.
+fn is_prototype_of(m: &mut Model, call: CallId) {
+    let c = m.calls[call as usize].clone();
+    for &v in c.args.iter().take(1).chain(c.spread.iter()) {
+        m.proto_chain_walk(v);
     }
     ret_prim(m, call, prim::BOOL);
 }
@@ -1331,12 +1344,13 @@ fn own_prop_recv(m: &mut Model, call: CallId, label: &'static str, t: Tok, idx: 
 }
 
 /// `Object.prototype`'s methods, one per distinct summary in
-/// `proto_method_inner`: `propertyIsEnumerable` / `isPrototypeOf` run as
-/// `hasOwnProperty` does, the setter forms as the getter forms.
+/// `proto_method_inner`: `propertyIsEnumerable` runs as `hasOwnProperty`
+/// does, the setter forms as the getter forms.
 /// `toLocaleString` calls the receiver's `toString` (20.1.3.5), which
 /// `toString` itself does not.
-pub(super) const OBJECT_PROTO_METHODS: [&str; 6] = [
+pub(super) const OBJECT_PROTO_METHODS: [&str; 7] = [
     "hasOwnProperty",
+    "isPrototypeOf",
     "toString",
     "toLocaleString",
     "valueOf",
@@ -1354,14 +1368,15 @@ pub(super) fn proto_method_inner(m: &mut Model, p: Tok, origin: Tok, key: Key, c
     }
     match m.toks[p as usize].clone() {
         TokKind::ObjectProto => match name.as_str() {
-            "hasOwnProperty" | "propertyIsEnumerable" | "isPrototypeOf" => {
+            "hasOwnProperty" | "propertyIsEnumerable" => {
                 implicit_args(m, call, "ToPropertyKey", Protocol::ToPrimitive);
-                if name != "isPrototypeOf" {
-                    // 20.1.3.2 / 20.1.3.4: this.[[GetOwnProperty]](key).
-                    let idx = m.calls[call as usize].arg(0).copied().unwrap_or(NO_NODE);
-                    own_prop_recv(m, call, "hasown-proto-recv", origin, idx);
-                }
-                if name == "isPrototypeOf" && m.value_records {
+                // 20.1.3.2 / 20.1.3.4: this.[[GetOwnProperty]](key).
+                let idx = m.calls[call as usize].arg(0).copied().unwrap_or(NO_NODE);
+                own_prop_recv(m, call, "hasown-proto-recv", origin, idx);
+                ret_prim(m, call, prim::BOOL);
+            }
+            "isPrototypeOf" => {
+                if m.value_records {
                     // The receiver against each object on the argument's chain.
                     let recv = m.node_l("isprototypeof-recv");
                     m.add_tok(recv, origin);
@@ -1370,7 +1385,7 @@ pub(super) fn proto_method_inner(m: &mut Model, p: Tok, origin: Tok, key: Key, c
                         m.identity(a, IdentityRoute::IsPrototypeOf);
                     }
                 }
-                ret_prim(m, call, prim::BOOL);
+                is_prototype_of(m, call);
             }
             // 20.1.3.6 step 15: `Get(O, @@toStringTag)` runs a getter there;
             // what it returns is only shown.
@@ -1690,7 +1705,7 @@ pub(crate) fn surely_callable(m: &Model, t: Tok) -> bool {
         // R-GEN-NOT-CALLABLE: a generator object is no function.
         TokKind::Func(..) => !m.generator_object(t),
         TokKind::BuiltinFn(_) | TokKind::Bound(_) | TokKind::ClassObj(_) => true,
-        TokKind::Builtin(ns) => members::ns_chain(ns) == Family::Function,
+        TokKind::Builtin(_) => m.toks.family(t) == Some(Family::Function),
         _ => false,
     }
 }

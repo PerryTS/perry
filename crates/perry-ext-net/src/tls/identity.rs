@@ -95,7 +95,7 @@ impl Identity {
 /// Ends at the first pair that is not hexadecimal, as `Buffer.from` does.
 pub(crate) fn from_hex(text: &[u8]) -> Vec<u8> {
     let digit = |it: u8| (it as char).to_digit(16).map(|it| it as u8);
-    let pairs = text.chunks_exact(2);
+    let pairs = text.as_chunks::<2>().0.iter();
     pairs
         .map_while(|it| Some(digit(it[0])? << 4 | digit(it[1])?))
         .collect()
@@ -381,7 +381,7 @@ mod tests {
 
         let chain = [&unknown, cert, b"words\n", pkcs8, cert].concat();
         for key in [pkcs8, &pkcs1, &[&unknown, cert, &pkcs1, &sec1].concat()] {
-            let (keys, _) = certified_keys(&[chain.clone()], &[key.to_vec()]).unwrap();
+            let (keys, _) = certified_keys(std::slice::from_ref(&chain), &[key.to_vec()]).unwrap();
             assert_eq!((keys.len(), keys[0].cert.len()), (1, 2));
         }
         // Read, and left out: no certificate is of its type.

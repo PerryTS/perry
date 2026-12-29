@@ -1,10 +1,5 @@
 //! Source-level DWARF line tables under `--debug-symbols` (discussion #9856).
 //!
-//! Before this, `PERRY_DEBUG_SYMBOLS` handed clang `-g`, but Perry's IR carried
-//! no `DICompileUnit`/`DISubprogram`/`!dbg` metadata, so the object had no
-//! `.debug_line` at all and no debugger (lldb in Xcode, CodeLLDB in VS Code,
-//! gdb) could bind a `file.ts:line` breakpoint.
-//!
 //! Two halves, deliberately decoupled:
 //!
 //! 1. **Codegen drops markers.** [`mark_expr_location`] runs at the top of
@@ -387,30 +382,31 @@ pub fn attach_line_tables(ll: &str) -> Option<String> {
             }
             let mut scope = current_scope;
             let mut call_text = None;
-            if let Some((guid, index, helper)) = &fallback {
-                if is_call(trimmed) && symbol_after_at(trimmed) == Some(helper.as_str()) {
-                    // LLVM otherwise drops both discriminators when tail-
-                    // merging distinct generic calls. Preserve call-site
-                    // identity only in this opt-in diagnostic image.
-                    let mut text = l.to_string();
-                    let end = comment_start(l).unwrap_or(l.len());
-                    // After the argument list: a slow arm's site then reads
-                    // `) nomerge cold`, valid IR (call-site attributes in any order).
-                    if let Some(close) = l[..end].rfind(')') {
-                        text.insert_str(close + 1, " nomerge");
-                        call_text = Some(text);
-                    }
-                    probe_index += 1;
-                    // LLVM's call-site discriminator has a 16-bit index.
-                    assert!(
-                        probe_index <= 0xffff,
-                        "fallback call-site index exhausted in {name}"
-                    );
-                    let discriminator = (probe_index << 3) | (100 << 19) | (2 << 26) | 7;
-                    scope = fresh();
-                    metadata.push(format!("!{scope} = !DILexicalBlockFile(scope: !{sp_id}, file: !{file_id}, discriminator: {discriminator})"));
-                    crate::fallback_diag::call_label(*guid, *index, name, probe_index);
+            if let Some((guid, index, helper)) = &fallback
+                && is_call(trimmed)
+                && symbol_after_at(trimmed) == Some(helper.as_str())
+            {
+                // LLVM otherwise drops both discriminators when tail-
+                // merging distinct generic calls. Preserve call-site
+                // identity only in this opt-in diagnostic image.
+                let mut text = l.to_string();
+                let end = comment_start(l).unwrap_or(l.len());
+                // After the argument list: a slow arm's site then reads
+                // `) nomerge cold`, valid IR (call-site attributes in any order).
+                if let Some(close) = l[..end].rfind(')') {
+                    text.insert_str(close + 1, " nomerge");
+                    call_text = Some(text);
                 }
+                probe_index += 1;
+                // LLVM's call-site discriminator has a 16-bit index.
+                assert!(
+                    probe_index <= 0xffff,
+                    "fallback call-site index exhausted in {name}"
+                );
+                let discriminator = (probe_index << 3) | (100 << 19) | (2 << 26) | 7;
+                scope = fresh();
+                metadata.push(format!("!{scope} = !DILexicalBlockFile(scope: !{sp_id}, file: !{file_id}, discriminator: {discriminator})"));
+                crate::fallback_diag::call_label(*guid, *index, name, probe_index);
             }
             let l = call_text.as_deref().unwrap_or(l);
             let loc = format!(", !dbg !DILocation(line: {current}, scope: !{scope})");

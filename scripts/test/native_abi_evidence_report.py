@@ -248,7 +248,7 @@ MATERIAL_CONTRACTS = {
 
 PACKET_WORKLOAD_CONTRACTS: dict[str, dict[str, Any]] = {
     "native_abi_packet_typed": {
-        "source": "benchmarks/compiler_output/fixtures/native_abi_packet_typed.ts",
+        "source": "benchmarks/gates/compiler_output/fixtures/native_abi_packet_typed.ts",
         "kind": "native_abi_packet_typed",
         "zero_static_fields": (
             "boxed_number_allocations_static",
@@ -273,7 +273,7 @@ PACKET_WORKLOAD_CONTRACTS: dict[str, dict[str, Any]] = {
         ),
     },
     "native_abi_packet_control": {
-        "source": "benchmarks/compiler_output/fixtures/native_abi_packet_control.ts",
+        "source": "benchmarks/gates/compiler_output/fixtures/native_abi_packet_control.ts",
         "kind": "native_abi_packet_control",
         "positive_static_fields": (
             "boxed_number_allocations_static",
@@ -370,7 +370,7 @@ def command_status(metadata: dict[str, Any], label: str, name: str) -> str:
 
 def rel(path: Path, root: Path) -> str:
     try:
-        return str(path.resolve().relative_to(root.resolve()))
+        return path.resolve().relative_to(root.resolve()).as_posix()
     except Exception:
         return str(path)
 

@@ -155,12 +155,12 @@ pub unsafe fn handle_container_message(
         return None;
     }
 
-    if let Ok(parent) = unsafe { GetParent(hwnd) } {
-        if !parent.0.is_null() {
-            let result = unsafe { SendMessageW(parent, msg, Some(wparam), Some(lparam)) };
-            if result.0 != 0 || !color_message {
-                return Some(result);
-            }
+    if let Ok(parent) = unsafe { GetParent(hwnd) }
+        && !parent.0.is_null()
+    {
+        let result = unsafe { SendMessageW(parent, msg, Some(wparam), Some(lparam)) };
+        if result.0 != 0 || !color_message {
+            return Some(result);
         }
     }
 

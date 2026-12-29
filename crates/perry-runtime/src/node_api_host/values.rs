@@ -94,8 +94,17 @@ fn create_string(env: NapiEnv, bytes: &[u8], wtf8: bool, result: *mut NapiValue)
     write_handle(env, string_bits(ptr), result)
 }
 
+/// The addon's string data; a null pointer is the empty string at length 0.
+unsafe fn input_units<'a, T>(ptr: *const T, length: usize) -> &'a [T] {
+    if length == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(ptr, length)
+    }
+}
+
 fn input_len(ptr: *const c_char, length: usize) -> Result<usize, NapiStatus> {
-    if ptr.is_null() {
+    if ptr.is_null() && length != 0 {
         return Err(NapiStatus::InvalidArg);
     }
     let length = if length == NAPI_AUTO_LENGTH {
@@ -529,7 +538,7 @@ pub unsafe extern "C" fn napi_create_string_utf8(
     let Ok(length) = input_len(value, length) else {
         return set_status(env, NapiStatus::InvalidArg, "string data must not be null");
     };
-    let bytes = std::slice::from_raw_parts(value.cast::<u8>(), length);
+    let bytes = input_units(value.cast::<u8>(), length);
     create_string(env, bytes, false, result)
 }
 
@@ -543,7 +552,7 @@ pub unsafe extern "C" fn napi_create_string_latin1(
     let Ok(length) = input_len(value, length) else {
         return set_status(env, NapiStatus::InvalidArg, "string data must not be null");
     };
-    let input = std::slice::from_raw_parts(value.cast::<u8>(), length);
+    let input = input_units(value.cast::<u8>(), length);
     let mut utf8 = Vec::with_capacity(length);
     for &byte in input {
         push_wtf8(byte as u32, &mut utf8);
@@ -558,7 +567,7 @@ pub unsafe extern "C" fn napi_create_string_utf16(
     length: usize,
     result: *mut NapiValue,
 ) -> NapiStatus {
-    if value.is_null() {
+    if value.is_null() && length != 0 {
         return set_status(env, NapiStatus::InvalidArg, "string data must not be null");
     }
     let length = if length == NAPI_AUTO_LENGTH {
@@ -580,7 +589,7 @@ pub unsafe extern "C" fn napi_create_string_utf16(
             "encoded string length may exceed u32",
         );
     }
-    let wtf8 = utf16_to_wtf8(std::slice::from_raw_parts(value, length));
+    let wtf8 = utf16_to_wtf8(input_units(value, length));
     create_string(env, &wtf8, true, result)
 }
 

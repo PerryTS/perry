@@ -3,7 +3,7 @@
 
 Compiles a hello-world and docs/examples/ui/counter.ts, gzips every file of
 each output directory and compares the sum with
-benchmarks/web_runtime_size_budget/budget.json. The hello-world is compiled
+benchmarks/gates/web_runtime_size_budget/budget.json. The hello-world is compiled
 twice: "tiny" as a user gets it, with no runtime, and "hello" with
 `--no-auto-optimize`, the smallest program that links the runtime.
 "primitives" computes with numbers and strings, and links the runtime without
@@ -33,7 +33,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-HERE = ROOT / "benchmarks" / "web_runtime_size_budget"
+HERE = ROOT / "benchmarks" / "gates" / "web_runtime_size_budget"
 BUDGET = HERE / "budget.json"
 # The bundle that links no runtime.
 TINY = "tiny"
@@ -115,7 +115,7 @@ def measure(perry: str, name: str, source: Path, expected, work: Path) -> int:
     copy = work / f"{name}.ts"
     shutil.copyfile(source, copy)
     env = {k: v for k, v in os.environ.items()
-           if k not in ("PERRY_KEEP_SYMBOLS", "PERRY_DEBUG_SYMBOLS")}
+           if k != "PERRY_KEEP_SYMBOLS"}
     env["PATH"] = TOOL_PATH
     # A constant program links no runtime unless this flag asks for one.
     runtime = ["--no-auto-optimize"] if name == "hello" else []

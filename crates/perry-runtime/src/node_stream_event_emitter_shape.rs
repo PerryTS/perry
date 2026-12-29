@@ -935,11 +935,11 @@ pub(super) fn listeners_of_fast(target: f64, event: f64) -> Option<f64> {
     with_string_bytes(event, |bytes| {
         // SAFETY: no safepoint since validating the current map. Only an
         // exact, unshadowed preset has these inline data slots.
-        if flags & crate::gc::OBJ_FLAG_HAS_DESCRIPTORS == 0 {
-            if let Some(slot) = preset_listener_slot(unsafe { (*map).parent_class_id }, bytes) {
-                let bits = unsafe { slot_bits(map, slot) };
-                return (bits != crate::value::TAG_HOLE).then_some(f64::from_bits(bits));
-            }
+        if flags & crate::gc::OBJ_FLAG_HAS_DESCRIPTORS == 0
+            && let Some(slot) = preset_listener_slot(unsafe { (*map).parent_class_id }, bytes)
+        {
+            let bits = unsafe { slot_bits(map, slot) };
+            return (bits != crate::value::TAG_HOLE).then_some(f64::from_bits(bits));
         }
         match event_place(map, flags, event.to_bits(), bytes)? {
             Some(place) => Some(unsafe { place.read(map) }),

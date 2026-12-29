@@ -48,6 +48,10 @@ fn run(dir: &std::path::Path, exe: &str) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+fn read_exe(dir: &std::path::Path, name: &str) -> Vec<u8> {
+    std::fs::read(dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))).unwrap()
+}
+
 #[test]
 fn past_the_budget_the_build_finishes_without_facts() {
     let dir = tempfile::tempdir().unwrap();
@@ -82,26 +86,16 @@ fn past_the_budget_the_build_finishes_without_facts() {
     }
 
     // The same binary as with the pass off.
-    let off = compile(dir.path(), "off", &[("PERRY_PROGRAM_FACTS", "0")], &[]);
+    let off = compile(dir.path(), "off", &[], &["--facts", "off"]);
     assert!(
         off.status.success(),
         "{}",
         String::from_utf8_lossy(&off.stderr)
     );
-    let off_opt = compile(dir.path(), "off_opt", &[], &["--facts", "off"]);
-    assert!(
-        off_opt.status.success(),
-        "{}",
-        String::from_utf8_lossy(&off_opt.stderr)
-    );
-    let bytes = |n: &str| std::fs::read(dir.path().join(n)).unwrap();
+    let bytes = |n: &str| read_exe(dir.path(), n);
     assert!(
         bytes("cut_env") == bytes("off"),
         "a stopped analysis must build the facts-off binary"
-    );
-    assert!(
-        bytes("off_opt") == bytes("off"),
-        "--facts off is PERRY_PROGRAM_FACTS=0"
     );
 
     // `unlimited` is no budget: the facts are back.
@@ -222,16 +216,16 @@ fn past_the_budget_a_replaced_builtin_is_called() {
     for (name, source, want) in REPLACED {
         std::fs::write(dir.path().join("main.ts"), source).unwrap();
         // The switch of the run-time guard changes what the scan records.
-        let switch = Some(("PERRY_ALLOW_COMPUTED_BUILTIN_WRITES", "1"));
+        let switch = Some("--allow-computed-builtin-writes");
         let guard_off = ["each_way_to_store", "global_run_time_key"].contains(name);
         for allow in [None, switch].into_iter().take(1 + usize::from(guard_off)) {
-            for (exe, var) in [
-                ("full", None),
-                ("cut", Some(("PERRY_FACTS_MAX_WORK", "1"))),
-                ("off", Some(("PERRY_PROGRAM_FACTS", "0"))),
+            for (exe, facts) in [
+                ("full", &[][..]),
+                ("cut", &["--facts-budget", "1"][..]),
+                ("off", &["--facts", "off"][..]),
             ] {
-                let env: Vec<_> = var.into_iter().chain(allow).collect();
-                let out = compile(dir.path(), exe, &env, &[]);
+                let args: Vec<_> = facts.iter().copied().chain(allow).collect();
+                let out = compile(dir.path(), exe, &[], &args);
                 let err = String::from_utf8_lossy(&out.stderr);
                 assert!(out.status.success(), "{name} {exe}: {err}");
                 assert_eq!(
@@ -241,7 +235,7 @@ fn past_the_budget_a_replaced_builtin_is_called() {
                 );
                 assert_eq!(run(dir.path(), exe), *want, "{name} {exe} {allow:?}");
             }
-            let bytes = |n: &str| std::fs::read(dir.path().join(n)).unwrap();
+            let bytes = |n: &str| read_exe(dir.path(), n);
             assert!(
                 bytes("cut") == bytes("off"),
                 "{name} {allow:?}: a stopped analysis must build the facts-off binary"
@@ -265,11 +259,11 @@ try { patch(Array, "isArray"); console.log("stored"); } catch (e: any) { console
 console.log(Array.isArray([]) as any);"#,
     ] {
         std::fs::write(dir.path().join("main.ts"), source).unwrap();
-        for (exe, var) in [
-            ("cut", ("PERRY_FACTS_MAX_WORK", "1")),
-            ("off", ("PERRY_PROGRAM_FACTS", "0")),
+        for (exe, args) in [
+            ("cut", ["--facts-budget", "1"]),
+            ("off", ["--facts", "off"]),
         ] {
-            let out = compile(dir.path(), exe, &[var], &[]);
+            let out = compile(dir.path(), exe, &[], &args);
             assert!(
                 out.status.success(),
                 "{}",
@@ -281,7 +275,7 @@ console.log(Array.isArray([]) as any);"#,
                 "{exe}: {got}"
             );
         }
-        let bytes = |n: &str| std::fs::read(dir.path().join(n)).unwrap();
+        let bytes = |n: &str| read_exe(dir.path(), n);
         assert!(bytes("cut") == bytes("off"), "{source}");
     }
 }
@@ -298,7 +292,7 @@ fn a_debug_build_past_the_budget_is_the_facts_off_build() {
         let err = String::from_utf8_lossy(&out.stderr).into_owned();
         assert!(out.status.success(), "{exe}: {err}");
         assert_eq!(run(dir.path(), exe), "333300\n");
-        (std::fs::read(dir.path().join(exe)).unwrap(), err)
+        (read_exe(dir.path(), exe), err)
     };
     let (own, own_err) = build("own", &[], &[]);
     let (unlimited, _) = build("unlimited", &[], &["--facts-budget", "unlimited"]);
@@ -328,8 +322,7 @@ fn past_the_memory_limit_the_build_finishes_without_facts() {
         let err = String::from_utf8_lossy(&out.stderr).into_owned();
         assert!(out.status.success(), "{exe}: {err}");
         assert_eq!(run(dir.path(), exe), "333300\n");
-        let bytes = std::fs::read(dir.path().join(exe)).unwrap();
-        (bytes, err)
+        (read_exe(dir.path(), exe), err)
     };
     let (full, err) = build("full", &[], &[]);
     assert!(!err.contains("whole-program analysis"), "{err}");

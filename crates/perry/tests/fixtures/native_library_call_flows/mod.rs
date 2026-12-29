@@ -86,7 +86,12 @@ pub fn package(root: &Path) -> Option<()> {
 }
 
 /// Compile `main.ts` of `root` with `env` set and run it: (exit code, stdout).
-pub fn compile_run(root: &Path, env: &[(&str, &str)], out: &str) -> (Option<i32>, String) {
+pub fn compile_run(
+    root: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+    out: &str,
+) -> (Option<i32>, String) {
     let app = root.join(out);
     let mut compile = Command::new(env!("CARGO_BIN_EXE_perry"));
     compile
@@ -97,7 +102,8 @@ pub fn compile_run(root: &Path, env: &[(&str, &str)], out: &str) -> (Option<i32>
         )
         .env("PERRY_ALLOW_PERRY_FEATURES", "1")
         .args(["compile", "main.ts", "--no-cache", "-o"])
-        .arg(&app);
+        .arg(&app)
+        .args(args);
     for (k, v) in env {
         compile.env(k, v);
     }

@@ -246,16 +246,14 @@ fn tokenize(source: &str, lexical: bool) -> Result<Vec<Token<'_>>, String> {
                 || source[i..].starts_with("0b");
             i += 1;
             while i < bytes.len() {
-                if bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' {
-                    i += 1;
-                } else if !nondecimal
-                    && bytes[i] == b'.'
-                    && bytes.get(i + 1).is_some_and(u8::is_ascii_digit)
-                {
-                    i += 1;
-                } else if !nondecimal
-                    && matches!(bytes[i], b'+' | b'-')
-                    && matches!(bytes[i - 1], b'e' | b'E')
+                if bytes[i].is_ascii_alphanumeric()
+                    || bytes[i] == b'_'
+                    || (!nondecimal
+                        && bytes[i] == b'.'
+                        && bytes.get(i + 1).is_some_and(u8::is_ascii_digit))
+                    || (!nondecimal
+                        && matches!(bytes[i], b'+' | b'-')
+                        && matches!(bytes[i - 1], b'e' | b'E'))
                 {
                     i += 1;
                 } else {
@@ -891,10 +889,9 @@ fn declarations_with_receivers(
                     let birth_name = birth_name.get_or_insert(name).clone();
                     if let (Some(Value::Object(value)), Some(birth_name)) =
                         (map.get_mut("value"), birth_name)
+                        && value.get("kind").and_then(Value::string) == Some("dynamic")
                     {
-                        if value.get("kind").and_then(Value::string) == Some("dynamic") {
-                            value.insert("value".into(), Value::String(birth_name));
-                        }
+                        value.insert("value".into(), Value::String(birth_name));
                     }
                     map.insert("source".into(), Value::String(path.replace('\\', "/")));
                     map.insert(
@@ -1087,14 +1084,14 @@ fn declarations_with_receivers(
             } else {
                 None
             };
-            if native_key.is_none() && owned_info.is_none() {
-                if let Some(declaration) =
+            if native_key.is_none()
+                && owned_info.is_none()
+                && let Some(declaration) =
                     effects_at_body(entries, &ts, end, source, path, &mut resolve)?
-                {
-                    out.push(declaration);
-                    skip_until = end + 1;
-                    continue;
-                }
+            {
+                out.push(declaration);
+                skip_until = end + 1;
+                continue;
             }
             for entry in info::split(entries, ";") {
                 let mut human = facts::parse(entry)?;
@@ -1243,13 +1240,13 @@ fn package_name(cargo: &str) -> Result<String, String> {
     for line in cargo.lines().map(str::trim) {
         if line.starts_with('[') {
             package = line == "[package]";
-        } else if package {
-            if let Some(("name", value)) = line.split_once('=').map(|(k, v)| (k.trim(), v.trim())) {
-                return json::parse(value)?
-                    .string()
-                    .map(str::to_owned)
-                    .ok_or("package name is not a string".into());
-            }
+        } else if package
+            && let Some(("name", value)) = line.split_once('=').map(|(k, v)| (k.trim(), v.trim()))
+        {
+            return json::parse(value)?
+                .string()
+                .map(str::to_owned)
+                .ok_or("package name is not a string".into());
         }
     }
     Err("missing Cargo package name".into())
@@ -1318,7 +1315,7 @@ pub fn read(runtime_src: &Path) -> Result<Value, String> {
             |body| symbols.resolve(body, file),
         )?);
         all.extend(declarations_with_receivers(
-            &source,
+            source,
             &relative.to_string_lossy(),
             |body| match body.strip_prefix("@provider:") {
                 Some(name) => symbols
@@ -1338,7 +1335,7 @@ pub fn read(runtime_src: &Path) -> Result<Value, String> {
     all.extend(layouts);
     let needed = crate::realm_exports::InfoExports::needed(&all);
     for (source, path, package) in export_sources {
-        exports.read(&source, &path, &package, &needed)?;
+        exports.read(source, &path, &package, &needed)?;
     }
     merge_effects(
         &mut all,

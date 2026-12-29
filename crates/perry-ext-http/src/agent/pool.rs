@@ -286,7 +286,7 @@ pub(super) fn remove_listed(agent: &Rooted, list: List, key: &str, value: f64) {
     };
     let entry = scope.root_nanbox(entry);
     let index = index_of(entry.get(), value.get());
-    if !(index >= 0.0) {
+    if index < 0.0 || index.is_nan() {
         return;
     }
     if index == length(entry.get()) - 1.0 {
@@ -469,7 +469,7 @@ unsafe extern "C" fn on_close(closure: *const RawClosureHeader, _: JsThis, _: f6
     let scope = TransientRootScope::enter();
     let this = scope.root_nanbox(handle_value(closure as Handle));
     if request_on(capture(closure, 1)) != 0 {
-        unsafe { crate::js_http_process_pending() };
+        crate::js_http_process_pending();
     }
     unsafe { leave(closure_of(this.get())) };
     undefined()
@@ -541,7 +541,7 @@ pub(crate) fn release(socket: f64, current: bool, keep: bool) -> bool {
 /// The Agent and the options of `socket` when its `free` reaches only the
 /// listeners of this module on both emitters, so that the two events between
 /// here and [`connect::socket_free`] would show the program nothing.
-fn unseen_free<'a>(scope: &'a TransientRootScope, socket: &Rooted) -> Option<(Rooted, Rooted)> {
+fn unseen_free(scope: &TransientRootScope, socket: &Rooted) -> Option<(Rooted, Rooted)> {
     let left = scope.root_nanbox(listeners(socket.get()));
     if left.get().to_bits() == TAG_UNDEFINED {
         return None;

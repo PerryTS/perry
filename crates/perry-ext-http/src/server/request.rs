@@ -1282,10 +1282,10 @@ fn read(handle: i64, size: f64) -> f64 {
             next_tick(handle, arrive);
         }
         // Its `'data'` listener starts the stream.
-        if let Some(source) = source_of(im) {
-            if message(source).is_some_and(|im| im.flowing != Some(false)) {
-                js_node_http_im_resume(source);
-            }
+        if let Some(source) = source_of(im)
+            && message(source).is_some_and(|im| im.flowing != Some(false))
+        {
+            js_node_http_im_resume(source);
         }
     }
     if size != 0.0 {
@@ -1365,8 +1365,12 @@ fn draw(handle: i64) {
     let source = message(handle).filter(short).and_then(source_of);
     let stopped = |source: &i64| message(*source).is_some_and(|im| im.flowing == Some(false));
     if let Some(source) = source.filter(stopped) {
-        next_tick(source, |source| js_node_http_im_resume(source));
+        next_tick(source, resume_source);
     }
+}
+
+fn resume_source(source: i64) {
+    js_node_http_im_resume(source);
 }
 
 /// What an iterator reads next. The body is here as a whole, so this cuts it
@@ -1533,12 +1537,13 @@ pub(crate) fn catch_up(copy: i64, request: i64) {
         return;
     };
     let (came, taken, ended) = (im.waiting.clone(), im.arrived, im.ended);
-    if came.is_empty() && taken {
-        if let Some(copy) = message_mut(copy) {
-            copy.body_bytes = Vec::new();
-            copy.arrived = true;
-            (copy.ended, copy.end_emitted, copy.complete) = (ended, ended, ended);
-        }
+    if came.is_empty()
+        && taken
+        && let Some(copy) = message_mut(copy)
+    {
+        copy.body_bytes = Vec::new();
+        copy.arrived = true;
+        (copy.ended, copy.end_emitted, copy.complete) = (ended, ended, ended);
     }
     for arrive in came {
         next_tick(copy, arrive);

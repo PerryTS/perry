@@ -1031,13 +1031,13 @@ fn validate_connect_options(options: f64, require_endpoint: bool) {
     }
 
     let servername = rooted_field(&obj, "servername");
-    if let Some(servername) = value_to_string(servername) {
-        if servername.parse::<std::net::IpAddr>().is_ok() {
-            crate::fs::validate::throw_type_error_with_code(
-                "IP addresses are not permitted for TLS servername",
-                "ERR_INVALID_ARG_VALUE",
-            );
-        }
+    if let Some(servername) = value_to_string(servername)
+        && servername.parse::<std::net::IpAddr>().is_ok()
+    {
+        crate::fs::validate::throw_type_error_with_code(
+            "IP addresses are not permitted for TLS servername",
+            "ERR_INVALID_ARG_VALUE",
+        );
     }
     validate_alpn_option(rooted_field(&obj, "ALPNProtocols"));
 }
@@ -1499,9 +1499,8 @@ fn altname_error(host: &str, cert_value: f64, reason: String) -> f64 {
     })
     .collect::<Vec<_>>();
     let cert_key = scope.root_string_ptr(key("cert"));
-    let error = scope.root_raw_mut_ptr(
-        message.with_mut_ptr(|message| crate::error::js_error_new_with_message(message)),
-    );
+    let error =
+        scope.root_raw_mut_ptr(message.with_mut_ptr(crate::error::js_error_new_with_message));
     for (field, value) in fields {
         error.with_mut_ptr(|error| {
             field.with_const_ptr(|field| {

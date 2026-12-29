@@ -49,14 +49,13 @@ pub(crate) fn remove_bound_socket(socket: f64) {
     };
     let port = hidden_port(socket, KEY_PORT);
     let key = SocketKey { address, port };
-    if let Ok(mut registry) = DGRAM_REGISTRY.lock() {
-        if registry
+    if let Ok(mut registry) = DGRAM_REGISTRY.lock()
+        && registry
             .bound
             .get(&key)
             .is_some_and(|value| value.to_bits() == socket.to_bits())
-        {
-            registry.bound.remove(&key);
-        }
+    {
+        registry.bound.remove(&key);
     }
 }
 
@@ -327,8 +326,8 @@ pub(crate) fn socket_core_error(
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
     crate::node_submodules::register_error_code_pub(msg, code);
     crate::node_submodules::register_error_syscall(msg, syscall);
-    let err = crate::error::CoreError::error(msg);
-    err
+
+    crate::error::CoreError::error(msg)
 }
 
 pub(crate) fn dns_not_found_value(host: &str) -> f64 {
@@ -451,8 +450,9 @@ fn open_udp_socket(
     if reuse_addr {
         configure_reuse_addr(&socket)?;
     }
-    if address.is_ipv6() && ipv6_only {
-        socket.set_only_v6(true)?;
+    // Windows makes the socket IPv6-only, the other systems do not.
+    if address.is_ipv6() {
+        socket.set_only_v6(ipv6_only)?;
     }
     socket.bind(&SockAddr::from(address))?;
     Ok(socket.into())
@@ -640,10 +640,10 @@ fn try_complete_send(
         );
         undefined_value()
     });
-    if context.is_some() {
-        if let Some(action) = crate::async_context::pop_context_guard() {
-            crate::async_context::apply_context_guard(action);
-        }
+    if context.is_some()
+        && let Some(action) = crate::async_context::pop_context_guard()
+    {
+        crate::async_context::apply_context_guard(action);
     }
     result.map(|_| ())
 }
@@ -764,10 +764,10 @@ pub(crate) fn parse_multicast_v6(addr: &str) -> Option<Ipv6Addr> {
 /// `socket.ref()` / `socket.unref()` — toggle whether the bound socket keeps
 /// the event loop alive. No-op in deterministic mode (no real socket).
 pub(crate) fn ref_impl(socket: f64, refed: bool) -> f64 {
-    if !deterministic() {
-        if let Some(id) = reactor_id(socket) {
-            crate::dgram_reactor::set_refed(id, refed);
-        }
+    if !deterministic()
+        && let Some(id) = reactor_id(socket)
+    {
+        crate::dgram_reactor::set_refed(id, refed);
     }
     socket
 }

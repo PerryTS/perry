@@ -1,8 +1,10 @@
 import * as fsp from "node:fs/promises";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_promises_filehandle_read_write";
-try { await fsp.rm(ROOT, { recursive: true, force: true }); } catch (_e) {}
-await fsp.mkdir(ROOT);
+const ROOT = mkdtempSync(join(tmpdir(), "perry_node_suite_fs_promises_filehandle_read_write-"));
+process.on("exit", () => rmSync(ROOT, { recursive: true, force: true }));
 const p = ROOT + "/file.txt";
 
 const wh = await fsp.open(p, "w+");

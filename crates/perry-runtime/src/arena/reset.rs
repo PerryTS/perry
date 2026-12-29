@@ -86,7 +86,7 @@ fn poison_region_in_place(arena: &mut Arena) {
                     .write(crate::arena::quarantine::QUARANTINE_POISON_WORD);
             }
             let tail = block.offset % 8;
-            let base = block.data as *mut u8;
+            let base = block.data;
             for i in 0..tail {
                 // GC_STORE_AUDIT(POINTER_FREE): trailing dead bytes repeat
                 // the non-pointer poison pattern.
@@ -955,18 +955,14 @@ impl ArenaResetEmptyBlocksState {
             }
             INLINE_STATE.with(|s| {
                 let inline = &mut *s.get();
-                if !inline.data.is_null() {
-                    if let Some(block) = arena.blocks.get(arena.current) {
-                        if !block.data.is_null() {
-                            inline.data = block.data;
-                            inline.offset = block.offset;
-                            inline.size = super::inline::allocation_limit(
-                                block.data,
-                                block.offset,
-                                block.bump_end,
-                            );
-                        }
-                    }
+                if !inline.data.is_null()
+                    && let Some(block) = arena.blocks.get(arena.current)
+                    && !block.data.is_null()
+                {
+                    inline.data = block.data;
+                    inline.offset = block.offset;
+                    inline.size =
+                        super::inline::allocation_limit(block.data, block.offset, block.bump_end);
                 }
             });
         });
@@ -1122,15 +1118,13 @@ impl SurvivorArenaReclaimState {
                 .get(arena.current)
                 .map(|block| block.data.is_null())
                 .unwrap_or(true)
-            {
-                if let Some((idx, _)) = arena
+                && let Some((idx, _)) = arena
                     .blocks
                     .iter()
                     .enumerate()
                     .find(|(_, block)| !block.data.is_null())
-                {
-                    arena.set_current(idx);
-                }
+            {
+                arena.set_current(idx);
             }
         });
     }
@@ -1452,12 +1446,11 @@ impl OldArenaReclaimDeadBlocksState {
                 .get(arena.current)
                 .map(|block| block.data.is_null())
                 .unwrap_or(true)
-            {
-                if let Some((idx, _)) = arena.blocks.iter().enumerate().find(|(_, block)| {
+                && let Some((idx, _)) = arena.blocks.iter().enumerate().find(|(_, block)| {
                     !block.data.is_null() && block.extent_kind != super::region::Kind::LargeObject
-                }) {
-                    arena.set_current(idx);
-                }
+                })
+            {
+                arena.set_current(idx);
             }
         });
     }
@@ -1536,12 +1529,11 @@ pub(crate) fn old_arena_reclaim_dead_blocks(block_has_live: &[bool]) -> ArenaRes
                 .get(arena.current)
                 .map(|block| block.data.is_null())
                 .unwrap_or(true)
-            {
-                if let Some((idx, _)) = arena.blocks.iter().enumerate().find(|(_, block)| {
+                && let Some((idx, _)) = arena.blocks.iter().enumerate().find(|(_, block)| {
                     !block.data.is_null() && block.extent_kind != super::region::Kind::LargeObject
-                }) {
-                    arena.set_current(idx);
-                }
+                })
+            {
+                arena.set_current(idx);
             }
         }
 
@@ -1635,12 +1627,11 @@ pub(crate) fn old_arena_reclaim_selected_dead_blocks(
                 .get(arena.current)
                 .map(|block| block.data.is_null())
                 .unwrap_or(true)
-            {
-                if let Some((idx, _)) = arena.blocks.iter().enumerate().find(|(_, block)| {
+                && let Some((idx, _)) = arena.blocks.iter().enumerate().find(|(_, block)| {
                     !block.data.is_null() && block.extent_kind != super::region::Kind::LargeObject
-                }) {
-                    arena.set_current(idx);
-                }
+                })
+            {
+                arena.set_current(idx);
             }
         }
 
@@ -1730,12 +1721,11 @@ fn reclaim_dead_survivor_arena_blocks(
                 .get(arena.current)
                 .map(|block| block.data.is_null())
                 .unwrap_or(true)
-            {
-                if let Some((idx, _)) = arena.blocks.iter().enumerate().find(|(_, block)| {
+                && let Some((idx, _)) = arena.blocks.iter().enumerate().find(|(_, block)| {
                     !block.data.is_null() && block.extent_kind != super::region::Kind::LargeObject
-                }) {
-                    arena.set_current(idx);
-                }
+                })
+            {
+                arena.set_current(idx);
             }
         }
 

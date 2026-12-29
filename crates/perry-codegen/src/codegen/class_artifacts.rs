@@ -879,11 +879,15 @@ pub(super) fn emit_class_artifacts(c: ClassArtifactsCtx<'_>) -> Result<()> {
                 )
                 .with_context(|| format!("lowering static method '{}::{}'", class.name, sm.name))?;
             }
-            for member in class
-                .computed_members
-                .iter()
-                .filter(|member| member.is_static)
-            {
+            // A member that only registers its declaration in source order has no
+            // body of its own: `static_methods` holds the one that runs.
+            let own_members = || {
+                class
+                    .computed_members
+                    .iter()
+                    .filter(|member| member.declared_static_method().is_none())
+            };
+            for member in own_members().filter(|member| member.is_static) {
                 compile_static_method(
                     llmod,
                     class,
@@ -921,12 +925,7 @@ pub(super) fn emit_class_artifacts(c: ClassArtifactsCtx<'_>) -> Result<()> {
                 .iter()
                 .map(|f| (f, false))
                 .chain(class.static_methods.iter().map(|f| (f, true)))
-                .chain(
-                    class
-                        .computed_members
-                        .iter()
-                        .map(|m| (&m.function, m.is_static)),
-                )
+                .chain(own_members().map(|m| (&m.function, m.is_static)))
                 .filter(|(f, _)| {
                     super::helpers::body_needs_explicit_method_owner(
                         &f.body,
@@ -1005,7 +1004,7 @@ pub(super) fn emit_class_artifacts(c: ClassArtifactsCtx<'_>) -> Result<()> {
                             .cloned()
                             .unwrap_or_else(|| {
                                 crate::symbol_names::method(
-                                    &module_prefix,
+                                    module_prefix,
                                     &class.name,
                                     &method.name,
                                 )

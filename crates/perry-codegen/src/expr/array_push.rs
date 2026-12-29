@@ -893,7 +893,6 @@ fn emit_field_push_writeback(
 /// subclass, or carry a named layout (an own property, a descriptor, an own
 /// `push`). Those probes are constants, and LLVM drops their loads. The
 /// integrity/layout mask, the prototype admission and the room test still run.
-#[allow(clippy::too_many_arguments)]
 fn lower_inline_append(
     ctx: &mut FnCtx<'_>,
     home: &PushReceiverHome,
@@ -1993,12 +1992,12 @@ mod parent_gate_tests {
         let mut body = Vec::new();
         let mut inside = false;
         for line in ir.lines() {
-            if let Some(label) = line.strip_suffix(':') {
-                if !label.starts_with(char::is_whitespace) {
-                    inside = label.starts_with("apush.barrier.")
-                        && !label.starts_with("apush.barrier.done");
-                    continue;
-                }
+            if let Some(label) = line.strip_suffix(':')
+                && !label.starts_with(char::is_whitespace)
+            {
+                inside =
+                    label.starts_with("apush.barrier.") && !label.starts_with("apush.barrier.done");
+                continue;
             }
             if inside {
                 body.push(line);

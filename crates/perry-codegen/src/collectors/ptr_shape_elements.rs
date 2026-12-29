@@ -763,10 +763,9 @@ fn collect_record_payload_edges(stmts: &[Stmt], out: &mut Vec<(u32, u32)>) {
             init: Some(init),
             ..
         } = s
+            && let Some((source, _)) = record_payload_source(*id, init)
         {
-            if let Some((source, _)) = record_payload_source(*id, init) {
-                out.push((*id, source));
-            }
+            out.push((*id, source));
         }
     });
 }
@@ -1000,10 +999,11 @@ impl<'a> ArrayWalk<'a> {
                 self.note_write(*id);
                 if let Some(e) = init {
                     // An array alias binding is the tracked edge itself.
-                    if let Expr::LocalGet(src) = e {
-                        if self.root_of(*src).is_some() && self.root_of(*id).is_some() {
-                            return;
-                        }
+                    if let Expr::LocalGet(src) = e
+                        && self.root_of(*src).is_some()
+                        && self.root_of(*id).is_some()
+                    {
+                        return;
                     }
                     if self.record_dead {
                         if is_record_index_zero(e) {
@@ -1013,33 +1013,31 @@ impl<'a> ArrayWalk<'a> {
                         // The record entry re-binds its private source to the
                         // same array (the runtime only strips the pointer's
                         // tag); the result is the record's mode.
-                        if let Some(args) = runtime_call(e, "arrayRecordNeedsIterator") {
-                            if let Some(Expr::LocalSet(source, rebound)) = args.first() {
-                                if self.root_of(*source).is_some()
-                                    && matches!(rebound.as_ref(), Expr::LocalGet(s) if s == source)
-                                {
-                                    self.record_modes.insert(*id);
-                                    self.record_locals.insert(*source);
-                                    for arg in &args[1..] {
-                                        self.walk_expr(arg);
-                                    }
-                                    return;
-                                }
+                        if let Some(args) = runtime_call(e, "arrayRecordNeedsIterator")
+                            && let Some(Expr::LocalSet(source, rebound)) = args.first()
+                            && self.root_of(*source).is_some()
+                            && matches!(rebound.as_ref(), Expr::LocalGet(s) if s == source)
+                        {
+                            self.record_modes.insert(*id);
+                            self.record_locals.insert(*source);
+                            for arg in &args[1..] {
+                                self.walk_expr(arg);
                             }
+                            return;
                         }
                         // The payload alias edge itself, admitted only when its
                         // mode is a dead record mode over the same array.
-                        if let Some((source, mode)) = record_payload_source(*id, e) {
-                            if self.root_of(*id).is_some() {
-                                if self.record_mode(mode)
-                                    && self.root_of(source) == self.root_of(*id)
-                                    && self.record_locals.contains(&source)
-                                {
-                                    self.record_locals.insert(*id);
-                                    return;
-                                }
-                                self.disq(*id);
+                        if let Some((source, mode)) = record_payload_source(*id, e)
+                            && self.root_of(*id).is_some()
+                        {
+                            if self.record_mode(mode)
+                                && self.root_of(source) == self.root_of(*id)
+                                && self.record_locals.contains(&source)
+                            {
+                                self.record_locals.insert(*id);
+                                return;
                             }
+                            self.disq(*id);
                         }
                     }
                     // E5: `const r = A[i]` at a licensed site. This is the
@@ -1048,36 +1046,30 @@ impl<'a> ArrayWalk<'a> {
                     // escape of the ELEMENT (as opposed to the array).
                     if let Expr::IndexGet { object, index, .. }
                     | Expr::RegionOut { object, index, .. } = e
-                    {
-                        if let (Expr::LocalGet(a), Expr::LocalGet(i)) =
+                        && let (Expr::LocalGet(a), Expr::LocalGet(i)) =
                             (object.as_ref(), index.as_ref())
-                        {
-                            if let Some(root) = self.root_of(*a) {
-                                if !self.in_closure
-                                    && self.bounded.iter().any(|(bi, br)| bi == i && *br == root)
-                                {
-                                    self.reads.push(ReadSite {
-                                        root,
-                                        index: *i,
-                                        local: *id,
-                                        carrier: None,
-                                    });
-                                    return;
-                                }
-                            }
-                        }
+                        && let Some(root) = self.root_of(*a)
+                        && !self.in_closure
+                        && self.bounded.iter().any(|(bi, br)| bi == i && *br == root)
+                    {
+                        self.reads.push(ReadSite {
+                            root,
+                            index: *i,
+                            local: *id,
+                            carrier: None,
+                        });
+                        return;
                     }
                     self.walk_expr(e);
                 }
             }
             Stmt::Return(Some(e), _) => {
                 // #7034 §4's terminator exemption, applied to the array.
-                if !self.in_closure {
-                    if let Expr::LocalGet(id) = e {
-                        if self.root_of(*id).is_some() {
-                            return;
-                        }
-                    }
+                if !self.in_closure
+                    && let Expr::LocalGet(id) = e
+                    && self.root_of(*id).is_some()
+                {
+                    return;
                 }
                 self.walk_expr(e);
             }
@@ -1296,34 +1288,29 @@ impl<'a> ArrayWalk<'a> {
                     index,
                     ..
                 } = object.as_ref()
-                {
-                    if let (Expr::LocalGet(array_id), Expr::LocalGet(index_id)) =
+                    && let (Expr::LocalGet(array_id), Expr::LocalGet(index_id)) =
                         (array.as_ref(), index.as_ref())
-                    {
-                        if let Some(root) = self.root_of(*array_id) {
-                            if !self.in_closure
-                                && self.bounded.iter().any(|(bounded_id, bounded_root)| {
-                                    bounded_id == index_id && *bounded_root == root
-                                })
-                            {
-                                self.direct_reads.push(DirectReadSite {
-                                    root,
-                                    index: *index_id,
-                                    property: property.clone(),
-                                });
-                                return;
-                            }
-                        }
-                    }
+                    && let Some(root) = self.root_of(*array_id)
+                    && !self.in_closure
+                    && self.bounded.iter().any(|(bounded_id, bounded_root)| {
+                        bounded_id == index_id && *bounded_root == root
+                    })
+                {
+                    self.direct_reads.push(DirectReadSite {
+                        root,
+                        index: *index_id,
+                        property: property.clone(),
+                    });
+                    return;
                 }
                 // `A.length` — the only property read admitted on the array.
-                if let Expr::LocalGet(id) = object.as_ref() {
-                    if self.root_of(*id).is_some() {
-                        if property != "length" {
-                            self.disq(*id);
-                        }
-                        return;
+                if let Expr::LocalGet(id) = object.as_ref()
+                    && self.root_of(*id).is_some()
+                {
+                    if property != "length" {
+                        self.disq(*id);
                     }
+                    return;
                 }
                 self.walk_expr(object);
             }
@@ -1333,25 +1320,25 @@ impl<'a> ArrayWalk<'a> {
                 value,
                 ..
             } => {
-                if let Expr::LocalGet(id) = object.as_ref() {
-                    if self.root_of(*id).is_some() {
-                        // Any property write on the array itself — including
-                        // `A.length = 0`, which would punch holes.
-                        self.disq(*id);
-                        self.walk_expr(value);
-                        return;
-                    }
+                if let Expr::LocalGet(id) = object.as_ref()
+                    && self.root_of(*id).is_some()
+                {
+                    // Any property write on the array itself — including
+                    // `A.length = 0`, which would punch holes.
+                    self.disq(*id);
+                    self.walk_expr(value);
+                    return;
                 }
                 let _ = property;
                 self.walk_expr(object);
                 self.walk_expr(value);
             }
             Expr::PropertyUpdate { object, .. } => {
-                if let Expr::LocalGet(id) = object.as_ref() {
-                    if self.root_of(*id).is_some() {
-                        self.disq(*id);
-                        return;
-                    }
+                if let Expr::LocalGet(id) = object.as_ref()
+                    && self.root_of(*id).is_some()
+                {
+                    self.disq(*id);
+                    return;
                 }
                 self.walk_expr(object);
             }
@@ -1497,48 +1484,48 @@ impl<'a> ArrayWalk<'a> {
         }
         if let Some([mode, length, index, _protocol, completion]) =
             runtime_call(e, "arrayRecordForBound")
+            && self.record_mode(mode)
         {
-            if self.record_mode(mode) {
-                self.walk_expr(length);
-                self.walk_expr(index);
-                self.walk_expr(completion);
-                return true;
-            }
+            self.walk_expr(length);
+            self.walk_expr(index);
+            self.walk_expr(completion);
+            return true;
         }
-        if let Some([mode, step]) = runtime_call(e, "arrayRecordForUpdate") {
-            if self.record_mode(mode) {
-                self.walk_expr(step);
-                return true;
-            }
+        if let Some([mode, step]) = runtime_call(e, "arrayRecordForUpdate")
+            && self.record_mode(mode)
+        {
+            self.walk_expr(step);
+            return true;
         }
-        if let Some([mode, _previous, element]) = runtime_call(e, "arrayRecordForValue") {
-            if self.record_mode(mode) {
-                self.walk_expr(element);
-                return true;
-            }
+        if let Some([mode, _previous, element]) = runtime_call(e, "arrayRecordForValue")
+            && self.record_mode(mode)
+        {
+            self.walk_expr(element);
+            return true;
         }
         // The record's `A.length`.
-        if let Some([Expr::LocalGet(array)]) = runtime_call(e, "arrayRecordLength") {
-            if self.root_of(*array).is_some() {
-                return true;
-            }
+        if let Some([Expr::LocalGet(array)]) = runtime_call(e, "arrayRecordLength")
+            && self.root_of(*array).is_some()
+        {
+            return true;
         }
         // The array arm of IteratorClose lowers to nothing when `return` is
         // never reachable; the receiver is not handed anywhere.
-        if let Some([Expr::LocalGet(array), rest @ ..]) = runtime_call(e, "arrayRecordClose") {
-            if self.record_locals.contains(array) {
-                for arg in rest {
-                    self.walk_expr(arg);
-                }
-                return true;
+        if let Some([Expr::LocalGet(array), rest @ ..]) = runtime_call(e, "arrayRecordClose")
+            && self.record_locals.contains(array)
+        {
+            for arg in rest {
+                self.walk_expr(arg);
             }
+            return true;
         }
         // A record's private source/payload released after the loop.
-        if let Expr::LocalSet(id, value) = e {
-            if self.record_locals.contains(id) && matches!(value.as_ref(), Expr::Undefined) {
-                self.note_write(*id);
-                return true;
-            }
+        if let Expr::LocalSet(id, value) = e
+            && self.record_locals.contains(id)
+            && matches!(value.as_ref(), Expr::Undefined)
+        {
+            self.note_write(*id);
+            return true;
         }
         false
     }
@@ -1692,10 +1679,9 @@ pub(super) fn element_read_seeds(
             init: Some(Expr::IndexGet { .. } | Expr::RegionOut { .. } | Expr::LocalGet(_)),
             ..
         } = s
+            && let Some(class_name) = element_facts.element_read_class(*id)
         {
-            if let Some(class_name) = element_facts.element_read_class(*id) {
-                out.push((*id, class_name.to_string()));
-            }
+            out.push((*id, class_name.to_string()));
         }
     });
     out

@@ -7,7 +7,6 @@
 //! allocations in that realm and NaN-boxed arguments that are valid JS values.
 //! An export that needs more states it in its own `# Safety` section.
 #![deny(unsafe_op_in_unsafe_fn)]
-#![allow(clippy::missing_safety_doc)]
 use perry_ffi::{JsValue, StringHeader, TransientRootScope, alloc_string};
 mod bun_tcp;
 mod ip;
@@ -20,8 +19,7 @@ pub use server_tls::{
 };
 pub use tls::{
     AcceptAnyChain, Algorithms, ClientContext, Identity, NodeVerifier, PeerIssuers,
-    certificate_common_name, identity_callback, js_ext_tls_connect, js_tls_connect, parse_alpn,
-    reject_unauthorized,
+    certificate_common_name, identity_callback, js_tls_connect, parse_alpn, reject_unauthorized,
 };
 mod classes;
 pub use classes::*;
@@ -70,7 +68,7 @@ mod payload_abi;
 pub use payload_abi::*;
 pub const TURNLOOP_SUBSYSTEM: u8 = 0;
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_ext_net_socket_connect(
+pub(crate) unsafe extern "C" fn js_ext_net_socket_connect(
     arg1_f64: f64,
     arg2_f64: f64,
     arg3_f64: f64,
@@ -78,6 +76,11 @@ pub unsafe extern "C" fn js_ext_net_socket_connect(
     unsafe { js_net_socket_connect(arg1_f64, arg2_f64, arg3_f64) }
 }
 
+/// `net.connect(...)`: the address of a new socket that connects as the arguments say.
+///
+/// # Safety
+/// The arguments are JS values that are live at the call; the function roots them itself. The
+/// result is an unrooted address: root it before anything allocates.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_connect(arg1_f64: f64, arg2_f64: f64, arg3_f64: f64) -> i64 {
     let scope = TransientRootScope::enter();
@@ -90,7 +93,7 @@ pub unsafe extern "C" fn js_net_socket_connect(arg1_f64: f64, arg2_f64: f64, arg
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_alloc() -> i64 {
+pub(crate) unsafe extern "C" fn js_net_socket_alloc() -> i64 {
     payload_transport::raw_owner(payload_socket::new_socket(
         payload_io::ROUTE,
         payload_transport::undefined(),
@@ -98,12 +101,12 @@ pub unsafe extern "C" fn js_net_socket_alloc() -> i64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_ext_net_socket_alloc(options: f64) -> i64 {
+pub(crate) unsafe extern "C" fn js_ext_net_socket_alloc(options: f64) -> i64 {
     payload_transport::raw_owner(payload_socket::new_socket(payload_io::ROUTE, options))
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_create_server(
+pub(crate) unsafe extern "C" fn js_net_create_server(
     _options_i64: i64,
     connection_listener_i64: i64,
 ) -> i64 {
@@ -126,7 +129,7 @@ pub unsafe extern "C" fn js_net_create_server(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_ext_net_create_server(
+pub(crate) unsafe extern "C" fn js_ext_net_create_server(
     options_i64: i64,
     connection_listener_i64: i64,
 ) -> i64 {
@@ -134,7 +137,7 @@ pub unsafe extern "C" fn js_ext_net_create_server(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_server_listen(handle: i64, port: f64, arg2: f64, arg3: f64) {
+pub(crate) unsafe extern "C" fn js_net_server_listen(handle: i64, port: f64, arg2: f64, arg3: f64) {
     let values = [port, arg2, arg3];
     let len = values
         .iter()
@@ -160,7 +163,7 @@ pub unsafe extern "C" fn js_ext_net_server_listen_args(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_server_close(handle: i64, callback_i64: i64) {
+pub(crate) unsafe extern "C" fn js_net_server_close(handle: i64, callback_i64: i64) {
     payload_server::close(
         payload_transport::boxed_addr(handle),
         if callback_i64 == 0 {
@@ -174,7 +177,7 @@ pub unsafe extern "C" fn js_net_server_close(handle: i64, callback_i64: i64) {
 /// `server.address()` as a JSON string, for the stdlib's untyped method
 /// dispatch (`handle` is the server object's address).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_server_address(handle: i64) -> *mut StringHeader {
+pub(crate) unsafe extern "C" fn js_net_server_address(handle: i64) -> *mut StringHeader {
     alloc_string(&payload_server::address_json(
         payload_transport::boxed_addr(handle),
     ))
@@ -182,7 +185,7 @@ pub unsafe extern "C" fn js_net_server_address(handle: i64) -> *mut StringHeader
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_ext_net_socket_method_connect(
+pub(crate) unsafe extern "C" fn js_ext_net_socket_method_connect(
     handle: i64,
     arg1: f64,
     arg2: f64,
@@ -194,37 +197,13 @@ pub unsafe extern "C" fn js_ext_net_socket_method_connect(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_method_connect(
+pub(crate) unsafe extern "C" fn js_net_socket_method_connect(
     handle: i64,
     arg1: f64,
     arg2: f64,
     arg3: f64,
 ) {
     payload_socket::connect(payload_transport::boxed_addr(handle), arg1, arg2, arg3);
-}
-
-#[cfg(test)]
-mod static_record_layout_tests {
-    #[test]
-    fn static_layout_binding_records_keep_all_declared_properties() {
-        let _serial = crate::test_serial();
-        perry_ffi::initialize_runtime_fixture();
-        let roots = perry_ffi::TransientRootScope::enter();
-        let record =
-            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F20_0::alloc_record() as i64);
-        for slot in 0..4 {
-            assert_eq!(
-                unsafe {
-                    perry_ffi::js_object_get_field(
-                        record.get() as *const perry_ffi::ObjectHeader,
-                        slot,
-                    )
-                }
-                .bits(),
-                perry_ffi::JsValue::UNDEFINED.bits()
-            );
-        }
-    }
 }
 
 /// The unit tests count process-wide descriptors and share the socket-cell
@@ -246,4 +225,28 @@ pub(crate) fn test_serial() -> std::sync::MutexGuard<'static, ()> {
     SERIAL
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(test)]
+mod static_record_layout_tests {
+    #[test]
+    fn static_layout_binding_records_keep_all_declared_properties() {
+        let _serial = crate::test_serial();
+        perry_ffi::initialize_runtime_fixture();
+        let roots = perry_ffi::TransientRootScope::enter();
+        let record =
+            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F20_0.alloc_record() as i64);
+        for slot in 0..4 {
+            assert_eq!(
+                unsafe {
+                    perry_ffi::js_object_get_field(
+                        record.get() as *const perry_ffi::ObjectHeader,
+                        slot,
+                    )
+                }
+                .bits(),
+                perry_ffi::JsValue::UNDEFINED.bits()
+            );
+        }
+    }
 }

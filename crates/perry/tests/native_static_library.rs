@@ -1,6 +1,9 @@
 //! `--output-type cstaticlib`: the C library of native files as an archive.
 //! A C program links it, with its header, and needs nothing of Perry to run.
 
+// `--output-type cstaticlib` is refused on Windows.
+#![cfg(not(windows))]
+
 use object::read::archive::{ArchiveFile, ArchiveKind};
 use object::{Object, ObjectSymbol};
 use std::path::Path;
@@ -363,8 +366,8 @@ fn swaps(object: &[u8]) -> usize {
         .filter(|s| s.kind() == object::SectionKind::Text);
     let words = |section: object::Section| {
         let data = section.data().expect("the code");
-        let words = data.chunks_exact(4);
-        let words = words.map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]));
+        let words = data.as_chunks::<4>().0.iter();
+        let words = words.map(|w| u32::from_le_bytes(*w));
         words.filter(|w| w & 0xffff_fc00 == 0xdac0_0c00).count()
     };
     code.map(words).sum()
@@ -760,7 +763,9 @@ fn byte_loads(object: &[u8]) -> usize {
     code.map(|section| {
         let data = section.data().expect("the code");
         let words = data
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]));
         // `ldrb` with a fixed offset and with a register, and `ldurb`.
         let is_byte = |w: &u32| {

@@ -27,7 +27,7 @@ pub(crate) fn install_methods_on_existing_object(
     let scope = crate::gc::RuntimeHandleScope::new();
     let obj_handle = scope.root_raw_mut_ptr(obj);
     let this_handle = scope.root_nanbox_f64(this_value);
-    let class_id = crate::object::js_object_get_class_id(obj);
+    let class_id = crate::object::object_member_class_id(obj);
 
     let mut on_method: Option<crate::gc::RuntimeHandle<'_>> = None;
     for (name, func) in methods {
@@ -43,14 +43,14 @@ pub(crate) fn install_methods_on_existing_object(
         // `addListener` is an ALIAS of `EventEmitter.prototype.on` in Node, so
         // it reuses the base `on` closure even when the subclass overrides
         // `on` — `emitter.addListener(…)` must reach the base, not the override.
-        if *name == "addListener" {
-            if let Some(val) = &on_method {
-                let key = native_method_key(name.as_bytes());
-                obj_handle.with_mut_ptr::<ObjectHeader, _>(|obj_handle_ptr| {
-                    js_object_set_field_by_name(obj_handle_ptr, key, val.get_nanbox_f64())
-                });
-                continue;
-            }
+        if *name == "addListener"
+            && let Some(val) = &on_method
+        {
+            let key = native_method_key(name.as_bytes());
+            obj_handle.with_mut_ptr::<ObjectHeader, _>(|obj_handle_ptr| {
+                js_object_set_field_by_name(obj_handle_ptr, key, val.get_nanbox_f64())
+            });
+            continue;
         }
         let closure = js_closure_alloc(*func, 1);
         crate::closure::js_closure_set_capture_ptr(

@@ -177,6 +177,28 @@ pub(crate) fn builtin_proto_value(m: &mut Model, ns: Option<BuiltinNs>, dst: Nod
     }
 }
 
+/// Rule R-ERR-KIND-PROTO: dst ⊇ the [[Prototype]] value of an error object
+/// of the collapsed `Error` kind, beside `%Error.prototype%`. The model
+/// keeps one object kind for every error constructor, so the object may be
+/// a NativeError's or an AggregateError's instance, born with that
+/// constructor's prototype (ECMA-262 20.5.6.1.1 step 2, 20.5.7.1.1 step 2:
+/// OrdinaryCreateFromConstructor with "%NativeError.prototype%" /
+/// "%AggregateError.prototype%"), whose own [[Prototype]] is
+/// `%Error.prototype%` (20.5.6.2, 20.5.7.2). Without them the second
+/// `Object.getPrototypeOf` of a `new TypeError()` was `%Object.prototype%`
+/// alone, and a read of `name` or `message` there found nothing.
+pub(crate) fn error_kind_proto_values(m: &mut Model, dst: NodeId) {
+    let kinds = NATIVE_ERRORS
+        .into_iter()
+        .map(BuiltinNs::NativeError)
+        .chain([BuiltinNs::AggregateError]);
+    for ns in kinds {
+        if let Some(p) = builtin_proto_tok(m, ns) {
+            m.add_tok(dst, p);
+        }
+    }
+}
+
 /// An ordinary object a builtin makes (`members::box_chain` Object: a
 /// `JSON.parse` object, a property descriptor, an `Object.fromEntries`
 /// result): its chain is `Object.prototype`, or a prototype the program
@@ -262,10 +284,10 @@ pub(crate) fn enum_error() -> bool {
 ///   BigInt, 10.4.5.15 TypedArrayGetElement), nothing else (23.2.5.1);
 /// - the `enum_free_instance` kinds (Map, Set, WeakMap, WeakSet, Promise,
 ///   Date, RegExp, an Error under ENUM-ERROR).
-/// Not a host `Buffer` (Node's `Buffer.prototype` members are enumerable),
-/// A prototype
-/// the program gave the instance is the next link (`proto_node`); a
-/// program-made member of the built-in prototype is `enum_top_written`.
+///   Not a host `Buffer` (Node's `Buffer.prototype` members are enumerable),
+///   A prototype
+///   the program gave the instance is the next link (`proto_node`); a
+///   program-made member of the built-in prototype is `enum_top_written`.
 pub(crate) fn enum_free_link_obj(m: &Model, t: Tok) -> bool {
     enum_free_instance(m, t)
         || matches!(m.toks[t as usize], TokKind::Obj(tm, _)

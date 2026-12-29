@@ -166,8 +166,10 @@ proptest! {
         let names: Vec<String> = names.into_iter().collect();
         let mut spec = ComposeSpec::default();
         for (i, n) in names.iter().enumerate() {
-            let mut s = ComposeService::default();
-            s.image = Some(format!("alpine:{}", i));
+            let mut s = ComposeService {
+                image: Some(format!("alpine:{}", i)),
+                ..Default::default()
+            };
             // Build a chain: a→b→c→d→…
             if i > 0 {
                 s.depends_on = Some(DependsOnSpec::List(vec![names[i - 1].clone()]));

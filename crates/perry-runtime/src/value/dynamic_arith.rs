@@ -567,10 +567,10 @@ pub unsafe extern "C" fn js_dynamic_string_or_number_add(a: f64, b: f64) -> f64 
 // its own so the two-Numbers path above stays without a frame.
 #[inline(never)]
 unsafe extern "C" fn dynamic_add_tagged(a: f64, b: f64) -> f64 {
-    if crate::string::short_pair::short_pairs_enabled() {
-        if let Some(joined) = crate::string::short_pair::concat_short_pair(a, b) {
-            return joined;
-        }
+    if crate::string::short_pair::short_pairs_enabled()
+        && let Some(joined) = crate::string::short_pair::concat_short_pair(a, b)
+    {
+        return joined;
     }
     dynamic_add_non_plain(a, b)
 }

@@ -587,7 +587,6 @@ pub(crate) enum Val {
 
 /// The SSA graph of the tracked locals (the P5 refinement reads it as is).
 #[derive(Default)]
-#[allow(dead_code)] // `vals`, `val_local`, `phi_ops`: P5
 pub(crate) struct Ssa {
     pub(crate) vals: Vec<Val>,
     pub(crate) val_local: Vec<Local>,
@@ -644,6 +643,9 @@ pub(crate) struct BodyWebs {
     pub(crate) site_web: FxHashMap<(Site, Role), (Local, Option<u32>)>,
     pub(crate) ssa: Ssa,
     pub(crate) stats: WebStats,
+    /// Rule TYPEOF-LOCAL (`typeof_copy`): a read of `t` that holds
+    /// `typeof v` -> `v` and the read of `v` in that `typeof`.
+    pub(crate) typeof_copies: FxHashMap<Site, (Local, Site)>,
 }
 
 /// The webs of the eligible locals of one body: `params` then `body`,
@@ -830,10 +832,10 @@ pub(crate) fn var_init_dead(elig: &ModuleElig, params: &[Param], body: &[Stmt]) 
     let mut live: FxHashSet<ValId> = FxHashSet::default();
     let mut work: Vec<ValId> = b.ssa.uses.iter().map(|&(_, _, v)| v).collect();
     while let Some(v) = work.pop() {
-        if live.insert(v) {
-            if let Some(ops) = b.ssa.phi_ops.get(&v) {
-                work.extend(ops.iter().copied());
-            }
+        if live.insert(v)
+            && let Some(ops) = b.ssa.phi_ops.get(&v)
+        {
+            work.extend(ops.iter().copied());
         }
     }
     for &(site, l, v) in &b.entry_undef {
@@ -1048,6 +1050,8 @@ fn array_use(e: &Expr) -> Option<Local> {
 
 #[path = "webs_flow.rs"]
 mod flow;
+#[path = "typeof_copy.rs"]
+mod typeof_copy;
 use flow::{Builder, VarInitRefs};
 
 // ── the walk's side: PERRY_FACTS_WEBS (unset = split, 0 = off, count) ──

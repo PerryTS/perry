@@ -58,7 +58,7 @@ pub(crate) fn native_abi(ctx: &FnCtx<'_>) -> bool {
 pub(crate) fn body_symbol(ctx: &FnCtx<'_>, b: &FactsBody) -> Option<String> {
     if b.closure {
         Some(crate::fn_info::closure_body_symbol(
-            &ctx.strings.module_prefix(),
+            ctx.strings.module_prefix(),
             b.func_id,
         ))
     } else {
@@ -184,7 +184,7 @@ impl SoleBody {
             let func_id = super::early_branches::direct_closure_body(ctx, id, params)?;
             let prefix = ctx.strings.module_prefix();
             return Some(Self {
-                symbol: crate::fn_info::closure_body_symbol(&prefix, func_id),
+                symbol: crate::fn_info::closure_body_symbol(prefix, func_id),
                 params,
                 fact: None,
             });
@@ -213,12 +213,12 @@ impl SoleBody {
         callee_box: &str,
         values: &[String],
     ) -> String {
-        if let Some(fact) = &self.fact {
-            if crate::verify_facts::witnesses() {
-                crate::verify_facts::bodies_checked(std::slice::from_ref(fact), self.params);
-                let symbols = std::slice::from_ref(&self.symbol);
-                emit_call_witness(ctx, symbols, callee_box, self.params);
-            }
+        if let Some(fact) = &self.fact
+            && crate::verify_facts::witnesses()
+        {
+            crate::verify_facts::bodies_checked(std::slice::from_ref(fact), self.params);
+            let symbols = std::slice::from_ref(&self.symbol);
+            emit_call_witness(ctx, symbols, callee_box, self.params);
         }
         let handle = unbox_to_i64(ctx.block(), callee_box);
         emit_js_body_call(

@@ -5,15 +5,19 @@
 // (third argument a file position): every write landed at that position and
 // ignored the length. Checked through a named import and through the module
 // object (a dynamic call), with Uint8Array views.
-import { closeSync, openSync, readFileSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, unlinkSync, writeSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
+const dir = mkdtempSync(join(tmpdir(), "perry-write-sync-"));
+process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
 const fs: any = (globalThis as any).process.getBuiltinModule("node:fs");
 const big = new Uint8Array(10000);
 for (let i = 0; i < big.length; i++) big[i] = (i % 250) + 1;
 const pieces = [big.subarray(0, 3168), big.subarray(3168, 7000), big.subarray(7000)];
 
 function check(label: string, write: (fd: number, chunk: Uint8Array, at: number, len: number) => number) {
-    const path = `/tmp/perry-write-sync-${process.pid}-${label}.bin`;
+    const path = `${dir}/${label}.bin`;
     const fd = openSync(path, "w");
     for (const chunk of pieces) {
         let at = 0;
@@ -32,7 +36,7 @@ check("module-4", (fd, chunk, at, len) => fs.writeSync(fd, chunk, at, len));
 check("module-3", (fd, chunk, at) => fs.writeSync(fd, chunk, at));
 check("named-3", (fd, chunk, at) => writeSync(fd, chunk, at));
 
-const path = `/tmp/perry-write-sync-${process.pid}-string.txt`;
+const path = `${dir}/string.txt`;
 const fd = openSync(path, "w");
 writeSync(fd, "hello world");
 fs.writeSync(fd, "J", 0);

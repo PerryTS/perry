@@ -387,15 +387,11 @@ pub extern "C" fn js_node_stream_duplex_from_options(body: f64, _opts: f64) -> f
         let scope = crate::gc::RuntimeHandleScope::new();
         let body = scope.root_nanbox_f64(body);
         let readable_key = crate::runtime_state_key!(b"readable");
-        let readable = match get_hidden_value(body.get_nanbox_f64(), readable_key) {
-            Some(readable) => Some(scope.root_nanbox_f64(readable)),
-            None => None,
-        };
+        let readable = get_hidden_value(body.get_nanbox_f64(), readable_key)
+            .map(|readable| scope.root_nanbox_f64(readable));
         let writable_key = crate::runtime_state_key!(b"writable");
-        let writable = match get_hidden_value(body.get_nanbox_f64(), writable_key) {
-            Some(writable) => Some(scope.root_nanbox_f64(writable)),
-            None => None,
-        };
+        let writable = get_hidden_value(body.get_nanbox_f64(), writable_key)
+            .map(|writable| scope.root_nanbox_f64(writable));
         if readable.is_some() || writable.is_some() {
             let writable = writable.filter(|sink| takes_writes(sink.get_nanbox_f64()));
             let sink = writable.as_ref().map(|sink| sink.get_nanbox_f64());
@@ -590,10 +586,10 @@ pub(crate) fn pipeline_with_options(
             result.unwrap_or_else(|_| rooted_array_at(&stages, len - 1))
         };
     }
-    if let Some(signal) = options_signal(options.get_nanbox_f64()) {
-        if live_pipeline::call_back_on_abort(&callback, signal) {
-            return rooted_array_at(&stages, len - 1);
-        }
+    if let Some(signal) = options_signal(options.get_nanbox_f64())
+        && live_pipeline::call_back_on_abort(&callback, signal)
+    {
+        return rooted_array_at(&stages, len - 1);
     }
     if refuse_closed_destinations(&stages, &callback, collected) {
         return rooted_array_at(&stages, len - 1);

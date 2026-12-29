@@ -502,8 +502,8 @@ fn count_raw_awaits_stmt(s: &Stmt) -> usize {
             body,
         } => {
             init.as_ref().map_or(0, |i| count_raw_awaits_stmt(i))
-                + condition.as_ref().map_or(0, |c| count_raw_awaits_expr(c))
-                + update.as_ref().map_or(0, |u| count_raw_awaits_expr(u))
+                + condition.as_ref().map_or(0, count_raw_awaits_expr)
+                + update.as_ref().map_or(0, count_raw_awaits_expr)
                 + count_raw_awaits_stmts(body)
         }
         Stmt::Try {

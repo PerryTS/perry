@@ -1952,7 +1952,7 @@ def write_inventory_json(
         },
         "unaudited_sites": [
             {
-                "path": str(finding.path.relative_to(REPO_ROOT)),
+                "path": finding.path.relative_to(REPO_ROOT).as_posix(),
                 "line": finding.line_no,
                 "reason": finding.reason,
                 "text": finding.text.strip(),

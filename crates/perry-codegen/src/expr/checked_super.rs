@@ -29,6 +29,13 @@ pub(crate) fn plan(ctx: &FnCtx<'_>, class: &Class) -> Option<Plan> {
             break;
         };
         let parent = *ctx.classes.get(parent_name)?;
+        // Modules that import each other: an imported class without a
+        // constructor extends a class of this module. Running the parent's body
+        // here skips the fields of the imported class, and the root's, which only
+        // the imported class's own symbol installs.
+        if owner.is_imported_stub() && !parent.is_imported_stub() {
+            return None;
+        }
         // Ancestor field expressions are lowered before binding the parent's
         // constructor parameters. A captured local absent from this frame
         // must stay with its defining constructor's generic entry.
@@ -196,11 +203,8 @@ pub(crate) fn call(
             plan,
             true,
             |ctx| {
-                crate::lower_call::apply_field_initializers_recursive(
-                    ctx,
-                    &class.name,
-                    crate::lower_call::FieldInitMode::AncestorsOnly,
-                )?;
+                let staged = fields_before_parent_body(ctx, class);
+                crate::lower_call::apply_field_initializers_recursive(ctx, &class.name, staged)?;
                 // Codegen's own call node, after the facts. It keeps the
                 // source `super(...)`'s position: an Error-family base marks
                 // that line where it captures the stack (ERRLINE1).
@@ -212,6 +216,27 @@ pub(crate) fn call(
             |ctx| super::super_constructor::call_live(ctx, class, args, byte_offset),
         )
     })
+}
+
+/// The fields to install before the parent body that `class`'s `super()` runs in
+/// place. That body is the nearest constructor above `class`. When it is not the
+/// root's, its own `super()` may install the root's fields itself, and staging
+/// them here as well ran every root initializer twice.
+fn fields_before_parent_body(ctx: &FnCtx<'_>, class: &Class) -> crate::lower_call::FieldInitMode {
+    let mut parent = class.extends_name.as_deref();
+    for _ in 0..64 {
+        let Some(owner) = parent.and_then(|name| ctx.classes.get(name).copied()) else {
+            break;
+        };
+        if owner.constructor.is_some() {
+            return crate::lower_call::FieldInitMode::UpToInclusive(owner.name.clone());
+        }
+        if ctx.imported_class_ctors.contains_key(&owner.name) {
+            break;
+        }
+        parent = owner.extends_name.as_deref();
+    }
+    crate::lower_call::FieldInitMode::AncestorsOnly
 }
 
 /// Share large parent bodies at a standalone default-derived entry. Its
@@ -246,7 +271,7 @@ pub(crate) fn default_call(
             return None;
         }
         (ctor.params.len() == args.len())
-            .then(|| crate::symbol_names::constructor(&ctx.strings.module_prefix(), &parent.name))
+            .then(|| crate::symbol_names::constructor(ctx.strings.module_prefix(), &parent.name))
     });
     let Some((plan, target)) = plan(ctx, class).zip(target) else {
         return match &list {
@@ -334,6 +359,10 @@ pub(crate) fn spread(
             },
             |ctx| {
                 let cid = super::super_constructor::lexical_class_id(ctx, class);
+                // A builtin parent takes the prototype of the instance from the
+                // ambient `new.target`. Around this call that is the class under
+                // construction, not the constructor that contains the `new`.
+                let save = crate::rooting::new_target_save_for_super(ctx);
                 let parent =
                     ctx.block()
                         .call(DOUBLE, "js_class_super_parent", &[(I32, &cid.to_string())]);
@@ -345,6 +374,9 @@ pub(crate) fn spread(
                     "js_class_super_construct_apply",
                     &[(DOUBLE, &parent), (DOUBLE, &this), (DOUBLE, &array)],
                 );
+                if let Some(save) = save.as_ref() {
+                    crate::rooting::new_target_restore(ctx, save);
+                }
                 super::super_constructor::bind(ctx, &result)?;
                 crate::lower_call::apply_field_initializers_recursive(
                     ctx,

@@ -274,12 +274,12 @@ pub(super) unsafe fn connect_failed(
 /// Close the pending attempt's handle; its `Closed` starts the next address.
 unsafe fn close_attempt(c: &mut TransportCore, link: OwnerLink) {
     let name = attempt_name(c, link);
-    if let Some(entry) = c.entry.as_mut() {
-        if !entry.closing {
-            entry.closing = true;
-            census::note_submit(OP_CLOSE);
-            let handle = entry.handle;
-            let _ = with_driver(|driver| driver.close(handle, name.token(OP_CLOSE)));
-        }
+    if let Some(entry) = c.entry.as_mut()
+        && !entry.closing
+    {
+        entry.closing = true;
+        census::note_submit(OP_CLOSE);
+        let handle = entry.handle;
+        let _ = with_driver(|driver| driver.close(handle, name.token(OP_CLOSE)));
     }
 }

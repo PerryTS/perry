@@ -564,10 +564,12 @@ pub(crate) struct HandshakeFacts {
     pub(crate) server: bool,
     /// The handshake resumed an earlier session, so no certificate was sent.
     pub(crate) resumed: bool,
-    /// A client session's `checkServerIdentity` step; a server has none. It
-    /// takes `resumed`, and `Err` is what the callback threw.
-    pub(crate) check_identity: Option<fn(f64, bool) -> Result<f64, f64>>,
+    /// A client session's `checkServerIdentity` step; a server has none.
+    pub(crate) check_identity: Option<CheckIdentity>,
 }
+
+/// Takes the socket and [`HandshakeFacts::resumed`]; `Err` is what the callback threw.
+pub(crate) type CheckIdentity = fn(f64, bool) -> Result<f64, f64>;
 
 /// What `getPeerCertificate(true)` looks for the issuers of a peer in, as DER
 /// one after another.
@@ -752,11 +754,11 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
             let mut cb_arg: Option<usize> = None;
             for index in [1, 2, 3] {
                 let v = rooted_args[index].get();
-                if opt_host.is_none() {
-                    if let Some(h) = as_string(v) {
-                        opt_host = Some(h);
-                        continue;
-                    }
+                if opt_host.is_none()
+                    && let Some(h) = as_string(v)
+                {
+                    opt_host = Some(h);
+                    continue;
                 }
                 if is_closure(v) {
                     cb_arg = cb_arg.or(Some(index));
@@ -797,49 +799,41 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
             js_tls_validate_connect_options(rooted_args[0].get());
             if let Some(socket_value) =
                 crate::get_object_value_field(rooted_args[0].get(), "socket")
+                && !JsValue::from_bits(socket_value.to_bits()).is_undefined()
             {
-                if !JsValue::from_bits(socket_value.to_bits()).is_undefined() {
-                    let parent = root_scope.root_nanbox(socket_value);
-                    let mut config = tls_client_config_data(rooted_args[0].get());
-                    crate::payload_socket::link(parent.get());
-                    let owner = root_scope
-                        .root_nanbox(crate::payload_socket::new_tls_wrapper(parent.get()));
-                    let host = get_object_string_field(rooted_args[0].get(), "host")
-                        .or_else(|| get_object_string_field(rooted_args[0].get(), "hostname"))
-                        .unwrap_or_else(|| "localhost".to_owned());
-                    let servername = get_object_string_field(rooted_args[0].get(), "servername")
-                        .unwrap_or_else(|| host.clone());
-                    let verify = reject_unauthorized(rooted_args[0].get()).unwrap_or(true);
-                    record_start(owner.get(), rooted_args[0].get(), &servername);
-                    record_connect_target(owner.get(), &rooted_args);
-                    if servername.is_empty() {
-                        verify_without_sni(owner.get(), &mut config, host);
-                    }
-                    crate::payload_socket::once(owner.get(), "secureConnect", rooted_args[1].get());
-                    if crate::payload_transport::socket_ptr(crate::payload_socket::link(
-                        parent.get(),
-                    ))
+                let parent = root_scope.root_nanbox(socket_value);
+                let mut config = tls_client_config_data(rooted_args[0].get());
+                crate::payload_socket::link(parent.get());
+                let owner =
+                    root_scope.root_nanbox(crate::payload_socket::new_tls_wrapper(parent.get()));
+                let host = get_object_string_field(rooted_args[0].get(), "host")
+                    .or_else(|| get_object_string_field(rooted_args[0].get(), "hostname"))
+                    .unwrap_or_else(|| "localhost".to_owned());
+                let servername = get_object_string_field(rooted_args[0].get(), "servername")
+                    .unwrap_or_else(|| host.clone());
+                let verify = reject_unauthorized(rooted_args[0].get()).unwrap_or(true);
+                record_start(owner.get(), rooted_args[0].get(), &servername);
+                record_connect_target(owner.get(), &rooted_args);
+                if servername.is_empty() {
+                    verify_without_sni(owner.get(), &mut config, host);
+                }
+                crate::payload_socket::once(owner.get(), "secureConnect", rooted_args[1].get());
+                if crate::payload_transport::socket_ptr(crate::payload_socket::link(parent.get()))
                     .is_err()
-                    {
-                        crate::payload_io::queue_closed_wrapper(owner.get());
-                        return crate::payload_transport::raw_owner(owner.get());
-                    }
-                    let installed = tls_preflight(0, &servername, rooted_args[0].get())
-                        .map_err(str::to_owned)
-                        .and_then(|choice| {
-                            config.choice = choice;
-                            crate::payload_tls::install_client(
-                                owner.get(),
-                                servername,
-                                verify,
-                                config,
-                            )
-                        });
-                    if let Err(message) = installed {
-                        defer_failure(owner.get(), &message);
-                    }
+                {
+                    crate::payload_io::queue_closed_wrapper(owner.get());
                     return crate::payload_transport::raw_owner(owner.get());
                 }
+                let installed = tls_preflight(0, &servername, rooted_args[0].get())
+                    .map_err(str::to_owned)
+                    .and_then(|choice| {
+                        config.choice = choice;
+                        crate::payload_tls::install_client(owner.get(), servername, verify, config)
+                    });
+                if let Err(message) = installed {
+                    defer_failure(owner.get(), &message);
+                }
+                return crate::payload_transport::raw_owner(owner.get());
             }
             port = match get_object_number_field(rooted_args[0].get(), "port") {
                 Some(p) => {
@@ -922,7 +916,12 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
 /// shared name to the bundled registry while their event pump owns ext-net
 /// sockets. Keep generated TLS clients in the same backend as the pump.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_ext_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f64) -> i64 {
+pub(crate) unsafe extern "C" fn js_ext_tls_connect(
+    arg1: f64,
+    arg2: f64,
+    arg3: f64,
+    arg4: f64,
+) -> i64 {
     unsafe { js_tls_connect(arg1, arg2, arg3, arg4) }
 }
 

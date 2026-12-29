@@ -164,6 +164,9 @@ pub struct LlFunction {
     /// code a program runs at start lies together instead of in every module's
     /// stretch of the text (`inprocess::function_layout`).
     pub startup: bool,
+    /// The whole-program facts found no path to the body. Rendered as the
+    /// `"perry-never-runs"` attribute (`inprocess/never_runs.rs`).
+    pub never_runs: bool,
     /// The function is a continuation the async or generator transform made
     /// of its wrapper's body (the state machine the wrapper's closure runs).
     /// Rendered as the `"perry-continuation"` attribute
@@ -457,6 +460,7 @@ impl LlFunction {
             disable_tail_calls: false,
             nanbox_operands: false,
             startup: false,
+            never_runs: false,
             continuation: false,
             js_frame: false,
             inline_hint: false,
@@ -1410,6 +1414,11 @@ impl LlFunction {
             (false, true) => " \"perry-continuation\"",
             (false, false) => "",
         };
+        let never_runs = if self.never_runs {
+            " \"perry-never-runs\""
+        } else {
+            ""
+        };
         let js_frame = if self.js_frame {
             format!(" \"{JS_FRAME_ATTR}\"")
         } else {
@@ -1424,7 +1433,7 @@ impl LlFunction {
             _ => String::new(),
         };
         format!(
-            "define {}{}{} @{}({}){}{}{}{}{}{}{}{}{}{} {{",
+            "define {}{}{} @{}({}){}{}{}{}{}{}{}{}{}{}{} {{",
             linkage,
             cconv,
             self.return_type,
@@ -1436,6 +1445,7 @@ impl LlFunction {
             tail_calls,
             nanbox_operands,
             startup,
+            never_runs,
             js_frame,
             section,
             gc_strategy,
@@ -1661,13 +1671,13 @@ impl LlFunction {
         use crate::inst::LlInst;
         // Multi-line raw payloads split exactly like text rendering followed
         // by the line-based rewrite pass would.
-        if let LlInst::Raw(s) = inst {
-            if s.contains('\n') {
-                for l in s.split('\n') {
-                    self.text_item(l, rewrite_rets, seq, sink)?;
-                }
-                return Ok(());
+        if let LlInst::Raw(s) = inst
+            && s.contains('\n')
+        {
+            for l in s.split('\n') {
+                self.text_item(l, rewrite_rets, seq, sink)?;
             }
+            return Ok(());
         }
         if rewrite_rets {
             let is_rewritable_ret = match inst {

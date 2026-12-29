@@ -95,20 +95,34 @@ pub(super) extern "C" fn ns_readable_on(
     let stream = scope.root_nanbox_f64(super::emitter_this_value(closure, this));
     let proto = super::stream_prototype_value("Stream");
     let on = scope.root_nanbox_f64(crate::runtime_state_key!(b"on").read_value(proto));
-    let call = crate::runtime_state_key!(b"call").read_value(on.get_nanbox_f64());
-    let args = [
-        stream.get_nanbox_f64(),
-        event.get_nanbox_f64(),
-        cb.get_nanbox_f64(),
-    ];
-    let result = scope.root_nanbox_f64(unsafe {
-        crate::closure::native_call_value_this(
-            call,
-            crate::closure::JsThis::from_f64(on.get_nanbox_f64()),
-            args.as_ptr(),
-            args.len(),
+    // SAFETY: `on` is a live value.
+    let direct = unsafe { crate::object::call_enters(on.get_nanbox_f64(), ns_on2 as *const u8) };
+    let result = if direct {
+        // node's `Stream.prototype.on.call(this, ev, fn)` with neither part
+        // replaced: its own function, entered with this receiver.
+        ns_on2(
+            crate::value::JSValue::from_bits(on.get_nanbox_u64()).as_pointer(),
+            crate::closure::JsThis::from_f64(stream.get_nanbox_f64()),
+            event.get_nanbox_f64(),
+            cb.get_nanbox_f64(),
         )
-    });
+    } else {
+        let call = crate::runtime_state_key!(b"call").read_value(on.get_nanbox_f64());
+        let args = [
+            stream.get_nanbox_f64(),
+            event.get_nanbox_f64(),
+            cb.get_nanbox_f64(),
+        ];
+        unsafe {
+            crate::closure::native_call_value_this(
+                call,
+                crate::closure::JsThis::from_f64(on.get_nanbox_f64()),
+                args.as_ptr(),
+                args.len(),
+            )
+        }
+    };
+    let result = scope.root_nanbox_f64(result);
     listener_added(stream.get_nanbox_f64(), event.get_nanbox_f64());
     result.get_nanbox_f64()
 }
@@ -909,10 +923,10 @@ pub(super) fn call_method(
 }
 
 fn emit_via_method(target: f64, args: &[f64]) {
-    if call_method(target, crate::runtime_state_key!(b"emit"), args).is_none() {
-        if let Some((event, rest)) = args.split_first() {
-            let _ = emit_stream_event(target, *event, rest);
-        }
+    if call_method(target, crate::runtime_state_key!(b"emit"), args).is_none()
+        && let Some((event, rest)) = args.split_first()
+    {
+        let _ = emit_stream_event(target, *event, rest);
     }
 }
 
@@ -2098,7 +2112,6 @@ fn layout_symbol_set(
         let Some(layout) = super::instance_birth::instance_layout(obj) else {
             return false;
         };
-        let obj = obj as *mut crate::object::ObjectHeader;
         sym::store_own_data(obj, symbol, value.to_bits(), false)
             || sym::listed_slot(obj, symbol).is_some_and(|slot| {
                 super::instance_birth::create_absent(obj, (*layout).layout_id, slot, value)

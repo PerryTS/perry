@@ -81,10 +81,10 @@ pub(crate) fn is_live(connection: &RootedConnection, seq: u64) -> bool {
 }
 /// The transport stops naming the request of `h2_id`, whose id is retired.
 pub(crate) fn forget_h2_request(connection: ResponseConnection, h2_id: u64) {
-    if let ResponseConnection::H2Session(session) = connection {
-        if let Some(target) = crate::server::http2_server::turnloop_conn_of_session(session) {
-            crate::server::turnloop_h2::forget_request(target, h2_id as u32);
-        }
+    if let ResponseConnection::H2Session(session) = connection
+        && let Some(target) = crate::server::http2_server::turnloop_conn_of_session(session)
+    {
+        crate::server::turnloop_h2::forget_request(target, h2_id as u32);
     }
 }
 /// A 1xx head of HTTP/1.1, and a callback for once it is written.

@@ -112,12 +112,7 @@ fn a_pruned_loop_word_is_never_reissued_to_the_receiver() {
         let w0 = fact as u32;
         let bits = |o: *mut ObjectHeader| JSValue::object_ptr(o as *mut u8).bits();
         let kb = JSValue::string_ptr(key(b"efp_b")).bits();
-        assert!(key_live_by_fact(
-            bits(h.with_mut_ptr(|o| o)),
-            kb,
-            1,
-            fact as u64
-        ));
+        assert!(key_live_by_fact(bits(h.with_mut_ptr(|o| o)), kb, 1, fact));
         h.with_mut_ptr(|o| crate::object::js_object_delete_field(o, key(b"efp_b")));
         let check = |when: &str| {
             let o = h.with_mut_ptr(|o: *mut ObjectHeader| o);
@@ -125,7 +120,7 @@ fn a_pruned_loop_word_is_never_reissued_to_the_receiver() {
             for i in 0..3 {
                 let kw = k0h.with_mut_ptr(|a: *mut ArrayHeader| crate::array::js_array_get(a, i));
                 assert!(
-                    !key_live_by_fact(bits(o), kw.bits(), i, fact as u64),
+                    !key_live_by_fact(bits(o), kw.bits(), i, fact),
                     "{when}: key {i} answered live by a stale word"
                 );
             }
@@ -249,6 +244,28 @@ fn a_delete_moves_the_word_of_a_slots_fact() {
                 fact as u32,
                 "after delete {n} the receiver is on the fact's word"
             );
+        }
+    }
+}
+
+/// A loop masks the absent keys of a layout in place also when a key is not
+/// stored in the slot of its position (#14976).
+#[test]
+fn absent_keys_of_permuted_slots_mask_the_in_place_keys() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    unsafe {
+        // Keys 0 and 2 can be absent; b and d are written first and in order.
+        for present in [0b1010u32, 0b1011, 0b1110, 0b1111] {
+            let obj = crate::object::runtime_layouts::hole_tests::permuted_object(present);
+            let record = crate::object::shapes::object_shape_record(obj).expect("a record");
+            let mut mask = -7i64;
+            let (keys, fact, n) =
+                keys_in_place_masked(obj, record, &mut mask).expect("masked in place");
+            assert_eq!(keys as u64, record.keys(), "{present:#b}: not a copy");
+            assert_ne!(fact & FACT_MASKED, 0);
+            assert_eq!(n, 4);
+            assert_eq!(mask & ((1 << MASK_OFFSET_SHIFT) - 1), i64::from(present));
         }
     }
 }

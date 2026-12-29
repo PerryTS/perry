@@ -164,7 +164,6 @@ pub(crate) fn execute(
         None,
     )
 }
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_owned(
     receiver: &RuntimeHandle<'_>,
     input: &RuntimeHandle<'_>,

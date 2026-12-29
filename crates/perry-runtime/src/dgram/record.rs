@@ -68,12 +68,8 @@ const BRAND_BITS: u64 = 0x4133_4911_0000_4911;
 fn record_of(socket: f64) -> Option<*mut ArrayHeader> {
     let obj = crate::object::field_get_set::runtime_read_site::object_receiver(socket)?;
     // SAFETY: a live GC_TYPE_OBJECT (object_receiver checked the header).
-    let meta = unsafe {
-        crate::meta_read!(crate::meta_obj_from_type!(
-            obj as *mut ObjectHeader,
-            crate::gc::GC_TYPE_OBJECT
-        ))
-    };
+    let meta =
+        unsafe { crate::meta_read!(crate::meta_obj_from_type!(obj, crate::gc::GC_TYPE_OBJECT)) };
     if meta.is_null() {
         return None;
     }
@@ -178,7 +174,7 @@ pub(crate) fn ensure(socket: f64) -> bool {
     obj.with_mut_ptr::<ObjectHeader, _>(|o| unsafe {
         // The allocation above may have moved the object: re-read its meta.
         let meta = crate::meta_read!(crate::meta_obj_from_type!(o, crate::gc::GC_TYPE_OBJECT));
-        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state) as *const u64);
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state));
         (*meta).native_state = record_word;
         crate::gc::runtime_write_barrier_slot(
             meta as usize,

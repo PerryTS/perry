@@ -125,7 +125,7 @@ pub(super) fn destroy_streams(session: i64, error: Option<f64>, code: Option<u32
     for stream in streams {
         // The refusal of a program can be a number, which is a code.
         let number = numeric_value(error.get()).map(|code| code as u32);
-        let error = Some(error.get()).filter(|_| number.is_none());
+        let error = number.is_none().then_some(error.get());
         let code = code.or(number);
         super::client_stream::destroy_with_session(stream, error, code, over);
     }
@@ -267,7 +267,7 @@ pub unsafe extern "C" fn js_node_http2_connect(
                 .push(callback.get());
         }
         let session_handle = register_handle(Http2SessionHandle {
-            activity_count: crate::server::server::activity::new_session_count(true),
+            activity_count: crate::server::http_server::activity::new_session_count(true),
             socket_value: f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
             socket_incarnation: None,
             owner_agent: perry_ffi::agent_post::current_agent(),
@@ -303,13 +303,12 @@ pub unsafe extern "C" fn js_node_http2_connect(
         // Both schemes go on the loop, so concurrent `session.request()` calls are
         // real multiplexed streams. `connect_client` installs the TLS client session
         // for `https://`, with `h2` in ALPN.
-        if crate::server::turnloop_h2::enabled() {
-            if let Some(conn_id) =
+        if crate::server::turnloop_h2::enabled()
+            && let Some(conn_id) =
                 crate::server::turnloop_h2::connect_client(session_handle, &host, port, tls)
-            {
-                bind_turnloop_session(session_handle, conn_id);
-                return session_handle;
-            }
+        {
+            bind_turnloop_session(session_handle, conn_id);
+            return session_handle;
         }
 
         decline_client_session(session_handle);
@@ -367,15 +366,15 @@ pub(crate) fn parse_authority(authority: &str) -> (String, u16, String) {
         .or_else(|| authority.strip_prefix("https://"))
         .unwrap_or(authority);
     let host_port = without_scheme.split('/').next().unwrap_or(without_scheme);
-    if let Some(rest) = host_port.strip_prefix('[') {
-        if let Some(end) = rest.find(']') {
-            let host = rest[..end].to_string();
-            let port = rest[end + 1..]
-                .strip_prefix(':')
-                .and_then(|p| p.parse::<u16>().ok())
-                .unwrap_or(default_port);
-            return (host, port, host_port.to_string());
-        }
+    if let Some(rest) = host_port.strip_prefix('[')
+        && let Some(end) = rest.find(']')
+    {
+        let host = rest[..end].to_string();
+        let port = rest[end + 1..]
+            .strip_prefix(':')
+            .and_then(|p| p.parse::<u16>().ok())
+            .unwrap_or(default_port);
+        return (host, port, host_port.to_string());
     }
     let mut parts = host_port.rsplitn(2, ':');
     let maybe_port = parts.next().unwrap_or("");
@@ -448,7 +447,7 @@ pub(crate) mod tests {
 
     pub(crate) fn client_session(turnloop_conn: i64) -> Http2SessionHandle {
         Http2SessionHandle {
-            activity_count: crate::server::server::activity::new_session_count(true),
+            activity_count: crate::server::http_server::activity::new_session_count(true),
             socket_value: f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
             socket_incarnation: None,
             owner_agent: perry_ffi::agent_post::current_agent(),

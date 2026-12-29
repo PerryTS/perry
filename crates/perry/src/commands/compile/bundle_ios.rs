@@ -18,8 +18,8 @@ use crate::OutputFormat;
 
 use super::CompilationContext;
 use super::apple_info_plist::{
-    inject_ads_info_plist, inject_app_group_entitlement, inject_google_auth_info_plist,
-    inject_ios_deeplinks, inject_ios_push_entitlement,
+    inject_app_group_entitlement, inject_google_auth_info_plist, inject_ios_deeplinks,
+    inject_ios_push_entitlement,
 };
 use super::resources::stage_native_library_artifacts;
 use super::targets::compile_metallib_for_bundle;
@@ -30,7 +30,6 @@ use super::widget_build;
 /// `args.output` by this point — see the feedback note in the file
 /// header. The call site picks out exactly the fields the bundle code
 /// touches.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn build_ios_app_bundle(
     input: &Path,
     app_bundle_id: Option<&str>,
@@ -71,28 +70,24 @@ pub(super) fn build_ios_app_bundle(
                     dir = dir.parent()?.to_path_buf();
                     // Check perry.toml first: [ios].bundle_id, then top-level bundle_id
                     let toml_path = dir.join("perry.toml");
-                    if toml_path.exists() {
-                        if let Ok(data) = fs::read_to_string(&toml_path) {
-                            if let Ok(doc) = data.parse::<toml::Table>() {
-                                let toml_bid = doc
-                                    .get("ios")
-                                    .and_then(|i| i.get("bundle_id"))
-                                    .or_else(|| doc.get("app").and_then(|a| a.get("bundle_id")))
-                                    .or_else(|| doc.get("project").and_then(|p| p.get("bundle_id")))
-                                    .or_else(|| doc.get("bundle_id"))
-                                    .and_then(|v| v.as_str())
-                                    .map(|s| s.to_string());
-                                if let Some(raw) = toml_bid {
-                                    // #999: validate before letting toml-supplied IDs reach codesign.
-                                    let label =
-                                        format!("perry.toml bundle_id at {}", toml_path.display());
-                                    return Some(
-                                        crate::commands::sanitize::validate_bundle_id_or_exit(
-                                            &raw, &label,
-                                        ),
-                                    );
-                                }
-                            }
+                    if toml_path.exists()
+                        && let Ok(data) = fs::read_to_string(&toml_path)
+                        && let Ok(doc) = data.parse::<toml::Table>()
+                    {
+                        let toml_bid = doc
+                            .get("ios")
+                            .and_then(|i| i.get("bundle_id"))
+                            .or_else(|| doc.get("app").and_then(|a| a.get("bundle_id")))
+                            .or_else(|| doc.get("project").and_then(|p| p.get("bundle_id")))
+                            .or_else(|| doc.get("bundle_id"))
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string());
+                        if let Some(raw) = toml_bid {
+                            // #999: validate before letting toml-supplied IDs reach codesign.
+                            let label = format!("perry.toml bundle_id at {}", toml_path.display());
+                            return Some(crate::commands::sanitize::validate_bundle_id_or_exit(
+                                &raw, &label,
+                            ));
                         }
                     }
                     // Then check package.json
@@ -455,12 +450,6 @@ pub(super) fn build_ios_app_bundle(
     let info_plist =
         inject_google_auth_info_plist(&info_plist, input, format).unwrap_or(info_plist);
 
-    // #867 — `[ads]` block in perry.toml feeds the Google Mobile Ads SDK
-    // via `GADApplicationIdentifier` (+ ATT purpose string) the runtime
-    // reads from `Bundle.main.infoDictionary` at launch. Idempotent with
-    // the passes above — only adds our keys.
-    let info_plist = inject_ads_info_plist(&info_plist, input, format).unwrap_or(info_plist);
-
     fs::write(app_dir.join("Info.plist"), info_plist)?;
 
     // Read splash screen config from package.json perry.splash section
@@ -665,35 +654,34 @@ pub(super) fn build_ios_app_bundle(
     }
 
     // --- i18n: generate .lproj bundles for iOS/macOS ---
-    if let (Some(table), Some(config)) = (&i18n_table, &i18n_config) {
-        if !table.keys.is_empty() {
-            for (locale_idx, locale) in config.locales.iter().enumerate() {
-                let lproj_dir = app_dir.join(format!("{}.lproj", locale));
-                let _ = fs::create_dir_all(&lproj_dir);
-                let mut strings_content = String::new();
-                for (key_idx, key) in table.keys.iter().enumerate() {
-                    let flat_idx = locale_idx * table.keys.len() + key_idx;
-                    let value = table
-                        .translations
-                        .get(flat_idx)
-                        .cloned()
-                        .unwrap_or_else(|| key.clone());
-                    // Escape for .strings format
-                    let escaped_key = key.replace('\\', "\\\\").replace('"', "\\\"");
-                    let escaped_val = value.replace('\\', "\\\\").replace('"', "\\\"");
-                    strings_content
-                        .push_str(&format!("\"{}\" = \"{}\";\n", escaped_key, escaped_val));
-                }
-                let _ = fs::write(lproj_dir.join("Localizable.strings"), &strings_content);
+    if let (Some(table), Some(config)) = (&i18n_table, &i18n_config)
+        && !table.keys.is_empty()
+    {
+        for (locale_idx, locale) in config.locales.iter().enumerate() {
+            let lproj_dir = app_dir.join(format!("{}.lproj", locale));
+            let _ = fs::create_dir_all(&lproj_dir);
+            let mut strings_content = String::new();
+            for (key_idx, key) in table.keys.iter().enumerate() {
+                let flat_idx = locale_idx * table.keys.len() + key_idx;
+                let value = table
+                    .translations
+                    .get(flat_idx)
+                    .cloned()
+                    .unwrap_or_else(|| key.clone());
+                // Escape for .strings format
+                let escaped_key = key.replace('\\', "\\\\").replace('"', "\\\"");
+                let escaped_val = value.replace('\\', "\\\\").replace('"', "\\\"");
+                strings_content.push_str(&format!("\"{}\" = \"{}\";\n", escaped_key, escaped_val));
             }
-            match format {
-                OutputFormat::Text => println!(
-                    "  Generated {}.lproj bundles for {} locale(s)",
-                    config.locales.join(", "),
-                    config.locales.len()
-                ),
-                OutputFormat::Json => {}
-            }
+            let _ = fs::write(lproj_dir.join("Localizable.strings"), &strings_content);
+        }
+        match format {
+            OutputFormat::Text => println!(
+                "  Generated {}.lproj bundles for {} locale(s)",
+                config.locales.join(", "),
+                config.locales.len()
+            ),
+            OutputFormat::Json => {}
         }
     }
 

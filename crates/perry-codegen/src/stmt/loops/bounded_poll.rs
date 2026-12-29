@@ -202,16 +202,16 @@ pub(crate) fn begin(ctx: &mut FnCtx<'_>, l: Loop<'_>) -> bool {
         trip(ctx, l)
     };
     let mut count_slot = None;
-    if let Some(t) = trip {
-        if crate::verify_facts::enabled() {
-            crate::verify_facts::consumed(
-                crate::verify_facts::Fact::LoopTrip,
-                || serde_json::json!({ "local": t.counter, "lo": t.lo, "hi": t.hi }),
-            );
-            let slot = ctx.func.alloca_entry(I64);
-            ctx.block().store(I64, "0", &slot);
-            count_slot = Some(slot);
-        }
+    if let Some(t) = trip
+        && crate::verify_facts::enabled()
+    {
+        crate::verify_facts::consumed(
+            crate::verify_facts::Fact::LoopTrip,
+            || serde_json::json!({ "local": t.counter, "lo": t.lo, "hi": t.hi }),
+        );
+        let slot = ctx.func.alloca_entry(I64);
+        ctx.block().store(I64, "0", &slot);
+        count_slot = Some(slot);
     }
     let entry = if !crate::verify_facts::enabled() {
         super::safepoint::emit_entry_poll(ctx).map(|(check, done)| Poll {
@@ -719,10 +719,10 @@ fn jumps_to_latch(stmts: &[Stmt], plain: bool) -> bool {
 fn progress_counters(l: Loop<'_>) -> Vec<u32> {
     let mut out = Vec::new();
     let mut add = |id: Option<u32>| {
-        if let Some(id) = id {
-            if !out.contains(&id) {
-                out.push(id);
-            }
+        if let Some(id) = id
+            && !out.contains(&id)
+        {
+            out.push(id);
         }
     };
     let stmt_target = |s: Option<&Stmt>| match s {

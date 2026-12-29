@@ -3,6 +3,8 @@ import net from "node:net";
 import http from "node:http";
 import http2 from "node:http2";
 import fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 let log: string[] = [];
 const L = (s: string) => log.push(s);
 const show = (a: any[]) => a.length + ":" + a.map((x) => (x instanceof Error ? (x as any).code ?? x.message : String(x))).join(",");
@@ -30,7 +32,9 @@ const T: Record<string, (s: any) => void> = {
 for (const [n, f] of Object.entries(T)) { const s = await conn(); f(s); await wait(60); flush(n); }
 srv.close(cb("srv")); await wait(80); srv.close(cb("srv2")); await wait(30); flush("net server close");
 
-const files = "/tmp/dw7/out.txt";
+const dir = fs.mkdtempSync(join(tmpdir(), "perry-destroy-"));
+process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
+const files = dir + "/out.txt";
 { const w: any = fs.createWriteStream(files); w.on("error", (e: any) => L("error " + e.message)); w.on("close", () => L("close")); w.on("open", () => w.destroy(new Error("x"), cb("cb"))); await wait(40); flush("fs.write destroy"); }
 { const w: any = fs.createWriteStream(files); w.on("close", () => L("close")); w.close(cb("cl")); await wait(40); w.close(cb("cl2")); await wait(20); flush("fs.write close"); }
 { const w: any = fs.createReadStream(files); w.on("error", (e: any) => L("error " + e.message)); w.on("close", () => L("close")); w.on("open", () => w.destroy(new Error("x"), cb("cb"))); await wait(40); flush("fs.read destroy"); }

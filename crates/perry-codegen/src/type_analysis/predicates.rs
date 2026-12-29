@@ -32,10 +32,10 @@ pub(crate) fn is_global_builtin_named(expr: &Expr, name: &str) -> bool {
     if let Expr::PropertyGet {
         object, property, ..
     } = expr
+        && matches!(object.as_ref(), Expr::GlobalGet(_))
+        && property == name
     {
-        if matches!(object.as_ref(), Expr::GlobalGet(_)) && property == name {
-            return true;
-        }
+        return true;
     }
     false
 }
@@ -118,10 +118,10 @@ pub(crate) fn is_promise_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
                     if matches!(*ft.return_type, HirType::Promise(_)) {
                         return true;
                     }
-                    if let HirType::Generic { ref base, .. } = *ft.return_type {
-                        if base == "Promise" {
-                            return true;
-                        }
+                    if let HirType::Generic { ref base, .. } = *ft.return_type
+                        && base == "Promise"
+                    {
+                        return true;
                     }
                 }
                 // Issue #489 followup: `obj.method(args)` where `method`
@@ -393,12 +393,11 @@ pub(crate) fn receiver_class_name(ctx: &FnCtx<'_>, e: &Expr) -> Option<String> {
         // array's parameter. Lets `items[2].display()` resolve the
         // method dispatch.
         Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. } => {
-            if let Expr::LocalGet(arr_id) = object.as_ref() {
-                if let Some(HirType::Array(elem)) = ctx.stable_local_type_proof(arr_id) {
-                    if let HirType::Named(name) = elem.as_ref() {
-                        return Some(name.clone());
-                    }
-                }
+            if let Expr::LocalGet(arr_id) = object.as_ref()
+                && let Some(HirType::Array(elem)) = ctx.stable_local_type_proof(arr_id)
+                && let HirType::Named(name) = elem.as_ref()
+            {
+                return Some(name.clone());
             }
             None
         }
@@ -499,16 +498,22 @@ pub(crate) fn is_array_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         }
         _ => static_type_of(ctx, e),
     };
+    ty.is_some_and(|ty| is_array_type(&ty))
+}
+
+/// Whether a value of type `ty` is an array or a typed array, or that or
+/// nothing.
+pub(crate) fn is_array_type(ty: &HirType) -> bool {
     match ty {
-        Some(HirType::Array(_)) | Some(HirType::Tuple(_)) => true,
-        Some(HirType::Generic { ref base, .. }) if base == "Array" => true,
+        HirType::Array(_) | HirType::Tuple(_) => true,
+        HirType::Generic { base, .. } if base == "Array" => true,
         // #3148: %TypedArray% receivers route their not-already-folded methods
         // (fill / reverse / keys / values / entries / set / subarray) through
         // `lower_array_method`; the generic `js_array_*` helpers delegate to the
         // element-typed `js_typed_array_*` impls via `lookup_typed_array_kind`.
         // Uint8Array / Uint8ClampedArray are intentionally excluded — they are
         // buffer-backed and dispatched by `dispatch_buffer_method`.
-        Some(HirType::Named(ref n))
+        HirType::Named(n)
             if matches!(
                 n.as_str(),
                 "Int8Array"
@@ -531,7 +536,7 @@ pub(crate) fn is_array_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         // unions whose non-nullish variant is an array. Without this
         // `maybeArr.length` falls through to object-field access and
         // prints `undefined`.
-        Some(HirType::Union(variants)) => variants
+        HirType::Union(variants) => variants
             .iter()
             .any(|v| matches!(v, HirType::Array(_) | HirType::Tuple(_))),
         _ => false,
@@ -705,14 +710,12 @@ pub(crate) fn static_type_of(ctx: &FnCtx<'_>, e: &Expr) -> Option<HirType> {
                         }));
                     }
                     for ext in &iface.extends {
-                        if let HirType::Named(parent_name) = ext {
-                            if let Some(parent_iface) = ctx.interfaces.get(parent_name) {
-                                if let Some(p) =
-                                    parent_iface.properties.iter().find(|p| p.name == *property)
-                                {
-                                    return Some(p.ty.clone());
-                                }
-                            }
+                        if let HirType::Named(parent_name) = ext
+                            && let Some(parent_iface) = ctx.interfaces.get(parent_name)
+                            && let Some(p) =
+                                parent_iface.properties.iter().find(|p| p.name == *property)
+                        {
+                            return Some(p.ty.clone());
                         }
                     }
                 }
@@ -735,10 +738,10 @@ pub(crate) fn static_type_of(ctx: &FnCtx<'_>, e: &Expr) -> Option<HirType> {
                 // type is left alone — resolving those would need the
                 // cycle-guarded chain walk the class path has, and they are not
                 // what this is for.
-                if let Some(HirType::Object(obj)) = ctx.type_aliases.get(&receiver_class) {
-                    if let Some(p) = obj.properties.get(property) {
-                        return Some(p.ty.clone());
-                    }
+                if let Some(HirType::Object(obj)) = ctx.type_aliases.get(&receiver_class)
+                    && let Some(p) = obj.properties.get(property)
+                {
+                    return Some(p.ty.clone());
                 }
             }
             hir_inferred_static_type(ctx, e)

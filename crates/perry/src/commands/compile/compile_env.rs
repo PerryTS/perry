@@ -2,6 +2,9 @@
 //! Keep the ordered list authoritative for both caches; the source audit below
 //! requires every compiler environment read to be keyed or explicitly justified.
 
+/// `perry_hir::compile_settings` as an entry of the list below; not a variable.
+const COMPILE_OPTIONS: &str = "compile-options";
+
 /// Conservatively includes toolchain, linking and runtime-feature selection as
 /// well as lowering gates. Sorted and unique so each input is hashed once.
 /// The object key hashes the tools PATH resolves to instead of PATH itself
@@ -19,10 +22,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_5951_NO_RETYPE",
     "PERRY_5951_SKIP_MODS",
     "PERRY_ADD_NUMBER",
-    "PERRY_AGENT_PTR_ACCESS",
     "PERRY_ALLOC_SITE_SAMPLE",
-    "PERRY_ALLOW_COMPUTED_BUILTIN_WRITES",
-    "PERRY_ALLOW_COMPUTED_PROTO_WRITES",
     "PERRY_ALLOW_DYNAMIC_STDLIB",
     "PERRY_ALLOW_EVAL",
     "PERRY_ALLOW_PARTIAL_CODEGEN",
@@ -37,12 +37,9 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_ATOMICS_REGION",
     "PERRY_B4_SABOTAGE",
     "PERRY_BIRTH_IMAGE",
-    "PERRY_BOX_CAPTURE_ENTRY_CELLS",
     "PERRY_BS3_OWNER",
     "PERRY_BYTE_STORE_TONUMBER",
     "PERRY_BYTE_VIEW_LOOP",
-    "PERRY_CALLEE_BINDING_RESOLUTION",
-    "PERRY_CALL_DEVIRT",
     "PERRY_CANONICAL_I32_LOCALS",
     "PERRY_CANONICAL_STR_LOCALS",
     "PERRY_CHECK_CONTRACTS",
@@ -66,8 +63,6 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_CTEVAL_NO_GATE",
     "PERRY_DEBUG_ASM_MAP",
     "PERRY_DEBUG_INIT",
-    "PERRY_DEBUG_SYMBOLS",
-    "PERRY_DEFINITE_INIT",
     "PERRY_DEFINITE_INIT_SABOTAGE",
     "PERRY_DISABLE_BUFFER_FAST_PATH",
     "PERRY_DISABLE_WELL_KNOWN",
@@ -137,7 +132,6 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_EESTORE",
     "PERRY_FACTS_ELEM_UNDEF",
     "PERRY_FACTS_ELIDE",
-    "PERRY_FACTS_ELIDE_TA",
     "PERRY_FACTS_EMPTY_PFX",
     "PERRY_FACTS_END_RELAY",
     "PERRY_FACTS_ENUMHEAD",
@@ -273,17 +267,14 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_WRAP_GETTER",
     "PERRY_FACTS_ZERO_SIGN",
     "PERRY_FAMILY_SLOT_SABOTAGE",
-    "PERRY_FAST_MATH",
     "PERRY_FIELD_REPR_VERIFY",
     "PERRY_FNINFER_APPLY",
     "PERRY_FNINFER_SABOTAGE",
     "PERRY_FNINFER_STRICT",
     "PERRY_FORCE_WELL_KNOWN",
     "PERRY_FOR_OF_PATTERN_PROTOCOL",
-    "PERRY_FP_CONTRACT",
     "PERRY_FULL_OUTLINE_IC",
     "PERRY_FULL_OUTLINE_IC_MIN_FUNCS",
-    "PERRY_FUNCTION_SOURCE",
     "PERRY_GC_BUDGETED_OLD_RECLAIM",
     "PERRY_GC_CENSUS",
     "PERRY_GC_FROMSPACE_SCAN",
@@ -342,14 +333,9 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_IOM_VALUE_READS",
     "PERRY_IOS_SYSROOT",
     "PERRY_ISUM_DUMP",
-    "PERRY_JSCVT",
     "PERRY_KEEP_SYMBOLS",
-    "PERRY_LAYOUT_DESCS",
-    "PERRY_LAYOUT_FAMILIES",
     "PERRY_LAYOUT_LATE_BUDGET",
     "PERRY_LAYOUT_LATE_EVIDENCE",
-    "PERRY_LAYOUT_READS",
-    "PERRY_LAYOUT_VARIANTS",
     "PERRY_LD",
     "PERRY_LD64.LLD",
     "PERRY_LEAF_STACK_GUARD",
@@ -384,8 +370,6 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_LOOP_POLL_DIAG",
     "PERRY_LOOP_PROPERTY_HOIST",
     "PERRY_MACOS_SYSROOT",
-    "PERRY_METHOD_INLINE_PROBE",
-    "PERRY_METHOD_SITE",
     "PERRY_NAN_BRANCH",
     "PERRY_NOPOLL_DECLARED",
     "PERRY_NO_5951",
@@ -395,22 +379,16 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_NS_PAIRS",
     "PERRY_NUMBER_BY_CONSTRUCTION",
     "PERRY_NUMBER_INDEX_SPLIT",
-    "PERRY_NUMBER_LOCAL_LOOP",
     "PERRY_NUMBER_STORE_ARM",
     "PERRY_NUMERIC_ADD_BITS",
     "PERRY_OBJECT_LITERAL_SHAPE_METHODS",
     "PERRY_OUTLINE_ENTRY",
     "PERRY_OUTLINE_ENTRY_CHUNK_STMTS",
-    "PERRY_OUTLINE_METHOD_DISPATCH",
     "PERRY_OWNED_PUSH_ARRAYS",
-    "PERRY_PACKED_LOOP_ABRUPT",
-    "PERRY_PACKED_LOOP_NUMERIC_ACCUMULATOR",
     "PERRY_PIP_SABOTAGE",
     "PERRY_PRECOMPILE_CAPTURE",
     "PERRY_PROBE_VERIFY",
-    "PERRY_PROGRAM_FACTS",
     "PERRY_PROLOGUE_COST",
-    "PERRY_PROP_CSE",
     "PERRY_PTR_NUMARRAY_LOCALS",
     "PERRY_PTR_SHAPE_LOCALS",
     "PERRY_PTR_SHAPE_THIS",
@@ -434,13 +412,10 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_REGION_IMUL",
     "PERRY_REGION_INT_CMP",
     "PERRY_REGION_INT_REP",
-    "PERRY_REGION_JOINT",
     "PERRY_REGION_NODES_PER_BARE",
     "PERRY_REGION_PAIR",
     "PERRY_REGION_PROOF",
-    "PERRY_REGION_READS",
     "PERRY_REGION_SCALE",
-    "PERRY_REGION_SPILL",
     "PERRY_REGION_SUM",
     "PERRY_REGION_VAR",
     "PERRY_REGION_VIEWS",
@@ -467,17 +442,13 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_SPECIALIZED_ABI_MAX",
     "PERRY_SPEC_ENTRY_DATA",
     "PERRY_SPEC_INLINE",
-    "PERRY_SPEC_PRESERVE_NONE",
-    "PERRY_SPLIT",
     "PERRY_SPLIT_CHUNK_MIN_NODES",
     "PERRY_SPLIT_CLOSURES",
     "PERRY_SPLIT_GUARD_NODES",
     "PERRY_SPLIT_MAX_CAPTURES",
     "PERRY_SPLIT_MAX_REGIONS",
     "PERRY_SPLIT_MIN_NODES",
-    "PERRY_SPLIT_SINK",
     "PERRY_SPLIT_TARGET_NODES",
-    "PERRY_SPLIT_TYPED",
     "PERRY_STACK_GUARD_CALL_SITES",
     "PERRY_STACK_GUARD_REGIONS",
     "PERRY_STACK_SYMBOLS",
@@ -514,7 +485,6 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_TYPED_ARRAY_RMW",
     "PERRY_TYPED_FEEDBACK",
     "PERRY_TYPED_FEEDBACK_TRACE",
-    "PERRY_TYPED_LOCALS",
     "PERRY_U32_LANE",
     "PERRY_U8_ARITH",
     "PERRY_U8_ARITH_LOCALS",
@@ -545,7 +515,32 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PKG_CONFIG_PATH",
     "PKG_CONFIG_SYSROOT_DIR",
     "SDKROOT",
+    COMPILE_OPTIONS,
 ];
+
+/// The options of this compile that a helper program compiled for it (a macro
+/// runner, the capture run of `precompile`) must share to give the same values.
+pub(super) fn options_for_helper() -> Vec<&'static str> {
+    let settings = perry_hir::compile_settings::get();
+    let contract = settings.fp_contract.map(|mode| ["--fp-contract", mode]);
+    [
+        (settings.fast_math, "--fast-math"),
+        (settings.no_program_facts, "--facts=off"),
+        (settings.function_source_header, "--function-source=header"),
+        (
+            settings.allow_computed_proto_writes,
+            "--allow-computed-proto-writes",
+        ),
+        (
+            settings.allow_computed_builtin_writes,
+            "--allow-computed-builtin-writes",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(on, option)| on.then_some(option))
+    .chain(contract.into_iter().flatten())
+    .collect()
+}
 
 /// Lossless OS-value encoding shared by both cache keys. None denotes absence;
 /// Some("") denotes a present empty value (var_os presence gates distinguish it).
@@ -553,6 +548,7 @@ pub(super) fn compile_env_value(name: &str) -> Option<String> {
     use std::fmt::Write;
     let value = match name {
         "PERRY_BS3_OWNER" => perry_hir::bs3_owner().then(|| std::ffi::OsString::from("1")),
+        COMPILE_OPTIONS => Some(perry_hir::compile_settings::get().cache_key().into()),
         _ => std::env::var_os(name),
     };
     value.map(|value| {
@@ -670,14 +666,6 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "PERRY_FACTS_STOP_ON_TOP_SKIP",
         "Facts-solver diagnostic: prints one ⊤-creation block to stderr and exits the process; no lowering decision or emitted byte depends on it.",
-    ),
-    (
-        "PERRY_FACTS_STOP_AT_UNKNOWN",
-        "Facts-solver diagnostic: prints the n-th unknown seed to stderr and exits the process; no lowering decision or emitted byte depends on it.",
-    ),
-    (
-        "PERRY_FACTS_UNKNOWN_SEEDS",
-        "Facts-solver diagnostic: lists the unknown seeds on stderr; no lowering decision or emitted byte depends on it.",
     ),
     (
         "PERRY_HIRPOS_SAMPLE",
@@ -1236,10 +1224,6 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Explicit build-identity override already hashed in the object key build_id field.",
     ),
     (
-        "PERRY_OPT_REPORT",
-        "Writes IR/report files or diagnostic output without changing emitted objects.",
-    ),
-    (
         "PERRY_OUTLINE_ENTRY_REPORT",
         "Writes IR/report files or diagnostic output without changing emitted objects.",
     ),
@@ -1292,20 +1276,8 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Prints lowering diagnostics; no emitted instructions depend on the report.",
     ),
     (
-        "PERRY_SKIP_CODEGEN",
-        "Stops before object emission; the build-cache probe rejects diagnostic/no-link modes.",
-    ),
-    (
         "PERRY_SOURCE_REVISION",
         "Baked in by release CI: the commit a target or ext package target.json must name; it selects package roots, never emitted code.",
-    ),
-    (
-        "PERRY_SOURCE_ROOT",
-        "Fallback for `--source-root`: resolved into `CompileArgs`, whose Debug form keys the build cache.",
-    ),
-    (
-        "PERRY_SOURCE_ROOT_TARGET",
-        "Fallback for `--source-root-target`: resolved into `CompileArgs`, whose Debug form keys the build cache.",
     ),
     (
         "PERRY_SPLIT_DUMP",

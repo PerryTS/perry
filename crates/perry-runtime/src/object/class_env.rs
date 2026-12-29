@@ -65,6 +65,41 @@ pub(crate) fn forget_class_env_owners_in_range(begin: u32, end: u32) -> usize {
     })
 }
 
+/// A perry/thread worker adopted the captures of class `cid`: they belong to an
+/// evaluation of the spawning thread, and one made here has its own.
+pub(crate) fn own_by_another_agent(cid: u32) {
+    with_env(cid, |env| env.owner = crate::codegen_abi::TAG_OTHER_AGENT);
+}
+
+/// A perry/thread worker rebuilt the evaluation `class_value` of class `cid` with
+/// its captures `caps`. The slots hold other copies of the same captures, so the
+/// class takes these: a captured object, the class itself among them, stays one
+/// object. A class evaluated more than once has refused slots, which stay.
+pub(crate) unsafe fn adopt_evaluation(cid: u32, class_value: f64, caps: f64) {
+    let refused = |bits: &u64| *bits == crate::codegen_abi::TAG_OTHER_AGENT;
+    let slots = with_env(cid, |env| env.slots.clone());
+    if slots
+        .iter()
+        .any(|slot| !slot.is_null() && refused(&(**slot).to_bits()))
+    {
+        js_class_env_evaluate(cid, class_value, caps);
+    } else {
+        with_env(cid, |env| env.owner = class_value.to_bits());
+        publish_array(cid, caps);
+    }
+    let Some(known) = super::class_capture_words(cid) else {
+        return;
+    };
+    if !known.iter().any(refused) {
+        let caps = crate::value::JSValue::from_bits(caps.to_bits());
+        let array = caps.as_pointer::<crate::array::ArrayHeader>();
+        for index in 0..crate::array::js_array_length(array) {
+            let value = crate::array::js_array_get_f64(array, index);
+            super::set_class_capture_value(cid, index as usize, value.to_bits());
+        }
+    }
+}
+
 /// GC root scan for the owner class objects.
 pub fn scan_class_env_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     CLASS_ENVS.with(|envs| {
@@ -227,7 +262,7 @@ pub(super) fn subclass_instance_evaluation(receiver: f64, cid: u32) -> Option<u6
     if object.is_null() || !crate::value::addr_class::is_plausible_heap_addr(object as usize) {
         return None;
     }
-    let own_cid = super::js_object_get_class_id(object);
+    let own_cid = crate::object::object_member_class_id(object);
     if own_cid == 0 || own_cid == cid {
         return None;
     }
@@ -276,7 +311,7 @@ pub unsafe extern "C" fn js_class_env_get(receiver: f64, cid: u32, index: u32) -
     if slot.is_null() {
         f64::from_bits(TAG_UNDEFINED)
     } else {
-        *slot
+        crate::thread::refuse_other_agent_capture(*slot)
     }
 }
 
@@ -333,10 +368,10 @@ pub unsafe extern "C" fn js_class_env_stamp(instance: f64, cid: u32, evaluation:
     let previous = super::shapes::object_evaluation_brand(object);
     let same_template = previous != 0
         && super::class_registry::is_class_object_value(f64::from_bits(previous))
-        && super::js_object_get_class_id(
+        && crate::object::object_member_class_id(
             crate::value::JSValue::from_bits(previous).as_pointer::<super::ObjectHeader>(),
         ) == cid;
-    if super::js_object_get_class_id(object) == cid && !same_template {
+    if crate::object::object_member_class_id(object) == cid && !same_template {
         super::field_get_set::stamp_private_birth_evaluation_brand(
             object,
             evaluation.get_nanbox_f64(),

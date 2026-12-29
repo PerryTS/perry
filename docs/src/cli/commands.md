@@ -65,7 +65,7 @@ perry compile main.ts -o app --target linux
 
 | Flag | What it does |
 |---|---|
-| `-o, --output <PATH>` | Where to write the program; a directory for `--target web` |
+| `-o, --output <PATH>` | Where to write the program; a directory for `--target web`. Perry creates missing folders |
 | `--target <TARGET>` | [Platform](flags.md#targets) to build for (default: this computer) |
 | `--debug` | Build faster, for a slower program |
 | `--debug-symbols` | Keep function names and line numbers for debuggers and crash reports |
@@ -83,13 +83,13 @@ Compiling  [#############-----------]  58%  optimizing 9/15  1:12
 ```
 
 The percentage stands still while Perry analyzes the whole program; the step count next
-to it keeps rising. Warnings and errors appear above the line, a repeated warning once.
+to it keeps rising. After a minute Perry says how to compile without that analysis. Warnings and errors appear above the line, a repeated warning once.
 
 - `-v` shows the time and memory of each phase instead, to see why a compile is slow,
   and the messages of the linker and other tools. `-vv` shows every step. If a tool
   fails, Perry always shows its messages.
 - `-q` shows only errors.
-- On Windows, with `TERM=dumb`, or when the output goes to a file or a pipe, Perry prints
+- With `TERM=dumb`, or when the output goes to a file or a pipe, Perry prints
   its steps as plain lines. `PERRY_CODEGEN_PROGRESS=1` prints those of code generation in
   a terminal too.
 
@@ -171,7 +171,8 @@ See [Cache directory](cache-dir.md).
 
 ## check
 
-Finds code that Perry cannot compile, without compiling it.
+Finds code that Perry cannot compile, without compiling it. It does not check types: use
+`npx tsc --noEmit`, or compile with `--type-check`.
 
 ```bash
 perry check src/
@@ -312,7 +313,7 @@ perry login
 
 ## updater
 
-Signs updates for an app that updates itself with `@perry/updater`. See
+Signs updates for an app that updates itself with `perry/updater`. See
 [Update checks in your apps](../updater/overview.md).
 
 ```bash

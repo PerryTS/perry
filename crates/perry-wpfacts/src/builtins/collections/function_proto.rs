@@ -237,7 +237,7 @@ impl Model {
                             let trailing = c.ordered_spreads.get(i).map_or_else(
                                 || {
                                     c.spread_pos
-                                        .map_or(true, |s| s.fixed as usize == c.args.len())
+                                        .is_none_or(|s| s.fixed as usize == c.args.len())
                                 },
                                 |s| s.before == c.args.len(),
                             );
@@ -444,11 +444,11 @@ pub(in crate::builtins) fn function_method(
                 // Proxy `this` its [[Get]] (10.5.8: the `get` trap, Receiver
                 // the Proxy); steps 5-6 walk V's chain with
                 // [[GetPrototypeOf]] (a Proxy there runs its trap), as the
-                // `instanceof` operator's walk (`Model::instanceof_walk`).
+                // `instanceof` operator's walk (`Model::proto_chain_walk`).
                 // A superset where IsCallable(this) is false (step 1: false
                 // before anything runs).
                 if let Some(&v) = c.arg(0) {
-                    m.instanceof_walk(v);
+                    m.proto_chain_walk(v);
                 }
                 m.instanceof_prototype(t);
                 if let TokKind::Proxy(p) = m.toks[t as usize] {
@@ -470,12 +470,13 @@ pub(in crate::builtins) fn function_method(
                     first_arg_fixed: false,
                     spread_pos: None,
                     this,
-                    args: c.args_from(1).iter().copied().collect(),
+                    args: c.args_from(1).to_vec(),
                     spread: c.spread.clone(),
                     ret: c.ret,
                     site: c.site,
                     region: c.region,
                     fwd_of: None,
+                    own_to: None,
                 }
             });
         }
@@ -529,6 +530,7 @@ pub(in crate::builtins) fn function_method(
                     site: c.site,
                     region: c.region,
                     fwd_of: None,
+                    own_to: None,
                 }
             });
         }
@@ -575,6 +577,7 @@ pub(in crate::builtins) fn function_method(
                     site: c.site,
                     region: c.region,
                     fwd_of: None,
+                    own_to: None,
                 }
             });
         }
@@ -620,19 +623,19 @@ pub(in crate::builtins) fn function_method(
             // `return(v)` runs PromiseResolve(%Promise%, v) before the step
             // (27.6.3.9 AsyncGeneratorAwaitReturn, 27.2.4.7): it reads
             // `constructor` off a promise argument.
-            if matches!(name, Some("return") | None) {
-                if let Some(&value) = c.arg(0) {
-                    let k = m.atom("constructor");
-                    let cn = m.node_l("promise-resolve-constructor");
-                    m.cons(
-                        value,
-                        Cons::Load {
-                            key: Key::Named(k),
-                            dst: cn,
-                            region: m.thrown,
-                        },
-                    );
-                }
+            if matches!(name, Some("return") | None)
+                && let Some(&value) = c.arg(0)
+            {
+                let k = m.atom("constructor");
+                let cn = m.node_l("promise-resolve-constructor");
+                m.cons(
+                    value,
+                    Cons::Load {
+                        key: Key::Named(k),
+                        dst: cn,
+                        region: m.thrown,
+                    },
+                );
             }
             // It rejects: the shared cell.
             let thrown = m.thrown;
@@ -691,6 +694,7 @@ pub(in crate::builtins) fn function_method(
                     site: c.site,
                     region: m.calls[call as usize].region,
                     fwd_of: None,
+                    own_to: None,
                 },
             );
             m.resume_generator(call2, t);

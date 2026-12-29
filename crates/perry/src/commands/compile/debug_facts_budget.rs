@@ -3,8 +3,9 @@
 //! A debug build must finish fast. The whole-program analysis pays for itself
 //! on most programs (less code to emit), but its cost has no bound: on a very
 //! large program it can take longer than the rest of the compile. So a debug
-//! build gives it [`DEBUG_WORK_BUDGET`] units; past them the program is
-//! compiled with no facts, like any program whose analysis was stopped.
+//! build gives it [`DEBUG_WORK_BUDGET`] units, and `perry dev`
+//! [`DEV_WORK_BUDGET`]; past them the program is compiled with no facts, like
+//! any program whose analysis was stopped.
 //!
 //! The next build of a program that ran out would spend the same work to
 //! learn the same thing. The outcome is therefore kept in the cache directory
@@ -25,13 +26,24 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// they cost; small programs need under 3 M.
 pub(crate) const DEBUG_WORK_BUDGET: u64 = 80_000_000;
 
+/// The budget of `perry dev`. Every edit pays for the analysis again, so what
+/// counts is the time from a save to the restart, not the program's speed.
+const DEV_WORK_BUDGET: u64 = 8_000_000;
+
 const VARIABLE: &str = "PERRY_FACTS_MAX_WORK";
 
-/// Whether this process's `PERRY_FACTS_MAX_WORK` is [`DEBUG_WORK_BUDGET`],
-/// put there by [`apply`] and not by the user.
+/// Whether this process's `PERRY_FACTS_MAX_WORK` is the debug build's own
+/// budget, put there by [`apply`] and not by the user.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// This process is `perry dev`.
+static DEV: AtomicBool = AtomicBool::new(false);
 /// `--no-cache`: the memory is neither read nor written.
 static NO_CACHE: AtomicBool = AtomicBool::new(false);
+
+/// Every build of this process is one of `perry dev`.
+pub(crate) fn use_dev_budget() {
+    DEV.store(true, Ordering::Relaxed);
+}
 
 /// Give a debug build its budget, through the variable that both cache keys
 /// already hold: an object or binary built under the budget is never taken
@@ -46,15 +58,20 @@ pub(super) fn apply(args: &CompileArgs, debug: bool) {
         || args.facts_budget.is_some()
         || set("PERRY_FACTS_MODE")
         || (set(VARIABLE) && !active());
-    if let Some(units) = budget_for(debug, explicit) {
+    if let Some(units) = budget_for(debug, DEV.load(Ordering::Relaxed), explicit) {
         unsafe { std::env::set_var(VARIABLE, units.to_string()) };
         ACTIVE.store(true, Ordering::Relaxed);
     }
 }
 
 /// An explicit setting wins; a normal build gets no budget here.
-fn budget_for(debug: bool, explicit: bool) -> Option<u64> {
-    (debug && !explicit).then_some(DEBUG_WORK_BUDGET)
+fn budget_for(debug: bool, dev: bool, explicit: bool) -> Option<u64> {
+    let units = if dev {
+        DEV_WORK_BUDGET
+    } else {
+        DEBUG_WORK_BUDGET
+    };
+    (debug && !explicit).then_some(units)
 }
 
 /// Whether the facts phase runs under the debug build's own budget.
@@ -70,6 +87,16 @@ pub(super) fn knob_variable() -> Option<&'static str> {
 /// The one line of a debug build whose analysis ran out, now or in an
 /// earlier build.
 pub(super) fn message(remembered: bool, budget: &str) -> String {
+    message_for(DEV.load(Ordering::Relaxed), remembered, budget)
+}
+
+fn message_for(dev: bool, remembered: bool, budget: &str) -> String {
+    // `perry dev` has no flag for the budget.
+    let raise = if dev {
+        "PERRY_FACTS_MAX_WORK=0"
+    } else {
+        "--facts-budget unlimited"
+    };
     let what = if remembered {
         format!(
             "skipped the whole-program analysis, which passed its budget of {budget} units in an earlier build"
@@ -78,7 +105,7 @@ pub(super) fn message(remembered: bool, budget: &str) -> String {
         format!("stopped the whole-program analysis at its budget of {budget} units")
     };
     format!(
-        "perry: debug build: {what}; compiling without it (the program runs correctly, but slower; --facts-budget unlimited lets it finish)"
+        "perry: debug build: {what}; compiling without it (the program runs correctly, but slower; {raise} lets it finish)"
     )
 }
 
@@ -137,7 +164,7 @@ impl Memory {
 }
 
 /// Caches off, or an analysis-only or dump run (it wants the attempt).
-fn always_attempts() -> bool {
+pub(super) fn always_attempts() -> bool {
     let on = |name: &str| std::env::var(name).is_ok_and(|v| v == "1");
     NO_CACHE.load(Ordering::Relaxed)
         || on("PERRY_NO_CACHE")
@@ -297,10 +324,13 @@ mod tests {
 
     #[test]
     fn an_explicit_setting_and_a_normal_build_keep_their_budget() {
-        assert_eq!(budget_for(true, false), Some(DEBUG_WORK_BUDGET));
-        assert_eq!(budget_for(true, true), None);
-        assert_eq!(budget_for(false, false), None);
-        assert_eq!(budget_for(false, true), None);
+        assert_eq!(budget_for(true, false, false), Some(DEBUG_WORK_BUDGET));
+        assert_eq!(budget_for(true, true, false), Some(DEV_WORK_BUDGET));
+        for dev in [false, true] {
+            assert_eq!(budget_for(true, dev, true), None);
+            assert_eq!(budget_for(false, dev, false), None);
+            assert_eq!(budget_for(false, dev, true), None);
+        }
     }
 
     #[test]
@@ -365,11 +395,16 @@ mod tests {
 
     #[test]
     fn the_message_is_one_plain_line() {
-        for remembered in [false, true] {
-            let m = message(remembered, "80,000,000");
-            assert_eq!(m.lines().count(), 1, "{m}");
-            assert!(m.contains("80,000,000 units"), "{m}");
-            assert!(m.contains("--facts-budget unlimited"), "{m}");
+        for (dev, raise) in [
+            (false, "--facts-budget unlimited"),
+            (true, "PERRY_FACTS_MAX_WORK=0"),
+        ] {
+            for remembered in [false, true] {
+                let m = message_for(dev, remembered, "80,000,000");
+                assert_eq!(m.lines().count(), 1, "{m}");
+                assert!(m.contains("80,000,000 units"), "{m}");
+                assert!(m.contains(raise), "{m}");
+            }
         }
     }
 }

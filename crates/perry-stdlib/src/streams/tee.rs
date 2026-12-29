@@ -214,10 +214,10 @@ pub(super) unsafe fn tee_source_enqueue(
         (1.0, id, chunk_bits)
     };
     {
-        if let Some(s) = rs_rec(RsRef(id)).as_deref_mut() {
-            if s.state == ReadableState::Readable {
-                s.push_chunk(chunk_bits, size);
-            }
+        if let Some(s) = rs_rec(RsRef(id)).as_deref_mut()
+            && s.state == ReadableState::Readable
+        {
+            s.push_chunk(chunk_bits, size);
         }
     }
     tee_schedule_pull(id);
@@ -470,23 +470,21 @@ unsafe fn tee_readable_stream_ids(id: usize) -> (usize, usize) {
     let mut was_locked = false;
     let mut is_byte_stream = false;
     let mut source_state = ReadableState::Readable;
-    {
-        match rs_rec(RsRef(id)).as_deref_mut() {
-            Some(s) if s.reader_handle().is_none() => {
-                is_byte_stream = s.is_byte_stream;
-                source_state = s.state;
-                // Keep the source LIVE — lock it against direct reads but leave
-                // its state + queue + pull_cb intact so branch reads can drive
-                // it. Buffered chunks are NOT copied into the branches: each
-                // travels a tee pull cycle (see `tee_schedule_pull`) so branch
-                // reads resolve with Node's tick cadence.
-                s.set_reader_handle(Some(TEE_LOCK_SENTINEL));
-            }
-            Some(_) => {
-                was_locked = true;
-            }
-            None => {}
+    match rs_rec(RsRef(id)).as_deref_mut() {
+        Some(s) if s.reader_handle().is_none() => {
+            is_byte_stream = s.is_byte_stream;
+            source_state = s.state;
+            // Keep the source LIVE — lock it against direct reads but leave
+            // its state + queue + pull_cb intact so branch reads can drive
+            // it. Buffered chunks are NOT copied into the branches: each
+            // travels a tee pull cycle (see `tee_schedule_pull`) so branch
+            // reads resolve with Node's tick cadence.
+            s.set_reader_handle(Some(TEE_LOCK_SENTINEL));
         }
+        Some(_) => {
+            was_locked = true;
+        }
+        None => {}
     };
     if was_locked {
         throw_type_error("ReadableStream is locked");

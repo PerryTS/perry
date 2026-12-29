@@ -486,8 +486,8 @@ unsafe extern "C" fn http_server_property_dispatch_ext(
             )
         } else if let Some(method) = http2_server::emitter::method(handle, name) {
             Some(http2_server::bind_handle_method(handle, method))
-        } else if let Some(stream) = Some(handle)
-            .filter(|_| name == "stream")
+        } else if let Some(stream) = (name == "stream")
+            .then_some(handle)
             .and_then(http2_server::server_stream::of_compat)
         {
             Some(stream)

@@ -149,6 +149,8 @@ fn spawn_options_getters_follow_the_moved_bag() {
     );
 }
 
+// The command of the fixture is for a POSIX shell.
+#[cfg(unix)]
 #[test]
 fn sync_child_process_options_follow_the_moved_bag() {
     run_fixture(

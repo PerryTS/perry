@@ -146,10 +146,10 @@ unsafe fn typed_array_lanes_as_bytes(
     ptr: *const crate::typedarray_hook_slots::TypedArrayHeader,
     source_len: usize,
 ) -> Vec<u8> {
-    if let Some(kind) = crate::typedarray_hook_slots::lookup_typed_array_kind(ptr as usize) {
-        if crate::typedarray_hook_slots::bigint::is_bigint_kind(kind) {
-            crate::typedarray_hook_slots::bigint::throw_bigint_number_mix();
-        }
+    if let Some(kind) = crate::typedarray_hook_slots::lookup_typed_array_kind(ptr as usize)
+        && crate::typedarray_hook_slots::bigint::is_bigint_kind(kind)
+    {
+        crate::typedarray_hook_slots::bigint::throw_bigint_number_mix();
     }
     (0..source_len as i32)
         .map(|i| to_uint8(crate::typedarray_hook_slots::js_typed_array_get(ptr, i)))
@@ -359,6 +359,13 @@ pub extern "C" fn js_buffer_set_from_value(
     }
 }
 
+/// `%TypedArray%.prototype.set` with an offset below zero or a source past the
+/// end (23.2.3.26): node's engine throws a plain RangeError, for a Buffer too
+/// (`Buffer.prototype` owns no `set`).
+fn throw_set_out_of_bounds() -> ! {
+    crate::typedarray_hook_slots::throw_range_error(b"offset is out of bounds")
+}
+
 /// [`js_buffer_set_from_value`] of a receiver the caller has classified.
 ///
 /// # Safety
@@ -376,7 +383,7 @@ pub(crate) unsafe fn set_from_value(
 
     unsafe {
         if offset < 0 {
-            super::numeric::throw_out_of_range();
+            throw_set_out_of_bounds();
         }
         let target_len = super::store::validated_length(target as usize);
         let units = match source {
@@ -393,7 +400,7 @@ pub(crate) unsafe fn set_from_value(
             .checked_add(source_len)
             .is_none_or(|end| end > target_len)
         {
-            super::numeric::throw_out_of_range();
+            throw_set_out_of_bounds();
         }
 
         if bulk_source_is_bytes(source) {
@@ -419,7 +426,7 @@ pub(crate) unsafe fn set_from_value(
             });
             match copied {
                 Ok(true) => (),
-                Ok(false) => super::numeric::throw_out_of_range(),
+                Ok(false) => throw_set_out_of_bounds(),
                 Err(super::bytes::NotBytes::Frozen) => {
                     crate::typedarray_hook_slots::throw_type_error(
                         b"Cannot modify a frozen typed array",

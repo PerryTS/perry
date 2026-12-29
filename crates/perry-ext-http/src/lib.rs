@@ -101,6 +101,7 @@ use server::response::header_values;
 mod client_payloads;
 mod pending_dispatch;
 mod root_scanner;
+mod socket_handover;
 pub use pending_dispatch::js_http_process_pending;
 use root_scanner::scan_http_roots;
 
@@ -299,7 +300,7 @@ static HTTP_PENDING_EVENTS: std::sync::LazyLock<Mutex<Vec<(u64, PendingHttpEvent
 static HTTP_GC_REGISTERED: Once = Once::new();
 
 extern "C" fn client_pump() -> i32 {
-    unsafe { js_http_process_pending() }
+    js_http_process_pending()
 }
 
 extern "C" fn client_has_active() -> i32 {
@@ -373,11 +374,10 @@ pub struct ClientRequestHandle {
     headers: request_headers::Headers,
     /// What the program writes, on its way to the socket.
     out: client_stream::Outgoing,
-    response_callback: i64,
-    response_raw_wrapper: i64,
-    /// EventEmitter listeners in their exact registration order. Persistent
-    /// and one-shot entries share a vector so mixed `on` / `once` calls retain
-    /// Node's dispatch, introspection, and removal ordering.
+    /// EventEmitter listeners in their exact registration order, the
+    /// constructor's `'response'` callback among them. Persistent and one-shot
+    /// entries share a vector so mixed `on` / `once` calls retain Node's
+    /// dispatch, introspection, and removal ordering.
     listeners: HashMap<String, Vec<ClientEventListener>>,
     timeout_ms: Option<u64>,
     /// When the socket of a request with a timeout was busy last.
@@ -421,6 +421,10 @@ pub struct ClientRequestHandle {
     socket_snapshot: Option<perry_ffi::turnloop_net::HandleSnapshot>,
     abort_signal_bits: u64,
     abort_listener_bits: u64,
+    /// The request was made with a `signal` that was not aborted yet. Node's
+    /// abort support listens for `'error'` on such a request, so its error is
+    /// never unhandled.
+    has_signal: bool,
     /// A copy of the request's resolution options (`lookup`, `family`,
     /// `hints`, `autoSelectFamily*`), which a fresh dial passes to
     /// `Socket#connect`.
@@ -521,30 +525,17 @@ unsafe fn read_str(ptr: *const StringHeader) -> Option<String> {
     }
 }
 
-/// Pull a string out of a NaN-boxed JS value, accepting STRING_TAG,
-/// POINTER_TAG (some heap strings come in tagged this way) and bare
-/// raw pointers (legacy codegen path).
-unsafe fn extract_string_value(val_f64: f64) -> Option<String> {
-    unsafe {
-        let bits = val_f64.to_bits();
-        let upper = bits >> 48;
-        if JsValue::from_bits(bits).is_short_string() {
-            // Inline SSO string (#11519).
-            return JsValue::from_bits(bits).to_owned_string();
-        }
-        let ptr: *const StringHeader = if JsValue::from_bits(bits).is_string() {
-            JsValue::from_bits(bits).as_string_ptr()
-        } else if upper == 0x7FFD {
-            (bits & PTR_MASK) as *const StringHeader
-        } else if upper == 0 && bits >= 0x10000 {
-            bits as *const StringHeader
-        } else {
-            return None;
-        };
-        if ptr.is_null() {
-            return None;
-        }
-        read_str(ptr)
+/// The text of a string value, `None` for any other.
+fn extract_string_value(value: f64) -> Option<String> {
+    JsValue::from_bits(value.to_bits()).to_owned_string()
+}
+
+/// The header of a string argument, null for a value of any other type.
+fn string_header_arg(value: f64) -> *const StringHeader {
+    if JsValue::from_bits(value.to_bits()).is_any_string() {
+        perry_ffi::string_arg_ptr(value)
+    } else {
+        std::ptr::null()
     }
 }
 
@@ -558,7 +549,7 @@ unsafe fn string_url(arg: f64) -> Option<String> {
     if !is_string_value(arg) {
         return None;
     }
-    let raw = unsafe { extract_string_value(arg) }.unwrap_or_default();
+    let raw = extract_string_value(arg).unwrap_or_default();
     validate_client_url_string(&raw); // #4907
     Some(raw)
 }
@@ -663,8 +654,6 @@ impl ClientRequestHandle {
             url,
             headers: request_headers::Headers::default(),
             out: client_stream::Outgoing::default(),
-            response_callback: 0,
-            response_raw_wrapper: 0,
             listeners: HashMap::new(),
             timeout_ms: None,
             active_at: None,
@@ -685,6 +674,7 @@ impl ClientRequestHandle {
             socket_snapshot: None,
             abort_signal_bits: 0,
             abort_listener_bits: 0,
+            has_signal: false,
             connect_options_bits: 0,
             queued_options_bits: 0,
             queued_options_merged: false,
@@ -715,7 +705,6 @@ fn make_request_handle(
     let handle = register_handle(ClientRequestHandle {
         async_id,
         headers: given.headers(),
-        response_callback: callback.get(),
         timeout_ms,
         agent_handle,
         agent_key,
@@ -726,19 +715,26 @@ fn make_request_handle(
             handle,
             "response",
             callback.get(),
-            true,
+            false,
         );
         with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
-            request.response_raw_wrapper = wrapper;
+            let listener = ClientEventListener {
+                callback: callback.get(),
+                raw_wrapper: wrapper,
+                once: true,
+            };
+            request
+                .listeners
+                .insert("response".to_string(), vec![listener]);
         });
     }
     // #4909 — `options.timeout` arms the inactivity timer as soon as the
     // socket exists in Node, not at `end()`; a request that is never
     // dispatched (or whose server never answers) still gets `'timeout'`.
-    if let Some(ms) = timeout_ms {
-        if ms > 0 {
-            client_outgoing::arm_client_timeout(handle, ms);
-        }
+    if let Some(ms) = timeout_ms
+        && ms > 0
+    {
+        client_outgoing::arm_client_timeout(handle, ms);
     }
     handle
 }
@@ -1040,21 +1036,41 @@ unsafe fn request_common(arg: f64, callback: i64, module: &'static str, get: boo
     unsafe { open_request(arg, arg, callback.get(), module, get) }
 }
 
+/// `http.request(target, callback)` with a URL or an options object.
+///
+/// # Safety
+/// `opts_f64` is the NaN-boxed bits of a live value of the calling agent, and
+/// `callback_i64` is 0 or the address of a live closure.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_request(opts_f64: f64, callback_i64: i64) -> Handle {
     unsafe { request_common(opts_f64, callback_i64, "http", false) }
 }
 
+/// `https.request(target, callback)` with a URL or an options object.
+///
+/// # Safety
+/// `opts_f64` is the NaN-boxed bits of a live value of the calling agent, and
+/// `callback_i64` is 0 or the address of a live closure.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_request(opts_f64: f64, callback_i64: i64) -> Handle {
     unsafe { request_common(opts_f64, callback_i64, "https", false) }
 }
 
+/// `http.get(target, callback)` with a URL or an options object.
+///
+/// # Safety
+/// `arg_f64` is the NaN-boxed bits of a live value of the calling agent, and
+/// `callback_i64` is 0 or the address of a live closure.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_get(arg_f64: f64, callback_i64: i64) -> Handle {
     unsafe { request_common(arg_f64, callback_i64, "http", true) }
 }
 
+/// `https.get(target, callback)` with a URL or an options object.
+///
+/// # Safety
+/// `arg_f64` is the NaN-boxed bits of a live value of the calling agent, and
+/// `callback_i64` is 0 or the address of a live closure.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_get(arg_f64: f64, callback_i64: i64) -> Handle {
     unsafe { request_common(arg_f64, callback_i64, "https", true) }
@@ -1080,21 +1096,37 @@ unsafe fn request_overload(args_array: i64, module: &'static str, get: bool) -> 
     }
 }
 
+/// `http.request(...args)`, with every argument in one array.
+///
+/// # Safety
+/// `args_array` is the address of a live array of the calling agent.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_request_overload(args_array: i64) -> Handle {
     unsafe { request_overload(args_array, "http", false) }
 }
 
+/// `https.request(...args)`, with every argument in one array.
+///
+/// # Safety
+/// `args_array` is the address of a live array of the calling agent.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_request_overload(args_array: i64) -> Handle {
     unsafe { request_overload(args_array, "https", false) }
 }
 
+/// `http.get(...args)`, with every argument in one array.
+///
+/// # Safety
+/// `args_array` is the address of a live array of the calling agent.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_get_overload(args_array: i64) -> Handle {
     unsafe { request_overload(args_array, "http", true) }
 }
 
+/// `https.get(...args)`, with every argument in one array.
+///
+/// # Safety
+/// `args_array` is the address of a live array of the calling agent.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_get_overload(args_array: i64) -> Handle {
     unsafe { request_overload(args_array, "https", true) }
@@ -1107,6 +1139,9 @@ pub unsafe extern "C" fn js_https_get_overload(args_array: i64) -> Handle {
 // ------------------------------------------------------------------
 
 /// `req.write(chunk)`.
+///
+/// # Safety
+/// `body_f64` is the NaN-boxed bits of a live value of the calling agent.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_client_request_write(handle: Handle, body_f64: f64) -> Handle {
     client_stream::write(handle, body_f64, f64::from_bits(TAG_UNDEFINED), 0);
@@ -1114,6 +1149,9 @@ pub unsafe extern "C" fn js_http_client_request_write(handle: Handle, body_f64: 
 }
 
 /// `req.end(body?)`.
+///
+/// # Safety
+/// `body_f64` is the NaN-boxed bits of a live value of the calling agent.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_client_request_end(handle: Handle, body_f64: f64) -> Handle {
     client_stream::end(handle, body_f64, f64::from_bits(TAG_UNDEFINED), 0);
@@ -1285,20 +1323,39 @@ unsafe fn detach_upgraded_socket(request_handle: Handle) {
     agent::pool::set_message(socket.get(), f64::from_bits(JsValue::NULL.bits()));
 }
 
+/// Node's `validateFunction` for a listener that arrives as an address, zero
+/// for a value that has none.
+fn listener_address(callback: i64) -> i64 {
+    let value = match callback {
+        0 => JsValue::UNDEFINED,
+        address => JsValue::from_object_ptr(address as *mut u8),
+    };
+    let value = f64::from_bits(value.bits());
+    server::http2_server::server_stream::function_arg("listener", Some(value))
+}
+
 /// `req.on(event, cb)` / `res.on(event, cb)` — register an event
 /// listener. Works on both ClientRequest and IncomingMessage handles
 /// (we try ClientRequest first, then IncomingMessage).
+///
+/// # Safety
+/// `event_ptr` is null or a live runtime string, and `callback` is 0 or the
+/// address of a live closure.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_on(
     handle: Handle,
     event_ptr: *const StringHeader,
     callback: i64,
 ) -> Handle {
-    unsafe { http_on_impl(handle, event_ptr, callback) }
+    unsafe { http_on_impl(handle, event_ptr, listener_address(callback)) }
 }
 
 /// `req.once(event, cb)` / client `res.once(event, cb)` — register a wrapper
 /// that removes itself before invoking the original callback.
+///
+/// # Safety
+/// `event_ptr` is null or a live runtime string, and `callback` is 0 or the
+/// address of a live closure.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_once(
     handle: Handle,
@@ -1310,16 +1367,14 @@ pub unsafe extern "C" fn js_http_once(
         let Some(event) = read_str(event_ptr) else {
             return handle;
         };
-        if callback == 0 {
-            return handle;
-        }
+        let callback = listener_address(callback);
         let roots = perry_ffi::TransientRootScope::enter();
         let callback = roots.root_addr(callback);
         let wrapper = client_request_surface::create_client_once_wrapper(
             handle,
             &event,
             callback.get(),
-            false,
+            true,
         );
         let mut matched = false;
         with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
@@ -1358,9 +1413,6 @@ unsafe fn http_on_impl(handle: Handle, event_ptr: *const StringHeader, callback:
             Some(e) => e,
             None => return handle,
         };
-        if callback == 0 {
-            return handle;
-        }
 
         let mut matched = false;
         with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
@@ -1386,6 +1438,10 @@ unsafe fn http_on_impl(handle: Handle, event_ptr: *const StringHeader, callback:
 }
 
 /// `req.setHeader(name, value)`; the value is the program's, as raw bits.
+///
+/// # Safety
+/// `name_ptr` is null or a live runtime string, and `value_bits` are the
+/// NaN-boxed bits of a live value.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_set_header(
     handle: Handle,
@@ -1404,7 +1460,7 @@ pub unsafe extern "C" fn js_http_set_header(
 
 /// `req.setTimeout(ms)`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_http_set_timeout(handle: Handle, ms: f64) -> Handle {
+pub extern "C" fn js_http_set_timeout(handle: Handle, ms: f64) -> Handle {
     unsafe { client_request_set_timeout_impl(handle, ms) }
 }
 
@@ -1442,9 +1498,7 @@ pub(crate) unsafe fn client_request_set_timeout_impl(handle: Handle, ms: f64) ->
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_has_pending() -> i32 {
     if client_has_pending() {
-        unsafe {
-            js_http_process_pending();
-        }
+        js_http_process_pending();
     }
     i32::from(client_has_pending())
 }
@@ -1462,12 +1516,6 @@ mod test_async_shims;
 #[cfg(test)]
 mod test_runtime;
 
-// Suppress unused-import warnings for FFI-only types.
-#[allow(dead_code)]
-fn _force_link() -> Option<*mut ArrayHeader> {
-    None
-}
-
 // Retain server exports through release LTO/staticlib emission.
 mod force_link;
 
@@ -1477,8 +1525,7 @@ mod static_record_layout_tests {
     fn static_layout_binding_records_keep_all_declared_properties() {
         crate::test_runtime::initialize();
         let roots = perry_ffi::TransientRootScope::enter();
-        let record =
-            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F6_0::alloc_record() as i64);
+        let record = roots.root_addr(perry_ffi::runtime_layouts::RECORD_F6_0.alloc_record() as i64);
         for slot in 0..1 {
             assert_eq!(
                 unsafe {
@@ -1491,8 +1538,7 @@ mod static_record_layout_tests {
                 perry_ffi::JsValue::UNDEFINED.bits()
             );
         }
-        let record =
-            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F7_0::alloc_record() as i64);
+        let record = roots.root_addr(perry_ffi::runtime_layouts::RECORD_F7_0.alloc_record() as i64);
         for slot in 0..5 {
             assert_eq!(
                 unsafe {
@@ -1506,7 +1552,7 @@ mod static_record_layout_tests {
             );
         }
         let record =
-            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F13_0::alloc_record() as i64);
+            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F13_0.alloc_record() as i64);
         for slot in 0..1 {
             assert_eq!(
                 unsafe {
@@ -1520,7 +1566,7 @@ mod static_record_layout_tests {
             );
         }
         let record =
-            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F17_0::alloc_record() as i64);
+            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F17_0.alloc_record() as i64);
         for slot in 0..7 {
             assert_eq!(
                 unsafe {

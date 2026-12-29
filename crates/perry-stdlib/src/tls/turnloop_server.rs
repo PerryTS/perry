@@ -263,10 +263,13 @@ fn bind(id: i64, target: &ListenTarget) -> Result<Option<SocketAddr>, tl::NodeEr
             (Ipv4Addr::UNSPECIFIED, target.port).into(),
         ],
     };
-    let reuse_port = target.flags & 2 != 0;
+    let options = tl::BindOptions {
+        reuse_port: target.flags & 2 != 0,
+        ipv6_only: target.flags & 1 != 0,
+    };
     let mut result = Err(refused("ENOTFOUND"));
     for address in addresses {
-        result = tl::tcp_listen(id, SUBSYSTEM, address, backlog, reuse_port, false);
+        result = tl::tcp_listen(id, SUBSYSTEM, address, backlog, options, false);
         // A port in use on `::` is not free on `0.0.0.0` for this server.
         if result.is_ok() || result.as_ref().is_err_and(|e| e.code == "EADDRINUSE") {
             break;

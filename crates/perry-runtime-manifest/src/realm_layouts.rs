@@ -132,10 +132,11 @@ impl Constants {
     fn read(&mut self, ts: &[Token<'_>]) {
         let mut scopes = Vec::new();
         for i in 0..ts.len().saturating_sub(2) {
-            if ts[i].text == "mod" && ts[i + 2].text == "{" {
-                if let Ok(end) = matching(ts, i + 2) {
-                    scopes.push((i + 2, end, ts[i + 1].text));
-                }
+            if ts[i].text == "mod"
+                && ts[i + 2].text == "{"
+                && let Ok(end) = matching(ts, i + 2)
+            {
+                scopes.push((i + 2, end, ts[i + 1].text));
             }
         }
         for i in 0..ts.len().saturating_sub(3) {
@@ -314,10 +315,10 @@ pub(crate) fn resolve_property_symbols(
 }
 
 fn insert_atom(atoms: &mut BTreeMap<String, Value>, name: &str, atom: Value) -> Result<(), String> {
-    if let Some(old) = atoms.insert(name.into(), atom.clone()) {
-        if old != atom {
-            return Err(format!("ambiguous runtime layout atom {name}"));
-        }
+    if let Some(old) = atoms.insert(name.into(), atom.clone())
+        && old != atom
+    {
+        return Err(format!("ambiguous runtime layout atom {name}"));
     }
     Ok(())
 }
@@ -554,7 +555,7 @@ pub(crate) fn read_with_atoms(
                 let f = fields(&ts[i + 7..end])?;
                 let kind = constants.value(f.get("kind").ok_or("atom lacks kind")?)?;
                 let index = constants.value(f.get("index").ok_or("atom lacks index")?)?;
-                let spelling = if kind == perry_abi::ATOM_KIND_STRING.into() {
+                let spelling = if kind == perry_abi::ATOM_KIND_STRING as u64 {
                     Some(
                         f.get("hash")
                             .ok_or("atom lacks hash")?

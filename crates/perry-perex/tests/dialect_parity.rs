@@ -146,7 +146,7 @@ const HOLE_FILLERS: &[&str] = &[
     "_",
 ];
 
-/// Fill a `format!` template's `{}` holes, as `format!` would.
+/// Fill a `format!` template's `{}` and `{name}` holes, as `format!` would.
 fn fill(template: &str, value: &str) -> String {
     let escaped = tooling::escape(value);
     let mut out = String::new();
@@ -161,8 +161,8 @@ fn fill(template: &str, value: &str) -> String {
                 chars.next();
                 out.push('}');
             }
-            ('{', Some('}')) => {
-                chars.next();
+            ('{', Some(&next)) if next == '}' || next == '_' || next.is_ascii_alphabetic() => {
+                while chars.next().is_some_and(|c| c != '}') {}
                 out.push_str(&escaped);
             }
             _ => out.push(c),
@@ -170,6 +170,9 @@ fn fill(template: &str, value: &str) -> String {
     }
     out
 }
+
+/// The files whose one unread `Regex::new` site compiles what the user typed: `RUST_LOG`.
+const USER_PATTERN_FILES: [&str; 1] = ["crates/perry/src/cli/logger.rs"];
 
 /// Every pattern the CLI compiles, keyed by `file:line`.
 fn cli_patterns() -> BTreeMap<String, String> {
@@ -277,6 +280,12 @@ fn cli_patterns() -> BTreeMap<String, String> {
                 unresolved.push(key);
             }
         }
+    }
+    for file in USER_PATTERN_FILES {
+        let site = unresolved
+            .iter()
+            .position(|key: &String| key.starts_with(&format!("{file}:")));
+        unresolved.remove(site.unwrap_or_else(|| panic!("{file} compiles no user pattern")));
     }
     assert!(
         unresolved.is_empty(),

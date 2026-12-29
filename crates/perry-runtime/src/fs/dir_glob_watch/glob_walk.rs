@@ -156,9 +156,10 @@ fn join(path: &str, segment: &str) -> String {
     }
 }
 
-/// `path` made absolute against `cwd`.
+/// `path` made absolute against `cwd`. A rooted path without a drive (`/tmp` on
+/// Windows) stays as it is: the system reads it on the current drive.
 fn absolute(cwd: &str, path: &str) -> String {
-    if std::path::Path::new(path).is_absolute() {
+    if std::path::Path::new(path).has_root() {
         return path.to_string();
     }
     let cwd = match cwd.trim_end_matches('/') {
@@ -346,7 +347,7 @@ pub(super) fn walk(
     options: &WalkOptions<'_>,
     visitor: &mut impl Visitor,
 ) -> Result<(), f64> {
-    let start = if std::path::Path::new(pattern).is_absolute() {
+    let start = if std::path::Path::new(pattern).has_root() {
         pattern.split_inclusive('/').next().unwrap_or("/")
     } else {
         "."
@@ -435,7 +436,7 @@ mod tests {
         assert_eq!(run(cwd, "a/up/*"), ["a/up/a"]);
         assert_eq!(run(cwd, "a/**/../*"), ["a", "a/b", "a/up"]);
         assert_eq!(run(cwd, "**/"), [".", "a", "a/b"]);
-        assert!(run("/", "/et*").contains(&"/etc".to_string()));
+        assert!(run("/", "/et*").iter().any(|i| i == "/etc"));
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

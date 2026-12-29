@@ -1,10 +1,78 @@
-// Type declarations for perry/updater — Perry's auto-update primitives.
+// Type declarations for perry/updater: a program that updates itself.
 //
-// This module exposes the security-critical and platform-touching pieces
-// (semver compare, hash + Ed25519 signature verification, atomic install,
-// sentinel-based rollback, detached relaunch). The download itself is left
-// to the TS layer using the existing `fetch()` API — see `@perry/updater`
-// for the high-level Tauri-style wrapper around these primitives.
+// `checkForUpdate` and `initUpdater` do the whole update. The functions after
+// them are its parts, for a program that installs in its own way. See
+// docs/src/updater/overview.md.
+
+/** One program in the manifest. */
+export interface PlatformAsset {
+  /** `https://` address of the program. */
+  url: string;
+  /** SHA-256 of the program, in hexadecimal. */
+  sha256: string;
+  /** Base64 Ed25519 signature, as `perry updater sign` prints it. */
+  signature: string;
+  /** Size in bytes, at most 1 GiB. A longer or shorter download is refused. */
+  size: number;
+}
+
+export interface UpdateManifest {
+  /** 2, whose signature covers the hash and the version. Nothing else is accepted. */
+  schemaVersion: number;
+  version: string;
+  pubDate: string;
+  notes: string;
+  /** Keys such as `darwin-aarch64`, `linux-x86_64`, `windows-x86_64`. */
+  platforms: { [target: string]: PlatformAsset };
+}
+
+/** A newer version for this system. */
+export interface Update {
+  version: string;
+  notes: string;
+  asset: PlatformAsset;
+  /** Where `download` puts the program once it passed every check. */
+  stagedPath: string;
+  /** The running program, which `installAndRelaunch` replaces. */
+  targetPath: string;
+  /** Download the program and check its hash and signature. */
+  download(onProgress?: (downloaded: number, total: number) => void): Promise<void>;
+  /** Check the downloaded program again, install it, start it and end this process. */
+  installAndRelaunch(): Promise<never>;
+}
+
+export interface UpdaterOptions {
+  /** `https://` address of the manifest; `http://` only on this computer. */
+  manifestUrl: string;
+  /** Base64 Ed25519 public key. */
+  publicKey: string;
+  /** Version of the running program. */
+  currentVersion: string;
+}
+
+export interface InitOptions {
+  /** Go back to the previous version when the new one keeps crashing. Default: true. */
+  autoRollback?: boolean;
+  /** Milliseconds after which a new version counts as good. Default: 60000. */
+  healthCheckMs?: number;
+  /** The start of a new version that goes back instead. Default: 2. */
+  crashLoopThreshold?: number;
+}
+
+/**
+ * Read the manifest. Returns `null` when it has nothing newer, or nothing for
+ * this system.
+ */
+export function checkForUpdate(opts: UpdaterOptions): Promise<Update | null>;
+
+/**
+ * Call it early in the program: it goes back to the previous version when a new
+ * one crashes again and again while it starts.
+ */
+export function initUpdater(options?: InitOptions): Promise<void>;
+
+/** Say that this version works, before `healthCheckMs` has passed. */
+export function markHealthy(): void;
 
 /**
  * Compare two semver versions.
@@ -35,9 +103,8 @@ export function computeFileSha256(filePath: string): string;
  * (NOT the hex string, NOT the file bytes themselves). Sign side must
  * compute SHA-256 → sign the raw 32 bytes with the Ed25519 secret key.
  *
- * **Use only with manifest schemaVersion 1**. Manifests at
- * schemaVersion 2+ MUST use `verifySignatureV2` so the version is
- * bound into the signed payload (see #229 — old-binary replay defense).
+ * The signature does not cover the version. `checkForUpdate` and
+ * `perry updater sign` use the one of `verifySignatureV2`, which does.
  *
  * @param sigB64    base64-encoded 64-byte signature
  * @param pubkeyB64 base64-encoded 32-byte public key
@@ -59,9 +126,7 @@ export function verifySignature(
  * pairing the old binary's URL + signature with a higher version
  * number in a tampered manifest.
  *
- * Manifest schemaVersion 2+ uses this path. v1 manifests stay on
- * `verifySignature` (digest-only); the @perry/updater wrapper
- * dispatches based on `manifest.schemaVersion`.
+ * `checkForUpdate` accepts only manifests of schemaVersion 2, which use it.
  *
  * Sign side: `payload = sha256(binary).digest() + version.encode("utf-8")`,
  * then sign `payload` with the Ed25519 secret key.
@@ -103,8 +168,7 @@ export function clearSentinel(sentinelPath: string): number;
 /**
  * Resolve the path to the running executable, accounting for platform quirks:
  * - macOS: returns the surrounding `.app` bundle path if applicable.
- * - Linux: honors `$APPIMAGE` when set (the AppImage runtime points
- *   `current_exe()` inside a read-only squashfs mount).
+ * - Linux: returns the AppImage file when the program runs from one.
  * - Windows / bare ELF / bare Mach-O: returns the canonical exe path.
  */
 export function getExePath(): string;
@@ -130,15 +194,14 @@ export function getSentinelPath(): string;
 /**
  * Atomically replace `targetPath` with `stagedPath`, keeping the displaced
  * version at `<target>.prev`. On Unix, ensures the new binary has 0o755
- * permissions. Returns 1 on success, 0 on any IO error (and attempts to
- * roll back step 1 on a failed step 2).
+ * permissions. On Windows the program may be running. Returns 1 on success, 0
+ * on any IO error, with `targetPath` unchanged.
  */
 export function installUpdate(stagedPath: string, targetPath: string): number;
 
 /**
  * Restore `<target>.prev` over `target`, undoing a prior install.
- * Moves the current (likely-broken) target to `<target>.broken` first as
- * a safety net. Returns 1 on success, 0 if no backup exists.
+ * The replaced target is deleted. Returns 1 on success, 0 if no backup exists.
  */
 export function performRollback(targetPath: string): number;
 

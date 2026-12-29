@@ -94,10 +94,10 @@ pub(crate) fn enter_function(
 }
 
 pub(crate) fn exit_function(ctx: &mut LoweringContext) {
-    if let Some((id, _)) = ctx.dynamic_eval_scopes.pop() {
-        if id != LocalId::MAX {
-            ctx.pop_with_env();
-        }
+    if let Some((id, _)) = ctx.dynamic_eval_scopes.pop()
+        && id != LocalId::MAX
+    {
+        ctx.pop_with_env();
     }
 }
 
@@ -240,7 +240,10 @@ pub(crate) fn lower(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Result<E
         // A pending class binding hidden from the member being lowered is no
         // name the source can spell (the generated bindings object would not
         // parse); the member reads that class statically.
-        if !seen.insert(name.clone())
+        // `this` is a local of an instance member and no binding: the call
+        // passes the receiver itself, and an assignment to it does not parse.
+        if name == "this"
+            || !seen.insert(name.clone())
             || name.starts_with("__perry")
             || crate::lower_decl::is_hidden_pending_binding(&name)
         {
@@ -388,5 +391,23 @@ mod tests {
         assert!(dump.contains("js_eval_in_scope"));
         assert!(dump.contains("js_object_define_accessor"));
         assert!(!dump.contains("name: \"__perry_obj_iife\""), "{dump}");
+    }
+
+    #[test]
+    fn eval_in_a_class_member_binds_no_this() {
+        for member in [
+            "m(s) { return eval(s); }",
+            "constructor(s) { eval(s); }",
+            "get g() { return eval(this.s); }",
+            "set g(s) { eval(s); }",
+            "#p(s) { return eval(s); }",
+            "m(s) { return () => eval(s); }",
+        ] {
+            let source = format!("class A {{ {member} }}\nnew A('1');");
+            let parsed = perry_parser::parse_typescript(&source, "eval-member.ts").unwrap();
+            let hir = super::super::lower_module(&parsed, "eval-member", "eval-member.ts")
+                .unwrap_or_else(|error| panic!("{member}: {error}"));
+            assert!(format!("{hir:?}").contains("js_eval_in_scope"), "{member}");
+        }
     }
 }

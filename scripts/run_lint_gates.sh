@@ -17,7 +17,7 @@
 #
 # TWO TIERS. The script tier mirrors the `lint` job's locally executable
 # `run:` commands. The COMPILE tier derives every gate command from the
-# separate `warnings` and `check` jobs: product and host-compatible check /
+# separate `warnings`, `clippy` and `check` jobs: product and host-compatible check /
 # clippy scopes, followed by the API-docs regeneration and drift assertion.
 # Host exclusions come from scripts/check/workspace_architecture.py, as they do in CI.
 #
@@ -42,6 +42,7 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+source scripts/build/python3_on_windows.sh
 
 : "${BASE_SHA:=origin/main}"
 export BASE_SHA
@@ -53,8 +54,8 @@ if [[ "${1:-}" == "--self-test" ]]; then
         exit 1
     fi
     for _expected in \
-        "PYTHONPATH=. python3 tests/tooling/infrastructure/test_public_baseline.py" \
-        "python3 benchmarks/ci_public_baseline_check.py"; do
+        "PYTHONPATH=. python3 tests/tooling/infrastructure/test_first.py" \
+        "python3 scripts/second_check.py"; do
         if [[ "$_self_ok" != *"$_expected"* ]]; then
             echo "run_lint_gates self-test FAILED: comment-led run block lost: $_expected" >&2
             exit 1
@@ -81,16 +82,6 @@ if [[ "${1:-}" == "--self-test" ]]; then
         printf '%s\n' "$_self_renamed" >&2
         exit 1
     fi
-    if _self_grew="$(RUN_LINT_GATES_FIXTURE=setup-only-grew-a-gate bash "$0" --list 2>&1)"; then
-        echo "run_lint_gates self-test FAILED: a setup_only step that grew a gate exited zero" >&2
-        exit 1
-    fi
-    if [[ "$_self_grew" != *"now yields gate command(s)"* ]]; then
-        echo "run_lint_gates self-test FAILED: grown setup step did not report a hidden gate" >&2
-        printf '%s\n' "$_self_grew" >&2
-        exit 1
-    fi
-
     if ! _self_compile="$(bash "$0" --list 2>&1)"; then
         echo "run_lint_gates self-test FAILED: real workflow extraction failed" >&2
         printf '%s\n' "$_self_compile" >&2
@@ -164,9 +155,9 @@ if fixture == "comment-led":
     workflow["jobs"]["lint"]["steps"] = [{
         "name": "Synthetic comment-led run step",
         "run": """# Leading comments must not hide the commands below.
-PYTHONPATH=. python3 tests/tooling/infrastructure/test_public_baseline.py
+PYTHONPATH=. python3 tests/tooling/infrastructure/test_first.py
 # Another comment between commands.
-python3 benchmarks/ci_public_baseline_check.py
+python3 scripts/second_check.py
 """,
     }]
 elif fixture == "empty":
@@ -185,15 +176,7 @@ elif fixture == "warnings-extra-command":
             step["run"] += "\ncargo check -p perry-runtime --lib\n"
             break
 elif fixture == "setup-only-renamed":
-    for step in workflow["jobs"]["lint"]["steps"]:
-        if step.get("name") == "Install cargo-xwin for Windows type-check":
-            step["name"] = "Install cargo-xwin (renamed)"
-            break
-elif fixture == "setup-only-grew-a-gate":
-    for step in workflow["jobs"]["lint"]["steps"]:
-        if step.get("name") == "Install cargo-xwin for Windows type-check":
-            step["run"] += "\npython3 scripts/check/check_file_size.sh\n"
-            break
+    workflow["jobs"]["lint"]["steps"][0]["name"] = "Checkout (renamed)"
 elif fixture == "checkout-grew-a-gate":
     for job_name in ("lint", "warnings", "check"):
         for step in workflow["jobs"][job_name]["steps"]:
@@ -206,35 +189,26 @@ elif fixture:
 
 steps = workflow["jobs"]["lint"].get("steps") or []
 
-# These are the only lint commands that require values supplied by GitHub.
+# The only lint command that requires values supplied by GitHub.
 # Keep the step name and command signature explicit: a new expression cannot
-# silently become a third skip, and a stale skip entry fails extraction.
+# silently become a second skip, and a stale skip entry fails extraction.
 ci_only = {
     "changeset": {
         "step": "Require a changelog.d/ fragment for crates/ changes",
         "needles": ("check_changeset_fragment.sh", "github.repository", "github.event.pull_request.number"),
         "reason": "needs GitHub API repository/PR context",
     },
-    "shard-count": {
-        "step": "CI plan policy self-test + docs table freshness",
-        "needles": ("ci_cargo_test_shard.py", "--validate", "needs.plan.outputs.plan"),
-        "reason": "needs the CI plan's shard count",
-    },
 }
 # Steps that legitimately contain NO gate command: they install or fetch a
 # tool the later gates use. They assert nothing, so there is nothing to replay
 # locally, but they still have a `run:` block and would otherwise be read as an
 # extraction failure. Named explicitly, with the same discipline as `ci_only`:
-# a new setup step cannot silently become a third entry, and an entry that
+# a new setup step cannot silently become a second entry, and an entry that
 # stops matching (step renamed, or it grows a real gate command) FAILS, so this
 # list cannot rot into a way of hiding a gate.
 setup_only = {
     "Checkout repository (inline git)": (
         "CI checks out the repository with git; local gates already run in that checkout"
-    ),
-    "Install cargo-xwin for Windows type-check": (
-        "downloads a pinned, sha256-verified release asset and extends PATH; "
-        "installs the tool the Windows type-check gate then runs"
     ),
 }
 matched_setup = set()
@@ -242,7 +216,7 @@ matched_skips = set()
 records = []
 errors = []
 run_steps = 0
-command_names = {"python3", "cargo", "rustup", "node", "bash"}
+command_names = {"python3", "cargo", "rustup", "node", "bash", "sh"}
 
 def is_gate_command(line):
     """Recognize a top-level executable line, allowing leading env assignments."""
@@ -286,7 +260,7 @@ for index, step in enumerate(steps, start=1):
         if not is_gate_command(line):
             continue
         # A GitHub Actions expression is substituted in CI and never locally,
-        # so only the two commands named above may be skipped locally.
+        # so only the command named above may be skipped locally.
         #
         # Built by concatenation on purpose, and NOT written literally: this
         # heredoc sits inside a process substitution, and bash 3.2 (macOS)
@@ -333,7 +307,7 @@ if not fixture:
             )
 
 compile_records = []
-for job_name in ("warnings", "check"):
+for job_name in ("warnings", "clippy", "check"):
     job = workflow.get("jobs", {}).get(job_name)
     if not job:
         errors.append(f"compile job '{job_name}' is missing from the workflow")
@@ -482,7 +456,7 @@ while IFS=$'\t' read -r _kind _step _command _reason; do
             COMPILE_HOST_SCOPE+=("$_reason")
             ;;
     esac
-done <<< "$_extracted"
+done <<< "${_extracted//$'\r'/}" # Python ends its lines with CRLF on Windows.
 
 EXCLUDES=()
 if [[ "${1:-}" == "--list" || "${SKIP_COMPILE_GATES:-0}" != "1" ]]; then
@@ -493,7 +467,7 @@ if [[ "${1:-}" == "--list" || "${SKIP_COMPILE_GATES:-0}" != "1" ]]; then
     fi
     while IFS= read -r _pkg; do
         [ -n "$_pkg" ] && EXCLUDES+=(--exclude "$_pkg")
-    done <<< "$_excluded_packages"
+    done <<< "${_excluded_packages//$'\r'/}"
 fi
 
 compile_command() {
@@ -553,7 +527,7 @@ for _i in "${!CMDS[@]}"; do
 done
 
 # ---------------------------------------------------------------------------
-# Compile tier: the `warnings` and `check` jobs.
+# Compile tier: the `warnings`, `clippy` and `check` jobs.
 compile_ran=0
 if [[ "${SKIP_COMPILE_GATES:-0}" == "1" ]]; then
     echo
@@ -561,7 +535,7 @@ if [[ "${SKIP_COMPILE_GATES:-0}" == "1" ]]; then
 else
     compile_ran=1
     echo
-    echo "run_lint_gates: ${#COMPILE_CMDS[@]} compile commands derived from warnings + check (${#EXCLUDES[@]} exclude args)"
+    echo "run_lint_gates: ${#COMPILE_CMDS[@]} compile commands derived from warnings + clippy + check (${#EXCLUDES[@]} exclude args)"
     for _i in "${!COMPILE_CMDS[@]}"; do
         cmd="$(compile_command "${COMPILE_CMDS[$_i]}" "${COMPILE_HOST_SCOPE[$_i]}")"
         step="${COMPILE_STEPS[$_i]}"

@@ -267,7 +267,7 @@ fn is_buffer_target(value: f64, any_view: bool) -> bool {
 /// without this guard a number/boolean argument's bit pattern is masked into a
 /// bogus pointer and dereferenced (segfault). `name` is node's parameter name
 /// (`target` / `otherBuffer`); `any_view` is set for `copy`.
-fn validate_buffer_target(value: f64, name: &str, any_view: bool) {
+pub(crate) fn validate_buffer_target(value: f64, name: &str, any_view: bool) {
     if is_buffer_target(value, any_view) {
         return;
     }
@@ -637,18 +637,16 @@ pub(crate) unsafe fn dispatch_written_buffer_lookup(
     method_name: &str,
     args: crate::gc::RootedArgs<'_>,
 ) -> Option<f64> {
-    if !crate::buffer::buffer_has_own_prop(addr, method_name) {
-        if let Some(member) = buffer_written_member_lookup(addr, method_name) {
-            if let Some(builtin) =
-                crate::object::native_module::callable_exports::buffer_prototype_thunk_method(
-                    member,
-                )
-            {
-                return dispatch_builtin_buffer_body(addr, builtin, args, false);
-            }
-            let buf_f64 = f64::from_bits(JSValue::pointer(addr as *mut u8).bits());
-            return call_buffer_member(member, buf_f64, &args.to_vec());
+    if !crate::buffer::buffer_has_own_prop(addr, method_name)
+        && let Some(member) = buffer_written_member_lookup(addr, method_name)
+    {
+        if let Some(builtin) =
+            crate::object::native_module::callable_exports::buffer_prototype_thunk_method(member)
+        {
+            return dispatch_builtin_buffer_body(addr, builtin, args, false);
         }
+        let buf_f64 = f64::from_bits(JSValue::pointer(addr as *mut u8).bits());
+        return call_buffer_member(member, buf_f64, &args.to_vec());
     }
     dispatch_builtin_buffer_method(addr, method_name, args)
 }
@@ -1419,14 +1417,14 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
         // validates callbacks and reads the typed store); it returns `None` for
         // names it doesn't implement.
         _ => {
-            if super::typed_array_proto_thunks::is_typed_array_buffer(addr) {
-                if let Some(r) = super::typed_array_proto_thunks::dispatch_uint8_buffer_method(
+            if super::typed_array_proto_thunks::is_typed_array_buffer(addr)
+                && let Some(r) = super::typed_array_proto_thunks::dispatch_uint8_buffer_method(
                     addr,
                     method_name,
                     args,
-                ) {
-                    return Some(r);
-                }
+                )
+            {
+                return Some(r);
             }
             // Internal perry hooks (`using` disposal probes and friends) may
             // reach any receiver; they are duck-typed and must stay non-throwing.

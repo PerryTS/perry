@@ -446,15 +446,18 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                 // applies the parent's, which installs them itself.
                 if class.constructor.is_some()
                     && !crate::lower_call::ctor_chain_can_replace_this(ctx.classes, &class.name)
+                    && let Some(plan) = super::checked_super::plan(ctx, class)
                 {
-                    if let Some(plan) = super::checked_super::plan(ctx, class) {
-                        let array = group.reread_emitted(ctx, array_root);
-                        let result = super::checked_super::spread(ctx, class, &array, &plan)?;
-                        group.release(ctx);
-                        return Ok(result);
-                    }
+                    let array = group.reread_emitted(ctx, array_root);
+                    let result = super::checked_super::spread(ctx, class, &array, &plan)?;
+                    group.release(ctx);
+                    return Ok(result);
                 }
                 let lexical_id = super::super_constructor::lexical_class_id(ctx, class);
+                // A builtin parent takes the prototype of the instance from the
+                // ambient `new.target`. Around this call that is the class under
+                // construction, not the constructor that contains the `new`.
+                let save = crate::rooting::new_target_save_for_super(ctx);
                 let parent = ctx.block().call(
                     DOUBLE,
                     "js_class_super_parent",
@@ -474,6 +477,9 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                     "js_class_super_construct_apply",
                     &[(DOUBLE, &parent), (DOUBLE, &this), (DOUBLE, &array)],
                 );
+                if let Some(save) = save.as_ref() {
+                    crate::rooting::new_target_restore(ctx, save);
+                }
                 super::super_constructor::bind(ctx, &result)?;
                 crate::lower_call::apply_field_initializers_recursive(
                     ctx,
@@ -801,40 +807,39 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                     return Ok(double_literal(0.0));
                 }
             };
-            if let Some((module, export)) = current_class.native_extends.as_ref() {
-                if module.trim_start_matches("node:") == "net"
-                    && matches!(export.as_str(), "Socket" | "Stream" | "Server")
-                {
-                    let undef = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-                    let (args, roots) = crate::lower_call::lower_call_args_rooted(ctx, super_args)?;
-                    let options = args.first().cloned().unwrap_or_else(|| undef.clone());
-                    let callback = args.get(1).cloned().unwrap_or_else(|| undef.clone());
-                    let this = ctx
-                        .this_stack
-                        .last()
-                        .cloned()
-                        .map(|slot| ctx.block().load(DOUBLE, &slot))
-                        .unwrap_or_else(|| undef.clone());
-                    let kind = u32::from(export == "Server").to_string();
-                    ctx.block().call(
-                        DOUBLE,
-                        "js_net_subclass_init",
-                        &[
-                            (DOUBLE, &this),
-                            (DOUBLE, &options),
-                            (DOUBLE, &callback),
-                            (I32, &kind),
-                        ],
-                    );
-                    bind_derived_this_after_super(ctx)?;
-                    crate::lower_call::apply_field_initializers_recursive(
-                        ctx,
-                        &current_class_name,
-                        crate::lower_call::FieldInitMode::SelfOnly,
-                    )?;
-                    roots.release(ctx);
-                    return Ok(undef);
-                }
+            if let Some((module, export)) = current_class.native_extends.as_ref()
+                && module.trim_start_matches("node:") == "net"
+                && matches!(export.as_str(), "Socket" | "Stream" | "Server")
+            {
+                let undef = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+                let (args, roots) = crate::lower_call::lower_call_args_rooted(ctx, super_args)?;
+                let options = args.first().cloned().unwrap_or_else(|| undef.clone());
+                let callback = args.get(1).cloned().unwrap_or_else(|| undef.clone());
+                let this = ctx
+                    .this_stack
+                    .last()
+                    .cloned()
+                    .map(|slot| ctx.block().load(DOUBLE, &slot))
+                    .unwrap_or_else(|| undef.clone());
+                let kind = u32::from(export == "Server").to_string();
+                ctx.block().call(
+                    DOUBLE,
+                    "js_net_subclass_init",
+                    &[
+                        (DOUBLE, &this),
+                        (DOUBLE, &options),
+                        (DOUBLE, &callback),
+                        (I32, &kind),
+                    ],
+                );
+                bind_derived_this_after_super(ctx)?;
+                crate::lower_call::apply_field_initializers_recursive(
+                    ctx,
+                    &current_class_name,
+                    crate::lower_call::FieldInitMode::SelfOnly,
+                )?;
+                roots.release(ctx);
+                return Ok(undef);
             }
             // #5437 (Next.js p-queue `PQueue`): when HIR captured a dynamic
             // `extends_expr` for this class, the parent is a LEXICAL runtime
@@ -948,128 +953,121 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                         // local's constructor (`const Error = class {…}; class X
                         // extends Error {}`), not the built-in Error initializer.
                         && !current_class.heritage_lexically_shadowed;
-                    if !is_builtin_parent_name {
-                        if let Some(extends_expr) = current_class.extends_expr.as_deref() {
-                            // Lower the super-call args first so they get fresh slots
-                            // and are spilled into a flat f64 buffer for the variadic
-                            // dispatch.
-                            let mut lowered_args: Vec<String> =
-                                Vec::with_capacity(super_args.len());
-                            for a in super_args {
-                                lowered_args.push(lower_expr(ctx, a)?);
-                            }
-
-                            // Resolve the parent constructor VALUE. The decl-time
-                            // `js_register_class_parent_dynamic` already evaluated
-                            // `extends_expr` in the module-init scope (where its free
-                            // variables — e.g. a require alias `_suffix` in
-                            // `class X extends _suffix.default` — are bound) and
-                            // stashed the result keyed by this class's id. Prefer the
-                            // stashed value: re-evaluating `extends_expr` HERE runs in
-                            // the constructor scope, where an IIFE-local require alias
-                            // is NOT captured, so the member read would throw "Cannot
-                            // read properties of undefined". Fall back to a fresh eval
-                            // only when the class id is unknown at codegen time (the
-                            // value was never stashed) or the stash is empty.
-                            // The decl-time `RegisterClassParentDynamic` runs at
-                            // module init, before any `new X()`, so a class that
-                            // reaches this branch has reliably stashed its parent.
-                            // Fall back to a fresh eval only when the class id is
-                            // unknown at codegen time (no stash key).
-                            let parent_val = match ctx.class_ids.get(&current_class_name).copied() {
-                                Some(cid) if cid != 0 => ctx.block().call(
-                                    DOUBLE,
-                                    "js_get_dynamic_parent_value",
-                                    &[(crate::types::I32, &cid.to_string())],
-                                ),
-                                _ => lower_expr(ctx, extends_expr)?,
-                            };
-
-                            // Spill args into a contiguous double[] for the
-                            // js_native_call_value(ptr, len) ABI. Mirrors the
-                            // method_override.rs override-path spilling.
-                            let user_arg_count = lowered_args.len();
-                            let (args_ptr, args_len) = if user_arg_count == 0 {
-                                ("null".to_string(), "0".to_string())
-                            } else {
-                                let buf_reg = ctx.func.alloca_entry_array(DOUBLE, user_arg_count);
-                                for (i, a_val) in lowered_args.iter().enumerate() {
-                                    let slot = ctx.block().gep(
-                                        DOUBLE,
-                                        &buf_reg,
-                                        &[(I64, &format!("{}", i))],
-                                    );
-                                    ctx.block().store(DOUBLE, a_val, &slot);
-                                }
-                                let ptr_reg = ctx.block().next_reg();
-                                ctx.block().emit_raw(format!(
-                                    "{} = getelementptr [{} x double], ptr {}, i64 0, i64 0",
-                                    ptr_reg, user_arg_count, buf_reg
-                                ));
-                                (ptr_reg, user_arg_count.to_string())
-                            };
-
-                            // The parent function is called with the current `this`
-                            // as its receiver, so the parent body's `this.x = ...`
-                            // writes land on the subclass instance.
-                            let this_box = match ctx.this_stack.last().cloned() {
-                                Some(slot) => ctx.block().load(DOUBLE, &slot),
-                                None => {
-                                    double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-                                }
-                            };
-                            // Route runtime-value super() through the
-                            // fetch-aware dispatcher: when `parent_val` is the
-                            // global Request/Response constructor (possibly via
-                            // an alias like `@hono/node-server`'s
-                            // `GlobalRequest = global.Request`), it allocates the
-                            // native fetch handle and stashes it on `this` so
-                            // inherited body methods resolve; otherwise it falls
-                            // back to an ordinary call of the parent with
-                            // `this_box` as its receiver (unchanged behavior
-                            // for every other runtime-value parent).
-                            let nt_save = crate::rooting::new_target_save_for_super(ctx);
-                            let construct_site = crate::expr::new_dynamic::construct_site(ctx);
-                            crate::expr::calls::emit_call_location_at(ctx, *super_offset);
-                            let parent_result = ctx.block().call(
-                                DOUBLE,
-                                "js_class_value_super_construct_site",
-                                &[
-                                    (DOUBLE, &parent_val),
-                                    (DOUBLE, &this_box),
-                                    (crate::types::PTR, &args_ptr),
-                                    (I64, &args_len),
-                                    (crate::types::PTR, &construct_site),
-                                ],
-                            );
-                            if let Some(save) = nt_save.as_ref() {
-                                crate::rooting::new_target_restore(ctx, save);
-                            }
-                            // A duplicate `super()` still evaluates/calls the
-                            // parent, but it must throw before replacing the
-                            // already-initialized derived `this` binding with
-                            // the parent's second return object.
-                            //
-                            // `super()` binds an object returned by a callable
-                            // base constructor (for example a Proxy) as the
-                            // derived `this`.  A primitive return is ignored.
-                            super::super_constructor::bind(ctx, &parent_result)?;
-
-                            // Per JS spec: subclass field initializers run AFTER
-                            // super() returns. Same call the user-class branch makes
-                            // (line ~434 below) and the stream subclass branch makes
-                            // above. Without this, `this.foo = []` on the subclass
-                            // would never run.
-                            crate::lower_call::apply_field_initializers_recursive(
-                                ctx,
-                                &current_class_name,
-                                crate::lower_call::FieldInitMode::SelfOnly,
-                            )?;
-
-                            return Ok(double_literal(f64::from_bits(
-                                crate::nanbox::TAG_UNDEFINED,
-                            )));
+                    if !is_builtin_parent_name
+                        && let Some(extends_expr) = current_class.extends_expr.as_deref()
+                    {
+                        // Lower the super-call args first so they get fresh slots
+                        // and are spilled into a flat f64 buffer for the variadic
+                        // dispatch.
+                        let mut lowered_args: Vec<String> = Vec::with_capacity(super_args.len());
+                        for a in super_args {
+                            lowered_args.push(lower_expr(ctx, a)?);
                         }
+
+                        // Resolve the parent constructor VALUE. The decl-time
+                        // `js_register_class_parent_dynamic` already evaluated
+                        // `extends_expr` in the module-init scope (where its free
+                        // variables — e.g. a require alias `_suffix` in
+                        // `class X extends _suffix.default` — are bound) and
+                        // stashed the result keyed by this class's id. Prefer the
+                        // stashed value: re-evaluating `extends_expr` HERE runs in
+                        // the constructor scope, where an IIFE-local require alias
+                        // is NOT captured, so the member read would throw "Cannot
+                        // read properties of undefined". Fall back to a fresh eval
+                        // only when the class id is unknown at codegen time (the
+                        // value was never stashed) or the stash is empty.
+                        // The decl-time `RegisterClassParentDynamic` runs at
+                        // module init, before any `new X()`, so a class that
+                        // reaches this branch has reliably stashed its parent.
+                        // Fall back to a fresh eval only when the class id is
+                        // unknown at codegen time (no stash key).
+                        let parent_val = match ctx.class_ids.get(&current_class_name).copied() {
+                            Some(cid) if cid != 0 => ctx.block().call(
+                                DOUBLE,
+                                "js_get_dynamic_parent_value",
+                                &[(crate::types::I32, &cid.to_string())],
+                            ),
+                            _ => lower_expr(ctx, extends_expr)?,
+                        };
+
+                        // Spill args into a contiguous double[] for the
+                        // js_native_call_value(ptr, len) ABI. Mirrors the
+                        // method_override.rs override-path spilling.
+                        let user_arg_count = lowered_args.len();
+                        let (args_ptr, args_len) = if user_arg_count == 0 {
+                            ("null".to_string(), "0".to_string())
+                        } else {
+                            let buf_reg = ctx.func.alloca_entry_array(DOUBLE, user_arg_count);
+                            for (i, a_val) in lowered_args.iter().enumerate() {
+                                let slot =
+                                    ctx.block()
+                                        .gep(DOUBLE, &buf_reg, &[(I64, &format!("{}", i))]);
+                                ctx.block().store(DOUBLE, a_val, &slot);
+                            }
+                            let ptr_reg = ctx.block().next_reg();
+                            ctx.block().emit_raw(format!(
+                                "{} = getelementptr [{} x double], ptr {}, i64 0, i64 0",
+                                ptr_reg, user_arg_count, buf_reg
+                            ));
+                            (ptr_reg, user_arg_count.to_string())
+                        };
+
+                        // The parent function is called with the current `this`
+                        // as its receiver, so the parent body's `this.x = ...`
+                        // writes land on the subclass instance.
+                        let this_box = match ctx.this_stack.last().cloned() {
+                            Some(slot) => ctx.block().load(DOUBLE, &slot),
+                            None => double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
+                        };
+                        // Route runtime-value super() through the
+                        // fetch-aware dispatcher: when `parent_val` is the
+                        // global Request/Response constructor (possibly via
+                        // an alias like `@hono/node-server`'s
+                        // `GlobalRequest = global.Request`), it allocates the
+                        // native fetch handle and stashes it on `this` so
+                        // inherited body methods resolve; otherwise it falls
+                        // back to an ordinary call of the parent with
+                        // `this_box` as its receiver (unchanged behavior
+                        // for every other runtime-value parent).
+                        let nt_save = crate::rooting::new_target_save_for_super(ctx);
+                        let construct_site = crate::expr::new_dynamic::construct_site(ctx);
+                        crate::expr::calls::emit_call_location_at(ctx, *super_offset);
+                        let parent_result = ctx.block().call(
+                            DOUBLE,
+                            "js_class_value_super_construct_site",
+                            &[
+                                (DOUBLE, &parent_val),
+                                (DOUBLE, &this_box),
+                                (crate::types::PTR, &args_ptr),
+                                (I64, &args_len),
+                                (crate::types::PTR, &construct_site),
+                            ],
+                        );
+                        if let Some(save) = nt_save.as_ref() {
+                            crate::rooting::new_target_restore(ctx, save);
+                        }
+                        // A duplicate `super()` still evaluates/calls the
+                        // parent, but it must throw before replacing the
+                        // already-initialized derived `this` binding with
+                        // the parent's second return object.
+                        //
+                        // `super()` binds an object returned by a callable
+                        // base constructor (for example a Proxy) as the
+                        // derived `this`.  A primitive return is ignored.
+                        super::super_constructor::bind(ctx, &parent_result)?;
+
+                        // Per JS spec: subclass field initializers run AFTER
+                        // super() returns. Same call the user-class branch makes
+                        // (line ~434 below) and the stream subclass branch makes
+                        // above. Without this, `this.foo = []` on the subclass
+                        // would never run.
+                        crate::lower_call::apply_field_initializers_recursive(
+                            ctx,
+                            &current_class_name,
+                            crate::lower_call::FieldInitMode::SelfOnly,
+                        )?;
+
+                        return Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
                     }
                     let node_stream_kind = match parent_name.as_str() {
                         "Readable" => Some("readable"),
@@ -1830,6 +1828,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                     after_label: parent_after_label.clone(),
                     is_derived: parent_is_derived,
                     family_run: None,
+                    this_replaced: false,
                     bind_watch: None,
                 });
                 ctx.class_stack.push(effective_parent_name.clone());

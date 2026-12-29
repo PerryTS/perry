@@ -23,7 +23,7 @@ pub fn intrinsic_written(m: &mut Model, a: Atom) -> bool {
 pub(in crate::builtins) fn intrinsic_miss(m: &mut Model, a: Atom, miss: NativeMiss) -> bool {
     if m.diagnostic.as_ref().is_some_and(|d| d.census.is_some()) {
         let op = m.tok(TokKind::ObjectProto);
-        m.census_native_read(op, a, miss.clone());
+        m.census_native_read(op, a, miss);
     }
     let op = m.tok(TokKind::ObjectProto);
     let written = match miss {
@@ -108,20 +108,21 @@ pub(crate) fn intrinsic_miss_for(
 }
 
 /// Ask each native prototype of `names` about key `a`; `false`: one holds a
-/// value no record names.
+/// value no record names. The prototypes are asked, not held
+/// (`Model::tok_asked`).
 pub(super) fn miss_on_holders(m: &mut Model, names: &[String], a: Atom, miss: &NativeMiss) -> bool {
     for name in names {
-        let np = m.tok(TokKind::native_proto(name));
+        let np = m.tok_asked(TokKind::native_proto(name));
         let written = match miss {
             NativeMiss::Lookup(_, _) => native_accessor_written(m, np, a),
             _ => native_written(m, np, a),
         };
         if written {
-            if !native_protocol::answer_stored(m, np, a, miss.clone()) {
+            if !native_protocol::answer_stored(m, np, a, *miss) {
                 return false;
             }
         } else {
-            m.native_missing.push((np, a, miss.clone()));
+            m.native_missing.push((np, a, *miss));
         }
     }
     true

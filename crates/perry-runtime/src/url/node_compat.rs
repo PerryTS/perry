@@ -82,151 +82,6 @@ fn throw_invalid_legacy_url_arg(value: f64) -> ! {
     throw_url_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::module_require::file_url_text::resolve_path_to_file_url_posix;
-
-    fn cwd() -> String {
-        crate::path::posix_cwd().trim_end_matches('/').to_string()
-    }
-
-    #[test]
-    fn path_to_file_url_posix_preserves_relative_trailing_slash() {
-        // The expectation reads `current_dir()` here and the resolver reads
-        // it again internally — a parallel test that temporarily changes the
-        // PROCESS-global cwd (typed_feedback's CurrentDirGuard) can land
-        // between the two (#6965). Hold the crate-wide cwd lock.
-        let _cwd_lock = crate::test_support::process_cwd_test_lock();
-        let cwd = cwd();
-        let parent = crate::path::resolve_posix_str("..");
-
-        assert_eq!(
-            resolve_path_to_file_url_posix("relative/"),
-            format!("{cwd}/relative/")
-        );
-        assert_eq!(
-            resolve_path_to_file_url_posix("relative//"),
-            format!("{cwd}/relative/")
-        );
-        assert_eq!(resolve_path_to_file_url_posix("./"), format!("{cwd}/"));
-        // The parent can be the filesystem root, which already ends in '/'.
-        assert_eq!(
-            resolve_path_to_file_url_posix("../"),
-            format!("{}/", parent.trim_end_matches('/'))
-        );
-    }
-
-    #[test]
-    fn path_to_file_url_posix_does_not_add_slash_without_input_slash() {
-        // See path_to_file_url_posix_preserves_relative_trailing_slash: the
-        // two `current_dir()` reads must not straddle a parallel cwd change
-        // (#6965).
-        let _cwd_lock = crate::test_support::process_cwd_test_lock();
-        let cwd = cwd();
-
-        assert_eq!(
-            resolve_path_to_file_url_posix("relative/."),
-            format!("{cwd}/relative")
-        );
-        assert_eq!(resolve_path_to_file_url_posix(""), cwd);
-    }
-
-    fn str_f64(text: &str) -> f64 {
-        let ptr = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);
-        f64::from_bits(crate::value::JSValue::string_ptr(ptr).bits())
-    }
-
-    #[test]
-    fn windows_flag_defaults_to_platform() {
-        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
-        assert_eq!(super::options_windows_flag(undefined), cfg!(windows));
-        // Non-object options behave like a missing options argument.
-        assert_eq!(super::options_windows_flag(3.0), cfg!(windows));
-    }
-
-    #[test]
-    fn explicit_windows_option_wins_over_platform() {
-        let obj = crate::object::js_object_alloc(0, 1);
-        let key = crate::string::js_string_from_bytes("windows".as_ptr(), 7);
-        let obj_f64 = f64::from_bits(crate::value::JSValue::pointer(obj as *const u8).bits());
-
-        crate::object::js_object_set_field_by_name(
-            obj,
-            key,
-            f64::from_bits(crate::value::TAG_FALSE),
-        );
-        assert!(!super::options_windows_flag(obj_f64));
-
-        crate::object::js_object_set_field_by_name(
-            obj,
-            key,
-            f64::from_bits(crate::value::TAG_TRUE),
-        );
-        assert!(super::options_windows_flag(obj_f64));
-
-        // `{ windows: undefined }` / `{ windows: null }` fall back to the
-        // platform, matching Node's `options?.windows ?? isWindows`.
-        crate::object::js_object_set_field_by_name(
-            obj,
-            key,
-            f64::from_bits(crate::value::TAG_UNDEFINED),
-        );
-        assert_eq!(super::options_windows_flag(obj_f64), cfg!(windows));
-        crate::object::js_object_set_field_by_name(
-            obj,
-            key,
-            f64::from_bits(crate::value::TAG_NULL),
-        );
-        assert_eq!(super::options_windows_flag(obj_f64), cfg!(windows));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn file_url_conversions_default_to_win32_on_windows() {
-        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
-
-        let path = super::js_url_file_url_to_path(str_f64("file:///C:/tmp/x.txt"), undefined);
-        assert_eq!(super::string_from_js_value(path), "C:\\tmp\\x.txt");
-
-        let out = super::js_url_path_to_file_url(str_f64("C:\\tmp\\x.txt"), undefined);
-        let obj = crate::url::object_from_f64(out).expect("URL object");
-        assert_eq!(
-            crate::url::object_prop_string(obj, "href"),
-            "file:///C:/tmp/x.txt"
-        );
-
-        // Relative inputs resolve against the cwd (Node uses
-        // `path.win32.resolve` before building the URL).
-        let out = super::js_url_path_to_file_url(str_f64("x.txt"), undefined);
-        let obj = crate::url::object_from_f64(out).expect("URL object");
-        let href = crate::url::object_prop_string(obj, "href");
-        let drive = std::env::current_dir().expect("cwd").to_string_lossy()[..2].to_string();
-        assert!(
-            href.starts_with(&format!("file:///{drive}/")),
-            "href {href:?} does not start with the cwd drive"
-        );
-        assert!(href.ends_with("/x.txt"), "href {href:?}");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn legacy_verbatim_import_meta_url_decodes_as_drive_path() {
-        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
-        let path =
-            super::js_url_file_url_to_path(str_f64("file:////?/C:/project/bundle.mjs"), undefined);
-        assert_eq!(super::string_from_js_value(path), "C:\\project\\bundle.mjs");
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn file_url_conversions_default_to_posix_elsewhere() {
-        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
-
-        let path = super::js_url_file_url_to_path(str_f64("file:///tmp/x.txt"), undefined);
-        assert_eq!(super::string_from_js_value(path), "/tmp/x.txt");
-    }
-}
-
 /// Read the `windows` option from a `{ windows }` options argument (#2975).
 /// Node's `fileURLToPath`/`pathToFileURL` default this to the PLATFORM
 /// (`options?.windows ?? isWindows`): a missing options argument, a missing
@@ -368,6 +223,9 @@ pub(crate) fn file_url_to_path_bytes(url_f64: f64, windows: bool) -> Vec<u8> {
     };
     let pathname = pathname.split(['?', '#']).next().unwrap_or_default();
 
+    if cfg!(windows) && host.is_empty() && crate::embedded::is_virtual_path(pathname) {
+        return decode_file_url_pathname_bytes_posix(pathname);
+    }
     if windows {
         // Win32: a non-empty/non-localhost host is a UNC share `\\host\path`.
         let mut decoded = decode_file_url_pathname_bytes_win32(pathname);
@@ -393,7 +251,10 @@ pub(crate) fn file_url_to_path_bytes(url_f64: f64, windows: bool) -> Vec<u8> {
     } else {
         if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
             throw_url_type_error_with_code(
-                "File URL host must be \"localhost\" or empty on darwin",
+                &format!(
+                    "File URL host must be \"localhost\" or empty on {}",
+                    crate::process::node_platform_name()
+                ),
                 "ERR_INVALID_FILE_URL_HOST",
             );
         }
@@ -401,11 +262,11 @@ pub(crate) fn file_url_to_path_bytes(url_f64: f64, windows: bool) -> Vec<u8> {
     }
 }
 
-/// POSIX file URL decoder for fs PathLike URL objects. This intentionally
+/// This system's file URL decoder for fs PathLike URL objects. This intentionally
 /// routes through the same parser as `fileURLToPath()`, so encoded separators
 /// and host/scheme errors surface with Node-compatible codes.
-pub(crate) fn file_url_to_path_string_posix(url_f64: f64) -> String {
-    String::from_utf8_lossy(&file_url_to_path_bytes(url_f64, false)).into_owned()
+pub(crate) fn file_url_to_path_string(url_f64: f64) -> String {
+    String::from_utf8_lossy(&file_url_to_path_bytes(url_f64, cfg!(windows))).into_owned()
 }
 
 /// Convert a file:// URL to a filesystem path
@@ -601,10 +462,10 @@ pub extern "C" fn js_url_to_http_options(url_f64: f64) -> f64 {
     set_named(obj_out, "href", create_string_f64(&href));
 
     // 3) Optional numeric `port` when non-empty.
-    if !port_s.is_empty() {
-        if let Ok(p) = port_s.parse::<u32>() {
-            set_named(obj_out, "port", p as f64);
-        }
+    if !port_s.is_empty()
+        && let Ok(p) = port_s.parse::<u32>()
+    {
+        set_named(obj_out, "port", p as f64);
     }
 
     // 4) Optional decoded `auth` when userinfo present. Node uses
@@ -1389,15 +1250,17 @@ pub(crate) fn legacy_url_parse_impl(url: &str, slashes_denote_host: bool) -> Leg
     }
 
     // Fast path: a simple path plus an optional query, no `#` and no `@`.
-    if !slashes_denote_host && !has_hash && !has_at {
-        if let Some((pathname, search)) = legacy_simple_path(&rest) {
-            u.pathname = Some(pathname);
-            if let Some(s) = search {
-                u.query = Some(s[1..].to_string());
-                u.search = Some(s);
-            }
-            return u;
+    if !slashes_denote_host
+        && !has_hash
+        && !has_at
+        && let Some((pathname, search)) = legacy_simple_path(&rest)
+    {
+        u.pathname = Some(pathname);
+        if let Some(s) = search {
+            u.query = Some(s[1..].to_string());
+            u.search = Some(s);
         }
+        return u;
     }
 
     let proto = legacy_match_protocol(&rest);
@@ -1635,3 +1498,148 @@ fn legacy_escape_auth(auth: &str) -> String {
 pub(crate) use crate::module_require::file_url_text::{
     is_js_string_value, path_to_file_url_string, string_from_js_value,
 };
+
+#[cfg(test)]
+mod tests {
+    use crate::module_require::file_url_text::resolve_path_to_file_url_posix;
+
+    fn cwd() -> String {
+        crate::path::posix_cwd().trim_end_matches('/').to_string()
+    }
+
+    #[test]
+    fn path_to_file_url_posix_preserves_relative_trailing_slash() {
+        // The expectation reads `current_dir()` here and the resolver reads
+        // it again internally — a parallel test that temporarily changes the
+        // PROCESS-global cwd (typed_feedback's CurrentDirGuard) can land
+        // between the two (#6965). Hold the crate-wide cwd lock.
+        let _cwd_lock = crate::test_support::process_cwd_test_lock();
+        let cwd = cwd();
+        let parent = crate::path::resolve_posix_str("..");
+
+        assert_eq!(
+            resolve_path_to_file_url_posix("relative/"),
+            format!("{cwd}/relative/")
+        );
+        assert_eq!(
+            resolve_path_to_file_url_posix("relative//"),
+            format!("{cwd}/relative/")
+        );
+        assert_eq!(resolve_path_to_file_url_posix("./"), format!("{cwd}/"));
+        // The parent can be the filesystem root, which already ends in '/'.
+        assert_eq!(
+            resolve_path_to_file_url_posix("../"),
+            format!("{}/", parent.trim_end_matches('/'))
+        );
+    }
+
+    #[test]
+    fn path_to_file_url_posix_does_not_add_slash_without_input_slash() {
+        // See path_to_file_url_posix_preserves_relative_trailing_slash: the
+        // two `current_dir()` reads must not straddle a parallel cwd change
+        // (#6965).
+        let _cwd_lock = crate::test_support::process_cwd_test_lock();
+        let cwd = cwd();
+
+        assert_eq!(
+            resolve_path_to_file_url_posix("relative/."),
+            format!("{cwd}/relative")
+        );
+        assert_eq!(resolve_path_to_file_url_posix(""), cwd);
+    }
+
+    fn str_f64(text: &str) -> f64 {
+        let ptr = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);
+        f64::from_bits(crate::value::JSValue::string_ptr(ptr).bits())
+    }
+
+    #[test]
+    fn windows_flag_defaults_to_platform() {
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        assert_eq!(super::options_windows_flag(undefined), cfg!(windows));
+        // Non-object options behave like a missing options argument.
+        assert_eq!(super::options_windows_flag(3.0), cfg!(windows));
+    }
+
+    #[test]
+    fn explicit_windows_option_wins_over_platform() {
+        let obj = crate::object::js_object_alloc(0, 1);
+        let key = crate::string::js_string_from_bytes("windows".as_ptr(), 7);
+        let obj_f64 = f64::from_bits(crate::value::JSValue::pointer(obj as *const u8).bits());
+
+        crate::object::js_object_set_field_by_name(
+            obj,
+            key,
+            f64::from_bits(crate::value::TAG_FALSE),
+        );
+        assert!(!super::options_windows_flag(obj_f64));
+
+        crate::object::js_object_set_field_by_name(
+            obj,
+            key,
+            f64::from_bits(crate::value::TAG_TRUE),
+        );
+        assert!(super::options_windows_flag(obj_f64));
+
+        // `{ windows: undefined }` / `{ windows: null }` fall back to the
+        // platform, matching Node's `options?.windows ?? isWindows`.
+        crate::object::js_object_set_field_by_name(
+            obj,
+            key,
+            f64::from_bits(crate::value::TAG_UNDEFINED),
+        );
+        assert_eq!(super::options_windows_flag(obj_f64), cfg!(windows));
+        crate::object::js_object_set_field_by_name(
+            obj,
+            key,
+            f64::from_bits(crate::value::TAG_NULL),
+        );
+        assert_eq!(super::options_windows_flag(obj_f64), cfg!(windows));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn file_url_conversions_default_to_win32_on_windows() {
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+
+        let path = super::js_url_file_url_to_path(str_f64("file:///C:/tmp/x.txt"), undefined);
+        assert_eq!(super::string_from_js_value(path), "C:\\tmp\\x.txt");
+
+        let out = super::js_url_path_to_file_url(str_f64("C:\\tmp\\x.txt"), undefined);
+        let obj = crate::url::object_from_f64(out).expect("URL object");
+        assert_eq!(
+            crate::url::object_prop_string(obj, "href"),
+            "file:///C:/tmp/x.txt"
+        );
+
+        // Relative inputs resolve against the cwd (Node uses
+        // `path.win32.resolve` before building the URL).
+        let out = super::js_url_path_to_file_url(str_f64("x.txt"), undefined);
+        let obj = crate::url::object_from_f64(out).expect("URL object");
+        let href = crate::url::object_prop_string(obj, "href");
+        let drive = std::env::current_dir().expect("cwd").to_string_lossy()[..2].to_string();
+        assert!(
+            href.starts_with(&format!("file:///{drive}/")),
+            "href {href:?} does not start with the cwd drive"
+        );
+        assert!(href.ends_with("/x.txt"), "href {href:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn legacy_verbatim_import_meta_url_decodes_as_drive_path() {
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        let path =
+            super::js_url_file_url_to_path(str_f64("file:////?/C:/project/bundle.mjs"), undefined);
+        assert_eq!(super::string_from_js_value(path), "C:\\project\\bundle.mjs");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn file_url_conversions_default_to_posix_elsewhere() {
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+
+        let path = super::js_url_file_url_to_path(str_f64("file:///tmp/x.txt"), undefined);
+        assert_eq!(super::string_from_js_value(path), "/tmp/x.txt");
+    }
+}

@@ -29,14 +29,12 @@ pub(crate) fn run_internal_tool_with_errors(
     }
 
     let output = cmd.output()?;
+    let mut errors = String::from_utf8_lossy(&output.stderr).into_owned();
     if verbose > 0 {
         let _ = io::stdout().write_all(&output.stdout);
         let _ = io::stdout().flush();
-        let errors = String::from_utf8_lossy(&output.stderr).into_owned();
         eprint!("{}", warnings_once(&errors));
-        return Ok((output.status, errors));
-    }
-    if !output.status.success() {
+    } else if !output.status.success() {
         // Preserve the child's stdout/stderr split and make the actual compiler
         // error visible before the higher-level Perry context is printed.
         let _ = io::stdout().write_all(&output.stdout);
@@ -44,7 +42,10 @@ pub(crate) fn run_internal_tool_with_errors(
         let _ = io::stderr().write_all(&output.stderr);
         let _ = io::stderr().flush();
     }
-    let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+    if !output.status.success() {
+        // MSVC's link.exe reports its errors on stdout.
+        errors.push_str(&String::from_utf8_lossy(&output.stdout));
+    }
     Ok((output.status, errors))
 }
 

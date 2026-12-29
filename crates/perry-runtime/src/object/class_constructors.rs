@@ -148,7 +148,7 @@ pub(crate) fn capture_owner_for_template(start: f64, class_id: u32) -> Option<f6
             if object.is_null() {
                 return None;
             }
-            let cid = super::js_object_get_class_id(object);
+            let cid = crate::object::object_member_class_id(object);
             if cid == class_id {
                 return Some(current);
             }
@@ -470,7 +470,26 @@ pub(crate) fn forget_class_capture_values_in_range(begin: u32, end: u32) -> usiz
 
 /// The decl-site capture snapshot for `class_id`, if one was registered.
 fn class_capture_values(class_id: u32) -> Option<Vec<u64>> {
+    let values = class_capture_words(class_id)?;
+    for bits in &values {
+        crate::thread::refuse_other_agent_capture(f64::from_bits(*bits));
+    }
+    Some(values)
+}
+
+/// The same with the words a perry/thread worker may not read.
+pub(crate) fn class_capture_words(class_id: u32) -> Option<Vec<u64>> {
     CLASS_CAPTURE_VALUES.with(|m| m.borrow().get(&class_id).cloned())
+}
+
+/// Append slot `index` to the snapshot a perry/thread worker starts with.
+pub(crate) fn set_class_capture_value(class_id: u32, index: usize, bits: u64) {
+    CLASS_CAPTURE_VALUES.with(|m| {
+        let mut m = m.borrow_mut();
+        let values = m.entry(class_id).or_default();
+        values.truncate(index);
+        values.push(bits);
+    });
 }
 
 /// Codegen FFI: read one slot of a class's decl-site capture snapshot —
@@ -478,13 +497,14 @@ fn class_capture_values(class_id: u32) -> Option<Vec<u64>> {
 /// `__perry_cap_*` fields). Absent snapshot/slot reads `undefined`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_class_capture_value(class_id: u32, index: u32) -> f64 {
-    CLASS_CAPTURE_VALUES.with(|m| {
+    let value = CLASS_CAPTURE_VALUES.with(|m| {
         m.borrow()
             .get(&class_id)
             .and_then(|v| v.get(index as usize).copied())
             .map(f64::from_bits)
             .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
-    })
+    });
+    crate::thread::refuse_other_agent_capture(value)
 }
 
 /// #5437: read one slot of a class's decl-site capture snapshot, falling back
@@ -504,7 +524,7 @@ pub extern "C" fn js_class_capture_value(class_id: u32, index: u32) -> f64 {
 /// the snapshot-less case.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_class_capture_value_or(class_id: u32, index: u32, fallback: f64) -> f64 {
-    CLASS_CAPTURE_VALUES.with(|m| {
+    let value = CLASS_CAPTURE_VALUES.with(|m| {
         match m.borrow().get(&class_id) {
             // A snapshot exists for this class. The recorded slot is
             // authoritative WHEN IT HOLDS A REAL VALUE (W6: the bundle's
@@ -579,7 +599,8 @@ pub extern "C" fn js_class_capture_value_or(class_id: u32, index: u32, fallback:
                 }
             }
         }
-    })
+    });
+    crate::thread::refuse_other_agent_capture(value)
 }
 
 /// #5437 (cross-module member-`new`, param-first): inverse of
@@ -612,13 +633,14 @@ pub extern "C" fn js_param_or_class_capture_value(param: f64, class_id: u32, ind
     // param is `undefined` (cross-module construct dropped the cap arg):
     // recover from the decl-site snapshot when one is registered for this
     // class; otherwise stay `undefined`.
-    CLASS_CAPTURE_VALUES.with(|m| {
+    let value = CLASS_CAPTURE_VALUES.with(|m| {
         m.borrow()
             .get(&class_id)
             .and_then(|v| v.get(index as usize).copied())
             .map(f64::from_bits)
             .unwrap_or(param)
-    })
+    });
+    crate::thread::refuse_other_agent_capture(value)
 }
 
 /// A legitimate JSValue is either NaN-boxed (top 16 bits ≥ 0x7FF9 — the boxed
@@ -697,7 +719,7 @@ pub unsafe extern "C-unwind" fn js_super_construct_apply(
             let parent_ptr = crate::value::JSValue::from_bits(parent_value.to_bits())
                 .as_pointer::<ObjectHeader>();
             if !parent_ptr.is_null() {
-                let parent_cid = super::js_object_get_class_id(parent_ptr);
+                let parent_cid = crate::object::object_member_class_id(parent_ptr);
                 if parent_cid != 0 {
                     return replay_class_object_super_constructor(
                         parent_value,
@@ -1327,7 +1349,7 @@ pub(crate) fn pinned_class_object_for_ancestor(start: f64, target_cid: u32) -> O
         if object.is_null() {
             return None;
         }
-        if super::js_object_get_class_id(object) == target_cid {
+        if crate::object::object_member_class_id(object) == target_cid {
             return Some(current);
         }
         current = super::class_registry::class_object_pinned_parent(object)?;
@@ -1396,32 +1418,31 @@ pub(crate) unsafe fn construct_class_object_resolved(
     // The construction boundary owns roots for this exact evaluation and
     // receiver, and has installed its heritage pin and private brand. A
     // validated own entry needs no replay setup or duplicate brand lookup.
-    if let Some((ctor_ptr, total_params, 0)) = entry {
-        if lookup_class_constructor_flags(class_cid) == (false, false, None) {
-            return call_class_object_constructor_entry(
-                classobj_value,
-                inst,
-                args_ptr,
-                args_len,
-                ctor_ptr,
-                total_params,
-            );
-        }
+    if let Some((ctor_ptr, total_params, 0)) = entry
+        && lookup_class_constructor_flags(class_cid) == (false, false, None)
+    {
+        return call_class_object_constructor_entry(
+            classobj_value,
+            inst,
+            args_ptr,
+            args_len,
+            ctor_ptr,
+            total_params,
+        );
     }
-    if let (Some(entry), Some(capture_slot)) = (entry, capture_slot) {
-        if lookup_class_constructor_flags(class_cid) == (false, false, None) {
-            if let Some(result) = call_class_object_captured_entry(
-                classobj_value,
-                class_cid,
-                inst,
-                args_ptr,
-                args_len,
-                entry,
-                capture_slot,
-            ) {
-                return result;
-            }
-        }
+    if let (Some(entry), Some(capture_slot)) = (entry, capture_slot)
+        && lookup_class_constructor_flags(class_cid) == (false, false, None)
+        && let Some(result) = call_class_object_captured_entry(
+            classobj_value,
+            class_cid,
+            inst,
+            args_ptr,
+            args_len,
+            entry,
+            capture_slot,
+        )
+    {
+        return result;
     }
     replay_class_object_constructor_impl(
         classobj_value,
@@ -1535,22 +1556,22 @@ unsafe fn replay_class_object_constructor_impl(
         });
     }
 
-    if ctor_cid == class_cid && lookup_class_constructor_flags(ctor_cid) == (false, false, None) {
-        if let Some(capture_slot) = capture_slot {
-            if let Some(result) = inst_handle.with_mut_ptr::<ObjectHeader, _>(|inst| {
-                call_class_object_captured_entry(
-                    classobj_handle.get_nanbox_f64(),
-                    class_cid,
-                    inst,
-                    args_ptr,
-                    args_len,
-                    (ctor_ptr, total_params, sig_caps),
-                    capture_slot,
-                )
-            }) {
-                return result;
-            }
-        }
+    if ctor_cid == class_cid
+        && lookup_class_constructor_flags(ctor_cid) == (false, false, None)
+        && let Some(capture_slot) = capture_slot
+        && let Some(result) = inst_handle.with_mut_ptr::<ObjectHeader, _>(|inst| {
+            call_class_object_captured_entry(
+                classobj_handle.get_nanbox_f64(),
+                class_cid,
+                inst,
+                args_ptr,
+                args_len,
+                (ctor_ptr, total_params, sig_caps),
+                capture_slot,
+            )
+        })
+    {
+        return result;
     }
 
     // Read the snapshotted captures (an own array, in capture-param order).

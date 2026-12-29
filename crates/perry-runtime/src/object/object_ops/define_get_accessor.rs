@@ -50,6 +50,11 @@ unsafe fn fast_path_admissible(obj_value: f64, key_value: f64, getter: f64) -> b
         Some(h) if crate::gc_type_is_object!(h.obj_type) => {}
         _ => return false, // array / typed array / closure / Map / Date / …
     }
+    // A builtin module's namespace has its members in the module's table, which
+    // only the generic arm fills.
+    if (*obj).class_id == super::super::native_module::NATIVE_MODULE_CLASS_ID {
+        return false;
+    }
     // RegExp is an OBJECT-typed exotic cell; Date/Error route their defines
     // through the expando side tables.
     if super::super::exotic_expando::exotic_expando_kind(addr).is_some() {
@@ -239,10 +244,10 @@ pub extern "C" fn js_object_define_get_accessor(
         let key_handle = scope.root_nanbox_f64(key_value);
         let getter_handle = scope.root_nanbox_f64(getter_value);
 
-        if fast_path_admissible(obj_value, key_value, getter_value) {
-            if let Some(ret) = try_fast_install(&scope, &obj_handle, &key_handle, &getter_handle) {
-                return ret;
-            }
+        if fast_path_admissible(obj_value, key_value, getter_value)
+            && let Some(ret) = try_fast_install(&scope, &obj_handle, &key_handle, &getter_handle)
+        {
+            return ret;
         }
 
         // Generic arm: materialise `{ get, enumerable: true }` — exactly what

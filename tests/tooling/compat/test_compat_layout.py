@@ -12,6 +12,9 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tests/tooling"))
+
+from fake_program import write_program  # noqa: E402
 
 
 class CompatLayoutTests(unittest.TestCase):
@@ -29,9 +32,7 @@ class CompatLayoutTests(unittest.TestCase):
             # These executable adapters only supply metadata; no package installs run.
             for name, output in [("node", "v26.12.1"), ("npm", "11.0.0"),
                                  ("git", "fixture-revision")]:
-                binary = bindir / name
-                binary.write_text(f"#!{sys.executable}\nprint({output!r})\n", encoding="utf-8")
-                binary.chmod(0o755)
+                write_program(bindir / name, f"print({output!r})\n")
             env = dict(os.environ, PATH=str(bindir) + os.pathsep + os.environ["PATH"],
                        PYTHONDONTWRITEBYTECODE="1", TMPDIR=temp)
             env.pop("PERRY_BIN", None)

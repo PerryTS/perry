@@ -263,6 +263,10 @@ unsafe fn view_bytes(view: f64) -> Option<Vec<u8>> {
 /// Socket-only outbound conversion. Keep the legacy extractor unchanged for
 /// Bun, options and certificate consumers. Validate encoding even for binary
 /// chunks, but only strings pass through the canonical Buffer decoder.
+///
+/// # Safety
+/// `value` and `encoding` are live JS values. The call allocates, so the caller roots what it
+/// reads afterwards, and it throws for a wrong chunk or encoding: no destructor may be pending.
 pub unsafe fn jsvalue_to_encoded_socket_bytes(value: f64, encoding: f64) -> Option<Vec<u8>> {
     unsafe { socket_write_bytes(value, encoding, 0) }
 }
@@ -405,12 +409,11 @@ pub(crate) unsafe fn get_object_number_field(obj_f64: f64, field_name: &str) -> 
             return Some(val.to_number());
         }
         // Some npm code passes `port` as a string — accept that too.
-        if val.is_any_string() {
-            if let Some(s) = jsvalue_to_owned_string(val_f64) {
-                if let Ok(n) = s.parse::<f64>() {
-                    return Some(n);
-                }
-            }
+        if val.is_any_string()
+            && let Some(s) = jsvalue_to_owned_string(val_f64)
+            && let Ok(n) = s.parse::<f64>()
+        {
+            return Some(n);
         }
         None
     }

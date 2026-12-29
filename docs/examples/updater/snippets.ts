@@ -7,7 +7,7 @@
 // the running binary on disk, and detached-relaunches — none of which can run
 // to a clean exit under the doc-tests harness's 10-second sandboxed timeout.
 // We still compile-link the file on every PR, which catches API drift on the
-// `perry/updater` ambient and the `@perry/updater` wrapper alike.
+// `perry/updater` module.
 //
 // Updater is desktop-only (macOS / Windows / Linux). Mobile updates flow
 // through the App Store / Play Store and are structurally outside this surface.
@@ -16,7 +16,7 @@
 import {
     compareVersions,
     verifyHash,
-    verifySignature,
+    verifySignatureV2,
     computeFileSha256,
     writeSentinel,
     readSentinel,
@@ -30,9 +30,23 @@ import {
 } from "perry/updater"
 // ANCHOR_END: imports-low-level
 
-// ANCHOR: imports-high-level
-// import { checkForUpdate, initUpdater, markHealthy } from "@perry/updater"
-// ANCHOR_END: imports-high-level
+// ANCHOR: update
+import { checkForUpdate, initUpdater } from "perry/updater"
+
+async function updateMyself(): Promise<void> {
+    await initUpdater() // early in the program: goes back if the new version crashes
+
+    const update = await checkForUpdate({
+        manifestUrl: "https://updates.example.com/myapp.json",
+        publicKey: "BASE64_ED25519_PUBKEY",
+        currentVersion: "1.4.0",
+    })
+    if (update !== null) {
+        await update.download((done, total) => console.log(`${done} of ${total}`))
+        await update.installAndRelaunch() // ends this process
+    }
+}
+// ANCHOR_END: update
 
 // ANCHOR: compare-versions
 // Returns -1 (current < candidate, update available), 0 (equal),
@@ -46,19 +60,19 @@ if (cmp === -1) {
 // ANCHOR_END: compare-versions
 
 // ANCHOR: verify-file
-// SHA-256 + Ed25519 verification of a binary on disk. The signed payload is
-// the *raw 32-byte SHA-256 digest* — not the hex string and not the file
-// bytes themselves. Sign side: `sha256(file) | ed25519_sign(secret_key)`.
+// SHA-256 + Ed25519 verification of a binary on disk. `perry updater sign`
+// signs the raw 32 bytes of the SHA-256 followed by the version.
 const stagedPath = getExePath() + ".staged"
 const expectedHex = "0123456789abcdef..." // from your manifest
 const sigB64 = "...base64..."             // 64-byte signature, base64
 const pubB64 = "...base64..."             // 32-byte public key, base64
+const newVersion = "1.4.1"                // from your manifest
 
 if (verifyHash(stagedPath, expectedHex) !== 1) {
     const actual = computeFileSha256(stagedPath)
     console.error(`hash mismatch — expected ${expectedHex}, got ${actual}`)
 }
-if (verifySignature(stagedPath, sigB64, pubB64) !== 1) {
+if (verifySignatureV2(stagedPath, sigB64, pubB64, newVersion) !== 1) {
     console.error("signature verification failed")
 }
 // ANCHOR_END: verify-file
@@ -83,8 +97,7 @@ if (installUpdate(staged, target) !== 1) {
 // ANCHOR_END: install-and-relaunch
 
 // ANCHOR: rollback
-// `performRollback` restores `<target>.prev` over `target` and moves the
-// current (likely-broken) target to `<target>.broken` as a safety net.
+// `performRollback` puts `<target>.prev` back in the place of `target`.
 if (performRollback(getExePath()) !== 1) {
     console.error("no backup to roll back to")
 }
@@ -101,7 +114,7 @@ console.log("sentinel path :", getSentinelPath())
 // ANCHOR_END: paths
 
 // ANCHOR: sentinel-manual
-// Low-level sentinel API. Most apps use `initUpdater()` from @perry/updater
+// Low-level sentinel API. Most apps use `initUpdater()`
 // instead of touching this directly, but it's here when you need it (custom
 // rollback policies, multi-process apps, integration with another supervisor).
 const sentinelPath = getSentinelPath()
@@ -116,44 +129,6 @@ if (raw) {
 }
 // ANCHOR_END: sentinel-manual
 
-// ANCHOR: high-level-check
-// Pseudocode using @perry/updater's wrapper. Drop into a "Check for updates"
-// menu item or a periodic timer. The manifest URL must serve over HTTPS.
-//
-// const update = await checkForUpdate({
-//     manifestUrl: "https://updates.example.com/myapp.json",
-//     publicKey: "BASE64_ED25519_PUBKEY",
-//     currentVersion: "1.4.0",
-// })
-//
-// if (update !== null) {
-//     console.log(`v${update.version} is available`)
-//     console.log(update.notes)
-//
-//     await update.download((downloaded, total) => {
-//         const pct = Math.round((downloaded / total) * 100)
-//         console.log(`downloading: ${pct}%`)
-//     })
-//
-//     await update.installAndRelaunch()  // never returns — process.exit inside
-// }
-// ANCHOR_END: high-level-check
-
-// ANCHOR: high-level-init
-// Boot-time: detect a crash-looping new install and roll back. Call this
-// near the top of `main()`, right after process initialization.
-//
-// await initUpdater({
-//     autoRollback:       true,    // default
-//     healthCheckMs:      60_000,  // clear sentinel after this many ms alive
-//     crashLoopThreshold: 2,       // restarts before rollback fires
-// })
-//
-// // Optional: tell the updater explicitly that this version is healthy
-// // (e.g. after a successful login or migration finished).
-// // markHealthy()
-// ANCHOR_END: high-level-init
-
 // ANCHOR: manifest-shape
 // The manifest is a single JSON file you serve over HTTPS. Each platform
 // triple is `<os>-<arch>` (darwin-aarch64, windows-x86_64, windows-aarch64,
@@ -161,7 +136,7 @@ if (raw) {
 // running host and ignores the rest.
 //
 // {
-//   "schemaVersion": 1,
+//   "schemaVersion": 2,
 //   "version": "1.4.0",
 //   "pubDate": "2026-04-27T10:00:00Z",
 //   "notes": "Bug fixes and performance improvements",
@@ -184,3 +159,4 @@ void expectedHex
 void sigB64
 void pubB64
 void raw
+void updateMyself

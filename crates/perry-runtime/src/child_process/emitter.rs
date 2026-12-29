@@ -199,19 +199,28 @@ pub(crate) extern "C" fn cp_method_set_encoding(
 }
 pub(crate) extern "C" fn cp_method_kill(
     closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
+    receiver: crate::closure::JsThis,
     signal: f64,
 ) -> f64 {
-    cp_validate_signal(signal);
-    let this = cp_this(_this, closure);
-    cp_set_field(this, b"killed", TAG_TRUE_F64);
+    // `kill.call(other)` is about `other`; a call without a receiver is about
+    // the child the method was read from.
+    let this = match cp_object_ptr(receiver.as_f64()) {
+        Some(_) => receiver.as_f64(),
+        None => cp_this(receiver, closure),
+    };
+    // Reading the signal's name can collect: the ChildProcess is rooted first.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let this = scope.root_nanbox_f64(this);
+    let signal = cp_kill_argument(signal);
     // #1934: signal the live child if one is still running. `__cpHandle` is the
     // reactor registry key set by `spawn`. Returns true when the signal was
-    // delivered (Node's `kill()` returns a boolean).
-    if let Some(handle) = cp_handle_of(this) {
-        if reactor::cp_live_kill(handle, signal) {
-            return TAG_TRUE_F64;
-        }
+    // delivered (Node's `kill()` returns a boolean), and only then `killed` is
+    // set, by signal 0 too.
+    if let Some(handle) = cp_handle_of(this.get_nanbox_f64())
+        && reactor::cp_live_kill_signal(handle, signal)
+    {
+        cp_set_field(this.get_nanbox_f64(), b"killed", TAG_TRUE_F64);
+        return TAG_TRUE_F64;
     }
     TAG_FALSE_F64
 }
@@ -281,11 +290,11 @@ pub(crate) extern "C" fn cp_method_remove_all_listeners(
         if !keys.is_null() {
             let n = crate::array::js_array_length(keys);
             for i in 0..n {
-                if let Some(k) = cp_value_to_string(crate::array::js_array_get_f64(keys, i)) {
-                    if k.as_bytes().starts_with(b"__cpL_") {
-                        let empty = crate::array::js_array_alloc(0);
-                        cp_set_field(this, k.as_bytes(), cp_box_ptr(empty as *const u8));
-                    }
+                if let Some(k) = cp_value_to_string(crate::array::js_array_get_f64(keys, i))
+                    && k.as_bytes().starts_with(b"__cpL_")
+                {
+                    let empty = crate::array::js_array_alloc(0);
+                    cp_set_field(this, k.as_bytes(), cp_box_ptr(empty as *const u8));
                 }
             }
         }
@@ -469,10 +478,8 @@ pub(crate) extern "C" fn cp_method_stdin_write(
             );
         }
     }
-    if !callback_queued {
-        if let Some(callback) = callback {
-            cp_defer_stream_callback(callback.get_nanbox_f64());
-        }
+    if !callback_queued && let Some(callback) = callback {
+        cp_defer_stream_callback(callback.get_nanbox_f64());
     }
     result
 }
@@ -728,7 +735,7 @@ fn cp_defer_stdin_finish(stream: f64) {
         js_closure_set_capture_ptr(deferred, 0, stream.get_nanbox_f64().to_bits() as i64);
     });
     deferred.with_mut_ptr(|deferred: *mut ClosureHeader| {
-        crate::timer::js_set_immediate_callback(deferred as i64);
+        crate::timer::schedule_native_immediate(deferred as i64, &[], "PIPEWRAP");
     });
 }
 

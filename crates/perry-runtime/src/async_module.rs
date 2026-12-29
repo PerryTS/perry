@@ -125,7 +125,7 @@ unsafe fn run_body(m: *mut AsyncModule) -> Result<f64, crate::exception::Caught>
     // continuation is a job row.
     #[cfg(perry_gc_instruments)]
     crate::snap_census::record_enter(m as usize, (*m).body, (*m).reserved as u8);
-    let result = crate::exception::catch_thrown(|| body());
+    let result = crate::exception::catch_thrown(body);
     #[cfg(perry_gc_instruments)]
     crate::snap_census::init_exit(result.is_err());
     result
@@ -392,7 +392,10 @@ extern "C" fn import_fulfilled(c: *const ClosureHeader, _this: JsThis, _value: f
         } else {
             *(*m).namespace
         };
-        promise::js_promise_resolve(promise_ptr(result), namespace);
+        // ECMA-262 13.3.10.1.1 ContinueDynamicImport step 6.d calls the
+        // capability's resolve function on the namespace: a module that
+        // exports a callable `then` is a thenable (27.2.1.3.2 steps 9-13).
+        promise::assimilate::promise_resolve_assimilating(promise_ptr(result), namespace);
     }
     UNDEFINED
 }

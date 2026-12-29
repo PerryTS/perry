@@ -6,7 +6,7 @@
 //!   * `import { readEmbedded } from "perry"` — bytes as a `Buffer`
 //!   * `node:fs` reads, existence, metadata, and directory listing through the
 //!     `$perryfs/<path>` virtual filesystem
-//! plus `isStandaloneExecutable` (always `true` in a compiled binary).
+//!     plus `isStandaloneExecutable` (always `true` in a compiled binary).
 //!
 //! Asset embedding is host-targeted: Unix-like systems compile a `cc` object;
 //! Windows uses clang's COFF output and a `.CRT$XCU` startup initializer.
@@ -277,11 +277,12 @@ catch (error) { console.log((error as any).code); }
     );
     let relocated_dir = tempfile::tempdir().expect("relocation tempdir");
     let relocated = relocated_dir.path();
-    let moved = relocated.join("app");
-    std::fs::rename(&output, &moved).expect("relocate executable");
+    let app = format!("app{}", std::env::consts::EXE_SUFFIX);
+    let moved = relocated.join(&app);
+    std::fs::rename(root.join(&app), &moved).expect("relocate executable");
     drop(dir);
     let run = Command::new(&moved)
-        .current_dir(&relocated)
+        .current_dir(relocated)
         .output()
         .expect("run relocated SEA app");
     assert!(

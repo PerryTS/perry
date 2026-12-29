@@ -91,10 +91,9 @@ impl Model {
                         if !self.nodes[*h as usize].obs {
                             if let Cons::HandRaise { region } =
                                 self.nodes[*h as usize].cons[*ci as usize]
+                                && let Some(k) = self.hand_raise.get_mut(&(*h, region))
                             {
-                                if let Some(k) = self.hand_raise.get_mut(&(*h, region)) {
-                                    *k -= 1;
-                                }
+                                *k -= 1;
                             }
                             self.nodes[*h as usize].cons[*ci as usize] = Cons::Detached;
                             *det = true;
@@ -254,7 +253,8 @@ impl Model {
     /// Node `n` of `prune_late_escaped`.
     fn prune_beside_top(&mut self, n: usize, late: &[Tok], members: &mut Vec<Tok>) {
         let esc = &self.esc_writer_bits;
-        let cover = |t: Tok| escaped_beside_top(esc, t);
+        let st = &self.source_text_bits;
+        let cover = |t: Tok| escaped_beside_top(esc, st, t);
         let node = &mut self.nodes[n];
         if !node.pts.contains_tok(TOP) {
             return;
@@ -278,7 +278,8 @@ impl Model {
             self.ledger_again_beside_top(n as NodeId, &gone);
         }
         let esc = &self.esc_writer_bits;
-        let cover = |t: Tok| escaped_beside_top(esc, t);
+        let st = &self.source_text_bits;
+        let cover = |t: Tok| escaped_beside_top(esc, st, t);
         let node = &mut self.nodes[n];
         let old = std::mem::take(&mut node.pts);
         let before = old.len() as u64;
@@ -339,6 +340,7 @@ impl Model {
                     && !self.settle_val_runs()
                     && !self.settle_define()
                     && !self.settle_proto_first()
+                    && !self.settle_null_end()
                     && !self.settle_own_stopped()
                     && !self.settle_realm_set()
                     && !self.settle_record_entry()
@@ -348,6 +350,7 @@ impl Model {
                     && !self.settle_bound_literals()
                     && !self.settle_not_error()
                     && !self.settle_ta_len()
+                    && !self.settle_ta_len_chain()
                     && !self.settle_has_prop()
                     && !crate::builtins::settle_native_given(self)
                     && !self.settle_deleted_keys()
@@ -495,6 +498,9 @@ impl Model {
                 (self.prov_mode, self.prov_rule) = (crate::provenance::PM_COPY, None);
                 self.prov_in_set(0);
             }
+            // Rule ESC-POP (`Model::esc_target`): the delta without its
+            // escaped values, made when the first successor asks.
+            let mut esc_rest: Option<Option<crate::delta::Delta>> = None;
             let mut i = 0;
             while i < self.nodes[n as usize].succ.len() {
                 let s = self.nodes[n as usize].succ[i];
@@ -518,12 +524,27 @@ impl Model {
                 let covered = covered
                     || self.subset_known(n, s)
                     || self.offered_known_pop(held, n, s, Tokens::Delivery(&delta, i as u32));
-                let toks = if covered {
-                    Tokens::Slice(&[])
-                } else {
-                    Tokens::Delivery(&delta, i as u32)
+                let full = Tokens::Delivery(&delta, i as u32);
+                if !covered && esc_rest.is_none() && self.esc_target(s) {
+                    esc_rest = Some(self.esc_split(&delta));
+                    if self.past_work_bound() {
+                        return;
+                    }
+                }
+                let toks = match &esc_rest {
+                    _ if covered => Tokens::Slice(&[]),
+                    Some(Some(rest)) if self.esc_target(s) => Tokens::Delivery(rest, i as u32),
+                    _ => full,
                 };
                 let visits = toks.len() as u64;
+                // What the delivery carries; rule ESC-POP sends less.
+                let sent = if covered { visits } else { full.len() as u64 };
+                if sent != visits {
+                    #[cfg(any(test, debug_assertions))]
+                    self.esc_pop_check(s, full, toks);
+                    self.esc_pop_stats[0] += 1;
+                    self.esc_pop_stats[1] += sent - visits;
+                }
                 self.charge_work(visits + 1 + delivery_overhead);
                 if let Some(p) = self.prof.as_mut() {
                     p.step[2] += visits + 1 + delivery_overhead;
@@ -544,11 +565,13 @@ impl Model {
                     // pair (rule SUBSET-EDGE). It is whole when the delta is
                     // the whole set: a part of it, of the same size.
                     let pts = &self.nodes[n as usize].pts;
-                    let (id, all) = (pts.set_id(), visits == pts.len() as u64);
+                    let (id, all) = (pts.set_id(), sent == pts.len() as u64);
                     let by_size = self.copy_edge_sabotage == crate::model::CopyEdgeSabotage::Size;
                     let whole = all && (id == held || by_size);
                     self.left_out = false;
                     let extra = self.copy_to(n, s, toks, sprim, sstrs, sd, ssyms);
+                    // A value set apart was left out, as its arrival does.
+                    self.left_out |= sent != visits;
                     if let Some(id) = id {
                         self.subset_learn(id, n, s, whole);
                         if whole || all && self.offered_pop_sabotage {

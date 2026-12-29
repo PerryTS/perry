@@ -261,6 +261,36 @@ pub unsafe extern "C" fn js_json_stringify_number(value: f64) -> *mut StringHead
     js_string_from_bytes(s.as_ptr(), s.len() as u32)
 }
 
+// ─── Utility functions ────────────────────────────────────────────────────────
+
+/// Legacy wrapper that allocates a String from a StringHeader. A lone
+/// surrogate has no `String` form and becomes U+FFFD.
+pub(crate) unsafe fn string_from_header(ptr: *const StringHeader) -> Option<String> {
+    bytes_from_header(ptr).map(crate::string::wtf8::to_string_lossy)
+}
+
+/// Get a number from parsed JSON by key
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_json_get_number(
+    json_ptr: *const StringHeader,
+    key_ptr: *const StringHeader,
+) -> f64 {
+    let json_str = match string_from_header(json_ptr) {
+        Some(j) => j,
+        None => return f64::NAN,
+    };
+    let key = match str_from_header(key_ptr) {
+        Some(k) => k,
+        None => return f64::NAN,
+    };
+    if let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(&json_str)
+        && let Some(serde_json::Value::Number(n)) = obj.get(key)
+    {
+        return n.as_f64().unwrap_or(f64::NAN);
+    }
+    f64::NAN
+}
+
 #[cfg(test)]
 mod specialized_string_tests {
     use super::*;
@@ -355,35 +385,4 @@ mod specialized_string_tests {
             }
         }
     }
-}
-
-// ─── Utility functions ────────────────────────────────────────────────────────
-
-/// Legacy wrapper that allocates a String from a StringHeader. A lone
-/// surrogate has no `String` form and becomes U+FFFD.
-pub(crate) unsafe fn string_from_header(ptr: *const StringHeader) -> Option<String> {
-    bytes_from_header(ptr).map(crate::string::wtf8::to_string_lossy)
-}
-
-/// Get a number from parsed JSON by key
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_json_get_number(
-    json_ptr: *const StringHeader,
-    key_ptr: *const StringHeader,
-) -> f64 {
-    let json_str = match string_from_header(json_ptr) {
-        Some(j) => j,
-        None => return f64::NAN,
-    };
-    let key = match str_from_header(key_ptr) {
-        Some(k) => k,
-        None => return f64::NAN,
-    };
-    if let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(&json_str)
-    {
-        if let Some(serde_json::Value::Number(n)) = obj.get(key) {
-            return n.as_f64().unwrap_or(f64::NAN);
-        }
-    }
-    f64::NAN
 }

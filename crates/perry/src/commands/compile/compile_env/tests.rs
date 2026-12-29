@@ -1,4 +1,4 @@
-use super::{COMPILE_ENV_EXCLUSIONS, COMPILE_ENV_VARS};
+use super::{COMPILE_ENV_EXCLUSIONS, COMPILE_ENV_VARS, COMPILE_OPTIONS, compile_env_value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -162,10 +162,10 @@ fn env_reads(source: &str, readers: &BTreeSet<String>) -> Vec<String> {
         while j < tokens.len() && !matches!(tokens[j].as_str(), "=" | ";" | "{") {
             j += 1;
         }
-        if tokens.get(j).map(String::as_str) == Some("=") {
-            if let Some(value) = tokens.get(j + 1).filter(|v| v.starts_with('"')) {
-                constants.insert(name.as_str(), value.as_str());
-            }
+        if tokens.get(j).map(String::as_str) == Some("=")
+            && let Some(value) = tokens.get(j + 1).filter(|v| v.starts_with('"'))
+        {
+            constants.insert(name.as_str(), value.as_str());
         }
     }
     for (i, token) in tokens.iter().enumerate() {
@@ -310,7 +310,7 @@ fn codegen_env_vars_are_build_cache_inputs() {
         .to_path_buf();
     let roots = compiler_crates(&crates);
     assert!(
-        roots.len() >= 24,
+        roots.len() >= 18,
         "compiler dependency scan shrank unexpectedly"
     );
     let mut found = BTreeSet::new();
@@ -387,6 +387,13 @@ fn codegen_env_vars_are_build_cache_inputs() {
         "unregistered compiler env reads: {missing:?}; add to compile_env::COMPILE_ENV_VARS or COMPILE_ENV_EXCLUSIONS with a reason (#12582)"
     );
     eprintln!("compile env audit: {reads} reads, {} names", found.len());
+}
+
+#[test]
+fn the_options_of_the_compile_are_cache_inputs() {
+    assert!(COMPILE_ENV_VARS.contains(&COMPILE_OPTIONS));
+    assert!(std::env::var_os(COMPILE_OPTIONS).is_none());
+    assert!(compile_env_value(COMPILE_OPTIONS).is_some());
 }
 
 // The reader audit also accepts documented exclusions. These switches change

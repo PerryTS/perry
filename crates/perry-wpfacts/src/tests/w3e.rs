@@ -207,3 +207,29 @@ console.log(z);
         pf.dump_text()
     );
 }
+
+/// A native file's function writes numbers into the typed array it gets and
+/// does nothing else with it: the array keeps its known length. Handed to
+/// foreign code it does not.
+#[test]
+fn an_array_native_code_writes_numbers_into_keeps_its_length() {
+    let src = r#"
+declare function nx_fill(to: Uint8Array): void;
+const bytes = new Uint8Array(8);
+nx_fill(bytes);
+const first = bytes[0];
+console.log(first);
+"#;
+    let length = |param| {
+        let externs = [("nx_fill", NativeResult::Undefined)];
+        let pf = solve_signature(src, &externs, &[param]);
+        let bindings = pf.bindings_for("main.ts").expect("module bindings");
+        let mut owners = bindings
+            .locals
+            .iter()
+            .filter_map(|(_, b)| b.indexed_owner.as_ref());
+        owners.next().and_then(|owner| owner.exact_len)
+    };
+    assert_eq!(length(crate::NativeParam::Numbers), Some(8));
+    assert_eq!(length(crate::NativeParam::Foreign), None);
+}

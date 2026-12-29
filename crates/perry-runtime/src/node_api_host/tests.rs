@@ -2,13 +2,13 @@ use super::*;
 use std::ffi::{CString, c_char, c_void};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-fn test_env() -> NapiEnv {
+pub(super) fn test_env() -> NapiEnv {
     crate::gc::ensure_gc_initialized();
     reset_env_for_test();
     current_env()
 }
 
-fn int32(env: NapiEnv, value: i32) -> NapiValue {
+pub(super) fn int32(env: NapiEnv, value: i32) -> NapiValue {
     let mut result = std::ptr::null_mut();
     assert_eq!(
         unsafe { napi_create_int32(env, value, &mut result) },
@@ -17,7 +17,7 @@ fn int32(env: NapiEnv, value: i32) -> NapiValue {
     result
 }
 
-fn read_int32(env: NapiEnv, value: NapiValue) -> i32 {
+pub(super) fn read_int32(env: NapiEnv, value: NapiValue) -> i32 {
     let mut result = 0;
     assert_eq!(
         unsafe { napi_get_value_int32(env, value, &mut result) },
@@ -655,7 +655,7 @@ fn bigint_date_symbol_and_error_helpers_use_node_api_semantics() {
     assert!(is_error);
 }
 
-unsafe extern "C" fn add_callback(env: NapiEnv, info: NapiCallbackInfo) -> NapiValue {
+pub(super) unsafe extern "C" fn add_callback(env: NapiEnv, info: NapiCallbackInfo) -> NapiValue {
     assert_eq!(
         napi_get_cb_info(
             env,
@@ -1509,7 +1509,7 @@ fn instance_data_and_cleanup_hooks_run_once_in_shutdown_order() {
             napi_add_async_cleanup_hook(
                 env,
                 Some(async_cleanup),
-                1usize as *mut c_void,
+                std::ptr::dangling_mut::<c_void>(),
                 &mut async_handle,
             )
         },
@@ -1572,7 +1572,7 @@ fn run_script_and_uv_loop_fail_explicitly() {
         NapiStatus::GenericFailure
     );
     assert!(result.is_null());
-    let mut loop_pointer = 1usize as *mut c_void;
+    let mut loop_pointer = std::ptr::dangling_mut::<c_void>();
     assert_eq!(
         unsafe { napi_get_uv_event_loop(env, &mut loop_pointer) },
         NapiStatus::GenericFailure

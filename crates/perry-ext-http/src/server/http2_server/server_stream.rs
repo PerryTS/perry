@@ -79,6 +79,10 @@ pub(crate) fn own_request(stream_handle: i64) -> Option<i64> {
 /// the transport's abort nor the stream may name them afterwards.
 pub(crate) fn detach_exchange(response: i64) {
     clear_timer(response);
+    // It answers an HTTP/1 request and has no native state to detach.
+    if crate::server::response_lean::is_lean(response) {
+        return;
+    }
     let Some((route, stream)) = response_state(response).map(|s| (s.turnloop, s.h2_stream)) else {
         return;
     };
@@ -449,7 +453,7 @@ pub(crate) fn encoding_arg(encoding: Option<f64>) -> Option<f64> {
             true => encoding,
             false => unsafe { js_util_inspect(encoding, f64::from_bits(TAG_UNDEFINED)) },
         };
-        let name = unsafe { crate::extract_string_value(name) }.unwrap_or_default();
+        let name = crate::extract_string_value(name).unwrap_or_default();
         throw_with_code(
             &format!("Unknown encoding: {name}"),
             "ERR_UNKNOWN_ENCODING",
@@ -924,10 +928,10 @@ pub(crate) fn drained(handle: i64) {
     let response = exchange_of(handle).map_or(0, |exchange| exchange.response);
     if crate::server::response::drain_ready(response) {
         emit_own(handle, "drain");
-    } else if response_state(response).is_some_and(|response| response.needs_drain) {
-        if let Some((target, id)) = turnloop_target_of_stream(handle) {
-            crate::server::turnloop_h2::stream::await_drain(target, id);
-        }
+    } else if response_state(response).is_some_and(|response| response.needs_drain)
+        && let Some((target, id)) = turnloop_target_of_stream(handle)
+    {
+        crate::server::turnloop_h2::stream::await_drain(target, id);
     }
     written(handle, response);
 }
@@ -1393,10 +1397,10 @@ pub(crate) fn late_end(response: i64, stream: i64, callback: i64) {
 pub(crate) fn set_error(handle: i64, error: Option<f64>) {
     let stream = get_handle_mut::<Http2StreamHandle>(handle);
     let exchange = stream.and_then(|stream| stream.exchange.as_mut());
-    if let (Some(exchange), Some(error)) = (exchange, error) {
-        if is_undefined(exchange.error) {
-            exchange.error = error;
-        }
+    if let (Some(exchange), Some(error)) = (exchange, error)
+        && is_undefined(exchange.error)
+    {
+        exchange.error = error;
     }
 }
 

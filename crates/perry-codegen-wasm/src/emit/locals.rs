@@ -82,11 +82,11 @@ pub(super) fn collect_expr_locals(
     if matches!(expr, Expr::Closure { .. }) {
         return;
     }
-    if let Expr::ScopedTemp { id, .. } = expr {
-        if !map.contains_key(id) {
-            map.insert(*id, offset + *count);
-            *count += 1;
-        }
+    if let Expr::ScopedTemp { id, .. } = expr
+        && !map.contains_key(id)
+    {
+        map.insert(*id, offset + *count);
+        *count += 1;
     }
     perry_hir::walker::walk_expr_children(expr, &mut |child| {
         collect_expr_locals(child, map, count, offset)
@@ -124,10 +124,8 @@ pub(super) fn collect_locals(
                 }
             }
             Stmt::Expr(expr) | Stmt::Throw(expr) => collect_expr_locals(expr, map, count, offset),
-            Stmt::Return(expr, _) => {
-                if let Some(expr) = expr {
-                    collect_expr_locals(expr, map, count, offset);
-                }
+            Stmt::Return(Some(expr), _) => {
+                collect_expr_locals(expr, map, count, offset);
             }
             Stmt::If {
                 condition,
@@ -169,11 +167,11 @@ pub(super) fn collect_locals(
             } => {
                 collect_locals(body, map, count, offset);
                 if let Some(catch) = catch {
-                    if let Some((id, _)) = &catch.param {
-                        if !map.contains_key(id) {
-                            map.insert(*id, offset + *count);
-                            *count += 1;
-                        }
+                    if let Some((id, _)) = &catch.param
+                        && !map.contains_key(id)
+                    {
+                        map.insert(*id, offset + *count);
+                        *count += 1;
                     }
                     collect_locals(&catch.body, map, count, offset);
                 }
@@ -248,10 +246,10 @@ pub(super) fn module_exports_name(m: &perry_hir::ir::Module, name: &str) -> bool
     for e in &m.exports {
         match e {
             perry_hir::ir::Export::Named { exported, .. }
-            | perry_hir::ir::Export::ReExport { exported, .. } => {
-                if exported == name {
-                    return true;
-                }
+            | perry_hir::ir::Export::ReExport { exported, .. }
+                if exported == name =>
+            {
+                return true;
             }
             _ => {}
         }
@@ -282,14 +280,14 @@ pub(super) fn collect_exported_names(
                 out.insert(exported.clone());
             }
             perry_hir::ir::Export::ExportAll { source } => {
-                if let Some(si) = resolve_module_idx_by_source(modules, source) {
-                    if si != mod_idx {
-                        // `export *` passes on every name but `default`.
-                        let mut star = std::collections::BTreeSet::new();
-                        collect_exported_names(modules, si, depth - 1, &mut star);
-                        star.remove("default");
-                        out.extend(star);
-                    }
+                if let Some(si) = resolve_module_idx_by_source(modules, source)
+                    && si != mod_idx
+                {
+                    // `export *` passes on every name but `default`.
+                    let mut star = std::collections::BTreeSet::new();
+                    collect_exported_names(modules, si, depth - 1, &mut star);
+                    star.remove("default");
+                    out.extend(star);
                 }
             }
             // `export * as ns from "..."` binds the whole namespace under one
@@ -351,23 +349,19 @@ pub(super) fn resolve_export_to_let(
                             imported,
                             local: il,
                         } = spec
+                            && il == local
+                            && let Some(si) =
+                                resolve_source_module_idx(modules, import, name_to_idx)
+                            && let Some(g) = resolve_export_to_let(
+                                modules,
+                                src_let_names,
+                                name_to_idx,
+                                si,
+                                imported,
+                                depth - 1,
+                            )
                         {
-                            if il == local {
-                                if let Some(si) =
-                                    resolve_source_module_idx(modules, import, name_to_idx)
-                                {
-                                    if let Some(g) = resolve_export_to_let(
-                                        modules,
-                                        src_let_names,
-                                        name_to_idx,
-                                        si,
-                                        imported,
-                                        depth - 1,
-                                    ) {
-                                        return Some(g);
-                                    }
-                                }
-                            }
+                            return Some(g);
                         }
                     }
                 }
@@ -377,17 +371,17 @@ pub(super) fn resolve_export_to_let(
                 imported,
                 exported,
             } if exported == name => {
-                if let Some(si) = resolve_module_idx_by_source(modules, source) {
-                    if let Some(g) = resolve_export_to_let(
+                if let Some(si) = resolve_module_idx_by_source(modules, source)
+                    && let Some(g) = resolve_export_to_let(
                         modules,
                         src_let_names,
                         name_to_idx,
                         si,
                         imported,
                         depth - 1,
-                    ) {
-                        return Some(g);
-                    }
+                    )
+                {
+                    return Some(g);
                 }
             }
             _ => {}
@@ -395,21 +389,13 @@ pub(super) fn resolve_export_to_let(
     }
     // Star re-exports: the name isn't listed, try every `export * from`.
     for export in &m.exports {
-        if let perry_hir::ir::Export::ExportAll { source } = export {
-            if let Some(si) = resolve_module_idx_by_source(modules, source) {
-                if si != mod_idx {
-                    if let Some(g) = resolve_export_to_let(
-                        modules,
-                        src_let_names,
-                        name_to_idx,
-                        si,
-                        name,
-                        depth - 1,
-                    ) {
-                        return Some(g);
-                    }
-                }
-            }
+        if let perry_hir::ir::Export::ExportAll { source } = export
+            && let Some(si) = resolve_module_idx_by_source(modules, source)
+            && si != mod_idx
+            && let Some(g) =
+                resolve_export_to_let(modules, src_let_names, name_to_idx, si, name, depth - 1)
+        {
+            return Some(g);
         }
     }
     // Fall-through: an export registered out-of-band (e.g. an exported
@@ -442,20 +428,20 @@ pub(super) fn resolve_export_to_func(
     let m = &modules[mod_idx].1;
     let find_local_fn = |local: &str| -> Option<u32> {
         for f in &m.functions {
-            if f.name == local {
-                if let Some(&idx) = module_func_maps[mod_idx].get(&f.id) {
-                    return Some(idx);
-                }
+            if f.name == local
+                && let Some(&idx) = module_func_maps[mod_idx].get(&f.id)
+            {
+                return Some(idx);
             }
         }
         None
     };
     // exported_functions is the authoritative `export function foo` list.
     for (exp_name, fid) in &m.exported_functions {
-        if exp_name == name {
-            if let Some(&idx) = module_func_maps[mod_idx].get(fid) {
-                return Some(idx);
-            }
+        if exp_name == name
+            && let Some(&idx) = module_func_maps[mod_idx].get(fid)
+        {
+            return Some(idx);
         }
     }
     for export in &m.exports {
@@ -473,23 +459,19 @@ pub(super) fn resolve_export_to_func(
                             imported,
                             local: il,
                         } = spec
+                            && il == local
+                            && let Some(si) =
+                                resolve_source_module_idx(modules, import, name_to_idx)
+                            && let Some(idx) = resolve_export_to_func(
+                                modules,
+                                module_func_maps,
+                                name_to_idx,
+                                si,
+                                imported,
+                                depth - 1,
+                            )
                         {
-                            if il == local {
-                                if let Some(si) =
-                                    resolve_source_module_idx(modules, import, name_to_idx)
-                                {
-                                    if let Some(idx) = resolve_export_to_func(
-                                        modules,
-                                        module_func_maps,
-                                        name_to_idx,
-                                        si,
-                                        imported,
-                                        depth - 1,
-                                    ) {
-                                        return Some(idx);
-                                    }
-                                }
-                            }
+                            return Some(idx);
                         }
                     }
                 }
@@ -499,38 +481,30 @@ pub(super) fn resolve_export_to_func(
                 imported,
                 exported,
             } if exported == name => {
-                if let Some(si) = resolve_module_idx_by_source(modules, source) {
-                    if let Some(idx) = resolve_export_to_func(
+                if let Some(si) = resolve_module_idx_by_source(modules, source)
+                    && let Some(idx) = resolve_export_to_func(
                         modules,
                         module_func_maps,
                         name_to_idx,
                         si,
                         imported,
                         depth - 1,
-                    ) {
-                        return Some(idx);
-                    }
+                    )
+                {
+                    return Some(idx);
                 }
             }
             _ => {}
         }
     }
     for export in &m.exports {
-        if let perry_hir::ir::Export::ExportAll { source } = export {
-            if let Some(si) = resolve_module_idx_by_source(modules, source) {
-                if si != mod_idx {
-                    if let Some(idx) = resolve_export_to_func(
-                        modules,
-                        module_func_maps,
-                        name_to_idx,
-                        si,
-                        name,
-                        depth - 1,
-                    ) {
-                        return Some(idx);
-                    }
-                }
-            }
+        if let perry_hir::ir::Export::ExportAll { source } = export
+            && let Some(si) = resolve_module_idx_by_source(modules, source)
+            && si != mod_idx
+            && let Some(idx) =
+                resolve_export_to_func(modules, module_func_maps, name_to_idx, si, name, depth - 1)
+        {
+            return Some(idx);
         }
     }
     // Fall-through: an out-of-band exported function keeps its name — but

@@ -136,10 +136,10 @@ pub(crate) fn is_external_owner(owner: usize) -> bool {
 
 fn enqueue_metadata_finalizers(mut metadata: ObjectMetadata) {
     let mut callbacks = Vec::new();
-    if let Some(wrap) = metadata.wrap.take() {
-        if let Some(finalizer) = wrap.finalizer {
-            callbacks.push(finalizer);
-        }
+    if let Some(wrap) = metadata.wrap.take()
+        && let Some(finalizer) = wrap.finalizer
+    {
+        callbacks.push(finalizer);
     }
     if let Some(finalizer) = metadata.external_finalizer.take() {
         callbacks.push(finalizer);
@@ -262,9 +262,6 @@ pub unsafe extern "C" fn napi_remove_wrap(
     object: NapiValue,
     result: *mut *mut c_void,
 ) -> NapiStatus {
-    if result.is_null() {
-        return set_status(env, NapiStatus::InvalidArg, "result must not be null");
-    }
     let owner = match object_owner(env, object) {
         Ok(owner) => owner,
         Err(status) => return set_status(env, status, "value must be an object"),
@@ -273,7 +270,9 @@ pub unsafe extern "C" fn napi_remove_wrap(
     let Some(wrap) = wrap else {
         return set_status(env, NapiStatus::InvalidArg, "object is not wrapped");
     };
-    *result = wrap.data as *mut c_void;
+    if !result.is_null() {
+        *result = wrap.data as *mut c_void;
+    }
     ok(env)
 }
 

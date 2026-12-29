@@ -1,0 +1,1 @@
+**fix(codegen):** the field initializers of a root class run once when a derived constructor runs its parent's constructor in place and that one calls `super()` itself. This includes a root class without a constructor that extends a builtin such as `Error` or a mixin. They ran twice, and a private field threw `Cannot initialize #p twice`.

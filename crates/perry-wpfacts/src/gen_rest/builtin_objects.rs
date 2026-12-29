@@ -232,7 +232,16 @@ impl<'a> Gen<'a> {
                         );
                     }
                 }
-                on
+                // Rule R-REFLECT-DEFINE-BOOL: `Object.defineProperty`
+                // returns its target (ECMA-262 20.1.2.4 step 6);
+                // `Reflect.defineProperty` returns the Boolean of
+                // [[DefineOwnProperty]] (28.1.3 step 4), never the target.
+                match e {
+                    Expr::ReflectDefineProperty { .. } if !self.m.reflect_define_sabotage => {
+                        self.prim_node(prim::BOOL)
+                    }
+                    _ => on,
+                }
             }
             Expr::ObjectDefineProperties(o, props) => {
                 let on = self.expr(fx, o);
@@ -667,10 +676,11 @@ impl<'a> Gen<'a> {
                     }
                     // The birth input is `size`, the first operand
                     // (`fill` and `encoding` only fill the bytes).
-                    if owner && i == 0 {
-                        if let TokKind::Obj(tm, _) = self.m.toks[t as usize] {
-                            self.m.ta_birth_input.insert(tm, v);
-                        }
+                    if owner
+                        && i == 0
+                        && let TokKind::Obj(tm, _) = self.m.toks[t as usize]
+                    {
+                        self.m.ta_birth_input.insert(tm, v);
                     }
                     let r = self.m.reason("typed-array source");
                     let ext = self.sync_region();
@@ -777,21 +787,20 @@ impl<'a> Gen<'a> {
                 // The fixed resume boundary writes the public next value
                 // into the step record's third capture before entering its
                 // body. Lowering therefore omits the corresponding body store.
-                if *fixed_state {
-                    if let Expr::Closure {
+                if *fixed_state
+                    && let Expr::Closure {
                         params, captures, ..
                     } = &**obj
-                    {
-                        let value = if params.len() == 1 {
-                            params.first()
-                        } else {
-                            params.get(1)
-                        };
-                        if let (Some(value), Some(&sent)) = (value, captures.get(2)) {
-                            let value = self.local(mi, value.id);
-                            let sent = self.local(mi, sent);
-                            self.m.edge(value, sent);
-                        }
+                {
+                    let value = if params.len() == 1 {
+                        params.first()
+                    } else {
+                        params.get(1)
+                    };
+                    if let (Some(value), Some(&sent)) = (value, captures.get(2)) {
+                        let value = self.local(mi, value.id);
+                        let sent = self.local(mi, sent);
+                        self.m.edge(value, sent);
                     }
                 }
                 // The generator object is its step closure. Its [[Prototype]]

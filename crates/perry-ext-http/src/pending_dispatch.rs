@@ -10,7 +10,7 @@ unsafe extern "C" {
 /// in the shared queue until selected so re-entrant event-loop pumps can make
 /// progress on later response chunks (#5783).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_http_process_pending() -> i32 {
+pub extern "C" fn js_http_process_pending() -> i32 {
     unsafe {
         let owner = perry_ffi::agent_post::current_agent();
         let mut count = 0i32;

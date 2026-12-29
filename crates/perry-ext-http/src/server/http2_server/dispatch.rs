@@ -87,10 +87,10 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_method(
             }
             "ref" | "unref" => undef,
             "setLocalWindowSize" => {
-                if let Some(window_size) = args.first().and_then(|v| numeric_value(*v)) {
-                    if let Some(session) = get_handle_mut::<Http2SessionHandle>(handle) {
-                        session.local_window_size = window_size as i64;
-                    }
+                if let Some(window_size) = args.first().and_then(|v| numeric_value(*v))
+                    && let Some(session) = get_handle_mut::<Http2SessionHandle>(handle)
+                {
+                    session.local_window_size = window_size as i64;
                 }
                 undef
             }
@@ -296,10 +296,10 @@ pub extern "C" fn js_node_http2_server_address_json(handle: i64) -> *mut StringH
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http2_server_close(handle: i64, callback: i64) {
     // Stop accepting first: `'close'` follows the last session's close.
-    crate::server::server::close_server(handle, callback);
+    crate::server::http_server::close_server(handle, callback);
     mark_server_sessions_closed(handle);
     // `allowHTTP1` connections carry no session.
-    crate::server::server::signal_connections_close(handle, true);
+    crate::server::http_server::signal_connections_close(handle, true);
 }
 
 /// `http2SecureServer.on(event, cb)`.

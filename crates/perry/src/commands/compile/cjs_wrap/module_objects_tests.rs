@@ -98,12 +98,8 @@ const A: &str = "const b = require('./b.js');\nconst c = require('./c.js');\ncon
 #[test]
 fn the_wrappers_own_reads_are_proven_one_load_sites() {
     let (dir, names, pf) = solve(&[("b.js", B), ("c.js", C), ("a.js", A)]);
-    let root = dir
-        .path()
-        .canonicalize()
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
+    let root =
+        perry_hir::source_remap::baked_path_of(&dir.path().canonicalize().unwrap()).into_owned();
     let dump = pf.dump_text();
     let support = support_index(&pf);
     let wrapped = |s: &perry_wpfacts::SiteFacts| s.module != support;
@@ -448,18 +444,19 @@ fn matching_brace(text: &str, open: usize) -> usize {
 /// The `require.cache` reads of `pf` in the wrapped modules, by the file
 /// name their key ends with, and whether each is proven.
 fn cache_reads(dir: &tempfile::TempDir, pf: &ProgramFacts) -> Vec<(String, bool)> {
-    let root = dir
-        .path()
-        .canonicalize()
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
+    let root =
+        perry_hir::source_remap::baked_path_of(&dir.path().canonicalize().unwrap()).into_owned();
     let support = support_index(pf);
     pf.sites
         .iter()
         .filter(|s| s.module != support && s.key.starts_with(&root) && !s.access.is_store())
         .map(|s| {
-            let name = s.key.rsplit('/').next().unwrap_or_default().to_string();
+            let name = s
+                .key
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or_default()
+                .to_string();
             (name, proven(&s.verdict))
         })
         .collect()

@@ -51,13 +51,12 @@ pub fn set_size(handle: i64, width: f64, height: f64) {
                     let w = width as i32;
                     let h = height as i32;
                     // Load a scaled Pixbuf so the Picture renders at the exact size
-                    if let Some(path) = path {
-                        if let Ok(pixbuf) =
+                    if let Some(path) = path
+                        && let Ok(pixbuf) =
                             gtk4::gdk_pixbuf::Pixbuf::from_file_at_scale(path, w, h, true)
-                        {
-                            let texture = gtk4::gdk::Texture::for_pixbuf(&pixbuf);
-                            picture.set_paintable(Some(&texture));
-                        }
+                    {
+                        let texture = gtk4::gdk::Texture::for_pixbuf(&pixbuf);
+                        picture.set_paintable(Some(&texture));
                     }
                     picture.set_size_request(w, h);
                     picture.set_halign(gtk4::Align::Start);

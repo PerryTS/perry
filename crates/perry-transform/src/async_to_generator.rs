@@ -282,8 +282,8 @@ fn rewrite_async_closures_in_expr(
     } else {
         false
     };
-    if should_rewrite {
-        if let Expr::Closure {
+    if should_rewrite
+        && let Expr::Closure {
             func_id,
             params,
             body,
@@ -297,57 +297,56 @@ fn rewrite_async_closures_in_expr(
             byte_offset,
             ..
         } = expr
-        {
-            // Step A: descend into the body first to handle nested async
-            // closures bottom-up. After that, the body has no nested async
-            // closures-with-awaits remaining (they've been turned into
-            // state-machine bodies returning Promises).
-            rewrite_async_closures_in_stmts(body, work, next_local_id, next_func_id);
+    {
+        // Step A: descend into the body first to handle nested async
+        // closures bottom-up. After that, the body has no nested async
+        // closures-with-awaits remaining (they've been turned into
+        // state-machine bodies returning Promises).
+        rewrite_async_closures_in_stmts(body, work, next_local_id, next_func_id);
 
-            // Step B: hoist + await→yield over THIS closure's body.
-            hoist_awaits_in_stmts(body, next_local_id);
-            let mut had_await = false;
-            rewrite_stmts(body, &mut had_await);
-            if had_await {
-                let owned_body = std::mem::take(body);
-                let owned_params = params.clone();
-                let owned_captures = captures.clone();
-                let owned_mutable_captures = mutable_captures.clone();
-                // Issue #1021 follow-up: propagate `captures_this` +
-                // `enclosing_class` through to the synthesized state-machine
-                // helpers so `Expr::This` references in the original body
-                // (which end up inlined inside the step closure) still
-                // resolve to the outer scope's receiver. Without this, an
-                // async arrow inside a class method that uses both `this`
-                // AND `await` silently halts (the step closure has
-                // captures_this=false and Expr::This doesn't lower).
-                let owned_captures_this = *captures_this;
-                let owned_captures_new_target = *captures_new_target;
-                let owned_enclosing_class = enclosing_class.clone();
-                let synth_id = *next_func_id;
-                crate::native_function_provenance::derive(
-                    perry_hir::NativeFunctionTransform::Async,
-                    *func_id,
-                    synth_id,
-                );
-                let new_body = crate::generator::transform_plain_async_closure_body(
-                    owned_body,
-                    &owned_params,
-                    &owned_captures,
-                    &owned_mutable_captures,
-                    owned_captures_this,
-                    owned_captures_new_target,
-                    owned_enclosing_class,
-                    *is_strict,
-                    next_local_id,
-                    next_func_id,
-                    *byte_offset,
-                );
-                *body = new_body;
-                *is_async = false;
-            }
-            return;
+        // Step B: hoist + await→yield over THIS closure's body.
+        hoist_awaits_in_stmts(body, next_local_id);
+        let mut had_await = false;
+        rewrite_stmts(body, &mut had_await);
+        if had_await {
+            let owned_body = std::mem::take(body);
+            let owned_params = params.clone();
+            let owned_captures = captures.clone();
+            let owned_mutable_captures = mutable_captures.clone();
+            // Issue #1021 follow-up: propagate `captures_this` +
+            // `enclosing_class` through to the synthesized state-machine
+            // helpers so `Expr::This` references in the original body
+            // (which end up inlined inside the step closure) still
+            // resolve to the outer scope's receiver. Without this, an
+            // async arrow inside a class method that uses both `this`
+            // AND `await` silently halts (the step closure has
+            // captures_this=false and Expr::This doesn't lower).
+            let owned_captures_this = *captures_this;
+            let owned_captures_new_target = *captures_new_target;
+            let owned_enclosing_class = enclosing_class.clone();
+            let synth_id = *next_func_id;
+            crate::native_function_provenance::derive(
+                perry_hir::NativeFunctionTransform::Async,
+                *func_id,
+                synth_id,
+            );
+            let new_body = crate::generator::transform_plain_async_closure_body(
+                owned_body,
+                &owned_params,
+                &owned_captures,
+                &owned_mutable_captures,
+                owned_captures_this,
+                owned_captures_new_target,
+                owned_enclosing_class,
+                *is_strict,
+                next_local_id,
+                next_func_id,
+                *byte_offset,
+            );
+            *body = new_body;
+            *is_async = false;
         }
+        return;
     }
     // Otherwise descend into children. NOTE: `walk_expr_children_mut` visits a
     // Closure's PARAM DEFAULTS only, NOT its body — so for a NON-matching
@@ -514,8 +513,8 @@ fn hoist_awaits_in_stmt(mut stmt: Stmt, next_id: &mut LocalId, hoisted: &mut Vec
             update,
             body,
         } => {
-            let cond_awaits = condition.as_ref().is_some_and(|c| expr_contains_await(c));
-            let upd_awaits = update.as_ref().is_some_and(|u| expr_contains_await(u));
+            let cond_awaits = condition.as_ref().is_some_and(expr_contains_await);
+            let upd_awaits = update.as_ref().is_some_and(expr_contains_await);
             // A continue inside try{..}finally{..} is an abrupt completion:
             // the finally must run BEFORE the update (and can override it).
             // prefix_loop_continues would insert the update before the
@@ -1321,10 +1320,10 @@ fn strip_in_expr(expr: &mut Expr, non_promise: &HashSet<LocalId>) {
         return;
     }
     perry_hir::walker::walk_expr_children_mut(expr, &mut |c| strip_in_expr(c, non_promise));
-    if let Expr::Await(inner, _) = expr {
-        if let Some(stripped) = try_strip_promise_resolve(inner, non_promise) {
-            **inner = stripped;
-        }
+    if let Expr::Await(inner, _) = expr
+        && let Some(stripped) = try_strip_promise_resolve(inner, non_promise)
+    {
+        **inner = stripped;
     }
 }
 

@@ -306,10 +306,8 @@ pub(super) fn start_on_socket(owner: f64, outbound: Outbound) -> Result<(), Stri
     let dialed = net::record_get(net::state(socket.value()), PARSER_EDGE).to_bits()
         != JsValue::UNDEFINED.bits();
     if program || !dialed {
-        if program {
-            if let Some(req) = perry_ffi::get_handle_mut::<ClientRequestHandle>(request) {
-                req.connection = crate::agent::Connection::Started;
-            }
+        if program && let Some(req) = perry_ffi::get_handle_mut::<ClientRequestHandle>(request) {
+            req.connection = crate::agent::Connection::Started;
         }
         if destroyed(&socket) {
             match close_error(&socket) {
@@ -394,10 +392,10 @@ pub(super) fn start_on_socket(owner: f64, outbound: Outbound) -> Result<(), Stri
     if !program {
         remember_capability(request, &socket);
     }
-    if let Some(ms) = timeout {
-        if with_conn(&socket, |conn| conn.request() == Some(request)).unwrap_or(false) {
-            net::deadline_arm(socket.value(), ms);
-        }
+    if let Some(ms) = timeout
+        && with_conn(&socket, |conn| conn.request() == Some(request)).unwrap_or(false)
+    {
+        net::deadline_arm(socket.value(), ms);
     }
     Ok(())
 }
@@ -625,6 +623,7 @@ fn run(socket: &RootedSocket, effects: Vec<Effect>) {
                 }
                 dispose_parser(socket);
                 detach_http_errors(socket);
+                crate::socket_handover::hold(socket.value());
                 #[cfg(test)]
                 let head = if std::env::var("PERRY_NET_A_CLIENT_SABOTAGE").as_deref() == Ok("head")
                 {
@@ -666,7 +665,7 @@ unsafe fn fail_request_on(owner: f64, error: Option<f64>) {
     let owner = scope.root_nanbox(owner);
     let error = error.map(|error| scope.root_nanbox(error));
     if crate::agent::pool::request_on(owner.get()) != 0 {
-        unsafe { crate::js_http_process_pending() };
+        crate::js_http_process_pending();
     }
     let request = crate::agent::pool::request_on(owner.get());
     if request == 0 {

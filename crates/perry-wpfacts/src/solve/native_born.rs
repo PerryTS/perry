@@ -163,6 +163,7 @@ impl Model {
             site: 0,
             region,
             fwd_of: None,
+            own_to: None,
         });
         self.foreign_cbs.insert((origin, t), cb);
         self.foreign_cb_origin.insert(cb, origin);
@@ -200,13 +201,13 @@ impl Model {
     /// callee is its site's token): native code runs. Arguments, spread and
     /// receiver are handed to it; the result and the throw are native-born.
     pub(crate) fn foreign_call(&mut self, call: CallId, t: Tok, this_tok: Option<Tok>) {
-        if let Some(x) = this_tok {
-            if self.bind_done.insert((call, t, x)) {
-                let r = self.foreign_hand_reason();
-                self.escape(x, r);
-                let held = self.foreign_held_node();
-                self.add_tok(held, x);
-            }
+        if let Some(x) = this_tok
+            && self.bind_done.insert((call, t, x))
+        {
+            let r = self.foreign_hand_reason();
+            self.escape(x, r);
+            let held = self.foreign_held_node();
+            self.add_tok(held, x);
         }
         if !self.bind_done.insert((call, t, u32::MAX - 7)) {
             return;
@@ -226,10 +227,10 @@ impl Model {
             self.hand_to_foreign(a);
             self.cons(a, Cons::Call { call: cb });
         }
-        if this_tok.is_none() {
-            if let ThisArg::Node(n) = self.calls[call as usize].this {
-                self.hand_to_foreign(n);
-            }
+        if this_tok.is_none()
+            && let ThisArg::Node(n) = self.calls[call as usize].this
+        {
+            self.hand_to_foreign(n);
         }
         let ret = self.calls[call as usize].ret;
         let region = self.calls[call as usize].region;
@@ -259,10 +260,8 @@ impl Model {
                 let a = self.calls[call as usize].spread[i];
                 self.hand_to_foreign(a);
             }
-            if sink_this {
-                if let ThisArg::Node(n) = self.calls[call as usize].this {
-                    self.hand_to_foreign(n);
-                }
+            if sink_this && let ThisArg::Node(n) = self.calls[call as usize].this {
+                self.hand_to_foreign(n);
             }
         }
     }
@@ -281,7 +280,7 @@ impl Model {
     /// Rules that carry a value without asking its kind run
     /// as for any token. Every other rule has no model for a native-born
     /// operand: the node holds the unknown value from then on, named by
-    /// the rule (a seed `PERRY_FACTS_STOP_AT_UNKNOWN` reports).
+    /// the rule (a seed `--facts-stop-at` reports).
     pub(crate) fn native_value_apply(&mut self, n: NodeId, c: &Cons, t: Tok) {
         match *c {
             Cons::Load { key, dst, .. } | Cons::ExportsLoad { key, dst, .. } => {
@@ -332,6 +331,8 @@ impl Model {
             // that holds any token has no Number interval
             // (`Model::range_input`), so the result is every Number.
             Cons::Range { .. } => self.native_value_carried(n, c, t),
+            // The value is in both operands: it passes as itself.
+            Cons::Meet { .. } => self.native_value_carried(n, c, t),
             // `+` and the arithmetic operators ask an object operand no
             // kind: after ToPrimitive it is a String or a numeric value
             // (ECMA-262 13.15.3 ApplyStringOrNumericBinaryOperator). The

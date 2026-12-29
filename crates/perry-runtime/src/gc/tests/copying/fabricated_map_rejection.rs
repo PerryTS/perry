@@ -153,7 +153,7 @@ fn test_classify_arena_rejects_interior_pointer_as_map() {
     let map_ptr = crate::map::js_map_alloc(4) as *mut u8;
     assert!(!map_ptr.is_null(), "Map allocation must succeed");
 
-    let map_header = unsafe { (map_ptr as *mut u8).sub(GC_HEADER_SIZE) as *mut GcHeader };
+    let map_header = unsafe { map_ptr.sub(GC_HEADER_SIZE) as *mut GcHeader };
     let map_total = unsafe { (*map_header).size as usize };
     assert_eq!(
         map_total, MAP_FIXED_TOTAL,

@@ -156,6 +156,7 @@ mod method_registry;
 mod method_trampolines;
 mod module_globals_emit;
 pub(crate) use module_globals_emit::module_global_runtime_type;
+pub use module_globals_emit::thread_refused_variables;
 pub(crate) mod namespace_value_getters;
 mod native_browser_entry;
 mod native_class_image;
@@ -525,14 +526,14 @@ fn lower_module(
     // call-dispatch throw path, but only under `--debug-symbols` (which sets
     // `opts.debug_locations` + `opts.module_source`). Off by default — no
     // source clone, no per-call emission.
-    if opts.debug_locations {
-        if let Some(src) = opts.module_source.clone() {
-            strings.set_debug_location_ctx(Some((hir.name.clone(), src)));
-            // #5247 (CJS-wrap coordinate skew): `src` is the WRAPPED source for
-            // a CommonJS module; subtract the wrapper-prefix line count when
-            // resolving offsets so the rendered line is in original coordinates.
-            strings.set_debug_source_line_offset(opts.debug_source_line_offset);
-        }
+    if opts.debug_locations
+        && let Some(src) = opts.module_source.clone()
+    {
+        strings.set_debug_location_ctx(Some((hir.name.clone(), src)));
+        // #5247 (CJS-wrap coordinate skew): `src` is the WRAPPED source for
+        // a CommonJS module; subtract the wrapper-prefix line count when
+        // resolving offsets so the rendered line is in original coordinates.
+        strings.set_debug_source_line_offset(opts.debug_source_line_offset);
     }
 
     // Class lookup table for `Expr::New`. Indexed by class name —
@@ -1186,6 +1187,7 @@ fn lower_module(
                         has_instance_fields: ic.has_instance_fields,
                         has_rest: ic.constructor_has_rest,
                         has_synthetic_arguments: ic.constructor_has_synthetic_arguments,
+                        reads_new_target: ic.constructor_reads_new_target,
                     },
                 )
             })
@@ -1426,7 +1428,7 @@ fn lower_module(
         namespace_adopts_cjs_exports: opts.namespace_adopts_cjs_exports,
     };
 
-    if thread_guard::enabled(thread_agents, opts.program_has_worker, &triple) {
+    if thread_guard::enabled(thread_agents, &triple) {
         let executable =
             crate::expr::agent_ptr::program_tls_is_local_exec(&triple, &opts.output_type);
         thread_guard::install(&mut llmod, executable);
@@ -1434,6 +1436,9 @@ fn lower_module(
             let what = "a file-level variable of an imported module";
             llmod.guard_slot(slot, what, thread_guard::ReadGuard::Heap);
         }
+        let namespaces = cross_module.dynamic_import_path_to_prefix.values();
+        let namespaces = namespaces.chain(cross_module.namespace_source_prefixes.values());
+        deferred_namespace::guard_slots(&mut llmod, &module_prefix, namespaces);
     }
     cross_module.string_accumulator_locals = crate::collectors::string_accumulator_locals(hir);
     let module_globals_emit::ModuleGlobals {
@@ -1446,6 +1451,7 @@ fn lower_module(
         &mut llmod,
         hir,
         &opts.imported_classes,
+        &class_ids,
         &cross_module.compile_time_constants,
         &module_prefix,
         &cjs_property_exports,
@@ -1633,8 +1639,7 @@ fn lower_module(
         &closures,
         &module_boxed_vars,
         &cross_module.scope_map,
-        crate::layout_desc::layouts_enabled(permanent_image, &triple)
-            && crate::target_layout::inline_births_admitted(&triple),
+        permanent_image && crate::target_layout::inline_births_admitted(&triple),
     );
     if collect_births {
         crate::layout_desc::emit_module_layouts(
@@ -1910,7 +1915,7 @@ fn lower_module(
             };
             // Publish the exported spelling through the same constructor used
             // by importers. The function registry owns the local body symbol.
-            let alias_sym = crate::symbol_names::function(&module_prefix, &exported_name);
+            let alias_sym = crate::symbol_names::function(&module_prefix, exported_name);
             let target_sym = match func_names.get(func_id) {
                 Some(s) => s.clone(),
                 None => continue,
@@ -2066,6 +2071,9 @@ fn lower_module(
 
     reclaimed_functions = llmod.function_count();
 
+    if llmod.has_thread_guards() {
+        thread_guard::emit_walker(&mut llmod, &module_prefix);
+    }
     // The graph's first prefix owns its only preparation callback. All launch
     // sites reference that symbol, including launches in other modules. With
     // no graph, only a local launcher emits a local-only callback. Neither path
@@ -2103,6 +2111,9 @@ fn lower_module(
             blk.call_void(&format!("__perry_prepare_agent_strings_{}", prefix), &[]);
         }
         blk.ret_void();
+        if llmod.has_thread_guards() {
+            thread_guard::emit_program_walker(&mut llmod, &module_prefix, &prefixes);
+        }
     }
 
     // One `JsFunctionInfo` per body a function object runs (`crate::fn_info`),

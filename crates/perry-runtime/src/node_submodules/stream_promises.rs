@@ -122,9 +122,12 @@ extern "C" fn stream_promises_abort_listener(
 ) -> f64 {
     let promise_value = js_closure_get_capture_f64(closure, 0);
     let signal = js_closure_get_capture_f64(closure, 1);
-    let promise =
-        crate::value::js_nanbox_get_pointer(promise_value) as *mut crate::promise::Promise;
-    crate::promise::js_promise_reject(promise, signal_reason(signal));
+    // The birth of the error can collect.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let promise = scope.root_nanbox_f64(promise_value);
+    let reason = signal_reason(signal);
+    let promise = crate::value::js_nanbox_get_pointer(promise.get_nanbox_f64());
+    crate::promise::js_promise_reject(promise as *mut crate::promise::Promise, reason);
     undefined_value()
 }
 
@@ -190,7 +193,7 @@ fn write_chunks_to_destination(
     chunks: &crate::gc::RuntimeHandle<'_>,
 ) {
     let undef = undefined_value();
-    let len = chunks.with_const_ptr(|array| crate::array::js_array_length(array));
+    let len = chunks.with_const_ptr(crate::array::js_array_length);
     for i in 0..len {
         let _ = invoke_destination_method(destination, b"write", || {
             let chunk = chunks.with_const_ptr(|array| crate::array::js_array_get_f64(array, i));
@@ -245,24 +248,21 @@ fn direct_stream_promises_pipeline(source: f64, destination: f64, options: f64) 
     ) {
         return promise_rejected(err);
     }
-    let signal = match options_signal(options.get_nanbox_f64()) {
-        Some(value) => Some(scope.root_nanbox_f64(value)),
-        None => None,
-    };
-    if let Some(signal) = &signal {
-        if signal_aborted(signal.get_nanbox_f64()) {
-            return promise_rejected(signal_reason(signal.get_nanbox_f64()));
-        }
+    let signal = options_signal(options.get_nanbox_f64()).map(|value| scope.root_nanbox_f64(value));
+    if let Some(signal) = &signal
+        && signal_aborted(signal.get_nanbox_f64())
+    {
+        return promise_rejected(signal_reason(signal.get_nanbox_f64()));
     }
 
     match crate::node_stream::js_node_stream_readable_chunks_result(&scope, &source) {
         Err(err) => promise_rejected(err),
         Ok(Some(chunks)) => {
             write_chunks_to_destination(&destination, &chunks);
-            if let Some(signal) = &signal {
-                if signal_aborted(signal.get_nanbox_f64()) {
-                    return promise_rejected(signal_reason(signal.get_nanbox_f64()));
-                }
+            if let Some(signal) = &signal
+                && signal_aborted(signal.get_nanbox_f64())
+            {
+                return promise_rejected(signal_reason(signal.get_nanbox_f64()));
             }
             promise_undefined()
         }

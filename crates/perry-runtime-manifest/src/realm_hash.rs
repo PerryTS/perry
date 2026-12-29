@@ -57,10 +57,10 @@ fn sha256(input: &[u8]) -> [u8; 32] {
         data.push(0);
     }
     data.extend_from_slice(&((input.len() as u64) * 8).to_be_bytes());
-    for block in data.chunks_exact(64) {
+    for block in data.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
-        for (i, word) in block.chunks_exact(4).enumerate() {
-            w[i] = u32::from_be_bytes(word.try_into().unwrap());
+        for (i, word) in block.as_chunks::<4>().0.iter().enumerate() {
+            w[i] = u32::from_be_bytes(*word);
         }
         for i in 16..64 {
             let a = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
@@ -96,7 +96,7 @@ fn sha256(input: &[u8]) -> [u8; 32] {
         }
     }
     let mut result = [0; 32];
-    for (bytes, value) in result.chunks_exact_mut(4).zip(h) {
+    for (bytes, value) in result.as_chunks_mut::<4>().0.iter_mut().zip(h) {
         bytes.copy_from_slice(&value.to_be_bytes());
     }
     result

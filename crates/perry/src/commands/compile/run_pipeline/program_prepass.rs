@@ -106,7 +106,7 @@ pub(super) fn run(
 
     // Propagate enum re-exports: when module A has `export * from "./B"`,
     // all enums exported from B should also be accessible via A's path.
-    cross_module_types::propagate_enum_reexports(&ctx, &mut exported_enums);
+    cross_module_types::propagate_enum_reexports(ctx, &mut exported_enums);
 
     // Fix imported enum references in all modules BEFORE building exported_classes
     // (exported_classes holds references into ctx.native_modules, so we need to do
@@ -160,7 +160,7 @@ pub(super) fn run(
     // dropped now, before the object-cache key hashes each module's HIR (its
     // text is part of it).
     let source_need_started = Instant::now();
-    let need = super::super::source_need::compute(&ctx, args.output_type != "executable");
+    let need = super::super::source_need::compute(ctx, args.output_type != "executable");
     let dropped_source = super::super::source_need::drop_unread_source(ctx, &need);
     let source_need_seconds = source_need_started.elapsed().as_secs_f64();
 
@@ -188,16 +188,16 @@ pub(super) fn run(
         .collect();
     super::host_surface_guard::require_host_surface(
         args.native_browser_code_type.is_some(),
-        perry_wpfacts::enabled_from_env(),
+        perry_wpfacts::enabled(),
         &host_surfaces,
     )?;
     let host = super::host_surface_guard::load(&host_surfaces, args.target.as_deref())?;
     let program_facts = super::super::program_facts::run(
         &ctx.native_modules,
-        super::super::program_facts::export_sources(&ctx),
+        super::super::program_facts::export_sources(ctx),
         // The dyn-eval interpreter is installed (E14 possible): the same
         // condition that selects `perry-runtime/dyn-eval` for the installer.
-        optimized_libs::installs_dyn_eval(&ctx),
+        optimized_libs::installs_dyn_eval(ctx),
         // A computed data-URL import (interpreted at no site of the model;
         // every other source site runs where its body runs, DECISIONS 235).
         ctx.uses_data_url_dynamic_import,
@@ -209,13 +209,13 @@ pub(super) fn run(
             .collect(),
         &ctx.cache_dir,
         activation,
-        super::super::program_facts::native_externs(&ctx.native_libraries),
+        super::super::program_facts::native_functions(ctx)?,
         // perry installs the Node-API host, the only loader of a `.node`
         // file, for a program with an approved native addon.
         !ctx.native_addons.is_empty(),
         host,
         args.target.as_deref(),
-    );
+    )?;
     ctx.analysis_out_of_memory = super::super::facts_memory::take_left_out();
     // A facts phase that claims nothing (production mode past its budget,
     // owner 2026-12-17) leaves the program as the pass off has it: the

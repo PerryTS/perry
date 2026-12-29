@@ -32,7 +32,6 @@ pub(super) struct MethodAbiRoutes {
     pub(super) pshape_tower_routable: std::collections::HashSet<(String, String)>,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn classify_method_abis(
     hir: &HirModule,
     opts: &CompileOptions,
@@ -81,7 +80,7 @@ pub(super) fn classify_method_abis(
                     class,
                     &method,
                     receiver_class_table,
-                    &module_dispatch_facts,
+                    module_dispatch_facts,
                 ) {
                     pshape_methods.insert((class.name.clone(), method.name), fact);
                 }
@@ -99,7 +98,7 @@ pub(super) fn classify_method_abis(
                 class,
                 method,
                 receiver_class_table,
-                &module_dispatch_facts,
+                module_dispatch_facts,
             ) {
                 let key = (class.name.clone(), method.name.clone());
                 // Indexed methods compose this receiver proof with their
@@ -142,7 +141,7 @@ pub(super) fn classify_method_abis(
                     if let Some(reason) = typed_abi::typed_f64_receiver_method_rejection_reason(
                         class,
                         method,
-                        &receiver_class_table,
+                        receiver_class_table,
                     ) {
                         record_typed_clone_rejection(
                             typed_clone_rejection_records,
@@ -287,7 +286,7 @@ pub(super) fn classify_method_abis(
             && !typed_f64_receiver_methods.contains_key(key)
             && !nonnegative_index_methods.contains_key(key)
     });
-    guarded_undefined_method_candidates.sort_unstable_by(|left, right| left.cmp(right));
+    guarded_undefined_method_candidates.sort_unstable();
     let guarded_undefined_method_params: std::collections::HashMap<(String, String), usize> =
         guarded_undefined_method_candidates
             .into_iter()

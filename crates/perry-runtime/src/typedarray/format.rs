@@ -27,15 +27,13 @@ pub(crate) fn format_typed_array_at_depth(ta: *const TypedArrayHeader, depth: us
     }
 }
 
-/// Format a single typed-array element. `bigint_suffix` controls whether a
-/// `BigInt64`/`BigUint64` element renders with the trailing `n` (true for the
-/// `console.log` inspect form `BigInt64Array(1) [ 5n ]`, false for `join`,
-/// which calls plain `ToString` on each element → `"5"`).
-pub(super) fn format_typed_value(kind: u8, v: f64, bigint_suffix: bool) -> String {
+/// Format a single typed-array element: as `console.log` shows it with
+/// `inspect` (`5n`, `-0`), else by the plain ToString of `join` (`5`, `0`).
+pub(super) fn format_typed_value(kind: u8, v: f64, inspect: bool) -> String {
     match kind {
         KIND_BIGINT64 => {
             let n = bigint_slot_bits(v) as i64;
-            if bigint_suffix {
+            if inspect {
                 format!("{n}n")
             } else {
                 format!("{n}")
@@ -43,7 +41,7 @@ pub(super) fn format_typed_value(kind: u8, v: f64, bigint_suffix: bool) -> Strin
         }
         KIND_BIGUINT64 => {
             let n = bigint_slot_bits(v);
-            if bigint_suffix {
+            if inspect {
                 format!("{n}n")
             } else {
                 format!("{n}")
@@ -52,7 +50,9 @@ pub(super) fn format_typed_value(kind: u8, v: f64, bigint_suffix: bool) -> Strin
         KIND_FLOAT16 | KIND_FLOAT32 | KIND_FLOAT64 => {
             // Match Node: integer-valued floats render with no decimal,
             // others render via Rust's default Debug for f64.
-            if v.is_nan() {
+            if inspect && crate::builtins::is_negative_zero(v) {
+                "-0".to_string()
+            } else if v.is_nan() {
                 "NaN".to_string()
             } else if v.is_infinite() {
                 if v > 0.0 {

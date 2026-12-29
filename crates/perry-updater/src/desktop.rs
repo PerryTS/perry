@@ -7,7 +7,7 @@
 //! (callers should gate updater code with `os.platform()` since update
 //! delivery on iOS/Android goes through the OS store anyway).
 
-use crate::core::{alloc_string, extract_str};
+use crate::core::{alloc_string, compute_sha256_hex, extract_str};
 use perry_runtime::StringHeader;
 
 // ============================================================================
@@ -21,19 +21,22 @@ use perry_runtime::StringHeader;
 /// target to replace is the AppImage file itself).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_get_exe_path() -> *mut StringHeader {
-    // AppImage detection (Linux): $APPIMAGE points at the actual file on disk.
-    if let Ok(app_image) = std::env::var("APPIMAGE") {
-        if !app_image.is_empty() {
-            return alloc_string(&app_image);
-        }
-    }
-
     let exe = match std::env::current_exe() {
         Ok(p) => p,
         Err(_) => return alloc_string(""),
     };
 
     let canonical = exe.canonicalize().unwrap_or(exe);
+    #[cfg(target_os = "linux")]
+    let canonical = without_deleted_mark(canonical);
+
+    if cfg!(target_os = "linux")
+        && let (Ok(image), Ok(mount)) = (std::env::var("APPIMAGE"), std::env::var("APPDIR"))
+        && !image.is_empty()
+        && is_inside(&canonical, &mount)
+    {
+        return alloc_string(&image);
+    }
 
     #[cfg(target_os = "macos")]
     {
@@ -48,7 +51,43 @@ pub extern "C" fn perry_updater_get_exe_path() -> *mut StringHeader {
         }
     }
 
-    alloc_string(&canonical.to_string_lossy())
+    alloc_string(&without_verbatim_prefix(&canonical.to_string_lossy()))
+}
+
+/// Linux adds the mark once another copy of the program installed an update:
+/// the path without it is the program that is there now.
+#[cfg(any(target_os = "linux", test))]
+fn without_deleted_mark(path: std::path::PathBuf) -> std::path::PathBuf {
+    match path
+        .to_str()
+        .and_then(|text| text.strip_suffix(" (deleted)"))
+    {
+        Some(plain) if !path.exists() => plain.into(),
+        _ => path,
+    }
+}
+
+/// `canonicalize` on Windows answers `\\?\C:\app.exe`, which only some programs
+/// understand. Beyond `MAX_PATH`, less the suffixes used here, it is needed.
+fn without_verbatim_prefix(path: &str) -> String {
+    let plain = match path.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(path).to_string(),
+    };
+    if cfg!(windows) && plain.len() < 200 {
+        plain
+    } else {
+        path.to_string()
+    }
+}
+
+/// Whether `exe` runs from the AppImage mounted at `mount`. Programs started by
+/// another AppImage inherit its variables, and must not replace that file.
+fn is_inside(exe: &std::path::Path, mount: &str) -> bool {
+    !mount.is_empty()
+        && std::path::Path::new(mount)
+            .canonicalize()
+            .is_ok_and(|mount| exe.starts_with(mount))
 }
 
 /// Sibling backup path: `<exe>.prev` (or `<bundle>.app.prev` on macOS).
@@ -117,15 +156,15 @@ pub extern "C" fn perry_updater_get_sentinel_path() -> *mut StringHeader {
 }
 
 fn app_id() -> String {
-    if let Ok(id) = std::env::var("PERRY_APP_ID") {
-        if !id.is_empty() {
-            return id;
-        }
+    if let Ok(id) = std::env::var("PERRY_APP_ID")
+        && !id.is_empty()
+    {
+        return id;
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(stem) = exe.file_stem() {
-            return stem.to_string_lossy().to_string();
-        }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(stem) = exe.file_stem()
+    {
+        return stem.to_string_lossy().to_string();
     }
     "perry-app".to_string()
 }
@@ -135,7 +174,8 @@ fn app_id() -> String {
 // ============================================================================
 
 /// Publish a desktop update with a completed `<target>.prev` backup first.
-/// Regular files use one POSIX rename; macOS directories use a native swap.
+/// Regular files use one rename; macOS directories use a native swap. Windows
+/// needs `replace_in_use` when a program that runs has no second name.
 /// Unsupported platforms/filesystems fail without removing the live target.
 /// This is namespace atomicity, not power-loss durability or a snapshot of
 /// concurrently modified bundles. See the updater guide for recovery states.
@@ -174,9 +214,21 @@ where
             return false;
         };
         let snapshot = prepared.0.join("snapshot");
-        if backup(&target, &snapshot).is_err()
-            || publish(snapshot.to_str().unwrap(), &prev).is_err()
-        {
+        if backup(&target, &snapshot).is_err() {
+            return false;
+        }
+        // Another copy of the program installed this version already. A backup
+        // of it would take the place of the old version.
+        if !std::path::Path::new(&staged).is_dir() {
+            let Some(new) = compute_sha256_hex(&staged) else {
+                return false;
+            };
+            if compute_sha256_hex(snapshot.to_str().unwrap()) == Some(new) {
+                let _ = remove_path(&staged);
+                return true;
+            }
+        }
+        if publish(snapshot.to_str().unwrap(), &prev).is_err() {
             return false;
         }
         // The fresh backup now holds the current live version, so a later
@@ -196,7 +248,11 @@ where
                 return false;
             };
             let permissions = metadata.permissions();
-            if std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755)).is_err() {
+            // On disk before the rename, or a power failure can leave the
+            // name of the program on an incomplete file.
+            let ready = std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))
+                .and_then(|()| std::fs::File::open(&staged)?.sync_all());
+            if ready.is_err() {
                 return false;
             }
             Some(permissions)
@@ -204,6 +260,16 @@ where
             None
         }
     };
+    // As above. Windows flushes only what is open for writing.
+    #[cfg(windows)]
+    if std::fs::OpenOptions::new()
+        .write(true)
+        .open(&staged)
+        .and_then(|file| file.sync_all())
+        .is_err()
+    {
+        return false;
+    }
     if publish(&staged, &target).is_err() {
         #[cfg(unix)]
         if let Some(permissions) = original_permissions {
@@ -219,7 +285,7 @@ where
 }
 
 /// Restore a completed backup without first removing the live target.
-/// Windows and uncertified directory protocols return 0 without mutation.
+/// Uncertified directory protocols return 0 without mutation.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_perform_rollback(target_path_val: i64) -> i64 {
     let target = match unsafe { extract_str(target_path_val) } {
@@ -246,16 +312,20 @@ where
     let marker = format!("{}.rollback", prev);
     // The marker is write-ahead intent, not proof: the swap may have
     // committed, or the process may have died between the marker write and
-    // the swap, in which case prev still holds the only good backup. Nothing
-    // distinguishes the two states, so the armed path swaps nothing and
-    // deletes nothing; the next install refreshes prev and clears the marker.
-    if std::path::Path::new(&marker).exists() {
+    // the swap, in which case prev still holds the only good backup. It names
+    // the backup, so prev being that same file means there was no swap. In
+    // every other case the armed path swaps nothing and deletes nothing; the
+    // next install refreshes prev and clears the marker.
+    let backup = file_identity(&prev);
+    if std::path::Path::new(&marker).exists()
+        && (backup.is_empty() || std::fs::read_to_string(&marker).ok() != Some(backup.clone()))
+    {
         return true;
     }
     let Ok((prev, target)) = replacement_paths(&prev, target) else {
         return false;
     };
-    if std::fs::write(&marker, b"").is_err() {
+    if std::fs::write(&marker, backup).is_err() {
         return false;
     }
     if publish(&prev, &target).is_err() {
@@ -274,6 +344,44 @@ where
         let _ = remove_path(&marker);
     }
     true
+}
+
+/// Volume and number of a file or directory. The number stays with it when it
+/// is renamed.
+fn file_id(path: &str) -> std::io::Result<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = std::fs::symlink_metadata(path)?;
+        Ok((metadata.dev(), metadata.ino()))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+        use windows_sys::Win32::Storage::FileSystem as fs;
+        let file = std::fs::OpenOptions::new()
+            .access_mode(fs::FILE_READ_ATTRIBUTES)
+            .custom_flags(fs::FILE_FLAG_BACKUP_SEMANTICS | fs::FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        // SAFETY: plain integers, for which zero is a value.
+        let mut info: fs::BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: the handle and the structure outlive the call.
+        if unsafe { fs::GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let number = u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow);
+        Ok((u64::from(info.dwVolumeSerialNumber), number))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// Empty when unknown.
+fn file_identity(path: &str) -> String {
+    file_id(path).map_or(String::new(), |(_, number)| number.to_string())
 }
 
 fn invalid_paths() -> std::io::Error {
@@ -303,8 +411,7 @@ fn checked_metadata(path: &std::path::Path) -> std::io::Result<Option<std::fs::M
 }
 
 fn replacement_paths(source: &str, target: &str) -> std::io::Result<(String, String)> {
-    // Do not probe replacement alternatives that could remove a mapped EXE.
-    if !cfg!(any(target_os = "macos", target_os = "linux")) {
+    if !cfg!(any(target_os = "macos", target_os = "linux", windows)) {
         return Err(invalid_paths());
     }
     let source = normalized_path(source)?;
@@ -319,22 +426,21 @@ fn replacement_paths(source: &str, target: &str) -> std::io::Result<(String, Str
     {
         return Err(invalid_paths());
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let parent = std::fs::metadata(target.parent().ok_or_else(invalid_paths)?)?;
-        if src.dev() != parent.dev()
-            || dst
-                .as_ref()
-                .is_some_and(|m| m.dev() != src.dev() || m.ino() == src.ino())
-        {
-            return Err(invalid_paths());
-        }
+    let parent = target.parent().and_then(|parent| parent.to_str());
+    let parent = file_id(parent.ok_or_else(invalid_paths)?)?;
+    let source = source.to_str().ok_or_else(invalid_paths)?.to_owned();
+    let target = target.to_str().ok_or_else(invalid_paths)?.to_owned();
+    let id = file_id(&source)?;
+    if id.0 != parent.0 || (dst.is_some() && !on_volume_but_not(&target, id)?) {
+        return Err(invalid_paths());
     }
-    Ok((
-        source.to_str().ok_or_else(invalid_paths)?.to_owned(),
-        target.to_str().ok_or_else(invalid_paths)?.to_owned(),
-    ))
+    Ok((source, target))
+}
+
+/// Whether `path` is another file than `id`, on the same volume.
+fn on_volume_but_not(path: &str, id: (u64, u64)) -> std::io::Result<bool> {
+    let other = file_id(path)?;
+    Ok(other.0 == id.0 && other.1 != id.1)
 }
 
 fn install_paths(staged: &str, target: &str) -> std::io::Result<(String, String, String)> {
@@ -351,15 +457,8 @@ fn install_paths(staged: &str, target: &str) -> std::io::Result<(String, String,
     {
         return Err(invalid_paths());
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if prev_meta
-            .as_ref()
-            .is_some_and(|m| m.dev() != stage_meta.dev() || m.ino() == stage_meta.ino())
-        {
-            return Err(invalid_paths());
-        }
+    if prev_meta.is_some() && !on_volume_but_not(&prev, file_id(&staged)?)? {
+        return Err(invalid_paths());
     }
     Ok((staged, target, prev))
 }
@@ -391,7 +490,15 @@ impl Drop for PreparedBackup {
 
 fn snapshot_backup(target: &str, snapshot: &std::path::Path) -> std::io::Result<()> {
     if std::path::Path::new(target).is_file() {
-        return std::fs::hard_link(target, snapshot);
+        let linked = std::fs::hard_link(target, snapshot);
+        // FAT and exFAT have no links.
+        #[cfg(windows)]
+        let linked = linked.or_else(|_| {
+            std::fs::copy(target, snapshot)?;
+            let copy = std::fs::OpenOptions::new().write(true).open(snapshot)?;
+            copy.sync_all()
+        });
+        return linked;
     }
     #[cfg(target_os = "macos")]
     {
@@ -441,7 +548,44 @@ fn publish_path(from: &str, to: &str) -> std::io::Result<()> {
         #[cfg(not(target_os = "macos"))]
         return Err(invalid_paths());
     }
-    std::fs::rename(from, to)
+    let renamed = std::fs::rename(from, to);
+    #[cfg(windows)]
+    if matches!(&renamed, Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied)
+        && std::path::Path::new(to).is_file()
+    {
+        return replace_in_use(from, to, |from, to| std::fs::hard_link(from, to));
+    }
+    renamed
+}
+
+/// Windows does not replace the only name of a program that runs. With a
+/// second name it does, in one step. Without hard links the program moves
+/// aside first, and comes back when the new one cannot take its place.
+/// What stays under the second name is deleted by a later start, in
+/// `removeLeftovers` of the TypeScript half.
+#[cfg(windows)]
+fn replace_in_use<L>(from: &str, to: &str, link: L) -> std::io::Result<()>
+where
+    L: Fn(&str, &str) -> std::io::Result<()>,
+{
+    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let aside = format!("{to}.replaced-{}-{sequence}", std::process::id());
+    if link(to, &aside).is_ok() {
+        let replaced = std::fs::rename(from, to);
+        // Refused for a program that runs, unless `to` still names it too.
+        let _ = std::fs::remove_file(&aside);
+        if replaced.is_ok() {
+            return replaced;
+        }
+    }
+    std::fs::rename(to, &aside)?;
+    if let Err(error) = std::fs::rename(from, to) {
+        std::fs::rename(&aside, to)?;
+        return Err(error);
+    }
+    let _ = std::fs::remove_file(&aside);
+    Ok(())
 }
 
 fn remove_path(p: &str) -> std::io::Result<()> {
@@ -478,10 +622,18 @@ pub extern "C" fn perry_updater_relaunch(exe_path_val: i64) -> f64 {
     // Reuse the runtime's shared detached-spawn helper rather than
     // duplicating the per-OS setsid / DETACHED_PROCESS dance. Keeps the
     // detach behavior (and its quirks) in exactly one place.
-    match perry_runtime::child_process::spawn_detached_command(&exe, &[], None) {
-        Some(pid) => pid as f64,
-        None => -1.0,
-    }
+    let start = || perry_runtime::child_process::spawn_detached_command(&exe, &[], None);
+    let pid = start();
+    // Windows starts no file that somebody has open for writing: a second copy
+    // that installs the same version, or a virus scanner. It takes moments.
+    #[cfg(windows)]
+    let pid = pid.or_else(|| {
+        (0..20).find_map(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            start()
+        })
+    });
+    pid.map_or(-1.0, f64::from)
 }
 
 #[cfg(test)]

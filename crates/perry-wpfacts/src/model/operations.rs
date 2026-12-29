@@ -523,20 +523,38 @@ impl Model {
         class
     }
 
+    /// The token of value `k`, which the program may hold from here on.
     pub fn tok(&mut self, k: TokKind) -> Tok {
+        let t = self.tok_asked(k);
+        self.toks.set_held(t);
+        t
+    }
+
+    /// The token of `k` as the key of a question (was this object written?).
+    /// Asking makes no value of the program: the token counts as held once
+    /// [`Model::tok`] names it or a node's set receives it, before the
+    /// question or after it.
+    pub(crate) fn tok_asked(&mut self, k: TokKind) -> Tok {
         let k = crate::builtins::canonical_native(k, true);
         if let Some(&t) = self.tok_index.get(&k) {
             return t;
         }
         let t = self.toks.len() as Tok;
-        if let TokKind::Obj(tm, ctx) = k {
-            if ctx != NO_CTX {
-                self.site_toks.entry(tm).or_default().push(t);
-            }
+        if let TokKind::Obj(tm, ctx) = k
+            && ctx != NO_CTX
+        {
+            self.site_toks.entry(tm).or_default().push(t);
         }
         let shape = self.declarations.resolve(&k, self);
         self.toks.push(k.clone(), shape);
         self.tok_index.insert(k, t);
+        if !self.source_text_off && crate::builtins::runs_source_text(self, t) {
+            let w = (t >> 6) as usize;
+            if self.source_text_bits.len() <= w {
+                self.source_text_bits.resize(w + 1, 0);
+            }
+            self.source_text_bits[w] |= 1 << (t & 63);
+        }
         self.builtin_token_created(t);
         t
     }

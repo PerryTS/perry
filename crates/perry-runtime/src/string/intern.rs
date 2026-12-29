@@ -739,18 +739,18 @@ pub extern "C" fn js_string_pool_atom(
     }
     let input = unsafe { std::slice::from_raw_parts(bytes, len as usize) };
     let existing = atom_lookup(input, hash);
-    if let Some(atom) = existing {
-        if unsafe { (*atom).flags } & PROPERTY_ATOM != 0 {
-            #[cfg(feature = "external-gc")]
-            if crate::gc::host_owns_payload(atom as usize) && !unsafe { is_program_atom(atom) } {
-                unsafe { (*(atom as *mut StringHeader)).flags |= PROGRAM_ATOM };
-                ATOMS.with(|t| unsafe {
-                    let table = &mut *t.get();
-                    table.root_promoted_program_atom(atom);
-                });
-            }
-            return atom as *mut StringHeader;
+    if let Some(atom) = existing
+        && unsafe { (*atom).flags } & PROPERTY_ATOM != 0
+    {
+        #[cfg(feature = "external-gc")]
+        if crate::gc::host_owns_payload(atom as usize) && !unsafe { is_program_atom(atom) } {
+            unsafe { (*(atom as *mut StringHeader)).flags |= PROGRAM_ATOM };
+            ATOMS.with(|t| unsafe {
+                let table = &mut *t.get();
+                table.root_promoted_program_atom(atom);
+            });
         }
+        return atom as *mut StringHeader;
     }
     // Nothing is held across the allocation: `bytes` is read-only data in the
     // compiled image. Shared (`refcount = 0`) like every pool literal.
@@ -775,7 +775,7 @@ pub extern "C" fn js_string_pool_atom(
 /// the creation hash at the next 8-byte boundary (`property_atom_hash`).
 fn program_atom_image(bytes: *const u8, len: u32, hash: u64) -> *mut StringHeader {
     let header_size = std::mem::size_of::<StringHeader>();
-    let hash_at = (header_size + len as usize + 1 + 7) / 8 * 8;
+    let hash_at = (header_size + len as usize + 1).div_ceil(8) * 8;
     let (string, data) = super::string_storage_alloc_longlived((hash_at + 8 - header_size) as u32);
     unsafe {
         let (units, flags) = super::raw_string_metadata(bytes, len);
@@ -1322,10 +1322,10 @@ pub(crate) unsafe fn property_atom(key: *const StringHeader) -> *const StringHea
     }
     let bytes = crate::string::OwnedStringBytes::copy_from_header(key);
     let hash = crate::object::key_bytes_hash(bytes.as_bytes().as_ptr(), bytes.as_bytes().len());
-    if let Some(atom) = atom_lookup(bytes.as_bytes(), hash) {
-        if (*atom).flags & PROPERTY_ATOM != 0 {
-            return atom;
-        }
+    if let Some(atom) = atom_lookup(bytes.as_bytes(), hash)
+        && (*atom).flags & PROPERTY_ATOM != 0
+    {
+        return atom;
     }
     mint_property_atom(bytes.as_bytes(), hash, (*key).utf16_len, (*key).flags)
 }
@@ -1340,10 +1340,10 @@ pub(crate) unsafe fn property_atom(key: *const StringHeader) -> *const StringHea
 /// rooting consumer before anything else can allocate.
 pub(crate) unsafe fn property_atom_from_bytes(bytes: &[u8]) -> *const StringHeader {
     let hash = crate::object::key_bytes_hash(bytes.as_ptr(), bytes.len());
-    if let Some(atom) = atom_lookup(bytes, hash) {
-        if (*atom).flags & PROPERTY_ATOM != 0 {
-            return atom;
-        }
+    if let Some(atom) = atom_lookup(bytes, hash)
+        && (*atom).flags & PROPERTY_ATOM != 0
+    {
+        return atom;
     }
     let (units, flags) = super::raw_string_metadata(bytes.as_ptr(), bytes.len() as u32);
     mint_property_atom(bytes, hash, units, flags)
@@ -1380,7 +1380,7 @@ unsafe fn mint_property_atom(
 ) -> *const StringHeader {
     let len = bytes.len();
     let atom = crate::arena::arena_alloc_gc_old_born_tenured(
-        (std::mem::size_of::<StringHeader>() + len + 1 + 7) / 8 * 8 + 8,
+        (std::mem::size_of::<StringHeader>() + len + 1).div_ceil(8) * 8 + 8,
         8,
         crate::gc::GC_TYPE_STRING,
     ) as *mut StringHeader;
@@ -1402,16 +1402,15 @@ unsafe fn mint_property_atom(
     );
     let _ = ATOMS.try_with(|t| {
         let table = &mut *t.get();
-        if let Some(existing) = table.lookup(bytes, hash) {
-            if let Some(entry) = table
+        if let Some(existing) = table.lookup(bytes, hash)
+            && let Some(entry) = table
                 .slots
                 .iter_mut()
                 .find(|entry| entry.string_ptr == existing as usize)
-            {
-                // GC_STORE_AUDIT(ROOT): Weak metadata custody, not a strong root: Fresh atom replaces equivalent plain-string entry in agent-local weak ATOMS. Repair occurs only after trace and dead entries are pruned before sweep (intern.rs893-920, gc/mod.rs1028, dead_owner.rs249/274).
-                entry.set_atom(atom);
-                return;
-            }
+        {
+            // GC_STORE_AUDIT(ROOT): Weak metadata custody, not a strong root: Fresh atom replaces equivalent plain-string entry in agent-local weak ATOMS. Repair occurs only after trace and dead entries are pruned before sweep (intern.rs893-920, gc/mod.rs1028, dead_owner.rs249/274).
+            entry.set_atom(atom);
+            return;
         }
         table.insert(hash, atom);
     });

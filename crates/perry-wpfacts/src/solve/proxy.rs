@@ -453,6 +453,7 @@ impl Model {
             site: 0,
             region,
             fwd_of: None,
+            own_to: None,
         });
         if let Some(k) = key {
             let sh = match k {
@@ -521,7 +522,7 @@ impl Model {
     /// `also`: a second trap whose forward the same rule on the target
     /// stands for; the arm is open with either. Negative control
     /// `PERRY_FACTS_SABOTAGE=px_arm`: the target itself, both arms always.
-    fn proxy_forward(&mut self, p: u32, name: &str, also: Option<&str>) -> NodeId {
+    pub(super) fn proxy_forward(&mut self, p: u32, name: &str, also: Option<&str>) -> NodeId {
         let t = self.proxies[p as usize].target;
         if self.px_arm_sabotage {
             return t;
@@ -581,11 +582,11 @@ impl Model {
     /// trap and its own checks (`Cons::OwnProp`, `Cons::Meta`). Once per
     /// (Proxy, checks).
     fn proxy_inv(&mut self, p: u32, own: Option<(Key, NodeId)>, ext: bool) {
-        if let Some((key, idx)) = own {
-            if !self.proxy_made(p, ProxyOp::Inv(key, idx, false)) {
-                let t = self.proxies[p as usize].target;
-                self.cons(t, Cons::OwnProp { key, idx });
-            }
+        if let Some((key, idx)) = own
+            && !self.proxy_made(p, ProxyOp::Inv(key, idx, false))
+        {
+            let t = self.proxies[p as usize].target;
+            self.cons(t, Cons::OwnProp { key, idx });
         }
         if ext && !self.proxy_made(p, ProxyOp::Inv(Key::any(), NO_NODE, true)) {
             let t = self.proxies[p as usize].target;
@@ -649,6 +650,32 @@ impl Model {
         let fwd = self.proxy_forward(p, "getPrototypeOf", None);
         self.cons(fwd, Cons::ProtoOf { dst: pn });
         pn
+    }
+
+    /// Rule PXPROTO: p.[[SetPrototypeOf]](V) (10.5.2) with V = what `src`
+    /// holds (`Object.setPrototypeOf`, `Reflect.setPrototypeOf`, the
+    /// `__proto__` setter): trap `setPrototypeOf( t, V )`; the forward
+    /// t.[[SetPrototypeOf]](V), the same rule on the target. Once per `src`.
+    pub(super) fn proxy_set_proto(&mut self, p: u32, src: NodeId) {
+        if self.proxy_made(p, ProxyOp::SetProto(src)) {
+            return;
+        }
+        let t = self.proxies[p as usize].target;
+        let ret = self.node_l("proxy-setprototypeof-ret");
+        self.proxy_trap(p, "setPrototypeOf", None, vec![t, src], ret);
+        // Steps 9-ff: IsExtensible(target), then target.[[GetPrototypeOf]]()
+        // compared with V.
+        self.proxy_inv(p, None, true);
+        let r = self.reason("Proxy invariant check: target.[[GetPrototypeOf]]");
+        self.cons(
+            t,
+            Cons::Meta {
+                op: MetaOp::ProtoOf,
+                reason: r,
+            },
+        );
+        let fwd = self.proxy_forward(p, "setPrototypeOf", None);
+        self.cons(fwd, Cons::ProtoFrom { src });
     }
 
     /// [[Get]] (10.5.8): trap `get( t, key, receiver )`, and the forward.
@@ -1017,6 +1044,7 @@ impl Model {
             site: 0,
             region: throw,
             fwd_of: None,
+            own_to: None,
         });
         self.protocol_calls.insert(call);
         self.why_mint(call, Some(t), reason);
@@ -1096,6 +1124,7 @@ impl Model {
             site: 0,
             region: throw,
             fwd_of: None,
+            own_to: None,
         });
         self.protocol_calls.insert(call);
         self.why_mint(call, Some(t), reason);
@@ -1660,6 +1689,7 @@ impl Model {
             site: 0,
             region: throw,
             fwd_of: None,
+            own_to: None,
         });
         self.protocol_calls.insert(call);
         self.inspect_hook_calls.insert(call);
@@ -1709,11 +1739,11 @@ impl Model {
         // Array.prototype.toString (23.1.3.36 step 3) on a non-callable
         // `join`: the String of Object.prototype.toString, as for any
         // object without [[Call]] (`call_tok`).
-        if let Cons::Call { call } | Cons::CallThis { call, .. } = c {
-            if self.tostring_join_calls.contains(&call) {
-                let ret = self.calls[call as usize].ret;
-                self.add_prim(ret, prim::STR);
-            }
+        if let Cons::Call { call } | Cons::CallThis { call, .. } = c
+            && self.tostring_join_calls.contains(&call)
+        {
+            let ret = self.calls[call as usize].ret;
+            self.add_prim(ret, prim::STR);
         }
         self.proxies[p as usize].on_callable.push((n, c));
         self.proxy_callee_rule(p, p);
@@ -1818,6 +1848,7 @@ impl Model {
             site: c.site,
             region: c.region,
             fwd_of: Some(c.fwd_of.unwrap_or(call)),
+            own_to: None,
         });
         self.why_mint(call2, None, u32::MAX);
         call2

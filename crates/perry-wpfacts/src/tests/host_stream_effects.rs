@@ -191,10 +191,12 @@ const C1: &str = r#"
 "#;
 
 /// C1 (control): a stream handed to unknown code (`new Function`): that code
-/// may read the queue and cancel with any reason, so C escapes and `r.y` is
-/// not proven (owner P-EVAL, eval is second-class: the escape leaves the
-/// read unproven, it does not make the reason ⊤); the controller the
-/// constructor makes stays the program's.
+/// may read the queue and cancel with any reason, so C escapes and the
+/// reason `cancel` is handed is any value: ⊤. (Was: unproven but not ⊤. The
+/// reasons the program passes were then the only receivers of `r.y`, and
+/// with one shape among them the read was taken as exact, although the code
+/// that holds the stream calls `s.cancel(x)` with an `x` of its own.) The
+/// controller the constructor makes stays the program's.
 #[test]
 fn c1_stream_given_to_unknown_code() {
     let pf = facts(&format!(
@@ -208,8 +210,8 @@ fn c1_stream_given_to_unknown_code() {
     );
     let y = site(&pf, "y");
     assert!(
-        !y.top && matches!(y.verdict, Verdict::No(_)),
-        "unknown code may cancel with any reason: unproven, not ⊤\n{:?}\n{}",
+        y.top && matches!(y.verdict, Verdict::No(_)),
+        "unknown code may cancel with any reason: ⊤\n{:?}\n{}",
         y.verdict,
         pf.dump_text()
     );

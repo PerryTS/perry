@@ -30,46 +30,41 @@ fn decode(path: &str) -> Option<(GlobalRef, f64, f64)> {
         let activity = crate::widgets::get_activity(env);
 
         let mut bitmap = JObject::null();
-        if !path.starts_with('/') {
-            if let Ok(asset_mgr) = env.call_method(
+        if !path.starts_with('/')
+            && let Ok(asset_mgr) = env.call_method(
                 &activity,
                 jni::jni_str!("getAssets"),
                 jni::jni_sig!("()Landroid/content/res/AssetManager;"),
                 &[],
-            ) {
-                if let Ok(mgr) = asset_mgr.l() {
-                    let jpath = env.new_string(path).expect("asset path string");
-                    if let Ok(stream_val) = env.call_method(
-                        &mgr,
-                        jni::jni_str!("open"),
-                        jni::jni_sig!("(Ljava/lang/String;)Ljava/io/InputStream;"),
-                        &[JValue::Object(&jpath)],
-                    ) {
-                        if let Ok(stream_obj) = stream_val.l() {
-                            if !stream_obj.is_null() {
-                                if let Ok(bmp_val) = env.call_static_method(
-                                    jni::jni_str!("android/graphics/BitmapFactory"),
-                                    jni::jni_str!("decodeStream"),
-                                    jni::jni_sig!(
-                                        "(Ljava/io/InputStream;)Landroid/graphics/Bitmap;"
-                                    ),
-                                    &[JValue::Object(&stream_obj)],
-                                ) {
-                                    bitmap = bmp_val.l().unwrap_or_else(|_| JObject::null());
-                                }
-                                let _ = env.call_method(
-                                    &stream_obj,
-                                    jni::jni_str!("close"),
-                                    jni::jni_sig!("()V"),
-                                    &[],
-                                );
-                            }
-                        }
-                    }
-                    if env.exception_check() {
-                        let _ = env.exception_clear();
-                    }
+            )
+            && let Ok(mgr) = asset_mgr.l()
+        {
+            let jpath = env.new_string(path).expect("asset path string");
+            if let Ok(stream_val) = env.call_method(
+                &mgr,
+                jni::jni_str!("open"),
+                jni::jni_sig!("(Ljava/lang/String;)Ljava/io/InputStream;"),
+                &[JValue::Object(&jpath)],
+            ) && let Ok(stream_obj) = stream_val.l()
+                && !stream_obj.is_null()
+            {
+                if let Ok(bmp_val) = env.call_static_method(
+                    jni::jni_str!("android/graphics/BitmapFactory"),
+                    jni::jni_str!("decodeStream"),
+                    jni::jni_sig!("(Ljava/io/InputStream;)Landroid/graphics/Bitmap;"),
+                    &[JValue::Object(&stream_obj)],
+                ) {
+                    bitmap = bmp_val.l().unwrap_or_else(|_| JObject::null());
                 }
+                let _ = env.call_method(
+                    &stream_obj,
+                    jni::jni_str!("close"),
+                    jni::jni_sig!("()V"),
+                    &[],
+                );
+            }
+            if env.exception_check() {
+                env.exception_clear();
             }
         }
 
@@ -85,7 +80,7 @@ fn decode(path: &str) -> Option<(GlobalRef, f64, f64)> {
             }
         }
 
-        let _ = env.exception_clear();
+        env.exception_clear();
 
         let decoded = (!bitmap.is_null()).then(|| {
             let width = env

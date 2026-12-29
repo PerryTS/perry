@@ -7,8 +7,8 @@ use perry_ffi::{
 
 use crate::error::Failure;
 use crate::statement::check_database;
-use crate::{Property, SqliteDbHandle, TYPEOF_FUNCTION};
-use crate::{bits, database, define, handle_id, js, js_value_typeof_tag, method, with_connection};
+use crate::{Property, SqliteDbHandle, TYPEOF_FUNCTION, with_connection};
+use crate::{bits, database, define, handle_id, js, js_value_typeof_tag, method, shared};
 
 const KINDS: [(&str, &str); 4] = [
     ("default", "BEGIN"),
@@ -61,7 +61,7 @@ pub(crate) fn transaction(db_handle: Handle, function: f64) -> Result<f64, Failu
 }
 
 fn in_transaction(db_handle: Handle) -> bool {
-    with_connection(db_handle, |conn| Ok(!conn.is_autocommit())).unwrap_or(false)
+    shared(db_handle).is_ok_and(|shared| shared.in_transaction())
 }
 
 /// Run one of the statements above as `stmt.run()` does.

@@ -375,17 +375,8 @@ fn copy_symlink_with_options_depth(
             build_fs_error_value(&err, "readlink", &src.to_string_lossy())
         })?;
         let target = resolve_copied_symlink_target(src, target, opts);
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         crate::agent_state::fs::symlink(target, dst).map_err(|err| unsafe {
-            build_fs_error_value_with_dest(
-                &err,
-                "symlink",
-                &src.to_string_lossy(),
-                &dst.to_string_lossy(),
-            )
-        })?;
-        #[cfg(windows)]
-        crate::agent_state::fs::symlink_file(target, dst).map_err(|err| unsafe {
             build_fs_error_value_with_dest(
                 &err,
                 "symlink",
@@ -620,12 +611,11 @@ fn js_fs_cp_options_result(
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
             Err(err) => return Err(build_fs_error_value(&err, "lstat", &to)),
         };
-        if dst_meta.is_some() {
-            if let (Ok(canon_src), Ok(canon_dst)) = (fs::canonicalize(src), fs::canonicalize(dst)) {
-                if canon_src == canon_dst {
-                    return Err(build_cp_same_path_error(src));
-                }
-            }
+        if dst_meta.is_some()
+            && let (Ok(canon_src), Ok(canon_dst)) = (fs::canonicalize(src), fs::canonicalize(dst))
+            && canon_src == canon_dst
+        {
+            return Err(build_cp_same_path_error(src));
         }
         if src_is_dir && path_is_inside(src, dst) {
             return Err(build_cp_subdir_error(src, dst));

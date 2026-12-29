@@ -1,14 +1,23 @@
 //! Each abstract value keeps its resolved runtime shape with its kind.
 
 use super::{NO_NODE, NodeId, Tok, TokKind};
+use crate::builtins::members::{self, Family};
 
 pub struct TokenValue {
     pub kind: TokKind,
     pub shape: Option<usize>,
+    /// A builtin namespace's intrinsic family (`members::ns_chain`), fixed
+    /// by its kind and the solve's host table.
+    pub family: Option<Family>,
     /// R-CONST-SRC: the value's one program-wide source node, the node a
     /// builtin model's operand naming it is (`Model::tok_src`); `NO_NODE`
     /// until first use.
     pub src: NodeId,
+    /// The program may hold the value: a rule named it as one
+    /// (`Model::tok`), or it arrived in a node's set
+    /// (`Model::add_tokens_vd`). False: a question alone names it
+    /// (`Model::tok_asked`).
+    held: bool,
 }
 
 #[derive(Default)]
@@ -28,15 +37,35 @@ impl TokenValues {
     }
 
     pub fn push(&mut self, kind: TokKind, shape: Option<usize>) {
+        let family = match kind {
+            TokKind::Builtin(ns) => Some(members::ns_chain(ns)),
+            _ => None,
+        };
         self.0.push(TokenValue {
             kind,
             shape,
+            family,
             src: NO_NODE,
+            held: false,
         });
+    }
+
+    pub fn held(&self, t: Tok) -> bool {
+        self.0[t as usize].held
+    }
+
+    pub(crate) fn set_held(&mut self, t: Tok) {
+        self.0[t as usize].held = true;
     }
 
     pub fn shape(&self, t: Tok) -> Option<usize> {
         self.0[t as usize].shape
+    }
+
+    /// The family at the tail of builtin namespace `t`'s chain
+    /// (`members::ns_chain`; `None`: no namespace).
+    pub(crate) fn family(&self, t: Tok) -> Option<Family> {
+        self.0[t as usize].family
     }
 
     pub fn src(&self, t: Tok) -> NodeId {

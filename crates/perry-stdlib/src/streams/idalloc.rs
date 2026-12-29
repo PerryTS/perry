@@ -1,54 +1,57 @@
-//! #6602: Web Streams handle-id allocation with recycling.
+//! Ids and lifetime of the writable side: WritableStream, TransformStream and
+//! writers are band ids over records in process-wide tables (`state.rs`).
 //!
-//! Ids for streams, readers, writers and transform streams all come from the
-//! fixed band `[STREAM_HANDLE_ID_START, STREAM_ALLOC_END)` owned by
-//! `perry_runtime::value::addr_class`. The band is only `0x100000` wide and
-//! the runtime stops recognizing a stream handle past its end, so the old monotonic never-reused counter exhausted it after ~21k
-//! requests on a server that mints ~48 stream-family ids per request.
+//! An id lives as long as something names it. A full trace reaches a record
+//! only through a word that holds its id ([`observe`]), and the record's own
+//! values are edges of that id; minors keep every record. When the trace ends,
+//! the records nothing named are removed and their ids can be given out again,
+//! so an id never names two streams that a program can still tell apart. A
+//! closed stream is no different: it keeps its id while a value names it.
 //!
-//! Lifecycle: an id is RETIRED when its object reaches a terminal state —
-//! readable: errored, or closed with queue and pending reads drained;
-//! writable: closed/errored with no write in flight; reader/writer:
-//! `releaseLock()` (an attached reader/writer also dies with its terminal
-//! stream; pipeTo's reader and writer at pipe completion); transform: its
-//! writable side reaching terminal. Retired ids sit in a FIFO
-//! quarantine with their registry entries INTACT, so a wrapper still held by
-//! user code keeps full post-terminal semantics (`locked`, `getReader()` on a
-//! closed stream, error values, promise getters). Only when the quarantine
-//! overflows `PERRY_STREAM_ID_QUARANTINE` (default 16384; the debug knob that
-//! makes exhaustion tests cheap) is the oldest id EVICTED — registry and
-//! side-table entries removed, GC roots dropped — and pushed onto the free
-//! list `next_stream_id` reuses. A stale wrapper can only observe the
-//! recycling after its id survived a full quarantine's worth of later
-//! teardowns; before that it degrades to the registry-miss defaults, the same
-//! answers a plain in-band number gets.
+//! **Rust frames.** A native function holds an id in a local, which no trace
+//! sees. Every access to a record therefore stamps it with the current epoch,
+//! and a trace keeps what was accessed since the trace before it began. A
+//! frame that calls JS, where many traces can run, pins its id ([`pin`]).
 //!
-//! Locking: the allocator mutex is a LEAF lock — `get_reader` / `get_writer`
-//! call `next_stream_id` while holding a registry lock, so nothing here may
-//! acquire a registry lock while holding the allocator lock. Eviction's
-//! registry cleanup therefore runs BETWEEN two allocator-lock sections; the
-//! evicted batch stays in `pooled` throughout, so a concurrent duplicate
-//! retire of a mid-eviction id is rejected, and `retire_*` entry checks run
-//! before the allocator lock is taken.
+//! **Threads.** The tables are shared, but a trace knows one thread's heap:
+//! it judges only the records its thread made.
+//!
+//! **Locking.** `observe` and the scanner lock the tables, so no lock may be
+//! held across an allocation on the JS heap. The allocator's lock is a leaf.
 
-use super::state::{WriterRef, WsRef, evict, transform_of_writable, ts_exists, writer_rec, ws_rec};
-use super::{STREAM_ALLOC_END, STREAM_HANDLE_ID_START, WritableState};
-use std::collections::{HashSet, VecDeque};
+use super::gc::StreamRootVisitor;
+use super::state;
+use super::{
+    STREAM_ALLOC_END, STREAM_BYOB_REQUEST_BIT, STREAM_CONTROLLER_BIT, STREAM_HANDLE_ID_END,
+    STREAM_HANDLE_ID_START, ensure_gc_registered, stream_value,
+};
+use std::cell::Cell;
+use std::collections::VecDeque;
+use std::ffi::c_void;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-pub(super) const DEFAULT_QUARANTINE: usize = 16384;
+type Mark = extern "C" fn(u64, *mut c_void);
+unsafe extern "C" {
+    fn perry_ffi_gc_request_handle_collection();
+    fn perry_ffi_gc_register_fetch_trace(
+        phase: extern "C" fn(u32),
+        observe: extern "C" fn(u64, Mark, *mut c_void) -> bool,
+        is_live: extern "C" fn(u64) -> bool,
+    );
+}
+
+const BAND: usize = STREAM_ALLOC_END - STREAM_HANDLE_ID_START;
+/// Records carry no GC payload, so their number never reaches the heap's own
+/// triggers: this many new ones (or as many as survived the last trace) ask
+/// for a full trace.
+const MIN_TRIGGER: usize = 4096;
 
 struct IdAlloc {
-    /// Next never-yet-used id (monotonic bump while fresh ids remain).
+    /// Next never-yet-used id.
     next: usize,
-    /// Evicted ids ready for reuse, oldest first.
+    /// Ids whose records a trace removed, oldest first.
     free: VecDeque<usize>,
-    /// Terminal ids in quarantine, retirement order. Registry entries intact.
-    retired: VecDeque<usize>,
-    /// Every id currently in `retired` or `free` — the double-retire /
-    /// double-free guard. Ids leave on allocation.
-    pooled: HashSet<usize>,
 }
 
 // Keep the streams initializer out of globals merged with unrelated fetch state.
@@ -60,177 +63,264 @@ static IDALLOC: std::sync::LazyLock<Mutex<IdAlloc>> = std::sync::LazyLock::new(|
     Mutex::new(IdAlloc {
         next: STREAM_HANDLE_ID_START,
         free: VecDeque::new(),
-        retired: VecDeque::new(),
-        pooled: HashSet::new(),
     })
 });
 
-/// Quarantine length that triggers eviction of the oldest retired id.
-/// 0 = not yet initialized from `PERRY_STREAM_ID_QUARANTINE`.
-static QUARANTINE: AtomicUsize = AtomicUsize::new(0);
-
-fn quarantine_limit() -> usize {
-    let q = QUARANTINE.load(Ordering::Relaxed);
-    if q != 0 {
-        return q;
-    }
-    let q = std::env::var("PERRY_STREAM_ID_QUARANTINE")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        // Below 2 the reuse distance vanishes; above half the band the
-        // allocator can never recycle enough to matter.
-        .map(|v| v.clamp(2, (STREAM_ALLOC_END - STREAM_HANDLE_ID_START) / 2))
-        .unwrap_or(DEFAULT_QUARANTINE);
-    QUARANTINE.store(q, Ordering::Relaxed);
-    q
+#[derive(Clone, Copy)]
+pub(super) struct Epoch {
+    /// Names this thread in the shared tables; 0 until its first record.
+    thread: u64,
+    /// Counts the traces of this thread. Never repeats a value.
+    current: u64,
+    /// A record stamped since then was accessed after the last trace began.
+    young_since: u64,
+    /// The running trace keeps records stamped since then; `None` outside one.
+    judged_from: Option<u64>,
+    /// New ids since the last trace began, and how many ask for the next.
+    births: usize,
+    trigger_at: usize,
 }
 
-#[cfg(test)]
-pub(super) fn set_quarantine_limit_for_test(limit: usize) {
-    QUARANTINE.store(limit.max(2), Ordering::Relaxed);
-}
-
-/// How many times `id` currently sits in the quarantine + free pools
-/// (correctness invariant: never more than 1).
-#[cfg(test)]
-pub(super) fn test_pool_occurrences(id: usize) -> usize {
-    let a = IDALLOC.lock().unwrap();
-    a.retired.iter().filter(|&&r| r == id).count() + a.free.iter().filter(|&&f| f == id).count()
-}
-
-/// Evict and DISCARD everything pooled so a test observes deterministic
-/// free-list behavior regardless of what earlier tests retired. The
-/// discarded ids are simply never reused — harmless at test scale.
-#[cfg(test)]
-pub(super) fn test_reset_pools() {
-    let retired = {
-        let mut a = IDALLOC.lock().unwrap();
-        let retired: Vec<usize> = a.retired.drain(..).collect();
-        a.free.clear();
-        a.pooled.clear();
-        retired
+perry_runtime::perry_thread_local! {
+    static EPOCH: Cell<Epoch> = const {
+        Cell::new(Epoch {
+            thread: 0,
+            current: 1,
+            young_since: 1,
+            judged_from: None,
+            births: 0,
+            trigger_at: MIN_TRIGGER,
+        })
     };
-    evict_ids(&retired);
 }
 
-fn alloc_locked(a: &mut IdAlloc) -> usize {
-    if let Some(id) = a.free.pop_front() {
-        a.pooled.remove(&id);
-        // Free ids are never marked (the mark clears at retire) — defensive.
+fn with_epoch<R>(f: impl FnOnce(&mut Epoch) -> R) -> R {
+    EPOCH.with(|cell| {
+        let mut epoch = cell.get();
+        let result = f(&mut epoch);
+        cell.set(epoch);
+        result
+    })
+}
+
+/// A record and what a trace knows of it.
+pub(super) struct Kept<T> {
+    pub(super) data: T,
+    thread: u64,
+    accessed: u64,
+    reached: u64,
+}
+
+/// The questions a trace asks of a record of any table.
+pub(super) trait Judged {
+    /// Does the running trace of `epoch` release this record?
+    fn is_dead(&self, epoch: &Epoch) -> bool;
+    /// Note that a word names the record. True the first time in a trace.
+    fn reach(&mut self, epoch: &Epoch) -> bool;
+    /// May a Rust frame hold the id? The running trace treats it as a root.
+    fn is_root(&self, epoch: &Epoch) -> bool;
+}
+
+impl<T> Kept<T> {
+    pub(super) fn new(data: T) -> Self {
+        let epoch = EPOCH.with(Cell::get);
+        Self {
+            data,
+            thread: epoch.thread,
+            accessed: epoch.current,
+            reached: 0,
+        }
+    }
+
+    #[inline]
+    pub(super) fn access(&mut self) -> &mut T {
+        self.accessed = EPOCH.with(Cell::get).current;
+        &mut self.data
+    }
+
+    /// Is the record of this thread, whose heap its values are in?
+    pub(super) fn is_ours(&self) -> bool {
+        self.thread == EPOCH.with(Cell::get).thread
+    }
+}
+
+impl<T> Judged for Kept<T> {
+    fn is_dead(&self, epoch: &Epoch) -> bool {
+        self.thread == epoch.thread
+            && self.reached != epoch.current
+            && (epoch.judged_from).is_some_and(|from| self.accessed < from)
+    }
+
+    fn reach(&mut self, epoch: &Epoch) -> bool {
+        self.thread == epoch.thread
+            && epoch.judged_from.is_some()
+            && std::mem::replace(&mut self.reached, epoch.current) != epoch.current
+    }
+
+    fn is_root(&self, epoch: &Epoch) -> bool {
+        self.thread == epoch.thread && (epoch.judged_from).is_some_and(|from| self.accessed >= from)
+    }
+}
+
+/// Install the trace of this thread's Fetch and stream ids: the runtime takes
+/// one provider for both bands, once per thread.
+pub(crate) fn register_handle_trace() {
+    unsafe { perry_ffi_gc_register_fetch_trace(phase, observe, is_live) };
+}
+
+/// Allocate an id. May be called with table locks held.
+pub(super) fn next_stream_id() -> usize {
+    let request = with_epoch(|epoch| {
+        if epoch.thread == 0 {
+            static THREADS: AtomicU64 = AtomicU64::new(1);
+            epoch.thread = THREADS.fetch_add(1, Ordering::Relaxed);
+            register_handle_trace();
+        }
+        epoch.births += 1;
+        epoch.births % epoch.trigger_at == 0
+    });
+    ensure_gc_registered();
+    if request {
+        unsafe { perry_ffi_gc_request_handle_collection() };
+    }
+    let mut ids = IDALLOC.lock().unwrap();
+    if let Some(id) = ids.free.pop_front() {
         return id;
     }
-    if a.next >= STREAM_ALLOC_END {
-        panic!(
-            "Web Streams handle id band exhausted: {} ids live or quarantined \
-             (see PERRY_STREAM_ID_QUARANTINE)",
-            STREAM_ALLOC_END - STREAM_HANDLE_ID_START
-        );
+    if ids.next >= STREAM_ALLOC_END {
+        panic!("Web Streams handle id band exhausted: {BAND} ids live");
     }
-    let id = a.next;
-    a.next += 1;
-    id
+    ids.next += 1;
+    ids.next - 1
 }
 
-/// Allocate a stream-family handle id. Prefers recycled ids (their previous
-/// registry entries were fully evicted), then fresh monotonic ids. May be
-/// called with registry locks held — takes only the allocator (leaf) lock.
-pub(super) fn next_stream_id() -> usize {
-    alloc_locked(&mut IDALLOC.lock().unwrap())
-}
-
-/// Under the allocator lock: pool `id` into quarantine. Returns the overflow
-/// batch whose eviction the caller must finish AFTER dropping the lock; the
-/// drained ids stay in `pooled` until they reach `free`.
-fn pool_retired(a: &mut IdAlloc, id: usize) -> Option<Vec<usize>> {
-    if !a.pooled.insert(id) {
-        return None;
-    }
-    a.retired.push_back(id);
-    let limit = quarantine_limit();
-    if a.retired.len() <= limit {
-        return None;
-    }
-    let n = a.retired.len() - limit;
-    Some(a.retired.drain(..n).collect())
-}
-
-/// Registry cleanup + free-list handoff for a quarantine overflow batch.
-/// Must run with NO locks held (takes registry locks, then the allocator).
-fn finish_eviction(evicted: Option<Vec<usize>>) {
-    let Some(evicted) = evicted else { return };
-    evict_ids(&evicted);
-    IDALLOC.lock().unwrap().free.extend(evicted);
-}
-
-/// Move `id` into quarantine; once it ages past the quarantine window, evict
-/// its registry footprint and hand the id to the free list. Callers must hold
-/// NO streams locks and must have verified the id's terminal state.
-fn retire(id: usize) {
-    if !(STREAM_HANDLE_ID_START..STREAM_ALLOC_END).contains(&id) {
-        return;
-    }
-    let evicted = {
-        let mut a = IDALLOC.lock().unwrap();
-        pool_retired(&mut a, id)
+/// The id of the record a boxed or raw word names: a controller or a BYOB
+/// request is its stream's id with a bit set.
+fn record_id(bits: u64) -> Option<usize> {
+    let id = match bits >> 48 {
+        0xfff9 | 0x7ffd => (bits & 0x0000_FFFF_FFFF_FFFF) as usize,
+        0 => bits as usize,
+        _ => return None,
     };
-    finish_eviction(evicted);
+    (STREAM_HANDLE_ID_START..STREAM_HANDLE_ID_END)
+        .contains(&id)
+        .then_some(id & !(STREAM_CONTROLLER_BIT | STREAM_BYOB_REQUEST_BIT))
 }
 
-/// Remove every registry and side-table trace of the batch. After this the
-/// ids answer like plain in-band numbers until they are reallocated; the GC
-/// scanners stop rooting their callbacks, chunks and promises.
-fn evict_ids(batch: &[usize]) {
-    evict(batch);
+/// Keep `id` through every trace while `scope` is open: for a frame that needs
+/// the record after a call that runs JS.
+pub(super) fn pin(scope: &perry_runtime::gc::RuntimeHandleScope, id: usize) {
+    if (STREAM_HANDLE_ID_START..STREAM_HANDLE_ID_END).contains(&id) {
+        let _ = scope.root_nanbox_f64(stream_value(id));
+    }
 }
 
-/// Retire a writable stream that reached a terminal state (closed / errored /
-/// aborted) with no write in flight and an empty queue. A still-attached
-/// writer dies with it, and so does the transform stream whose sink this
-/// writable was (its readable side retires through its own terminal path).
-pub(super) fn retire_writable_terminal(stream_id: usize) {
-    let writer = {
-        match ws_rec(WsRef(stream_id)).as_deref() {
-            Some(s)
-                if matches!(s.state, WritableState::Closed | WritableState::Errored)
-                    && !s.has_in_flight()
-                    && s.write_queue.is_empty() =>
-            {
-                s.writer_handle
-            }
-            _ => return,
+extern "C" fn phase(phase: u32) {
+    #[cfg(feature = "web-fetch")]
+    crate::fetch::lifecycle::phase(phase);
+    match phase {
+        0 => with_epoch(|epoch| {
+            epoch.current += 1;
+            epoch.judged_from = Some(epoch.young_since);
+            epoch.young_since = epoch.current;
+            epoch.births = 0;
+        }),
+        1 => finish_full_trace(),
+        _ => {
+            // Aborted: nothing was proven dead, and what was young stays young.
+            let _ = EPOCH.try_with(|cell| {
+                let mut epoch = cell.get();
+                epoch.young_since = epoch.judged_from.take().unwrap_or(epoch.young_since);
+                cell.set(epoch);
+            });
         }
+    }
+}
+
+fn finish_full_trace() {
+    let epoch = EPOCH.with(Cell::get);
+    let kept = Cell::new(0);
+    let dead = state::ids_where(|record| {
+        let dead = record.is_dead(&epoch);
+        kept.set(kept.get() + usize::from(!dead));
+        dead
+    });
+    state::evict(&dead);
+    let kept = kept.get();
+    with_epoch(|epoch| {
+        epoch.judged_from = None;
+        // Ask again before the survivors and the new ones fill the band.
+        epoch.trigger_at = MIN_TRIGGER
+            .max(kept)
+            .min(BAND.saturating_sub(kept) / 2)
+            .max(MIN_TRIGGER / 4);
+    });
+    IDALLOC.lock().unwrap().free.extend(dead);
+}
+
+/// The JS values of a record, collected under its table's lock and marked
+/// after it: marking re-enters [`observe`].
+#[derive(Default)]
+struct Edges(Vec<u64>);
+
+impl StreamRootVisitor for Edges {
+    fn visit_i64_slot(&mut self, slot: &mut i64) {
+        if *slot != 0 {
+            self.0
+                .push(perry_runtime::value::js_nanbox_pointer(*slot).to_bits());
+        }
+    }
+    fn visit_raw_mut_ptr_slot<T>(&mut self, slot: &mut *mut T) {
+        self.visit_i64_slot(&mut (*slot as i64));
+    }
+    fn visit_nanbox_u64_slot(&mut self, slot: &mut u64) {
+        self.0.push(*slot);
+    }
+}
+
+extern "C" fn observe(bits: u64, mark: Mark, ctx: *mut c_void) -> bool {
+    let Some(id) = record_id(bits) else {
+        #[cfg(feature = "web-fetch")]
+        return crate::fetch::lifecycle::observe(bits, mark, ctx);
+        #[cfg(not(feature = "web-fetch"))]
+        return false;
     };
-    retire(stream_id);
-    if let Some(writer_id) = writer {
-        let attached = writer_rec(WriterRef(writer_id))
-            .as_deref()
-            .map(|w| w.stream_handle == stream_id)
-            .unwrap_or(false);
-        if attached {
-            retire(writer_id);
-        }
+    let epoch = EPOCH.with(Cell::get);
+    let mut edges = Edges::default();
+    state::trace_one(id, &mut edges, |record| record.reach(&epoch));
+    for edge in edges.0 {
+        mark(edge, ctx);
     }
-    if let Some(transform) = transform_of_writable(WsRef(stream_id)) {
-        if ts_exists(transform) {
-            retire(transform.0);
-        }
-    }
+    // No heap object lies in the band, whether or not a record has the id.
+    true
 }
 
-/// Retire a writer whose lock was released (`releaseLock()`). Post-release
-/// calls answer through the registry-miss arms.
-pub(super) fn retire_writer_if_released(writer_id: usize) {
-    let released = writer_rec(WriterRef(writer_id))
-        .as_deref()
-        .map(|w| !w.locked)
-        .unwrap_or(false);
-    if released {
-        retire(writer_id);
-    }
+/// The verdict of the running trace on a weak key: false exactly for the ids
+/// [`finish_full_trace`] releases, so no weak entry outlives its id.
+extern "C" fn is_live(bits: u64) -> bool {
+    let Some(id) = record_id(bits) else {
+        #[cfg(feature = "web-fetch")]
+        return crate::fetch::lifecycle::is_live(bits);
+        #[cfg(not(feature = "web-fetch"))]
+        return true;
+    };
+    let epoch = EPOCH.with(Cell::get);
+    !state::ask(id, |record| record.is_dead(&epoch))
 }
 
-/// Retire an id that owns no record: a failed pipeTo lock acquisition, or a
-/// released pipe reader/writer whose record `release_pipe_locks` removed.
-pub(super) fn retire_unused_id(id: usize) {
-    retire(id);
+/// The roots of a full trace: what the ids that a Rust frame may hold name. The
+/// frame can store into a record after a word reached it, so its values are
+/// visited again here, at the end of the trace too.
+pub(super) fn visit_held_ids<V: StreamRootVisitor>(visitor: &mut V) {
+    let epoch = EPOCH.with(Cell::get);
+    for id in state::ids_where(|record| record.is_root(&epoch)) {
+        let mut edges = Edges::default();
+        state::trace_one(id, &mut edges, |record| {
+            record.reach(&epoch);
+            true
+        });
+        for mut edge in edges.0 {
+            visitor.visit_nanbox_u64_slot(&mut edge);
+        }
+    }
 }

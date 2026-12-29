@@ -38,7 +38,7 @@ import tempfile
 # The realm-diff gate's hello witness. A program of constant prints only is
 # compiled by the tiny-program specialization, which links no runtime and has
 # no realm reach; this one reads process.argv, so it takes the normal pipeline.
-HELLO = (Path(__file__).resolve().parents[2] / "realm-dumps" / "programs" / "hello.ts").read_text()
+HELLO = (Path(__file__).resolve().parents[2] / "tests/fixtures/realm/programs/hello.ts").read_text()
 PREFIX = "perry_runtime_layout_"
 MARKER = "perry_test_layout_descriptors"
 # PerryLayoutDesc on 64-bit ELF (codegen layout_desc::DESC_TY):

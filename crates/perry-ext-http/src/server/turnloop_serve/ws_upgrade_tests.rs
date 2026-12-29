@@ -14,9 +14,7 @@ fn closure(info: &'static perry_ffi::JsFunctionInfo, holder: f64) -> i64 {
     let scope = TransientRootScope::enter();
     let holder = scope.root_nanbox(holder);
     let callback = perry_ffi::alloc_closure(info, 1);
-    unsafe {
-        perry_ffi::set_closure_capture_f64(callback as *mut RawClosureHeader, 0, holder.get())
-    };
+    unsafe { perry_ffi::set_closure_capture_f64(callback, 0, holder.get()) };
     callback as i64
 }
 unsafe extern "C" fn connection(c: *const RawClosureHeader, _: JsThis, socket: f64) -> f64 {
@@ -80,7 +78,7 @@ fn turn_until(mut done: impl FnMut() -> bool) {
     while !done() {
         assert!(Instant::now() < until, "noServer upgrade stalled");
         perry_runtime::event_pump::js_loop_turn_bounded(2);
-        crate::server::server::js_node_http_server_process_pending();
+        crate::server::http_server::js_node_http_server_process_pending();
         // The fixture is a non-main agent, so `ws` events reach it only through
         // the per-agent pump `perry-ext-ws` registers, as in a `worker_threads`
         // worker's own loop; naming `js_ws_process_pending` here would hide a
@@ -101,12 +99,12 @@ fn run(valid: bool) {
         net::own_set(boxed(opts.get()), "noServer", f64::from_bits(JsValue::TRUE.bits()));
         let wss = perry_ext_ws::js_ws_server_new(boxed(opts.get()));
         let cb = scope.root_addr(closure(perry_ffi::js_function_info!(upgrade, 3; with_flags(perry_ffi::FN_BUILTIN)), boxed(holder.get())));
-        let mut server = crate::server::server::HttpServer::with_handler(0);
+        let mut server = crate::server::http_server::HttpServer::with_handler(0);
         server.listeners.insert("upgrade".into(), vec![cb.get()]);
         let connected = scope.root_addr(closure(perry_ffi::js_function_info!(connection, 1; with_flags(perry_ffi::FN_BUILTIN)), boxed(holder.get())));
         server.listeners.insert("connection".into(), vec![connected.get()]);
         let server = perry_ffi::register_handle(server);
-        let (listener, port, _) = super::super::listen(server, "127.0.0.1", 0, 128, None, false, true, 6000).unwrap();
+        let (listener, port, _) = super::super::listen(server, "127.0.0.1", 0, super::super::ListenOptions { backlog: 128, tls: None, bind: false.into(), no_delay: true, idle_close_ms: 6000 }).unwrap();
         let listener = scope.root_nanbox(listener);
         let (go, admitted) = std::sync::mpsc::channel();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();

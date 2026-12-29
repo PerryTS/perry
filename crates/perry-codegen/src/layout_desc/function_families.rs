@@ -248,7 +248,7 @@ pub(crate) fn collect(
                 format!("__perry_wrap_{symbol}"),
                 &f.body,
                 constructed_functions.contains(&f.id) || facts_constructed.contains(&f.id),
-                &global,
+                global,
             ) {
                 plans.push(p);
             }
@@ -428,172 +428,6 @@ pub(crate) fn emit(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[cfg(feature = "llvm-inprocess")]
-    #[test]
-    fn a_bound_constructor_descriptor_parses_with_the_current_layout_abi() {
-        let old = PLANS.with(|p| {
-            p.replace(vec![Plan {
-                body: "ctor".into(),
-                keys: vec![Key::Binding(7)],
-                operands: HashMap::from([(
-                    7,
-                    Operand {
-                        global: None,
-                        capture: 0,
-                        kind: 1,
-                        slot: 0,
-                    },
-                )]),
-                constructed: true,
-            }])
-        });
-        let mut module = LlModule::new("x86_64-unknown-linux-gnu");
-        emit(&mut module, &mut StringPool::new(), &mut BTreeMap::new());
-        PLANS.with(|p| p.replace(old));
-        let context = inkwell::context::Context::create();
-        crate::inprocess::parse_ir_text(&context, &module.to_ir(), "constructor_layout")
-            .expect("a per-evaluation constructor descriptor must have every ABI field");
-    }
-
-    #[test]
-    fn only_straight_line_this_stores_form_the_prefix() {
-        let set = |k: &str| {
-            Stmt::Expr(Expr::PropertySet {
-                object: Box::new(Expr::This),
-                property: k.into(),
-                value: Box::new(Expr::Undefined),
-                byte_offset: 0,
-                byte_end: 0,
-            })
-        };
-        assert_eq!(
-            prefix(
-                &[set("a"), set("b"), Stmt::Return(None, 0), set("c")],
-                &|_| { false }
-            ),
-            vec![Key::String("a".into()), Key::String("b".into())]
-        );
-        assert!(prefix(&[set("__proto__")], &|_| false).is_empty());
-        assert_eq!(
-            prefix(&[Stmt::PreallocateBoxes(vec![7]), set("a")], &|_| false),
-            vec![Key::String("a".into())]
-        );
-        let captured = Stmt::Expr(Expr::PutValueSet {
-            target: Box::new(Expr::This),
-            receiver: Box::new(Expr::This),
-            key: Box::new(Expr::LocalGet(7)),
-            value: Box::new(Expr::Undefined),
-            strict: true,
-            element_offset: 0,
-            byte_offset: 0,
-            byte_end: 0,
-        });
-        assert_eq!(
-            prefix(&[captured.clone()], &|id| id == 7),
-            vec![Key::Binding(7)]
-        );
-        assert!(prefix(&[captured], &|_| false).is_empty());
-    }
-
-    #[test]
-    fn only_a_function_the_module_constructs_arms_a_run() {
-        let closure = |func_id: u32| Expr::Closure {
-            type_params: Vec::new(),
-            byte_offset: 0,
-            func_id,
-            params: Vec::new(),
-            return_type: perry_hir::types::Type::Any,
-            body: Vec::new(),
-            captures: Vec::new(),
-            mutable_captures: Vec::new(),
-            captures_this: false,
-            captures_new_target: false,
-            enclosing_class: None,
-            is_arrow: false,
-            is_async: false,
-            is_generator: false,
-            is_strict: false,
-            construct_only: false,
-        };
-        let new = |callee: Expr| {
-            Stmt::Expr(Expr::NewDynamic {
-                cjs_class_ref: None,
-                callee: Box::new(callee),
-                args: Vec::new(),
-                byte_offset: 0,
-                byte_end: 0,
-                callee_text: None,
-            })
-        };
-        let mut m = Module::new("ctors");
-        m.init = vec![
-            // var B = function () {}; var C; C = function () {};
-            Stmt::Let {
-                lexical: false,
-                byte_offset: 0,
-                id: 1,
-                name: "B".into(),
-                ty: perry_hir::types::Type::Any,
-                mutable: true,
-                init: Some(closure(21)),
-            },
-            Stmt::Expr(Expr::LocalSet(2, Box::new(closure(22)))),
-            // var M = function () {}: only ever called, never constructed.
-            Stmt::Let {
-                lexical: false,
-                byte_offset: 0,
-                id: 3,
-                name: "M".into(),
-                ty: perry_hir::types::Type::Any,
-                mutable: true,
-                init: Some(closure(23)),
-            },
-            new(Expr::FuncRef(10)),
-            new(Expr::LocalGet(1)),
-            new(Expr::LocalGet(2)),
-        ];
-        let (functions, closures) = constructed(&m);
-        assert_eq!(functions, HashSet::from([10]));
-        assert_eq!(closures, HashSet::from([21, 22]));
-    }
-
-    #[test]
-    fn a_chained_store_lists_its_keys_in_the_order_it_adds_them() {
-        let store = |k: &str, value: Expr| Expr::PutValueSet {
-            target: Box::new(Expr::This),
-            receiver: Box::new(Expr::This),
-            key: Box::new(Expr::String(k.into())),
-            value: Box::new(value),
-            strict: false,
-            element_offset: 0,
-            byte_offset: 0,
-            byte_end: 0,
-        };
-        // this.tag = 1; this.a = this.b = this.c = null; this.d = 0
-        let chain = store("a", store("b", store("c", Expr::Null)));
-        let body = [
-            Stmt::Expr(store("tag", Expr::Integer(1))),
-            Stmt::Expr(chain),
-            Stmt::Expr(store("d", Expr::Integer(0))),
-        ];
-        let keys: Vec<Key> = ["tag", "c", "b", "a", "d"]
-            .iter()
-            .map(|k| Key::String((*k).into()))
-            .collect();
-        assert_eq!(prefix(&body, &|_| false), keys);
-        // A nested key the prefix cannot hold ends it before the outer key.
-        let body = [
-            Stmt::Expr(store("tag", Expr::Integer(1))),
-            Stmt::Expr(store("a", store("__proto__", Expr::Null))),
-            Stmt::Expr(store("d", Expr::Integer(0))),
-        ];
-        assert_eq!(prefix(&body, &|_| false), vec![Key::String("tag".into())]);
-    }
-}
-
 /// `f` of the constructor layout plan of the body being lowered, if it has one.
 fn current_plan<T>(ctx: &crate::expr::FnCtx<'_>, f: impl Fn(&Plan) -> Option<T>) -> Option<T> {
     let source_body = ctx
@@ -710,6 +544,8 @@ pub(crate) fn run_arm(
     };
     ctx.fn_ctor_run = Some(FamilyRun {
         ok: ok.clone(),
+        // A function constructor has no class: its check is of its own layout.
+        class_id: 0,
         last_pos: pos,
         from_birth: false,
     });
@@ -766,4 +602,170 @@ pub(crate) fn lower_symbol_store(
             ],
         )))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[cfg(feature = "llvm-inprocess")]
+    #[test]
+    fn a_bound_constructor_descriptor_parses_with_the_current_layout_abi() {
+        let old = PLANS.with(|p| {
+            p.replace(vec![Plan {
+                body: "ctor".into(),
+                keys: vec![Key::Binding(7)],
+                operands: HashMap::from([(
+                    7,
+                    Operand {
+                        global: None,
+                        capture: 0,
+                        kind: 1,
+                        slot: 0,
+                    },
+                )]),
+                constructed: true,
+            }])
+        });
+        let mut module = LlModule::new("x86_64-unknown-linux-gnu");
+        emit(&mut module, &mut StringPool::new(), &mut BTreeMap::new());
+        PLANS.with(|p| p.replace(old));
+        let context = inkwell::context::Context::create();
+        crate::inprocess::parse_ir_text(&context, &module.to_ir(), "constructor_layout")
+            .expect("a per-evaluation constructor descriptor must have every ABI field");
+    }
+
+    #[test]
+    fn only_straight_line_this_stores_form_the_prefix() {
+        let set = |k: &str| {
+            Stmt::Expr(Expr::PropertySet {
+                object: Box::new(Expr::This),
+                property: k.into(),
+                value: Box::new(Expr::Undefined),
+                byte_offset: 0,
+                byte_end: 0,
+            })
+        };
+        assert_eq!(
+            prefix(
+                &[set("a"), set("b"), Stmt::Return(None, 0), set("c")],
+                &|_| { false }
+            ),
+            vec![Key::String("a".into()), Key::String("b".into())]
+        );
+        assert!(prefix(&[set("__proto__")], &|_| false).is_empty());
+        assert_eq!(
+            prefix(&[Stmt::PreallocateBoxes(vec![7]), set("a")], &|_| false),
+            vec![Key::String("a".into())]
+        );
+        let captured = Stmt::Expr(Expr::PutValueSet {
+            target: Box::new(Expr::This),
+            receiver: Box::new(Expr::This),
+            key: Box::new(Expr::LocalGet(7)),
+            value: Box::new(Expr::Undefined),
+            strict: true,
+            element_offset: 0,
+            byte_offset: 0,
+            byte_end: 0,
+        });
+        assert_eq!(
+            prefix(std::slice::from_ref(&captured), &|id| id == 7),
+            vec![Key::Binding(7)]
+        );
+        assert!(prefix(&[captured], &|_| false).is_empty());
+    }
+
+    #[test]
+    fn only_a_function_the_module_constructs_arms_a_run() {
+        let closure = |func_id: u32| Expr::Closure {
+            type_params: Vec::new(),
+            byte_offset: 0,
+            func_id,
+            params: Vec::new(),
+            return_type: perry_hir::types::Type::Any,
+            body: Vec::new(),
+            captures: Vec::new(),
+            mutable_captures: Vec::new(),
+            captures_this: false,
+            captures_new_target: false,
+            enclosing_class: None,
+            is_arrow: false,
+            is_async: false,
+            is_generator: false,
+            is_strict: false,
+            construct_only: false,
+        };
+        let new = |callee: Expr| {
+            Stmt::Expr(Expr::NewDynamic {
+                cjs_class_ref: None,
+                callee: Box::new(callee),
+                args: Vec::new(),
+                byte_offset: 0,
+                byte_end: 0,
+                callee_text: None,
+            })
+        };
+        let mut m = Module::new("ctors");
+        m.init = vec![
+            // var B = function () {}; var C; C = function () {};
+            Stmt::Let {
+                lexical: false,
+                byte_offset: 0,
+                id: 1,
+                name: "B".into(),
+                ty: perry_hir::types::Type::Any,
+                mutable: true,
+                init: Some(closure(21)),
+            },
+            Stmt::Expr(Expr::LocalSet(2, Box::new(closure(22)))),
+            // var M = function () {}: only ever called, never constructed.
+            Stmt::Let {
+                lexical: false,
+                byte_offset: 0,
+                id: 3,
+                name: "M".into(),
+                ty: perry_hir::types::Type::Any,
+                mutable: true,
+                init: Some(closure(23)),
+            },
+            new(Expr::FuncRef(10)),
+            new(Expr::LocalGet(1)),
+            new(Expr::LocalGet(2)),
+        ];
+        let (functions, closures) = constructed(&m);
+        assert_eq!(functions, HashSet::from([10]));
+        assert_eq!(closures, HashSet::from([21, 22]));
+    }
+
+    #[test]
+    fn a_chained_store_lists_its_keys_in_the_order_it_adds_them() {
+        let store = |k: &str, value: Expr| Expr::PutValueSet {
+            target: Box::new(Expr::This),
+            receiver: Box::new(Expr::This),
+            key: Box::new(Expr::String(k.into())),
+            value: Box::new(value),
+            strict: false,
+            element_offset: 0,
+            byte_offset: 0,
+            byte_end: 0,
+        };
+        // this.tag = 1; this.a = this.b = this.c = null; this.d = 0
+        let chain = store("a", store("b", store("c", Expr::Null)));
+        let body = [
+            Stmt::Expr(store("tag", Expr::Integer(1))),
+            Stmt::Expr(chain),
+            Stmt::Expr(store("d", Expr::Integer(0))),
+        ];
+        let keys: Vec<Key> = ["tag", "c", "b", "a", "d"]
+            .iter()
+            .map(|k| Key::String((*k).into()))
+            .collect();
+        assert_eq!(prefix(&body, &|_| false), keys);
+        // A nested key the prefix cannot hold ends it before the outer key.
+        let body = [
+            Stmt::Expr(store("tag", Expr::Integer(1))),
+            Stmt::Expr(store("a", store("__proto__", Expr::Null))),
+            Stmt::Expr(store("d", Expr::Integer(0))),
+        ];
+        assert_eq!(prefix(&body, &|_| false), vec![Key::String("tag".into())]);
+    }
 }

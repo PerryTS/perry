@@ -1,0 +1,10 @@
+true true
+removeWrap,callWithoutContext,emptyString,workWithoutComplete
+MODULE_NOT_FOUND
+removeWrap true
+emptyString ""
+workWithoutComplete true
+inside true 0 undefined
+resource true
+after true outer
+thrown from the callback true outer

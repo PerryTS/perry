@@ -380,6 +380,14 @@ fn numeric_array_to_bytes(arr: &[serde_json::Value]) -> Vec<u8> {
         .collect()
 }
 
+/// Read a function-valued option without the JSON round-trip (which drops
+/// functions). Mirrors the raw NaN-boxed field read in `agent.rs`.
+unsafe fn closure_field(obj_f64: f64, field: &str) -> i64 {
+    let value =
+        perry_ffi::object_field_by_name(perry_ffi::JsValue::from_bits(obj_f64.to_bits()), field);
+    crate::client_outgoing::callback_from_bits(value.bits() as i64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -542,8 +550,10 @@ mod tests {
         t.reject_unauthorized = Some(false);
         assert!(t.needs_custom_client());
 
-        let mut t = TlsOptions::default();
-        t.check_server_identity_callback = 1;
+        let t = TlsOptions {
+            check_server_identity_callback: 1,
+            ..Default::default()
+        };
         assert!(t.needs_custom_client());
         assert!(!t.accept_invalid_certs());
 
@@ -553,8 +563,10 @@ mod tests {
         // ca alone does NOT bypass verification — it replaces the trust roots.
         assert!(!t.accept_invalid_certs());
 
-        let mut t = TlsOptions::default();
-        t.servername = Some("agent1".to_string());
+        let t = TlsOptions {
+            servername: Some("agent1".to_string()),
+            ..Default::default()
+        };
         assert!(t.needs_custom_client());
         assert!(!t.accept_invalid_certs());
     }
@@ -633,12 +645,4 @@ mod tests {
         assert!(verify(vec![ca2], "example.com").is_err());
         assert!(verify(Vec::new(), "agent3").is_err());
     }
-}
-
-/// Read a function-valued option without the JSON round-trip (which drops
-/// functions). Mirrors the raw NaN-boxed field read in `agent.rs`.
-unsafe fn closure_field(obj_f64: f64, field: &str) -> i64 {
-    let value =
-        perry_ffi::object_field_by_name(perry_ffi::JsValue::from_bits(obj_f64.to_bits()), field);
-    crate::client_outgoing::callback_from_bits(value.bits() as i64)
 }

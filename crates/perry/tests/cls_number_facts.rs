@@ -140,10 +140,10 @@ fn proven_number_returns_add_without_the_dynamic_helper() {
             p
         })
         .output();
-    if let Ok(node) = node {
-        if node.status.success() {
-            assert_eq!(out, String::from_utf8_lossy(&node.stdout));
-        }
+    if let Ok(node) = node
+        && node.status.success()
+    {
+        assert_eq!(out, String::from_utf8_lossy(&node.stdout));
     }
 }
 

@@ -203,11 +203,11 @@ fn walk_layout(
             height,
         },
     );
-    if let Some(node) = lookup(handle) {
-        if let Node::Box { children, .. } = node {
-            for c in &children {
-                walk_layout(taffy, map, *c, row, col, out);
-            }
+    if let Some(node) = lookup(handle)
+        && let Node::Box { children, .. } = node
+    {
+        for c in &children {
+            walk_layout(taffy, map, *c, row, col, out);
         }
     }
 }

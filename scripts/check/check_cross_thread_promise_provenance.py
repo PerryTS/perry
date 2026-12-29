@@ -29,7 +29,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCAN_DIRS = ["crates/perry-runtime/src", "crates/perry-stdlib/src"] + [
-    str(p.relative_to(ROOT)) for p in sorted(ROOT.glob("crates/perry-ext-*/src"))
+    p.relative_to(ROOT).as_posix() for p in sorted(ROOT.glob("crates/perry-ext-*/src"))
 ]
 
 PROMISE_BINDING = re.compile(

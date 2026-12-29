@@ -361,19 +361,20 @@ pub extern "C" fn js_jsvalue_compare(a: f64, b: f64) -> i32 {
         let mut b_scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         let a_view = crate::string::str_bytes_from_jsvalue(a, &mut a_scratch);
         let b_view = crate::string::str_bytes_from_jsvalue(b, &mut b_scratch);
-        if let (Some((a_ptr, a_len)), Some((b_ptr, b_len))) = (a_view, b_view) {
-            if (!a_ptr.is_null() || a_len == 0) && (!b_ptr.is_null() || b_len == 0) {
-                unsafe {
-                    let a_bytes = std::slice::from_raw_parts(a_ptr, a_len as usize);
-                    let b_bytes = std::slice::from_raw_parts(b_ptr, b_len as usize);
-                    // ECMAScript compares strings by UTF-16 code unit, not raw
-                    // UTF-8 byte / code-point order (differs for astral chars).
-                    return match crate::string::utf16_cmp_bytes(a_bytes, b_bytes) {
-                        std::cmp::Ordering::Less => -1,
-                        std::cmp::Ordering::Equal => 0,
-                        std::cmp::Ordering::Greater => 1,
-                    };
-                }
+        if let (Some((a_ptr, a_len)), Some((b_ptr, b_len))) = (a_view, b_view)
+            && (!a_ptr.is_null() || a_len == 0)
+            && (!b_ptr.is_null() || b_len == 0)
+        {
+            unsafe {
+                let a_bytes = std::slice::from_raw_parts(a_ptr, a_len as usize);
+                let b_bytes = std::slice::from_raw_parts(b_ptr, b_len as usize);
+                // ECMAScript compares strings by UTF-16 code unit, not raw
+                // UTF-8 byte / code-point order (differs for astral chars).
+                return match crate::string::utf16_cmp_bytes(a_bytes, b_bytes) {
+                    std::cmp::Ordering::Less => -1,
+                    std::cmp::Ordering::Equal => 0,
+                    std::cmp::Ordering::Greater => 1,
+                };
             }
         }
     }

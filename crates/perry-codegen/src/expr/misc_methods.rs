@@ -1317,6 +1317,41 @@ fn get_only_descriptor_getter<'e>(
     matches!(args[enumerable_idx], Expr::Bool(true)).then(|| &args[get_idx])
 }
 
+/// `process.stdout.on(event, handler)`: registers a `resize` callback (#347
+/// Phase 3). Its value is `process.stdout`, read only when the program uses
+/// it: a `discarded` call (`js_process_stdout_on_discard`) births no stream
+/// (R-STDOUT-WRITE-UNBORN).
+pub(crate) fn lower_process_stdout_on(
+    ctx: &mut FnCtx<'_>,
+    event: &Expr,
+    handler: &Expr,
+    discarded: bool,
+) -> Result<String> {
+    if !discarded {
+        crate::lower_call::unborn_site::require_stdio_reach(ctx, "process.stdout")?;
+    }
+    let rooted_operands: [&perry_hir::Expr; 2] = [event, handler];
+    let (rooted_values, rooted_group) =
+        crate::lower_call::lower_operand_list_rooted(ctx, &rooted_operands)?;
+    let event_box = rooted_values[0].clone();
+    let handler_box = rooted_values[1].clone();
+    let blk = ctx.block();
+    let event_handle = unbox_str_handle(blk, &event_box);
+    let handler_handle = unbox_to_i64(blk, &handler_box);
+    let entry = if discarded {
+        "js_process_stdout_on_discard"
+    } else {
+        "js_process_stdout_on"
+    };
+    let rooted_result = blk.call(
+        DOUBLE,
+        entry,
+        &[(I64, &event_handle), (I64, &handler_handle)],
+    );
+    rooted_group.release(ctx);
+    Ok(rooted_result)
+}
+
 #[cfg(test)]
 mod define_get_accessor_tests {
     use super::*;
@@ -1475,39 +1510,4 @@ mod define_get_accessor_tests {
             );
         }
     }
-}
-
-/// `process.stdout.on(event, handler)`: registers a `resize` callback (#347
-/// Phase 3). Its value is `process.stdout`, read only when the program uses
-/// it: a `discarded` call (`js_process_stdout_on_discard`) births no stream
-/// (R-STDOUT-WRITE-UNBORN).
-pub(crate) fn lower_process_stdout_on(
-    ctx: &mut FnCtx<'_>,
-    event: &Expr,
-    handler: &Expr,
-    discarded: bool,
-) -> Result<String> {
-    if !discarded {
-        crate::lower_call::unborn_site::require_stdio_reach(ctx, "process.stdout")?;
-    }
-    let rooted_operands: [&perry_hir::Expr; 2] = [event, handler];
-    let (rooted_values, rooted_group) =
-        crate::lower_call::lower_operand_list_rooted(ctx, &rooted_operands)?;
-    let event_box = rooted_values[0].clone();
-    let handler_box = rooted_values[1].clone();
-    let blk = ctx.block();
-    let event_handle = unbox_str_handle(blk, &event_box);
-    let handler_handle = unbox_to_i64(blk, &handler_box);
-    let entry = if discarded {
-        "js_process_stdout_on_discard"
-    } else {
-        "js_process_stdout_on"
-    };
-    let rooted_result = blk.call(
-        DOUBLE,
-        entry,
-        &[(I64, &event_handle), (I64, &handler_handle)],
-    );
-    rooted_group.release(ctx);
-    Ok(rooted_result)
 }

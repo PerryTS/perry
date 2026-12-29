@@ -29,6 +29,7 @@
 use crate::derive::{SiteFacts, TemplateFacts};
 use crate::r#gen::Gen;
 use crate::model::*;
+use crate::owner_writes::OwnerWrites;
 use crate::pts::{FxHashMap, FxHashSet};
 use std::fmt;
 
@@ -239,6 +240,10 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         // A call binding's positional write of a rest array (R-SPREAD-REST).
         Cons::RestSpread { .. } => Reject(R2Write("[rest]".to_string())),
         Cons::OwnProp { .. } | Cons::DeleteIdx { .. } | Cons::Meta { .. } => Allowed,
+        // The chain walk of a for-in: the keys are the `Protocol::OwnKeys`
+        // on the value, a record's prototype is Object.prototype, and no
+        // link is a value of the program.
+        Cons::ProtoOf { dst } if m.for_in_links.contains(dst) => Allowed,
         Cons::Identity { route } => match route {
             IdentityRoute::JsonReplacer => Reject(R5Protocol("JsonReplacer".into())),
             r => Reject(R4Identity(r.name().into())),
@@ -283,6 +288,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::NotObjectProto { .. }
         | Cons::NotInstance { .. }
         | Cons::MemberOf { .. }
+        | Cons::Meet { .. }
         | Cons::NotRegExp { .. }
         | Cons::NotNull { .. }
  | Cons::RecordEntry { .. }
@@ -420,6 +426,7 @@ fn array_use(c: &Cons, m: &Model) -> Use {
         | Cons::NotObjectProto { .. }
         | Cons::NotInstance { .. }
         | Cons::MemberOf { .. }
+        | Cons::Meet { .. }
         | Cons::NotRegExp { .. }
         | Cons::NotNull { .. }
         | Cons::RecordEntry { .. }
@@ -483,6 +490,7 @@ fn node_at(m: &Model, n: NodeId) -> String {
 /// that is no object literal (it gets no ledger line).
 fn static_rules(
     g: &Gen,
+    w: &OwnerWrites<'_>,
     tf: &TemplateFacts,
     ignore_r2: bool,
 ) -> Option<Result<RecordLayout, Rejected>> {
@@ -552,7 +560,7 @@ fn static_rules(
         let rep = toks
             .iter()
             .filter_map(|&t| m.fields.get(&(t, atom)).copied())
-            .map(|n| crate::bindings::rep_of_node(g, n))
+            .map(|n| crate::bindings::rep_of_node(g, w, n))
             .reduce(crate::bindings::Rep::join);
         let rep = match rep {
             Some(crate::bindings::Rep::F64) => FieldRep::F64,
@@ -600,8 +608,9 @@ pub(crate) fn derive(
     // S0 negative control `vrwrite` (§10.3): R2 ignored.
     let ignore_r2 = sabotage == Some("vrwrite");
     let mut verdict: FxHashMap<TmplId, Result<RecordLayout, Rejected>> = FxHashMap::default();
+    let writes = OwnerWrites::new(&g.m);
     for tf in templates.iter() {
-        if let Some(v) = static_rules(g, tf, ignore_r2) {
+        if let Some(v) = static_rules(g, &writes, tf, ignore_r2) {
             verdict.insert(tf.id, v);
         }
     }
@@ -646,8 +655,8 @@ pub(crate) fn derive(
         );
         let mut changed = false;
         for (a, why) in arr_rejects {
-            if !arr_rejected.contains_key(&a) {
-                arr_rejected.insert(a, why.clone());
+            if let std::collections::hash_map::Entry::Vacant(e) = arr_rejected.entry(a) {
+                e.insert(why.clone());
                 changed = true;
                 // R6 is a rule of the record template: its array's violation
                 // rejects it.
@@ -660,11 +669,11 @@ pub(crate) fn derive(
         // of the other rejects its copy region leads to, so it comes first.
         rejects.sort_by_key(|(_, r)| !matches!(r.why, RecordReject::R5RetainingHelper { .. }));
         for (tm, why) in rejects {
-            if let Some(v) = verdict.get_mut(&tm) {
-                if v.is_ok() {
-                    *v = Err(why);
-                    changed = true;
-                }
+            if let Some(v) = verdict.get_mut(&tm)
+                && v.is_ok()
+            {
+                *v = Err(why);
+                changed = true;
             }
         }
         // The converse: a rejected record rejects its arrays.
@@ -892,8 +901,8 @@ impl<'a, 'g> Scan<'a, 'g> {
                 continue;
             }
             for t in node.pts.to_sorted() {
-                if let TokKind::Obj(tm, _) = m.toks[t as usize] {
-                    if matches!(
+                if let TokKind::Obj(tm, _) = m.toks[t as usize]
+                    && matches!(
                         m.tmpls[tm as usize].kind,
                         TmplKind::Lit { .. }
                             | TmplKind::Arr { .. }
@@ -901,11 +910,11 @@ impl<'a, 'g> Scan<'a, 'g> {
                                 literal_shape: true,
                                 ..
                             }
-                    ) {
-                        let v = holders.entry(tm).or_default();
-                        if v.last() != Some(&(n as NodeId)) {
-                            v.push(n as NodeId);
-                        }
+                    )
+                {
+                    let v = holders.entry(tm).or_default();
+                    if v.last() != Some(&(n as NodeId)) {
+                        v.push(n as NodeId);
                     }
                 }
             }
@@ -1193,14 +1202,14 @@ impl<'a, 'g> Scan<'a, 'g> {
             for e in m.tmpl_toks(tm).into_iter().flat_map(|t| self.elems(t)) {
                 let node = &m.nodes[e as usize];
                 for x in node.pts.to_sorted() {
-                    if let TokKind::Obj(r, _) = m.toks[x as usize] {
-                        if admitted.contains(&r) {
-                            if of.is_some_and(|o| o != r) {
-                                bad = Some("two record templates".into());
-                            }
-                            of = Some(r);
-                            continue;
+                    if let TokKind::Obj(r, _) = m.toks[x as usize]
+                        && admitted.contains(&r)
+                    {
+                        if of.is_some_and(|o| o != r) {
+                            bad = Some("two record templates".into());
                         }
+                        of = Some(r);
+                        continue;
                     }
                     bad.get_or_insert_with(|| "an element that is no record".into());
                 }
@@ -1230,10 +1239,10 @@ impl<'a, 'g> Scan<'a, 'g> {
                 let toks = node.pts.to_sorted();
                 let mut of: Option<TmplId> = None;
                 for &t in &toks {
-                    if let TokKind::Obj(a, _) = m.toks[t as usize] {
-                        if let Some(&r) = linked.get(&a) {
-                            of = Some(r);
-                        }
+                    if let TokKind::Obj(a, _) = m.toks[t as usize]
+                        && let Some(&r) = linked.get(&a)
+                    {
+                        of = Some(r);
                     }
                 }
                 let Some(r) = of else { continue };
@@ -1348,6 +1357,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                                     | Cons::NotObjectProto { .. }
                                     | Cons::NotInstance { .. }
                                     | Cons::MemberOf { .. }
+                                    | Cons::Meet { .. }
                                     | Cons::NotRegExp { .. }
                                     | Cons::NotNull { .. }
                                     | Cons::RecordEntry { .. }
@@ -1547,15 +1557,13 @@ impl<'a, 'g> Scan<'a, 'g> {
                         let birth = self.ctor_this.get(&n).copied();
                         for &tm in &recs {
                             for c in node.cons.iter() {
-                                if birth == Some(tm) {
-                                    if let Cons::Store {
+                                if birth == Some(tm)
+                                    && let Cons::Store {
                                         key: Key::Named(a), ..
                                     } = c
-                                    {
-                                        if keys[&tm].contains(a) {
-                                            continue;
-                                        }
-                                    }
+                                    && keys[&tm].contains(a)
+                                {
+                                    continue;
                                 }
                                 match record_use(c, m, &keys[&tm]) {
                                     Use::Allowed => {}
@@ -1617,31 +1625,31 @@ impl<'a, 'g> Scan<'a, 'g> {
                         why = Some(R6ArrayHolder(format!("nested {at}")));
                     }
                 }
-                if why.is_none() {
-                    if let Some(&(c, i)) = self.arg_of.get(&n).and_then(|v| v.first()) {
-                        let c = &if i == u32::MAX {
-                            c
-                        } else {
-                            self.source_call(c, n, Some(i))
-                        };
-                        let i = &i;
-                        why = match self.typed_target(*c) {
-                            Ok(_) if *i != u32::MAX => None,
-                            Ok(_) => Some(R6Op("spread".into())),
-                            Err(_) if self.native_call(*c) => {
-                                Some(R6ArrayHolder(format!("native argument {}", self.site(*c))))
-                            }
-                            Err(e) => Some(e),
-                        };
-                    }
-                }
-                if why.is_none() {
-                    if let Some(&c) = self.ret_of.get(&n).and_then(|v| v.first()) {
-                        let c = self.source_call(c, n, None);
-                        if self.new_calls.contains(&c) {
-                        } else if let Err(e) = self.typed_target(c) {
-                            why = Some(e);
+                if why.is_none()
+                    && let Some(&(c, i)) = self.arg_of.get(&n).and_then(|v| v.first())
+                {
+                    let c = &if i == u32::MAX {
+                        c
+                    } else {
+                        self.source_call(c, n, Some(i))
+                    };
+                    let i = &i;
+                    why = match self.typed_target(*c) {
+                        Ok(_) if *i != u32::MAX => None,
+                        Ok(_) => Some(R6Op("spread".into())),
+                        Err(_) if self.native_call(*c) => {
+                            Some(R6ArrayHolder(format!("native argument {}", self.site(*c))))
                         }
+                        Err(e) => Some(e),
+                    };
+                }
+                if why.is_none()
+                    && let Some(&c) = self.ret_of.get(&n).and_then(|v| v.first())
+                {
+                    let c = self.source_call(c, n, None);
+                    if self.new_calls.contains(&c) {
+                    } else if let Err(e) = self.typed_target(c) {
+                        why = Some(e);
                     }
                 }
                 // VR-4b: codegen births a record array for its holder, types
@@ -1650,13 +1658,13 @@ impl<'a, 'g> Scan<'a, 'g> {
                 if why.is_none() && m.arr_permuted.contains(&orig) {
                     why = Some(R6Op("permute".into()));
                 }
-                if why.is_none() {
-                    if let Some(a) = ars.iter().find(|a| !m.arr_birth_holder.contains_key(a)) {
-                        why = Some(R6ArrayHolder(format!(
-                            "birth {}",
-                            m.tmpls[*a as usize].display
-                        )));
-                    }
+                if why.is_none()
+                    && let Some(a) = ars.iter().find(|a| !m.arr_birth_holder.contains_key(a))
+                {
+                    why = Some(R6ArrayHolder(format!(
+                        "birth {}",
+                        m.tmpls[*a as usize].display
+                    )));
                 }
                 if why.is_none() {
                     let f = m.node_fn[n as usize];
@@ -1881,10 +1889,8 @@ impl<'a, 'g> Scan<'a, 'g> {
                 return reject("retain");
             }
             let c = self.source_call(c, n, Some(i));
-            if self.typed_target(c).is_err() {
-                if !(self.native_call(c) && self.coerced(n)) {
-                    return reject("retain");
-                }
+            if self.typed_target(c).is_err() && !(self.native_call(c) && self.coerced(n)) {
+                return reject("retain");
             }
         }
         if self.ret_of.contains_key(&n) {
@@ -1909,6 +1915,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::NotObjectProto { .. }
                 | Cons::NotInstance { .. }
                 | Cons::MemberOf { .. }
+                | Cons::Meet { .. }
                 | Cons::NotRegExp { .. }
                 | Cons::NotNull { .. }
                 | Cons::RecordEntry { .. }

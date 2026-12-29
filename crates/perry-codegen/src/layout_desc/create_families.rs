@@ -442,12 +442,11 @@ pub(crate) fn collect(hir: &Module, module_prefix: &str, target_triple: &str) {
     };
     if !state.borns.is_empty() {
         perry_hir::for_each_module_expr(hir, &mut |e| {
-            if let Expr::ObjectCreate(proto, None) = e {
-                if let Some(p) = proto_binding(proto) {
-                    if state.borns.contains_key(&p) {
-                        state.bound.insert(p);
-                    }
-                }
+            if let Expr::ObjectCreate(proto, None) = e
+                && let Some(p) = proto_binding(proto)
+                && state.borns.contains_key(&p)
+            {
+                state.bound.insert(p);
             }
         });
     }

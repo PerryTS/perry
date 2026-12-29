@@ -11,7 +11,7 @@ fn facts(src: &str) -> crate::ProgramFacts {
     let path = "a.ts".to_string();
     let module = perry_parser::parse_typescript(src, &fixture_source_path(&path)).expect("parses");
     let hir = perry_hir::lower_module(&module, "a", &fixture_source_path(&path)).expect("lowers");
-    let h = vec![(path, hir)];
+    let h = [(path, hir)];
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
     let cfg = FactsConfig::default();
     crate::compute(&list, &cfg)

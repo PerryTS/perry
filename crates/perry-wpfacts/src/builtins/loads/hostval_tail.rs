@@ -47,45 +47,43 @@ pub(crate) fn to_prim_native(m: &Model, v: Tok) -> bool {
 pub fn chain_load(m: &mut Model, of: Tok, q: Tok, key: Key, dst: NodeId) {
     let q = super::chain_link(m, of, q);
     crate::family_reach::chain(m, of, q, key);
-    if let (TokKind::Builtin(ns), Key::Named(a)) = (m.toks[q as usize].clone(), key) {
-        if namespace_getter_load(m, of, q, ns, a, dst) {
-            return;
-        }
+    if let (TokKind::Builtin(ns), Key::Named(a)) = (m.toks[q as usize].clone(), key)
+        && namespace_getter_load(m, of, q, ns, a, dst)
+    {
+        return;
     }
     // A member no intrinsic overrides has Object.prototype's identity on
     // every instance path too, including final reads of a plain object.
-    if matches!(m.toks[q as usize], TokKind::ObjectProto) {
-        if let Key::Named(a) = key {
-            if ProtoOwn::of_name(&m.atoms[a as usize]).is_some() {
-                if locked_chain_read(m, of, a) {
-                    let own = ProtoOwn::of_name(&m.atoms[a as usize]).unwrap();
-                    let f = m.tok(TokKind::Builtin(BuiltinNs::ObjectProtoOwn(own)));
-                    m.add_tok(dst, f);
-                } else {
-                    intrinsic_proto_own(m, key, dst);
-                }
-                return;
-            }
+    if matches!(m.toks[q as usize], TokKind::ObjectProto)
+        && let Key::Named(a) = key
+        && ProtoOwn::of_name(&m.atoms[a as usize]).is_some()
+    {
+        if locked_chain_read(m, of, a) {
+            let own = ProtoOwn::of_name(&m.atoms[a as usize]).unwrap();
+            let f = m.tok(TokKind::Builtin(BuiltinNs::ObjectProtoOwn(own)));
+            m.add_tok(dst, f);
+        } else {
+            intrinsic_proto_own(m, key, dst);
         }
+        return;
     }
     // DEC 250: where `of`'s family makes the read final, no store (through
     // ⊤ or onto the collapsed token) wrote the key there: the unwritten
     // answer, with no replay.
-    if let Key::Named(a) = key {
-        if matches!(m.toks[q as usize], TokKind::ObjectProto)
-            && !m.is_constructor_key(key)
-            && locked_chain_read(m, of, a)
-        {
-            // The chain ends in `undefined` only where no locked member
-            // defines the key (`locked_chain_defines`: a RegExp's
-            // `RegExp.prototype[@@split]`); that member reaches the read
-            // through the receiver's builtin field (`builtin_field_use`).
-            if !locked_chain_defines(m, of, a) {
-                m.add_prim(dst, prim::UNDEF);
-            }
-            object_proto_method_value(m, a, dst);
-            return;
+    if let Key::Named(a) = key
+        && matches!(m.toks[q as usize], TokKind::ObjectProto)
+        && !m.is_constructor_key(key)
+        && locked_chain_read(m, of, a)
+    {
+        // The chain ends in `undefined` only where no locked member
+        // defines the key (`locked_chain_defines`: a RegExp's
+        // `RegExp.prototype[@@split]`); that member reaches the read
+        // through the receiver's builtin field (`builtin_field_use`).
+        if !locked_chain_defines(m, of, a) {
+            m.add_prim(dst, prim::UNDEF);
         }
+        object_proto_method_value(m, a, dst);
+        return;
     }
     // A computed lookup on the array's birth chain may also name a key
     // added to Array.prototype. Keep its holder even when every key
@@ -165,7 +163,7 @@ pub(crate) fn pn151_note(arm: &str, n: &str) {
     }
 }
 
-/// PN151 what-if Rule B (env PERRY_PN151_RULEB=1): a node module object or
+/// PN151 Rule B: a node module object or
 /// `process` is described by its realm declaration (realm-v1.json, dumped
 /// from the runtime; its shape lists own and inherited keys). A named key
 /// the declaration lacks is absent: `undefined`, or what a write of the key
@@ -235,6 +233,32 @@ pub(super) fn pn151_ruleb_load(
             true
         }
     }
+}
+
+/// Rule R-HOLDER-WRITTEN (ECMA-262 10.1.8.1 OrdinaryGet step 3: a member
+/// the object does not own is found on its [[Prototype]]; 10.1.6.3
+/// ValidateAndApplyPropertyDescriptor: a configurable property there is
+/// replaced). The declaration of a host object lists its own and its
+/// inherited members alike, so a member it inherits lives on its interface
+/// prototype: a read or a call the declaration answers asks the object
+/// itself (`opaque_written`) and that prototype for a write of the key.
+/// Values the records name reach `miss`, and a later write replays it.
+/// True: a write of a value no record names may hold the key; the caller
+/// gives the opaque answer.
+pub fn holder_written(m: &mut Model, t: Tok, a: Atom, miss: NativeMiss) -> bool {
+    let own = opaque_written(m, t, a, miss);
+    if m.holder_written_sabotage {
+        return own;
+    }
+    let proto = m
+        .native_shape(t)
+        .and_then(|s| members::realm_entry(s.name))
+        .and_then(members::interface_proto);
+    let chain = match proto {
+        Some(p) => !intrinsic_miss_on(m, Some(p), a, miss),
+        None => false,
+    };
+    own || chain
 }
 
 /// Did the program write key `a` onto an interface prototype on the declared
@@ -578,7 +602,7 @@ pub(crate) fn realm_proto_tok(m: &mut Model, p: &str) -> Tok {
 /// gives a modelled value (`hostval_member`), and `__proto__` (the
 /// `Object.prototype.__proto__` getter, ECMA-262 B.2.2.1.1), which on the
 /// global object reads its [[Prototype]]: `Object.prototype` (realm dump
-/// `$global.prototype`, realm-dumps/full.jsonl), unless written.
+/// `$global.prototype`, tests/fixtures/realm/full.jsonl), unless written.
 pub(super) fn hostval_global(m: &mut Model, t: Tok, key: Key, n: &str, dst: NodeId) -> bool {
     let Key::Named(a) = key else { return false };
     if n == "__proto__" {

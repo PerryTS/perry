@@ -424,10 +424,10 @@ pub(crate) fn hard_ptr(p: *const crate::object::ObjectHeader, op: &str) {
 fn hard_class(cid: u32, op: &str) {
     let cl = claims();
     CHECKS.fetch_add(1, Ordering::Relaxed);
-    if let Some(c) = cl.get(&cid) {
-        if c.prefix_stable {
-            violate("F3 prefix_stable", c, cid, op, "");
-        }
+    if let Some(c) = cl.get(&cid)
+        && c.prefix_stable
+    {
+        violate("F3 prefix_stable", c, cid, op, "");
     }
 }
 
@@ -454,10 +454,10 @@ pub(crate) fn object_create(proto: f64) {
     if let Some(pid) = proto_class_id(proto) {
         let cl = claims();
         CHECKS.fetch_add(1, Ordering::Relaxed);
-        if let Some(c) = cl.get(&pid) {
-            if c.prefix_stable {
-                violate("F3 prefix_stable", c, pid, "Object.create(C.prototype)", "");
-            }
+        if let Some(c) = cl.get(&pid)
+            && c.prefix_stable
+        {
+            violate("F3 prefix_stable", c, pid, "Object.create(C.prototype)", "");
         }
     }
 }

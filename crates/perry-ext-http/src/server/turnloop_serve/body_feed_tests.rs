@@ -2,6 +2,7 @@
 //! more of its body; the rest goes to the connection's feed, and the next
 //! message waits for that body's end.
 
+use super::body_delivery::INPUT_HIGH_WATER;
 use super::*;
 
 fn conn() -> Conn {
@@ -11,6 +12,7 @@ fn conn() -> Conn {
         peer_port: 0,
         decoder: http1::Decoder::new(http1::Mode::Request, Default::default()),
         input: Vec::new(),
+        input_stopped: false,
         building: None,
         feed: None,
         clock: Clock::Off,
@@ -152,7 +154,7 @@ fn an_upgrade_or_connect_waits_for_its_end() {
 /// whole body, which may not pass `maxRequestBodySize`.
 #[test]
 fn a_bun_server_dispatches_a_complete_body_within_its_limit() {
-    let mut server = crate::server::server::HttpServer::with_handler(0);
+    let mut server = crate::server::http_server::HttpServer::with_handler(0);
     server.bun_body_limit = Some(5);
     let server = perry_ffi::register_handle(server);
     let bun = || Conn {
@@ -242,7 +244,7 @@ fn an_http2_server_keeps_the_limits_of_its_http1_connections() {
         tls_config: None,
         sni_callback: f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
         plaintext: false,
-        base: crate::server::server::HttpServer::with_handler(0),
+        base: crate::server::http_server::HttpServer::with_handler(0),
         settings: Default::default(),
         allow_http1: true,
         resets: Default::default(),
@@ -255,4 +257,57 @@ fn an_http2_server_keeps_the_limits_of_its_http1_connections() {
     assert_eq!(limits.keep_alive_timeout, 7_000.0);
     assert!(perry_ffi::drop_handle(server));
     assert!(!set_http1_limit(server, "maxRequestsPerSocket", 2.0));
+}
+
+/// The bytes behind a request that is being answered wait undecoded; past the
+/// high-water mark the socket must stop, and it restarts once they are taken.
+#[test]
+fn input_behind_an_open_exchange_asks_the_socket_to_stop() {
+    let get = b"GET / HTTP/1.1\r\nHost: x\r\n\r\n";
+    let mut c = conn();
+    assert_eq!(dispatched(receive(&mut c, get)), (false, Vec::new()));
+    let head = format!(
+        "POST /next HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n",
+        4 * INPUT_HIGH_WATER
+    );
+    let turn = feed_step(&mut c, head.as_bytes()).expect("a turn");
+    assert!(matches!(turn.step, Step::Idle) && !turn.input_due);
+    let turn = feed_step(&mut c, &vec![b'x'; INPUT_HIGH_WATER]).expect("a turn");
+    assert!(matches!(turn.step, Step::Idle) && turn.input_due);
+    c.input_stopped = true;
+    assert!(!turn_of(&c, Step::Idle).input_due, "already stopped");
+    // The response is out: the next request takes the input into its feed.
+    c.paused = false;
+    c.decoder.reset().expect("a reusable decoder");
+    let turn = decode_turn(&mut c);
+    assert!(matches!(turn.step, Step::Dispatch(..)) && turn.input_due);
+    assert!(c.input.is_empty() && c.input.capacity() <= INPUT_HIGH_WATER);
+    assert_eq!(fed(&c).0.len(), INPUT_HIGH_WATER);
+}
+
+/// Many small pipelined requests keep the read stopped until they are down to
+/// the mark, and are decoded one at a time in order.
+#[test]
+fn small_pipelined_requests_are_decoded_in_order_from_a_full_input() {
+    let mut c = conn();
+    let mut pipeline = Vec::new();
+    let mut sent = 0;
+    while pipeline.len() < 2 * INPUT_HIGH_WATER {
+        pipeline.extend_from_slice(format!("GET /{sent} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes());
+        sent += 1;
+    }
+    let mut step = receive(&mut c, &pipeline);
+    for expected in 0..sent {
+        match step {
+            Step::Dispatch(_, message, _) => assert_eq!(message.url, format!("/{expected}")),
+            _ => panic!("request {expected} was not dispatched"),
+        }
+        assert_eq!(c.input_full(), c.input.len() >= INPUT_HIGH_WATER);
+        assert!(matches!(decode_step(&mut c), Step::Idle), "one at a time");
+        c.active = None;
+        c.paused = false;
+        c.decoder.reset().expect("a reusable decoder");
+        step = decode_step(&mut c);
+    }
+    assert!(matches!(step, Step::Idle) && c.input.is_empty() && !c.input_full());
 }

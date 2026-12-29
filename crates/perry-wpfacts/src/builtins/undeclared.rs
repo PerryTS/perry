@@ -37,7 +37,7 @@ pub fn builtin_function(m: &Model, t: Tok) -> bool {
     match m.toks[t as usize] {
         TokKind::BuiltinFn(_) => true,
         TokKind::Builtin(BuiltinNs::ObjectProtoOwn(_) | BuiltinNs::ObjectProtoMethod) => true,
-        TokKind::Builtin(ns) => members::ns_chain(ns) == Family::Function,
+        TokKind::Builtin(_) => m.toks.family(t) == Some(Family::Function),
         _ => false,
     }
 }

@@ -44,72 +44,73 @@ pub(super) fn try_imported_module_dispatch(
         {
             return Ok(Err(args));
         }
-        if module_name == "url" && imported_method == Some("URL") {
-            if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                let method_name = method_ident.sym.as_ref();
-                if method_name == "canParse" && !args.is_empty() {
-                    let mut iter = args.into_iter();
-                    let input = iter.next().unwrap();
-                    if let Some(base) = iter.next() {
-                        return Ok(Ok(Expr::UrlCanParseWithBase {
-                            input: Box::new(input),
-                            base: Box::new(base),
-                        }));
-                    }
-                    return Ok(Ok(Expr::UrlCanParse(Box::new(input))));
+        if module_name == "url"
+            && imported_method == Some("URL")
+            && let ast::MemberProp::Ident(method_ident) = &member.prop
+        {
+            let method_name = method_ident.sym.as_ref();
+            if method_name == "canParse" && !args.is_empty() {
+                let mut iter = args.into_iter();
+                let input = iter.next().unwrap();
+                if let Some(base) = iter.next() {
+                    return Ok(Ok(Expr::UrlCanParseWithBase {
+                        input: Box::new(input),
+                        base: Box::new(base),
+                    }));
                 }
-                if method_name == "parse" && !args.is_empty() {
-                    let mut iter = args.into_iter();
-                    let input = iter.next().unwrap();
-                    if let Some(base) = iter.next() {
-                        return Ok(Ok(Expr::UrlParseWithBase {
-                            input: Box::new(input),
-                            base: Box::new(base),
-                        }));
-                    }
-                    return Ok(Ok(Expr::UrlParse(Box::new(input))));
+                return Ok(Ok(Expr::UrlCanParse(Box::new(input))));
+            }
+            if method_name == "parse" && !args.is_empty() {
+                let mut iter = args.into_iter();
+                let input = iter.next().unwrap();
+                if let Some(base) = iter.next() {
+                    return Ok(Ok(Expr::UrlParseWithBase {
+                        input: Box::new(input),
+                        base: Box::new(base),
+                    }));
                 }
+                return Ok(Ok(Expr::UrlParse(Box::new(input))));
             }
         }
 
-        if let Some(submodule) = path_submodule_name(module_name) {
-            if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                let method_name = method_ident.sym.to_string();
-                return Ok(
-                    match super::super::nested_namespace::dispatch_path_subnamespace(
-                        submodule,
-                        &method_name,
-                        args,
-                        call.span.lo.0,
-                    ) {
-                        Ok(expr) => Ok(expr),
-                        Err(args) => Err(args),
-                    },
-                );
-            }
+        if let Some(submodule) = path_submodule_name(module_name)
+            && let ast::MemberProp::Ident(method_ident) = &member.prop
+        {
+            let method_name = method_ident.sym.to_string();
+            return Ok(
+                match super::super::nested_namespace::dispatch_path_subnamespace(
+                    submodule,
+                    &method_name,
+                    args,
+                    call.span.lo.0,
+                ) {
+                    Ok(expr) => Ok(expr),
+                    Err(args) => Err(args),
+                },
+            );
         }
 
         // The default object inherits `Object.prototype`: `buffer.hasOwnProperty(k)`
         // (safer-buffer, under iconv-lite) and `fs.hasOwnProperty(k)` are calls
         // on that object, not on a missing export. A receiver-less native call
         // dispatches them by name on the module object at runtime.
-        if imported_method.is_none() {
-            if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                let method_name = method_ident.sym.as_ref();
-                if matches!(
-                    method_name,
-                    "hasOwnProperty" | "propertyIsEnumerable" | "isPrototypeOf"
-                ) && perry_api_manifest::module_has_symbol(module_name, method_name).is_none()
-                {
-                    return Ok(Ok(Expr::NativeMethodCall {
-                        byte_offset: crate::lower::call_token(call),
-                        module: module_name.to_string(),
-                        class_name: None,
-                        object: None,
-                        method: method_name.to_string(),
-                        args,
-                    }));
-                }
+        if imported_method.is_none()
+            && let ast::MemberProp::Ident(method_ident) = &member.prop
+        {
+            let method_name = method_ident.sym.as_ref();
+            if matches!(
+                method_name,
+                "hasOwnProperty" | "propertyIsEnumerable" | "isPrototypeOf"
+            ) && perry_api_manifest::module_has_symbol(module_name, method_name).is_none()
+            {
+                return Ok(Ok(Expr::NativeMethodCall {
+                    byte_offset: crate::lower::call_token(call),
+                    module: module_name.to_string(),
+                    class_name: None,
+                    object: None,
+                    method: method_name.to_string(),
+                    args,
+                }));
             }
         }
 
@@ -280,6 +281,20 @@ pub(super) fn try_imported_module_dispatch(
                 // 3-deep gate above for `mod.X.Y()`.
                 let manifest_entry =
                     perry_api_manifest::module_has_symbol(module_name, &method_name);
+                // A member that the module does not export, called on one of
+                // its functions or classes (`import { nextTick }`;
+                // `nextTick.x()`), is a member of that function: a missing one
+                // is a TypeError.
+                if manifest_entry.is_none()
+                    && super::is_node_core(module_name)
+                    && imported_method
+                        .and_then(|name| perry_api_manifest::module_has_symbol(module_name, name))
+                        .is_some_and(|entry| {
+                            matches!(entry.kind, perry_api_manifest::ApiKind::Method { .. })
+                        })
+                {
+                    return Ok(Err(args));
+                }
                 if perry_api_manifest::module_has_any_entries(module_name)
                     && manifest_entry.is_none()
                     // #wall4: an unmistakable `String.prototype` method
@@ -321,16 +336,16 @@ pub(super) fn try_imported_module_dispatch(
                         )?,
                     ));
                 }
-                if let Some(entry) = manifest_entry {
-                    if !matches!(
+                if let Some(entry) = manifest_entry
+                    && !matches!(
                         entry.kind,
                         perry_api_manifest::ApiKind::Method {
                             has_receiver: false,
                             class_filter: None
                         }
-                    ) {
-                        return Ok(Err(args));
-                    }
+                    )
+                {
+                    return Ok(Err(args));
                 }
                 let class_name = if module_name == "stream"
                     && imported_method.is_some_and(is_node_stream_class_name)

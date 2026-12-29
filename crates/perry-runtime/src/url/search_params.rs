@@ -52,6 +52,11 @@ unsafe fn keys_lead_with_entries_slot(keys: *const ArrayHeader) -> bool {
 /// object that the inherited method surface actually operates on.
 pub(crate) const URL_SEARCH_PARAMS_BACKING_KEY: &[u8] = b"__perry_usp_backing__";
 
+/// Idle until an instance of a `class X extends URLSearchParams` exists: no
+/// object has a backing before (#18821).
+static ANY_BACKING: crate::registry_latch::RegistryLatch =
+    crate::registry_latch::RegistryLatch::new();
+
 /// Resolve a URLSearchParams method receiver to the native params object it
 /// operates on.
 ///
@@ -78,6 +83,9 @@ pub(crate) fn resolve_search_params_receiver(params: *mut ObjectHeader) -> *mut 
 /// `r.get()`/`r.has()`/… lowered generically (the HIR method-lowering only fires
 /// for a statically `URLSearchParams`-typed receiver, not a subclass type).
 pub(crate) fn url_search_params_backing_of(object: f64) -> Option<*mut ObjectHeader> {
+    if ANY_BACKING.is_idle() {
+        return None;
+    }
     let jv = crate::value::JSValue::from_bits(object.to_bits());
     if !jv.is_pointer() {
         return None;
@@ -158,6 +166,7 @@ pub extern "C" fn js_url_search_params_subclass_init(this: f64, init: f64) -> f6
     );
     let value = backing
         .with_mut_ptr::<ObjectHeader, _>(|backing| crate::value::js_nanbox_pointer(backing as i64));
+    ANY_BACKING.arm();
     this_handle.with_mut_ptr::<ObjectHeader, _>(|this| {
         crate::object::js_object_set_field_by_name(this, key, value);
     });
@@ -1144,21 +1153,21 @@ pub extern "C" fn js_url_search_params_for_each(
     // non-function argument throws `TypeError [ERR_INVALID_ARG_TYPE]`.
     crate::fs::validate::validate_function("callback", callback);
     let entries = get_url_search_params_entries(params);
-    let this_value = crate::value::js_nanbox_pointer(params as i64);
-    let this_scope = crate::gc::RuntimeHandleScope::new();
-    // A callback can collect, so `thisArg` is rooted ONCE here and re-read at
-    // each call.
-    let this_arg_handle = this_scope.root_nanbox_f64(this_arg);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    // A callback can collect, and so can the birth of each string: every value
+    // is rooted once here and read again for each call.
+    let callback = scope.root_nanbox_f64(callback);
+    let this_arg = scope.root_nanbox_f64(this_arg);
+    let params = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(params as i64));
+    let value_root = scope.root_nanbox_u64(crate::value::TAG_UNDEFINED);
     for (key, value) in entries {
-        let args = [
-            create_string_f64(&value),
-            create_string_f64(&key),
-            this_value,
-        ];
+        value_root.set_nanbox_f64(create_string_f64(&value));
+        let key = create_string_f64(&key);
+        let args = [value_root.get_nanbox_f64(), key, params.get_nanbox_f64()];
         unsafe {
             let _ = crate::closure::native_call_value_this(
-                callback,
-                crate::closure::JsThis::from_f64(this_arg_handle.get_nanbox_f64()),
+                callback.get_nanbox_f64(),
+                crate::closure::JsThis::from_f64(this_arg.get_nanbox_f64()),
                 args.as_ptr(),
                 args.len(),
             );
