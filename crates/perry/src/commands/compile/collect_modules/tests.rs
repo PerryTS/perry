@@ -937,11 +937,30 @@ fn missing_relative_reexport_fails_at_collection() {
 }
 
 #[test]
-fn an_import_of_the_removed_ads_says_that_they_were_removed() {
-    for source in [
-        "import { js_ads_banner_create } from \"perry/ads\";\njs_ads_banner_create(\"a\", \"banner\");\n",
-        "import * as ads from \"perry/ads\";\nconsole.log(ads);\n",
-        "import { AdBanner } from \"perry/ui\";\nAdBanner(\"a\", \"banner\");\n",
+fn an_import_of_a_removed_module_says_so() {
+    let ads = "was removed because it never showed ads";
+    let pdf = "was removed from Perry. Use the npm package `pdf-lib` or `pdfkit` instead";
+    for (source, why) in [
+        (
+            "import { js_ads_banner_create } from \"perry/ads\";\njs_ads_banner_create(\"a\", \"banner\");\n",
+            ads,
+        ),
+        (
+            "import * as ads from \"perry/ads\";\nconsole.log(ads);\n",
+            ads,
+        ),
+        (
+            "import { AdBanner } from \"perry/ui\";\nAdBanner(\"a\", \"banner\");\n",
+            ads,
+        ),
+        (
+            "import { createPdf } from \"@perryts/pdf\";\ncreatePdf({});\n",
+            pdf,
+        ),
+        (
+            "import * as pdf from \"@perryts/pdf\";\nconsole.log(pdf);\n",
+            pdf,
+        ),
     ] {
         let dir = tempfile::tempdir().expect("tempdir");
         let entry = dir.path().join("entry.ts");
@@ -961,10 +980,7 @@ fn an_import_of_the_removed_ads_says_that_they_were_removed() {
         )
         .unwrap_err();
         let error = format!("{error:#}");
-        assert!(
-            error.contains("was removed because it never showed ads"),
-            "{error}"
-        );
+        assert!(error.contains(why), "{error}");
     }
 }
 

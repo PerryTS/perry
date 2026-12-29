@@ -54,8 +54,7 @@ setting:
 | `node-pty`, `bun-pty`, `@lydell/node-pty` | |
 | `@parcel/watcher` | |
 
-`node-fetch` uses Perry's `fetch`. The [API reference](../api/reference.md) shows which functions
-they have.
+The [API reference](../api/reference.md) shows which functions they have.
 
 ## Native addons
 

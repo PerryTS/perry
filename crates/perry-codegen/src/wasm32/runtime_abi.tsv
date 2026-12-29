@@ -2965,11 +2965,6 @@ js_path_win32_relative	ptr	ptr,ptr
 js_path_win32_relative_checked	ptr	f64,f64
 js_path_win32_resolve_values	ptr	ptr,i32u
 js_path_win32_to_namespaced_path_value	f64	f64
-js_pdf_add_line	void	i64,f64,f64,f64,f64
-js_pdf_add_text	void	i64,ptr,f64,f64,f64
-js_pdf_create_pdf	i64	f64
-js_pdf_new_page	void	i64
-js_pdf_save	void	i64
 js_perf_clear_marks	f64	f64
 js_perf_clear_measures	f64	f64
 js_perf_clear_resource_timings	f64	

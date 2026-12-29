@@ -1,7 +1,7 @@
 # Other modules
 
-This page shows modules that have no page of their own: child processes, images, pseudo-terminals,
-file watching and PDF files.
+This page shows modules that have no page of their own: child processes, images, pseudo-terminals
+and file watching.
 
 ## Child processes
 
@@ -75,12 +75,6 @@ await subscription.unsubscribe();
 
 Renaming a file gives a `delete` and a `create`. If you ask for a `backend` that is not there, the
 usual one of the system is used.
-
-## PDF files (`@perryts/pdf`)
-
-Makes simple documents with text and lines. It has `createPdf`, `pdfNewPage`, `pdfAddText`,
-`pdfAddLine` and `pdfSave`, and nothing to read a PDF. The
-[API reference](../api/reference.md) has the arguments.
 
 ## Packages from npm
 

@@ -3961,8 +3961,7 @@ msgstr "`@parcel/watcher`"
 
 #: src/packages/porting.md:57
 msgid ""
-"`node-fetch` uses Perry's `fetch`. The [API reference](../api/reference.md) "
-"shows which functions they have."
+"The [API reference](../api/reference.md) shows which functions they have."
 msgstr ""
 
 #: src/packages/porting.md:60
@@ -4300,7 +4299,7 @@ msgid "[Workers](worker-threads.md)"
 msgstr "[`worker_threads`](#worker_threads)"
 
 #: src/stdlib/overview.md:23
-msgid "Child processes, terminals, images, PDF files"
+msgid "Child processes, terminals, images"
 msgstr ""
 
 #: src/stdlib/overview.md:23
@@ -6704,7 +6703,7 @@ msgstr ""
 #: src/stdlib/other.md:3
 msgid ""
 "This page shows modules that have no page of their own: child processes, "
-"images, pseudo-terminals, file watching and PDF files."
+"images, pseudo-terminals and file watching."
 msgstr ""
 
 #: src/stdlib/other.md:6
@@ -6908,18 +6907,6 @@ msgstr ""
 msgid ""
 "Renaming a file gives a `delete` and a `create`. If you ask for a `backend` "
 "that is not there, the usual one of the system is used."
-msgstr ""
-
-#: src/stdlib/other.md:95
-#, fuzzy
-msgid "PDF files (`@perryts/pdf`)"
-msgstr "`@perryts/pdf`"
-
-#: src/stdlib/other.md:97
-msgid ""
-"Makes simple documents with text and lines. It has `createPdf`, "
-"`pdfNewPage`, `pdfAddText`, `pdfAddLine` and `pdfSave`, and nothing to read "
-"a PDF. The [API reference](../api/reference.md) has the arguments."
 msgstr ""
 
 #: src/stdlib/other.md:101
@@ -32684,10 +32671,6 @@ msgstr "[`@parcel/watcher-win32-arm64`](#parcelwatcher-win32-arm64)"
 msgid "[`@parcel/watcher-win32-x64`](#parcelwatcher-win32-x64)"
 msgstr "[`@parcel/watcher-win32-x64`](#parcelwatcher-win32-x64)"
 
-#: src/api/reference.md:19
-msgid "[`@perryts/pdf`](#perrytspdf)"
-msgstr "[`@perryts/pdf`](#perrytspdf)"
-
 #: src/api/reference.md:20
 msgid "[`__disposable__`](#__disposable__)"
 msgstr "[`__disposable__`](#__disposable__)"
@@ -32834,10 +32817,6 @@ msgstr "[`module`](#module)"
 #: src/api/reference.md:55
 msgid "[`net`](#net)"
 msgstr "[`net`](#net)"
-
-#: src/api/reference.md:56
-msgid "[`node-fetch`](#node-fetch)"
-msgstr "[`node-fetch`](#node-fetch)"
 
 #: src/api/reference.md:57
 msgid "[`node-pty`](#node-pty)"
@@ -33242,29 +33221,9 @@ msgstr "`@parcel/watcher-win32-arm64`"
 msgid "`@parcel/watcher-win32-x64`"
 msgstr "`@parcel/watcher-win32-x64`"
 
-#: src/api/reference.md:188 src/native-libraries/governance.md:41
-msgid "`@perryts/pdf`"
-msgstr "`@perryts/pdf`"
-
 #: src/api/reference.md:192
 msgid "`createPdf` — module"
 msgstr "`createPdf` — 모듈"
-
-#: src/api/reference.md:193
-msgid "`pdfAddLine` — module"
-msgstr "`pdfAddLine` — 모듈"
-
-#: src/api/reference.md:194
-msgid "`pdfAddText` — module"
-msgstr "`pdfAddText` — 모듈"
-
-#: src/api/reference.md:195
-msgid "`pdfNewPage` — module"
-msgstr "`pdfNewPage` — 모듈"
-
-#: src/api/reference.md:196
-msgid "`pdfSave` — module"
-msgstr "`pdfSave` — 모듈"
 
 #: src/api/reference.md:198
 msgid "`__disposable__`"
@@ -38232,10 +38191,6 @@ msgstr "`writableEnded` — 인스턴스"
 #: src/api/reference.md:1959
 msgid "`write` — instance _(class: `Socket`)_"
 msgstr "`write` — 인스턴스 _(클래스: `Socket`)_"
-
-#: src/api/reference.md:1961
-msgid "`node-fetch`"
-msgstr "`node-fetch`"
 
 #: src/api/reference.md:1975
 msgid "`node-pty`"
@@ -48783,10 +48738,6 @@ msgstr ""
 "darwin-x64`<br>`@parcel/watcher-linux-arm64-glibc`<br>`@parcel/watcher-linux-"
 "arm64-musl`<br>`@parcel/watcher-linux-x64-glibc`<br>`@parcel/watcher-linux-"
 "x64-musl`<br>`@parcel/watcher-win32-arm64`<br>`@parcel/watcher-win32-x64`"
-
-#: src/native-libraries/governance.md:41
-msgid "`perry-ext-pdf`"
-msgstr "`perry-ext-pdf`"
 
 #: src/native-libraries/governance.md:42
 msgid "`perry-ext-sharp`"

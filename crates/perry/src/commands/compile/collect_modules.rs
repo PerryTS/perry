@@ -2092,9 +2092,19 @@ fn collect_module_one(
                 }
             }
         } else {
-            if import.source == "perry/ads" && !import.type_only {
+            let removed = match import.source.as_str() {
+                "perry/ads" => Some("because it never showed ads"),
+                "@perryts/pdf" => {
+                    Some("from Perry. Use the npm package `pdf-lib` or `pdfkit` instead")
+                }
+                _ => None,
+            };
+            if let Some(why) = removed
+                && !import.type_only
+            {
                 anyhow::bail!(
-                    "`perry/ads`, imported by {}, was removed because it never showed ads.",
+                    "`{}`, imported by {}, was removed {why}.",
+                    import.source,
                     canonical.display()
                 );
             }

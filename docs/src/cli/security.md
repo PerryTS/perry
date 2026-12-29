@@ -92,7 +92,7 @@ you to notice a package that starts to do something new; it is no barrier.
 | `fs:write` | writing and deleting files; copying, opening and renaming need both |
 | `proc:env`, `proc:argv` | `process.env`, `process.argv` |
 | `proc:exec` | `child_process`, `cluster`, `process.kill`, `Bun.spawn`, `node-pty` |
-| `net:fetch` | `fetch()`, `node-fetch` |
+| `net:fetch` | `fetch()` |
 | `net:connect` | connections of `http`, `https`, `http2`, `net` and `tls`, `WebSocket`, `EventSource`, `dns`; `dgram` needs both |
 | `net:listen` | servers of `http`, `https`, `http2`, `net` and `tls` |
 | `crypto` | `node:crypto`, `bcrypt`, `argon2` |

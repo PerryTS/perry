@@ -63,7 +63,7 @@ pub fn connects(module: &str, member: &str) -> bool {
             member,
             "fetch" | "WebSocket" | "EventSource" | "WebTransport" | "XMLHttpRequest" | WHOLE
         ),
-        "node-fetch" | "fetch" => true,
+        "fetch" => true,
         "http" | "https" => matches!(
             member,
             "get" | "request" | "ClientRequest" | "WebSocket" | WHOLE
@@ -693,7 +693,7 @@ impl Uses<'_> {
                     let target = self.target(module, member, args);
                     self.add(module, member, Some(target), span);
                 }
-                // `fetch(url)` of `import fetch from "node-fetch"`.
+                // `fetch(url)` of `import fetch from "fetch"`.
                 Value::Module(module) => {
                     let target =
                         connects(module, "default").then(|| self.target(module, "default", args));
@@ -777,7 +777,7 @@ impl Uses<'_> {
                     _ => Target::Computed,
                 }
             }
-            (GLOBAL | "node-fetch" | "fetch" | "http" | "https" | "http2", _) => {
+            (GLOBAL | "fetch" | "http" | "https" | "http2", _) => {
                 // The options of `http.get(url, options)` win over the URL.
                 let overrides = |options: &ast::Expr| match peel(options) {
                     ast::Expr::Arrow(_) | ast::Expr::Fn(_) => false,
