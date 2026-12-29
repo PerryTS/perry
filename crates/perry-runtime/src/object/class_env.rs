@@ -65,6 +65,12 @@ pub(crate) fn forget_class_env_owners_in_range(begin: u32, end: u32) -> usize {
     })
 }
 
+/// A perry/thread worker adopted the captures of class `cid`: they belong to an
+/// evaluation of the spawning thread, and one made here has its own.
+pub(crate) fn own_by_another_agent(cid: u32) {
+    with_env(cid, |env| env.owner = crate::codegen_abi::TAG_OTHER_AGENT);
+}
+
 /// GC root scan for the owner class objects.
 pub fn scan_class_env_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     CLASS_ENVS.with(|envs| {
@@ -276,7 +282,7 @@ pub unsafe extern "C" fn js_class_env_get(receiver: f64, cid: u32, index: u32) -
     if slot.is_null() {
         f64::from_bits(TAG_UNDEFINED)
     } else {
-        *slot
+        crate::thread::refuse_other_agent_capture(*slot)
     }
 }
 

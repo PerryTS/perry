@@ -265,6 +265,23 @@ pub fn lower_native_module_dispatch(
             sig.runtime,
             "js_thread_spawn" | "js_thread_parallel_map" | "js_thread_parallel_filter"
         );
+        if thread_launch
+            && crate::codegen::thread_guard::enabled(
+                ctx.program_has_thread_agents,
+                ctx.target_triple,
+            )
+        {
+            use crate::codegen::thread_guard::{program_walker, walker};
+            let program = program_walker(ctx.strings.thread_literal_callback_prefix());
+            let module = walker(ctx.strings.module_prefix());
+            let address = |f: &str| format!("ptrtoint (ptr @{f} to i64)");
+            let args = [(I64, address(&program)), (I64, address(&module))];
+            for f in [program, module] {
+                ctx.pending_declares.push((f, crate::types::VOID, vec![]));
+            }
+            let args = args.each_ref().map(|(ty, value)| (*ty, value.as_str()));
+            ctx.block().call_void("js_thread_agent_slots", &args);
+        }
         let runtime = if thread_launch {
             let prepare = format!(
                 "__perry_prepare_thread_strings_{}",
