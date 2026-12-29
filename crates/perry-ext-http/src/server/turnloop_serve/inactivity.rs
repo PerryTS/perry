@@ -76,15 +76,18 @@ pub(super) fn waits_for_finish(id: &RootedSocket) -> bool {
     true
 }
 
-/// The answer to `request` emits `'finish'`, where node sets the limit: a
-/// timeout that the program set since `end()` came before it.
-pub(crate) fn finished(request: f64) {
+/// `response` emits `'finish'`, where node sets the limit: a timeout that the
+/// program set since `end()` came before it. A request that was cancelled has
+/// no socket any more, the response still has.
+pub(crate) fn finished(response: f64) {
     if !net::inactivity_used() && !WAITED_FOR_FINISH.load(Ordering::Relaxed) {
         return;
     }
-    let Some(id) = crate::server::server::connection_of(request) else {
+    let socket = unsafe { perry_ffi::runtime_get(response, b"socket") };
+    if !is_object(socket) {
         return;
-    };
+    }
+    let id = RootedSocket::new(socket);
     let idle = with_conn(&id, |c| {
         c.idle_close_ms > 0
             && (matches!(c.clock, Clock::KeepAlive(_)) || c.idle_in_body().is_some())

@@ -3,6 +3,7 @@
 // set before `'finish'` is replaced by the limit.
 import http from "node:http";
 import net from "node:net";
+import { Readable } from "node:stream";
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const LIMIT = 1000;
@@ -69,6 +70,17 @@ for (const row of await Promise.all(rows)) console.log(row);
   }, heads.upload);
   await wait(LIMIT * 2);
   console.log("request", heard, end(client));
+}
+// A request whose web stream was cancelled has lost its socket: the limit replaces the timeout all the same.
+{
+  const client = await connect(async (req, res) => {
+    const { socket } = req;
+    await Readable.toWeb(req).cancel(new Error("enough"));
+    res.end("a");
+    socket.setTimeout(0);
+  }, heads.upload);
+  await wait(LIMIT * 2);
+  console.log("cancelled", end(client));
 }
 // The next request has the timeout of the server again, which is none.
 for (const together of [true, false]) {

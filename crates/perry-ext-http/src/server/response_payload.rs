@@ -421,9 +421,9 @@ fn dump_response_request(owner: f64) -> f64 {
                 && super::request_payload::is_request(request)
             {
                 let roots = TransientRootScope::enter();
-                let req = roots.root_nanbox(req);
+                let response = roots.root_nanbox(owner);
                 super::request_payload::dump_unread(request);
-                super::turnloop_serve::inactivity::finished(req.get());
+                super::turnloop_serve::inactivity::finished(response.get());
             }
         }
     }
