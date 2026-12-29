@@ -771,12 +771,21 @@ fn emit_instance_alloc_inner(
             let compact_slots = complete_birth
                 .filter(|_| i32_lanes == 0 && image.is_none())
                 .and_then(|_| crate::expr::inline_birth::compact_slots(total_size));
+            // R-REFILL-REJOIN: a birth whose slots are written here in full
+            // (an image, or the constructor's fields) needs a cell, not a
+            // finished object. When the bump does not fit, the allocator hands
+            // out one cell of a fresh run and the same stores finish it: a run
+            // ends at the next live cell of its page, so on a page of holes
+            // the miss is an ordinary event, not a rare one.
+            let written_here = image.is_some()
+                || compact_slots.is_some() && complete_birth.unwrap().fields.is_some();
             // The canonical bound also excludes births requiring color/seed work.
             let fast_idx = ctx.new_block("alloc.fast");
-            let slow_idx = ctx.new_cold_block("alloc.slow");
+            let shared_birth = !written_here || image.is_some_and(|image| image.admit.is_some());
+            let slow_idx = shared_birth.then(|| ctx.new_cold_block("alloc.slow"));
             let merge_idx = ctx.new_block("alloc.merge");
             let fast_label = ctx.block_label(fast_idx);
-            let slow_label = ctx.block_label(slow_idx);
+            let slow_label = slow_idx.map(|idx| ctx.block_label(idx));
             let merge_label = ctx.block_label(merge_idx);
             // An image site's only birth call is the shared one behind these
             // two tests; say which arm is the likely one, so values live
@@ -794,25 +803,61 @@ fn emit_instance_alloc_inner(
             } else {
                 fits
             };
-            let entry_pred = ctx.block().label.clone();
-            ctx.block().cond_br(&fits, &fast_label, &slow_label);
+            let refill = written_here.then(|| {
+                let refill_idx = ctx.new_cold_block("alloc.refill");
+                let cell_idx = ctx.new_block("alloc.cell");
+                (refill_idx, cell_idx)
+            });
+            let miss_label = match refill {
+                Some((refill_idx, _)) => ctx.block_label(refill_idx),
+                None => slow_label
+                    .clone()
+                    .expect("an unwritten birth has the shared arm"),
+            };
+            ctx.block().cond_br(&fits, &fast_label, &miss_label);
             ctx.current_block = fast_idx;
             let blk = ctx.block();
             // Arena allocator metadata, not a JS edge.
             crate::expr::inline_birth::arena_store(blk, &arena, &new_offset, &offset_field_ptr);
             let data_ptr = blk.load(PTR, &state_ptr);
-            let raw_fast = blk.gep(I8, &data_ptr, &[(I64, &aligned_off)]);
+            let raw_bump = blk.gep(I8, &data_ptr, &[(I64, &aligned_off)]);
+            let raw_fast = if let Some((refill_idx, cell_idx)) = refill {
+                let cell_label = ctx.block_label(cell_idx);
+                let bump_pred = ctx.block().label.clone();
+                ctx.block().br(&cell_label);
+                ctx.current_block = refill_idx;
+                // The one call of this birth, before the cell exists. It can
+                // collect; cells do not move, and the values the stores below
+                // write are held by their roots or the scanned stack.
+                let raw_refill = ctx.block().call(
+                    PTR,
+                    "js_inline_arena_slow_alloc",
+                    &[
+                        (PTR, &state_ptr),
+                        (I64, &total_size.to_string()),
+                        (I64, "8"),
+                    ],
+                );
+                let refill_pred = ctx.block().label.clone();
+                ctx.block().br(&cell_label);
+                ctx.current_block = cell_idx;
+                ctx.block()
+                    .phi(PTR, &[(&raw_bump, &bump_pred), (&raw_refill, &refill_pred)])
+            } else {
+                raw_bump
+            };
             // Birth cost: an image birth writes the header and every slot's
             // final word here. A construction whose values fail the number
             // test hands its committed bump to the one shared birth below.
-            let mut unadmitted_pred: Option<String> = None;
             let fast_handle = if let Some(image) = image {
                 if let Some(admit) = &image.admit {
                     let write_idx = ctx.new_block("birth_image.write");
                     let write_label = ctx.block_label(write_idx);
                     let admit = expect(ctx, admit);
-                    unadmitted_pred = Some(ctx.block().label.clone());
-                    ctx.block().cond_br(&admit, &write_label, &slow_label);
+                    let slow_label = slow_label
+                        .as_ref()
+                        .expect("an admitted image has the shared arm");
+                    ctx.block().cond_br(&admit, &write_label, slow_label);
                     ctx.current_block = write_idx;
                 }
                 super::new::birth_image::emit(
@@ -844,47 +889,56 @@ fn emit_instance_alloc_inner(
             };
             let fast_pred = ctx.block().label.clone();
             ctx.block().br(&merge_label);
-            ctx.current_block = slow_idx;
-            let slow_raw = match &unadmitted_pred {
-                Some(pred) => ctx
-                    .block()
-                    .phi(PTR, &[("null", &entry_pred), (&raw_fast, pred)]),
-                None => "null".to_string(),
-            };
-            let slow_handle = crate::expr::inline_birth::class(
-                ctx,
-                &slow_raw,
-                &state_ptr,
-                &header_image,
-                birth_rep,
-                false,
-            );
-            if image.is_some() {
-                // I32 at rest (PR C): the constructor this arm runs stores
-                // into lanes that start as the word of 0; the image arm
-                // wrote its lanes' final words.
-                crate::expr::rest_fields::emit_birth_fill(ctx, class_name, &slow_handle, i32_lanes);
+            // The shared birth has no caller where every arm wrote its slots.
+            if let Some(slow_idx) = slow_idx {
+                ctx.current_block = slow_idx;
+                let slow_raw = if written_here {
+                    raw_fast.as_str()
+                } else {
+                    "null"
+                };
+                let slow_handle = crate::expr::inline_birth::class(
+                    ctx,
+                    slow_raw,
+                    &state_ptr,
+                    &header_image,
+                    birth_rep,
+                    false,
+                );
+                if image.is_some() {
+                    // I32 at rest (PR C): the constructor this arm runs stores
+                    // into lanes that start as the word of 0; the image arm
+                    // wrote its lanes' final words.
+                    crate::expr::rest_fields::emit_birth_fill(
+                        ctx,
+                        class_name,
+                        &slow_handle,
+                        i32_lanes,
+                    );
+                }
+                let slow_pred = ctx.block().label.clone();
+                ctx.block().br(&merge_label);
+                ctx.current_block = merge_idx;
+                if written_here {
+                    *fields_written = Some(ctx.block().phi(
+                        crate::types::I1,
+                        &[("true", &fast_pred), ("false", &slow_pred)],
+                    ));
+                }
+                let handle = ctx.block().phi(
+                    I64,
+                    &[(&fast_handle, &fast_pred), (&slow_handle, &slow_pred)],
+                );
+                // I32 at rest (PR C): each I32 lane starts as the word of 0.
+                if image.is_none() {
+                    crate::expr::rest_fields::emit_birth_fill(ctx, class_name, &handle, i32_lanes);
+                }
+                handle
+            } else {
+                ctx.current_block = merge_idx;
+                *fields_written = Some("true".to_string());
+                fast_handle
             }
-            let slow_pred = ctx.block().label.clone();
-            ctx.block().br(&merge_label);
-            ctx.current_block = merge_idx;
-            if image.is_some()
-                || compact_slots.is_some() && complete_birth.unwrap().fields.is_some()
-            {
-                *fields_written = Some(ctx.block().phi(
-                    crate::types::I1,
-                    &[("true", &fast_pred), ("false", &slow_pred)],
-                ));
-            }
-            let handle = ctx.block().phi(
-                I64,
-                &[(&fast_handle, &fast_pred), (&slow_handle, &slow_pred)],
-            );
-            // I32 at rest (PR C): each I32 lane starts as the word of 0.
-            if image.is_none() {
-                crate::expr::rest_fields::emit_birth_fill(ctx, class_name, &handle, i32_lanes);
-            }
-            handle
         }
     } else {
         // Fallback: build the packed-keys string at this site and
