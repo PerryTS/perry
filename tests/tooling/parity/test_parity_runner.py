@@ -98,7 +98,7 @@ class Discovery(unittest.TestCase):
           find tests/fixtures/programs -maxdepth 1 -type f \( -name '*.ts' -o -name '*.cts' -o -name '*.mts' -o -name 'test_*.cjs' \) \
             | while read -r f; do basename "$f" | sed -E 's/\.(m|c)?ts$//'; done
         else
-          find tests/parity/node-suite -type f -name '*.ts' -not -path '*/fixtures/*' \
+          find tests/parity/node-suite -type f -name '*.ts' -not -path '*/fixtures/*' -not -path '*/node_modules/.cache/*' \
             | while read -r f; do r="${f#tests/parity/node-suite/}"; echo "node-suite/${r%.ts}"; done
         fi
         '''
