@@ -379,8 +379,8 @@ pub fn compress(s: &mut Summary, keep: &FxHashSet<NodeId>) {
         changed = false;
         // (c) read rules into slots that reach nothing and that nothing but
         // such rules names.
-        for k in 0..cons.len() {
-            let Some((_, c)) = &cons[k] else { continue };
+        for entry in cons.iter_mut() {
+            let Some((_, c)) = entry else { continue };
             let Some(i) = read_dst(c).and_then(sl) else {
                 continue;
             };
@@ -388,7 +388,7 @@ pub fn compress(s: &mut Summary, keep: &FxHashSet<NodeId>) {
                 continue;
             }
             fills[i] -= 1;
-            let (h, c) = cons[k].take().unwrap();
+            let (h, c) = entry.take().unwrap();
             for x in std::iter::once(h).chain(cons_fields(&c).0) {
                 if let Some(j) = sl(x) {
                     uses[j] -= 1;

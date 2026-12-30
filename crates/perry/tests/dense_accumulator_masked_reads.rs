@@ -21,6 +21,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "support/gc_schedule.rs"]
+mod gc_schedule;
 #[path = "support/gc_verify.rs"]
 mod gc_verify;
 
@@ -34,7 +36,7 @@ fn compile(dir: &Path, source: &str) -> (PathBuf, String) {
     std::fs::write(&entry, source).expect("write entry");
     let compile = Command::new(perry_bin())
         .current_dir(dir)
-        .envs(gc_verify::SCHEDULED.compile_env())
+        .envs(gc_schedule::compile_env())
         .arg("compile")
         .arg(&entry)
         .arg("-o")
@@ -73,11 +75,11 @@ fn run(bin: &Path, dir: &Path, moving_gc: bool) -> Output {
     let mut command = Command::new(bin);
     command.current_dir(dir);
     if moving_gc {
-        command.envs(gc_verify::SCHEDULED.run_env());
+        command.envs(gc_schedule::run_env(1));
     }
     let out = command.output().expect("run compiled binary");
     if moving_gc {
-        gc_verify::assert_output_verified(&out, "moving gc");
+        gc_verify::assert_verified(&String::from_utf8_lossy(&out.stderr), "moving gc");
     }
     out
 }

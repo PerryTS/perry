@@ -4,7 +4,7 @@
 use super::settings::{InspectSettingsGuard, Sorted, inspect_settings, user_options};
 use crate::gc::RuntimeHandleScope;
 
-pub(super) fn sort_entries(entries: &mut Vec<String>) {
+pub(super) fn sort_entries(entries: &mut [String]) {
     if entries.len() < 2 {
         return;
     }
@@ -24,14 +24,14 @@ fn sorted_option(options: f64) -> Option<f64> {
 
 /// `options` as an inspection keeps them: with a comparison function they are
 /// a copy that holds it, so a hook that changes the program's object or
-/// `inspect.defaultOptions` does not change the order of the rest.
-pub(super) fn options_to_keep(sorted: Sorted, options: f64) -> f64 {
+/// `inspect.defaultOptions` does not change the order of the rest. `defaults`
+/// are those that gave `sorted`, or undefined.
+pub(super) fn options_to_keep(sorted: Sorted, options: f64, defaults: f64) -> f64 {
     if sorted != Sorted::ByFunction {
         return options;
     }
     let scope = RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
-    let defaults = crate::object::util_inspect_default_options_value();
     let compare = sorted_option(options.get_nanbox_f64()).or_else(|| sorted_option(defaults));
     let compare = compare.unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED));
     let compare = scope.root_nanbox_f64(compare);
@@ -44,7 +44,7 @@ pub(super) fn options_to_keep(sorted: Sorted, options: f64) -> f64 {
 /// `entries.sort( options.sorted )`. The function is the program's: it can
 /// throw, collect, and answer without any order.
 #[inline(never)]
-fn sort_by_function(entries: &mut Vec<String>) {
+fn sort_by_function(entries: &mut [String]) {
     let Some(compare) = sorted_option(user_options()) else {
         return;
     };

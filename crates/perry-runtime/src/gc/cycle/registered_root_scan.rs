@@ -170,7 +170,7 @@ impl MutableRegisteredRootScanState {
 }
 
 pub(super) struct LegacyRegisteredRootScanState {
-    scanners: Vec<fn(&mut dyn FnMut(f64))>,
+    scanners: Vec<RootScanner>,
     ffi_scanners: Vec<PerryFfiRootScanner>,
     scanner_cursor: usize,
     ffi_cursor: usize,
@@ -179,7 +179,7 @@ pub(super) struct LegacyRegisteredRootScanState {
 
 impl LegacyRegisteredRootScanState {
     pub(super) fn new() -> Self {
-        let scanners: Vec<fn(&mut dyn FnMut(f64))> = ROOT_SCANNERS.with(|s| s.borrow().clone());
+        let scanners: Vec<RootScanner> = ROOT_SCANNERS.with(|s| s.borrow().clone());
         let ffi_scanners: Vec<PerryFfiRootScanner> = FFI_ROOT_SCANNERS.with(|s| s.borrow().clone());
         let stats = LegacyRootTraceStats {
             #[cfg(any(perry_diagnostics, test))]

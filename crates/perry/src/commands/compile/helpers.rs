@@ -73,7 +73,7 @@ pub(crate) fn native_object_file_stem(module_name: &str) -> String {
 }
 
 #[cfg(windows)]
-pub(crate) fn is_windows_reserved_file_stem(stem: &str) -> bool {
+fn is_windows_reserved_file_stem(stem: &str) -> bool {
     let lower = stem.to_ascii_lowercase();
     matches!(
         lower.as_str(),

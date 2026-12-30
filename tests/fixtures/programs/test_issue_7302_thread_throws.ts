@@ -12,7 +12,8 @@ function raise(message: string, depth = 2): never {
   throw new Error(message);
 }
 
-// Every element throws and is caught inside the worker.
+// Every element throws and is caught inside the worker. The eh-transport job
+// (compiler-runtime.yml) requires this program's exact count: 8 * 25 + 20 throws.
 const caught = parallelMap([1, 2, 3, 4, 5, 6, 7, 8], (n: number): number => {
   let acc = 0;
   for (let i = 0; i < 50; i++) {

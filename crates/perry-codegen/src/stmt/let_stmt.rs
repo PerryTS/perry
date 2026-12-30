@@ -8,6 +8,9 @@ use super::let_stmt_facts::{
 };
 use super::unused_expr::lower_unused_expr;
 use super::*;
+use crate::expr::i32_fast_path::I32LoweringFacts;
+use crate::expr::record_value::AccessRecord;
+use crate::expr::record_value::ValueRecord;
 use crate::expr::{
     box_i1_for_compat_shadow, emit_root_nanbox_store_for_expr, lower_expr_value,
     lower_expr_with_expected_type, unbox_str_handle,
@@ -620,16 +623,18 @@ pub(crate) fn lower_let(
                             Some(id),
                             "pod_record_stack_alloc",
                             &lowered,
-                            None,
-                            None,
-                            None,
-                            false,
-                            false,
-                            vec![
-                                format!("layout_id={}", layout.layout_id),
-                                "endian=native".to_string(),
-                                "packing=c".to_string(),
-                            ],
+                            ValueRecord {
+                                bounds_state: None,
+                                alias_state: None,
+                                materialization_reason: None,
+                                emitted_inbounds: false,
+                                emitted_noalias: false,
+                                notes: vec![
+                                    format!("layout_id={}", layout.layout_id),
+                                    "endian=native".to_string(),
+                                    "packing=c".to_string(),
+                                ],
+                            },
                         );
                         if let Some(record) = ctx.native_rep_records.last_mut() {
                             record.pod_layout = Some(layout.clone());
@@ -878,13 +883,15 @@ pub(crate) fn lower_let(
                 Some(id),
                 "scalar_array_element_store",
                 &lowered,
-                None,
-                None,
-                None,
-                None,
-                false,
-                false,
-                vec![format!("index={}", i)],
+                AccessRecord {
+                    bounds_state: None,
+                    alias_state: None,
+                    access_mode: None,
+                    materialization_reason: None,
+                    emitted_inbounds: false,
+                    emitted_noalias: false,
+                    notes: vec![format!("index={}", i)],
+                },
             );
         }
         ctx.scalar_replaced_arrays.insert(id, slots);
@@ -958,13 +965,15 @@ pub(crate) fn lower_let(
                     Some(id),
                     "scalar_object_field_store",
                     &lowered,
-                    None,
-                    None,
-                    None,
-                    None,
-                    false,
-                    false,
-                    vec![format!("field={}", key)],
+                    AccessRecord {
+                        bounds_state: None,
+                        alias_state: None,
+                        access_mode: None,
+                        materialization_reason: None,
+                        emitted_inbounds: false,
+                        emitted_noalias: false,
+                        notes: vec![format!("field={}", key)],
+                    },
                 );
             }
         }
@@ -1161,16 +1170,18 @@ pub(crate) fn lower_let(
                 && (crate::expr::selection_lowers_as_i32(ctx, init_expr)
                     || crate::expr::can_lower_expr_as_i32(
                         init_expr,
-                        &i32_slots,
-                        &flat_ca,
-                        &ara,
-                        &int_locals,
-                        &ctx.const_number_locals,
-                        ctx.clamp3_functions,
-                        ctx.clamp_u8_functions,
-                        ctx.integer_returning_functions,
-                        ctx.i32_identity_functions,
-                        ctx.unsigned_i32_locals,
+                        I32LoweringFacts {
+                            i32_slots: &i32_slots,
+                            flat_const_arrays: &flat_ca,
+                            array_row_aliases: &ara,
+                            integer_locals: &int_locals,
+                            const_number_locals: &ctx.const_number_locals,
+                            clamp3_fns: ctx.clamp3_functions,
+                            clamp_u8_fns: ctx.clamp_u8_functions,
+                            integer_returning_fns: ctx.integer_returning_functions,
+                            i32_identity_fns: ctx.i32_identity_functions,
+                            unsigned_locals: ctx.unsigned_i32_locals,
+                        },
                     ))
             {
                 let v_i32 = crate::expr::lower_expr_as_i32(ctx, init_expr)?;
@@ -1325,16 +1336,18 @@ pub(crate) fn lower_let(
                 && (crate::expr::selection_lowers_as_i32(ctx, init_expr)
                     || crate::expr::can_lower_expr_as_i32(
                         init_expr,
-                        &i32_slots,
-                        &flat_ca,
-                        &ara,
-                        &int_locals,
-                        &ctx.const_number_locals,
-                        ctx.clamp3_functions,
-                        ctx.clamp_u8_functions,
-                        ctx.integer_returning_functions,
-                        ctx.i32_identity_functions,
-                        ctx.unsigned_i32_locals,
+                        I32LoweringFacts {
+                            i32_slots: &i32_slots,
+                            flat_const_arrays: &flat_ca,
+                            array_row_aliases: &ara,
+                            integer_locals: &int_locals,
+                            const_number_locals: &ctx.const_number_locals,
+                            clamp3_fns: ctx.clamp3_functions,
+                            clamp_u8_fns: ctx.clamp_u8_functions,
+                            integer_returning_fns: ctx.integer_returning_functions,
+                            i32_identity_fns: ctx.i32_identity_functions,
+                            unsigned_locals: ctx.unsigned_i32_locals,
+                        },
                     ))
             {
                 // i32-native init: compute directly in i32, single store.
@@ -1525,16 +1538,18 @@ pub(crate) fn lower_let(
                 && (crate::expr::selection_lowers_as_i32(ctx, init_expr)
                     || crate::expr::can_lower_expr_as_i32(
                         init_expr,
-                        &i32_slots,
-                        &flat_ca,
-                        &ara,
-                        &int_locals,
-                        &ctx.const_number_locals,
-                        ctx.clamp3_functions,
-                        ctx.clamp_u8_functions,
-                        ctx.integer_returning_functions,
-                        ctx.i32_identity_functions,
-                        ctx.unsigned_i32_locals,
+                        I32LoweringFacts {
+                            i32_slots: &i32_slots,
+                            flat_const_arrays: &flat_ca,
+                            array_row_aliases: &ara,
+                            integer_locals: &int_locals,
+                            const_number_locals: &ctx.const_number_locals,
+                            clamp3_fns: ctx.clamp3_functions,
+                            clamp_u8_fns: ctx.clamp_u8_functions,
+                            integer_returning_fns: ctx.integer_returning_functions,
+                            i32_identity_fns: ctx.i32_identity_functions,
+                            unsigned_locals: ctx.unsigned_i32_locals,
+                        },
                     ))
             {
                 let i32_v = crate::expr::lower_expr_as_i32(ctx, init_expr)?;
@@ -1585,12 +1600,14 @@ pub(crate) fn lower_let(
                         Some(id),
                         "ordinary_expr_value.let_init_f64",
                         &lowered,
-                        None,
-                        None,
-                        None,
-                        false,
-                        false,
-                        vec![format!("local={name}")],
+                        ValueRecord {
+                            bounds_state: None,
+                            alias_state: None,
+                            materialization_reason: None,
+                            emitted_inbounds: false,
+                            emitted_noalias: false,
+                            notes: vec![format!("local={name}")],
+                        },
                     );
                     lowered.value
                 } else if matches!(lowered.rep, NativeRep::I32) {
@@ -1601,12 +1618,14 @@ pub(crate) fn lower_let(
                         Some(id),
                         "ordinary_expr_value.let_init_i32",
                         &lowered,
-                        None,
-                        None,
-                        None,
-                        false,
-                        false,
-                        vec![format!("local={name}")],
+                        ValueRecord {
+                            bounds_state: None,
+                            alias_state: None,
+                            materialization_reason: None,
+                            emitted_inbounds: false,
+                            emitted_noalias: false,
+                            notes: vec![format!("local={name}")],
+                        },
                     );
                     v
                 } else if matches!(lowered.rep, NativeRep::U32 | NativeRep::BufferLen) {
@@ -1622,12 +1641,14 @@ pub(crate) fn lower_let(
                         Some(id),
                         "ordinary_expr_value.let_init_u32",
                         &lowered,
-                        None,
-                        None,
-                        None,
-                        false,
-                        false,
-                        vec![format!("local={name}")],
+                        ValueRecord {
+                            bounds_state: None,
+                            alias_state: None,
+                            materialization_reason: None,
+                            emitted_inbounds: false,
+                            emitted_noalias: false,
+                            notes: vec![format!("local={name}")],
+                        },
                     );
                     v
                 } else if matches!(lowered.rep, NativeRep::U8) {
@@ -1639,12 +1660,14 @@ pub(crate) fn lower_let(
                         Some(id),
                         "ordinary_expr_value.let_init_u8",
                         &lowered,
-                        None,
-                        None,
-                        None,
-                        false,
-                        false,
-                        vec![format!("local={name}")],
+                        ValueRecord {
+                            bounds_state: None,
+                            alias_state: None,
+                            materialization_reason: None,
+                            emitted_inbounds: false,
+                            emitted_noalias: false,
+                            notes: vec![format!("local={name}")],
+                        },
                     );
                     v
                 } else if matches!(lowered.rep, NativeRep::I1) {
@@ -1658,12 +1681,14 @@ pub(crate) fn lower_let(
                         Some(id),
                         "ordinary_expr_value.let_init_i1",
                         &lowered,
-                        None,
-                        None,
-                        None,
-                        false,
-                        false,
-                        vec![format!("local={name}")],
+                        ValueRecord {
+                            bounds_state: None,
+                            alias_state: None,
+                            materialization_reason: None,
+                            emitted_inbounds: false,
+                            emitted_noalias: false,
+                            notes: vec![format!("local={name}")],
+                        },
                     );
                     shadow
                 } else {

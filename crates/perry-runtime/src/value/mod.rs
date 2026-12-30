@@ -128,11 +128,14 @@ pub use nanbox::{
 
 // ----- Dynamic arithmetic dispatch (BigInt vs float) -----
 pub(crate) use dynamic_arith::dyn_to_int32;
-pub use dynamic_arith::{
-    js_add_throw_if_symbol, js_dynamic_add, js_dynamic_bitand, js_dynamic_bitor, js_dynamic_bitxor,
-    js_dynamic_div, js_dynamic_mod, js_dynamic_mul, js_dynamic_neg, js_dynamic_pos, js_dynamic_pow,
-    js_dynamic_shl, js_dynamic_shr, js_dynamic_string_or_number_add, js_dynamic_sub,
-    js_dynamic_ushr, js_numeric_step, js_to_numeric, js_to_primitive_default_for_add,
+#[cfg(test)]
+pub(crate) use dynamic_arith::js_dynamic_add;
+pub use dynamic_arith::js_dynamic_string_or_number_add;
+pub(crate) use dynamic_arith::{
+    js_add_throw_if_symbol, js_dynamic_bitand, js_dynamic_bitor, js_dynamic_bitxor, js_dynamic_div,
+    js_dynamic_mod, js_dynamic_mul, js_dynamic_pos, js_dynamic_pow, js_dynamic_shl, js_dynamic_shr,
+    js_dynamic_sub, js_dynamic_ushr, js_numeric_step, js_to_numeric,
+    js_to_primitive_default_for_add,
 };
 
 // ----- Dynamic index get/set -----
@@ -176,8 +179,9 @@ pub use truthy::js_is_truthy;
 pub use dynamic_array::{js_dynamic_array_get, js_dynamic_array_length};
 
 // ----- Dynamic object property / collection method / Object.keys -----
+pub(crate) use dynamic_object::js_dynamic_object_keys;
 pub use dynamic_object::{
-    js_dynamic_object_get_property, js_dynamic_object_keys, js_get_property, js_value_length_f64,
+    js_dynamic_object_get_property, js_get_property, js_value_length_f64,
     js_value_length_property_f64, js_value_length_property_key_f64,
 };
 

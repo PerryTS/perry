@@ -213,7 +213,6 @@ pub(super) fn build(
         output_path,
         target: target.unwrap_or("native").to_string(),
         bundle_id: None,
-        is_dylib: true,
         codegen_cache_stats: None,
     };
     if args.no_link {

@@ -64,10 +64,6 @@ pub struct CompileResult {
     pub output_path: PathBuf,
     pub target: String,
     pub bundle_id: Option<String>,
-    // #854: set by every target builder to record library-output shape; not
-    // currently read back, but part of the CompileResult contract.
-    #[allow(dead_code)]
-    pub is_dylib: bool,
     /// V2.2 codegen cache stats from this build, when the cache was enabled.
     /// `None` when disabled (`--no-cache`, `PERRY_NO_CACHE=1`, or bitcode-link mode).
     /// Tuple is `(hits, misses, stores, store_errors)`.
@@ -295,6 +291,58 @@ pub struct CompileArgs {
     #[arg(long, help_heading = OUTPUT)]
     pub unloadable_image: bool,
 
+    #[command(flatten)]
+    pub speed: SpeedArgs,
+
+    #[command(flatten)]
+    pub checks: CheckArgs,
+
+    /// Make the embedded files available through node:sea
+    #[arg(long, help_heading = EMBEDDING)]
+    pub sea: bool,
+
+    /// Create a module that lists the files of a directory (repeatable)
+    #[arg(long, value_name = "SPECIFIER=DIR", help_heading = EMBEDDING)]
+    pub asset_module: Vec<String>,
+
+    /// Directory that holds the files a Bun program reads from /$bunfs/root/
+    #[arg(long, value_name = "DIR", help_heading = EMBEDDING)]
+    pub bunfs_root: Option<PathBuf>,
+
+    /// Include a server that lets tests control the user interface
+    #[arg(long, help_heading = TESTING)]
+    pub enable_geisterhand: bool,
+
+    /// Port of the test server, which this flag also turns on (default: 7676)
+    #[arg(long, value_name = "PORT", help_heading = TESTING)]
+    pub geisterhand_port: Option<u16>,
+
+    #[command(flatten)]
+    pub compiler: CompilerDebugArgs,
+
+    #[command(flatten)]
+    pub native_host: NativeHostArgs,
+
+    /// Turn off the small runtime of programs that only print constants
+    #[arg(long, hide = true)]
+    pub no_auto_optimize: bool,
+
+    /// The same as --no-auto-optimize
+    #[arg(long, hide = true)]
+    pub minimal_stdlib: bool,
+
+    /// Files whose macros are being expanded, set by the compiler itself
+    #[arg(long, hide = true)]
+    pub macro_import_stack: Vec<PathBuf>,
+
+    /// The global `--quiet`: silences the compile warnings that honour it.
+    #[arg(skip)]
+    pub quiet: bool,
+}
+
+// No doc comments on these groups: clap would print them as the help of the command.
+#[derive(Args, Debug, Default)]
+pub struct SpeedArgs {
     /// Allow faster arithmetic whose last digits can differ from Node
     #[arg(long, help_heading = SPEED)]
     pub fast_math: bool,
@@ -340,7 +388,10 @@ pub struct CompileArgs {
     /// Memory limit of the whole-program analysis, in GB or unlimited (default: half the memory)
     #[arg(long, value_name = "GB", help_heading = SPEED)]
     pub facts_memory: Option<String>,
+}
 
+#[derive(Args, Debug, Default)]
+pub struct CheckArgs {
     /// Refuse a program that can start other programs or load native libraries
     #[arg(long, help_heading = CHECKS)]
     pub lockdown: bool,
@@ -381,27 +432,10 @@ pub struct CompileArgs {
     /// Write a macOS sandbox profile for the program
     #[arg(long, help_heading = CHECKS)]
     pub emit_sandbox: bool,
+}
 
-    /// Make the embedded files available through node:sea
-    #[arg(long, help_heading = EMBEDDING)]
-    pub sea: bool,
-
-    /// Create a module that lists the files of a directory (repeatable)
-    #[arg(long, value_name = "SPECIFIER=DIR", help_heading = EMBEDDING)]
-    pub asset_module: Vec<String>,
-
-    /// Directory that holds the files a Bun program reads from /$bunfs/root/
-    #[arg(long, value_name = "DIR", help_heading = EMBEDDING)]
-    pub bunfs_root: Option<PathBuf>,
-
-    /// Include a server that lets tests control the user interface
-    #[arg(long, help_heading = TESTING)]
-    pub enable_geisterhand: bool,
-
-    /// Port of the test server, which this flag also turns on (default: 7676)
-    #[arg(long, value_name = "PORT", help_heading = TESTING)]
-    pub geisterhand_port: Option<u16>,
-
+#[derive(Args, Debug, Default)]
+pub struct CompilerDebugArgs {
     /// Print the compiler's internal form of the program
     #[arg(long, help_heading = COMPILER)]
     pub print_hir: bool,
@@ -473,8 +507,11 @@ pub struct CompileArgs {
     /// With --facts dev, list every unknown value instead of stopping
     #[arg(long, help_heading = COMPILER)]
     pub facts_list_unknown: bool,
+}
 
-    // Flags of native host programs, documented in docs/src/cli/native-hosts.md.
+// Flags of native host programs, documented in docs/src/cli/native-hosts.md.
+#[derive(Args, Debug, Default)]
+pub struct NativeHostArgs {
     /// Manifest of a native provider that the host links itself (repeatable)
     #[arg(long = "host-surface", value_name = "PATH", hide = true)]
     pub host_surface: Vec<PathBuf>,
@@ -514,22 +551,6 @@ pub struct CompileArgs {
     /// Build a Web Worker script that runs on several threads at once
     #[arg(long, hide = true)]
     pub native_worker_image: bool,
-
-    /// Turn off the small runtime of programs that only print constants
-    #[arg(long, hide = true)]
-    pub no_auto_optimize: bool,
-
-    /// The same as --no-auto-optimize
-    #[arg(long, hide = true)]
-    pub minimal_stdlib: bool,
-
-    /// Files whose macros are being expanded, set by the compiler itself
-    #[arg(long, hide = true)]
-    pub macro_import_stack: Vec<PathBuf>,
-
-    /// The global `--quiet`: silences the compile warnings that honour it.
-    #[arg(skip)]
-    pub quiet: bool,
 }
 
 /// Output format for `--opt-report`.
@@ -652,11 +673,6 @@ pub struct CompilationContext {
     /// sidecar (`dist/index.d.ts`). These are graph metadata, not executable
     /// modules.
     pub declaration_sidecars: BTreeMap<PathBuf, PathBuf>,
-    /// Mapping from import specifiers to resolved paths
-    // #854: populated import-graph metadata on the compilation context;
-    // not read on the current path but part of the context contract.
-    #[allow(dead_code)]
-    pub import_map: BTreeMap<String, PathBuf>,
     /// Whether the WebAssembly host runtime is needed (codegen detected
     /// `WebAssembly.*` usage OR the user passed `--enable-wasm-runtime`).
     /// Issue #76.
@@ -673,7 +689,7 @@ pub struct CompilationContext {
     /// Only a complete web HIR proof may discharge UI as a pattern producer.
     pub(crate) web_dom_is_closed: bool,
     /// `--target web` program that calls a `declare function`.
-    #[cfg_attr(not(feature = "target-wasi"), allow(dead_code))]
+    #[cfg(feature = "target-wasi")]
     pub(crate) web_ffi: bool,
     /// HarmonyOS Phase 2: ArkUI source harvested from the entry module's
     /// `App({body: ...})` call by `perry-codegen-arkts::emit_index_ets`.
@@ -847,11 +863,6 @@ pub struct CompilationContext {
     pub type_checker: Option<crate::commands::typecheck::TsGoClient>,
     /// Cache for resolve_import results: (import_source, importer_dir) -> Option<(resolved_path, kind)>
     pub resolve_cache: HashMap<(String, PathBuf), Option<(PathBuf, ModuleKind)>>,
-    /// Cache for find_node_modules results: start_dir -> Option<node_modules_dir>
-    // #854: resolver cache field on the compilation context; not read on the
-    // current path but kept as part of the context contract.
-    #[allow(dead_code)]
-    pub node_modules_cache: HashMap<PathBuf, Option<PathBuf>>,
     /// Whether geisterhand (in-process input fuzzer) is enabled
     pub needs_geisterhand: bool,
     /// Port for geisterhand HTTP server (default 7676)
@@ -1421,14 +1432,9 @@ pub enum SideEffects {
     /// `"sideEffects": false` — no module in the package has observable
     /// top-level side effects; bare side-effect import edges are droppable.
     None,
-    /// `"sideEffects": true`, absent, or unparseable — treat every module as
-    /// side-effectful (conservative).
+    /// `"sideEffects": true`, a list of globs, absent, or unparseable — treat
+    /// every module as side-effectful (conservative).
     Unknown,
-    /// `"sideEffects": ["glob", ...]` — only files matching a glob have side
-    /// effects; others are droppable. Globs are relative to the package dir.
-    #[allow(dead_code)]
-    // #2309 PR1: glob list captured for future per-file matching, not yet read
-    Globs(Vec<String>),
 }
 
 /// #2309 (Stage 2): a build-time `define` value. Parsed from `perry.define`
@@ -1556,12 +1562,12 @@ impl CompilationContext {
             worker_url_entries: Vec::new(),
             js_modules: BTreeMap::new(),
             declaration_sidecars: BTreeMap::new(),
-            import_map: BTreeMap::new(),
             needs_wasm_runtime: false,
             bun_platform: false,
             native_browser_code_type: None,
             needs_ui: false,
             web_dom_is_closed: false,
+            #[cfg(feature = "target-wasi")]
             web_ffi: false,
             harmonyos_index_ets: None,
             needs_plugins: false,
@@ -1605,7 +1611,6 @@ impl CompilationContext {
             codegen_dir: None,
             type_checker: None,
             resolve_cache: HashMap::new(),
-            node_modules_cache: HashMap::new(),
             needs_geisterhand: false,
             geisterhand_port: 7676,
             native_module_imports: BTreeSet::new(),

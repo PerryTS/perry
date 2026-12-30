@@ -104,12 +104,11 @@ pub(crate) fn callback_channel(label: &str) -> bool {
                 }
                 RealmEffect::Calls { args, .. } => {
                     for a in args.iter() {
-                        if let RealmOperand::Slot(s) = a {
-                            if let (Some(RealmSlotStep::Internal(k)), false) =
+                        if let RealmOperand::Slot(s) = a
+                            && let (Some(RealmSlotStep::Internal(k)), false) =
                                 (s.steps.last(), set_data(s))
-                            {
-                                out.insert(format!("[[{k}]]"));
-                            }
+                        {
+                            out.insert(format!("[[{k}]]"));
                         }
                     }
                 }

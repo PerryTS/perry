@@ -1,4 +1,5 @@
 use super::*;
+use crate::collectors::int_valued_ta_locals::IntTaInputs;
 use perry_hir::{BinaryOp, Expr, Param, Stmt, UpdateOp};
 
 fn let_stmt(id: u32, ty: HirType, init: Option<Expr>) -> Stmt {
@@ -123,14 +124,16 @@ fn collect(
         stmts,
         params,
         &types,
-        ta_lens,
-        guarded,
-        &std::collections::BTreeSet::new(),
-        &spec_ta_params,
-        &HashMap::new(),
-        &HashSet::new(),
-        &Default::default(),
-        &not_bigint,
+        IntTaInputs {
+            extra_ta_lens: ta_lens,
+            guarded_number_arrays: guarded,
+            numeric_store_keys: &std::collections::BTreeSet::new(),
+            spec_ta_params: &spec_ta_params,
+            module_global_proven_types: &HashMap::new(),
+            written_elsewhere: &HashSet::new(),
+            ta_site_kinds: &Default::default(),
+            not_bigint: &not_bigint,
+        },
     )
 }
 
@@ -146,14 +149,16 @@ fn collect_unproven(
         stmts,
         params,
         &none,
-        &HashMap::new(),
-        &HashSet::new(),
-        &std::collections::BTreeSet::new(),
-        &HashSet::new(),
-        &HashMap::new(),
-        &HashSet::new(),
-        sites,
-        &not_bigint,
+        IntTaInputs {
+            extra_ta_lens: &HashMap::new(),
+            guarded_number_arrays: &HashSet::new(),
+            numeric_store_keys: &std::collections::BTreeSet::new(),
+            spec_ta_params: &HashSet::new(),
+            module_global_proven_types: &HashMap::new(),
+            written_elsewhere: &HashSet::new(),
+            ta_site_kinds: sites,
+            not_bigint: &not_bigint,
+        },
     )
 }
 
@@ -306,7 +311,6 @@ fn assert_byte_read_uses_observation_constrained_i32_proof(read: Expr) {
     ];
     let ordinary = super::super::integer_locals::collect_integer_locals(
         &bare_push,
-        &HashSet::new(),
         &HashSet::new(),
         &HashSet::new(),
         &HashSet::new(),

@@ -555,7 +555,7 @@ mod tests {
 
 /// Raw metadata ABI used only by the compile-time verification mode.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn perry_verify_facts_field(
+pub(crate) unsafe extern "C" fn perry_verify_facts_field(
     obj: f64,
     value: f64,
     key: i64,
@@ -576,7 +576,7 @@ pub unsafe extern "C" fn perry_verify_facts_field(
 
 #[unsafe(no_mangle)]
 #[inline(never)]
-pub unsafe extern "C" fn zzz_perry_verify_facts_field(
+pub(crate) unsafe extern "C" fn zzz_perry_verify_facts_field(
     obj: f64,
     value: f64,
     key: i64,

@@ -26,6 +26,16 @@ pub(in crate::stmt) struct DynamicI32Bound {
     pub(in crate::stmt) counter_is_private: bool,
 }
 
+/// The loop and its bound.
+#[derive(Clone, Copy)]
+pub(crate) struct CountedLoop<'a> {
+    pub(crate) counter_id: u32,
+    pub(crate) bound_id: u32,
+    pub(crate) op: perry_hir::CompareOp,
+    pub(crate) update: Option<&'a perry_hir::Expr>,
+    pub(crate) body: &'a [perry_hir::Stmt],
+}
+
 /// Emit the one-time loop-entry guard behind the dynamic-bound `icmp` fast
 /// loop, and pick the i32 counter it compares.
 ///
@@ -60,21 +70,25 @@ pub(in crate::stmt) struct DynamicI32Bound {
 // canonical storage, requires nonnegative entry, and preserves -0 on a miss.
 pub(in crate::stmt) fn emit_guarded_i32_bound(
     ctx: &mut FnCtx<'_>,
-    counter_id: u32,
-    bound_id: u32,
-    op: perry_hir::CompareOp,
-    update: Option<&perry_hir::Expr>,
-    body: &[perry_hir::Stmt],
-    label_prefix: &str,
-    extra_body_increments: Option<u32>,
-) -> Option<DynamicI32Bound> {
-    emit_guarded_i32_bound_with_start(
-        ctx,
+    CountedLoop {
         counter_id,
         bound_id,
         op,
         update,
         body,
+    }: CountedLoop<'_>,
+    label_prefix: &str,
+    extra_body_increments: Option<u32>,
+) -> Option<DynamicI32Bound> {
+    emit_guarded_i32_bound_with_start(
+        ctx,
+        CountedLoop {
+            counter_id,
+            bound_id,
+            op,
+            update,
+            body,
+        },
         label_prefix,
         extra_body_increments,
         None,
@@ -146,11 +160,13 @@ pub(in crate::stmt) fn entry_literal_counter(
 /// the f64 slot under a bit-exact int32 test (range, integral, not -0).
 pub(in crate::stmt) fn emit_guarded_i32_bound_with_start(
     ctx: &mut FnCtx<'_>,
-    counter_id: u32,
-    bound_id: u32,
-    op: perry_hir::CompareOp,
-    update: Option<&perry_hir::Expr>,
-    body: &[perry_hir::Stmt],
+    CountedLoop {
+        counter_id,
+        bound_id,
+        op,
+        update,
+        body,
+    }: CountedLoop<'_>,
     label_prefix: &str,
     extra_body_increments: Option<u32>,
     known_start: Option<i32>,

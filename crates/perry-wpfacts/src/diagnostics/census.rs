@@ -2,23 +2,18 @@
 use crate::model::*;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// The token and key of a field node, when the node is one.
+type FieldOf = Option<(Tok, Atom)>;
+
+type Injection = (NodeId, String, u32, String, NodeId, u32, Tok, u32, FieldOf);
+
 /// Diagnostic data only; never consulted by ordinary facts.
 #[derive(Default)]
 pub(crate) struct BirthCensus {
-    pub injections: BTreeSet<(
-        NodeId,
-        String,
-        u32,
-        String,
-        NodeId,
-        u32,
-        Tok,
-        u32,
-        Option<(Tok, Atom)>,
-    )>,
+    pub injections: BTreeSet<Injection>,
     pub top_edges: BTreeSet<(NodeId, NodeId)>,
-    pub escapes: BTreeSet<(Tok, NodeId, u32, Tok, u32, Option<(Tok, Atom)>)>,
-    pub sinks: BTreeSet<(NodeId, NodeId, u32, Tok, u32, Option<(Tok, Atom)>)>,
+    pub escapes: BTreeSet<(Tok, NodeId, u32, Tok, u32, FieldOf)>,
+    pub sinks: BTreeSet<(NodeId, NodeId, u32, Tok, u32, FieldOf)>,
     /// (token, key, source node, call, parent, proto): `proto` is the prototype value node
     /// a `settle_native_given` write is made for (`NO_NODE` for every other write).
     pub writes: BTreeSet<(Tok, u32, NodeId, u32, Tok, NodeId)>,
@@ -30,7 +25,7 @@ pub(crate) struct BirthCensus {
     /// The receiver a missed intrinsic method call was looked up on, by call.
     pub read_origins: BTreeMap<u32, Tok>,
     pub pending_gate: Option<(Tok, Atom, bool, u32)>,
-    pub active_gate: Option<(Tok, Atom)>,
+    pub active_gate: FieldOf,
     pub injecting: bool,
     pub suppress: Option<String>,
     pub suppressed: usize,
@@ -45,7 +40,7 @@ pub(crate) struct BirthCensus {
     pub arrivals: BTreeMap<NodeId, Arrival>,
     /// The node an injection (`add_top`/`add_tok`) is seeding, with the
     /// gate it replays: its arrival names no copy source.
-    pub inject_at: Option<(NodeId, Option<(Tok, Atom)>)>,
+    pub inject_at: Option<(NodeId, FieldOf)>,
     /// The store (site, receiver node) whose rule is running.
     pub store_ctx: Option<(u32, Option<NodeId>)>,
 }
@@ -59,7 +54,7 @@ pub(crate) struct Arrival {
     pub call: u32,
     pub parent: Tok,
     pub injected: bool,
-    pub gate: Option<(Tok, Atom)>,
+    pub gate: FieldOf,
 }
 
 /// The write that first opened a gate (`birth-opener`).
@@ -79,7 +74,7 @@ impl BirthCensus {
         self.seq += 1;
         self.seq
     }
-    pub fn node_gate(&mut self, n: NodeId) -> Option<(Tok, Atom)> {
+    pub fn node_gate(&mut self, n: NodeId) -> FieldOf {
         self.active_gate.or_else(|| {
             let (t, a, call, id) = self.pending_gate?;
             if !call && id == n {

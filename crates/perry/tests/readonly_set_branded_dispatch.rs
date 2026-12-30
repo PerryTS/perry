@@ -4,11 +4,13 @@
 
 #[path = "support/program.rs"]
 mod program;
-use program::compile_and_run_in_tempdir;
+use program::compile_and_run;
 
 #[test]
 fn native_structural_and_subclass_receivers_keep_has_semantics() {
-    let stdout = compile_and_run_in_tempdir(
+    let stdout = compile_and_run(
+        tempfile::tempdir().expect("tempdir").path(),
+        &["--no-cache"],
         r#"
 class Holder {
   constructor(public readonly values: ReadonlySet<number>) {}
@@ -65,7 +67,9 @@ console.log("subclass", subclass.contains(99), subclass.contains(1));
 
 #[test]
 fn own_accessor_and_custom_prototype_methods_are_observable() {
-    let stdout = compile_and_run_in_tempdir(
+    let stdout = compile_and_run(
+        tempfile::tempdir().expect("tempdir").path(),
+        &["--no-cache"],
         r#"
 class Holder {
   constructor(public readonly values: ReadonlySet<number>) {}

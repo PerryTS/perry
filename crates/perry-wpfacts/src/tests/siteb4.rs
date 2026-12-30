@@ -45,24 +45,6 @@ fn show_class(tag: &str, pf: &crate::ProgramFacts, class: &str) {
     }
 }
 
-#[allow(dead_code)] // multi-module fixture builder; no SITEB4 case uses it
-fn facts_multi(mods: &[(&str, &str)]) -> crate::ProgramFacts {
-    let h: Vec<(String, Module)> = mods
-        .iter()
-        .map(|(path, src)| {
-            let module = perry_parser::parse_typescript(src, path).expect("parses");
-            let name = path.trim_end_matches(".js").trim_end_matches(".ts");
-            (
-                path.to_string(),
-                perry_hir::lower_module(&module, name, path).expect("lowers"),
-            )
-        })
-        .collect();
-    let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    let cfg = FactsConfig::default();
-    crate::compute(&list, &cfg)
-}
-
 const ED: &str = "class EventDispatcher {
   addEventListener(type, listener) { if (this._listeners === undefined) this._listeners = {};
     const listeners = this._listeners; if (listeners[type] === undefined) { listeners[type] = []; }

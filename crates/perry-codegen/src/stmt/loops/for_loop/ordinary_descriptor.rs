@@ -1,6 +1,7 @@
 //! The one-time receiver validation an ordinary `i < arr.length` loop may consume.
 
 use super::*;
+use crate::collectors::receiver_regions::ArraySlots;
 use crate::expr::{
     TypedFeedbackContract, TypedFeedbackKind, emit_typed_feedback_register_site,
     expr_has_numeric_pointer_free_array_layout,
@@ -165,9 +166,11 @@ pub(super) fn materialize_ordinary_counted_array_descriptor(
     ctx.receiver_descriptors
         .materialize_region_validated_array(
             hoist.arr_id,
-            rooted_box_slot,
-            base_handle_slot,
-            source_root,
+            ArraySlots {
+                rooted_box_slot,
+                base_handle_slot,
+                source_root,
+            },
             crate::collectors::ReceiverArrayValidationKind::Numeric,
             valid_i1,
             &enders,

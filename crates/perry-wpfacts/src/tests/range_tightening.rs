@@ -7,8 +7,11 @@
 
 use super::*;
 
+/// Call text, key interval, in floor.
+pub(super) type KeyRange = (String, Option<(i64, i64)>, bool);
+
 /// `(call text, key interval, in floor)` of every field read call of `src`.
-pub(super) fn keys(src: &str, cfg: FactsConfig) -> Vec<(String, Option<(i64, i64)>, bool)> {
+pub(super) fn keys(src: &str, cfg: FactsConfig) -> Vec<KeyRange> {
     let pf = facts_with(src, cfg);
     let mut out = Vec::new();
     for mb in &pf.bindings {
@@ -28,10 +31,7 @@ pub(super) fn keys(src: &str, cfg: FactsConfig) -> Vec<(String, Option<(i64, i64
     out
 }
 
-pub(super) fn call(
-    calls: &[(String, Option<(i64, i64)>, bool)],
-    text: &str,
-) -> (Option<(i64, i64)>, bool) {
+pub(super) fn call(calls: &[KeyRange], text: &str) -> (Option<(i64, i64)>, bool) {
     let c = calls
         .iter()
         .find(|(t, ..)| t.starts_with(text))

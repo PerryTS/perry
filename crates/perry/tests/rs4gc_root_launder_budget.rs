@@ -84,7 +84,7 @@ fn typed_root_reload_fits_the_budget_and_preserves_moving_roots() {
             );
             assert_eq!(output.stdout, oracle.stdout, "stress={stress}");
             if stress {
-                gc_verify::assert_output_verified(&output, "stress");
+                gc_verify::assert_verified(&String::from_utf8_lossy(&output.stderr), "stress");
                 let diagnostic = String::from_utf8_lossy(&output.stderr);
                 assert!(
                     diagnostic.lines().any(|line| {

@@ -6,6 +6,13 @@ use crate::types::{I1, I8, I64, PTR};
 
 use super::FnCtx;
 
+/// Where the guard goes on.
+#[derive(Clone, Copy)]
+pub(crate) struct LengthGuardExits<'a> {
+    pub(crate) fast_label: &'a str,
+    pub(crate) slow_label: &'a str,
+}
+
 /// Branch to `fast_label` when `recv_handle` (a heap address above the handle
 /// band, not forwarded per `not_forwarded`, whose GC type byte is `gc_type`)
 /// is a typed array or byte view whose `length` is its payload word +0, else
@@ -27,8 +34,10 @@ pub(super) fn emit_byte_cell_length_guard(
     recv_handle: &str,
     gc_type: &str,
     not_forwarded: &str,
-    fast_label: &str,
-    slow_label: &str,
+    LengthGuardExits {
+        fast_label,
+        slow_label,
+    }: LengthGuardExits<'_>,
     prefix: &str,
     views: bool,
 ) {

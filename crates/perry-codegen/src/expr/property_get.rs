@@ -23,6 +23,10 @@
 //! block, with no emission in between. `call_rooted` has no site here: rooting
 //! them would add temp-root traffic to close a window that does not exist.
 
+use crate::expr::property_get::byte_length::LengthGuardExits;
+use crate::expr::record_value::AccessRecord;
+use crate::expr::record_value::FactsRecord;
+use crate::expr::record_value::ValueRecord;
 use anyhow::Result;
 use perry_hir::Expr;
 use perry_hir::types::Type as HirType;
@@ -362,12 +366,14 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 Some(arr_id),
                 "Buffer.length.native_buffer_len",
                 &lowered,
-                None,
-                None,
-                None,
-                false,
-                false,
-                Vec::new(),
+                ValueRecord {
+                    bounds_state: None,
+                    alias_state: None,
+                    materialization_reason: None,
+                    emitted_inbounds: false,
+                    emitted_noalias: false,
+                    notes: Vec::new(),
+                },
             );
             let fast_len = crate::native_value::materialize_js_value(
                 ctx,
@@ -618,8 +624,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 &recv_handle,
                 &gc_type,
                 &not_forwarded,
-                &fast_label,
-                &slow_label,
+                LengthGuardExits {
+                    fast_label: &fast_label,
+                    slow_label: &slow_label,
+                },
                 "plen",
                 true,
             );
@@ -967,16 +975,18 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         Some(*id),
                         "scalar_object_field_load",
                         &lowered_js,
-                        None,
-                        None,
-                        None,
-                        None,
-                        false,
-                        false,
-                        vec![
-                            format!("field={}", property),
-                            format!("raw_f64_field={}", raw_f64_field as u8),
-                        ],
+                        AccessRecord {
+                            bounds_state: None,
+                            alias_state: None,
+                            access_mode: None,
+                            materialization_reason: None,
+                            emitted_inbounds: false,
+                            emitted_noalias: false,
+                            notes: vec![
+                                format!("field={}", property),
+                                format!("raw_f64_field={}", raw_f64_field as u8),
+                            ],
+                        },
                     );
                     if raw_f64_field {
                         let lowered_f64 = LoweredValue::f64(value.clone());
@@ -985,13 +995,18 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             Some(*id),
                             "scalar_object_field_load.raw_f64",
                             &lowered_f64,
-                            None,
-                            None,
-                            None,
-                            None,
-                            false,
-                            false,
-                            vec![format!("field={}", property), "raw_f64_field=1".to_string()],
+                            AccessRecord {
+                                bounds_state: None,
+                                alias_state: None,
+                                access_mode: None,
+                                materialization_reason: None,
+                                emitted_inbounds: false,
+                                emitted_noalias: false,
+                                notes: vec![
+                                    format!("field={}", property),
+                                    "raw_f64_field=1".to_string(),
+                                ],
+                            },
                         );
                     }
                     return Ok(value);
@@ -1057,16 +1072,18 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         Some(target_id),
                         "scalar_object_field_load",
                         &lowered_js,
-                        None,
-                        None,
-                        None,
-                        None,
-                        false,
-                        false,
-                        vec![
-                            format!("field={}", property),
-                            format!("raw_f64_field={}", raw_f64_field as u8),
-                        ],
+                        AccessRecord {
+                            bounds_state: None,
+                            alias_state: None,
+                            access_mode: None,
+                            materialization_reason: None,
+                            emitted_inbounds: false,
+                            emitted_noalias: false,
+                            notes: vec![
+                                format!("field={}", property),
+                                format!("raw_f64_field={}", raw_f64_field as u8),
+                            ],
+                        },
                     );
                     if raw_f64_field {
                         let lowered_f64 = LoweredValue::f64(value.clone());
@@ -1075,13 +1092,18 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             Some(target_id),
                             "scalar_object_field_load.raw_f64",
                             &lowered_f64,
-                            None,
-                            None,
-                            None,
-                            None,
-                            false,
-                            false,
-                            vec![format!("field={}", property), "raw_f64_field=1".to_string()],
+                            AccessRecord {
+                                bounds_state: None,
+                                alias_state: None,
+                                access_mode: None,
+                                materialization_reason: None,
+                                emitted_inbounds: false,
+                                emitted_noalias: false,
+                                notes: vec![
+                                    format!("field={}", property),
+                                    "raw_f64_field=1".to_string(),
+                                ],
+                            },
                         );
                     }
                     return Ok(value);
@@ -1576,34 +1598,36 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             None,
                             "class_field_get.shape_proven_load",
                             &fast,
-                            Some(BoundsState::Guarded {
-                                guard_id: "ptr_shape_static_proof".to_string(),
-                            }),
-                            None,
-                            Some(BufferAccessMode::CheckedNative),
-                            None,
-                            None,
-                            None,
-                            if numeric {
-                                vec![raw_f64_layout_fact(
-                                    None,
-                                    "consumed",
-                                    "ptr_shape_static_proof",
-                                    None,
-                                )]
-                            } else {
-                                Vec::new()
+                            FactsRecord {
+                                bounds_state: Some(BoundsState::Guarded {
+                                    guard_id: "ptr_shape_static_proof".to_string(),
+                                }),
+                                alias_state: None,
+                                access_mode: Some(BufferAccessMode::CheckedNative),
+                                materialization_reason: None,
+                                scalar_conversion: None,
+                                buffer_access: None,
+                                extra_consumed_facts: if numeric {
+                                    vec![raw_f64_layout_fact(
+                                        None,
+                                        "consumed",
+                                        "ptr_shape_static_proof",
+                                        None,
+                                    )]
+                                } else {
+                                    Vec::new()
+                                },
+                                extra_rejected_facts: Vec::new(),
+                                emitted_inbounds: false,
+                                emitted_noalias: false,
+                                notes: vec![
+                                    format!("class={}", class_name),
+                                    format!("field={}", property),
+                                    format!("field_index={}", field_idx_str),
+                                    "receiver_proof=ptr_shape_local".to_string(),
+                                    format!("numeric_proven={}", numeric),
+                                ],
                             },
-                            Vec::new(),
-                            false,
-                            false,
-                            vec![
-                                format!("class={}", class_name),
-                                format!("field={}", property),
-                                format!("field_index={}", field_idx_str),
-                                "receiver_proof=ptr_shape_local".to_string(),
-                                format!("numeric_proven={}", numeric),
-                            ],
                         );
                         return Ok(val);
                     }

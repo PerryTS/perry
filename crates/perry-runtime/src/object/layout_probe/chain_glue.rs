@@ -1124,7 +1124,7 @@ pub(crate) unsafe fn test_desc_holds(obj: *const ObjectHeader, key_bits: u64, ha
     let n = node_of(obj);
     !n.is_null()
         && matches!(ChainDesc::lookup((*n).desc, key_bits, hash),
-            Found::Hit(e) if (*e).holder as usize == n as usize)
+            Found::Hit(e) if std::ptr::eq((*e).holder, n))
 }
 
 /// Test view: the node of `obj` as the live structure holds it, unchanged:

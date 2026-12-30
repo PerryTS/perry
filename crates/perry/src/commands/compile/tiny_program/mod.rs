@@ -126,23 +126,13 @@ pub(super) fn try_compile(
     }
     // `wasm-ld` strips; the host's `strip` does not read a module.
     if backend == Backend::HostC {
-        super::post_link::strip_final_binary(
-            ctx,
-            &output,
-            args.target.as_deref(),
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-        )?;
+        super::post_link::strip_final_binary(ctx, &output, args.target.as_deref(), false)?;
     }
     if matches!(format, OutputFormat::Text) {
         println!("Wrote executable: {}", output.display());
     }
     super::post_link::print_binary_size(format, &output);
-    super::size_report::emit_size_report(format, &output, args.report_size);
+    super::size_report::emit_size_report(format, &output, args.speed.report_size);
     if matches!(format, OutputFormat::Json) && !web_page {
         println!(
             "{}",
@@ -166,7 +156,6 @@ pub(super) fn try_compile(
         output_path: output,
         target: args.target.clone().unwrap_or_else(|| "native".to_string()),
         bundle_id: None,
-        is_dylib: false,
         codegen_cache_stats: None,
     }))
 }
@@ -299,19 +288,19 @@ fn build_eligibility(
     }
     if args.no_link
         || args.type_check
-        || args.print_hir
-        || args.trace.is_some()
-        || args.focus.is_some()
+        || args.compiler.print_hir
+        || args.compiler.trace.is_some()
+        || args.compiler.focus.is_some()
         || args.debug_symbols
-        || args.native_debug
-        || args.native_sanitize.is_some()
-        || args.opt_report.is_some()
-        || args.emit_types.is_some()
-        || args.statepoint_report.is_some()
-        || args.explain_lowering
-        || args.verify_native_regions
-        || args.typed_feedback_profile.is_some()
-        || args.typed_feedback_sites.is_some()
+        || args.checks.native_debug
+        || args.checks.native_sanitize.is_some()
+        || args.compiler.opt_report.is_some()
+        || args.compiler.emit_types.is_some()
+        || args.compiler.statepoint_report.is_some()
+        || args.compiler.explain_lowering
+        || args.compiler.verify_native_regions
+        || args.compiler.typed_feedback_profile.is_some()
+        || args.compiler.typed_feedback_sites.is_some()
     {
         return Err("requested build diagnostics require the normal pipeline");
     }
@@ -324,8 +313,8 @@ fn build_eligibility(
         || args.bunfs_root.is_some()
         || args.features.is_some()
         || args.minimal_stdlib
-        || args.record_function_order
-        || args.function_order.is_some()
+        || args.speed.record_function_order
+        || args.speed.function_order.is_some()
         || args.enable_geisterhand
         || args.geisterhand_port.is_some()
         || ctx.needs_ui
@@ -400,7 +389,7 @@ mod tests {
         // Reporting must preserve this backend's emitted code.
         assert!(build_eligibility(&args, &ctx, |name| name == "PERRY_REACH_REPORT").is_ok());
         args.keep_intermediates = true;
-        args.report_size = true;
+        args.speed.report_size = true;
         assert!(build_eligibility(&args, &ctx, |name| name == "PERRY_KEEP_SYMBOLS").is_ok());
         // Extra link inputs reach the tiny link like every other final link;
         // they must not switch the program to the normal pipeline.
@@ -431,14 +420,14 @@ mod tests {
             |a: &mut CompileArgs| a.no_auto_optimize = true,
             |a: &mut CompileArgs| a.no_link = true,
             |a: &mut CompileArgs| a.type_check = true,
-            |a: &mut CompileArgs| a.print_hir = true,
+            |a: &mut CompileArgs| a.compiler.print_hir = true,
             |a: &mut CompileArgs| a.debug_symbols = true,
-            |a: &mut CompileArgs| a.native_debug = true,
-            |a: &mut CompileArgs| a.native_sanitize = Some("thread".into()),
-            |a: &mut CompileArgs| a.trace = Some("llvm".into()),
-            |a: &mut CompileArgs| a.focus = Some("main".into()),
-            |a: &mut CompileArgs| a.explain_lowering = true,
-            |a: &mut CompileArgs| a.verify_native_regions = true,
+            |a: &mut CompileArgs| a.checks.native_debug = true,
+            |a: &mut CompileArgs| a.checks.native_sanitize = Some("thread".into()),
+            |a: &mut CompileArgs| a.compiler.trace = Some("llvm".into()),
+            |a: &mut CompileArgs| a.compiler.focus = Some("main".into()),
+            |a: &mut CompileArgs| a.compiler.explain_lowering = true,
+            |a: &mut CompileArgs| a.compiler.verify_native_regions = true,
             |a: &mut CompileArgs| a.enable_wasm_runtime = true,
             |a: &mut CompileArgs| a.bundle_extensions = Some("ext".into()),
             |a: &mut CompileArgs| a.app_bundle_id = Some("app".into()),

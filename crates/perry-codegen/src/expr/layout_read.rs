@@ -25,6 +25,7 @@
 //! No state is learned or validated: the word, the record and the mask are
 //! the object's own data and immutable layout facts.
 
+use crate::expr::put_value_store_ic::IcStore;
 use crate::nanbox::TAG_HOLE_I64;
 use crate::types::{DOUBLE, I8, I16, I32, I64, PTR};
 use perry_hir::Expr;
@@ -1314,9 +1315,11 @@ pub(crate) fn begin_store(
         value_double,
         value_bits,
         "l2s",
-        value_is_scalar,
-        Some(&miss_label),
-        crate::expr::SlotStore::Overwrite,
+        IcStore {
+            value_is_scalar,
+            site: Some(&miss_label),
+            store: crate::expr::SlotStore::Overwrite,
+        },
     );
     // GC_STORE_AUDIT(BARRIERED): the bookkeeping above classified the stored
     // bits exactly as the store site's hit does, before the store.
@@ -1893,9 +1896,11 @@ pub(crate) fn begin_family_init_store(
             value_double,
             value_bits,
             "l2b",
-            value_is_scalar,
-            Some(&miss_label),
-            crate::expr::SlotStore::Init,
+            IcStore {
+                value_is_scalar,
+                site: Some(&miss_label),
+                store: crate::expr::SlotStore::Init,
+            },
         );
     } else {
         crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
@@ -1905,9 +1910,11 @@ pub(crate) fn begin_family_init_store(
             value_double,
             value_bits,
             "l2i",
-            value_is_scalar,
-            Some(&miss_label),
-            crate::expr::SlotStore::Overwrite,
+            IcStore {
+                value_is_scalar,
+                site: Some(&miss_label),
+                store: crate::expr::SlotStore::Overwrite,
+            },
         );
     }
     // GC_STORE_AUDIT(BARRIERED): the bookkeeping above classified the stored

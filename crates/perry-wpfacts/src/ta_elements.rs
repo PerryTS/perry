@@ -318,10 +318,12 @@ impl Views {
 /// `node_kind` of a copy whose receiver holds `null` / `undefined` alone.
 const NULLISH_ONLY: &str = "receiver:nullish-only";
 
+type SiteVerdict = Result<(u8, bool, bool), &'static str>;
+
 /// The kind every object value of node `n` has, whether the node also
 /// holds `null` or `undefined` (and no other primitive), and whether a view
 /// is among its values (R-TA-VIEW), or why not.
-fn node_kind(m: &Model, views: &Views, n: NodeId) -> Result<(u8, bool, bool), &'static str> {
+fn node_kind(m: &Model, views: &Views, n: NodeId) -> SiteVerdict {
     let node = &m.nodes[n as usize];
     if node.prim & !(prim::NULL | prim::UNDEF) != 0 {
         return Err("receiver:primitive");
@@ -418,7 +420,7 @@ pub(crate) fn collect(
     // A copy whose receiver holds nothing never runs (`Model::holds_nothing`)
     // and constrains nothing; a site all of whose copies hold nothing is dead
     // and stays refused (`receiver:empty`).
-    let mut sites: BTreeMap<(u32, u32), Result<(u8, bool, bool), &'static str>> = BTreeMap::new();
+    let mut sites: BTreeMap<(u32, u32), SiteVerdict> = BTreeMap::new();
     let mut seen: BTreeMap<(u32, u32), u8> = BTreeMap::new();
     for (key, copies) in recvs {
         // R-TA-SITE-NULLISH holds for the union of the copies' values: a copy

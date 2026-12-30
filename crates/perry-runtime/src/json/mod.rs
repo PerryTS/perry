@@ -21,6 +21,7 @@
 use crate::string::js_string_from_ascii_bytes;
 use crate::{JSValue, StringHeader, js_string_from_bytes};
 use std::cell::RefCell;
+use std::pin::Pin;
 
 mod construction_array;
 #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
@@ -74,28 +75,27 @@ mod stringify_tojson_probe;
 pub(crate) use parse_api::shape_hash;
 pub use parse_api::{
     js_json_parse, js_json_parse_core_result, js_json_parse_or_null, js_json_parse_result,
-    js_json_parse_typed_array,
 };
-pub use raw_json::{js_json_is_raw_json, js_json_raw_json};
-pub use replacer::{js_json_stringify_full, js_json_stringify_with_replacer};
-pub use reviver::js_json_parse_with_reviver;
-/// #7448: exported so the cross-host UI crates can ASK the runtime whether an
-/// address is GC-tracked instead of each carrying its own bit-pattern guess.
-/// `perry-ui-android`'s copy tested for a positive IEEE-754 subnormal, which
-/// classifies every denormal `Number` as an untagged heap pointer — the exact
-/// predicate #7447 removed here after it SIGSEGV'd on `JSON.stringify(1e-317)`.
+pub(crate) use raw_json::{js_json_is_raw_json, js_json_raw_json};
+pub use replacer::js_json_stringify_full;
+#[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+pub(crate) use replacer::js_json_stringify_with_replacer;
+pub(crate) use reviver::js_json_parse_with_reviver;
+/// Whether an address is GC-tracked, asked instead of guessed from its bits:
+/// a test for a positive IEEE-754 subnormal takes every denormal `Number`
+/// (`JSON.stringify(1e-317)`) for an untagged heap pointer.
 /// No bit test can decide this: a raw pointer and a positive subnormal occupy
 /// the same bit patterns by construction, so the answer has to come from
 /// allocation membership, which only the runtime can answer.
-pub use stringify::ptr_is_tracked_heap_object;
-pub use stringify_api::{
-    js_json_get_number, js_json_stringify, js_json_stringify_number, js_json_stringify_string,
-};
+pub(crate) use stringify::ptr_is_tracked_heap_object;
+pub use stringify_api::js_json_stringify;
 
 // Crate-internal symbol surface — siblings reach these via `use super::*;`
 // so every cross-sibling helper must be visible at the mod-root scope.
 // `ShapeTemplate` is referenced by the `SHAPE_CACHE` thread-local declared
 // below so the re-export must precede the `thread_local!` block.
+#[cfg(test)]
+pub(crate) use parse_api::js_json_parse_typed_array;
 #[cfg(test)]
 pub(crate) use parse_api::test_json_parse_direct;
 #[cfg(test)]
@@ -124,6 +124,10 @@ pub(crate) use stringify::{
     write_number, write_short_string,
 };
 pub(crate) use stringify_api::try_stringify_lazy_array;
+#[cfg(test)]
+pub(crate) use stringify_api::{
+    js_json_get_number, js_json_stringify_number, js_json_stringify_string,
+};
 pub(crate) use stringify_buffer::{
     stringify_buffer, stringify_buffer_pretty, stringify_typed_array, stringify_typed_array_pretty,
 };
@@ -173,10 +177,10 @@ thread_local! {
     /// Frame 0 always exists (the top-level call's), so the emit path never
     /// has to check for an empty stack.
     ///
-    /// `Box<ShapeTemplate>` lives on the heap so its address is stable
+    /// Each `ShapeTemplate` is pinned on the heap so its address is stable
     /// even when a frame `Vec` reallocates — we hand out raw pointers
     /// to the templates and they must outlive the borrow.
-    pub(crate) static SHAPE_CACHE: RefCell<Vec<Vec<Box<ShapeTemplate>>>> =
+    pub(crate) static SHAPE_CACHE: RefCell<Vec<Vec<Pin<Box<ShapeTemplate>>>>> =
         RefCell::new(vec![Vec::new()]);
 
     /// Key string intern cache for JSON.parse (issue #51 follow-up).
@@ -703,7 +707,9 @@ pub(crate) fn clear_shape_cache() {
 
 /// The live shape-cache frame — the innermost stringify call's.
 #[inline]
-pub(crate) fn with_shape_cache_frame<R>(f: impl FnOnce(&mut Vec<Box<ShapeTemplate>>) -> R) -> R {
+pub(crate) fn with_shape_cache_frame<R>(
+    f: impl FnOnce(&mut Vec<Pin<Box<ShapeTemplate>>>) -> R,
+) -> R {
     SHAPE_CACHE.with(|c| {
         let mut stack = c.borrow_mut();
         let frame = stack.last_mut().expect("shape cache always has frame 0");
@@ -919,7 +925,7 @@ pub(crate) fn test_parse_key_ring_snapshot() -> Vec<usize> {
 pub(crate) fn test_seed_stringify_shape_cache(keys_arr: *mut crate::ArrayHeader) {
     clear_shape_cache();
     with_shape_cache_frame(|frame| {
-        frame.push(Box::new(ShapeTemplate {
+        frame.push(Box::pin(ShapeTemplate {
             keys_arr: std::cell::Cell::new(keys_arr),
             prefixes: vec![String::from("{\"id\":")],
             shape_fields: 1,
@@ -1881,7 +1887,7 @@ mod tests {
         // renderings of i * 3.14159. Two of these (i = 83, 166) diverged
         // under the double-rounding fast path.
         for i in 0..10000 {
-            cases.push(format!("{}", i as f64 * 3.14159));
+            cases.push(format!("{}", i as f64 * (314159.0 / 100000.0)));
         }
         for s in &cases {
             let want: f64 = s.parse().unwrap();

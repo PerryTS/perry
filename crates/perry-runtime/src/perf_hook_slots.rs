@@ -1,8 +1,8 @@
 //! Installer-selected performance timeline and native-object operations.
 use crate::feature_hooks::Hook;
 use crate::object::ObjectHeader;
-static HISTOGRAM_METHOD: Hook<unsafe fn(*const ObjectHeader, &str, &[f64]) -> Option<f64>> =
-    Hook::empty();
+type HistogramMethodFn = unsafe fn(*const ObjectHeader, &str, &[f64]) -> Option<f64>;
+static HISTOGRAM_METHOD: Hook<HistogramMethodFn> = Hook::empty();
 pub(crate) unsafe fn histogram_method(
     obj: *const ObjectHeader,
     method: &str,
@@ -51,8 +51,8 @@ pub(crate) unsafe fn attach_perf_hooks_constructor(
             run(class_name, constructor_value, closure_addr)
         })
 }
-static CONSTRUCT_PERF_HOOKS_CLASS: Hook<unsafe fn(&str, *const f64, usize) -> Option<f64>> =
-    Hook::empty();
+type ConstructPerfHooksClassFn = unsafe fn(&str, *const f64, usize) -> Option<f64>;
+static CONSTRUCT_PERF_HOOKS_CLASS: Hook<ConstructPerfHooksClassFn> = Hook::empty();
 pub(crate) unsafe fn construct_perf_hooks_class(
     class_name: &str,
     args_ptr: *const f64,
@@ -187,7 +187,6 @@ pub(crate) fn js_perf_mark_resource_timing(
     timing_info: f64,
     requested_url: f64,
     initiator_type: f64,
-    _global: f64,
     cache_mode: f64,
     _body_info: f64,
     response_status: f64,
@@ -200,7 +199,7 @@ pub(crate) fn js_perf_mark_resource_timing(
                 timing_info,
                 requested_url,
                 initiator_type,
-                _global,
+                f64::from_bits(crate::value::TAG_UNDEFINED),
                 cache_mode,
                 _body_info,
                 response_status,

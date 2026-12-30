@@ -32,6 +32,16 @@ use crate::types::{DOUBLE, I32, I64, PTR};
 use super::FnCtx;
 use super::write_barrier::{emit_may_carry_heap_pointer_check, emit_satb_marking_check};
 
+/// The stored value and its receiver.
+#[derive(Clone, Copy)]
+pub(crate) struct IcStoredValue<'a> {
+    pub(crate) value_double: &'a str,
+    pub(crate) value_bits: &'a str,
+    pub(crate) strict: bool,
+    pub(crate) value_is_scalar: bool,
+    pub(crate) this_receiver: bool,
+}
+
 /// Emit the static-key store. `obj_box` is the receiver RE-READ after the
 /// RHS; `value_double` is the stored value and `value_bits` the same value as
 /// the caller lowered it to i64 (used only to recognise an SSA constant).
@@ -41,11 +51,13 @@ pub(crate) fn emit_static_store_ic(
     ctx: &mut FnCtx<'_>,
     obj_box: &str,
     property: &str,
-    value_double: &str,
-    value_bits: &str,
-    strict: bool,
-    value_is_scalar: bool,
-    this_receiver: bool,
+    IcStoredValue {
+        value_double,
+        value_bits,
+        strict,
+        value_is_scalar,
+        this_receiver,
+    }: IcStoredValue<'_>,
     run: Option<&crate::expr::layout_read::RunArm>,
     receiver: Option<crate::expr::layout_read::RunReceiver>,
 ) -> String {
@@ -125,6 +137,14 @@ fn emit_static_store_ic_site(
     )
 }
 
+/// What the bookkeeping has to do for a store, and where a marking store goes.
+#[derive(Clone, Copy)]
+pub(crate) struct IcStore<'a> {
+    pub(crate) value_is_scalar: bool,
+    pub(crate) site: Option<&'a str>,
+    pub(crate) store: crate::expr::SlotStore,
+}
+
 /// The GC obligations of an object slot store, emitted BEFORE the store
 /// (GCCONC slice 3: the runtime entry logs the word the slot still holds, the
 /// SATB half of the barrier). On return `ctx.current_block` is
@@ -161,9 +181,11 @@ pub(crate) fn emit_static_store_ic_bookkeeping(
     value_double: &str,
     value_bits_hint: &str,
     stem: &str,
-    value_is_scalar: bool,
-    site: Option<&str>,
-    store: crate::expr::SlotStore,
+    IcStore {
+        value_is_scalar,
+        site,
+        store,
+    }: IcStore<'_>,
 ) {
     let scalar = value_is_scalar
         || constant_double_bits(value_double)

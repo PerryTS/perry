@@ -17,21 +17,30 @@ pub(super) struct ClassBirthTables {
     pub(super) class_birth_reps_map: std::collections::HashMap<String, u64>,
 }
 
+/// What the module knows of its classes by name.
+pub(crate) struct ClassMaps<'a> {
+    pub(crate) class_table: &'a HashMap<String, &'a perry_hir::Class>,
+    pub(crate) class_ids: &'a HashMap<String, u32>,
+    pub(crate) class_keys_globals_map: &'a std::collections::HashMap<String, String>,
+    pub(crate) class_field_counts_map: &'a std::collections::HashMap<String, u32>,
+    pub(crate) class_init_chains_map:
+        &'a std::collections::HashMap<String, Vec<(String, Vec<perry_hir::ClassField>)>>,
+}
+
 pub(super) fn build_class_birth_tables(
     hir: &HirModule,
     opts: &CompileOptions,
-    class_table: &HashMap<String, &perry_hir::Class>,
-    class_ids: &HashMap<String, u32>,
-    class_keys_globals_map: &std::collections::HashMap<String, String>,
-    class_field_counts_map: &std::collections::HashMap<String, u32>,
-    class_init_chains_map: &std::collections::HashMap<
-        String,
-        Vec<(String, Vec<perry_hir::ClassField>)>,
-    >,
+    ClassMaps {
+        class_table,
+        class_ids,
+        class_keys_globals_map,
+        class_field_counts_map,
+        class_init_chains_map,
+    }: ClassMaps<'_>,
     imported_class_stubs: &[perry_hir::Class],
     module_dispatch_facts: &ModuleDispatchFacts,
-    module_prefix: &String,
-    triple: &String,
+    module_prefix: &str,
+    triple: &str,
 ) -> ClassBirthTables {
     // #8122: the inline-`new` header-image table. For every class with a keys
     // global (local or imported stub), derive the packed GcHeader word the

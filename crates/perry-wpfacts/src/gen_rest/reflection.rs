@@ -1,6 +1,7 @@
 //! The exhaustive remainder of `Expr`, part: proxy and reflect, then the variants `gen_expr::expr` models.
 
 use super::*;
+use crate::gen_expr::properties::stores::StoreOwner;
 
 impl<'a> Gen<'a> {
     /// ToPropertyKey (ECMA-262 7.1.19) of the key value `key`: the one place
@@ -10,7 +11,7 @@ impl<'a> Gen<'a> {
     /// key operands). An object key runs its `@@toPrimitive`, else
     /// OrdinaryToPrimitive( hint string ): `toString`, then `valueOf`
     /// (7.1.1), with `this` = the key; `Protocol::ToPrimitive` names them.
-    pub(crate) fn to_property_key(&mut self, key: NodeId) {
+    pub(crate) fn convert_to_property_key(&mut self, key: NodeId) {
         let r = self.m.reason("ToPropertyKey");
         let ext = self.sync_region();
         self.m.cons(
@@ -64,7 +65,7 @@ impl<'a> Gen<'a> {
                     // `Model::proxy_key_arg`), not any String or Symbol.
                     other => {
                         let k = self.expr(fx, other);
-                        self.to_property_key(k);
+                        self.convert_to_property_key(k);
                         let c = match self.read_key(mi, other) {
                             Key::Named(a) => Cons::Load {
                                 key: Key::Named(a),
@@ -93,12 +94,22 @@ impl<'a> Gen<'a> {
                     Expr::String(s) => Key::Named(self.m.atom(s)),
                     other => {
                         let kn = self.expr(fx, other);
-                        self.to_property_key(kn);
+                        self.convert_to_property_key(kn);
                         Key::any()
                     }
                 };
                 let v = self.expr(fx, value);
-                self.store(fx, o, k, v, "proxy.set".to_string(), None, false);
+                self.store(
+                    fx,
+                    o,
+                    k,
+                    v,
+                    "proxy.set".to_string(),
+                    StoreOwner {
+                        owner: None,
+                        birth: false,
+                    },
+                );
                 self.raise_on(o);
                 v
             }
@@ -108,7 +119,7 @@ impl<'a> Gen<'a> {
                     Expr::String(s) => (Key::Named(self.m.atom(s)), NO_NODE),
                     other => {
                         let kn = self.expr(fx, other);
-                        self.to_property_key(kn);
+                        self.convert_to_property_key(kn);
                         (Key::any(), kn)
                     }
                 };
@@ -128,7 +139,7 @@ impl<'a> Gen<'a> {
                     }
                     other => {
                         let kn = self.expr(fx, other);
-                        self.to_property_key(kn);
+                        self.convert_to_property_key(kn);
                         self.m.cons(
                             o,
                             Cons::Hard {
@@ -176,7 +187,7 @@ impl<'a> Gen<'a> {
                 );
                 self.m.cons(t, Cons::TopSink { reason: r });
                 let h = self.expr(fx, handler);
-                self.to_sink(h, "E9 Proxy handler");
+                self.send_to_sink(h, "E9 Proxy handler");
                 self.m.top_val("E9 Proxy value")
             }
             Expr::ReflectGet {
@@ -286,7 +297,17 @@ impl<'a> Gen<'a> {
                     Expr::String(s) => Key::Named(self.m.atom(s)),
                     _ => Key::any(),
                 };
-                self.store(fx, t, key, v, "Reflect.set".into(), None, false);
+                self.store(
+                    fx,
+                    t,
+                    key,
+                    v,
+                    "Reflect.set".into(),
+                    StoreOwner {
+                        owner: None,
+                        birth: false,
+                    },
+                );
                 // 10.1.9.2 step 2: what target.[[Set]] writes on the receiver
                 // is a definition, which no setter of the receiver's chain
                 // intercepts.
@@ -321,7 +342,7 @@ impl<'a> Gen<'a> {
             Expr::ReflectDelete { target, key } => {
                 let t = self.expr(fx, target);
                 let k = self.expr(fx, key);
-                self.to_property_key(k);
+                self.convert_to_property_key(k);
                 let r = self.m.reason("E7 Reflect.deleteProperty");
                 self.m.cons(
                     t,

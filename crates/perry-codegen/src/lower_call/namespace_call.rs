@@ -50,6 +50,7 @@
 //! is a gap in the API, filed with the slice, not a decision this file makes.
 //! Delegating to an audited helper is the same posture as calling `lower_expr`.
 
+use crate::lower_call::console_promise::SplitCallTail;
 use anyhow::Result;
 use perry_hir::Expr;
 
@@ -111,8 +112,10 @@ pub fn try_lower_namespace_member_call(
             args,
             offset,
             &[],
-            None,
-            None,
+            SplitCallTail {
+                optional: None,
+                continuation: None,
+            },
         )
         .map(Some);
     }

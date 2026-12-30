@@ -8,6 +8,7 @@
 //! logic changes.
 
 use super::*;
+use crate::object::class_registry::dispatch::MethodParams;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ptr::null_mut;
@@ -1302,6 +1303,10 @@ pub(crate) unsafe fn read_native_module_name(
 /// the chained case (`fs.constants.F_OK`) the inner call returns a
 /// sub-namespace ObjectHeader and the outer PropertyGet goes through
 /// `js_object_get_field_by_name`'s NATIVE_MODULE_CLASS_ID arm.
+///
+/// # Safety
+/// `module_name_ptr` must be readable for `module_name_len` bytes, and `property_name_ptr`
+/// must be readable for `property_name_len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_native_module_property_by_name(
     module_name_ptr: *const u8,

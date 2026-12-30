@@ -42,9 +42,11 @@ pub struct ReadSiteMemo {
     pairs: [AtomicU64; PAIRS],
 }
 impl ReadSiteMemo {
-    pub(crate) const EMPTY: Self = Self {
-        pairs: [const { AtomicU64::new(0) }; PAIRS],
-    };
+    pub(crate) const fn empty() -> Self {
+        Self {
+            pairs: [const { AtomicU64::new(0) }; PAIRS],
+        }
+    }
 
     fn publish(&self, pairs: &[u64; PAIRS]) {
         for (dst, &src) in self.pairs.iter().zip(pairs).rev() {

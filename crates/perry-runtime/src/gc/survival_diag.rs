@@ -195,11 +195,7 @@ impl SurvivalDiag {
                 self.names[*o as usize],
                 r.objects,
                 r.bytes,
-                if total_bytes > 0 {
-                    r.bytes * 1000 / total_bytes
-                } else {
-                    0
-                }
+                (r.bytes * 1000).checked_div(total_bytes).unwrap_or(0)
             );
         }
         let mut by_type: Vec<_> = by_type.into_iter().collect();

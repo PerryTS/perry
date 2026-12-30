@@ -303,12 +303,14 @@ mod representation_tests {
             let d = shape_descriptor_for_word(object_shape_stamp(obj)).unwrap();
             let child = publish_shape_result(shape_descriptor_ensure_with_rep(
                 d.keys_view(),
-                d.logical_key_count,
-                d.live_inline_slot_count,
-                d.semantic_generation,
-                d.object_kind,
-                0,
-                d.proto_id,
+                LayoutFacts {
+                    logical_key_count: d.logical_key_count,
+                    live_inline_slot_count: d.live_inline_slot_count,
+                    semantic_generation: d.semantic_generation,
+                    object_kind: d.object_kind,
+                    hole_count: 0,
+                    proto_id: d.proto_id,
+                },
                 receiver_facts_of_current(obj, &d),
                 crate::object::field_rep::REP_ANY,
                 None,

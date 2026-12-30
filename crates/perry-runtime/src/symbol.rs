@@ -39,12 +39,14 @@ pub use accessors::symbol_accessor_held_for_test;
 // Symbol constructor + value FFI (no_mangle entry points re-exported so existing
 // `crate::symbol::js_symbol_*` call paths keep resolving).
 pub(crate) use constructors::declared_symbol;
-pub use constructors::{
-    js_symbol_description, js_symbol_equals, js_symbol_for, js_symbol_key_for, js_symbol_new,
-    js_symbol_new_empty, js_symbol_to_string,
-};
+#[cfg(test)]
+pub(crate) use constructors::js_symbol_equals;
+pub(crate) use constructors::{js_symbol_description, js_symbol_key_for};
+pub use constructors::{js_symbol_for, js_symbol_new, js_symbol_new_empty, js_symbol_to_string};
 
 // Symbol-keyed own property operations.
+#[cfg(test)]
+pub(crate) use properties::js_class_register_static_symbol;
 pub(crate) use properties::{
     class_static_symbol_keys_for_class, clone_symbol_entries_for_obj_ptr,
     define_symbol_data_property, get_symbol_property_attrs, inspect_custom_symbol_ptr,
@@ -55,10 +57,10 @@ pub(crate) use properties::{
     symbol_property_is_enumerable, symbol_property_is_non_writable, symbol_property_root_bits,
 };
 pub use properties::{
-    class_static_symbol_lookup, class_static_symbol_lookup_in_chain,
-    js_class_register_static_symbol, js_object_has_own_symbol,
-    js_object_literal_infer_computed_function_name, js_object_set_method_by_name,
-    js_object_set_symbol_method, js_object_set_symbol_property,
+    class_static_symbol_lookup, class_static_symbol_lookup_in_chain, js_object_set_symbol_property,
+};
+pub(crate) use properties::{
+    js_object_has_own_symbol, js_object_set_method_by_name, js_object_set_symbol_method,
 };
 
 // Symbol-keyed property reads.
@@ -75,10 +77,8 @@ pub(crate) use iterator::{
     class_ref_resolves_iterator, get_iterator_from_method, get_iterator_or_throw,
     iterator_from_method,
 };
-pub use iterator::{
-    iterator_of, js_get_iterator, js_iterator_result_validate, js_object_get_own_property_symbols,
-    js_to_primitive,
-};
+pub use iterator::{iterator_of, js_get_iterator, js_iterator_result_validate};
+pub(crate) use iterator::{js_object_get_own_property_symbols, js_to_primitive};
 
 #[cfg(test)]
 pub(crate) use test_helpers::{
@@ -511,6 +511,7 @@ mod host_persistent_tests;
 
 /// Does the raw word `addr` lie on a handed-out cell of the leaked symbol
 /// space (well-known and persistent runtime symbols)? Reads no memory.
+#[cfg(debug_assertions)]
 #[inline]
 pub(crate) fn is_permanent_symbol_space(addr: usize) -> bool {
     space::holds(addr)
@@ -657,6 +658,9 @@ pub(crate) unsafe fn alloc_symbol(
 /// arena or in immortal space alike, so no allocation proof and no registry
 /// is consulted. The payload magic is read first: every object, array and
 /// closure receiver answers "no" from its own first word.
+///
+/// # Safety
+/// `value` must be a live JavaScript value.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_is_symbol(value: f64) -> i32 {
     let bits = value.to_bits();

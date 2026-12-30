@@ -1206,9 +1206,7 @@ unsafe fn iterator_family_owner(
         ),
         _ => return None,
     };
-    let Some(own) = super::shapes::object_shape_record(obj) else {
-        return None;
-    };
+    let own = super::shapes::object_shape_record(obj)?;
     // An overflow holds own keys the layout does not list (an own `next`
     // written through a computed key, say): no layout-only proof applies.
     if own.logical_key_count() != 0 || own.summary() != 0 || super::overflow::has_overflow(obj) {

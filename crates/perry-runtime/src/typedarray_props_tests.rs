@@ -183,6 +183,8 @@ fn is_undefined(v: f64) -> bool {
     v.to_bits() == crate::value::TAG_UNDEFINED
 }
 
+type Store<'a> = (&'static str, Box<dyn Fn(f64, f64) + 'a>);
+
 /// Every generic store entry and load entry on `ta` (a Float64Array cell or
 /// view of `len` elements): one proof each, the element lands, an
 /// out-of-range store is dropped and an out-of-range load is `undefined`.
@@ -190,7 +192,7 @@ fn assert_one_proof_per_element_op(ta: usize, len: u32, what: &str) {
     let ptr = ta as *mut crate::typedarray::TypedArrayHeader;
     let boxed = boxed_cell(ta);
     let last = f64::from(len - 1);
-    let stores: [(&str, Box<dyn Fn(f64, f64)>); 3] = [
+    let stores: [Store<'_>; 3] = [
         (
             "[[Set]] number key",
             Box::new(|i, v| assert!(typed_array_set_number_key(ta, i, v))),
@@ -313,6 +315,8 @@ fn value_with_mutating_value_of(scope: &RuntimeHandleScope) -> crate::gc::Runtim
     )
 }
 
+type NumberStore = (&'static str, fn(usize, f64, f64));
+
 #[test]
 fn a_value_of_that_detaches_or_shrinks_is_seen_by_the_bound() {
     // TypedArraySetElement converts BEFORE it validates the index, and the
@@ -322,7 +326,7 @@ fn a_value_of_that_detaches_or_shrinks_is_seen_by_the_bound() {
     let _lock = crate::gc::global_side_table_test_lock();
     let scope = RuntimeHandleScope::new();
     let value = value_with_mutating_value_of(&scope);
-    let entries: [(&str, fn(usize, f64, f64)); 2] = [
+    let entries: [NumberStore; 2] = [
         ("[[Set]] number key", |ta, i, v| {
             assert!(typed_array_set_number_key(ta, i, v));
         }),

@@ -354,7 +354,7 @@
           "crates/perry-runtime/src/gc/policy/old_reclaim.rs": "fc533cbf88b7ca47feca40241f460933b103221ee68a1bfd94b60b8a42771f5e",
           "crates/perry-runtime/src/gc/policy/parse_pressure.rs": "e892781a3a3aeb2622d7f5a5b35747fd2fae1534b4dcd087c2b15719592db5c3",
           "crates/perry-runtime/src/gc/policy/promotion_handoff.rs": "717a097c737b562f6edbbb1655377f092089ab3c345ba8b0e7378b5fcea4bf90",
-          "crates/perry-runtime/src/gc/policy/rebaseline.rs": "dac01a2ad2b50e716e2cc3484c298501125aa0e23ebfa659c900cbe8de85f935",
+          "crates/perry-runtime/src/gc/policy/rebaseline.rs": "0b63756a567c1cdec3cad2a397bf9f18327576090e9b0be7ce8ec8d2282ccf88",
           "crates/perry-runtime/src/gc/policy/safepoint.rs": "bd6cc5cf9ab3adeb9374cb2df1684f397b1780c3276a8c0977642868ad4a4240",
           "crates/perry-runtime/src/gc/policy/suppress.rs": "65fb7adcb021411e4fdcf8c4c3bf041d538c525ca58871d49aaf1d22b17f0aaf"
         }
@@ -1628,7 +1628,7 @@
       "sources": {
         "crates/perry-runtime/src/string/intern.rs": "2b40fce4ed9295ca9aac2d76a6e2946c958f39a52ef1af476e3b9288a351f81f",
         "crates/perry-runtime/src/gc/heap_generation.rs": "8344c9995c62342714b40a947dd20338a56fcd1cb8f031356e865b9121d6ee2f",
-        "crates/perry-runtime/src/string/concat.rs": "5e4ac27d9d3bf2f592d14da64cba0a9698eb03bc1f959625f59a152fcc25a711",
+        "crates/perry-runtime/src/string/concat.rs": "5901787fbd3b356c8befa7369fcf8be48981e6e517ca02eab231b384f6d8bf02",
         "crates/perry-runtime/src/gc/malloc.rs": "0008f0603a869b28cdfd73f13a274f40148fd7fe8c06697a6f6c6f91f103de51"
       }
     },
@@ -3214,12 +3214,6 @@
       "name": "SEEN_THIS",
       "verdict": "test_only",
       "why": "Test fixture for client_dispatch_ext.rs recording seen this. No production storage."
-    },
-    {
-      "file": "crates/perry-ext-net/src/server_tls/choice.rs",
-      "name": "WAITING",
-      "verdict": "not_a_gc_pointer",
-      "why": "Weak Rust references to connection choices containing native TLS state, names and socket endpoints."
     },
     {
       "file": "crates/perry-ext-parcel-watcher/src/lib.rs",

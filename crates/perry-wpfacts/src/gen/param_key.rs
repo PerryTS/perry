@@ -23,13 +23,16 @@ use perry_hir::tdz_check::{
     for_each_class_expr, for_each_expr_in, for_each_function_expr, for_each_stmts_expr,
 };
 
+/// The function of a parameter, its position and its default.
+type ParamOf<'a> = ((bool, u32), usize, Option<&'a Expr>);
+
 /// A module's call-only functions: each parameter that holds only what the
 /// calls pass, and each function's direct calls.
 #[derive(Default)]
 pub(crate) struct ParamCalls<'a> {
     /// Parameter local id -> (its function's binding key, its index, its
     /// default).
-    params: FxHashMap<u32, ((bool, u32), usize, Option<&'a Expr>)>,
+    params: FxHashMap<u32, ParamOf<'a>>,
     /// Local id -> the values assigned to it (`LocalSet`).
     sets: FxHashMap<u32, Vec<&'a Expr>>,
     /// Binding key -> the argument lists of its direct calls.

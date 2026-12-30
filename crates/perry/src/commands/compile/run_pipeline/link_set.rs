@@ -13,7 +13,7 @@ pub(super) struct LinkSet {
 
 pub(super) fn resolve(
     args: &CompileArgs,
-    compiled_features: &Vec<String>,
+    compiled_features: &[String],
     ctx: &CompilationContext,
     format: OutputFormat,
     native_link_set_skipped: bool,

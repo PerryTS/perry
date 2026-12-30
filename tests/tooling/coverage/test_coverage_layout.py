@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[3]
 def make_fixture(root: Path) -> None:
     files = {
         "crates/perry-runtime/src/lib.rs": (
-            'pub extern "C" fn runtime_missing() {}\n'
+            'pub(crate) extern "C" fn runtime_missing() {}\n'
             'pub extern "C" fn ts_covered() {}\n'
             'pub unsafe extern "C" fn tsx_covered() {}\n'
             'pub extern "C" fn rust_covered() {}\n'

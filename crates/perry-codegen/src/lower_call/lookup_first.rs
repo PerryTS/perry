@@ -11,6 +11,7 @@
 //! arguments. Calls whose arguments cannot observe the order keep the
 //! caller's fused lowering byte for byte.
 
+use crate::expr::method_site::CallExits;
 use anyhow::Result;
 use perry_hir::{CallArg, Expr};
 
@@ -411,8 +412,10 @@ fn emit_read_value_call(ctx: &mut FnCtx<'_>, value: &str, recv: &str, args: &[St
             recv,
             args,
             &[],
-            &other_l,
-            &merge_l,
+            CallExits {
+                decline_l: &other_l,
+                merge_l: &merge_l,
+            },
             &mut results,
         );
         ctx.current_block = other_idx;

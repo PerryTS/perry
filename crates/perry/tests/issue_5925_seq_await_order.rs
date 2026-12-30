@@ -20,6 +20,7 @@ fn seq_assignment_runs_before_awaited_receiver_read() {
     let dir = tempfile::tempdir().expect("tempdir");
     let stdout = compile_and_run(
         dir.path(),
+        &[],
         r#"
 class Listener {
   async start() {
@@ -56,6 +57,7 @@ fn seq_await_order_let_return_and_early_operand() {
     let dir = tempfile::tempdir().expect("tempdir");
     let stdout = compile_and_run(
         dir.path(),
+        &[],
         r#"
 const order: string[] = [];
 

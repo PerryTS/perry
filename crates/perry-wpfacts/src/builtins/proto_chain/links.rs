@@ -170,12 +170,7 @@ pub(crate) fn chain_ns(m: &Model, t: Tok) -> Option<BuiltinNs> {
         TokKind::Builtin(_) if m.toks.family(t) == Some(Family::Function) => {
             Some(BuiltinNs::Function)
         }
-        TokKind::NativeProto(_, ns)
-            if matches!(
-                ns,
-                Some(BuiltinNs::TypedArray | BuiltinNs::TypedArrayKind(_))
-            ) =>
-        {
+        TokKind::NativeProto(_, Some(BuiltinNs::TypedArray | BuiltinNs::TypedArrayKind(_))) => {
             Some(BuiltinNs::TypedArray)
         }
         _ => None,

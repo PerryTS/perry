@@ -17,6 +17,7 @@
 //! step is two selects. Any test failing runs the ordinary loop; nothing has
 //! run yet. The body only reads, and the exit stores `lo` and `hi`.
 use super::*;
+use crate::expr::record_value::ValueRecord;
 
 /// `PERRY_REGION_BISECT=0` lowers every bisection as an ordinary `while`.
 fn enabled() -> bool {
@@ -174,15 +175,17 @@ pub(in crate::stmt) fn lower(
             Some(mid),
             "IndexedOwnerLoop.bisection",
             &marker,
-            None,
-            None,
-            None,
-            false,
-            false,
-            vec![
-                format!("owners={:?};data_views={:?}", p.arrays, p.data_views),
-                format!("index_windows={}", p.indices.len()),
-            ],
+            ValueRecord {
+                bounds_state: None,
+                alias_state: None,
+                materialization_reason: None,
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec![
+                    format!("owners={:?};data_views={:?}", p.arrays, p.data_views),
+                    format!("index_windows={}", p.indices.len()),
+                ],
+            },
         );
     }
 

@@ -71,6 +71,7 @@
 //! reverts to the parallel-shadow model — keyed into the object cache).
 //! `PERRY_REPSEL_DEBUG=1` prints one line per canonical local at compile time.
 
+use crate::opt_report::ExplicitSelection;
 use std::collections::HashSet;
 
 use super::FnCtx;
@@ -251,8 +252,10 @@ pub(crate) fn note_canonical_local(
             name,
             Some(id),
             crate::opt_report::Analysis::CanonicalSlot,
-            &format!("{rep:?}"),
-            (rep == SlotRep::Str && string_proven).then_some("string"),
+            ExplicitSelection {
+                rep: &format!("{rep:?}"),
+                ts: (rep == SlotRep::Str && string_proven).then_some("string"),
+            },
         );
     }
     if !repsel_debug_enabled() {

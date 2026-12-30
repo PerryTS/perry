@@ -46,6 +46,7 @@
 //! the Number (`undefined` and NaN store 0), float kinds store the Number
 //! (`undefined` stores NaN). Uint8ClampedArray keeps its runtime clamp.
 
+use crate::expr::record_value::AccessRecord;
 use anyhow::Result;
 use perry_hir::Expr;
 
@@ -163,15 +164,17 @@ pub(crate) fn try_lower_proven_view_guarded_load(
             Some(id),
             "TypedArrayGet.proven_view_guarded",
             &lowered,
-            Some(BoundsState::Guarded {
-                guard_id: "proven_view_guarded_index".to_string(),
-            }),
-            Some(view.alias.clone()),
-            Some(BufferAccessMode::CheckedNative),
-            None,
-            false,
-            false,
-            vec!["proven_view=guarded_inline; exit=js_dyn_index_get".to_string()],
+            AccessRecord {
+                bounds_state: Some(BoundsState::Guarded {
+                    guard_id: "proven_view_guarded_index".to_string(),
+                }),
+                alias_state: Some(view.alias.clone()),
+                access_mode: Some(BufferAccessMode::CheckedNative),
+                materialization_reason: None,
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec!["proven_view=guarded_inline; exit=js_dyn_index_get".to_string()],
+            },
         );
         attach_buffer_view_facts(ctx, &view);
         Ok(Some(result))
@@ -265,15 +268,17 @@ pub(crate) fn try_lower_proven_view_guarded_store(
             Some(id),
             "TypedArraySet.proven_view_guarded",
             &lowered,
-            Some(BoundsState::Guarded {
-                guard_id: "proven_view_guarded_index".to_string(),
-            }),
-            Some(view.alias.clone()),
-            Some(BufferAccessMode::CheckedNative),
-            None,
-            false,
-            false,
-            vec!["proven_view=guarded_inline; exit=js_dyn_index_set_strict".to_string()],
+            AccessRecord {
+                bounds_state: Some(BoundsState::Guarded {
+                    guard_id: "proven_view_guarded_index".to_string(),
+                }),
+                alias_state: Some(view.alias.clone()),
+                access_mode: Some(BufferAccessMode::CheckedNative),
+                materialization_reason: None,
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec!["proven_view=guarded_inline; exit=js_dyn_index_set_strict".to_string()],
+            },
         );
         attach_buffer_view_facts(ctx, &view);
         Ok(Some(result))

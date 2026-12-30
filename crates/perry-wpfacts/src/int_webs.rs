@@ -1128,6 +1128,9 @@ fn components(edges: &[(u32, u32)]) -> HashMap<u32, (u32, bool)> {
     out
 }
 
+/// Web, saving side, double to int, converted local.
+type ConversionKey = (u32, bool, bool, u32);
+
 /// Saving and cost of every web (by its root), in hundredths of a cycle.
 fn price(
     w: &mut Walk<'_>,
@@ -1161,7 +1164,7 @@ fn price(
     };
     let mut out: HashMap<u32, (i64, i64)> = HashMap::new();
     // (web, saving side, double->int, converted local) -> (weight, cost) each.
-    let mut conversions: BTreeMap<(u32, bool, bool, u32), Vec<(i64, i64)>> = BTreeMap::new();
+    let mut conversions: BTreeMap<ConversionKey, Vec<(i64, i64)>> = BTreeMap::new();
     for n in 0..w.events.len() {
         let (id, kind, local, depth) = {
             let e = &w.events[n];

@@ -54,8 +54,8 @@ pub(super) fn apply(args: &CompileArgs, debug: bool) {
     let set = |name: &str| std::env::var(name).is_ok_and(|v| !v.trim().is_empty());
     // `perry dev` compiles again in this process: its own value is not the
     // user's.
-    let explicit = args.facts.is_some()
-        || args.facts_budget.is_some()
+    let explicit = args.speed.facts.is_some()
+        || args.speed.facts_budget.is_some()
         || set("PERRY_FACTS_MODE")
         || (set(VARIABLE) && !active());
     if let Some(units) = budget_for(debug, DEV.load(Ordering::Relaxed), explicit) {

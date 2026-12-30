@@ -29,6 +29,8 @@
 
 use super::shapes;
 use crate::array::ArrayHeader;
+use crate::object::shapes::LaneFacts;
+use crate::object::shapes::LayoutFacts;
 
 /// Seed (or find) the birth shape of a class's instances under the static id
 /// `requested`. `live` is the class's birth live bound (`>= key_count` for a
@@ -120,14 +122,32 @@ pub extern "C" fn js_object_finalize_constfn_static(
         requested,
         packed,
         packed_len,
-        count,
-        live,
-        class_id,
-        rep,
-        entries,
-        entry_count,
+        ConstFnLayout {
+            count,
+            live,
+            class_id,
+            rep,
+        },
+        ConstFnEntries {
+            entries,
+            entry_count,
+        },
         false,
     )
+}
+
+/// The counts, class and lanes of a layout with constant methods.
+pub(crate) struct ConstFnLayout {
+    pub(crate) count: u32,
+    pub(crate) live: u32,
+    pub(crate) class_id: u32,
+    pub(crate) rep: u64,
+}
+
+/// The constant methods the image lists.
+pub(crate) struct ConstFnEntries {
+    pub(crate) entries: *const ConstFnStaticEntry,
+    pub(crate) entry_count: u32,
 }
 
 /// Thread reconstruction has completed all stores before this call. Unlike a
@@ -138,12 +158,16 @@ pub(crate) fn finalize_constfn_static(
     requested: u32,
     packed: *const u8,
     packed_len: u32,
-    count: u32,
-    live: u32,
-    class_id: u32,
-    rep: u64,
-    entries: *const ConstFnStaticEntry,
-    entry_count: u32,
+    ConstFnLayout {
+        count,
+        live,
+        class_id,
+        rep,
+    }: ConstFnLayout,
+    ConstFnEntries {
+        entries,
+        entry_count,
+    }: ConstFnEntries,
     rebuilt: bool,
 ) -> u64 {
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -180,10 +204,12 @@ pub(crate) fn finalize_constfn_static(
         finalized_constfn_facts(
             obj,
             packed,
-            count,
-            live,
-            class_id,
-            rep,
+            ConstFnLayout {
+                count,
+                live,
+                class_id,
+                rep,
+            },
             infos,
             rebuilt,
             existing.as_ref().map(|(_, record)| record),
@@ -232,7 +258,17 @@ pub(crate) fn finalize_constfn_static(
     // Reload and revalidate after the mint; no closure address spans it.
     if let Some(current) = unsafe {
         finalized_constfn_facts(
-            obj, packed, count, live, class_id, rep, infos, rebuilt, None,
+            obj,
+            packed,
+            ConstFnLayout {
+                count,
+                live,
+                class_id,
+                rep,
+            },
+            infos,
+            rebuilt,
+            None,
         )
     } && let Ok(id) = minted
     {
@@ -283,10 +319,12 @@ fn final_record_names_receiver(
 unsafe fn finalized_constfn_facts(
     obj: *mut super::ObjectHeader,
     packed: &[u8],
-    count: u32,
-    live: u32,
-    class_id: u32,
-    rep: u64,
+    ConstFnLayout {
+        count,
+        live,
+        class_id,
+        rep,
+    }: ConstFnLayout,
     infos: &[shapes::ConstFnSlotInfo],
     rebuilt: bool,
     expected: Option<&shapes::ShapeDescriptor>,
@@ -1050,7 +1088,7 @@ unsafe fn verify_seed_link(
         seed.list as *mut ArrayHeader,
     );
     let same = computed.is_some_and(|c| {
-        c.node() == imaged.node() && c.view().arr() as usize == imaged.view().arr() as usize
+        c.node() == imaged.node() && std::ptr::eq(c.view().arr(), imaged.view().arr())
     });
     if !same || super::canonical_keys::trie_minted() != minted {
         super::canonical_keys::broken_seed_image("the computed link of a seed differs");
@@ -1068,10 +1106,12 @@ fn install_seed(
         publish_layout_facts(
             "class",
             std::ptr::null::<ArrayHeader>().into(),
-            0,
-            seed.live,
-            proto,
-            seed.rep,
+            PublishedFacts {
+                count: 0,
+                live: seed.live,
+                proto,
+                rep: seed.rep,
+            },
             &[],
             seed.request,
         );
@@ -1151,8 +1191,10 @@ fn install_seed(
                 count,
                 seed.live,
                 seed.rep,
-                seed.constfn,
-                seed.constfn_count,
+                ConstFnEntries {
+                    entries: seed.constfn,
+                    entry_count: seed.constfn_count,
+                },
             );
         }
         return;
@@ -1163,7 +1205,7 @@ fn install_seed(
     // its key sequence in this agent. The seeds are linked before any other
     // list of the agent, and the driver emits one cell per key sequence, so a
     // linked seed always finds its own cell; anything else is a broken image.
-    if keys.arr() as usize != seed.list as usize {
+    if !std::ptr::eq(keys.arr().cast(), seed.list) {
         seed_list_not_canonical();
     }
     // R-CLASS-KEY-CELL: a list-only row (a class content's key list; no
@@ -1177,10 +1219,12 @@ fn install_seed(
         publish_layout_facts(
             path,
             keys.into(),
-            count,
-            seed.live,
-            proto,
-            seed.rep,
+            PublishedFacts {
+                count,
+                live: seed.live,
+                proto,
+                rep: seed.rep,
+            },
             &[],
             seed.request,
         );
@@ -1192,8 +1236,10 @@ fn install_seed(
             0,
             seed.request,
             seed.rep,
-            seed.constfn,
-            seed.constfn_count,
+            ConstFnEntries {
+                entries: seed.constfn,
+                entry_count: seed.constfn_count,
+            },
         );
     }
 }
@@ -1376,13 +1422,23 @@ fn census_layout_request(
     word
 }
 
+/// The counts, prototype and lanes of a published layout.
+pub(crate) struct PublishedFacts {
+    pub(crate) count: u32,
+    pub(crate) live: u32,
+    pub(crate) proto: u64,
+    pub(crate) rep: u64,
+}
+
 fn publish_layout_facts(
     path: &str,
     list: shapes::ShapeKeys,
-    count: u32,
-    live: u32,
-    proto: u64,
-    rep: u64,
+    PublishedFacts {
+        count,
+        live,
+        proto,
+        rep,
+    }: PublishedFacts,
     infos: &[shapes::ConstFnSlotInfo],
     request: *mut crate::codegen_abi::PerryStaticLayoutRequestV1,
 ) -> u32 {
@@ -1399,16 +1455,20 @@ fn publish_layout_facts(
     let request = unsafe { resolve_layout_request(request, proto) };
     let word = shapes::publish_shape_result(shapes::intern_static_layout(
         list,
-        count,
-        live,
-        0,
-        shapes::ShapeObjectKind::Ordinary,
-        0,
-        proto,
-        summary,
-        rep,
-        infos,
-        &[],
+        LayoutFacts {
+            logical_key_count: count,
+            live_inline_slot_count: live,
+            semantic_generation: 0,
+            object_kind: shapes::ShapeObjectKind::Ordinary,
+            hole_count: 0,
+            proto_id: proto,
+        },
+        LaneFacts {
+            summary,
+            rep,
+            infos,
+            brands: &[],
+        },
         request,
         0,
     ));
@@ -1453,10 +1513,12 @@ pub extern "C" fn js_object_layout_for_class_keys_static(
     publish_layout_facts(
         "class",
         list,
-        key_count,
-        live.max(key_count),
-        shapes::class_proto_id(class_id),
-        rep,
+        PublishedFacts {
+            count: key_count,
+            live: live.max(key_count),
+            proto: shapes::class_proto_id(class_id),
+            rep,
+        },
         &[],
         request,
     )
@@ -1489,10 +1551,12 @@ pub(crate) fn seed_plain_by_names(
     publish_layout_facts(
         "seed",
         keys.into(),
-        count,
-        live,
-        shapes::PROTO_ID_DEFAULT,
-        rep,
+        PublishedFacts {
+            count,
+            live,
+            proto: shapes::PROTO_ID_DEFAULT,
+            rep,
+        },
         &[],
         request,
     )
@@ -1505,8 +1569,10 @@ pub(crate) fn seed_plain_constfn_by_names(
     count: u32,
     live: u32,
     rep: u64,
-    entries: *const ConstFnStaticEntry,
-    entry_count: u32,
+    ConstFnEntries {
+        entries,
+        entry_count,
+    }: ConstFnEntries,
 ) -> u32 {
     if count == 0 || packed.is_null() || packed_len == 0 {
         invalid_constfn_static_seed();
@@ -1530,8 +1596,10 @@ pub(crate) fn seed_plain_constfn_by_names(
         0,
         request,
         rep,
-        entries,
-        entry_count,
+        ConstFnEntries {
+            entries,
+            entry_count,
+        },
     )
 }
 #[unsafe(no_mangle)]
@@ -1552,8 +1620,10 @@ pub extern "C" fn js_object_final_layout_for_class_keys_static_constfn(
         class_id,
         request,
         rep,
-        entries,
-        entry_count,
+        ConstFnEntries {
+            entries,
+            entry_count,
+        },
     )
 }
 
@@ -1566,8 +1636,10 @@ fn final_layout_constfn(
     class_id: u32,
     request: *mut crate::codegen_abi::PerryStaticLayoutRequestV1,
     rep: u64,
-    entries: *const ConstFnStaticEntry,
-    entry_count: u32,
+    ConstFnEntries {
+        entries,
+        entry_count,
+    }: ConstFnEntries,
 ) -> u32 {
     let keys = list.arr() as usize as u64;
     let infos = checked_constfn_static_entries(entries, entry_count);
@@ -1582,10 +1654,12 @@ fn final_layout_constfn(
     publish_layout_facts(
         "class-constfn",
         list,
-        key_count,
-        live.max(key_count),
-        shapes::class_proto_id(class_id),
-        rep,
+        PublishedFacts {
+            count: key_count,
+            live: live.max(key_count),
+            proto: shapes::class_proto_id(class_id),
+            rep,
+        },
         &infos,
         request,
     )
@@ -1679,16 +1753,20 @@ pub extern "C" fn js_object_final_layout_for_class_keys_static_private(
         };
         shapes::publish_shape_result(shapes::intern_static_layout(
             shape_keys,
-            count,
-            live.max(count),
-            0,
-            shapes::ShapeObjectKind::Ordinary,
-            0,
-            shapes::class_proto_id(class_id),
-            summary,
-            rep,
-            &[],
-            &brand_list,
+            LayoutFacts {
+                logical_key_count: count,
+                live_inline_slot_count: live.max(count),
+                semantic_generation: 0,
+                object_kind: shapes::ShapeObjectKind::Ordinary,
+                hole_count: 0,
+                proto_id: shapes::class_proto_id(class_id),
+            },
+            LaneFacts {
+                summary,
+                rep,
+                infos: &[],
+                brands: &brand_list,
+            },
             requested,
             0,
         ))

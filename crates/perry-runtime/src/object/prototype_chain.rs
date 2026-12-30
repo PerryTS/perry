@@ -1028,7 +1028,7 @@ pub(crate) fn class_default_prototype_superseded(obj_ptr: usize) -> bool {
         return false;
     }
     let current = crate::object::class_registry::synthetic_class_prototype_object(class_id);
-    !current.is_null() && current as usize != recorded.as_pointer::<u8>() as usize
+    !current.is_null() && !std::ptr::eq(current, recorded.as_pointer())
 }
 
 /// `%Object.prototype%` of `owner`'s creation realm as an address (0: not

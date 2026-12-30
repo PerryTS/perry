@@ -16,6 +16,8 @@ struct Run {
     open: Vec<usize>,
     /// The containers a back-edge reached; reference `N` is entry `N - 1`.
     refs: Vec<u64>,
+    /// The next [`finish`] prints no reference.
+    is_bare: bool,
 }
 
 crate::perry_thread_local! {
@@ -32,6 +34,7 @@ impl InspectRun {
             seen: Vec::new(),
             open: Vec::new(),
             refs: Vec::new(),
+            is_bare: false,
         };
         Self(RUNS.with(|runs| runs.borrow_mut().begin(run, value)))
     }
@@ -59,6 +62,7 @@ fn with_run<R>(f: impl FnOnce(&mut Run) -> R) -> R {
                 seen: Vec::new(),
                 open: Vec::new(),
                 refs: Vec::new(),
+                is_bare: false,
             });
         }
         f(runs.last_mut().expect("a run is open"))
@@ -92,7 +96,16 @@ pub(super) fn open_count() -> usize {
 
 /// A throw was caught where `count` containers were open: it left the others.
 pub(super) fn abandon_above(count: usize) {
-    with_run(|run| run.open.truncate(count));
+    with_run(|run| {
+        run.open.truncate(count);
+        run.is_bare = false;
+    });
+}
+
+/// The container about to [`finish`] is an Error without a listed property or
+/// past the depth limit, which Node prints without its reference.
+pub(super) fn finish_without_reference() {
+    with_run(|run| run.is_bare = true);
 }
 
 /// Leave the innermost open container, whose text is `body`.
@@ -100,6 +113,9 @@ pub(super) fn finish(body: String) -> String {
     let reference = with_run(|run| {
         let bits = run.open.pop().map(|at| run.seen[at]);
         run.seen.pop();
+        if std::mem::take(&mut run.is_bare) {
+            return None;
+        }
         run.refs.iter().position(|&seen| Some(seen) == bits)
     });
     match reference {
@@ -182,6 +198,22 @@ mod tests {
         assert!(enter(left).is_ok());
         assert_eq!(finish("left".to_string()), "left");
         assert_eq!(finish("root".to_string()), "root");
+    }
+
+    /// A throw between the mark of an Error without properties and its finish
+    /// takes the mark along.
+    #[test]
+    fn a_caught_throw_leaves_no_mark_for_the_next_finish() {
+        let object = || crate::object::js_object_alloc(0, 0) as usize;
+        let (outer, left) = (object(), object());
+        let _run = InspectRun::begin(crate::value::js_nanbox_pointer(outer as i64));
+        assert!(enter(outer).is_ok());
+        let open = open_count();
+        assert!(enter(left).is_ok());
+        finish_without_reference();
+        abandon_above(open);
+        assert_eq!(enter(outer), Err("[Circular *1]".to_string()));
+        assert_eq!(finish("outer".to_string()), "<ref *1> outer");
     }
 
     /// A caught throw closes the inspection it left, and only that one.

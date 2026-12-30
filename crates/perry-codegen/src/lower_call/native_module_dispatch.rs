@@ -2,6 +2,7 @@
 //! `lower_native_module_dispatch` driver that emits a call into a
 //! native-stdlib runtime symbol from a `NativeModSig` row.
 
+use crate::expr::record_value::ValueRecord;
 use anyhow::Result;
 use perry_hir::Expr;
 use perry_hir::folded_call::{NativeRowMember, NativeRowReceiver};
@@ -228,8 +229,8 @@ pub fn lower_native_module_dispatch(
             i += 1;
         }
         // If fewer args than sig expects, pad with undefined / 0 / empty-array.
-        for j in i..sig.args.len() {
-            match sig.args[j] {
+        for kind in sig.args.iter().skip(i) {
+            match kind {
                 NativeArgKind::F64 => {
                     llvm_args.push((
                         DOUBLE,
@@ -366,12 +367,14 @@ pub fn lower_native_module_dispatch(
                     None,
                     "native_module.raw_handle",
                     &lowered,
-                    None,
-                    None,
-                    None,
-                    false,
-                    false,
-                    vec![format!("runtime={}", sig.runtime)],
+                    ValueRecord {
+                        bounds_state: None,
+                        alias_state: None,
+                        materialization_reason: None,
+                        emitted_inbounds: false,
+                        emitted_noalias: false,
+                        notes: vec![format!("runtime={}", sig.runtime)],
+                    },
                 );
                 Ok(materialize_native_handle_to_js_value(
                     ctx,
@@ -388,12 +391,14 @@ pub fn lower_native_module_dispatch(
                     None,
                     "native_module.raw_promise",
                     &lowered,
-                    None,
-                    None,
-                    None,
-                    false,
-                    false,
-                    vec![format!("runtime={}", sig.runtime)],
+                    ValueRecord {
+                        bounds_state: None,
+                        alias_state: None,
+                        materialization_reason: None,
+                        emitted_inbounds: false,
+                        emitted_noalias: false,
+                        notes: vec![format!("runtime={}", sig.runtime)],
+                    },
                 );
                 Ok(materialize_promise_boundary_to_js_value(
                     ctx,

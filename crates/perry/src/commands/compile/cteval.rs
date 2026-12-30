@@ -14,15 +14,9 @@
 //! and keeps them in the link's object directory.
 
 // The compiler reads the image the runner wrote, in the runtime's own format.
-#[allow(dead_code)]
-#[path = "../../../../perry-runtime/src/snap_image/format.rs"]
-mod format;
-#[allow(dead_code)]
-#[path = "../../../../perry-runtime/src/snap_image/format_read.rs"]
-mod format_read;
-
 use super::CompilationContext;
 use anyhow::{Context, Result};
+use perry_abi::{snap_image as format, snap_image_read as format_read};
 use perry_codegen::codegen::cteval::{self, Collector};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -442,8 +436,11 @@ struct Plan {
     report: Vec<(String, String, usize, usize)>,
 }
 
-/// Defined global symbols of a linked binary: (address, size, name), sorted.
-fn global_symbols(exe: &Path) -> Result<(u64, Vec<(u64, u64, String)>)> {
+/// Where a binary starts, and its symbols by address: (address, size, name).
+type GlobalSymbols = (u64, Vec<(u64, u64, String)>);
+
+/// The defined global symbols of a linked binary.
+fn global_symbols(exe: &Path) -> Result<GlobalSymbols> {
     let out = std::process::Command::new("nm")
         .args(["--defined-only", "-S", "-n"])
         .arg(exe)
@@ -539,7 +536,7 @@ fn plan(
             *slot = Some(w.val.clone());
         }
     }
-    let mut syms: Option<(u64, Vec<(u64, u64, String)>)> = None;
+    let mut syms: Option<GlobalSymbols> = None;
     let mut sym_err: Option<String> = None;
     let mut exe_name = |off: u64| -> Option<(String, u64)> {
         if syms.is_none() && sym_err.is_none() {

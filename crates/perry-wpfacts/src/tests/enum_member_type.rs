@@ -40,6 +40,8 @@ fn string_member_index_is_still_a_string_key() {
     assert_eq!(e, None, "a string enum member names a modeled native");
 }
 
+type ExportedEnum = (String, String, Vec<(String, perry_hir::EnumValue)>);
+
 /// Whole-program facts of modules as the pipeline prepares them: relative
 /// imports resolved, and each module's imported enums fixed up from the
 /// declaring module's exported enums (run_pipeline's `fix_imported_enums`).
@@ -54,7 +56,7 @@ fn enum_modules(mods: &[(&str, &str)]) -> ProgramFacts {
             (path, hir)
         })
         .collect();
-    let exported: Vec<(String, String, Vec<(String, perry_hir::EnumValue)>)> = hirs
+    let exported: Vec<ExportedEnum> = hirs
         .iter()
         .flat_map(|(p, m)| {
             m.enums.iter().filter(|e| e.is_exported).map(move |e| {

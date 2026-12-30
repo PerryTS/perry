@@ -1,6 +1,10 @@
 //! Lowering a matched range loop to its guarded fast clone and slow path.
 
 use super::*;
+use crate::stmt::loops::for_loop::generic::ForParts;
+use crate::stmt::loops::packed_range::guards::RangeProofs;
+use crate::stmt::loops::packed_range::masked_window_tier::WindowTier;
+use crate::stmt::stable_packed_accumulator::ProvenReads;
 use crate::types::{DOUBLE, I1, I32};
 
 /// Collect the body's numeric reduce accumulators for a packed fast clone
@@ -39,13 +43,15 @@ fn emit_range_loop_accumulator_admission(
         matched.counter_id,
         slow_pre_label,
         block_prefix,
-        // The range tier publishes `window_validated: true` and its loads are
-        // hole-checked, so an `a[i +/- c]` read is lowered inline and yields a
-        // Number. See `accumulator_rhs_is_numeric`.
-        true,
-        masked_reads_validated,
-        affine_reads,
-        false,
+        ProvenReads {
+            // The range tier publishes `window_validated: true` and its loads are
+            // hole-checked, so an `a[i +/- c]` read is lowered inline and yields a
+            // Number. See `accumulator_rhs_is_numeric`.
+            offset_reads_inlined: true,
+            masked_reads_validated,
+            affine_reads,
+            foreign_reads_tested: false,
+        },
     );
     clone_body::assert_tested_as_judged(&scope.accumulators, matched.counter_id, &matched.numbers);
     scope
@@ -265,49 +271,61 @@ pub(in crate::stmt::loops) fn lower_packed_f64_range_versioned_for(
             lower_masked_window_ta_tier(
                 ctx,
                 &matched,
-                init,
-                condition,
-                update,
-                fast_body,
-                "masked_window_ta_i32",
-                "for.packed_f64_range_fast_ta_i32",
-                true,
-                |data_ptr| crate::expr::MaskedWindowElem::TaI32 { data_ptr },
-                &bound_i32,
-                &slow_pre_label,
-                &merge_label,
+                ForParts {
+                    init,
+                    condition,
+                    update,
+                    body: fast_body,
+                },
+                WindowTier {
+                    guard_id: "masked_window_ta_i32",
+                    loop_label: "for.packed_f64_range_fast_ta_i32",
+                    values_i32: true,
+                    make_elem: |data_ptr| crate::expr::MaskedWindowElem::TaI32 { data_ptr },
+                    bound_i32: &bound_i32,
+                    slow_label: &slow_pre_label,
+                    merge_label: &merge_label,
+                },
             )?;
             ctx.current_block = ta_u32_pre_idx;
             lower_masked_window_ta_tier(
                 ctx,
                 &matched,
-                init,
-                condition,
-                update,
-                fast_body,
-                "masked_window_ta_u32",
-                "for.packed_f64_range_fast_ta_u32",
-                false,
-                |data_ptr| crate::expr::MaskedWindowElem::TaU32 { data_ptr },
-                &bound_i32,
-                &slow_pre_label,
-                &merge_label,
+                ForParts {
+                    init,
+                    condition,
+                    update,
+                    body: fast_body,
+                },
+                WindowTier {
+                    guard_id: "masked_window_ta_u32",
+                    loop_label: "for.packed_f64_range_fast_ta_u32",
+                    values_i32: false,
+                    make_elem: |data_ptr| crate::expr::MaskedWindowElem::TaU32 { data_ptr },
+                    bound_i32: &bound_i32,
+                    slow_label: &slow_pre_label,
+                    merge_label: &merge_label,
+                },
             )?;
             ctx.current_block = ta_f64_pre_idx;
             lower_masked_window_ta_tier(
                 ctx,
                 &matched,
-                init,
-                condition,
-                update,
-                fast_body,
-                "masked_window_ta_f64",
-                "for.packed_f64_range_fast_ta_f64",
-                false,
-                |data_ptr| crate::expr::MaskedWindowElem::TaF64 { data_ptr },
-                &bound_i32,
-                &slow_pre_label,
-                &merge_label,
+                ForParts {
+                    init,
+                    condition,
+                    update,
+                    body: fast_body,
+                },
+                WindowTier {
+                    guard_id: "masked_window_ta_f64",
+                    loop_label: "for.packed_f64_range_fast_ta_f64",
+                    values_i32: false,
+                    make_elem: |data_ptr| crate::expr::MaskedWindowElem::TaF64 { data_ptr },
+                    bound_i32: &bound_i32,
+                    slow_label: &slow_pre_label,
+                    merge_label: &merge_label,
+                },
             )?;
             ctx.current_block = ta_plain_idx;
         }
@@ -381,10 +399,12 @@ pub(in crate::stmt::loops) fn lower_packed_f64_range_versioned_for(
                 scope_i32,
                 "packed_f64_range_loop_guard_dense_i32",
                 &fact_side_exit,
-                true,
-                false,
-                &acc_scope.accumulators,
-                &Default::default(),
+                RangeProofs {
+                    values_i32: true,
+                    allow_masked_stores: false,
+                    numeric_accumulators: &acc_scope.accumulators,
+                    affine_window_proven: &Default::default(),
+                },
             );
             let saved_stride = ctx.poll_stride_counter_slot.take();
             ctx.poll_stride_counter_slot = ctx.i32_counter_slots.get(&matched.counter_id).cloned();
@@ -431,10 +451,12 @@ pub(in crate::stmt::loops) fn lower_packed_f64_range_versioned_for(
             scope_f64,
             "packed_f64_range_loop_guard_dense",
             &fact_side_exit,
-            false,
-            has_stores,
-            &acc_scope.accumulators,
-            &Default::default(),
+            RangeProofs {
+                values_i32: false,
+                allow_masked_stores: has_stores,
+                numeric_accumulators: &acc_scope.accumulators,
+                affine_window_proven: &Default::default(),
+            },
         );
         let saved_stride = ctx.poll_stride_counter_slot.take();
         ctx.poll_stride_counter_slot = ctx.i32_counter_slots.get(&matched.counter_id).cloned();
@@ -491,10 +513,12 @@ pub(in crate::stmt::loops) fn lower_packed_f64_range_versioned_for(
             packed_scope_id,
             "packed_f64_range_loop_guard",
             &fact_side_exit,
-            false,
-            false,
-            &acc_scope.accumulators,
-            &affine_window_proven,
+            RangeProofs {
+                values_i32: false,
+                allow_masked_stores: false,
+                numeric_accumulators: &acc_scope.accumulators,
+                affine_window_proven: &affine_window_proven,
+            },
         );
         let saved_stride = ctx.poll_stride_counter_slot.take();
         ctx.poll_stride_counter_slot = ctx.i32_counter_slots.get(&matched.counter_id).cloned();

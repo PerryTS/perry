@@ -1749,7 +1749,7 @@ pub(crate) unsafe fn class_static_accessor_call_get(
     if acc.static_get != 0 {
         crate::object::static_this_arm_if_unarmed(this);
         let f = crate::closure::body_call::js_bare_body_fn!(acc.static_get as *const u8;);
-        return run_static_accessor_at(receiver, this, || f());
+        return run_static_accessor_at(receiver, this, f);
     }
     if acc.get != 0 {
         return f64::from_bits(crate::object::invoke_accessor_getter(acc.get, this).bits());

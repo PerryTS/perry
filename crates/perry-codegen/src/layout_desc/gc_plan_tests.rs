@@ -1,4 +1,6 @@
 use super::*;
+use crate::layout_desc::DescTail;
+use crate::layout_desc::DescriptorParts;
 use crate::layout_families::FamilyKey;
 
 /// A class family descriptor carries its static GC scan plan: bit 31 and one
@@ -22,10 +24,12 @@ fn a_class_family_descriptor_emits_its_static_gc_plan() {
         ("gcplan_keys", "gcplan_index", "gcplan_desc"),
         0x1234,
         &keys,
-        2,
-        (7, 0),
-        "null",
-        0,
+        DescTail {
+            slot_count: 2,
+            class: (7, 0),
+            methods: "null",
+            proto: 0,
+        },
     );
     let ir = m.to_ir();
     let descriptor = ir
@@ -61,14 +65,16 @@ fn an_array_family_descriptor_marks_its_declared_keys_optional() {
             &format!("{suffix}_desc"),
             suffix,
             &keys,
-            &atoms,
-            0x55,
-            2,
-            0,
-            LAYOUT_ID_CARRIED,
-            Some(1),
-            "0",
-            array_named,
+            DescriptorParts {
+                atom_names: &atoms,
+                family: 0x55,
+                slot_count: 2,
+                rep: 0,
+                layout_id: LAYOUT_ID_CARRIED,
+                first_hash: Some(1),
+                proto: "0",
+                array_named,
+            },
         );
     }
     let ir = m.to_ir();

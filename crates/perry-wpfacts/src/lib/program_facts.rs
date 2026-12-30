@@ -248,7 +248,7 @@ pub(super) fn big_nodes(m: &model::Model) -> Vec<(String, usize, String)> {
         .map(|(i, n)| (n.pts.len(), i))
         .filter(|(l, _)| *l > 64)
         .collect();
-    sizes.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    sizes.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
     let count_big = sizes.len();
     let mut out: Vec<(String, usize, String)> = sizes
         .into_iter()

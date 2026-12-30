@@ -7,6 +7,9 @@ use crate::string::{StringHeader, js_string_from_bytes};
 use std::collections::HashMap;
 
 /// `Symbol()` with no description — allocates a fresh unique symbol.
+///
+/// # Safety
+/// The runtime of the calling thread must be initialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_symbol_new_empty() -> f64 {
     let sym = alloc_symbol(std::ptr::null_mut(), false);
@@ -15,6 +18,9 @@ pub unsafe extern "C" fn js_symbol_new_empty() -> f64 {
 
 /// `Symbol(description)` — allocates a fresh unique symbol with description.
 /// `description_f64` is a NaN-boxed string JSValue.
+///
+/// # Safety
+/// `description_f64` must be a live JavaScript value.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_symbol_new(description_f64: f64) -> f64 {
     let bits = crate::value::flat_string_bits(description_f64.to_bits());
@@ -39,6 +45,9 @@ pub unsafe extern "C" fn js_symbol_new(description_f64: f64) -> f64 {
 
 /// `Symbol.for(key)` — look up the global registry and return the existing
 /// symbol, or create and register a new one.
+///
+/// # Safety
+/// `key_f64` must be a live JavaScript value.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_symbol_for(key_f64: f64) -> f64 {
     let bits = crate::value::flat_string_bits(key_f64.to_bits());
@@ -214,7 +223,7 @@ static KEEP_JS_WELL_KNOWN_SYMBOL: extern "C" fn(i32) -> f64 = js_well_known_symb
 /// `Symbol.keyFor(sym)` — reverse lookup. Returns the registration key as a
 /// string for registered symbols, or undefined for non-registered symbols.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_symbol_key_for(sym_f64: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_symbol_key_for(sym_f64: f64) -> f64 {
     // Spec step 1 (sec-symbol.keyfor): if Type(sym) is not Symbol, throw a
     // TypeError — distinct from the `undefined` returned for a real-but-
     // unregistered symbol below (test262 keyFor/arg-non-symbol).
@@ -244,7 +253,7 @@ pub unsafe extern "C" fn js_symbol_key_for(sym_f64: f64) -> f64 {
 
 /// `sym.description` — returns the original description or undefined.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_symbol_description(sym_f64: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_symbol_description(sym_f64: f64) -> f64 {
     let bits = sym_f64.to_bits();
     let tag = bits & 0xFFFF_0000_0000_0000;
     let sym_ptr = if tag == POINTER_TAG {
@@ -269,6 +278,9 @@ pub unsafe extern "C" fn js_symbol_description(sym_f64: f64) -> f64 {
 }
 
 /// `sym.toString()` — returns "Symbol(description)" as a StringHeader pointer.
+///
+/// # Safety
+/// `sym_f64` must be a live JavaScript value.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_symbol_to_string(sym_f64: f64) -> i64 {
     let bits = sym_f64.to_bits();
@@ -296,7 +308,7 @@ pub unsafe extern "C" fn js_symbol_to_string(sym_f64: f64) -> i64 {
 /// Compare two Symbol JSValues for equality. Two symbols are equal iff they
 /// point to the same SymbolHeader (including Symbol.for dedup).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_symbol_equals(a: f64, b: f64) -> i32 {
+pub(crate) unsafe extern "C" fn js_symbol_equals(a: f64, b: f64) -> i32 {
     let abits = a.to_bits();
     let bbits = b.to_bits();
     if abits == bbits {

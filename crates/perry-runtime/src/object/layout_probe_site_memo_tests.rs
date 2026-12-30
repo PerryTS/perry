@@ -46,7 +46,7 @@ fn two_level_hits_load_live_data_and_fail_on_shadowing() {
         let top = plain(b"value", 7.0);
         let mid = inherited(top);
         let recv = inherited(mid);
-        let memo = ReadSiteMemo::EMPTY;
+        let memo = ReadSiteMemo::empty();
         assert_eq!(
             data(prime(dir, recv, STRING_TAG | key as u64, hash, &memo)),
             7.0f64.to_bits()
@@ -95,7 +95,7 @@ fn accessor_hits_reload_the_holder_pair() {
         );
         let recv = inherited(proto);
         let key = atom(b"value");
-        let memo = ReadSiteMemo::EMPTY;
+        let memo = ReadSiteMemo::empty();
         let found = prime(
             dir,
             recv,
@@ -142,7 +142,7 @@ fn a_different_receiver_with_the_same_shape_reads_its_own_slot() {
         let two = plain(b"value", 2.0);
         assert_eq!((*one).parent_class_id, (*two).parent_class_id);
         let key = atom(b"value");
-        let memo = ReadSiteMemo::EMPTY;
+        let memo = ReadSiteMemo::empty();
         prime(
             dir,
             one,
@@ -293,7 +293,7 @@ fn an_own_hole_reads_live_presence_before_using_its_tail() {
             7.0,
             "the fixture must have ordinary inherited Get semantics"
         );
-        let memo = ReadSiteMemo::EMPTY;
+        let memo = ReadSiteMemo::empty();
         assert!(
             ordinary_word(recv).is_some(),
             "the fresh fixture must be memo-admissible"
@@ -335,7 +335,7 @@ fn a_decline_is_a_shape_checked_answer_that_never_displaces_a_proof() {
         let b = plain(b"other", 2.0);
         crate::object::js_object_set_field_by_name(b, atom(b"more"), 3.0);
         assert_ne!((*a).parent_class_id, (*b).parent_class_id);
-        let memo = ReadSiteMemo::EMPTY;
+        let memo = ReadSiteMemo::empty();
         decline(b, &memo);
         assert!(declined(b, &memo));
         assert!(!declined(a, &memo), "the decline names b's shape only");
@@ -357,7 +357,7 @@ fn a_decline_is_a_shape_checked_answer_that_never_displaces_a_proof() {
 #[test]
 fn shared_site_words_remain_proofs_under_concurrent_agent_writes() {
     let _lock = crate::gc::global_side_table_test_lock();
-    let memo = std::sync::Arc::new(ReadSiteMemo::EMPTY);
+    let memo = std::sync::Arc::new(ReadSiteMemo::empty());
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
     let threads: Vec<_> = (1..=2)
         .map(|n| {
@@ -399,7 +399,7 @@ fn four_argument_leaf_retains_stateless_data_and_live_shadowing() {
         let bits = STRING_TAG | atom(b"value") as u64;
         let dir = crate::object::shapes::ordinary_dir_addr();
         let boxed = crate::value::js_nanbox_pointer(recv as i64).to_bits();
-        let memo = ReadSiteMemo::EMPTY;
+        let memo = ReadSiteMemo::empty();
         assert_eq!(perry_probe_get_value_memo(dir, boxed, bits, &memo), 7.0);
         assert_eq!(memo.snapshot(), [0; PAIRS]);
         crate::object::js_object_set_field_by_name(recv, atom(b"value"), 9.0);
@@ -420,7 +420,7 @@ fn four_argument_leaf_uses_the_atoms_hash_for_indexed_keys() {
         }
         let dir = crate::object::shapes::ordinary_dir_addr();
         let biased = (obj as usize - perry_abi::RECEIVER_HANDLE_FLOOR) as i64;
-        let memo = ReadSiteMemo::EMPTY;
+        let memo = ReadSiteMemo::empty();
         for i in 0..17 {
             let name = format!("field{i}");
             let key = atom(name.as_bytes());
@@ -464,7 +464,7 @@ fn indexed_collisions_preserve_each_distinct_slots_value() {
         assert!(!table.is_null());
         assert!((*table).mask <= 127, "all fixture keys must collide");
         let biased = (obj as usize - perry_abi::RECEIVER_HANDLE_FLOOR) as i64;
-        let memo = ReadSiteMemo::EMPTY;
+        let memo = ReadSiteMemo::empty();
         for (slot, key) in keys.iter().copied().enumerate() {
             let bits = STRING_TAG | key as u64;
             assert_eq!(perry_probe_get_memo(dir, biased, bits, &memo), slot as f64);
@@ -483,7 +483,7 @@ fn indexed_collisions_preserve_each_distinct_slots_value() {
         for (slot, key) in keys.iter().copied().enumerate() {
             let bits = STRING_TAG | key as u64;
             let hash = crate::string::property_atom_hash(key);
-            let warm = ReadSiteMemo::EMPTY;
+            let warm = ReadSiteMemo::empty();
             assert_eq!(
                 data(prime(dir, obj, bits, hash, &warm)),
                 (slot as f64).to_bits()

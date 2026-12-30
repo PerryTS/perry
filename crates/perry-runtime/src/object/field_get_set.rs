@@ -95,9 +95,7 @@ pub(crate) unsafe fn fetch_subclass_handle_id(obj: usize) -> Option<i64> {
     if !crate::value::addr_class::is_plausible_heap_addr(obj) {
         return None;
     }
-    let Some(gc_header) = crate::value::addr_class::try_read_gc_header(obj) else {
-        return None;
-    };
+    let gc_header = crate::value::addr_class::try_read_gc_header(obj)?;
     if crate::gc_type_is_not_object!(gc_header.obj_type) {
         return None;
     }
@@ -422,8 +420,7 @@ pub(crate) use ic_miss::{
 pub use ic_miss::{
     js_class_field_add, js_object_get_field_by_name_f64, js_object_get_field_by_property_id_f64,
     js_object_set_field_by_property_id, js_private_brand_add, js_private_brand_check,
-    js_private_field_add, js_private_guard, js_private_guard_site, js_private_method_call,
-    js_private_method_guard,
+    js_private_field_add, js_private_guard, js_private_guard_site, js_private_method_guard,
 };
 // The read path's spill flip, shared with the static-key store IC's ways
 // (`proxy/put_value/packed_set.rs`): one encoding for both compact words.

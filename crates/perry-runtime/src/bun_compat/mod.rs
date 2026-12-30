@@ -255,13 +255,8 @@ pub extern "C" fn js_bun_string_width(input: f64, options: f64) -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_bun_hash(input: f64, seed: f64) -> f64 {
     let seed = hash_seed(seed);
-    let bytes = match payload_bytes(input) {
-        Ok(bytes) => bytes,
-        // Unreadable BunFile input — hash the empty payload rather than
-        // throwing from a sync context (Bun.hash only accepts in-memory
-        // payloads in practice).
-        Err(_) => Vec::new(),
-    };
+    // An unreadable `BunFile` hashes as an empty payload: a sync call does not throw.
+    let bytes = payload_bytes(input).unwrap_or_default();
     let h = wyhash(seed, &bytes);
     let ptr = crate::bigint_hooks::js_bigint_from_u64(h);
     crate::value::js_nanbox_bigint(ptr as i64)

@@ -163,6 +163,17 @@ pub fn grade_fails_threshold(grade: &str, threshold: &str) -> bool {
     grade_rank(grade) < grade_rank(threshold)
 }
 
+/// What the audit service looks for and what fails it.
+pub struct AuditRules<'a> {
+    pub app_type: &'a str,
+    pub severity: &'a str,
+    /// Rule names, separated by commas.
+    pub ignore: &'a str,
+    /// The lowest grade that passes.
+    pub fail_on: &'a str,
+    pub deep_scan: bool,
+}
+
 /// Core audit logic — reusable from publish.rs
 ///
 /// Synchronous: one multipart POST that the caller has nothing to overlap
@@ -170,13 +181,16 @@ pub fn grade_fails_threshold(grade: &str, threshold: &str) -> bool {
 pub fn run_audit_check(
     project_dir: &Path,
     verify_url: &str,
-    app_type: &str,
-    severity: &str,
-    ignore: &str,
-    fail_on: &str,
-    deep_scan: bool,
+    rules: AuditRules<'_>,
     format: OutputFormat,
 ) -> Result<AuditResponse> {
+    let AuditRules {
+        app_type,
+        severity,
+        ignore,
+        fail_on,
+        deep_scan,
+    } = rules;
     let files = collect_source_files(project_dir)?;
     if files.is_empty() {
         bail!("No .ts files found in {}", project_dir.display());
@@ -459,11 +473,13 @@ pub fn run(args: AuditArgs, format: OutputFormat, _use_color: bool) -> Result<()
     let result = run_audit_check(
         &path,
         &args.verify_url,
-        &args.app_type,
-        &args.severity,
-        &args.ignore,
-        &args.fail_on,
-        args.deep_scan,
+        AuditRules {
+            app_type: &args.app_type,
+            severity: &args.severity,
+            ignore: &args.ignore,
+            fail_on: &args.fail_on,
+            deep_scan: args.deep_scan,
+        },
         format,
     );
 

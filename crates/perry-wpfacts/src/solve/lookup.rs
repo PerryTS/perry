@@ -1166,11 +1166,10 @@ impl Model {
 
     pub fn is_array_like(&self, t: Tok) -> bool {
         match self.toks[t as usize] {
-            TokKind::Obj(tm, _) => match self.tmpls[tm as usize].kind {
-                TmplKind::Arr { .. } | TmplKind::Args { .. } => true,
-                TmplKind::BObj { .. } => true,
-                _ => false,
-            },
+            TokKind::Obj(tm, _) => matches!(
+                self.tmpls[tm as usize].kind,
+                TmplKind::Arr { .. } | TmplKind::Args { .. } | TmplKind::BObj { .. }
+            ),
             _ => false,
         }
     }

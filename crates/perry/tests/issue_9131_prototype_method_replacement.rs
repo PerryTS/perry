@@ -6,11 +6,13 @@
 
 #[path = "support/program.rs"]
 mod program;
-use program::compile_and_run_in_tempdir;
+use program::compile_and_run;
 
 #[test]
 fn typed_parameter_calls_observe_prototype_mutations() {
-    let stdout = compile_and_run_in_tempdir(
+    let stdout = compile_and_run(
+        tempfile::tempdir().expect("tempdir").path(),
+        &["--no-cache"],
         r#"
 class Replaced {
   v = 1;
@@ -70,7 +72,9 @@ console.log("swap-after:", readA(a));
 /// catch a stale exact-receiver optimization fact.
 #[test]
 fn fresh_instances_observe_replaced_prototype_methods() {
-    let stdout = compile_and_run_in_tempdir(
+    let stdout = compile_and_run(
+        tempfile::tempdir().expect("tempdir").path(),
+        &["--no-cache"],
         r#"
 class C {
   m() { return "orig"; }
@@ -117,7 +121,9 @@ console.log("helper:", helperFresh.m());
 /// replacement wins over the class vtable.
 #[test]
 fn runtime_wiring_preserves_synthesized_helpers_and_user_override_still_wins() {
-    let stdout = compile_and_run_in_tempdir(
+    let stdout = compile_and_run(
+        tempfile::tempdir().expect("tempdir").path(),
+        &["--no-cache"],
         r#"
 function* gen() {
   yield 1;

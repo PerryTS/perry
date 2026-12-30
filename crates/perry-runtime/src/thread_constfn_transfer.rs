@@ -1,6 +1,8 @@
 //! Reconstruct final ConstFn facts in the receiver's own shape table.
 //! The wire owns scalar facts and permanent image-info addresses, as closure
 //! serialization already does. It carries neither heap edges nor ShapeIds.
+use crate::object::static_shapes::ConstFnEntries;
+use crate::object::static_shapes::ConstFnLayout;
 use crate::object::{ObjectHeader, field_rep, shapes, static_shapes};
 
 #[derive(Debug, Clone)]
@@ -63,12 +65,16 @@ pub(super) unsafe fn restore(
         0,
         packed.as_ptr(),
         packed.len() as u32,
-        names.len() as u32,
-        live as u32,
-        class_id,
-        facts.rep,
-        entries.as_ptr(),
-        entries.len() as u32,
+        ConstFnLayout {
+            count: names.len() as u32,
+            live: live as u32,
+            class_id,
+            rep: facts.rep,
+        },
+        ConstFnEntries {
+            entries: entries.as_ptr(),
+            entry_count: entries.len() as u32,
+        },
         true,
     ) as usize as *mut ObjectHeader
 }

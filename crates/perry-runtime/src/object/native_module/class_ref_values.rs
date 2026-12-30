@@ -11,6 +11,7 @@
 // `class_method_values.rs`), so every item keeps the module path and visibility
 // it had before -- hence line comments, not `//!` inner docs, which are illegal
 // away from the top of a module.
+
 pub(crate) const CLASS_PROTOTYPE_REF_FLAG: u64 = 1u64 << 32;
 
 /// The VALUE of class `class_id`'s constructor: its function object.
@@ -228,11 +229,13 @@ pub(crate) fn class_prototype_method_value_at(
     let value = class_method_declaration_value_bytes(
         class_method_home_word(class_id),
         method_name,
-        body,
-        params,
-        synthetic,
-        rest,
-        entry,
+        MethodBody {
+            body,
+            params,
+            synthetic,
+            rest,
+            entry,
+        },
         computed_name,
     );
     // The immutable declaration input distinguishes a literal alias-looking
@@ -280,6 +283,15 @@ pub(crate) fn class_non_property_method_value(class_id: u32, name: &str) -> Opti
     )
 }
 
+/// The compiled body of a method and its parameters.
+pub(crate) struct MethodBody {
+    pub(crate) body: usize,
+    pub(crate) params: u32,
+    pub(crate) synthetic: bool,
+    pub(crate) rest: bool,
+    pub(crate) entry: usize,
+}
+
 /// The function object of declared class `class_id`'s method `name` whose
 /// closure-convention entry is `code` (its JsFunctionInfo): capture 0 is
 /// `C.prototype`'s ref. Built once per method (the caller caches it), which
@@ -293,21 +305,25 @@ pub(crate) fn class_non_property_method_value(class_id: u32, name: &str) -> Opti
 pub(crate) fn class_method_declaration_value(
     home: f64,
     name: impl AsRef<[u8]>,
-    body: usize,
-    params: u32,
-    synthetic: bool,
-    rest: bool,
-    entry: usize,
-    computed_name: bool,
-) -> f64 {
-    class_method_declaration_value_bytes(
-        home,
-        name.as_ref(),
+    MethodBody {
         body,
         params,
         synthetic,
         rest,
         entry,
+    }: MethodBody,
+    computed_name: bool,
+) -> f64 {
+    class_method_declaration_value_bytes(
+        home,
+        name.as_ref(),
+        MethodBody {
+            body,
+            params,
+            synthetic,
+            rest,
+            entry,
+        },
         computed_name,
     )
 }
@@ -316,11 +332,13 @@ pub(crate) fn class_method_declaration_value(
 pub(crate) fn class_method_declaration_value_bytes(
     home: f64,
     name: &[u8],
-    body: usize,
-    params: u32,
-    synthetic: bool,
-    rest: bool,
-    entry: usize,
+    MethodBody {
+        body,
+        params,
+        synthetic,
+        rest,
+        entry,
+    }: MethodBody,
     computed_name: bool,
 ) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -418,11 +436,13 @@ pub(crate) fn class_method_entry_declaration_value(class_id: u32, entry: usize, 
     class_method_declaration_value_bytes(
         home,
         &name,
-        body,
-        params,
-        synthetic,
-        rest,
-        entry,
+        MethodBody {
+            body,
+            params,
+            synthetic,
+            rest,
+            entry,
+        },
         computed_name,
     )
 }
@@ -448,9 +468,11 @@ unsafe extern "C" fn native_class_method(
         this.as_f64(),
         args,
         len,
-        params,
-        synthetic,
-        rest,
+        MethodParams {
+            param_count: params,
+            has_synthetic_arguments: synthetic,
+            has_rest: rest,
+        },
         brand,
     )
 }
@@ -545,11 +567,13 @@ mod method_birth_tests {
                 super::class_method_declaration_value(
                     f64::from_bits(crate::value::TAG_UNDEFINED),
                     name,
-                    entry as *const () as usize,
-                    1,
-                    false,
-                    false,
-                    &INFO.info as *const _ as usize,
+                    crate::object::native_module::MethodBody {
+                        body: entry as *const () as usize,
+                        params: 1,
+                        synthetic: false,
+                        rest: false,
+                        entry: &INFO.info as *const _ as usize,
+                    },
                     computed,
                 )
             };

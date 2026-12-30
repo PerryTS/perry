@@ -11,17 +11,10 @@
 //! proof lists every section whose address or size differs. B1 does not use
 //! the section yet.
 //!
-//! The file format is the runtime's own, included unchanged.
+//! The file format is `perry_abi::snap_image`, shared with the runtime.
 
-// The compiler writes the image and reads only part of the shared format.
-#[allow(dead_code)]
-#[path = "../../../../perry-runtime/src/snap_image/format.rs"]
-mod format;
-#[allow(dead_code)]
-#[path = "../../../../perry-runtime/src/snap_image/format_read.rs"]
-mod format_read;
-
-use format::{Cell, Image, Val, Word};
+use perry_abi::snap_image::{self as format, Cell, Image, Val, Word};
+use perry_abi::snap_image_read as format_read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -795,7 +788,10 @@ pub(super) struct Prepared {
     b0_dump: String,
 }
 
-fn probe(b: &Path) -> Result<(Symtab, Vec<Sec>, Vec<(u64, String)>), String> {
+/// Rows of (virtual address, normalised row).
+type ProgramHeaders = Vec<(u64, String)>;
+
+fn probe(b: &Path) -> Result<(Symtab, Vec<Sec>, ProgramHeaders), String> {
     let p = b.to_string_lossy();
     let st = parse_syms(&tool("readelf", &["-sW", &p])?);
     let secs = parse_secs(&tool("readelf", &["-SW", &p])?);
@@ -804,7 +800,7 @@ fn probe(b: &Path) -> Result<(Symtab, Vec<Sec>, Vec<(u64, String)>), String> {
 }
 
 /// The program header rows of `readelf -lW` as (virtual address, normalised row).
-fn parse_phdrs(text: &str) -> Vec<(u64, String)> {
+fn parse_phdrs(text: &str) -> ProgramHeaders {
     let mut out = Vec::new();
     let mut on = false;
     for l in text.lines() {
@@ -1620,7 +1616,7 @@ mod unit_tests {
     #[test]
     fn a_concat_site_slot_is_pristine_only_while_it_holds_a_string() {
         let t = parse_syms(SY);
-        let s = Val::Scalar(0x7FF9_0000_0000_6e30);
+        let s = Val::Scalar(0x7FF9_0000_0000_6E30);
         let ok = classify(
             &[
                 w(format::WORD_DATA, 0x40, s.clone()),

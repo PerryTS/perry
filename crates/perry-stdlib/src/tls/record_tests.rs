@@ -71,6 +71,31 @@ fn properties_live_as_long_as_the_server_or_a_reference_to_it() {
 }
 
 #[test]
+fn an_answer_that_can_still_come_keeps_the_id_of_its_client() {
+    on_worker(|_| {
+        let id = new_tls_handle();
+        let roots = RuntimeHandleScope::new();
+        let answer = roots.root_nanbox_f64(callbacks::answer_function(id));
+        release_ended_handle(id);
+        collect();
+        assert!(crate::common::handle::handle_exists(id));
+
+        answer.set_nanbox_f64(undefined());
+        collect();
+        assert!(!crate::common::handle::handle_exists(id));
+    });
+}
+
+#[test]
+fn a_callback_is_a_value_that_the_collector_follows() {
+    on_worker(|_| {
+        let closure = perry_runtime::value::js_nanbox_get_pointer(callbacks::answer_function(1));
+        let callback = JSValue::from_bits(callbacks::callback_value(closure).to_bits());
+        assert!(callback.is_pointer() && !callback.is_handle());
+    });
+}
+
+#[test]
 fn an_id_starts_without_the_listeners_of_its_last_owner() {
     on_worker(|_| {
         let id = thread_exit_probe::insert_server_for_test(0, 0);

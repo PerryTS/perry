@@ -38,3 +38,15 @@ released.read().catch(() => {});
 hooked[inspect.custom] = () => (released.releaseLock(), "changed");
 const shown = inspect(released);
 console.log(shown.includes("stream: changed"), shown.includes("readRequests: 1"));
+
+// A getter in place of a field does not run.
+for (const stream of [
+  new CompressionStream("gzip"), new DecompressionStream("gzip"),
+  new TextEncoderStream(), new TextDecoderStream(),
+]) {
+  let reads = 0;
+  for (const key of ["readable", "encoding"]) {
+    Object.defineProperty(stream, key, { get() { reads++; throw new Error("read"); } });
+  }
+  console.log(inspect(stream).startsWith(stream.constructor.name), reads);
+}

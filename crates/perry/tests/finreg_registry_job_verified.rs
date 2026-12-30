@@ -4,10 +4,12 @@
 //! with its own held value, cells unregistered by an earlier callback are not delivered, and the
 //! evacuation verifier finds nothing.
 //!
-//! The seeded schedule (`Verify::Scheduled`) is not used: under it any program whose cleanup
+//! The seeded schedule (`gc_schedule`) is not used: under it any program whose cleanup
 //! callbacks run aborts with a stale forwarded pointer in an old object, on main before this rule
 //! too (64f5fd67e9, also with a counting-only callback).
 
+#[path = "support/gc_verified_run.rs"]
+mod gc_verified_run;
 #[path = "support/gc_verify.rs"]
 mod gc_verify;
 
@@ -53,11 +55,12 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 #[test]
 fn finreg_registry_jobs_deliver_every_cell_once_under_forced_evacuation() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let schedule = gc_verify::Verify::Forced;
-    let run_env = schedule.run_env();
-    let run_env: Vec<(&str, &str)> = run_env.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    let out =
-        gc_verify::compile_and_run_verified(dir.path(), SOURCE, &schedule.compile_env(), &run_env);
+    let out = gc_verified_run::compile_and_run_verified(
+        dir.path(),
+        SOURCE,
+        &[],
+        &[("PERRY_GC_FORCE_EVACUATE", "1")],
+    );
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
         "r0 true\nr1 true\nr2 true\ndup 0 bad 0\n"

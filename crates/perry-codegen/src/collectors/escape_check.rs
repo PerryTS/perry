@@ -125,15 +125,11 @@ pub fn check_escapes_in_stmts(
             Stmt::Expr(e) | Stmt::Throw(e) => {
                 check_escapes_in_expr(e, candidates, classes, escaped)
             }
-            Stmt::Return(opt, _) => {
-                if let Some(e) = opt {
-                    check_escapes_in_expr(e, candidates, classes, escaped);
-                }
+            Stmt::Return(Some(e), _) => {
+                check_escapes_in_expr(e, candidates, classes, escaped);
             }
-            Stmt::Let { init, .. } => {
-                if let Some(e) = init {
-                    check_escapes_in_expr(e, candidates, classes, escaped);
-                }
+            Stmt::Let { init: Some(e), .. } => {
+                check_escapes_in_expr(e, candidates, classes, escaped);
             }
             Stmt::If {
                 condition,

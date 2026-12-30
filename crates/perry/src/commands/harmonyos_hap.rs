@@ -121,7 +121,7 @@ pub fn build_hap(args: &HapBuildArgs) -> Result<HapBuildResult> {
     // Saved config from `perry setup harmonyos` (`~/.perry/config.toml`).
     // Used as a fallback when env vars aren't set so users only need to set
     // up signing once, not for every compile.
-    let saved = super::publish::load_config();
+    let saved = super::saved_config::load_config();
     let saved_h = saved.harmonyos.as_ref();
 
     let bundle_name = std::env::var("PERRY_HARMONYOS_BUNDLE_NAME")
@@ -180,11 +180,13 @@ pub fn build_hap(args: &HapBuildArgs) -> Result<HapBuildResult> {
         args.stem,
         args.sdk_native,
         args.quiet,
-        args.p12_keystore,
-        args.p12_password,
-        args.cert_chain,
-        args.profile,
-        args.key_alias,
+        SigningFlags {
+            p12_keystore: args.p12_keystore,
+            p12_password: args.p12_password,
+            cert_chain: args.cert_chain,
+            profile: args.profile,
+            key_alias: args.key_alias,
+        },
     ) {
         Ok(signed_path) => {
             // Remove the unsigned intermediate once signing succeeds — the
@@ -654,18 +656,31 @@ fn zip_staging(staging: &Path, output_hap: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The signing values given on the command line; each has an environment variable
+/// and a saved setting behind it.
+struct SigningFlags<'a> {
+    p12_keystore: Option<&'a Path>,
+    p12_password: Option<&'a str>,
+    cert_chain: Option<&'a Path>,
+    profile: Option<&'a Path>,
+    key_alias: Option<&'a str>,
+}
+
 fn sign_hap(
     unsigned: &Path,
     output_dir: &Path,
     stem: &str,
     sdk_native: Option<&Path>,
     quiet: bool,
-    cli_p12_keystore: Option<&Path>,
-    cli_p12_password: Option<&str>,
-    cli_cert_chain: Option<&Path>,
-    cli_profile: Option<&Path>,
-    cli_key_alias: Option<&str>,
+    flags: SigningFlags<'_>,
 ) -> Result<PathBuf> {
+    let SigningFlags {
+        p12_keystore: cli_p12_keystore,
+        p12_password: cli_p12_password,
+        cert_chain: cli_cert_chain,
+        profile: cli_profile,
+        key_alias: cli_key_alias,
+    } = flags;
     // Six env vars now — the B.3 original conflated the cert chain and the
     // provisioning profile into PERRY_HARMONYOS_PROFILE. `hap-sign-tool`
     // requires them as two different files:
@@ -682,7 +697,7 @@ fn sign_hap(
     // scripted deploys that pass multiple keystores in one job. The CLI
     // flag is the strongest binding since it's the closest in scope to
     // the actual command.
-    let saved = super::publish::load_config();
+    let saved = super::saved_config::load_config();
     let saved_h = saved.harmonyos.as_ref();
 
     let p12 = cli_p12_keystore

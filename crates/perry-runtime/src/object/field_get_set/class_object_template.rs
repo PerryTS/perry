@@ -30,6 +30,7 @@
 
 use super::*;
 use crate::codegen_abi::LayoutWord;
+use crate::object::native_module::MethodBody;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// How one slot of a template's final class-object shape is filled.
@@ -975,11 +976,13 @@ pub(crate) unsafe fn evaluation_method_value_bytes(
             crate::object::native_module::class_method_declaration_value_bytes(
                 class,
                 name,
-                decl.code as usize,
-                decl.param_count,
-                decl.has_synthetic_arguments(),
-                decl.has_rest(),
-                0,
+                MethodBody {
+                    body: decl.code as usize,
+                    params: decl.param_count,
+                    synthetic: decl.has_synthetic_arguments(),
+                    rest: decl.has_rest(),
+                    entry: 0,
+                },
                 true,
             ),
         );

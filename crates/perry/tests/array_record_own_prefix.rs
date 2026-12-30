@@ -61,7 +61,7 @@ fn record_own_prefix_preserves_mutation_protocol_and_moving_roots() {
             "moving={moving}"
         );
         if moving {
-            gc_verify::assert_output_verified(&output, "moving gc");
+            gc_verify::assert_verified(&String::from_utf8_lossy(&output.stderr), "moving gc");
             let relocated: u64 = stderr
                 .lines()
                 .filter_map(|line| line.strip_prefix("[gc-copy-minor] ran "))

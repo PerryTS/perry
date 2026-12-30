@@ -1,4 +1,5 @@
 use super::*;
+use crate::string::concat_parts::JoinedText;
 use crate::value::{JSValue, STRING_TAG};
 
 fn inline(text: &[u8]) -> f64 {
@@ -207,9 +208,11 @@ fn a_refused_no_collect_allocation_takes_the_rooted_copy() {
         &mut piece_ptrs,
         &piece_lens,
         &[0u32; 4],
-        total,
-        total,
-        STRING_FLAG_WTF8_VALIDATED,
+        JoinedText {
+            total_blen: total,
+            total_u16: total,
+            flags: STRING_FLAG_WTF8_VALIDATED,
+        },
     );
     assert_eq!(bytes(result), format!("<{text}5>").as_bytes());
 }

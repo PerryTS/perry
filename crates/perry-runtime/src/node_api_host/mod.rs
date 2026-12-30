@@ -34,16 +34,16 @@ use std::ffi::{CString, c_char, c_void};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use async_work::*;
-pub use bigint::*;
+pub(crate) use bigint::*;
 pub use buffers::*;
 pub use functions::*;
 pub use lifecycle::*;
 pub use loader::*;
 pub use metadata::*;
-pub use modules::*;
-pub use promises::*;
+pub(crate) use modules::*;
+pub(crate) use promises::*;
 pub use properties::*;
-pub use scopes::*;
+pub(crate) use scopes::*;
 pub use tsfn::*;
 pub use values::*;
 
@@ -694,7 +694,7 @@ pub fn has_active_work() -> bool {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_get_last_error_info(
+pub(crate) unsafe extern "C" fn napi_get_last_error_info(
     env: NapiEnv,
     result: *mut *const NapiExtendedErrorInfo,
 ) -> NapiStatus {
@@ -714,7 +714,7 @@ pub unsafe extern "C" fn napi_get_last_error_info(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_get_version(env: NapiEnv, result: *mut u32) -> NapiStatus {
+pub(crate) unsafe extern "C" fn napi_get_version(env: NapiEnv, result: *mut u32) -> NapiStatus {
     if result.is_null() {
         return set_status(env, NapiStatus::InvalidArg, "result must not be null");
     }

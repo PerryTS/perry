@@ -24,6 +24,7 @@
 
 use super::ObjectHeader;
 use crate::array::ArrayHeader;
+use crate::object::shapes::LayoutFacts;
 
 /// One past the highest raw numbered field the family's dispatch touches.
 /// `0` for every class id without a reserved raw-field layout. Keep each
@@ -196,12 +197,14 @@ unsafe fn stamp_reserved_floor_shape(
     };
     let id = shapes::publish_shape_result(shapes::shape_descriptor_ensure_with_holes(
         keys,
-        floor,
-        live,
-        generation,
-        kind,
-        floor,
-        proto_id,
+        LayoutFacts {
+            logical_key_count: floor,
+            live_inline_slot_count: live,
+            semantic_generation: generation,
+            object_kind: kind,
+            hole_count: floor,
+            proto_id,
+        },
         // The brands are the lineage's: the receiver's own shape (#11791).
         match lineage.as_ref() {
             Some(d) => shapes::receiver_facts_of_current(obj, d),

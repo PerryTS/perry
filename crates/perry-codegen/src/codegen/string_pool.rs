@@ -1,5 +1,6 @@
 //! String pool emission. Split out of `codegen.rs` (now `codegen/mod.rs`).
 
+use crate::codegen::class_declarations::DeclaredCells;
 use std::collections::HashMap;
 
 use crate::module::LlModule;
@@ -155,6 +156,123 @@ mod image_uses;
 mod init_chunks;
 use init_chunks::InitChunker;
 
+/// What the module registers at its start beside its strings.
+pub(crate) struct StringPoolInputs<'a> {
+    pub(crate) agent_strings_tls: bool,
+    /// #9188 follow-up: which registration spelling the name/source loops below
+    /// may use. `_static` hands the registry the `@.str.N` constant itself
+    /// instead of a slice to copy, which is sound only while this image stays
+    /// mapped: true for an executable or a staticlib in a permanent host, NOT
+    /// for a `dylib` plugin that `perry_plugin_unload` will `dlclose`
+    /// ([`super::CompileOptions::permanent_image`]). See `runtime_decls`.
+    pub(crate) permanent_image: bool,
+    /// The seed unit carries the program seed image, and with it the empty
+    /// key list cell (`CompileOptions::seed_image_emitted`).
+    pub(crate) seed_image: bool,
+    pub(crate) class_keys_init_data: &'a [super::static_shape_ids::ClassKeysInit],
+    pub(crate) class_header_image_inits: &'a std::collections::HashMap<String, (u32, u64, u32)>,
+    pub(crate) class_birth_reps: &'a HashMap<String, u64>,
+    pub(crate) class_ids: &'a HashMap<String, u32>,
+    pub(crate) classes: &'a HashMap<String, &'a perry_hir::Class>,
+    /// The classes this module defines, by identity: the registration loops
+    /// below (names, methods, static methods and their function-object
+    /// entries, constructors, accessors) key each class by its ClassId, never
+    /// by a name (`classes` above maps names, and two classes may share one).
+    pub(crate) module_classes: &'a [perry_hir::Class],
+    /// The lowered module: class method entries take their function kind
+    /// from `perry_hir::fn_proto::FnProtoKind`.
+    pub(crate) hir_module: &'a perry_hir::Module,
+    pub(crate) layouts: &'a crate::layout_families::ProgramLayouts,
+    /// #5592: user-visible `.name` overrides keyed by ClassId, for classes
+    /// whose HIR registration key was uniquified away from their JS name.
+    pub(crate) class_display_names: &'a HashMap<u32, String>,
+    /// #9413: retained class SOURCE text keyed by ClassId, so `String(C)` /
+    /// `C.toString()` return the class source instead of a synthesized
+    /// `function C() { [native code] }`.
+    pub(crate) class_source_text: &'a HashMap<u32, perry_hir::SourceText>,
+    /// Wall 51: per-class standalone-constructor arity, accounting for the
+    /// synthesized `super(...args)` forwarding ctor a no-own-ctor class with
+    /// heritage inherits (its arity comes from the nearest ancestor ctor, which
+    /// may be cross-module). Keyed by canonical class name. Overrides the naive
+    /// `class.constructor.params.len()` (which is 0 for a no-own-ctor class) so
+    /// the registered `total_params` matches the emitted ctor's real signature.
+    pub(crate) ctor_arity_overrides: &'a HashMap<String, u32>,
+    pub(crate) imported_class_ctors: &'a HashMap<String, super::opts::ImportedCtor>,
+    pub(crate) closure_rest_params: &'a HashMap<u32, usize>,
+    /// Declared ABI arity for non-rest closures, used for runtime padding.
+    pub(crate) closure_arities: &'a HashMap<u32, u32>,
+    /// ECMAScript-visible `.length` for all closures.
+    pub(crate) closure_lengths: &'a HashMap<u32, u32>,
+    /// Closure body func_ids that came from arrow function syntax.
+    pub(crate) closure_arrow_functions: &'a std::collections::HashSet<u32>,
+    /// Small direct arrow callbacks with an internal body that trusts their
+    /// compiler-installed box-capture slots after exact-target resolution.
+    pub(crate) trusted_box_closures:
+        &'a std::collections::HashMap<u32, super::closure_collect::TrustedBoxClosure>,
+    pub(crate) versioned_loop_callbacks: &'a std::collections::HashSet<u32>,
+    /// Issue #653: wrappers (`__perry_wrap_<name>`) for top-level user functions
+    /// that declare a rest param. Each entry is `(wrapper_symbol, fixed_arity)`
+    /// — a fact of the WRAPPER's `JsFunctionInfo`, NOT the underlying user
+    /// function's, because the wrapper is what a function value runs. Without
+    /// it, calling a user
+    /// function as a value through `js_closure_call_apply_with_spread` fed the
+    /// raw spread elements into the wrapper's flat `(this, a0, a1)` signature
+    /// instead of bundling args[fixed_arity..] into a real array — the rest
+    /// param then read a single element's bits as if it were the rest array.
+    pub(crate) user_fn_wrapper_rest: &'a [(String, usize)],
+    /// Refs #915 (gap 1 from #899): subset of `closure_rest_params` whose
+    /// rest param is the HIR-synthesized `arguments` array. Their infos say so,
+    /// so the runtime bundles
+    /// ALL passed args (not just the trailing tail) into the rest slot —
+    /// matching JS spec semantics for `arguments.length`.
+    pub(crate) closure_synthetic_arguments: &'a std::collections::HashSet<u32>,
+    /// Mirror of `closure_synthetic_arguments` for the top-level user-fn
+    /// wrapper path: each entry is `wrapper_symbol` whose underlying
+    /// function has its synthesized `arguments` rest param.
+    pub(crate) user_fn_wrapper_synthetic_arguments: &'a std::collections::HashSet<String>,
+    /// Functions with both user `...rest` and a hidden raw-arguments slot need
+    /// two arrays at dynamic dispatch: the user rest tail and all arguments.
+    pub(crate) closure_rest_and_arguments: &'a std::collections::HashSet<u32>,
+    pub(crate) user_fn_wrapper_rest_and_arguments: &'a std::collections::HashSet<String>,
+    /// ABI param count for every top-level user-function wrapper
+    /// (`__perry_wrap_<original_name>`): the declared arity in the wrapper's
+    /// `JsFunctionInfo` (`.length`'s fallback). Entries for wrappers also
+    /// present in `user_fn_wrapper_rest` are skipped (their rest fact rules).
+    pub(crate) user_fn_wrapper_arity: &'a [(String, u32)],
+    /// ECMAScript-visible `.length` for every top-level user-function wrapper.
+    pub(crate) user_fn_wrapper_length: &'a [(String, u32)],
+    /// Strict-mode user functions (wrapper or inline-closure symbols).
+    /// Strict in their infos so call/apply/bind can apply spec
+    /// OrdinaryCallBindThis (#4850).
+    pub(crate) user_fn_wrapper_strict: &'a std::collections::HashSet<String>,
+    /// `(wrapper_symbol, display_name)` for every top-level user function
+    /// we want `console.log` / `util.inspect` to label with the original
+    /// JS name. Each entry produces one `js_register_function_name_static` call
+    /// in `__perry_init_strings_<prefix>` so the registry is populated
+    /// before user code runs. See #1202.
+    pub(crate) user_fn_display_names: &'a [(String, String)],
+    /// #4101: `(wrapper_symbol, source_text)` for every user function whose
+    /// original source we retained. Each entry produces one
+    /// `js_register_function_source_static` call in `__perry_init_strings_<prefix>`
+    /// so `fn.toString()` can reconstruct the source.
+    pub(crate) user_fn_source: &'a [(
+        String,
+        std::borrow::Cow<'a, str>,
+        bool,
+        perry_hir::types::FuncId,
+    )],
+    /// The templates the module evaluates per evaluation (`ClassExprFresh`):
+    /// their static methods' entries run in the function object's home.
+    pub(crate) fresh_class_templates: &'a std::collections::HashSet<String>,
+    /// The module's own global storage the collector must know.
+    pub(crate) module_roots: &'a ModuleRoots,
+}
+
+/// Class id, name, symbol, parameter count, synthetic arguments, rest, length, order.
+type MethodRow = (u32, String, String, u32, bool, bool, u32, u32);
+
+type StaticMethodRow = (u32, String, String, u32, bool, u32, u32, bool, bool);
+
 /// Emit executable literals and their handles directly into image data.
 /// Unloadable outputs retain the owned-string bootstrap. The init function
 /// also installs the module's function and class metadata.
@@ -166,116 +284,41 @@ pub(super) fn emit_string_pool(
     llmod: &mut LlModule,
     strings: &StringPool,
     module_prefix: &str,
-    agent_strings_tls: bool,
-    // #9188 follow-up: which registration spelling the name/source loops below
-    // may use. `_static` hands the registry the `@.str.N` constant itself
-    // instead of a slice to copy, which is sound only while this image stays
-    // mapped: true for an executable or a staticlib in a permanent host, NOT
-    // for a `dylib` plugin that `perry_plugin_unload` will `dlclose`
-    // ([`super::CompileOptions::permanent_image`]). See `runtime_decls`.
-    permanent_image: bool,
-    // The seed unit carries the program seed image, and with it the empty
-    // key list cell (`CompileOptions::seed_image_emitted`).
-    seed_image: bool,
-    class_keys_init_data: &[(String, String, u32, Vec<u64>, Vec<u64>)],
-    class_header_image_inits: &std::collections::HashMap<String, (u32, u64, u32)>,
-    class_birth_reps: &HashMap<String, u64>,
-    class_ids: &HashMap<String, u32>,
-    classes: &HashMap<String, &perry_hir::Class>,
-    // The classes this module defines, by identity: the registration loops
-    // below (names, methods, static methods and their function-object
-    // entries, constructors, accessors) key each class by its ClassId, never
-    // by a name (`classes` above maps names, and two classes may share one).
-    module_classes: &[perry_hir::Class],
-    // The lowered module: class method entries take their function kind
-    // from `perry_hir::fn_proto::FnProtoKind`.
-    hir_module: &perry_hir::Module,
-    layouts: &crate::layout_families::ProgramLayouts,
-    // #5592: user-visible `.name` overrides keyed by ClassId, for classes
-    // whose HIR registration key was uniquified away from their JS name.
-    class_display_names: &HashMap<u32, String>,
-    // #9413: retained class SOURCE text keyed by ClassId, so `String(C)` /
-    // `C.toString()` return the class source instead of a synthesized
-    // `function C() { [native code] }`.
-    class_source_text: &HashMap<u32, perry_hir::SourceText>,
-    // Wall 51: per-class standalone-constructor arity, accounting for the
-    // synthesized `super(...args)` forwarding ctor a no-own-ctor class with
-    // heritage inherits (its arity comes from the nearest ancestor ctor, which
-    // may be cross-module). Keyed by canonical class name. Overrides the naive
-    // `class.constructor.params.len()` (which is 0 for a no-own-ctor class) so
-    // the registered `total_params` matches the emitted ctor's real signature.
-    ctor_arity_overrides: &HashMap<String, u32>,
-    imported_class_ctors: &HashMap<String, super::opts::ImportedCtor>,
-    closure_rest_params: &HashMap<u32, usize>,
-    // Declared ABI arity for non-rest closures, used for runtime padding.
-    closure_arities: &HashMap<u32, u32>,
-    // ECMAScript-visible `.length` for all closures.
-    closure_lengths: &HashMap<u32, u32>,
-    // Closure body func_ids that came from arrow function syntax.
-    closure_arrow_functions: &std::collections::HashSet<u32>,
-    // Small direct arrow callbacks with an internal body that trusts their
-    // compiler-installed box-capture slots after exact-target resolution.
-    trusted_box_closures: &std::collections::HashMap<
-        u32,
-        super::closure_collect::TrustedBoxClosure,
-    >,
-    versioned_loop_callbacks: &std::collections::HashSet<u32>,
-    // Issue #653: wrappers (`__perry_wrap_<name>`) for top-level user functions
-    // that declare a rest param. Each entry is `(wrapper_symbol, fixed_arity)`
-    // — a fact of the WRAPPER's `JsFunctionInfo`, NOT the underlying user
-    // function's, because the wrapper is what a function value runs. Without
-    // it, calling a user
-    // function as a value through `js_closure_call_apply_with_spread` fed the
-    // raw spread elements into the wrapper's flat `(this, a0, a1)` signature
-    // instead of bundling args[fixed_arity..] into a real array — the rest
-    // param then read a single element's bits as if it were the rest array.
-    user_fn_wrapper_rest: &[(String, usize)],
-    // Refs #915 (gap 1 from #899): subset of `closure_rest_params` whose
-    // rest param is the HIR-synthesized `arguments` array. Their infos say so,
-    // so the runtime bundles
-    // ALL passed args (not just the trailing tail) into the rest slot —
-    // matching JS spec semantics for `arguments.length`.
-    closure_synthetic_arguments: &std::collections::HashSet<u32>,
-    // Mirror of `closure_synthetic_arguments` for the top-level user-fn
-    // wrapper path: each entry is `wrapper_symbol` whose underlying
-    // function has its synthesized `arguments` rest param.
-    user_fn_wrapper_synthetic_arguments: &std::collections::HashSet<String>,
-    // Functions with both user `...rest` and a hidden raw-arguments slot need
-    // two arrays at dynamic dispatch: the user rest tail and all arguments.
-    closure_rest_and_arguments: &std::collections::HashSet<u32>,
-    user_fn_wrapper_rest_and_arguments: &std::collections::HashSet<String>,
-    // ABI param count for every top-level user-function wrapper
-    // (`__perry_wrap_<original_name>`): the declared arity in the wrapper's
-    // `JsFunctionInfo` (`.length`'s fallback). Entries for wrappers also
-    // present in `user_fn_wrapper_rest` are skipped (their rest fact rules).
-    user_fn_wrapper_arity: &[(String, u32)],
-    // ECMAScript-visible `.length` for every top-level user-function wrapper.
-    user_fn_wrapper_length: &[(String, u32)],
-    // Strict-mode user functions (wrapper or inline-closure symbols).
-    // Strict in their infos so call/apply/bind can apply spec
-    // OrdinaryCallBindThis (#4850).
-    user_fn_wrapper_strict: &std::collections::HashSet<String>,
-    // `(wrapper_symbol, display_name)` for every top-level user function
-    // we want `console.log` / `util.inspect` to label with the original
-    // JS name. Each entry produces one `js_register_function_name_static` call
-    // in `__perry_init_strings_<prefix>` so the registry is populated
-    // before user code runs. See #1202.
-    user_fn_display_names: &[(String, String)],
-    // #4101: `(wrapper_symbol, source_text)` for every user function whose
-    // original source we retained. Each entry produces one
-    // `js_register_function_source_static` call in `__perry_init_strings_<prefix>`
-    // so `fn.toString()` can reconstruct the source.
-    user_fn_source: &[(
-        String,
-        std::borrow::Cow<'_, str>,
-        bool,
-        perry_hir::types::FuncId,
-    )],
-    // The templates the module evaluates per evaluation (`ClassExprFresh`):
-    // their static methods' entries run in the function object's home.
-    fresh_class_templates: &std::collections::HashSet<String>,
-    // The module's own global storage the collector must know.
-    module_roots: &ModuleRoots,
+    StringPoolInputs {
+        agent_strings_tls,
+        permanent_image,
+        seed_image,
+        class_keys_init_data,
+        class_header_image_inits,
+        class_birth_reps,
+        class_ids,
+        classes,
+        module_classes,
+        hir_module,
+        layouts,
+        class_display_names,
+        class_source_text,
+        ctor_arity_overrides,
+        imported_class_ctors,
+        closure_rest_params,
+        closure_arities,
+        closure_lengths,
+        closure_arrow_functions,
+        trusted_box_closures,
+        versioned_loop_callbacks,
+        user_fn_wrapper_rest,
+        closure_synthetic_arguments,
+        user_fn_wrapper_synthetic_arguments,
+        closure_rest_and_arguments,
+        user_fn_wrapper_rest_and_arguments,
+        user_fn_wrapper_arity,
+        user_fn_wrapper_length,
+        user_fn_wrapper_strict,
+        user_fn_display_names,
+        user_fn_source,
+        fresh_class_templates,
+        module_roots,
+    }: StringPoolInputs<'_>,
 ) {
     let empty_layouts = crate::layout_families::ProgramLayouts::default();
     let layouts = if permanent_image {
@@ -660,15 +703,17 @@ pub(super) fn emit_string_pool(
             chunker.roll_if_full();
             chunker.current_block().fn_info_ref(body)
         },
-        layouts,
-        &fresh_class_templates
-            .iter()
-            .filter_map(|name| class_ids.get(name).copied())
-            .collect(),
-        &instance_cells
-            .iter()
-            .map(|(cid, (cell, fc, rep))| (*cid, (cell.clone(), *fc, *rep)))
-            .collect(),
+        DeclaredCells {
+            layouts,
+            fresh: &fresh_class_templates
+                .iter()
+                .filter_map(|name| class_ids.get(name).copied())
+                .collect(),
+            instance_cells: &instance_cells
+                .iter()
+                .map(|(cid, (cell, fc, rep))| (*cid, (cell.clone(), *fc, *rep)))
+                .collect(),
+        },
     );
     // R-CLASS-RECORD-STATIC: the classes whose declaration is their static
     // record, with the `.length` it carries.
@@ -1019,14 +1064,13 @@ pub(super) fn emit_string_pool(
     // ensures all init functions run before main.
     // (class_id, name, llvm_symbol, total_param_count, has_synth_args,
     // has_rest, spec_length, definition_order)
-    let mut method_triples: Vec<(u32, String, String, u32, bool, bool, u32, u32)> = Vec::new();
+    let mut method_triples: Vec<MethodRow> = Vec::new();
     // #1788: (cid, static-method name, perry_static_* symbol, param_count,
     // has_rest). Registered into the runtime CLASS_STATIC_METHODS table so a
     // subclass whose parent is a class-expression value inherits the parent's
     // static methods (`class Sub extends make(...) {}; Sub.greet()`); has_rest
     // tells the dispatcher to bundle trailing args for a `...rest` param.
-    let mut static_method_triples: Vec<(u32, String, String, u32, bool, u32, u32, bool, bool)> =
-        Vec::new();
+    let mut static_method_triples: Vec<StaticMethodRow> = Vec::new();
     let mut computed_static_entries: Vec<StaticMethodEntry> = Vec::new();
     // #1787: (cid, standalone-constructor symbol, total_param_count).
     // Registered into CLASS_CONSTRUCTORS so `new <classObjectValue>()` (a

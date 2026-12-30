@@ -30,6 +30,8 @@ use super::shapes::{
     object_shape_stamp, publish_shape_result, stamp_object_shape_id_with_carrier_note,
 };
 use crate::codegen_abi::LayoutWord;
+use crate::object::shapes::LaneFacts;
+use crate::object::shapes::LayoutFacts;
 use crate::object::shapes::shape_descriptor_for_word;
 use crate::object::shapes::shape_descriptor_of_receiver;
 use crate::object::shapes::shape_record_for_word;
@@ -132,16 +134,20 @@ pub(crate) unsafe fn generalize_i32_lane(obj: *mut ObjectHeader, slot: u32) {
     let receiver = scope.root_raw_mut_ptr(obj);
     let target = publish_shape_result(super::shapes::shape_descriptor_intern_with_special(
         d.keys_view(),
-        d.logical_key_count,
-        d.live_inline_slot_count,
-        d.semantic_generation,
-        d.object_kind,
-        d.hole_count,
-        d.proto_id,
-        d.summary,
-        rep,
-        &infos,
-        &brands,
+        LayoutFacts {
+            logical_key_count: d.logical_key_count,
+            live_inline_slot_count: d.live_inline_slot_count,
+            semantic_generation: d.semantic_generation,
+            object_kind: d.object_kind,
+            hole_count: d.hole_count,
+            proto_id: d.proto_id,
+        },
+        LaneFacts {
+            summary: d.summary,
+            rep,
+            infos: &infos,
+            brands: &brands,
+        },
         None,
         d.integrity_flags,
     ));
@@ -203,16 +209,20 @@ pub(crate) unsafe fn install_i32_lanes(obj: *mut ObjectHeader, mask: u32) {
     let receiver = scope.root_raw_mut_ptr(obj);
     let target = publish_shape_result(super::shapes::shape_descriptor_intern_with_special(
         d.keys_view(),
-        d.logical_key_count,
-        d.live_inline_slot_count,
-        d.semantic_generation,
-        d.object_kind,
-        d.hole_count,
-        d.proto_id,
-        d.summary,
-        rep,
-        &infos,
-        &brands,
+        LayoutFacts {
+            logical_key_count: d.logical_key_count,
+            live_inline_slot_count: d.live_inline_slot_count,
+            semantic_generation: d.semantic_generation,
+            object_kind: d.object_kind,
+            hole_count: d.hole_count,
+            proto_id: d.proto_id,
+        },
+        LaneFacts {
+            summary: d.summary,
+            rep,
+            infos: &infos,
+            brands: &brands,
+        },
         None,
         d.integrity_flags,
     ));
@@ -413,12 +423,14 @@ unsafe fn converge_key_add(
     };
     let Some(sibling) = super::shapes::shape_descriptor_find_with_rep(
         d.keys_view(),
-        d.logical_key_count,
-        d.live_inline_slot_count,
-        d.semantic_generation,
-        d.object_kind,
-        d.hole_count,
-        d.proto_id,
+        LayoutFacts {
+            logical_key_count: d.logical_key_count,
+            live_inline_slot_count: d.live_inline_slot_count,
+            semantic_generation: d.semantic_generation,
+            object_kind: d.object_kind,
+            hole_count: d.hole_count,
+            proto_id: d.proto_id,
+        },
         d.summary,
         field_rep::with_slot_rep(d.rep, slot, other),
         d.brands(),
@@ -781,16 +793,20 @@ unsafe fn publish_key_add_rep(
     let target = normalized_shape(publish_shape_result(
         super::shapes::shape_descriptor_intern_with_special(
             d.keys_view(),
-            d.logical_key_count,
-            d.live_inline_slot_count,
-            d.semantic_generation,
-            d.object_kind,
-            d.hole_count,
-            d.proto_id,
-            d.summary,
-            rep,
-            infos.as_slice(),
-            &d.brands().to_vec(),
+            LayoutFacts {
+                logical_key_count: d.logical_key_count,
+                live_inline_slot_count: d.live_inline_slot_count,
+                semantic_generation: d.semantic_generation,
+                object_kind: d.object_kind,
+                hole_count: d.hole_count,
+                proto_id: d.proto_id,
+            },
+            LaneFacts {
+                summary: d.summary,
+                rep,
+                infos: infos.as_slice(),
+                brands: d.brands(),
+            },
             None,
             d.integrity_flags,
         ),
@@ -842,16 +858,20 @@ pub(crate) unsafe fn private_field_lanes_target(
     let target = normalized_shape(publish_shape_result(
         super::shapes::shape_descriptor_intern_with_special(
             d.keys_view(),
-            d.logical_key_count,
-            d.live_inline_slot_count,
-            d.semantic_generation,
-            d.object_kind,
-            d.hole_count,
-            d.proto_id,
-            d.summary,
-            rep,
-            &[],
-            &d.brands().to_vec(),
+            LayoutFacts {
+                logical_key_count: d.logical_key_count,
+                live_inline_slot_count: d.live_inline_slot_count,
+                semantic_generation: d.semantic_generation,
+                object_kind: d.object_kind,
+                hole_count: d.hole_count,
+                proto_id: d.proto_id,
+            },
+            LaneFacts {
+                summary: d.summary,
+                rep,
+                infos: &[],
+                brands: d.brands(),
+            },
             None,
             d.integrity_flags,
         ),
@@ -1097,17 +1117,21 @@ pub(crate) fn normalized_shape(mut id: LayoutWord) -> LayoutWord {
             .collect();
         let next = publish_shape_result(super::shapes::shape_descriptor_intern_with_special(
             d.keys_view(),
-            d.logical_key_count,
-            d.live_inline_slot_count,
-            d.semantic_generation,
-            d.object_kind,
-            d.hole_count,
-            d.proto_id,
-            // The record's complete summary: the same facts, another rep.
-            d.summary,
-            rep,
-            &infos,
-            &d.brands().to_vec(),
+            LayoutFacts {
+                logical_key_count: d.logical_key_count,
+                live_inline_slot_count: d.live_inline_slot_count,
+                semantic_generation: d.semantic_generation,
+                object_kind: d.object_kind,
+                hole_count: d.hole_count,
+                proto_id: d.proto_id,
+            },
+            LaneFacts {
+                // The record's complete summary: the same facts, another rep.
+                summary: d.summary,
+                rep,
+                infos: &infos,
+                brands: d.brands(),
+            },
             // A re-intern of a live record's facts under another rep names
             // no static id.
             None,

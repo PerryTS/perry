@@ -83,7 +83,7 @@ pub(crate) use alloc_basic::{
 pub(crate) use alloc_basic::{object_alloc_prototype_old, object_alloc_prototype_old_null_proto};
 #[allow(unused_imports)]
 pub(crate) use alloc_plain::mark_object_plain_ordinary;
-pub use assign::*;
+pub(crate) use assign::*;
 mod json_construction;
 pub(crate) use json_construction::{
     object_from_inline_json_fields, object_from_json_fields_preinstalled,
@@ -99,6 +99,7 @@ mod arguments_forward_tests;
 #[cfg(test)]
 mod arguments_latch_tests;
 pub(crate) mod array_field_head;
+pub use array_field_head::js_own_data_or_undefined;
 #[cfg(test)]
 mod array_field_head_tests;
 mod array_object_ops;
@@ -112,7 +113,7 @@ pub(crate) mod class_env;
 mod class_gc_roots;
 mod class_handles;
 pub mod class_image;
-mod class_registry;
+pub(crate) mod class_registry;
 #[cfg(test)]
 mod rooted_args_tests;
 #[cfg(test)]
@@ -223,9 +224,8 @@ mod live_slots;
 mod null_stub;
 mod side_table_roots;
 pub(crate) mod string_wrapper;
-pub use live_slots::{
-    js_object_live_slot_count, object_live_slot_count, perry_object_header_abi_revision,
-};
+pub(crate) use live_slots::object_live_slot_count;
+pub use live_slots::{js_object_live_slot_count, perry_object_header_abi_revision};
 pub(crate) use live_slots::{
     object_inline_capacity, object_physical_capacity, set_object_live_slot_count,
 };
@@ -361,14 +361,13 @@ pub(crate) mod regex_read_sites;
 // `object::*` modules reach these through `use super::*`, so re-export the
 // names they use (the rest stay internal to `spill`).
 mod spill;
-pub(crate) use spill::{
-    SPILL_MAX_FIELD_INDEX, learned_inline_field_count, learned_inline_fields_hot_addr,
-    overflow_get, overflow_set, reserve_object_spill, spill_reserve_claimed,
-    spill_store_would_be_in_capacity,
-};
 #[cfg(test)]
 pub(crate) use spill::{
     SpillSafepointHook, TEST_LAYOUT_NOTE_SLOT_CALLS, test_set_spill_safepoint_hook,
+};
+pub(crate) use spill::{
+    learned_inline_field_count, learned_inline_fields_hot_addr, overflow_get, overflow_set,
+    reserve_object_spill, spill_reserve_claimed, spill_store_would_be_in_capacity,
 };
 mod string_proto_thunks;
 #[cfg(feature = "temporal")]
@@ -459,14 +458,14 @@ pub use with_env::*;
 // Re-exports for the residual-helper split (issue #1103 follow-up). Explicit
 // named re-exports keep existing `crate::object::X` / bare-name call sites in
 // the object submodules resolving unchanged.
+#[cfg(test)]
+pub(crate) use class_meta_registry::js_register_class_has_instance;
+pub(crate) use class_meta_registry::js_register_class_to_string_tag;
 pub(crate) use class_meta_registry::{
     builtin_error_prototype_name, class_generic_origin, extends_builtin_error, fetch_parent_kind,
     lookup_has_instance_hook, lookup_to_string_tag_hook, register_fetch_parent_kind,
 };
-pub use class_meta_registry::{
-    js_register_class_extends_error, js_register_class_generic_origin,
-    js_register_class_has_instance, js_register_class_to_string_tag,
-};
+pub use class_meta_registry::{js_register_class_extends_error, js_register_class_generic_origin};
 pub(crate) use class_registry::borrowed_method::enter_borrowed_method;
 pub(crate) use class_registry::evaluation_heritage::{
     active_class_evaluations_check_marks, active_class_evaluations_unwind_to,
@@ -522,11 +521,12 @@ pub use this_binding::{
     js_static_this_resolve, js_static_this_resolve_class, js_this_coerce_sloppy,
 };
 pub(crate) use to_string_tag::fetch_handle_constructor_value;
+pub(crate) use to_string_tag::js_object_to_string;
+pub use to_string_tag::object_prototype_to_string;
 pub(crate) use to_string_tag::typed_array_to_string_tag_name;
 pub(crate) use to_string_tag::web_builtin_to_string_tag;
 pub(crate) use to_string_tag::web_stream_interface_name;
 pub use to_string_tag::{fetch_handle_property, web_stream_prototype_value};
-pub use to_string_tag::{js_object_to_string, object_prototype_to_string};
 /// An atomic GC root whose backing slot belongs to the calling Perry agent.
 ///
 /// The public handle stays process-global and contains no heap address. Every

@@ -3,6 +3,26 @@
 //! Kept separate from `date_collator.rs` so the primary implementation stays
 //! below the repository's 2,000-line limit.
 
+/// A date and time of the wall clock.
+#[derive(Clone, Copy)]
+pub(super) struct CivilTime {
+    pub(super) year: i32,
+    pub(super) month: u32,
+    pub(super) day: u32,
+    pub(super) hour: u32,
+    pub(super) minute: u32,
+    pub(super) second: u32,
+}
+
+/// The styles and the hour cycle a formatter asks for.
+#[derive(Clone, Copy)]
+pub(super) struct StyleOptions<'a> {
+    pub(super) date_style: Option<&'a str>,
+    pub(super) time_style: Option<&'a str>,
+    pub(super) hour_cycle: Option<&'a str>,
+    pub(super) hour12: Option<bool>,
+}
+
 /// Format a `dateStyle`/`timeStyle` combination via icu4x (CLDR patterns).
 /// Returns `None` when the icu feature is off, the caller opted out (`enabled`
 /// = false, e.g. a Temporal partial), or the option combination is unmapped.
@@ -10,16 +30,20 @@
 pub(super) fn icu_style_parts(
     enabled: bool,
     locale: &str,
-    year: i32,
-    month: u32,
-    day: u32,
-    hour: u32,
-    minute: u32,
-    second: u32,
-    date_style: Option<&str>,
-    time_style: Option<&str>,
-    hour_cycle: Option<&str>,
-    hour12: Option<bool>,
+    CivilTime {
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+    }: CivilTime,
+    StyleOptions {
+        date_style,
+        time_style,
+        hour_cycle,
+        hour12,
+    }: StyleOptions<'_>,
 ) -> Option<Vec<(&'static str, String)>> {
     use super::super::icu_dtf::{self, Len, Req};
     if !enabled {
@@ -44,16 +68,8 @@ pub(super) fn icu_style_parts(
 pub(super) fn icu_style_parts(
     _enabled: bool,
     _locale: &str,
-    _year: i32,
-    _month: u32,
-    _day: u32,
-    _hour: u32,
-    _minute: u32,
-    _second: u32,
-    _date_style: Option<&str>,
-    _time_style: Option<&str>,
-    _hour_cycle: Option<&str>,
-    _hour12: Option<bool>,
+    _time: CivilTime,
+    _style: StyleOptions<'_>,
 ) -> Option<Vec<(&'static str, String)>> {
     None
 }
@@ -111,22 +127,48 @@ pub(super) fn icu_component_parts(
 pub(super) fn icu_style(
     enabled: bool,
     locale: &str,
-    year: i32,
-    month: u32,
-    day: u32,
-    hour: u32,
-    minute: u32,
-    second: u32,
-    date_style: Option<&str>,
-    time_style: Option<&str>,
-    hour_cycle: Option<&str>,
-    hour12: Option<bool>,
+    CivilTime {
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+    }: CivilTime,
+    StyleOptions {
+        date_style,
+        time_style,
+        hour_cycle,
+        hour12,
+    }: StyleOptions<'_>,
 ) -> Option<String> {
     icu_style_parts(
-        enabled, locale, year, month, day, hour, minute, second, date_style, time_style,
-        hour_cycle, hour12,
+        enabled,
+        locale,
+        CivilTime {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+        },
+        StyleOptions {
+            date_style,
+            time_style,
+            hour_cycle,
+            hour12,
+        },
     )
     .map(join)
+}
+
+/// The date components a formatter asks for.
+pub(super) struct DateOptions<'a> {
+    pub(super) year_opt: Option<&'a str>,
+    pub(super) month_opt: Option<&'a str>,
+    pub(super) day_opt: Option<&'a str>,
+    pub(super) weekday_opt: Option<&'a str>,
 }
 
 /// A date-only `icu_component_parts`, joined into the formatted string.
@@ -135,10 +177,12 @@ pub(super) fn icu_components(
     year: i32,
     month: u32,
     day: u32,
-    year_opt: Option<&str>,
-    month_opt: Option<&str>,
-    day_opt: Option<&str>,
-    weekday_opt: Option<&str>,
+    DateOptions {
+        year_opt,
+        month_opt,
+        day_opt,
+        weekday_opt,
+    }: DateOptions<'_>,
 ) -> Option<String> {
     icu_component_parts(
         locale,
@@ -261,8 +305,10 @@ fn time_parts_for(
             minute_opt.as_deref(),
             second_opt.as_deref(),
         ],
-        hour12,
-        s(KEY_HOUR_CYCLE).as_deref(),
+        HourOptions {
+            hour12,
+            hour_cycle: s(KEY_HOUR_CYCLE).as_deref(),
+        },
         super::super::icu_dtf::TimeUse {
             zone: s(KEY_TIME_ZONE_NAME)
                 .as_deref()
@@ -270,6 +316,12 @@ fn time_parts_for(
             range,
         },
     )
+}
+
+/// The hour cycle a formatter asks for.
+pub(super) struct HourOptions<'a> {
+    pub(super) hour12: Option<bool>,
+    pub(super) hour_cycle: Option<&'a str>,
 }
 
 /// [`icu_numeric_time_parts`] from option values: `secs` is wall-clock in the
@@ -284,8 +336,7 @@ pub(super) fn numeric_time_parts_at(
     [year_opt, month_opt, day_opt]: [Option<&str>; 3],
     era: Option<&str>,
     [hour_opt, minute_opt, second_opt]: [Option<&str>; 3],
-    hour12: Option<bool>,
-    hour_cycle: Option<&str>,
+    HourOptions { hour12, hour_cycle }: HourOptions<'_>,
     time_use: super::super::icu_dtf::TimeUse,
 ) -> Option<Vec<(&'static str, String)>> {
     use super::super::icu_dtf::{self, NumericTimeReq};

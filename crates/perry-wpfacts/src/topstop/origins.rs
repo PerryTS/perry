@@ -215,6 +215,8 @@ fn stepped(from: u32, d: u64) -> u32 {
     (i64::from(from) + ((d >> 1) as i64 ^ -((d & 1) as i64))) as u32
 }
 
+type EdgeOrigin = Result<u32, (u32, u32, Option<(NodeId, u32)>)>;
+
 impl EdgeLog {
     fn chunk(&mut self) -> &mut Vec<u8> {
         if self
@@ -229,7 +231,7 @@ impl EdgeLog {
 
     /// Edge `a -> b` at position `Ok(pos)`, or without one at `Err((line,
     /// phase, rule))`.
-    fn push(&mut self, a: NodeId, b: NodeId, at: Result<u32, (u32, u32, Option<(NodeId, u32)>)>) {
+    fn push(&mut self, a: NodeId, b: NodeId, at: EdgeOrigin) {
         let (a0, b0, p0) = self.last;
         let out = self.chunk();
         put(out, step(a0, a) << 1 | u64::from(at.is_err()));
@@ -253,10 +255,7 @@ impl EdgeLog {
         self.len += 1;
     }
 
-    fn each(
-        &self,
-        mut f: impl FnMut(NodeId, NodeId, Result<u32, (u32, u32, Option<(NodeId, u32)>)>),
-    ) {
+    fn each(&self, mut f: impl FnMut(NodeId, NodeId, EdgeOrigin)) {
         let (mut a, mut b, mut p) = (0, 0, 0);
         for c in &self.chunks {
             let mut i = c.iter();

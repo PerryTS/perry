@@ -4,6 +4,7 @@
 //! allocate native Vec/Arc storage only. They neither enter JS nor collect.
 //! The brand probe is Leaf. No raw heap address crosses a collection point.
 use super::*;
+use crate::async_hook_slots::AsyncResourceIds;
 
 /// The result promise belongs to the currently running step. An initial or
 /// different activation cannot borrow it, even when the code pointer matches:
@@ -188,7 +189,16 @@ pub(super) fn enqueue(
         unsafe { ((*next).async_id, (*next).trigger_async_id) }
     };
     publish(
-        step, value, next, is_error, context, activation, async_id, trigger_id,
+        step,
+        value,
+        next,
+        is_error,
+        context,
+        activation,
+        AsyncResourceIds {
+            async_id,
+            trigger_async_id: trigger_id,
+        },
     );
     notify_published(next)
 }
@@ -215,8 +225,10 @@ pub(super) fn publish(
     is_error: bool,
     context: crate::async_context::AsyncContextSnapshot,
     activation: *mut crate::r#box::AsyncBoxActivation,
-    async_id: u64,
-    trigger_id: u64,
+    AsyncResourceIds {
+        async_id,
+        trigger_async_id: trigger_id,
+    }: AsyncResourceIds,
 ) {
     crate::r#box::retain_async_box_activation(activation);
     // GC_STORE_AUDIT(ROOT): existing Task scanner owns step/value/next;

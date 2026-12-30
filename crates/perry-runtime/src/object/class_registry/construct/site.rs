@@ -127,7 +127,7 @@ pub(super) unsafe fn resolved_site_constructor(
 /// The generic `new` boundary with a per-use validated class entry. Ordinary
 /// functions and exotic constructors use the same existing construct dispatcher.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_new_function_construct_site(
+pub(crate) unsafe extern "C-unwind" fn js_new_function_construct_site(
     func_value: f64,
     args_ptr: *const f64,
     args_len: usize,
@@ -165,7 +165,7 @@ static KEEP_CONSTRUCT_SITE: unsafe extern "C-unwind" fn(
 /// own entry through the same guarded construct-site record; exotic and
 /// implicit parents retain the existing superclass dispatcher.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_class_value_super_construct_site(
+pub(crate) unsafe extern "C-unwind" fn js_class_value_super_construct_site(
     parent: f64,
     this: f64,
     args_ptr: *const f64,

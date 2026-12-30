@@ -51,6 +51,8 @@
 //! may have rebound the binding an unconditional store lands on the wrong array
 //! ([`PushReceiverHome::IfStillBound`]).
 
+use crate::expr::record_value::AccessRecord;
+use crate::expr::record_value::FactsRecord;
 use anyhow::{Result, anyhow};
 use perry_hir::Expr;
 
@@ -532,17 +534,19 @@ fn lower_array_push_value(
         None,
         "array_push.slot_value_bits",
         &lowered,
-        None,
-        None,
-        None,
-        None,
-        false,
-        false,
-        vec![
-            format!("layout_note_needed={}", layout_note_needed as u8),
-            format!("write_barrier_needed={}", write_barrier_needed as u8),
-            "boxed_at=array_push_slot_or_runtime_helper_edge".to_string(),
-        ],
+        AccessRecord {
+            bounds_state: None,
+            alias_state: None,
+            access_mode: None,
+            materialization_reason: None,
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                format!("layout_note_needed={}", layout_note_needed as u8),
+                format!("write_barrier_needed={}", write_barrier_needed as u8),
+                "boxed_at=array_push_slot_or_runtime_helper_edge".to_string(),
+            ],
+        },
     );
     Ok((value_double, Some(value_bits)))
 }
@@ -666,9 +670,11 @@ fn lower_array_push_spec_order(
                 &recv_box,
                 (&v, v_bits.as_deref()),
                 facts,
-                receiver_test,
-                false,
-                value_discarded,
+                AppendMode {
+                    receiver_test,
+                    owned: false,
+                    value_discarded,
+                },
             )
         },
     )
@@ -874,6 +880,14 @@ fn emit_field_push_writeback(
     Ok(())
 }
 
+/// How the append is emitted.
+#[derive(Clone, Copy)]
+pub(crate) struct AppendMode {
+    pub(crate) receiver_test: bool,
+    pub(crate) owned: bool,
+    pub(crate) value_discarded: bool,
+}
+
 /// The inline append of `value` (its box, and its bits where the lowering
 /// already has them) to the array behind `arr_box`:
 ///
@@ -899,9 +913,11 @@ fn lower_inline_append(
     arr_box: &str,
     (v, v_bits): (&str, Option<&str>),
     facts: AppendFacts,
-    receiver_test: bool,
-    owned: bool,
-    value_discarded: bool,
+    AppendMode {
+        receiver_test,
+        owned,
+        value_discarded,
+    }: AppendMode,
 ) -> Result<String> {
     let AppendFacts {
         declared_all_pointer,
@@ -1607,24 +1623,26 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
                         Some(*array_id),
                         "js_array_numeric_push_f64_unboxed",
                         &pushed,
-                        Some(BoundsState::Guarded {
-                            guard_id: "numeric_array_push_guard".to_string(),
-                        }),
-                        None,
-                        Some(BufferAccessMode::CheckedNative),
-                        None,
-                        None,
-                        None,
-                        vec![raw_f64_layout_fact(
-                            Some(*array_id),
-                            "consumed",
-                            "numeric_array_push_guard",
-                            None,
-                        )],
-                        Vec::new(),
-                        false,
-                        false,
-                        Vec::new(),
+                        FactsRecord {
+                            bounds_state: Some(BoundsState::Guarded {
+                                guard_id: "numeric_array_push_guard".to_string(),
+                            }),
+                            alias_state: None,
+                            access_mode: Some(BufferAccessMode::CheckedNative),
+                            materialization_reason: None,
+                            scalar_conversion: None,
+                            buffer_access: None,
+                            extra_consumed_facts: vec![raw_f64_layout_fact(
+                                Some(*array_id),
+                                "consumed",
+                                "numeric_array_push_guard",
+                                None,
+                            )],
+                            extra_rejected_facts: Vec::new(),
+                            emitted_inbounds: false,
+                            emitted_noalias: false,
+                            notes: Vec::new(),
+                        },
                     );
 
                     ctx.current_block = fallback_idx;
@@ -1655,30 +1673,32 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
                         Some(*array_id),
                         push_entry(),
                         &fallback,
-                        Some(BoundsState::Unknown),
-                        None,
-                        Some(BufferAccessMode::DynamicFallback),
-                        Some(MaterializationReason::RuntimeApi),
-                        None,
-                        None,
-                        Vec::new(),
-                        vec![
-                            raw_f64_layout_fact(
-                                Some(*array_id),
-                                "rejected",
-                                "numeric_array_push_guard",
-                                Some(MaterializationReason::RuntimeApi),
-                            ),
-                            raw_f64_layout_fact(
-                                Some(*array_id),
-                                "invalidated",
-                                "runtime_api",
-                                Some(MaterializationReason::RuntimeApi),
-                            ),
-                        ],
-                        false,
-                        false,
-                        Vec::new(),
+                        FactsRecord {
+                            bounds_state: Some(BoundsState::Unknown),
+                            alias_state: None,
+                            access_mode: Some(BufferAccessMode::DynamicFallback),
+                            materialization_reason: Some(MaterializationReason::RuntimeApi),
+                            scalar_conversion: None,
+                            buffer_access: None,
+                            extra_consumed_facts: Vec::new(),
+                            extra_rejected_facts: vec![
+                                raw_f64_layout_fact(
+                                    Some(*array_id),
+                                    "rejected",
+                                    "numeric_array_push_guard",
+                                    Some(MaterializationReason::RuntimeApi),
+                                ),
+                                raw_f64_layout_fact(
+                                    Some(*array_id),
+                                    "invalidated",
+                                    "runtime_api",
+                                    Some(MaterializationReason::RuntimeApi),
+                                ),
+                            ],
+                            emitted_inbounds: false,
+                            emitted_noalias: false,
+                            notes: Vec::new(),
+                        },
                     );
 
                     ctx.current_block = merge_idx;
@@ -1707,9 +1727,11 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
                 &arr_box,
                 (&v, v_bits.as_deref()),
                 facts,
-                receiver_test,
-                owned,
-                value_discarded,
+                AppendMode {
+                    receiver_test,
+                    owned,
+                    value_discarded,
+                },
             )
         }
 

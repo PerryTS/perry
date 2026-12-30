@@ -23,7 +23,7 @@ pub(super) struct Prepass {
 
 pub(super) fn run(
     activation: Option<perry_wpfacts::Activation>,
-    activation_roots: &Vec<PathBuf>,
+    activation_roots: &[PathBuf],
     args: &CompileArgs,
     ctx: &mut CompilationContext,
 ) -> Result<Prepass> {
@@ -177,6 +177,7 @@ pub(super) fn run(
     // libraries ship for this target. A native-browser compile with facts
     // needs one.
     let host_surfaces: Vec<PathBuf> = args
+        .native_host
         .host_surface
         .iter()
         .cloned()
@@ -187,34 +188,36 @@ pub(super) fn run(
         )
         .collect();
     super::host_surface_guard::require_host_surface(
-        args.native_browser_code_type.is_some(),
+        args.native_host.native_browser_code_type.is_some(),
         perry_wpfacts::enabled(),
         &host_surfaces,
     )?;
     let host = super::host_surface_guard::load(&host_surfaces, args.target.as_deref())?;
     let program_facts = super::super::program_facts::run(
-        &ctx.native_modules,
-        super::super::program_facts::export_sources(ctx),
-        // The dyn-eval interpreter is installed (E14 possible): the same
-        // condition that selects `perry-runtime/dyn-eval` for the installer.
-        optimized_libs::installs_dyn_eval(ctx),
-        // A computed data-URL import (interpreted at no site of the model;
-        // every other source site runs where its body runs, DECISIONS 235).
-        ctx.uses_data_url_dynamic_import,
-        &ctx.patched_builtins.dynamic_code_reach,
+        super::super::program_facts::ProgramInputs {
+            modules: &ctx.native_modules,
+            export_sources: super::super::program_facts::export_sources(ctx),
+            // The dyn-eval interpreter is installed (E14 possible): the same
+            // condition that selects `perry-runtime/dyn-eval` for the installer.
+            dynamic_code: optimized_libs::installs_dyn_eval(ctx),
+            // A computed data-URL import (interpreted at no site of the model;
+            // every other source site runs where its body runs, DECISIONS 235).
+            data_url_import: ctx.uses_data_url_dynamic_import,
+            dynamic_code_reach: &ctx.patched_builtins.dynamic_code_reach,
+            roots: activation_roots
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect(),
+            // perry installs the Node-API host, the only loader of a `.node`
+            // file, for a program with an approved native addon.
+            node_addons: !ctx.native_addons.is_empty(),
+            native_externs: super::super::program_facts::native_functions(ctx)?,
+            cache_dir: &ctx.cache_dir,
+            target: args.target.as_deref(),
+        },
         &ctx.cjs_wrap_debug_sources,
-        activation_roots
-            .iter()
-            .map(|p| p.display().to_string())
-            .collect(),
-        &ctx.cache_dir,
         activation,
-        super::super::program_facts::native_functions(ctx)?,
-        // perry installs the Node-API host, the only loader of a `.node`
-        // file, for a program with an approved native addon.
-        !ctx.native_addons.is_empty(),
         host,
-        args.target.as_deref(),
     )?;
     ctx.analysis_out_of_memory = super::super::facts_memory::take_left_out();
     // A facts phase that claims nothing (production mode past its budget,

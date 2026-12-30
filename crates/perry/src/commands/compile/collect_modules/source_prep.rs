@@ -291,7 +291,7 @@ pub(super) fn prepare_from_raw(
     canonical: &Path,
     class: PrepClass,
     inputs: &PrepInputs,
-) -> Result<PreparedSource> {
+) -> Result<Box<PreparedSource>> {
     // JSON module import: turn the data file into a native ESM module whose
     // default export is the parsed value.
     let raw_source = if class.is_json {
@@ -363,16 +363,18 @@ pub(super) fn prepare_from_raw(
         let (wrapped, body_off) = wrap_commonjs_with_addon_paths(
             &raw_source,
             canonical,
-            inputs.target,
-            class.is_entry,
-            Some(RequirePackages {
-                listed: inputs.compile_packages,
-                wildcard: inputs.package_wildcard,
-            }),
-            Some(inputs.native_addon_paths),
-            inputs.cjs_demanded_exports.get(canonical),
-            inputs.cjs_wrap_closed,
-            inputs.defines,
+            crate::commands::compile::cjs_wrap::WrapOptions {
+                target: inputs.target,
+                is_entry_module: class.is_entry,
+                compile_packages: Some(RequirePackages {
+                    listed: inputs.compile_packages,
+                    wildcard: inputs.package_wildcard,
+                }),
+                native_addon_paths: Some(inputs.native_addon_paths),
+                demanded_exports: inputs.cjs_demanded_exports.get(canonical),
+                closed_program: inputs.cjs_wrap_closed,
+                defines: inputs.defines,
+            },
             &mut messages,
             Some(&mut computed_require_warnings),
         );
@@ -452,7 +454,7 @@ pub(super) fn prepare_from_raw(
         }
         _ => None,
     };
-    Ok(PreparedSource {
+    Ok(Box::new(PreparedSource {
         class_family_syntax,
         source,
         was_cjs_wrapped,
@@ -463,7 +465,7 @@ pub(super) fn prepare_from_raw(
         stdlib_modules,
         loader_call_specifiers,
         debug_prefix_line_count,
-    })
+    }))
 }
 
 /// Whether to keep where each CommonJS module body lands in its wrapped text:
@@ -490,7 +492,7 @@ pub(super) enum ReadSource {
         require_specs: Vec<String>,
         /// The relative `require` targets with a `.node` extension, in order.
         node_targets: Vec<PathBuf>,
-        prepared: Result<PreparedSource>,
+        prepared: Result<Box<PreparedSource>>,
     },
 }
 
@@ -543,7 +545,7 @@ impl Prefetched {
         match &self.read {
             Ok(ReadSource::NeedsWalk(raw)) => raw.len(),
             Ok(ReadSource::Prepared { prepared, .. }) => {
-                prepared.as_ref().map_or(0, PreparedSource::bytes)
+                prepared.as_ref().map_or(0, |prepared| prepared.bytes())
             }
             Err(_) => 0,
         }
@@ -650,7 +652,7 @@ enum KeptSource {
     Prepared {
         class: PrepClass,
         read: KeptRead,
-        prepared: PreparedSource,
+        prepared: Box<PreparedSource>,
         /// The file system questions the preparation asked.
         evidence: Evidence,
     },
@@ -747,7 +749,7 @@ impl PreparedSources {
             KeptSource::Prepared {
                 class,
                 read: KeptRead::AfterRewrite { raw_source },
-                prepared: prepared.clone(),
+                prepared: Box::new(prepared.clone()),
                 evidence,
             },
         );
@@ -800,7 +802,7 @@ impl PreparedSources {
         canonical: &Path,
         class: PrepClass,
         raw_source: &str,
-    ) -> Option<(PreparedSource, Evidence)> {
+    ) -> Option<(Box<PreparedSource>, Evidence)> {
         if matches!(self.modules.get(canonical)?, KeptSource::Normalized { .. }) {
             return None;
         }

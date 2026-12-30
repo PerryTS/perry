@@ -140,7 +140,7 @@ fn healed_old_holders_keep_young_heads_through_moving_collections() {
         if verified {
             // A build without the diagnostic collector body verifies nothing
             // and prints no pass line: that must fail, not pass silently.
-            gc_verify::assert_output_verified(&out, label);
+            gc_verify::assert_verified(&String::from_utf8_lossy(&out.stderr), label);
         }
     }
 }

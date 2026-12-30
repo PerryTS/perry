@@ -29,7 +29,6 @@ fn message(folder: &Path, free: u64) -> String {
 }
 
 #[cfg(unix)]
-#[allow(clippy::unnecessary_cast)] // The types differ between systems.
 fn free(folder: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
@@ -37,7 +36,9 @@ fn free(folder: &Path) -> Option<u64> {
     let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
     // SAFETY: a C string and a valid place for the answer.
     let done = unsafe { libc::statvfs(path.as_ptr(), &mut stat) } == 0;
-    done.then(|| (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
+    // The fields differ in width between systems.
+    let bytes = u128::from(stat.f_bavail) * u128::from(stat.f_frsize);
+    done.then(|| u64::try_from(bytes).unwrap_or(u64::MAX))
 }
 
 #[cfg(windows)]

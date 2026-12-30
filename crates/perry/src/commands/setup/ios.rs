@@ -4,7 +4,7 @@ use dialoguer::{Confirm, Input, Select};
 use perry_http_client::{Client, Request};
 use std::process::Command;
 
-use super::super::publish::{
+use super::super::saved_config::{
     AppleSavedConfig, PerryConfig, config_path, is_interactive, save_config,
 };
 

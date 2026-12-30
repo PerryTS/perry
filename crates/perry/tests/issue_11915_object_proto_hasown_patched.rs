@@ -7,6 +7,7 @@ fn object_prototype_hasownproperty_replacement_is_a_type_error_and_call_still_wo
     let dir = tempfile::tempdir().expect("tempdir");
     let stdout = compile_and_run(
         dir.path(),
+        &[],
         r#"
 const original = Object.prototype.hasOwnProperty;
 try {

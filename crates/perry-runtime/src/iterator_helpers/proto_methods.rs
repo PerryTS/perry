@@ -639,7 +639,7 @@ unsafe fn call_resolved(
 /// #2874: a helper name called on an ordinary object that inherits it (a
 /// generator, an `Iterator` subclass instance). `has_own_field` keeps the
 /// caller's own-method precedence. `None` falls through to ordinary method lookup.
-pub unsafe fn maybe_dispatch_helper_on_iterator(
+pub(crate) unsafe fn maybe_dispatch_helper_on_iterator(
     obj: *mut ObjectHeader,
     method_name: &str,
     args_ptr: *const f64,
@@ -656,7 +656,7 @@ pub unsafe fn maybe_dispatch_helper_on_iterator(
 /// #9068: a helper name called on a runtime builtin iterator (array, Map,
 /// Set, String, RegExp-string, helper), whose class-id dispatchers only
 /// implement the protocol methods.
-pub unsafe fn maybe_dispatch_helper_on_builtin_iterator(
+pub(crate) unsafe fn maybe_dispatch_helper_on_builtin_iterator(
     obj: *mut ObjectHeader,
     method_name: &str,
     args_ptr: *const f64,
@@ -668,7 +668,7 @@ pub unsafe fn maybe_dispatch_helper_on_builtin_iterator(
 
 /// Dispatch a method call on a helper iterator object. `args_ptr`/`args_len`
 /// carry the NaN-boxed call arguments.
-pub unsafe fn dispatch_iterator_helper_method(
+pub(crate) unsafe fn dispatch_iterator_helper_method(
     obj: *mut ObjectHeader,
     method_name: &str,
     args_ptr: *const f64,

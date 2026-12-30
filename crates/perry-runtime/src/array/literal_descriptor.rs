@@ -341,7 +341,7 @@ mod tests {
         let mut keys = JSValue::pointer(crate::object::js_build_class_keys_array(
             CLASS_ID,
             2,
-            b"id\0name\0".as_ptr(),
+            b"id\0name\0".as_slice().as_ptr(),
             8,
             0,
         ) as *const u8)

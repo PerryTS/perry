@@ -167,6 +167,7 @@ pub(crate) use ctor_thunks::{
 pub(crate) use fetch_globals::collect_before_global_this_alloc_for_test;
 pub(crate) use fetch_globals::forget_module_top_this;
 pub(crate) use fetch_globals::is_global_eval;
+pub(crate) use fetch_globals::js_fetch_or_value_super;
 #[cfg(feature = "temporal")]
 pub(crate) use fetch_globals::temporal_subclass_super;
 #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
@@ -179,9 +180,8 @@ pub(crate) use fetch_globals::{
     realm_is_complete, thread_realm_global,
 };
 pub use fetch_globals::{
-    js_fetch_or_value_super, js_get_global_binding_object, js_get_global_core, js_get_global_this,
-    js_global_or_console_property_by_name, js_module_top_this, js_realm_complete,
-    js_realm_family_phase, js_request_subclass_init, js_response_subclass_init,
+    js_get_global_binding_object, js_get_global_core, js_get_global_this, js_module_top_this,
+    js_realm_complete, js_realm_family_phase, js_request_subclass_init, js_response_subclass_init,
     perry_realm_complete, perry_realm_core_entry, perry_realm_family_phase,
 };
 #[cfg(test)]
@@ -196,6 +196,7 @@ pub(crate) use generator::{
 };
 pub(crate) use generator::{intrinsic_sync_step_kind, resume_intrinsic_sync_step};
 pub use generator::{js_generator_attach_closure_prototype, js_generator_attach_prototype};
+pub(crate) use generator_state::js_generator_set_slot;
 pub(crate) use generator_state::{
     STEP_DONE, STEP_INNER_RESULT, fixed_generator_state, install_class_symbol_method,
 };
@@ -203,7 +204,7 @@ pub(crate) use generator_state::{
     generator_observe_record_prototype, generator_original_prototype_key,
     generator_record_prototype_word, sync_generator_next_owner,
 };
-pub use generator_state::{js_generator_create, js_generator_result, js_generator_set_slot};
+pub use generator_state::{js_generator_create, js_generator_result};
 pub use install_static::js_promise_static_function_value;
 pub(crate) use install_static::{
     ConstructorStatics, builtin_species_getter_thunk, create_builtin_method,

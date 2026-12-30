@@ -29,22 +29,26 @@ pub(crate) fn collect_array_callback_shapes(
     collect_region(
         &hir.init,
         &[],
-        boxed_vars,
-        module_globals,
-        binding_types,
-        classes,
-        module_dispatch,
+        CallbackInputs {
+            boxed_vars,
+            module_globals,
+            binding_types,
+            classes,
+            module_dispatch,
+        },
         &mut out,
         &mut conflicted,
     );
     for function in &hir.functions {
         collect_function(
             function,
-            boxed_vars,
-            module_globals,
-            binding_types,
-            classes,
-            module_dispatch,
+            CallbackInputs {
+                boxed_vars,
+                module_globals,
+                binding_types,
+                classes,
+                module_dispatch,
+            },
             &mut out,
             &mut conflicted,
         );
@@ -53,11 +57,13 @@ pub(crate) fn collect_array_callback_shapes(
         if let Some(constructor) = &class.constructor {
             collect_function(
                 constructor,
-                boxed_vars,
-                module_globals,
-                binding_types,
-                classes,
-                module_dispatch,
+                CallbackInputs {
+                    boxed_vars,
+                    module_globals,
+                    binding_types,
+                    classes,
+                    module_dispatch,
+                },
                 &mut out,
                 &mut conflicted,
             );
@@ -72,11 +78,13 @@ pub(crate) fn collect_array_callback_shapes(
         {
             collect_function(
                 function,
-                boxed_vars,
-                module_globals,
-                binding_types,
-                classes,
-                module_dispatch,
+                CallbackInputs {
+                    boxed_vars,
+                    module_globals,
+                    binding_types,
+                    classes,
+                    module_dispatch,
+                },
                 &mut out,
                 &mut conflicted,
             );
@@ -90,11 +98,13 @@ pub(crate) fn collect_array_callback_shapes(
             collect_region(
                 body,
                 params,
-                boxed_vars,
-                module_globals,
-                binding_types,
-                classes,
-                module_dispatch,
+                CallbackInputs {
+                    boxed_vars,
+                    module_globals,
+                    binding_types,
+                    classes,
+                    module_dispatch,
+                },
                 &mut out,
                 &mut conflicted,
             );
@@ -107,24 +117,38 @@ pub(crate) fn collect_array_callback_shapes(
     out
 }
 
+/// What the proof reads beside the body.
+#[derive(Clone, Copy)]
+pub(crate) struct CallbackInputs<'a> {
+    pub(crate) boxed_vars: &'a HashSet<u32>,
+    pub(crate) module_globals: &'a HashMap<u32, String>,
+    pub(crate) binding_types: &'a HashMap<u32, perry_hir::types::Type>,
+    pub(crate) classes: &'a HashMap<String, &'a Class>,
+    pub(crate) module_dispatch: &'a super::ModuleDispatchFacts,
+}
+
 fn collect_function(
     function: &perry_hir::Function,
-    boxed_vars: &HashSet<u32>,
-    module_globals: &HashMap<u32, String>,
-    binding_types: &HashMap<u32, perry_hir::types::Type>,
-    classes: &HashMap<String, &Class>,
-    module_dispatch: &super::ModuleDispatchFacts,
+    CallbackInputs {
+        boxed_vars,
+        module_globals,
+        binding_types,
+        classes,
+        module_dispatch,
+    }: CallbackInputs<'_>,
     out: &mut HashMap<u32, HashMap<u32, PtrShapeLocal>>,
     conflicted: &mut HashSet<u32>,
 ) {
     collect_region(
         &function.body,
         &function.params,
-        boxed_vars,
-        module_globals,
-        binding_types,
-        classes,
-        module_dispatch,
+        CallbackInputs {
+            boxed_vars,
+            module_globals,
+            binding_types,
+            classes,
+            module_dispatch,
+        },
         out,
         conflicted,
     );
@@ -133,11 +157,13 @@ fn collect_function(
 fn collect_region(
     stmts: &[Stmt],
     params: &[Param],
-    boxed_vars: &HashSet<u32>,
-    module_globals: &HashMap<u32, String>,
-    binding_types: &HashMap<u32, perry_hir::types::Type>,
-    classes: &HashMap<String, &Class>,
-    module_dispatch: &super::ModuleDispatchFacts,
+    CallbackInputs {
+        boxed_vars,
+        module_globals,
+        binding_types,
+        classes,
+        module_dispatch,
+    }: CallbackInputs<'_>,
     out: &mut HashMap<u32, HashMap<u32, PtrShapeLocal>>,
     conflicted: &mut HashSet<u32>,
 ) {

@@ -439,17 +439,17 @@ unsafe fn emit_cached_record_uncached(
         [const { std::mem::MaybeUninit::uninit() }; MAX_ELEMENTS];
     let mut used = 0;
     let (mut bytes, mut units) = (1u32 + (*prefix).bytes as u32, 1u32 + (*prefix).units as u32);
-    for i in 0..fields {
+    for (i, plan) in value_plan.iter_mut().enumerate().take(fields) {
         let bits = slot(obj.cast(), OBJECT_BYTES, i);
         let (vb, vu) = if let Some(value) = record_value_piece(bits) {
-            value_plan[i].write(Field::Scalar(value));
+            *plan = std::mem::MaybeUninit::new(Field::Scalar(value));
             value.lengths()
         } else {
             let (arr, len) = dense_array(bits)?;
             if used + len > MAX_ELEMENTS {
                 return None;
             }
-            value_plan[i].write(Field::Array { start: used, len });
+            *plan = std::mem::MaybeUninit::new(Field::Array { start: used, len });
             let (mut ab, mut au) = (2u32, 2u32);
             for j in 0..len {
                 let value =
@@ -488,7 +488,7 @@ unsafe fn emit_cached_record_uncached(
     );
     let value = input.with_const_ptr(|obj: *const crate::ObjectHeader| {
         let mut at = 0usize;
-        for i in 0..fields {
+        for (i, plan) in value_plan.iter().enumerate().take(fields) {
             let start = (*prefix).offsets[i] as usize;
             let end = (*prefix).offsets[i + 1] as usize;
             super::stringify_copy::copy_bytes(
@@ -498,7 +498,7 @@ unsafe fn emit_cached_record_uncached(
             );
             at += end - start;
             let bits = slot(obj.cast(), OBJECT_BYTES, i);
-            match value_plan[i].assume_init() {
+            match plan.assume_init() {
                 Field::Scalar(value) => at += emit_piece(value, bits, output.add(at)),
                 Field::Array { start, len } => {
                     let arr = (bits & POINTER_MASK) as *const crate::ArrayHeader;
@@ -547,17 +547,17 @@ unsafe fn emit_cached_record_memo(
         [const { std::mem::MaybeUninit::uninit() }; MAX_ELEMENTS];
     let mut used = 0;
     let (mut bytes, mut units) = (1u32 + (*prefix).bytes as u32, 1u32 + (*prefix).units as u32);
-    for i in 0..fields {
+    for (i, plan) in value_plan.iter_mut().enumerate().take(fields) {
         let bits = slot(obj.cast(), OBJECT_BYTES, i);
         let (vb, vu) = if let Some(value) = record_value_piece(bits) {
-            value_plan[i].write(Field::Scalar(value));
+            *plan = std::mem::MaybeUninit::new(Field::Scalar(value));
             value.lengths()
         } else {
             let (arr, len) = dense_array(bits)?;
             if used + len > MAX_ELEMENTS {
                 return None;
             }
-            value_plan[i].write(Field::Array { start: used, len });
+            *plan = std::mem::MaybeUninit::new(Field::Array { start: used, len });
             let (mut ab, mut au) = (2u32, 2u32);
             for j in 0..len {
                 let value =
@@ -598,7 +598,7 @@ unsafe fn emit_cached_record_memo(
     let value = input.with_const_ptr(|obj: *const crate::ObjectHeader| {
         let mut at = 0usize;
         let mut signature = (*prefix).shape.0 as u64 ^ fields as u64;
-        for i in 0..fields {
+        for (i, plan) in value_plan.iter().enumerate().take(fields) {
             let start = (*prefix).offsets[i] as usize;
             let end = (*prefix).offsets[i + 1] as usize;
             super::stringify_copy::copy_bytes(
@@ -611,7 +611,7 @@ unsafe fn emit_cached_record_memo(
             if repeated_candidate {
                 signature = repeated_signature_mix(signature, bits);
             }
-            match value_plan[i].assume_init() {
+            match plan.assume_init() {
                 Field::Scalar(value) => at += emit_piece(value, bits, output.add(at)),
                 Field::Array { start, len } => {
                     let arr = (bits & POINTER_MASK) as *const crate::ArrayHeader;

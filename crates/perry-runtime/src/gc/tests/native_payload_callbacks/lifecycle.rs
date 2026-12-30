@@ -346,7 +346,7 @@ fn l9_callback_throw_wins_over_deferred_close() {
         unsafe {
             np::call_from_native(value.get_nanbox_f64(), cb, value.get_nanbox_f64(), &[47.0])
         },
-        Err(())
+        Err(crate::native_payload::CallRefused)
     );
     assert_eq!(guard.finish(), Err(CallEnd::Threw(47.0)));
     assert_eq!(

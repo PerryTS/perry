@@ -4,6 +4,7 @@
 //! Pure mechanical move — match arm bodies are verbatim copies, called from
 //! `lower_expr`'s outer dispatch.
 
+use crate::expr::record_value::ValueRecord;
 use anyhow::{Result, anyhow};
 use perry_hir::Expr;
 
@@ -700,15 +701,17 @@ fn record_super_site(ctx: &mut FnCtx<'_>, method: &str, consumer: &str, why: &st
         None,
         consumer,
         &lowered,
-        None,
-        None,
-        None,
-        false,
-        false,
-        vec![
-            format!("super_method={method}"),
-            format!("super_lowering={why}"),
-        ],
+        ValueRecord {
+            bounds_state: None,
+            alias_state: None,
+            materialization_reason: None,
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                format!("super_method={method}"),
+                format!("super_lowering={why}"),
+            ],
+        },
     );
 }
 

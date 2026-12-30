@@ -30,7 +30,7 @@ fn headers(raw: &[f64]) -> (f64, bool) {
         return (copy, true);
     }
     let fresh = empty();
-    for line in raw.chunks_exact(2) {
+    for line in raw.as_chunks::<2>().0 {
         let name = read(line[0]).to_ascii_lowercase();
         let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
         crate::object::js_object_set_field_by_name(object(fresh), key, line[1]);
@@ -128,8 +128,8 @@ fn a_setter_on_object_prototype_ends_the_copies() {
         let lines = [text("Host"), text("a")];
         let copies = [(); 3].map(|()| headers(&lines).1);
         assert_eq!(copies, [false, false, true]);
-        let prototype = crate::object::OBJECT_INTRINSIC_PROTO_PTR
-            .load(std::sync::atomic::Ordering::Acquire) as i64;
+        let prototype =
+            crate::object::OBJECT_INTRINSIC_PROTO_PTR.load(std::sync::atomic::Ordering::Acquire);
         crate::object::own_override::as_builtin_definition(|| {
             let function = crate::object::js_get_global_this_builtin_value(b"Object".as_ptr(), 6);
             let prototype = crate::value::js_nanbox_pointer(prototype);

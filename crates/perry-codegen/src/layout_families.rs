@@ -952,16 +952,18 @@ fn own_keys(
         // lists it after them wherever it is declared, so its place is not
         // observable, and the named fields keep the slots they have without it.
         // Its definition runs no code of the program.
-        if f.origin.is_definition() && f.decorators.is_empty() && !fresh {
-            if let Some(symbol) = f.key_expr.as_ref().and_then(symbol_atom_spelling) {
-                defined_open &= f.init.as_ref().is_none_or(|e| inert(e, &BTreeSet::new()));
-                unobserved &= receiver_free_init(f);
-                let key = FamilyKey::Symbol(symbol);
-                if !symbols.iter().any(|(x, _)| *x == key) {
-                    symbols.push((key, unobserved));
-                }
-                continue;
+        if f.origin.is_definition()
+            && f.decorators.is_empty()
+            && !fresh
+            && let Some(symbol) = f.key_expr.as_ref().and_then(symbol_atom_spelling)
+        {
+            defined_open &= f.init.as_ref().is_none_or(|e| inert(e, &BTreeSet::new()));
+            unobserved &= receiver_free_init(f);
+            let key = FamilyKey::Symbol(symbol);
+            if !symbols.iter().any(|(x, _)| *x == key) {
+                symbols.push((key, unobserved));
             }
+            continue;
         }
         let plain = f.key_expr.is_none()
             && !f.is_private
@@ -1998,7 +2000,7 @@ pub fn compute_image_with_facts<'a>(
         }
         keep
     });
-    let variants: HashMap<u32, (u32, Vec<(f64, Vec<FamilyKey>)>)> = fams
+    let variants: colouring::CreationVariants = fams
         .iter_mut()
         .filter(|f| !f.variants.is_empty())
         .map(|f| {

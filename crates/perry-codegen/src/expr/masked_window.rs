@@ -9,6 +9,7 @@
 //! in-window element loads (`S[x & 1023]`, `S[256 + ((x >>> 16) & 0xff)]` —
 //! the bcryptjs Blowfish S-box shapes).
 
+use crate::expr::record_value::FactsRecord;
 use anyhow::Result;
 use perry_hir::Expr;
 
@@ -196,23 +197,25 @@ pub(crate) fn lower_masked_window_index_get(
         Some(arr_id),
         "packed_f64_masked_window_load",
         &lowered,
-        Some(BoundsState::Guarded {
-            guard_id: fact.guard_id.clone(),
-        }),
-        None,
-        Some(BufferAccessMode::CheckedNative),
-        None,
-        None,
-        None,
-        layout_facts,
-        Vec::new(),
-        false,
-        false,
-        vec![
-            "index_range=static_window_guarded".to_string(),
-            "length_range=guarded_i32".to_string(),
-            layout_note,
-        ],
+        FactsRecord {
+            bounds_state: Some(BoundsState::Guarded {
+                guard_id: fact.guard_id.clone(),
+            }),
+            alias_state: None,
+            access_mode: Some(BufferAccessMode::CheckedNative),
+            materialization_reason: None,
+            scalar_conversion: None,
+            buffer_access: None,
+            extra_consumed_facts: layout_facts,
+            extra_rejected_facts: Vec::new(),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                "index_range=static_window_guarded".to_string(),
+                "length_range=guarded_i32".to_string(),
+                layout_note,
+            ],
+        },
     );
     value
 }
@@ -350,28 +353,30 @@ pub(crate) fn lower_masked_window_index_set(
         Some(arr_id),
         "packed_f64_masked_window_store",
         &stored,
-        Some(BoundsState::Guarded {
-            guard_id: fact.guard_id.clone(),
-        }),
-        None,
-        Some(BufferAccessMode::CheckedNative),
-        None,
-        None,
-        None,
-        vec![raw_f64_layout_fact(
-            Some(arr_id),
-            "consumed",
-            &fact.guard_id,
-            None,
-        )],
-        Vec::new(),
-        false,
-        false,
-        vec![
-            "index_range=static_window_guarded".to_string(),
-            "rhs_numeric_guard=static_genuine_f64_proof".to_string(),
-            "storage_layout=raw_f64_numeric_slots".to_string(),
-        ],
+        FactsRecord {
+            bounds_state: Some(BoundsState::Guarded {
+                guard_id: fact.guard_id.clone(),
+            }),
+            alias_state: None,
+            access_mode: Some(BufferAccessMode::CheckedNative),
+            materialization_reason: None,
+            scalar_conversion: None,
+            buffer_access: None,
+            extra_consumed_facts: vec![raw_f64_layout_fact(
+                Some(arr_id),
+                "consumed",
+                &fact.guard_id,
+                None,
+            )],
+            extra_rejected_facts: Vec::new(),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                "index_range=static_window_guarded".to_string(),
+                "rhs_numeric_guard=static_genuine_f64_proof".to_string(),
+                "storage_layout=raw_f64_numeric_slots".to_string(),
+            ],
+        },
     );
 }
 
@@ -447,24 +452,26 @@ pub(crate) fn lower_masked_window_index_get_i32(
         Some(*arr_id),
         "packed_f64_masked_window_load_i32",
         &lowered,
-        Some(BoundsState::Guarded {
-            guard_id: fact.guard_id.clone(),
-        }),
-        None,
-        Some(BufferAccessMode::CheckedNative),
-        None,
-        None,
-        None,
-        layout_facts,
-        Vec::new(),
-        false,
-        false,
-        vec![
-            "index_range=static_window_guarded".to_string(),
-            "length_range=guarded_i32".to_string(),
-            layout_note,
-            materialization_note.to_string(),
-        ],
+        FactsRecord {
+            bounds_state: Some(BoundsState::Guarded {
+                guard_id: fact.guard_id.clone(),
+            }),
+            alias_state: None,
+            access_mode: Some(BufferAccessMode::CheckedNative),
+            materialization_reason: None,
+            scalar_conversion: None,
+            buffer_access: None,
+            extra_consumed_facts: layout_facts,
+            extra_rejected_facts: Vec::new(),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                "index_range=static_window_guarded".to_string(),
+                "length_range=guarded_i32".to_string(),
+                layout_note,
+                materialization_note.to_string(),
+            ],
+        },
     );
     Ok(Some(value))
 }

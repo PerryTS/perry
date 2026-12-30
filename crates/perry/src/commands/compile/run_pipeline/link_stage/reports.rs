@@ -13,7 +13,7 @@ pub(super) fn emit(
     ctx: &CompilationContext,
 ) -> Result<()> {
     if let Some(session) = &typed_feedback {
-        for decision in session.finish(args.typed_feedback_sites.as_deref())? {
+        for decision in session.finish(args.compiler.typed_feedback_sites.as_deref())? {
             eprintln!(
                 "[typed-feedback-replay] {} {} site {}: {}",
                 if decision.accepted {
@@ -38,7 +38,7 @@ pub(super) fn emit(
     // `--opt-report` (#6952). Drained once, after every module's codegen has
     // finished, and written to stderr so it never contaminates a `--format
     // json` stdout payload or a piped program output.
-    let entries = (opt_report_format.is_some() || args.emit_types.is_some())
+    let entries = (opt_report_format.is_some() || args.compiler.emit_types.is_some())
         .then(perry_codegen::opt_report::take_entries)
         .unwrap_or_default();
     if let Some(fmt) = opt_report_format {
@@ -48,7 +48,7 @@ pub(super) fn emit(
         };
         eprintln!("{rendered}");
     }
-    if let Some(dir) = &args.emit_types {
+    if let Some(dir) = &args.compiler.emit_types {
         let sources: HashMap<&str, &Path> = ctx
             .native_modules
             .iter()

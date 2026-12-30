@@ -1171,7 +1171,12 @@ pub(crate) fn event_emitter_method(
             }
             ret_prim(m, call, prim::NUM)
         }
-        "getMaxListeners" => ret_prim(m, call, prim::NUM),
+        "getMaxListeners" => {
+            if events_map {
+                program_events::program_events_max(m, origin, call);
+            }
+            ret_prim(m, call, prim::NUM)
+        }
         "listeners" | "rawListeners" | "eventNames" => {
             let arr = site_tmpl(m, call, "Array");
             let fa = m.field_any(arr);

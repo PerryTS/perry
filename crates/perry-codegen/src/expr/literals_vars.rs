@@ -1730,6 +1730,7 @@ pub(crate) fn bind_lowered_value_to_local(
         let g_ref = format!("@{}", global_name);
         // GC_STORE_AUDIT(ROOT): module global slot is registered as a mutable GC root.
         emit_root_nanbox_store_for_expr(ctx, v, &g_ref, value);
+        crate::codegen::global_transfer::emit_publish(ctx, id);
     }
     super::record_native_arena_owner_assignment(ctx, id, value);
     if ctx.receiver_descriptors.contains_buffer_view(id) {

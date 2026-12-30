@@ -257,7 +257,10 @@ pub(crate) unsafe fn next_collection_entry(
 }
 
 /// Dispatch `.next()` / `[Symbol.iterator]()` on a Map iterator object.
-pub unsafe fn dispatch_map_iterator_method(iter_obj: *mut ObjectHeader, method_name: &str) -> f64 {
+pub(crate) unsafe fn dispatch_map_iterator_method(
+    iter_obj: *mut ObjectHeader,
+    method_name: &str,
+) -> f64 {
     crate::collection_hook_slots::map_iterator_step()(
         iter_obj,
         method_name,
@@ -289,7 +292,10 @@ pub(crate) unsafe fn dispatch_map_iterator_method_emit(
 }
 
 /// Dispatch `.next()` / `[Symbol.iterator]()` on a Set iterator object.
-pub unsafe fn dispatch_set_iterator_method(iter_obj: *mut ObjectHeader, method_name: &str) -> f64 {
+pub(crate) unsafe fn dispatch_set_iterator_method(
+    iter_obj: *mut ObjectHeader,
+    method_name: &str,
+) -> f64 {
     crate::collection_hook_slots::set_iterator_step()(
         iter_obj,
         method_name,
@@ -431,7 +437,7 @@ pub(crate) unsafe fn dispatch_collection_iterator_step(
 
 /// Public result-object protocol; only native compiled steps may elide it.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_for_of_next(iter: f64) -> f64 {
+pub(crate) unsafe extern "C-unwind" fn js_for_of_next(iter: f64) -> f64 {
     let result = crate::object::js_native_call_method(
         iter,
         b"next".as_ptr() as *const i8,

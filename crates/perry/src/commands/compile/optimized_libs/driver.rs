@@ -222,12 +222,8 @@ pub(crate) fn build_optimized_libs(
             // adapters.
             if matches!(module_normalized, "http" | "https" | "http2") {
                 features.insert("external-http-server-pump");
-                // perry-ext-http depends on perry-ext-net, whose TLS client
-                // object calls back into perry-stdlib's main-thread
-                // preflight hook. Retain that provider even for plain HTTP:
-                // the static archive can pull the shared socket object before
-                // a TLS-specific API is used, and otherwise leaves
-                // `js_tls_client_preflight` undefined at link time.
+                // The sockets of https and http2 servers are TLSSockets, whose
+                // methods perry-stdlib dispatches.
                 features.insert("external-tls-server");
             }
             features.extend(

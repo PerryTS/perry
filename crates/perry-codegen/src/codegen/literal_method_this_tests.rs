@@ -6,6 +6,7 @@
 //! rooted `this` slot, and `this.field` nominates the literal's shape class for the
 //! guarded class-field path instead of the generic per-site IC.
 
+use crate::codegen::class_declarations::DeclaredCells;
 use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Class, ClassField, Expr, Function, Module, Param, Stmt};
@@ -513,9 +514,11 @@ fn even_memberless_layoutless_classes_get_compiler_role_descriptors() {
         &crate::strings::StringPool::new(),
         "empty_roles",
         &mut |_| panic!("a memberless class must not request a function body"),
-        &crate::layout_families::ProgramLayouts::default(),
-        &Default::default(),
-        &Default::default(),
+        DeclaredCells {
+            layouts: &crate::layout_families::ProgramLayouts::default(),
+            fresh: &Default::default(),
+            instance_cells: &Default::default(),
+        },
     );
     assert_eq!(
         records.len(),
@@ -560,9 +563,11 @@ fn member_names_do_not_alias_wtf8_diagnostic_spellings() {
         &pool,
         "utf8_names",
         &mut |_| panic!("getters request no function body"),
-        &crate::layout_families::ProgramLayouts::default(),
-        &Default::default(),
-        &Default::default(),
+        DeclaredCells {
+            layouts: &crate::layout_families::ProgramLayouts::default(),
+            fresh: &Default::default(),
+            instance_cells: &Default::default(),
+        },
     );
     let members = &records[0].globals[0];
     let plain = members.find("i32 200, i32 0, i8 1, i8 4, i16 -1");
@@ -608,9 +613,11 @@ fn equal_member_names_of_a_declaration_share_one_emitted_global() {
             &pool,
             prefix,
             &mut |s| format!("@{s}"),
-            &crate::layout_families::ProgramLayouts::default(),
-            &Default::default(),
-            &Default::default(),
+            DeclaredCells {
+                layouts: &crate::layout_families::ProgramLayouts::default(),
+                fresh: &Default::default(),
+                instance_cells: &Default::default(),
+            },
         );
         // `{ ptr members, i32 count, i32 birth_shape, i32 flags, ...`: the
         // initializer, past the struct type (whose tail may itself end in

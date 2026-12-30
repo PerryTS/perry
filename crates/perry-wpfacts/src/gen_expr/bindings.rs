@@ -1,6 +1,7 @@
 //! Local, global and `with` bindings.
 
 use crate::r#gen::{Fx, Gen};
+use crate::gen_expr::properties::stores::StoreOwner;
 use crate::model::*;
 use perry_hir::Expr;
 
@@ -188,8 +189,10 @@ impl<'a> Gen<'a> {
                     Key::Named(a),
                     v,
                     format!("with.{property}"),
-                    None,
-                    false,
+                    StoreOwner {
+                        owner: None,
+                        birth: false,
+                    },
                 );
                 if let perry_hir::WithSetFallback::Local(id) = fallback {
                     let l = self.local(mi, *id);

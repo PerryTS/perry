@@ -18,9 +18,9 @@ pub fn remote_build_and_launch(
     geisterhand_port: Option<u16>,
     format: OutputFormat,
 ) -> Result<()> {
-    use super::super::publish::{
-        auto_register_license, create_project_tarball_with_filters, load_config, save_config,
-    };
+    use super::super::hub_license::auto_register_license;
+    use super::super::saved_config::{load_config, save_config};
+    use super::super::tarball::create_project_tarball_with_filters;
     use crate::terminal_progress::ProgressBar;
     use perry_codec::base64::Engine;
     use perry_http_client::ws::Message;
@@ -206,12 +206,8 @@ pub fn remote_build_and_launch(
     let ws_url =
         if build_resp.ws_url.starts_with("ws://") || build_resp.ws_url.starts_with("wss://") {
             build_resp.ws_url.clone()
-        } else if server_url.starts_with("https://") {
-            format!(
-                "wss://{}{}",
-                &server_url["https://".len()..],
-                build_resp.ws_url
-            )
+        } else if let Some(rest) = server_url.strip_prefix("https://") {
+            format!("wss://{}{}", rest, build_resp.ws_url)
         } else {
             format!(
                 "ws://{}{}",
@@ -251,19 +247,11 @@ pub fn remote_build_and_launch(
     #[derive(Debug, Deserialize)]
     #[serde(tag = "type", rename_all = "snake_case")]
     enum ServerMsg {
-        JobCreated {
-            #[serde(default)]
-            // #854: part of the deserialized JobCreated wire shape; not read.
-            #[allow(dead_code)]
-            job_id: Option<String>,
-        },
+        JobCreated,
         QueueUpdate {
             position: usize,
         },
         Stage {
-            #[allow(dead_code)]
-            // field of the server's Stage message; deserialized and ignored
-            stage: String,
             message: String,
         },
         Log {
@@ -279,14 +267,7 @@ pub fn remote_build_and_launch(
             #[serde(default)]
             download_path: Option<String>,
         },
-        Published {
-            #[allow(dead_code)]
-            // field of the server's Published message; deserialized and ignored
-            platform: String,
-            #[allow(dead_code)]
-            // field of the server's Published message; deserialized and ignored
-            message: String,
-        },
+        Published,
         Error {
             message: String,
         },
@@ -325,29 +306,29 @@ pub fn remote_build_and_launch(
         };
 
         match server_msg {
-            ServerMsg::JobCreated { .. } => {
+            ServerMsg::JobCreated => {
                 if let Some(ref pb) = pb {
                     pb.set_message("Build started");
                 }
             }
-            ServerMsg::QueueUpdate { position, .. } => {
+            ServerMsg::QueueUpdate { position } => {
                 if let Some(ref pb) = pb {
                     pb.set_message(format!("Queue position: {position}"));
                 }
             }
-            ServerMsg::Stage { message, .. } => {
+            ServerMsg::Stage { message } => {
                 if let Some(ref pb) = pb {
                     pb.set_message(format!("▶️  {message}"));
                 }
             }
-            ServerMsg::Log { line, stream, .. } => {
+            ServerMsg::Log { line, stream } => {
                 if let Some(ref pb) = pb
                     && stream == "stderr"
                 {
                     pb.println(format!("    {}", style(&line).dim()));
                 }
             }
-            ServerMsg::Progress { percent, .. } => {
+            ServerMsg::Progress { percent } => {
                 if let Some(ref pb) = pb {
                     pb.set_position(percent as u64);
                 }
@@ -356,7 +337,6 @@ pub fn remote_build_and_launch(
                 artifact_name: name,
                 download_url: url,
                 download_path: path,
-                ..
             } => {
                 if let Some(ref pb) = pb {
                     pb.set_position(100);
@@ -368,11 +348,11 @@ pub fn remote_build_and_launch(
                 build_success = true;
                 break; // artifact ready, proceed to download
             }
-            ServerMsg::Published { .. } => {
+            ServerMsg::Published => {
                 build_success = true;
                 break;
             }
-            ServerMsg::Error { message, .. } => {
+            ServerMsg::Error { message } => {
                 if let Some(ref pb) = pb {
                     pb.abandon_with_message(format!("✗ {message}"));
                 }

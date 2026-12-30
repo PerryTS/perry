@@ -160,6 +160,8 @@ pub(crate) fn retire_events(agent: u64) {
 pub struct Http2SecureServer {
     pub handler: i64,
     pub tls_config: Option<Arc<perry_ext_net::ServerTls>>,
+    /// `options.SNICallback` and `options.ALPNCallback`, undefined for none.
+    pub tls_callbacks: [f64; 2],
     pub plaintext: bool,
     pub base: HttpServer,
     /// `options.settings`, merged over the defaults at construction because the
@@ -565,6 +567,17 @@ pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handl
             ..perry_ext_net::ServerOptions::read(opts.get())
         })
         .unwrap_or_else(|error| perry_ext_net::throw_option_error(error));
+        let tls_callbacks = [&b"SNICallback"[..], b"ALPNCallback"]
+            .map(|name| scope.root_nanbox(perry_ffi::runtime_get(opts.get(), name)));
+        if tls_config.asks_protocol()
+            && super::https_server::is_truthy(perry_ffi::runtime_get(opts.get(), b"ALPNProtocols"))
+        {
+            perry_ffi::throw_with_code(
+                "The ALPNCallback and ALPNProtocols TLS options are mutually exclusive",
+                "ERR_TLS_ALPN_CALLBACK_WITH_PROTOCOLS",
+                perry_ffi::ErrorKind::TypeError,
+            );
+        }
         let opts_f64 = opts.get();
 
         let (settings, allow_http1, resets) = turnloop_listen::server_options(opts_f64);
@@ -572,6 +585,7 @@ pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handl
         register_handle(Http2SecureServer {
             handler,
             tls_config: Some(tls_config),
+            tls_callbacks: tls_callbacks.map(|it| it.get()),
             plaintext: false,
             base: HttpServer::with_handler(handler),
             settings,
@@ -608,6 +622,7 @@ pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg:
         register_handle(Http2SecureServer {
             handler,
             tls_config: None,
+            tls_callbacks: [f64::from_bits(TAG_UNDEFINED); 2],
             plaintext: true,
             base: HttpServer::with_handler(handler),
             settings,

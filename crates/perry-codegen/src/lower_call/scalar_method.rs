@@ -1,5 +1,8 @@
 //! Scalar-replaced receiver method summaries.
 
+use crate::expr::record_value::AccessRecord;
+use crate::expr::record_value::FactsRecord;
+use crate::expr::write_barrier::SlotUpkeep;
 use anyhow::{Result, bail};
 use std::collections::HashMap;
 
@@ -311,11 +314,21 @@ fn scalar_method_consumed_facts(
     facts
 }
 
+/// The method and its receiver.
+#[derive(Clone, Copy)]
+pub(crate) struct ScalarReceiver<'a> {
+    pub(crate) receiver_id: u32,
+    pub(crate) class_name: &'a str,
+    pub(crate) property: &'a str,
+}
+
 fn lower_scalar_method_inline_body(
     ctx: &mut FnCtx<'_>,
-    receiver_id: u32,
-    class_name: &str,
-    property: &str,
+    ScalarReceiver {
+        receiver_id,
+        class_name,
+        property,
+    }: ScalarReceiver<'_>,
     method: &perry_hir::Function,
     arg_values: &[String],
     fact_detail: &'static str,
@@ -403,17 +416,25 @@ fn lower_scalar_method_inline_body(
         Some(receiver_id),
         "scalar_method_summary_inline",
         &lowered,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        scalar_method_consumed_facts(receiver_id, class_name, property, method, fact_detail),
-        Vec::new(),
-        false,
-        false,
-        notes,
+        FactsRecord {
+            bounds_state: None,
+            alias_state: None,
+            access_mode: None,
+            materialization_reason: None,
+            scalar_conversion: None,
+            buffer_access: None,
+            extra_consumed_facts: scalar_method_consumed_facts(
+                receiver_id,
+                class_name,
+                property,
+                method,
+                fact_detail,
+            ),
+            extra_rejected_facts: Vec::new(),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes,
+        },
     );
 
     Ok(result)
@@ -421,9 +442,11 @@ fn lower_scalar_method_inline_body(
 
 fn lower_scalar_method_int32_inline_body(
     ctx: &mut FnCtx<'_>,
-    receiver_id: u32,
-    class_name: &str,
-    property: &str,
+    ScalarReceiver {
+        receiver_id,
+        class_name,
+        property,
+    }: ScalarReceiver<'_>,
     method: &perry_hir::Function,
     arg_values: &[String],
     fact_detail: &'static str,
@@ -503,23 +526,25 @@ fn lower_scalar_method_int32_inline_body(
         Some(receiver_id),
         "scalar_method_summary_inline",
         &lowered,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        vec![scalar_method_summary_fact(
-            receiver_id,
-            class_name,
-            property,
-            "consumed",
-            fact_detail,
-        )],
-        Vec::new(),
-        false,
-        false,
-        notes,
+        FactsRecord {
+            bounds_state: None,
+            alias_state: None,
+            access_mode: None,
+            materialization_reason: None,
+            scalar_conversion: None,
+            buffer_access: None,
+            extra_consumed_facts: vec![scalar_method_summary_fact(
+                receiver_id,
+                class_name,
+                property,
+                "consumed",
+                fact_detail,
+            )],
+            extra_rejected_facts: Vec::new(),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes,
+        },
     );
 
     Ok(result)
@@ -550,27 +575,29 @@ fn record_scalar_method_materialized_fallback(
         Some(receiver_id),
         "scalar_method_summary_materialized_fallback",
         &lowered,
-        None,
-        None,
-        Some(BufferAccessMode::DynamicFallback),
-        Some(MaterializationReason::RuntimeApi),
-        None,
-        None,
-        Vec::new(),
-        vec![scalar_method_summary_fact(
-            receiver_id,
-            class_name,
-            property,
-            fallback_state,
-            match fallback_state {
-                "generic_arg" => "generic_argument",
-                "arg_guard_failed" => "guarded_numeric_args_fallback",
-                _ => fallback_state,
-            },
-        )],
-        false,
-        false,
-        notes,
+        FactsRecord {
+            bounds_state: None,
+            alias_state: None,
+            access_mode: Some(BufferAccessMode::DynamicFallback),
+            materialization_reason: Some(MaterializationReason::RuntimeApi),
+            scalar_conversion: None,
+            buffer_access: None,
+            extra_consumed_facts: Vec::new(),
+            extra_rejected_facts: vec![scalar_method_summary_fact(
+                receiver_id,
+                class_name,
+                property,
+                fallback_state,
+                match fallback_state {
+                    "generic_arg" => "generic_argument",
+                    "arg_guard_failed" => "guarded_numeric_args_fallback",
+                    _ => fallback_state,
+                },
+            )],
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes,
+        },
     );
 }
 
@@ -741,12 +768,14 @@ fn emit_materialized_scalar_receiver_direct_field_store(
             ctx.block(),
             &field_ptr,
             value,
-            obj_handle,
-            &field_idx_str,
-            false,
-            obj_handle,
-            &field_addr,
-            true,
+            SlotUpkeep {
+                layout_parent_bits: obj_handle,
+                slot_index: &field_idx_str,
+                layout_note_needed: false,
+                barrier_parent_bits: obj_handle,
+                slot_addr: &field_addr,
+                write_barrier_needed: true,
+            },
         );
         LoweredValue {
             semantic: SemanticKind::JsValue,
@@ -772,13 +801,15 @@ fn emit_materialized_scalar_receiver_direct_field_store(
         Some(receiver_id),
         "scalar_receiver_materialize.direct_field_store",
         &stored,
-        None,
-        None,
-        Some(BufferAccessMode::CheckedNative),
-        Some(MaterializationReason::RuntimeApi),
-        false,
-        false,
-        notes,
+        AccessRecord {
+            bounds_state: None,
+            alias_state: None,
+            access_mode: Some(BufferAccessMode::CheckedNative),
+            materialization_reason: Some(MaterializationReason::RuntimeApi),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes,
+        },
     );
     if is_raw_f64 {
         let mut barrier_notes = scalar_method_notes(class_name, "<materialize>");
@@ -793,13 +824,15 @@ fn emit_materialized_scalar_receiver_direct_field_store(
             Some(receiver_id),
             "write_barrier.elided_scalar_receiver_materialize_raw_f64",
             &stored,
-            None,
-            None,
-            None,
-            Some(MaterializationReason::RuntimeApi),
-            false,
-            false,
-            barrier_notes,
+            AccessRecord {
+                bounds_state: None,
+                alias_state: None,
+                access_mode: None,
+                materialization_reason: Some(MaterializationReason::RuntimeApi),
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: barrier_notes,
+            },
         );
     }
 }
@@ -916,9 +949,11 @@ fn lower_scalar_replaced_int32_method_call(
         }
         return lower_scalar_method_int32_inline_body(
             ctx,
-            receiver_id,
-            class_name,
-            property,
+            ScalarReceiver {
+                receiver_id,
+                class_name,
+                property,
+            },
             method,
             &raw_args,
             "exact_receiver_summary",
@@ -970,9 +1005,11 @@ fn lower_scalar_replaced_int32_method_call(
         .count();
     let fast_value = lower_scalar_method_int32_inline_body(
         ctx,
-        receiver_id,
-        class_name,
-        property,
+        ScalarReceiver {
+            receiver_id,
+            class_name,
+            property,
+        },
         method,
         &fast_args,
         "guarded_numeric_args_fast_path",
@@ -1136,9 +1173,11 @@ pub(super) fn try_lower_scalar_replaced_method_call(
         }
         return Ok(Some(lower_scalar_method_inline_body(
             ctx,
-            *receiver_id,
-            &class_name,
-            property,
+            ScalarReceiver {
+                receiver_id: *receiver_id,
+                class_name: &class_name,
+                property,
+            },
             &method,
             &lowered_args,
             "exact_receiver_summary",
@@ -1189,9 +1228,11 @@ pub(super) fn try_lower_scalar_replaced_method_call(
     };
     let fast_value = lower_scalar_method_inline_body(
         ctx,
-        *receiver_id,
-        &class_name,
-        property,
+        ScalarReceiver {
+            receiver_id: *receiver_id,
+            class_name: &class_name,
+            property,
+        },
         &method,
         &fast_args,
         "guarded_numeric_args_fast_path",

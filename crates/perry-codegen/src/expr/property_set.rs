@@ -24,6 +24,12 @@
 //! it is closed here by putting the receiver in an operand group rather than by
 //! a fourth hand-written guard.
 
+use crate::expr::named_accessor::AccessorMode;
+use crate::expr::put_value_store_ic::IcStoredValue;
+use crate::expr::record_value::AccessRecord;
+use crate::expr::record_value::FactsRecord;
+use crate::expr::record_value::ValueRecord;
+use crate::expr::write_barrier::TestedSlot;
 use anyhow::Result;
 use perry_hir::Expr;
 
@@ -402,15 +408,17 @@ fn lower_static_key_store(
                 ctx,
                 &obj_box,
                 property,
-                &val_double,
-                &val_bits,
-                // `undefined.x = 1` is a TypeError in BOTH modes. A nullish
-                // base fails the hit path's receiver test, and the miss entry's
-                // `[[Set]]` throws it (`js_put_value_set`: node's wording, and
-                // before `Throw` is consulted), so no guard is emitted here.
-                assignment_strict,
-                value_is_scalar,
-                matches!(object, Expr::This),
+                IcStoredValue {
+                    value_double: &val_double,
+                    value_bits: &val_bits,
+                    // `undefined.x = 1` is a TypeError in BOTH modes. A nullish
+                    // base fails the hit path's receiver test, and the miss entry's
+                    // `[[Set]]` throws it (`js_put_value_set`: node's wording, and
+                    // before `Throw` is consulted), so no guard is emitted here.
+                    strict: assignment_strict,
+                    value_is_scalar,
+                    this_receiver: matches!(object, Expr::This),
+                },
                 run.as_ref(),
                 super::layout_read::run_receiver(ctx, object),
             );
@@ -473,12 +481,14 @@ fn lower_value_for_dynamic_property_set(
         None,
         consumer,
         &lowered,
-        None,
-        None,
-        None,
-        false,
-        false,
-        vec![format!("boxed_at={boxed_at}")],
+        ValueRecord {
+            bounds_state: None,
+            alias_state: None,
+            materialization_reason: None,
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![format!("boxed_at={boxed_at}")],
+        },
     );
     Ok((value_double, value_bits))
 }
@@ -659,9 +669,11 @@ fn lower_store(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Res
                             &function,
                             &keys,
                             Some(&rhs),
-                            assignment_strict,
-                            contained,
-                            value_i32,
+                            AccessorMode {
+                                strict: assignment_strict,
+                                contained,
+                                value_i32,
+                            },
                         )?;
                         Ok(group.reread_emitted(ctx, saved))
                     })
@@ -852,16 +864,18 @@ fn lower_store(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Res
                     Some(*id),
                     "scalar_object_field_store",
                     &lowered_js,
-                    None,
-                    None,
-                    None,
-                    None,
-                    false,
-                    false,
-                    vec![
-                        format!("field={}", property),
-                        format!("raw_f64_field={}", raw_f64_field as u8),
-                    ],
+                    AccessRecord {
+                        bounds_state: None,
+                        alias_state: None,
+                        access_mode: None,
+                        materialization_reason: None,
+                        emitted_inbounds: false,
+                        emitted_noalias: false,
+                        notes: vec![
+                            format!("field={}", property),
+                            format!("raw_f64_field={}", raw_f64_field as u8),
+                        ],
+                    },
                 );
                 if numeric_store {
                     let lowered_f64 = LoweredValue::f64(val_double.clone());
@@ -870,13 +884,18 @@ fn lower_store(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Res
                         Some(*id),
                         "scalar_object_field_store.raw_f64",
                         &lowered_f64,
-                        None,
-                        None,
-                        None,
-                        None,
-                        false,
-                        false,
-                        vec![format!("field={}", property), "raw_f64_field=1".to_string()],
+                        AccessRecord {
+                            bounds_state: None,
+                            alias_state: None,
+                            access_mode: None,
+                            materialization_reason: None,
+                            emitted_inbounds: false,
+                            emitted_noalias: false,
+                            notes: vec![
+                                format!("field={}", property),
+                                "raw_f64_field=1".to_string(),
+                            ],
+                        },
                     );
                 }
                 return Ok(val_double);
@@ -928,16 +947,18 @@ fn lower_store(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Res
                     Some(*id),
                     "scalar_object_field_store.unobserved",
                     &lowered,
-                    None,
-                    None,
-                    None,
-                    None,
-                    false,
-                    false,
-                    vec![
-                        format!("field={}", property),
-                        "reason=field_never_read_no_scalar_slot".to_string(),
-                    ],
+                    AccessRecord {
+                        bounds_state: None,
+                        alias_state: None,
+                        access_mode: None,
+                        materialization_reason: None,
+                        emitted_inbounds: false,
+                        emitted_noalias: false,
+                        notes: vec![
+                            format!("field={}", property),
+                            "reason=field_never_read_no_scalar_slot".to_string(),
+                        ],
+                    },
                 );
                 return Ok(val_double);
             }
@@ -981,16 +1002,18 @@ fn lower_store(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Res
                         Some(target_id),
                         "scalar_object_field_store",
                         &lowered_js,
-                        None,
-                        None,
-                        None,
-                        None,
-                        false,
-                        false,
-                        vec![
-                            format!("field={}", property),
-                            format!("raw_f64_field={}", raw_f64_field as u8),
-                        ],
+                        AccessRecord {
+                            bounds_state: None,
+                            alias_state: None,
+                            access_mode: None,
+                            materialization_reason: None,
+                            emitted_inbounds: false,
+                            emitted_noalias: false,
+                            notes: vec![
+                                format!("field={}", property),
+                                format!("raw_f64_field={}", raw_f64_field as u8),
+                            ],
+                        },
                     );
                     if numeric_store {
                         let lowered_f64 = LoweredValue::f64(val_double.clone());
@@ -999,13 +1022,18 @@ fn lower_store(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Res
                             Some(target_id),
                             "scalar_object_field_store.raw_f64",
                             &lowered_f64,
-                            None,
-                            None,
-                            None,
-                            None,
-                            false,
-                            false,
-                            vec![format!("field={}", property), "raw_f64_field=1".to_string()],
+                            AccessRecord {
+                                bounds_state: None,
+                                alias_state: None,
+                                access_mode: None,
+                                materialization_reason: None,
+                                emitted_inbounds: false,
+                                emitted_noalias: false,
+                                notes: vec![
+                                    format!("field={}", property),
+                                    "raw_f64_field=1".to_string(),
+                                ],
+                            },
                         );
                     }
                 }
@@ -1028,9 +1056,11 @@ fn lower_store(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Res
                     object,
                     property,
                     value,
-                    &class_name,
-                    slot,
-                    raw,
+                    ProvenField {
+                        class_name: &class_name,
+                        field_index: slot,
+                        requires_raw_f64: raw,
+                    },
                     Some(&w),
                     assignment_strict,
                 );
@@ -1160,9 +1190,11 @@ fn lower_store(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Res
                             object,
                             property,
                             value,
-                            &class_name,
-                            field_index,
-                            requires_raw_f64,
+                            ProvenField {
+                                class_name: &class_name,
+                                field_index,
+                                requires_raw_f64,
+                            },
                             None,
                             assignment_strict,
                         );
@@ -1202,6 +1234,14 @@ fn lower_store(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Res
     }
 }
 
+/// The field the store is proven to hit.
+#[derive(Clone, Copy)]
+pub(crate) struct ProvenField<'a> {
+    pub(crate) class_name: &'a str,
+    pub(crate) field_index: u32,
+    pub(crate) requires_raw_f64: bool,
+}
+
 /// The guard-free class-field store of a receiver whose layout is proven:
 /// a `Ptr<Shape>` local (`wpf == None`) or a wpfacts zero-guard binding
 /// (`wpf`, whose kinds also decide the barrier, and whose contract witness
@@ -1211,9 +1251,11 @@ fn emit_proven_class_field_store(
     object: &Expr,
     property: &str,
     value: &Expr,
-    class_name: &str,
-    field_index: u32,
-    requires_raw_f64: bool,
+    ProvenField {
+        class_name,
+        field_index,
+        requires_raw_f64,
+    }: ProvenField<'_>,
     wpf: Option<&super::wpfacts_access::StoreProof>,
     strict: bool,
 ) -> Result<String> {
@@ -1423,10 +1465,12 @@ fn emit_proven_class_field_store(
                 ctx,
                 &field_ptr,
                 &val_double,
-                &obj_handle,
-                &obj_bits,
-                &field_addr,
-                field_set_barrier_needed,
+                TestedSlot {
+                    layout_parent_bits: &obj_handle,
+                    barrier_parent_bits: &obj_bits,
+                    slot_addr: &field_addr,
+                    write_barrier_needed: field_set_barrier_needed,
+                },
                 "class_field_set",
                 if super::helpers::expr_is_pool_atom_literal(value) {
                     super::StoredValue::HeapPointer
@@ -1455,37 +1499,39 @@ fn emit_proven_class_field_store(
                 "class_field_set.shape_proven_store"
             },
             &stored,
-            Some(BoundsState::Guarded {
-                guard_id: "ptr_shape_static_proof".to_string(),
-            }),
-            None,
-            Some(BufferAccessMode::CheckedNative),
-            None,
-            None,
-            None,
-            if requires_raw_f64 {
-                vec![raw_f64_layout_fact(
-                    None,
-                    "consumed",
-                    "ptr_shape_static_proof",
-                    None,
-                )]
-            } else {
-                Vec::new()
-            },
-            Vec::new(),
-            false,
-            false,
-            vec![
-                format!("class={}", class_name),
-                format!("field={}", property),
-                format!("field_index={}", field_idx_str),
-                match wpf {
-                    Some(w) => format!("receiver_proof=wpfacts:{}", w.proof.binding),
-                    None => "receiver_proof=ptr_shape_local".to_string(),
+            FactsRecord {
+                bounds_state: Some(BoundsState::Guarded {
+                    guard_id: "ptr_shape_static_proof".to_string(),
+                }),
+                alias_state: None,
+                access_mode: Some(BufferAccessMode::CheckedNative),
+                materialization_reason: None,
+                scalar_conversion: None,
+                buffer_access: None,
+                extra_consumed_facts: if requires_raw_f64 {
+                    vec![raw_f64_layout_fact(
+                        None,
+                        "consumed",
+                        "ptr_shape_static_proof",
+                        None,
+                    )]
+                } else {
+                    Vec::new()
                 },
-                format!("field_layout_raw_f64={}", requires_raw_f64),
-            ],
+                extra_rejected_facts: Vec::new(),
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec![
+                    format!("class={}", class_name),
+                    format!("field={}", property),
+                    format!("field_index={}", field_idx_str),
+                    match wpf {
+                        Some(w) => format!("receiver_proof=wpfacts:{}", w.proof.binding),
+                        None => "receiver_proof=ptr_shape_local".to_string(),
+                    },
+                    format!("field_layout_raw_f64={}", requires_raw_f64),
+                ],
+            },
         );
         if let Some(w) = wpf {
             super::wpfacts_access::emit_witness(

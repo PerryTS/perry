@@ -234,6 +234,9 @@ struct Entries {
     calls: Vec<CallId>,
 }
 
+/// Key, field node, writers, generation prims, generation tokens.
+type OwnField = (Key, NodeId, Vec<NodeId>, u16, Vec<Tok>);
+
 /// A literal a body births at generation: its template token, the body's
 /// nodes holding it, and its own field nodes with what generation wrote
 /// into them directly.
@@ -242,7 +245,7 @@ struct Birth {
     tm: TmplId,
     holders: Vec<NodeId>,
     /// (key, field node, writers, generation prims, generation tokens).
-    fields: Vec<(Key, NodeId, Vec<NodeId>, u16, Vec<Tok>)>,
+    fields: Vec<OwnField>,
     own: Vec<NodeId>,
     /// The birth rules naming the template token (`cons_toks`:
     /// the view whose [[ViewedArrayBuffer]] a constructor argument gives,
@@ -471,7 +474,7 @@ fn literal_births(m: &Model, cand: &[bool]) -> FxHashMap<FnIdx, Vec<Birth>> {
             binds || cs.iter().all(|c| cache(n, c))
         };
         let mut ok = own.iter().all(|&n| own_cons(n));
-        let mut fields: Vec<(Key, NodeId, Vec<NodeId>, u16, Vec<Tok>)> = Vec::new();
+        let mut fields: Vec<OwnField> = Vec::new();
         let mut fl = fields_of.get(&t).cloned().unwrap_or_default();
         fl.sort_unstable_by_key(|x| x.1);
         for (k, n) in fl {
@@ -754,19 +757,32 @@ fn results_in_own_closure(
     false
 }
 
+/// The function whose region grows, and what the walk may read.
+struct GrowIn<'a> {
+    lex: &'a Lex,
+    f: FnIdx,
+    capt: &'a FxHashMap<FnIdx, Vec<NodeId>>,
+    cvs: &'a FxHashMap<FnIdx, Vec<NodeId>>,
+    all: &'a FxHashMap<NodeId, FnIdx>,
+    keyed: &'a FxHashSet<FnIdx>,
+    pinned: &'a FxHashSet<NodeId>,
+}
+
 /// One function's slice from `roots`: grown by the closure values of its
 /// children with an outer term in it, and (`bare`, rule R-FN-BIRTH) of every
 /// child, and by KEYBIRTH roots, until none is new.
 fn grow(
     m: &Model,
     ix: &Index,
-    lex: &Lex,
-    f: FnIdx,
-    capt: &FxHashMap<FnIdx, Vec<NodeId>>,
-    cvs: &FxHashMap<FnIdx, Vec<NodeId>>,
-    all: &FxHashMap<NodeId, FnIdx>,
-    keyed: &FxHashSet<FnIdx>,
-    pinned: &FxHashSet<NodeId>,
+    GrowIn {
+        lex,
+        f,
+        capt,
+        cvs,
+        all,
+        keyed,
+        pinned,
+    }: GrowIn<'_>,
     through: &[NodeId],
     mut roots: Vec<NodeId>,
     bare: bool,
@@ -816,15 +832,26 @@ fn grow(
     }
 }
 
+/// The candidates and what is known of them.
+struct PlanIn<'a> {
+    cand: &'a [bool],
+    cvs: &'a FxHashMap<FnIdx, Vec<NodeId>>,
+    caps: &'a [(NodeId, Vec<FnIdx>)],
+    births: &'a FxHashMap<FnIdx, Vec<Birth>>,
+    pinned: &'a FxHashSet<NodeId>,
+}
+
 fn plan(
     m: &Model,
     ix: &Index,
     lex: &Lex,
-    cand: &[bool],
-    cvs: &FxHashMap<FnIdx, Vec<NodeId>>,
-    caps: &[(NodeId, Vec<FnIdx>)],
-    births: &FxHashMap<FnIdx, Vec<Birth>>,
-    pinned: &FxHashSet<NodeId>,
+    PlanIn {
+        cand,
+        cvs,
+        caps,
+        births,
+        pinned,
+    }: PlanIn<'_>,
 ) -> Plan {
     // Captured nodes each function carries (its own captures and those of
     // closures nested in it), owned by an enclosing function.
@@ -959,13 +986,15 @@ fn plan(
         let d = grow(
             m,
             ix,
-            lex,
-            f,
-            &capt,
-            cvs,
-            &all_dof,
-            &keyed,
-            pinned,
+            GrowIn {
+                lex,
+                f,
+                capt: &capt,
+                cvs,
+                all: &all_dof,
+                keyed: &keyed,
+                pinned,
+            },
             &through,
             roots,
             !m.fnbirth_off,
@@ -998,13 +1027,15 @@ fn plan(
                 grow(
                     m,
                     ix,
-                    lex,
-                    f,
-                    &capt,
-                    cvs,
-                    &all_nb,
-                    &keyed,
-                    pinned,
+                    GrowIn {
+                        lex,
+                        f,
+                        capt: &capt,
+                        cvs,
+                        all: &all_nb,
+                        keyed: &keyed,
+                        pinned,
+                    },
                     &through_nb,
                     roots0,
                     false,
@@ -1311,7 +1342,18 @@ pub(super) fn build_summaries(m: &mut Model) -> FxHashSet<NodeId> {
     let mut rounds = 0;
     let pl = loop {
         rounds += 1;
-        let pl = plan(m, &ix, &lex, &cand, &cvs, &caps, &births, &pinned);
+        let pl = plan(
+            m,
+            &ix,
+            &lex,
+            PlanIn {
+                cand: &cand,
+                cvs: &cvs,
+                caps: &caps,
+                births: &births,
+                pinned: &pinned,
+            },
+        );
         let mut add = Vec::new();
         for (x, chain) in &caps {
             if pinned.contains(x) || !pl.dof.contains_key(x) {
@@ -1764,9 +1806,7 @@ fn keyed_param(
     };
     // `skip`: the cons that writes `p` (the `arguments[j]` read), else MAX.
     let only_keyed = |p: NodeId, skip: usize| -> Option<(Vec<NodeId>, Vec<bool>)> {
-        let Some((k, gated)) = copies_of(p) else {
-            return None;
-        };
+        let (k, gated) = copies_of(p)?;
         if s.seeds.iter().any(|(sl, ..)| k.contains(&(SLOT | *sl)))
             || s.closures.iter().any(|(sl, _, terms, _)| {
                 k.contains(&(SLOT | *sl)) || terms.iter().any(|t| k.contains(t))

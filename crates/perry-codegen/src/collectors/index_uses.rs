@@ -83,10 +83,8 @@ pub fn absorb_writes_into_index_used(stmts: &[perry_hir::Stmt], out: &mut HashSe
             }
             Stmt::Let { init: None, .. } => {}
             Stmt::Expr(e) | Stmt::Throw(e) => absorb_writes_in_expr(e, out),
-            Stmt::Return(opt, _) => {
-                if let Some(e) = opt {
-                    absorb_writes_in_expr(e, out);
-                }
+            Stmt::Return(Some(e), _) => {
+                absorb_writes_in_expr(e, out);
             }
             Stmt::If {
                 condition,
@@ -245,15 +243,11 @@ fn walk_index_uses_in_stmts(stmts: &[perry_hir::Stmt], out: &mut IndexUses<'_>) 
     for s in stmts {
         match s {
             Stmt::Expr(e) | Stmt::Throw(e) => walk_index_uses_in_expr(e, out),
-            Stmt::Return(opt, _) => {
-                if let Some(e) = opt {
-                    walk_index_uses_in_expr(e, out);
-                }
+            Stmt::Return(Some(e), _) => {
+                walk_index_uses_in_expr(e, out);
             }
-            Stmt::Let { init, .. } => {
-                if let Some(e) = init {
-                    walk_index_uses_in_expr(e, out);
-                }
+            Stmt::Let { init: Some(e), .. } => {
+                walk_index_uses_in_expr(e, out);
             }
             Stmt::If {
                 condition,

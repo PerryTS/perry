@@ -28,6 +28,7 @@ fn node_pty_spawn_echo_resize_exit() {
     // the shell's actual output can.
     let out = compile_and_run(
         dir.path(),
+        &[],
         r#"
 import { spawn } from "node-pty";
 
@@ -82,6 +83,7 @@ fn lydell_alias_kill_sigterm_reports_signal() {
     // signal would never terminate it.
     let out = compile_and_run(
         dir.path(),
+        &[],
         r#"
 import * as pty from "@lydell/node-pty";
 
@@ -111,6 +113,7 @@ fn dynamic_import_node_pty_namespace_spawn() {
     let dir = tempfile::tempdir().expect("tempdir");
     let out = compile_and_run(
         dir.path(),
+        &[],
         r#"
 async function main() {
   const nodePty = await import("node-pty");

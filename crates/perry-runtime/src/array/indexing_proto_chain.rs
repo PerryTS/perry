@@ -118,20 +118,15 @@ pub(crate) enum ArrayCustomProto {
 /// `__proto__` / `Reflect.setPrototypeOf` recorded for `arr`. `None` when the
 /// array still carries the default `Array.prototype` chain.
 pub(crate) unsafe fn array_custom_prototype(arr: *const ArrayHeader) -> Option<ArrayCustomProto> {
-    let bits =
-        crate::object::prototype_chain::object_static_prototype(arr as usize).or_else(|| {
-            #[cfg(feature = "native-host-objects")]
-            {
-                crate::object::global_this::host_core_intrinsics::default_prototype_for_owner(
-                    arr as usize,
-                    2,
-                )
-            }
-            #[cfg(not(feature = "native-host-objects"))]
-            {
-                None
-            }
-        })?;
+    let bits = crate::object::prototype_chain::object_static_prototype(arr as usize);
+    #[cfg(feature = "native-host-objects")]
+    let bits = bits.or_else(|| {
+        crate::object::global_this::host_core_intrinsics::default_prototype_for_owner(
+            arr as usize,
+            2,
+        )
+    });
+    let bits = bits?;
     if bits == crate::value::TAG_NULL {
         return Some(ArrayCustomProto::Null);
     }
@@ -191,7 +186,7 @@ unsafe fn array_custom_array_prototype_from_bits(
     // the forwarding pointer's low 32 bits as a garbage `length`, making
     // inherited-index reads silently miss (nondeterministic copyWithin output).
     let resolved = clean_arr_ptr(raw as *const ArrayHeader);
-    if resolved.is_null() || resolved as usize == arr as usize {
+    if resolved.is_null() || std::ptr::eq(resolved, arr) {
         return None;
     }
     let hdr = (resolved as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;

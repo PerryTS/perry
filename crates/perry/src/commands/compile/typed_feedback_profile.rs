@@ -22,13 +22,16 @@ pub(super) fn is_non_llvm_target(target: Option<&str>) -> bool {
 }
 
 pub(super) fn prepare(args: &CompileArgs) -> Result<Option<Session>> {
-    if args.typed_feedback_profile.is_none() && args.typed_feedback_sites.is_none() {
+    if args.compiler.typed_feedback_profile.is_none()
+        && args.compiler.typed_feedback_sites.is_none()
+    {
         return Ok(None);
     }
     if is_non_llvm_target(args.target.as_deref()) {
         anyhow::bail!("typed-feedback capture/replay requires a native LLVM target");
     }
     let profile = args
+        .compiler
         .typed_feedback_profile
         .as_deref()
         .map(Session::read_profile)
