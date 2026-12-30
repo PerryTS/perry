@@ -1,6 +1,4 @@
-use super::super::heap_budget::{
-    gc_trigger_absolute_ceiling_bytes, gc_trigger_headroom_floor_bytes,
-};
+use super::super::heap_budget::gc_trigger_headroom_floor_bytes;
 use super::super::*;
 use super::support::*;
 
@@ -21,18 +19,6 @@ fn make_arena_pressure(trigger_guard: &GcTriggerThresholdTestGuard, live_bytes: 
         let _ = young_leaf();
     }
     trigger_guard.make_arena_trigger_due();
-}
-
-fn complete_host_safepoint_cycle() -> JsGcStepResult {
-    for _ in 0..500_000 {
-        let result = gc_runtime_safepoint();
-        match result.status {
-            JS_GC_STEP_STATUS_ACTIVE => continue,
-            JS_GC_STEP_STATUS_COMPLETED => return result,
-            other => panic!("host safepoint cycle stopped before completion: status {other}"),
-        }
-    }
-    panic!("host safepoint cycle did not complete within step limit");
 }
 
 struct SuppressGcGuard;
@@ -130,107 +116,6 @@ fn unsafe_suppressed_and_root_locked_safepoints_skip_without_collecting() {
 }
 
 // ── #11736: the re-arm point must not depend on which collector ran ─────────
-
-/// Which collector discharges the arena trigger in the parity fixture.
-#[derive(Clone, Copy, Debug)]
-enum Discharge {
-    /// Host safepoints drive a budgeted, non-moving minor to completion.
-    Budgeted,
-    /// The precise safepoint runs a copying (moving) minor.
-    Moving,
-}
-
-/// What a discharge leaves behind for the pacer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Rearm {
-    arena_total: usize,
-    next_trigger: usize,
-    step: usize,
-}
-
-/// Allocate unrooted garbage until the arena has grown by `blocks` blocks.
-fn grow_eden_with_garbage(blocks: usize) {
-    let target = crate::arena::arena_total_bytes() + blocks * crate::arena::BLOCK_SIZE;
-    while crate::arena::arena_total_bytes() < target {
-        let _ = young_leaf();
-    }
-}
-
-/// Bytes of Eden that are mapped (tombstoned slots excluded).
-fn eden_mapped_bytes() -> usize {
-    crate::arena::ARENA.with(|arena| unsafe {
-        (*arena.get())
-            .blocks
-            .iter()
-            .filter(|block| !block.data.is_null())
-            .map(|block| block.size)
-            .sum()
-    })
-}
-
-/// Allocate unrooted garbage until the young generation holds `bytes`.
-fn fill_young_with_garbage(bytes: usize) {
-    while crate::arena::copying_from_space_in_use_bytes() < bytes {
-        let _ = young_leaf();
-    }
-}
-
-fn run_moving_minor(trigger_guard: &GcTriggerThresholdTestGuard) {
-    trigger_guard.make_arena_trigger_due();
-    let collections = gc_collection_count();
-    let copying = super::super::instruments::copying_minor_cycles();
-    assert!(super::super::gc_safepoint_moving_minor());
-    // ★ Live subject: a moving minor really ran.
-    assert_eq!(gc_collection_count(), collections + 1);
-    assert!(super::super::instruments::copying_minor_cycles() > copying);
-}
-
-/// The TypeScript sequence from #11736, on a fresh thread: Eden holds blocks
-/// that a non-moving collection has already found empty once, the whole-arena
-/// trigger goes due without the mutator touching them, and `discharge` takes it.
-fn rearm_after_idle_eden(discharge: Discharge) -> (Rearm, usize) {
-    std::thread::spawn(move || {
-        let _guard = CopyingNurseryTestGuard::new(1);
-        let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        reset_old_reclaim_pressure();
-
-        // Ten blocks of garbage, then a non-moving minor: it resets the dead
-        // blocks outside its keep window and counts each of them idle once.
-        grow_eden_with_garbage(10);
-        trigger_guard.make_arena_trigger_due();
-        let _ = {
-            let _legacy = policy::force_legacy_gc_pacing();
-            complete_host_safepoint_cycle()
-        };
-        let before = crate::arena::arena_total_bytes();
-
-        // A small heap re-arms at the absolute ceiling whatever its total, which
-        // would hide the very difference this measures. The floor step keeps
-        // the re-arm at `total + step`, where the total shows.
-        GC_STEP_BYTES.with(|s| s.set(gc_trigger_headroom_floor_bytes()));
-        trigger_guard.make_arena_trigger_due();
-        // ★ Live subject: the trigger is due, and nothing in Eden was touched.
-        assert!(before >= super::super::policy::next_arena_trigger_base());
-        let collections = gc_collection_count();
-        match discharge {
-            Discharge::Budgeted => {
-                let _legacy = policy::force_legacy_gc_pacing();
-                let completed = complete_host_safepoint_cycle();
-                assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
-                assert_eq!(gc_collection_count(), collections + 1);
-            }
-            Discharge::Moving => run_moving_minor(&trigger_guard),
-        }
-        let rearm = Rearm {
-            arena_total: crate::arena::arena_total_bytes(),
-            next_trigger: GC_NEXT_TRIGGER_BYTES.with(|t| t.get()),
-            step: GC_STEP_BYTES.with(|s| s.get()),
-        };
-        (rearm, before)
-    })
-    .join()
-    .unwrap()
-}
 
 /// A rooted young string, garbage around it, and a nursery cap that is due.
 fn young_pressure() -> usize {

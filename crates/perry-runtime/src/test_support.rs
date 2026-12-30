@@ -147,11 +147,6 @@ static TEST_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 /// runs.
 pub(crate) const TEST_INVOKE: &str = "__RUST_TEST_INVOKE";
 
-/// The exit code of a per-test process whose test passed (libtest's `TR_OK`;
-/// `library/test/src/test_result.rs`). Not 0: libtest's runner reads 0 as a
-/// test that exited without reporting.
-pub(crate) const TEST_PASSED: i32 = 50;
-
 extern "C" fn capture_test_name() {
     if let Some(name) = std::env::var_os(TEST_INVOKE) {
         let _ = TEST_NAME.set(name.to_string_lossy().into_owned());
@@ -181,7 +176,7 @@ pub(crate) fn current_test_name() -> &'static str {
 
 /// A command that runs the test `name` alone in a fresh process, exactly as
 /// libtest does: on that process's main thread, output not captured, exit
-/// [`TEST_PASSED`] on a pass and SIGABRT on a panic. The caller adds its own
+/// 50 on a pass (libtest's `TR_OK`) and SIGABRT on a panic. The caller adds its own
 /// env markers.
 pub(crate) fn test_process(name: &str) -> std::process::Command {
     let mut command =
@@ -193,11 +188,6 @@ pub(crate) fn test_process(name: &str) -> std::process::Command {
 /// [`test_process`] for the test this process runs.
 pub(crate) fn this_test_process() -> std::process::Command {
     test_process(current_test_name())
-}
-
-/// Did `status` end the way a passing test process ends ([`TEST_PASSED`])?
-pub(crate) fn passed(status: std::process::ExitStatus) -> bool {
-    status.code() == Some(TEST_PASSED)
 }
 
 /// Did `status` end the way a panicking test process ends (`process::abort`)?

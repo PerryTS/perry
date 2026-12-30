@@ -11,7 +11,6 @@
 //! a root (the creating frame's root record), and the closure value held by
 //! another root (the callee's argument).
 
-use super::super::root_words::frame_root_sabotage;
 use super::super::*;
 use super::support::*;
 

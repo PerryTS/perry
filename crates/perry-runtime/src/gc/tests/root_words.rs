@@ -23,26 +23,6 @@ fn reset_old_reclaim_pressure() {
     GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
 }
 
-/// Every bit pattern a mutable root slot can plausibly hold, over a single
-/// target address. `expect_reference` is what BOTH the mark path and the
-/// rewrite path must decide.
-fn root_word_probes(addr: usize) -> Vec<(&'static str, u64, bool)> {
-    vec![
-        ("nan-boxed pointer", POINTER_TAG | addr as u64, true),
-        ("nan-boxed string", STRING_TAG | addr as u64, true),
-        ("nan-boxed bigint", BIGINT_TAG | addr as u64, true),
-        // #6910: the form both the rewrite path and the mark path accept. Unboxed pointer reps
-        // (`internals/representation.md` §13) store this.
-        ("bare address", addr as u64, true),
-        ("undefined", crate::value::TAG_UNDEFINED, false),
-        ("null", crate::value::TAG_NULL, false),
-        ("int32 42", crate::value::INTERNAL_WORD_TAG | 42, false),
-        ("double 3.5", 3.5f64.to_bits(), false),
-        ("double -1.0", (-1.0f64).to_bits(), false),
-        ("zero", 0, false),
-    ]
-}
-
 /// Which mutable-root registry to stage the probe word in. Both kinds are
 /// walked by the same mark and rewrite passes and must behave identically.
 #[derive(Clone, Copy)]
@@ -75,26 +55,6 @@ fn with_staged_slot<R>(kind: ProbeSlot, bits: u64, walk: impl FnOnce() -> R) -> 
     reset_shadow_stack();
     reset_global_roots();
     out
-}
-
-/// Did the REAL root-marking walk mark `target` when the slot held `bits`?
-fn root_walk_marks(
-    kind: ProbeSlot,
-    bits: u64,
-    target: usize,
-    valid_ptrs: &ValidPointerSet,
-) -> bool {
-    unsafe {
-        let header = header_from_user_ptr(target as *const u8);
-        crate::gc::mark_state::clear_marked(header);
-        let (_, _) = with_staged_slot(kind, bits, || {
-            mark_mutable_root_slots(valid_ptrs, None, None);
-        });
-        let marked = crate::gc::mark_state::is_marked(header);
-        crate::gc::mark_state::clear_marked(header);
-        clear_mark_seeds();
-        marked
-    }
 }
 
 /// The end-to-end regression: a nursery/malloc object whose ONLY reference is

@@ -522,10 +522,7 @@ pub(crate) mod sabotage {
 
     pub(crate) const BARRIER: u8 = 1 << 0;
     pub(crate) const ROOTS: u8 = 1 << 1;
-    pub(crate) const COPY: u8 = 1 << 2;
-    pub(crate) const REWRITE: u8 = 1 << 3;
     pub(crate) const RECONSTRUCT: u8 = 1 << 4;
-    pub(crate) const FORWARD: u8 = 1 << 5;
     /// The full trace's shape selection: no cell is visited for its shape.
     pub(crate) const DYNAMIC: u8 = 1 << 6;
     /// The weak target rule (`weakref::weak_target_is_immortal`): back to

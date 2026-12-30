@@ -84,44 +84,6 @@ fn freeing_a_malloc_object_advances_the_heap_generation() {
     assert_advanced(HeapChangeKind::Sweep, generation, kind);
 }
 
-struct ResetGcTestState;
-
-impl Drop for ResetGcTestState {
-    fn drop(&mut self) {
-        reset_shadow_stack();
-        reset_global_roots();
-        reset_remembered_set();
-        clear_marks();
-        clear_mark_seeds();
-        CONS_PINNED.with(|s| s.borrow_mut().clear());
-    }
-}
-
-macro_rules! evacuation_setup {
-    () => {
-        let _reset = ResetGcTestState;
-        let _scan = ConservativeScanDisabledGuard::new();
-        let _isolation = copying_nursery_isolation_lock();
-        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _barrier_guard = GeneratedWriteBarrierTestGuard::active();
-        reset_shadow_stack();
-        reset_global_roots();
-        reset_remembered_set();
-        clear_marks();
-        clear_mark_seeds();
-        CONS_PINNED.with(|s| s.borrow_mut().clear());
-    };
-}
-
-/// Restores the pinned scan mode a test lifted to engage a valve's guard.
-struct RestoreScanOverride(Option<roots::ConservativeStackScanMode>);
-
-impl Drop for RestoreScanOverride {
-    fn drop(&mut self) {
-        roots::set_conservative_stack_scan_override(self.0);
-    }
-}
-
 #[test]
 fn a_moving_realloc_advances_the_heap_generation() {
     let _isolation = copying_nursery_isolation_lock();

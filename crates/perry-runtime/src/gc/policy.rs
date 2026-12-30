@@ -26,9 +26,8 @@ pub use budgeted::{
 };
 #[cfg(test)]
 pub(in crate::gc) use budgeted::{
-    budgeted_test, test_assist_step, test_automatic_work_units_ceiling, test_charge_pacer,
-    test_full_reading_parts, test_mature_reading, test_open_escalated_full, test_open_full_assists,
-    test_open_full_goal, test_open_full_pacer, test_open_full_remaining,
+    budgeted_test, test_assist_step, test_full_reading_parts, test_mature_reading,
+    test_open_escalated_full, test_open_full_goal, test_open_full_pacer,
     test_open_old_full_at_safepoint, test_set_full_bytes_per_work_unit,
 };
 pub(crate) use budgeted::{
@@ -1095,19 +1094,6 @@ fn open_cycle_assist() {
     let _ =
         gc_mutator_assist_step_work_units_inner_with_progress(units, GcProgressKind::MutatorAssist);
     probe.end(units, super::diag_sites::ChargeKind::Assist);
-}
-
-/// R-ASSIST-QUANTUM: the nursery bump crossed the open full's quantum
-/// (`open_full_assist_quantum`) with room left in its block. The allocation
-/// pays the full as `gc_check_trigger` pays it at a block refill: the limit
-/// ask, then one slice of at most the ceiling `C`. Nothing else
-/// (no minor, no trigger evaluation): the block still has room.
-#[cold]
-#[inline(never)]
-pub(crate) fn gc_assist_quantum_trip() {
-    if gc_budgeted_full_cycle_active() && allocation_point_may_collect() {
-        open_cycle_assist();
-    }
 }
 
 /// Debt-proportional assist pacing (#6180 Stage 2, measured 2026-07-10).

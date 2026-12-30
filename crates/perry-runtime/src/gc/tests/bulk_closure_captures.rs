@@ -85,7 +85,7 @@ fn large_malloc_bulk_boxed_birth_preserves_young_captures() {
     }
     assert!(malloc_user_ptr_tracked(closure as *mut u8));
     js_shadow_slot_set(0, ptr_bits(closure as usize));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
     let current = (crate::closure::js_closure_get_capture_bits(closure, 0) & POINTER_MASK)
         as *mut crate::r#box::Box;
     assert!(
@@ -123,7 +123,7 @@ fn old_arena_bulk_capture_install_remembers_young_box() {
         "old birth must remember the young box"
     );
     js_shadow_slot_set(0, ptr_bits(closure as usize));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
     let current = (crate::closure::js_closure_get_capture_bits(closure, 0) & POINTER_MASK)
         as *mut crate::r#box::Box;
     assert!(
@@ -237,7 +237,7 @@ fn birth_survives_collection_inside_allocation(small: bool) {
     );
     let scope = RuntimeHandleScope::new();
     let second_root = scope.root_raw_mut_ptr(second);
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
     let first = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::closure::ClosureHeader;
     let second = second_root.get_raw_mut_ptr::<crate::closure::ClosureHeader>();
     let first_cell = (crate::closure::js_closure_get_capture_bits(first, 0) & POINTER_MASK)
@@ -319,7 +319,7 @@ fn own_slots_after_captures_are_traced_and_rewritten_by_a_moving_minor() {
         crate::closure::rebuild_closure_layout_and_barriers(closure, 3);
     }
     js_shadow_slot_set(0, ptr_bits(closure as usize));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
     let slots = unsafe { crate::closure::closure_capture_slots_mut(closure) };
     for (i, (cell, want)) in boxes.iter().zip([5.0, 17.0, 29.0]).enumerate() {
         let current = unsafe { (*slots.add(i) & POINTER_MASK) as *mut crate::r#box::Box };

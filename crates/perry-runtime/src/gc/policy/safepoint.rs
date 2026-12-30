@@ -189,12 +189,6 @@ fn safepoint_due_trigger() -> Option<BudgetedGcTrigger> {
     }
 }
 
-/// Fixtures: the precise safepoint with a chosen ladder answer.
-#[cfg(test)]
-pub(in crate::gc) fn test_safepoint_moving_minor_with(due: Option<BudgetedGcTrigger>) -> bool {
-    gc_safepoint_moving_minor_for(|| due)
-}
-
 /// The entry guards of [`gc_safepoint_moving_minor`] for a host-owned heap:
 /// never mid-allocation or suppressed, in an unsafe FFI zone, under a root
 /// lock, or during a budgeted cycle.

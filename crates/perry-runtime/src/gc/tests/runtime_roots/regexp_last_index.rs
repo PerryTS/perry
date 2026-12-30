@@ -18,7 +18,6 @@
 //! allocation, after the regex engine has returned captures borrowing the
 //! subject. They cover the standard `exec` and fancy `String#match` paths.
 
-use super::super::super::*;
 use super::super::support::*;
 
 use crate::array::ArrayHeader;

@@ -84,40 +84,6 @@ fn synchronous_full() {
     ));
 }
 
-/// Root 4.5 blocks of old strings except two ADJACENT 200-byte ones in the
-/// second block, which die. Returns the roots and the two dead objects.
-unsafe fn plant_adjacent_pair() -> (Vec<Box<u64>>, (usize, usize), (usize, usize)) {
-    let mut users = Vec::new();
-    let mut bytes = 0usize;
-    let mut dead = Vec::new();
-    while bytes < 4 * crate::arena::BLOCK_SIZE + crate::arena::BLOCK_SIZE / 2 {
-        let payload = if dead.len() < 2 && bytes > crate::arena::BLOCK_SIZE + 4096 {
-            200
-        } else {
-            56
-        };
-        let user = crate::arena::arena_alloc_gc_old(payload, 8, GC_TYPE_STRING) as usize;
-        let size = old_test_header_and_size(user).1;
-        if payload == 200 {
-            dead.push((user, size));
-        } else {
-            users.push(user);
-        }
-        bytes += size;
-    }
-    let (a, b) = (dead[0], dead[1]);
-    assert_eq!(a.0 + a.1, b.0, "premise: the two dead objects are adjacent");
-    let roots = users
-        .iter()
-        .map(|&user| {
-            let mut slot = Box::new(string_bits(user));
-            js_gc_register_global_root(&mut *slot as *mut u64 as i64);
-            slot
-        })
-        .collect();
-    (roots, a, b)
-}
-
 /// An old birth into a listed hole below the marking start is live for the
 /// cycle only through its mark bit; skipping that one set loses it.
 fn hole_birth_during_marking_survives(sabotage: bool) -> bool {

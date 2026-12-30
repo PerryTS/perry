@@ -16,7 +16,6 @@
 //! and in release on the stale address the un-visited entry keeps.
 
 use super::super::*;
-use super::dead_owner_side_tables::alloc_nursery_test_array;
 use super::support::*;
 use crate::codegen_abi::LayoutWord;
 
@@ -38,10 +37,6 @@ fn old_closure() -> usize {
     );
     unsafe { init_test_closure(ptr) };
     ptr as usize
-}
-
-fn old_leaf() -> usize {
-    crate::arena::arena_alloc_gc_old(32, 8, GC_TYPE_STRING) as usize
 }
 
 unsafe fn young_keys_array() -> *mut crate::array::ArrayHeader {

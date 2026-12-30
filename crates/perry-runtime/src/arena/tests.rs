@@ -1,28 +1,8 @@
 use super::*;
 use crate::gc::{
-    GC_FLAG_TENURED, GC_HEADER_SIZE, GC_TYPE_ARRAY, GC_TYPE_BUFFER, GC_TYPE_MAP, GC_TYPE_STRING,
-    GC_TYPE_TYPED_ARRAY, GcHeader, LARGE_OBJECT_THRESHOLD_BYTES,
+    GC_FLAG_TENURED, GC_HEADER_SIZE, GC_TYPE_ARRAY, GC_TYPE_BUFFER, GC_TYPE_STRING, GcHeader,
+    LARGE_OBJECT_THRESHOLD_BYTES,
 };
-
-fn general_block_index_for(addr: usize) -> Option<usize> {
-    sync_inline_arena_state();
-    ARENA.with(|a| {
-        let arena = unsafe { &*a.get() };
-        arena.blocks.iter().enumerate().find_map(|(idx, block)| {
-            if block.data.is_null() {
-                return None;
-            }
-            let base = block.data as usize;
-            let end = base + block.size;
-            (addr >= base && addr < end).then_some(idx)
-        })
-    })
-}
-
-fn general_block_offset(idx: usize) -> usize {
-    sync_inline_arena_state();
-    ARENA.with(|a| unsafe { (&*a.get()).blocks[idx].offset })
-}
 
 pub(super) fn run_with_fresh_arenas(test: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
@@ -33,111 +13,12 @@ pub(super) fn run_with_fresh_arenas(test: impl FnOnce() + Send + 'static) {
     .expect("arena test panicked");
 }
 
-fn reset_old_nursery_block(dead_cycles_before: u32) -> (usize, usize, usize, ArenaResetStats) {
-    let _heap_change = crate::gc::heap_generation::HeapChange::begin(
-        crate::gc::heap_generation::HeapChangeKind::Sweep,
-    );
-    let mut blocks = Vec::new();
-    for _ in 0..7 {
-        let ptr = arena_alloc(BLOCK_SIZE, 8) as usize;
-        let idx = general_block_index_for(ptr).expect("allocation should be in nursery");
-        blocks.push(idx);
-    }
-    blocks.sort_unstable();
-    blocks.dedup();
-    assert!(
-        blocks.len() >= 7,
-        "test setup should force seven distinct nursery blocks"
-    );
-
-    let current = ARENA.with(|a| unsafe { (&*a.get()).current });
-    let keep_low = current.saturating_sub(4);
-    let candidate = blocks
-        .into_iter()
-        .find(|&idx| idx < keep_low)
-        .expect("test setup should leave a nursery block outside the keep window");
-
-    let (base, size) = ARENA.with(|a| unsafe {
-        let arena = &mut *a.get();
-        let block = &mut arena.blocks[candidate];
-        assert!(!block.data.is_null());
-        assert!(block.offset > 0);
-        block.dead_cycles = dead_cycles_before;
-        (block.data as usize, block.size)
-    });
-
-    let mut block_has_live = vec![false; arena_block_count()];
-    block_has_live[current] = true;
-    let stats = arena_reset_empty_blocks(&block_has_live);
-    (candidate, base, size, stats)
-}
-
-fn reset_single_reclaimable_nursery_block(
-    dead_cycles_before: u32,
-) -> (usize, usize, usize, usize, ArenaResetStats) {
-    let _heap_change = crate::gc::heap_generation::HeapChange::begin(
-        crate::gc::heap_generation::HeapChangeKind::Sweep,
-    );
-    let mut blocks = Vec::new();
-    for _ in 0..6 {
-        let ptr = arena_alloc(BLOCK_SIZE, 8) as usize;
-        let idx = general_block_index_for(ptr).expect("allocation should be in nursery");
-        blocks.push(idx);
-    }
-    blocks.sort_unstable();
-    blocks.dedup();
-    assert_eq!(
-        blocks.len(),
-        6,
-        "test setup should force six distinct nursery blocks"
-    );
-
-    let current = ARENA.with(|a| unsafe { (&*a.get()).current });
-    let keep_low = current.saturating_sub(4);
-    let candidate = blocks
-        .into_iter()
-        .find(|&idx| idx < keep_low)
-        .expect("test setup should leave exactly one block outside the keep window");
-
-    let (base, size, before_offset) = ARENA.with(|a| unsafe {
-        let arena = &mut *a.get();
-        let block = &mut arena.blocks[candidate];
-        assert!(!block.data.is_null());
-        assert!(block.offset > 0);
-        block.dead_cycles = dead_cycles_before;
-        (block.data as usize, block.size, block.offset)
-    });
-
-    let mut block_has_live = vec![false; arena_block_count()];
-    block_has_live[current] = true;
-    let stats = arena_reset_empty_blocks(&block_has_live);
-    (candidate, base, size, before_offset, stats)
-}
-
-#[path = "tests/reclaim.rs"]
-mod reclaim;
-
 fn page_range_for(base: usize, size: usize) -> std::ops::RangeInclusive<usize> {
     generation_page_for_addr(base)..=generation_page_for_addr(base + size - 1)
 }
 
 fn old_page_meta(page: usize) -> OldPageMeta {
     old_page_meta_for_tests(page).expect("old page metadata should be registered")
-}
-
-pub(super) fn old_header_and_size(user_ptr: usize) -> (usize, usize) {
-    let header_addr = user_ptr - GC_HEADER_SIZE;
-    let total_size = unsafe { (*(header_addr as *const GcHeader)).size as usize };
-    (header_addr, total_size)
-}
-
-fn assert_seen_headers(label: &str, seen: &[usize], expected: &[usize]) {
-    for &header in expected {
-        assert!(
-            seen.contains(&header),
-            "{label} did not visit expected header {header:#x}"
-        );
-    }
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -877,26 +758,6 @@ fn deferred_registration_flush_sites() {
          probably stopped matching, which would make this gate vacuous",
         touching.len()
     );
-}
-
-#[cfg(target_pointer_width = "64")]
-/// A synthetic old-gen block plus `count` distinct in-range header addresses.
-/// Registration never dereferences a header, so fabricated addresses exercise
-/// the bookkeeping exactly as real ones do — and keep the test independent of
-/// how many objects an allocator happens to fit in a page.
-fn synthetic_old_headers(count: usize) -> Vec<usize> {
-    let (base, min_size) = synthetic_old_block_range();
-    let size = (count * 64)
-        .next_multiple_of(GENERATION_PAGE_SIZE)
-        .max(min_size);
-    register_block_space(base, size, HeapGeneration::Old, HeapSpace::Old);
-    (0..count).map(|i| base + i * 64).collect()
-}
-
-fn page_object_count(page: usize) -> usize {
-    old_page_meta_for_tests(page)
-        .map(|meta| meta.object_count)
-        .unwrap_or(0)
 }
 
 /// The other half of the cycle-constructor claim. `cycle_start_flushes_...`

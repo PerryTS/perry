@@ -187,6 +187,16 @@ fn new_arguments_index(dynamic: bool) {
 }
 
 #[test]
+fn dynamic_store_creates_a_new_arguments_index_across_a_collection() {
+    new_arguments_index(true);
+}
+
+#[test]
+fn polymorphic_store_creates_a_new_arguments_index_across_a_collection() {
+    new_arguments_index(false);
+}
+
+#[test]
 fn bigint_element_store_returns_the_live_heap_string() {
     let _guards = guards();
     let scope = RuntimeHandleScope::new();

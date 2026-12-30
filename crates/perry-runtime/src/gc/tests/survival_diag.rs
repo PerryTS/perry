@@ -7,7 +7,6 @@
 //! label mislabels the next full, an uncounted step leaves `steps` short.
 
 use super::super::*;
-use super::support::*;
 
 #[test]
 fn full_site_label_is_consumed_once_and_counted_per_site() {

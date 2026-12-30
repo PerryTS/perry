@@ -7,8 +7,6 @@ fn reset_old_reclaim_pressure() {
     GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
 }
 
-fn synchronous_only_test_root_scanner(_visitor: &mut RuntimeRootVisitor<'_>) {}
-
 #[test]
 fn no_pressure_budgeted_step_reports_idle_without_starting_cycle() {
     let _guard = CopyingNurseryTestGuard::new(1);

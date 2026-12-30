@@ -62,7 +62,7 @@ fn attributes_survive_a_moving_minor() {
             },
             "premise: canonical attributes are old, the owned control is young"
         );
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
+        collect_minor_trace(GcTriggerKind::Direct);
         if !canonical_attrs {}
         list.with_mut_ptr(|after_keys: *mut crate::ArrayHeader| {
             let after_attrs = unsafe { key_attrs::keys_attrs(after_keys) } as usize;

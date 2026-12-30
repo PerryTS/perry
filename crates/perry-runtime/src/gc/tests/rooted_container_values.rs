@@ -93,7 +93,7 @@ fn opaque_record_writes_preserve_inline_and_overflow_edges_when_they_move() {
             1
         );
     }
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
     for ((key, child), old) in [b"field0".as_slice(), b"field31".as_slice()]
         .into_iter()
         .zip(&children)

@@ -326,9 +326,7 @@ pub use split::{js_string_split_js, js_string_split_n};
 pub(crate) use intern::intern_lookup_bytes;
 
 #[cfg(test)]
-pub(crate) use format::{
-    test_clear_small_int_cache_root, test_seed_small_int_cache_root, test_small_int_cache_root,
-};
+pub(crate) use format::test_seed_small_int_cache_root;
 
 /// Reserved-header spelling for immutable executable strings. Heap strings
 /// use these bits only for survival age and never acquire this marker.

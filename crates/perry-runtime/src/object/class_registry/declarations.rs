@@ -609,7 +609,7 @@ pub(crate) fn class_identity_birth_word(class_id: u32) -> u64 {
 /// write guard across a GC allocation. A worker sharing the image may hold it
 /// for a moment (a registration touches only the Rust heap), so the read must
 /// become available; a guard this thread holds never would.
-#[cfg(any(test, debug_assertions))]
+#[cfg(debug_assertions)]
 pub(crate) fn debug_assert_declarations_readable() {
     let start = std::time::Instant::now();
     loop {

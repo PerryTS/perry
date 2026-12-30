@@ -204,7 +204,7 @@ fn no_published_canonical_list_names_a_key_at_its_pre_move_address() {
         let before = [key(&a), key(&b), key(&c)];
 
         let twin = young_leaf();
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
+        collect_minor_trace(GcTriggerKind::Direct);
         let after = [key(&a), key(&b), key(&c)];
         let moved: Vec<(usize, usize)> = before.iter().copied().zip(after).collect();
         assert!(
@@ -527,7 +527,7 @@ fn a_stationary_backing_keeps_every_list_on_it() {
             crate::arena::pointer_in_old_gen(before as usize),
             "premise: I3 backing is old"
         );
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
+        collect_minor_trace(GcTriggerKind::Direct);
         let after = keys_of(o.dup());
         assert_eq!(after, before, "I3: the minor cannot move the backing");
         assert_eq!(
@@ -708,7 +708,7 @@ fn immortal_atom_keeps_its_identity_while_its_receiver_moves() {
             "INVARIANT: the written list holds the atom, not the grower's copy"
         );
 
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
+        collect_minor_trace(GcTriggerKind::Direct);
         assert!(
             crate::gc::kept_in_place(addr_of(&o), receiver_before),
             "page heap: the value must name the same cell after the call, and a collection must have reached it"
@@ -986,7 +986,7 @@ fn no_longlived_object_names_a_young_key_after_a_class_keys_build() {
         );
 
         let before = longlived_words_naming_minor_collectible();
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
+        collect_minor_trace(GcTriggerKind::Direct);
         let moved = parent
             .with_const_ptr(|p: *const ArrayHeader| crate::array::js_array_get(p, 0).bits())
             & POINTER_MASK;

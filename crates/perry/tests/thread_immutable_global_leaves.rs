@@ -1,14 +1,13 @@
-//! perry/thread agents share user-module globals, but each agent owns a moving
-//! heap. A String/BigInt module global initialized on main must never be read
-//! by a worker out of main's slot: main's collector rewrites that slot, not the
-//! worker's retained copy. These programs retain the values on a worker, let
-//! main collect with forced evacuation and from-space protection, then consume
-//! them. Before the immutable-global transfer every moving cell crashed on a
-//! retired from-space object; the ordinary cells passed.
+//! perry/thread agents share user-module globals, but each agent owns its heap.
+//! A String/BigInt module global initialized on main must never be read by a
+//! worker out of main's slot: main's collector frees what that slot no longer
+//! holds and does not see the worker's retained copy. These programs retain the
+//! values on a worker, let main collect, then consume them.
 //!
-//! Each program runs ordinary, under forced evacuation + verification +
-//! from-space protection, and under the seeded schedule. A timeout or a signal
-//! is a failure, never a pass.
+//! Each program runs ordinary and under the stress of `support/gc_stress.rs`: a
+//! collection at every small birth, freed memory poisoned and never reused. A
+//! timeout or a signal is a failure, never a pass, and neither is a stress run
+//! that did not collect.
 
 #[path = "support/gc_stress.rs"]
 mod gc_stress;
@@ -20,9 +19,6 @@ fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
 
-const MOVING: [(&str, &str); 4] = [gc_stress::STRESS, gc_stress::POISON, ("PERRY_GC_DIAG", "1")];
-const SEED: [(&str, &str); 3] = [];
-
 fn clean(cmd: &mut Command) -> &mut Command {
     for (key, _) in std::env::vars() {
         if key.starts_with("PERRY_") || key == "NODE_OPTIONS" {
@@ -33,8 +29,8 @@ fn clean(cmd: &mut Command) -> &mut Command {
 }
 
 /// Compile `files` (first is the entry) for each ConstFn arm and return the
-/// stdout of each mode, after asserting every run exited 0 with no retired
-/// from-space report.
+/// stdout of each mode, after asserting every run exited 0 and the
+/// stress run collected.
 fn run_all_modes(files: &[(&str, &str)]) -> Vec<String> {
     let mut outputs = Vec::new();
     for constfn in ["0", "1"] {
@@ -45,7 +41,6 @@ fn run_all_modes(files: &[(&str, &str)]) -> Vec<String> {
         let exe = dir.path().join("main_bin");
         let compile = clean(&mut Command::new(perry_bin()))
             .current_dir(dir.path())
-            .env("PERRY_GC_INSTRUMENTS", "1")
             .env("PERRY_NO_CACHE", "1")
             .env("PERRY_CONSTFN_SHAPE", constfn)
             .arg("compile")
@@ -60,33 +55,35 @@ fn run_all_modes(files: &[(&str, &str)]) -> Vec<String> {
             "compile failed (ConstFn {constfn})\n{}",
             String::from_utf8_lossy(&compile.stderr)
         );
-        for (mode, knobs) in [
-            ("ordinary", Vec::new()),
-            ("manual", MOVING.to_vec()),
-            ("seed1", MOVING.iter().chain(SEED.iter()).copied().collect()),
-        ] {
-            outputs.push(run_once(&exe, dir.path(), constfn, mode, &knobs));
-        }
+        outputs.push(run_once(&exe, dir.path(), constfn, false));
+        outputs.push(run_once(&exe, dir.path(), constfn, true));
     }
     outputs
 }
 
-fn run_once(exe: &Path, dir: &Path, constfn: &str, mode: &str, knobs: &[(&str, &str)]) -> String {
+fn run_once(exe: &Path, dir: &Path, constfn: &str, stress: bool) -> String {
+    let label = format!(
+        "ConstFn {constfn} {}",
+        if stress { "stress" } else { "ordinary" }
+    );
     let mut cmd = Command::new(exe);
     clean(&mut cmd)
         .current_dir(dir)
         .env("PERRY_CONSTFN_SHAPE", constfn);
-    for (key, value) in knobs {
-        cmd.env(key, value);
+    if stress {
+        cmd.envs(gc_stress::ENV);
     }
     let run = cmd.output().expect("run");
     let stderr = String::from_utf8_lossy(&run.stderr);
     assert!(
-        run.status.success() && !stderr.contains("RETIRED FROM-SPACE"),
-        "ConstFn {constfn} {mode}: status {:?}\nstdout:\n{}\nstderr:\n{stderr}",
+        run.status.success(),
+        "{label}: status {:?}\nstdout:\n{}\nstderr:\n{stderr}",
         run.status,
         String::from_utf8_lossy(&run.stdout)
     );
+    if stress {
+        gc_stress::assert_ran(&stderr, &label);
+    }
     String::from_utf8(run.stdout).unwrap()
 }
 

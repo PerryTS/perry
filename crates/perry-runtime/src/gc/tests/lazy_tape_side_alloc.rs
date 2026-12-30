@@ -242,7 +242,7 @@ fn test_a_minor_neither_releases_nor_moves_a_live_owners_tape() {
     assert!(owned > 0, "test premise: the lazy array owns tape bytes");
     js_shadow_slot_set(0, ptr_bits(lazy as usize));
 
-    let trace = collect_minor_trace(GcTriggerKind::ArenaBytes);
+    collect_minor_trace(GcTriggerKind::ArenaBytes);
 
     assert_eq!(
         crate::json_tape_store::registered_bytes() - bytes_before,

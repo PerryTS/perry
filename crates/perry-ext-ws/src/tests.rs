@@ -6,7 +6,7 @@ use std::sync::{Mutex, MutexGuard};
 static GC_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 struct GcTestGuard {
-    scope: perry_runtime::gc::RuntimeHandleScope,
+    _scope: perry_runtime::gc::RuntimeHandleScope,
     _lock: MutexGuard<'static, ()>,
 }
 
@@ -18,7 +18,7 @@ impl GcTestGuard {
         perry_runtime::gc::testing::poison();
         perry_runtime::gc::js_gc_write_barriers_emitted(1);
         Self {
-            scope: perry_runtime::gc::RuntimeHandleScope::new(),
+            _scope: perry_runtime::gc::RuntimeHandleScope::new(),
             _lock: lock,
         }
     }
@@ -807,7 +807,7 @@ fn another_agents_ws_state_does_not_keep_this_agents_loop_alive() {
 #[test]
 fn a_collection_visits_only_the_current_agents_ws_roots() {
     std::thread::spawn(|| {
-        let guard = GcTestGuard::new();
+        let _guard = GcTestGuard::new();
         perry_ffi::gc_register_mutable_root_scanner_named("perry-ext-ws", scan_ws_roots);
         let a = perry_runtime::agent::enter_worker_agent();
         let b = perry_runtime::agent::enter_worker_agent();

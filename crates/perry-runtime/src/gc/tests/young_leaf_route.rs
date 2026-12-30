@@ -7,7 +7,6 @@ use super::super::policy::{
     BudgetedGcTrigger, DueTriggerMemo, GC_OLD_RECLAIM_PENDING, ScavengeNurseryCapTestGuard,
     gc_budgeted_due_trigger, gc_budgeted_due_trigger_eval, note_young_leaf_born_old,
 };
-use super::super::*;
 use super::support::*;
 
 #[test]

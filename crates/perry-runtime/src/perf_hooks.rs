@@ -1825,16 +1825,6 @@ pub fn scan_perf_entries_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'
 }
 
 #[cfg(test)]
-pub(crate) fn test_seed_perf_entry_keys_array(addr: usize) {
-    PERF_ENTRY_KEYS_ARRAY.with(|slot| slot.set(addr));
-}
-
-#[cfg(test)]
-pub(crate) fn test_perf_entry_keys_array() -> usize {
-    PERF_ENTRY_KEYS_ARRAY.with(|slot| slot.get())
-}
-
-#[cfg(test)]
 mod empty_checkpoint_tests {
     use super::*;
 

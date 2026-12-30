@@ -606,11 +606,6 @@ pub(crate) unsafe fn gc_link_slot(addr: usize) -> Option<*mut usize> {
 }
 
 #[cfg(test)]
-pub(crate) unsafe fn set_test_capacity(addr: usize, cap: u32) {
-    (*(addr as *mut BufferHeader)).capacity = cap;
-}
-
-#[cfg(test)]
 pub(crate) unsafe fn sabotage_inline_copy(value: f64, input: &[u8]) {
     // Restore the old +8 copy so the witness detects pointer-word corruption.
     let cell = JSValue::from_bits(value.to_bits())

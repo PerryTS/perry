@@ -1161,7 +1161,7 @@ fn n10_a_moved_owner_still_receives_its_events() {
         addr
     };
     let before = value.get_nanbox_f64().to_bits();
-    let trace = collect_minor_trace(GcTriggerKind::MallocCount);
+    collect_minor_trace(GcTriggerKind::MallocCount);
     let moved = value.get_nanbox_f64().to_bits();
     assert!(
         crate::gc::kept_in_place(before, moved),

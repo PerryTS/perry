@@ -159,11 +159,6 @@ pub(crate) fn pin_tenuring_survivals_for_test(survivals: u8) -> impl Drop {
     tenuring::set_survivals_for_test(survivals)
 }
 
-/// Test-only: is the old slot `slot_addr` recorded in the remembered set?
-#[cfg(test)]
-pub(crate) fn old_slot_page_is_remembered_for_test(slot_addr: usize) -> bool {
-    crate::arena::remembered_slot_is_set(slot_addr)
-}
 pub use pin::{
     pin_object, pin_object_non_young, pin_user_ptr_non_young, unpin_object, unpin_user_ptr,
 };
@@ -228,27 +223,17 @@ pub(crate) use cycle_malloc_trim::owe_purge_after_restart;
 pub(crate) use cycle_malloc_trim::purge_allocator_on_region_growth;
 #[cfg(all(test, feature = "native-host-objects"))]
 pub(crate) use cycle_malloc_trim::restart_purge_owed;
-#[cfg(test)]
-pub(crate) use cycle_malloc_trim::{
-    reset_test_malloc_trim_call_count, test_malloc_trim_call_count,
-};
 // The *executed* counters only exist where `malloc_trim` itself does, so the
 // import has to carry the same gate as the declaration. Importing them under a
 // bare `#[cfg(test)]` made `perry-runtime`'s test build fail to compile on
 // Windows MSVC (E0432) — a target the PR tier never builds, so only the full
 // tier's `windows-build`/`windows-arm64-build` saw it.
-#[cfg(all(test, any(target_env = "gnu", target_os = "macos")))]
-pub(crate) use cycle_malloc_trim::{
-    reset_test_malloc_trim_executed_count, test_malloc_trim_executed_count,
-};
 /// WRT: the realm image's remembered set and the worker-realm evacuation.
 pub(crate) mod image_cells;
 mod remembered;
 use remembered::*;
 mod restore_walk;
 mod verify;
-#[cfg(test)]
-use tenuring::*;
 #[cfg(test)]
 pub(crate) use verify::*;
 // Step 3 (worker realms) is the production caller; until then the tests are.

@@ -565,25 +565,6 @@ fn clamped_occupancy_max(max: u8) -> u8 {
     max.clamp(OCCUPANCY_MIN_SURVIVALS, GC_TENURING_SURVIVALS_MAX)
 }
 
-/// Set the occupancy ceiling for a test on this thread (the test form of
-/// `PERRY_GC_TENURING_SURVIVALS_MAX`, same clamp). Restores on drop.
-#[cfg(test)]
-pub(super) fn set_occupancy_max_for_test(max: u8) -> OccupancyMaxTestGuard {
-    OccupancyMaxTestGuard(
-        OCCUPANCY_MAX_TEST_OVERRIDE.with(|cell| cell.replace(Some(clamped_occupancy_max(max)))),
-    )
-}
-
-#[cfg(test)]
-pub(super) struct OccupancyMaxTestGuard(Option<u8>);
-
-#[cfg(test)]
-impl Drop for OccupancyMaxTestGuard {
-    fn drop(&mut self) {
-        OCCUPANCY_MAX_TEST_OVERRIDE.with(|cell| cell.set(self.0));
-    }
-}
-
 /// The effective scavenge nursery cap: the configured base
 /// (`PERRY_GC_SCAVENGE_NURSERY_MB`, default 16 MB) times the influx-driven
 /// scale. A fixed cap sets collection frequency independently of how much

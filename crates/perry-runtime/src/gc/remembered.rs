@@ -71,12 +71,6 @@ pub(super) unsafe fn remember_decoded_full_mark_slot(
     if mark::remembered_mark_sabotage::drop_next_entry() {
         return false;
     }
-    #[cfg(test)]
-    let external = if mark::full_mark_decode_sabotage::generation_only_custody() {
-        mutable_slot.external()
-    } else {
-        external
-    };
     sticky.remember_slot(parent_header, mutable_slot, external);
     true
 }
@@ -414,26 +408,11 @@ impl OldToYoungRememberedRebuildState {
         }
     }
 
-    /// Reference implementation for equivalence/visited-work regression tests.
-    #[cfg(test)]
-    pub(super) fn whole_heap_for_test(require_marked: bool) -> Self {
-        let mut state = Self::new(require_marked);
-        state.arena_cursor = Some(crate::arena::ArenaObjectCursor::new(
-            crate::arena::ArenaWalkOrder::BlockIndex,
-        ));
-        state
-    }
-
     /// Candidate arena and malloc objects visited by the arming reconstruct
     /// or the test reference walk. Full cycles fold their entries into marking
     /// and no longer construct this state.
     pub(super) fn objects_scanned(&self) -> usize {
         self.objects_scanned
-    }
-
-    #[cfg(test)]
-    pub(super) fn step(&mut self, budget: usize) -> bool {
-        self.step_for_cycle::<{ cfg!(test) }>(budget)
     }
 
     pub(super) fn step_for_cycle<const DIAGNOSTICS: bool>(&mut self, budget: usize) -> bool {
@@ -493,12 +472,6 @@ impl OldToYoungRememberedRebuildState {
         }
 
         self.done
-    }
-
-    #[cfg(test)]
-    pub(super) fn finish_unbounded(mut self) -> StickyRememberedSet {
-        while !self.step(usize::MAX) {}
-        self.sticky
     }
 
     pub(super) fn finish(self) -> StickyRememberedSet {

@@ -139,7 +139,7 @@ fn weakmap_index_rebuilds_after_moving_minors_and_full_collection() {
     root_object(1);
     root_object(2);
     js_weakmap_set(rooted(0), rooted(1), rooted(2));
-    for cycle in 0..3 {
+    for _ in 0..3 {
         let old_key = rooted(1).to_bits();
         // Populate the cache BEFORE each collection, then force its reuse.
         assert_eq!(

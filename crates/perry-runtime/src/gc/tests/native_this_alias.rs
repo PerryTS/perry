@@ -45,7 +45,7 @@ fn the_alias_follows_its_object_through_minor_and_full_collections() {
         crate::arena::pointer_in_nursery((before & crate::value::POINTER_MASK) as usize),
         "premise: the aliased object is young"
     );
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
     let after = boxed(&obj);
     assert!(
         crate::gc::kept_in_place(after.to_bits(), before),
@@ -160,7 +160,7 @@ fn an_alias_traces_and_rewrites_an_ordinary_target_in_both_stream_orders() {
             .unwrap()
             .0
             .to_bits();
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
+        collect_minor_trace(GcTriggerKind::Direct);
         let target = crate::weakref::js_weakref_deref(weak.get_nanbox_f64());
         assert_ne!(target.to_bits(), crate::value::TAG_UNDEFINED);
         assert!(

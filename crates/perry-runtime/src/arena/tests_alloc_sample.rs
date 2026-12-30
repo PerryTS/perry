@@ -95,30 +95,15 @@ fn sampler_cap_composes_with_the_assist_quantum() {
         alloc_sample::set_test_interval(INTERVAL, 0);
         assert_eq!(alloc_sample::quantum_point(data, 100, q), 1100);
         // A sample trip at 600: the refresh keeps the quantum's point.
-        let lim = alloc_sample::quantum_trip_limit(data, 600);
-        assert_eq!(lim, 1100);
-        assert!(
-            !allocators::quantum_tripped(600, TOTAL, lim, end),
-            "sample trip"
-        );
         assert_eq!(alloc_sample::quantum_point(data, 640, q), 1100);
-        // The quantum's own trip.
-        let lim = alloc_sample::quantum_trip_limit(data, 1100);
-        assert!(
-            allocators::quantum_tripped(1090, TOTAL, lim, end),
-            "quantum trip"
-        );
-        alloc_sample::quantum_trip_taken();
+        // The point was given up: the next refresh starts a new one.
+        alloc_sample::no_quantum();
         assert_eq!(alloc_sample::quantum_point(data, 1140, q), 2140);
         // Another block: a new point.
         assert_eq!(alloc_sample::quantum_point(data + end, 0, q), 1000);
-        // No quantum in force: nothing kept, no trip.
-        alloc_sample::no_quantum();
-        assert_eq!(alloc_sample::quantum_trip_limit(data, 600), usize::MAX);
         // Twin: sampler off, the limit itself and a point relative to the refresh.
         alloc_sample::set_test_interval(0, 0);
         assert_eq!(alloc_sample::quantum_point(data, 100, q), 1100);
         assert_eq!(alloc_sample::quantum_point(data, 640, q), 1640);
-        assert_eq!(alloc_sample::quantum_trip_limit(data, 600), 600);
     });
 }

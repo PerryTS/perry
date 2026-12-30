@@ -473,29 +473,6 @@ fn scan_scheduled_resolves_step(
 }
 
 #[cfg(test)]
-#[derive(Debug, Default)]
-pub(crate) struct TestPromiseScannerSnapshot {
-    pub task_promise_ptr: usize,
-    pub task_value_bits: u64,
-    pub task_context_store_bits: u64,
-    pub current_microtask_promise_ptr: usize,
-    pub current_microtask_callback_ptr: usize,
-    pub current_microtask_value_bits: u64,
-    pub current_microtask_next_ptr: usize,
-    pub inline_trap_next_ptr: usize,
-    pub inline_trap_step_ptr: usize,
-    pub inline_callback_ptr: usize,
-    pub inline_next_ptr: usize,
-    pub inline_value_bits: u64,
-    pub async_step_callback_ptr: usize,
-    pub async_step_next_ptr: usize,
-    pub async_step_value_bits: u64,
-    pub previous_microtask_context_store_bits: u64,
-    pub scheduled_promise_ptr: usize,
-    pub scheduled_value_bits: u64,
-}
-
-#[cfg(test)]
 pub(crate) fn test_seed_promise_scanner_roots(
     promise_ptr: *mut Promise,
     value: f64,
@@ -558,59 +535,6 @@ pub(crate) fn test_seed_promise_context(promise_ptr: *mut Promise, context_store
 }
 
 #[cfg(test)]
-pub(crate) fn test_promise_scanner_snapshot() -> TestPromiseScannerSnapshot {
-    let mut snapshot = TestPromiseScannerSnapshot::default();
-    TASK_QUEUE.with(|q| {
-        let q = q.borrow();
-        if let Some(Task::Promise(promise_ptr, value, _, context)) = q.front() {
-            snapshot.task_promise_ptr = *promise_ptr as usize;
-            snapshot.task_value_bits = value.to_bits();
-            snapshot.task_context_store_bits =
-                crate::async_context::test_snapshot_first_store(context)
-                    .map(f64::to_bits)
-                    .unwrap_or(0);
-        }
-        if let Some(Task::Inline(callback_ptr, value, next_ptr, _, _)) = q.get(1) {
-            snapshot.inline_callback_ptr = *callback_ptr as usize;
-            snapshot.inline_next_ptr = *next_ptr as usize;
-            snapshot.inline_value_bits = value.to_bits();
-        }
-        if let Some(Task::AsyncStep(callback_ptr, value, next_ptr, _, _, _, _, _)) = q.get(2) {
-            snapshot.async_step_callback_ptr = *callback_ptr as usize;
-            snapshot.async_step_next_ptr = *next_ptr as usize;
-            snapshot.async_step_value_bits = value.to_bits();
-        }
-    });
-    if let Some((promise, callback, value_bits, next)) = super::microtasks::test_running_job(0) {
-        snapshot.current_microtask_promise_ptr = promise;
-        snapshot.current_microtask_callback_ptr = callback;
-        snapshot.current_microtask_value_bits = value_bits;
-        snapshot.current_microtask_next_ptr = next;
-    }
-    INLINE_TRAP.with(|c| {
-        let trap = c.get();
-        snapshot.inline_trap_next_ptr = trap.trap_next as usize;
-        snapshot.inline_trap_step_ptr = trap.current_step;
-    });
-    MICROTASK_PREV_CONTEXTS.with(|stack| {
-        snapshot.previous_microtask_context_store_bits = stack
-            .borrow()
-            .first()
-            .and_then(crate::async_context::test_snapshot_first_store)
-            .map(f64::to_bits)
-            .unwrap_or(0);
-    });
-    super::combinators::SCHEDULED_RESOLVES.with(|q| {
-        let q = q.borrow();
-        if let Some((promise_ptr, value, ..)) = q.first() {
-            snapshot.scheduled_promise_ptr = *promise_ptr as usize;
-            snapshot.scheduled_value_bits = value.to_bits();
-        }
-    });
-    snapshot
-}
-
-#[cfg(test)]
 pub(crate) fn test_clear_promise_scanner_roots() {
     TASK_QUEUE.with(|q| q.borrow_mut().clear());
     MICROTASK_PREV_CONTEXTS.with(|stack| stack.borrow_mut().clear());
@@ -670,14 +594,6 @@ pub(crate) fn test_seed_async_step_thunk_cache(
     reject: *mut crate::closure::ClosureHeader,
 ) {
     LAST_ASYNC_STEP_THUNKS.with(|c| c.set((key, fulfill, reject)));
-}
-
-#[cfg(test)]
-pub(crate) fn test_async_step_thunk_cache() -> (usize, usize, usize) {
-    LAST_ASYNC_STEP_THUNKS.with(|c| {
-        let (key, fulfill, reject) = c.get();
-        (key, fulfill as usize, reject as usize)
-    })
 }
 
 #[cfg(test)]

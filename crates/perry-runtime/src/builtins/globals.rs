@@ -845,33 +845,6 @@ pub(crate) fn test_seed_queued_microtask_previous_context(context_store: f64) {
 }
 
 #[cfg(test)]
-pub(crate) fn test_queued_microtask_snapshot() -> (usize, u64, u64) {
-    QUEUED_MICROTASKS.with(|q| {
-        let q = q.borrow();
-        let (callback, store_bits) = q
-            .front()
-            .map(|task| {
-                (
-                    task.callback as usize,
-                    crate::async_context::test_snapshot_first_store(&task.context)
-                        .map(f64::to_bits)
-                        .unwrap_or(0),
-                )
-            })
-            .unwrap_or((0, 0));
-        let previous_store_bits = QUEUED_MICROTASK_PREV_CONTEXTS.with(|stack| {
-            stack
-                .borrow()
-                .first()
-                .and_then(crate::async_context::test_snapshot_first_store)
-                .map(f64::to_bits)
-                .unwrap_or(0)
-        });
-        (callback, store_bits, previous_store_bits)
-    })
-}
-
-#[cfg(test)]
 mod structured_clone_tests {
     use super::*;
 

@@ -1,6 +1,6 @@
 //! Shared generated/runtime Eden bumps must feed the pacer exactly once.
 use super::*;
-use crate::gc::{GC_HEADER_SIZE, GC_TYPE_STRING};
+use crate::gc::GC_HEADER_SIZE;
 
 #[test]
 fn thread_exit_finalizes_owned_payloads_in_the_pending_runtime_burst() {

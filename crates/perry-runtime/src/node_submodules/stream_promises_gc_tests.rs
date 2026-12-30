@@ -461,7 +461,7 @@ fn stream_list_pipeline_inputs_are_refreshed_after_collecting_promise_hook() {
         c.get_nanbox_f64().to_bits(),
         address_of(&rest) as u64,
     ];
-    for (i, (before, after)) in before.iter().zip(after.iter()).enumerate() {
+    for (before, after) in before.iter().zip(after.iter()) {
         assert!(
             crate::gc::kept_in_place(before, after),
             "page heap: the value must name the same cell after the call, and a collection must have reached it"

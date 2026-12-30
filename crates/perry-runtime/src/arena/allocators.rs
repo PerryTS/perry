@@ -11,18 +11,6 @@ pub fn arena_alloc(size: usize, align: usize) -> *mut u8 {
     paged_raw(size)
 }
 
-/// R-ASSIST-QUANTUM: a slow-path entry is the open full's quantum trip when
-/// the request crossed the inline limit (`limit`, capped at `offset + q` by
-/// `allocation_limit`) while it still fits below the block's end: the block
-/// has room, so `arena_cell_alloc` would not reach its refill
-/// `gc_check_trigger`. A request past the block's end pays there instead.
-#[inline]
-#[cfg(test)]
-pub(super) fn quantum_tripped(offset: usize, size: usize, limit: usize, bump_end: usize) -> bool {
-    let next = offset.saturating_add(size).saturating_add(7) & !7;
-    limit < bump_end && next > limit && next <= bump_end
-}
-
 /// [`arena_alloc_gc`] with its **collection point removed**: the request is
 /// served by bumping the nursery block that is already open, or the call
 /// returns null. It never runs `gc_check_trigger()`, never reserves a fresh

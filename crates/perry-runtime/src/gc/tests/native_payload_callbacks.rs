@@ -129,7 +129,7 @@ fn t1_owner_moves_during_native_call() {
     assert_eq!(site.index, 7, "growing sites must preserve C userdata");
     assert_eq!(site.link, link);
     let guard = np::enter(value, &FAMILY).unwrap();
-    let trace = collect_minor_trace(GcTriggerKind::MallocCount);
+    collect_minor_trace(GcTriggerKind::MallocCount);
     let moved = f64::from_bits(js_shadow_slot_get(0));
     assert!(
         crate::gc::kept_in_place(value.to_bits(), moved.to_bits()),
@@ -537,7 +537,7 @@ fn callback_cell_slot_moves_grows_replaces_and_clears() {
     np::set_callback(value.get_nanbox_f64(), &FAMILY, 0, cb.get_nanbox_f64());
     let link = np::owner_link(value.get_nanbox_f64(), &FAMILY).unwrap();
     let before = unsafe { *np::callback_slot_address(cell(link)).unwrap() };
-    let trace = collect_minor_trace(GcTriggerKind::MallocCount);
+    collect_minor_trace(GcTriggerKind::MallocCount);
     let after = np::callbacks(value.get_nanbox_f64(), &FAMILY).to_bits();
     assert!(
         crate::gc::kept_in_place(before, after),
@@ -770,7 +770,7 @@ extern "C" fn clears_new_target_and_throws(
     // An abandoned new.target save: the displaced (moved) target is a GC
     // root on the handle stack until the callback trap's pad puts it back.
     crate::object::js_new_target_enter(f64::from_bits(TAG_UNDEFINED));
-    let trace = collect_minor_trace(GcTriggerKind::MallocCount);
+    collect_minor_trace(GcTriggerKind::MallocCount);
     crate::exception::test_throw(43.0)
 }
 

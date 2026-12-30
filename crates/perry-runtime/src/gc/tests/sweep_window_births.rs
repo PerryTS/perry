@@ -58,7 +58,6 @@ fn sweep_step(sweep: &mut IncrementalSweepState) -> bool {
     sweep.step(1)
 }
 
-#[cfg(perry_gc_instruments)]
 #[test]
 fn the_sweep_quarantine_poisons_a_swept_old_object_and_never_lists_its_hole() {
     let _isolation = begin_old();

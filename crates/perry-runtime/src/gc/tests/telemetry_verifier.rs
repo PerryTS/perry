@@ -11,22 +11,6 @@ fn live_test_string(bytes: &'static [u8]) -> usize {
     crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32) as usize
 }
 
-fn start_budgeted_cycle() {
-    let mut result = JsGcStepResult::default();
-    assert_eq!(
-        js_gc_step_work_units(1, &mut result),
-        JS_GC_STEP_STATUS_ACTIVE
-    );
-    assert_eq!(result.collection_kind, GcCollectionKind::Minor.ffi_code());
-    assert_eq!(result.trigger_kind, GcTriggerKind::ArenaBytes.ffi_code());
-}
-
-fn complete_budgeted_cycle_trace() -> serde_json::Value {
-    let completed = complete_budgeted_gc_cycle();
-    assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
-    take_test_last_gc_trace_json().expect("budgeted GC completion should emit test trace JSON")
-}
-
 /// Verify the ordinary-pause contract of a budgeted cycle's trace.
 ///
 /// # Why this does not assert elapsed microseconds (#7956)
@@ -142,76 +126,6 @@ fn verify_ordinary_pause_budget(event: &serde_json::Value) -> Result<(), String>
     }
 
     Ok(())
-}
-
-fn assert_budgeted_ordinary_trace(event: &serde_json::Value, expected_kind: &str) {
-    assert_eq!(
-        event["progress_contract"]["kind"].as_str(),
-        Some(expected_kind)
-    );
-    assert_eq!(
-        event["progress_contract"]["class"].as_str(),
-        Some("ordinary_budgeted")
-    );
-    assert_eq!(event["pause_budget"]["kind"].as_str(), Some(expected_kind));
-    assert_eq!(
-        event["pause_budget"]["class"].as_str(),
-        Some("ordinary_budgeted")
-    );
-    assert_eq!(
-        event["pause_budget"]["ordinary_pause_stats_include"].as_bool(),
-        Some(true)
-    );
-    let malloc_trim = &event["allocator_maintenance"]["malloc_trim"];
-    // #6180 RSS floor: budgeted cycles run allocator trim. The outcome is platform-dependent:
-    // executed on glibc, unsupported elsewhere, but never the `ordinary_budgeted` skip.
-    assert_ne!(malloc_trim["reason"].as_str(), Some("ordinary_budgeted"));
-    assert!(matches!(
-        malloc_trim["status"].as_str(),
-        Some("executed") | Some("unsupported")
-    ));
-    assert_eq!(malloc_trim["progress_kind"].as_str(), Some(expected_kind));
-    assert_eq!(malloc_trim["class"].as_str(), Some("ordinary_budgeted"));
-    assert_eq!(
-        malloc_trim["ordinary_pause_stats_include"].as_bool(),
-        Some(false)
-    );
-    for (index, step) in event["pause_steps"]
-        .as_array()
-        .expect("ordinary trace should include pause steps")
-        .iter()
-        .enumerate()
-    {
-        assert!(
-            step.get("allocator_maintenance").is_none(),
-            "pause_steps[{index}] should not include allocator maintenance"
-        );
-    }
-    verify_ordinary_pause_budget(event).expect("ordinary pause steps should stay in budget");
-}
-
-fn assert_phase_progression_present(event: &serde_json::Value) {
-    let phases = event["phase_progression"]
-        .as_array()
-        .expect("phase_progression should be an array");
-    assert!(
-        phases
-            .iter()
-            .any(|phase| phase.as_str() == Some("build_valid_pointer_set")),
-        "phase_progression should include build_valid_pointer_set"
-    );
-    assert!(
-        phases
-            .iter()
-            .any(|phase| phase.as_str() == Some("root_scan")),
-        "phase_progression should include root_scan"
-    );
-    assert!(
-        phases
-            .iter()
-            .any(|phase| phase.as_str() == Some("complete")),
-        "phase_progression should include complete"
-    );
 }
 
 #[test]

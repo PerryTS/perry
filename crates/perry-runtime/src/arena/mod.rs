@@ -16,10 +16,6 @@ mod block;
 pub(crate) use block::arena_borrow_depth;
 pub(crate) use block::discard_dead_payload_pages;
 mod construction;
-#[cfg(test)]
-pub(crate) fn young_in_use_bytes() -> usize {
-    stats::copying_from_space_in_use_bytes() + young_large::young_large_in_use_bytes()
-}
 /// Dead strings until the young generation holds one block: what a nursery
 /// minor needs before the whole-arena trigger will schedule one (#9839).
 /// Headed objects, because heap walks read every cell of a young block.
@@ -47,11 +43,10 @@ pub(crate) use pinned::{collect_pinned_arena_headers, note_pinned_arena_header};
 /// #11842: record, poison and protect what the non-moving sweeps free.
 mod old_sweep_quarantine;
 mod owned_stores;
-#[cfg(test)]
-#[allow(unused_imports)]
-pub(crate) use old_sweep_quarantine::FromSpaceProtection;
-#[cfg(test)]
-pub(crate) use old_sweep_quarantine::{OldSweepProtectionGuard, old_sweep_quarantine_stats};
+#[cfg(all(test, perry_gc_instruments))]
+pub(crate) use old_sweep_quarantine::{
+    FromSpaceProtection, OldSweepProtectionGuard, old_sweep_quarantine_stats,
+};
 pub(crate) use old_sweep_quarantine::{
     RetiredKind, note_sweep_started, old_sweep_quarantine_enabled, retire_swept_object,
 };
@@ -73,13 +68,9 @@ mod tests_alloc_fast;
 #[cfg(all(test, perry_gc_instruments))]
 mod tests_alloc_sample;
 #[cfg(test)]
-mod tests_batch_unregister;
-#[cfg(test)]
 mod tests_inline_state;
 #[cfg(test)]
 mod tests_page_meta_audit;
-#[cfg(test)]
-mod tests_page_walk;
 
 // Cross-sibling shared types/thread-locals (used by sibling modules via
 // `use super::*;`). These are not part of the crate-public surface
@@ -103,8 +94,6 @@ pub(crate) use block::{
 /// allocation path uses instead of a per-access `_tlv_get_addr`.
 pub(crate) use block::{arena_hot_addr, hot_arena, hot_inline_state, inline_state_hot_addr};
 pub(crate) use page_meta::classify_cell_base;
-#[cfg(test)]
-pub(crate) use page_meta::unregister_old_block_pages;
 pub(crate) use page_meta::{
     OLD_GEN_RECLAIM_POOLED_BYTES, OLD_GEN_RECLAIM_RETURNED_BYTES, OLD_GEN_RECLAIM_REUSABLE_BYTES,
     register_block_space_with_object_starts, shrink_page_tables, unregister_block_generation,
@@ -146,8 +135,6 @@ pub(crate) use allocators::{
 pub(crate) use allocators::YOUNG_LARGE_BIRTH_COLOUR_SABOTAGED;
 #[cfg(any(perry_diagnostics, test))]
 pub(crate) use walk::ArenaRegionTelemetry;
-#[cfg(test)]
-pub(crate) use walk::LARGE_EXTENT_HOLES_SABOTAGED;
 pub(crate) use walk::{
     ArenaBlockSnapshot, ArenaIndexBases, ArenaObjectCursor, ArenaTelemetrySnapshot, ArenaWalkOrder,
     arena_block_snapshots, arena_index_bases, arena_telemetry_snapshot, clear_cycle_tams,
@@ -183,12 +170,12 @@ pub use reset::{arena_reset_all_blocks_to_zero, arena_reset_empty_blocks};
 pub(crate) use stats::allocation_totals;
 #[cfg(perry_gc_instruments)]
 pub(crate) use stats::allocation_totals_by_arena;
+#[cfg(test)]
+pub(crate) use stats::old_gen_in_use_bytes_resync;
 pub use stats::{
     arena_live_allocated_bytes, js_arena_stats, longlived_in_use_bytes, old_gen_in_use_bytes,
     pointer_in_nursery, pointer_in_old_gen,
 };
-#[cfg(test)]
-pub(crate) use stats::{old_gen_in_use_bytes_recomputed, old_gen_in_use_bytes_resync};
 
 // page_meta.rs (public + pub(crate) classification/page-meta API)
 pub(crate) use page_meta::{
@@ -203,11 +190,7 @@ pub(crate) use page_meta::{
 };
 
 #[cfg(test)]
-pub(crate) use page_meta::{
-    GENERATION_CLASS_SHIFT, deferred_old_page_registrations_len, generation_page_base,
-    old_arena_page_index_clear_for_tests, old_page_meta_for_tests, pending_promoted_page_runs,
-    promoted_page_run_pending, register_block_space,
-};
+pub(crate) use page_meta::{GENERATION_CLASS_SHIFT, old_page_meta_for_tests, register_block_space};
 
 #[cfg(test)]
 pub(crate) use region::new_test_block_backing;
@@ -221,6 +204,6 @@ pub(crate) use region::reservation::{
 };
 
 #[cfg(test)]
-pub(crate) use page_meta::{OldPageMeta, old_arena_walk_objects_on_pages, old_page_meta_snapshot};
+pub(crate) use page_meta::{OldPageMeta, old_page_meta_snapshot};
 #[cfg(test)]
 pub(crate) use young_large::is_large_storage;

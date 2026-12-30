@@ -234,7 +234,6 @@ fn write_once_then_minors(cid: u32) -> bool {
     let proto = crate::object::js_object_alloc(cid + 1, 1);
     crate::object::js_object_set_field(proto, 0, crate::value::JSValue::number(777.0));
     class_decl_prototype_link_store(cid, proto);
-    let slot = unsafe { prototype_link_slot(closure) } as usize;
     assert!(
         unsafe {
             crate::value::addr_class::try_read_gc_header(closure as usize)

@@ -4,12 +4,6 @@ use super::support::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-static SYNC_ONLY_SCANNER_CALLS: AtomicUsize = AtomicUsize::new(0);
-
-fn sync_only_test_mutable_root_scanner(_visitor: &mut RuntimeRootVisitor<'_>) {
-    SYNC_ONLY_SCANNER_CALLS.fetch_add(1, Ordering::Relaxed);
-}
-
 fn trace_snapshot(kind: GcTriggerKind) -> GcTriggerSnapshot {
     GcTriggerSnapshot {
         kind,
@@ -55,25 +49,6 @@ fn run_cycle_until_phase(state: &mut GcCycleState, target: GcCyclePhase) {
         state.step(GcWorkBudget::bounded(1));
     }
     panic!("GC cycle did not reach {target:?} within step limit");
-}
-
-fn start_minor_fallback_state(trigger: GcTriggerSnapshot) -> GcCycleState {
-    let prev_in_alloc = GC_FLAGS.with(|f| {
-        let prev = f.get();
-        f.set(prev | GC_FLAG_IN_ALLOC);
-        prev & GC_FLAG_IN_ALLOC
-    });
-    let trace = GcCycleTrace::new(GcCollectionKind::Minor, trigger);
-    let start = Instant::now();
-    crate::arena::old_pages_begin_gc_cycle();
-    clear_mark_seeds();
-    GcCycleState::new_minor_fallback(
-        trigger,
-        trace,
-        start,
-        trigger.kind.progress_kind(GcCollectionKind::Minor),
-        prev_in_alloc,
-    )
 }
 
 fn alloc_tracked_test_closure() -> *mut u8 {

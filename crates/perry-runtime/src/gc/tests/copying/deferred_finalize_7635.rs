@@ -128,7 +128,7 @@ fn a_materialised_record_keeps_its_children_traced_and_rewritten_7635() {
 
     // The record's slots are now the sole path to each child.
     js_shadow_slot_set(0, ptr_bits(obj as usize));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
 
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize as *mut ObjectHeader;
     assert!(
@@ -204,7 +204,7 @@ fn json_parse_record_keeps_its_string_values_traced_and_rewritten_7635() {
         }
     }
 
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
 
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize as *mut ObjectHeader;
     unsafe {
@@ -270,7 +270,7 @@ fn qstypeof3_callable_class_keeps_heap_fields_across_evacuation() {
         .map(|index| unsafe { (field_bits(obj, index) & POINTER_MASK) as usize })
         .collect();
     js_shadow_slot_set(0, ptr_bits(obj as usize));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize as *mut ObjectHeader;
     assert!(
         crate::gc::kept_in_place(moved as usize, obj as usize),

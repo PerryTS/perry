@@ -1881,7 +1881,6 @@ pub(crate) const GC_ARRAY_ELEMENT_SHAPE: u16 = 0x800;
 pub(super) const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(super) use crate::value::STRING_TAG;
-pub(super) const BIGINT_TAG: u64 = 0x7FFA_0000_0000_0000;
 pub(super) const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 pub(super) const TAG_MASK: u64 = 0xFFFF_0000_0000_0000;
 

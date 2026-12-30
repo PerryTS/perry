@@ -79,12 +79,6 @@ impl Counter {
         #[cfg(not(any(test, perry_gc_instruments)))]
         0
     }
-
-    #[cfg(test)]
-    pub(crate) fn reset(&self) {
-        #[cfg(any(test, perry_gc_instruments))]
-        self.cell.store(0, Ordering::Relaxed);
-    }
 }
 
 // The default release archives carry no counter state at all: the cfg is the
@@ -553,20 +547,6 @@ pub fn weak_registry_restarts() -> u64 {
 /// Registries that hit the restart cap and were finished atomically.
 pub fn weak_registry_atomic_finishes() -> u64 {
     WEAK_REGISTRY_ATOMIC_FINISHES.get()
-}
-
-/// Reset the #7903 step-boundedness counters. Test-only: the process-wide
-/// statics would otherwise leak between in-process test cases.
-#[cfg(test)]
-pub(crate) fn reset_step_bound_counters() {
-    STEP_MAX_US.reset();
-    REMARK_MAX_US.reset();
-    REMARK_COUNT.reset();
-    WEAK_RECORDS.reset();
-    WEAK_MAX_RECORDS_PER_STEP.reset();
-    WEAK_STEPS_SLICED.reset();
-    WEAK_REGISTRY_RESTARTS.reset();
-    WEAK_REGISTRY_ATOMIC_FINISHES.reset();
 }
 
 /// Times one atomic final remark and records it on drop.

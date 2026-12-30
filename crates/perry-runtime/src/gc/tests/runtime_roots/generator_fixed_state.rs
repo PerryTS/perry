@@ -79,7 +79,7 @@ fn generator_fixed_state_record_and_capture_follow_a_copying_minor() {
     let state_before = crate::object::fixed_generator_state(value).unwrap() as usize;
     let child_before =
         crate::closure::js_closure_get_capture_f64(state_before as *const _, CHILD).to_bits();
-    let trace = collect_minor_trace(GcTriggerKind::MallocCount);
+    collect_minor_trace(GcTriggerKind::MallocCount);
     let moved = f64::from_bits(js_shadow_slot_get(0));
     let state = crate::object::fixed_generator_state(moved).expect("generator retains its record");
     assert!(
@@ -133,7 +133,7 @@ fn generator_fixed_state_record_and_capture_follow_a_copying_minor() {
             crate::value::js_nanbox_pointer(young as i64).to_bits(),
         );
     }
-    let trace = collect_minor_trace(GcTriggerKind::MallocCount);
+    collect_minor_trace(GcTriggerKind::MallocCount);
     let state =
         crate::object::fixed_generator_state(f64::from_bits(js_shadow_slot_get(0))).unwrap();
     let child = crate::closure::js_closure_get_capture_f64(state, CHILD);

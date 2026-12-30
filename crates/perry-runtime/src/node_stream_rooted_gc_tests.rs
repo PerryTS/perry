@@ -150,7 +150,7 @@ fn bits(handles: &[&RuntimeHandle<'_>]) -> Vec<u64> {
 }
 
 fn assert_all_moved(before: &[u64], after: &[u64]) {
-    for (i, (before, after)) in before.iter().zip(after).enumerate() {
+    for (before, after) in before.iter().zip(after) {
         assert!(
             crate::gc::kept_in_place(before, after),
             "page heap: the value must name the same cell after the call, and a collection must have reached it"

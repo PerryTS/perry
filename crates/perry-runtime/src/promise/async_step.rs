@@ -1894,50 +1894,7 @@ extern "C" fn array_from_async_rethrow(
 mod tests {
     use super::*;
 
-    crate::perry_thread_local! {
-        // Test-only pre-forwarding addresses intentionally have no mutable-root
-        // scanner: rewriting them would defeat this relocation fixture. The
-        // test also mutates INLINE_TRAP and must run in the runtime suite's
-        // required single-threaded mode (`RUST_TEST_THREADS=1`).
-        static RELOCATION_CASE: std::cell::Cell<[usize; 7]> = const {
-            std::cell::Cell::new([0; 7])
-        };
-    }
-
-    unsafe fn copy_promise_to_old(source: *mut Promise) -> *mut Promise {
-        let destination = crate::arena::arena_alloc_gc_old(
-            std::mem::size_of::<Promise>(),
-            std::mem::align_of::<Promise>(),
-            crate::gc::GC_TYPE_PROMISE,
-        ) as *mut Promise;
-        std::ptr::copy_nonoverlapping(source, destination, 1);
-        destination
-    }
-
-    unsafe fn copy_closure_to_old(
-        source: *const crate::closure::ClosureHeader,
-    ) -> *mut crate::closure::ClosureHeader {
-        let size = crate::closure::closure_payload_size(
-            (*source).capture_count as usize + crate::closure::closure_own_slot_count(source),
-        );
-        let destination = crate::arena::arena_alloc_gc_old(
-            size,
-            std::mem::align_of::<crate::closure::ClosureHeader>(),
-            crate::gc::GC_TYPE_CLOSURE,
-        ) as *mut crate::closure::ClosureHeader;
-        std::ptr::copy_nonoverlapping(source as *const u8, destination as *mut u8, size);
-        destination
-    }
-
-    unsafe fn forward(source: *mut u8, destination: *mut u8) {
-        let header = source.sub(crate::gc::GC_HEADER_SIZE) as *mut crate::gc::GcHeader;
-        crate::gc::set_forwarding_address(header, destination);
-    }
-
-    struct TrapGuard {
-        original_trap: InlineTrap,
-        forwarded_sources: [(*mut u8, usize); 3],
-    }
+    crate::perry_thread_local! {}
 
     impl Drop for TrapGuard {
         fn drop(&mut self) {

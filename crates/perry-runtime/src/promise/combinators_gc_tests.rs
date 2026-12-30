@@ -146,7 +146,7 @@ fn combinator_after_collecting_then_getter(
         first.get_nanbox_f64().to_bits(),
         second.get_nanbox_f64().to_bits(),
     ];
-    for (i, (before, after)) in before.iter().zip(after.iter()).enumerate() {
+    for (before, after) in before.iter().zip(after.iter()) {
         assert!(
             crate::gc::kept_in_place(before, after),
             "page heap: the value must name the same cell after the call, and a collection must have reached it"

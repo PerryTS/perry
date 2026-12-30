@@ -249,13 +249,7 @@ pub(super) fn admit_precise_root_addr(addr: usize) -> Option<*mut GcHeader> {
         crate::stack_guard::runs_on_published_stack(),
         "precise-root admission off the stack its thread published"
     );
-    #[cfg(not(test))]
-    let frame = outside && crate::stack_guard::on_live_native_stack(addr);
-    #[cfg(test)]
-    let frame = outside
-        && crate::stack_guard::on_live_native_stack(addr)
-        && !frame_root_sabotage::admitting_frames();
-    if frame {
+    if outside && crate::stack_guard::on_live_native_stack(addr) {
         return None;
     }
     unsafe {
@@ -486,36 +480,5 @@ fn fixed_layout_total_size(info: &GcTypeInfo) -> Option<usize> {
             (GC_HEADER_SIZE + std::mem::size_of::<crate::set::SetHeader>()).next_multiple_of(8),
         ),
         _ => None,
-    }
-}
-
-/// Sabotage switch for the frame-closure admission test: a root in this
-/// thread's live stack is admitted as before the frame test existed. Test
-/// builds only.
-#[cfg(test)]
-pub(crate) mod frame_root_sabotage {
-    use std::cell::Cell;
-
-    thread_local! {
-        static ADMIT_FRAMES: Cell<bool> = const { Cell::new(false) };
-    }
-
-    #[inline]
-    pub(crate) fn admitting_frames() -> bool {
-        ADMIT_FRAMES.with(Cell::get)
-    }
-
-    pub(crate) struct Guard(bool);
-
-    impl Guard {
-        pub(crate) fn arm() -> Self {
-            Self(ADMIT_FRAMES.with(|s| s.replace(true)))
-        }
-    }
-
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            ADMIT_FRAMES.with(|s| s.set(self.0));
-        }
     }
 }

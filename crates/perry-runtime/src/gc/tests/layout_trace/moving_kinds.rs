@@ -7,10 +7,10 @@ fn text() -> usize {
     crate::string::js_string_from_bytes(TEXT.as_ptr(), TEXT.len() as u32) as usize
 }
 
-fn move_root(owner: usize, minimum_copies: usize) -> usize {
+fn move_root(owner: usize) -> usize {
     js_shadow_slot_set(0, ptr_bits(owner));
     let before = gc_collection_count();
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
     assert!(
         gc_collection_count() > before,
         "the collection must have run"
@@ -60,13 +60,13 @@ fn array_case(kind: &str) {
             );
         }
         // Root the forwarding stub, so the collector must follow the hop too.
-        let moved = move_root(stub as usize, 2) as *mut crate::array::ArrayHeader;
+        let moved = move_root(stub as usize) as *mut crate::array::ArrayHeader;
         moved_text(
             crate::array::js_array_get_f64(moved, index).to_bits(),
             child,
         );
     } else {
-        let moved = move_root(arr as usize, 2) as *mut crate::array::ArrayHeader;
+        let moved = move_root(arr as usize) as *mut crate::array::ArrayHeader;
         moved_text(
             crate::array::js_array_get_f64(moved, index).to_bits(),
             child,
@@ -111,7 +111,7 @@ fn moving_json_mixed_record() {
     let key = crate::string::js_string_from_bytes(b"child".as_ptr(), 5);
     let child =
         (crate::object::js_object_get_field_by_name(obj, key).bits() & POINTER_MASK) as usize;
-    let moved = move_root(obj as usize, 2) as *mut crate::object::ObjectHeader;
+    let moved = move_root(obj as usize) as *mut crate::object::ObjectHeader;
     moved_text(
         crate::object::js_object_get_field_by_name(
             moved,
@@ -143,7 +143,7 @@ fn moving_twelve_key_null_proto_spill() {
         0,
         "fixture needs a spill array"
     );
-    let moved = move_root(obj as usize, 4) as *mut crate::object::ObjectHeader;
+    let moved = move_root(obj as usize) as *mut crate::object::ObjectHeader;
     moved_text(
         crate::object::js_object_get_field_by_name(
             moved,
@@ -166,7 +166,7 @@ fn moving_arguments_object() {
         f64::from_bits(crate::value::TAG_UNDEFINED),
         0,
     );
-    let moved = move_root(args as usize, 2) as *mut crate::object::ObjectHeader;
+    let moved = move_root(args as usize) as *mut crate::object::ObjectHeader;
     moved_text(
         crate::object::js_object_get_field_by_name(
             moved,
@@ -189,7 +189,7 @@ fn moving_array_subclass_elements() {
         crate::array::subclass_elements::install_elements(obj, 8);
         let elements = crate::array::subclass_elements::elements_of(obj);
         crate::array::js_array_set_f64(elements, 1, f64::from_bits(string_bits(child)));
-        let moved = move_root(obj as usize, 4) as *mut crate::object::ObjectHeader;
+        let moved = move_root(obj as usize) as *mut crate::object::ObjectHeader;
         let elements = crate::array::subclass_elements::elements_of(moved);
         moved_text(crate::array::js_array_get_f64(elements, 1).to_bits(), child);
     }
@@ -211,7 +211,7 @@ fn moving_closure_box_capture() {
     let closure = crate::closure::js_closure_alloc(crate::fn_info!(callback, 0), 8);
     crate::closure::js_closure_set_capture_f64(closure, 0, 1.5);
     crate::closure::js_closure_set_capture_ptr(closure, 1, cell as i64);
-    let moved = move_root(closure as usize, 3) as *mut crate::closure::ClosureHeader;
+    let moved = move_root(closure as usize) as *mut crate::closure::ClosureHeader;
     let after = crate::closure::js_closure_get_capture_ptr(moved, 1) as *const crate::r#box::Box;
     assert!(
         crate::gc::kept_in_place(after, cell as *const crate::r#box::Box),
@@ -231,7 +231,7 @@ fn moving_native_promise_closure_captures() {
     let _next = crate::promise::js_promise_finally(promise, callback);
     let wrapper = unsafe { (*promise).on_fulfilled };
     assert!(!wrapper.is_null(), "finally must install a native wrapper");
-    let moved = move_root(wrapper as usize, 3) as *mut crate::closure::ClosureHeader;
+    let moved = move_root(wrapper as usize) as *mut crate::closure::ClosureHeader;
     // The wrapper holds the callback as a tagged pointer value (a heap
     // reference in a capture slot is never a bare address).
     assert_eq!(
@@ -256,7 +256,7 @@ fn moving_closure_f64_captures() {
     for i in 0..8 {
         crate::closure::js_closure_set_capture_f64(closure, i, i as f64 + 0.25);
     }
-    let moved = move_root(closure as usize, 1) as *mut crate::closure::ClosureHeader;
+    let moved = move_root(closure as usize) as *mut crate::closure::ClosureHeader;
     assert_eq!(
         test_heap_child_slot_count(moved.cast()),
         0,
@@ -299,7 +299,7 @@ fn moving_owned_state_bag_stays_exact() {
         osb::store(obj, osb::CHAIN_NODE, 2.5);
         let grown = exact(obj, &[(1, 1.5), (osb::CHAIN_NODE, 2.5)]);
         assert_ne!(grown, small, "the grow must reallocate the bag");
-        let moved = move_root(obj, 2);
+        let moved = move_root(obj);
         let after = exact(moved, &[(1, 1.5), (osb::CHAIN_NODE, 2.5)]);
         assert!(
             crate::gc::kept_in_place(after, grown),

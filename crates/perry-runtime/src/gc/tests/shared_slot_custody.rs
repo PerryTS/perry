@@ -129,7 +129,7 @@ fn old_same_shape_graph_survives_copying_minors_and_full_cycles_without_external
             }
             for _ in 0..2 {
                 let before: Vec<_> = old_values.iter().map(|(slot, _)| **slot).collect();
-                let trace = collect_minor_trace(GcTriggerKind::Direct);
+                collect_minor_trace(GcTriggerKind::Direct);
                 for ((slot, _), before) in old_values.iter().zip(before) {
                     assert!(
                         crate::gc::kept_in_place(**slot, before),

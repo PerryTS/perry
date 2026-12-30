@@ -44,7 +44,7 @@ fn lazy_json_ic_leaf_declines_without_materializing_under_moving_minors() {
     for _ in 0..3 {
         let witness = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 1));
         let original = witness.get_raw_mut_ptr::<ObjectHeader>();
-        let trace = collect_minor_trace(GcTriggerKind::ArenaBytes);
+        collect_minor_trace(GcTriggerKind::ArenaBytes);
         assert!(
             crate::gc::kept_in_place(original, witness.get_raw_mut_ptr::<ObjectHeader>()),
             "page heap: the value must name the same cell after the call, and a collection must have reached it"

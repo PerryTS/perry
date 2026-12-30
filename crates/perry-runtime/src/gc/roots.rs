@@ -1526,32 +1526,6 @@ pub(super) fn record_mutable_slot_scan_source(
     }
 }
 
-/// Mark mutable roots (shadow-stack slots and registered globals).
-///
-/// Source encoding is shared with rewriting: generated slots hold JSValues,
-/// while legacy untyped shadow frames retain the mixed decoder.
-#[cfg(test)]
-pub(super) fn mark_mutable_root_slots(
-    valid_ptrs: &ValidPointerSet,
-    mut shadow_stats: Option<&mut ShadowRootTraceStats>,
-    mut root_sources: Option<&mut RootSourcesTraceStats>,
-) {
-    let native_stack_walk = visit_mutable_root_slots(|slot| unsafe {
-        let bits = slot.read();
-        record_mutable_slot_scan_source(slot, bits, valid_ptrs, &mut root_sources);
-        if matches!(slot.kind, MutableRootSlotKind::ShadowStack)
-            && let Some(stats) = shadow_stats.as_mut()
-        {
-            stats.record_scan(bits);
-        }
-        if bits == 0 {
-            return;
-        }
-        mark_mutable_slot(slot, bits, valid_ptrs);
-    });
-    record_native_stack_walk_source(native_stack_walk, &mut root_sources);
-}
-
 #[inline]
 pub(super) fn nanboxed_root_header(
     value_bits: u64,

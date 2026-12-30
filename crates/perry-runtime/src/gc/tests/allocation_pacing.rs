@@ -1,5 +1,5 @@
 use super::super::allocation_pacing::{
-    burst_boundary, due, finish_full, note_allocation, test_burst_debt, test_debt,
+    burst_boundary, due, finish_full, note_allocation, test_debt,
 };
 use super::super::*;
 use super::support::*;
