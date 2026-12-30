@@ -792,11 +792,13 @@ pub fn map_cons(
             recv,
             search,
             repl,
+            direct,
         } => StrReplace {
             dst: n(dst),
             recv: n(recv),
             search: n(search),
             repl: n(repl),
+            direct,
         },
         StrSplit { dst, recv, sep } => StrSplit {
             dst: n(dst),
