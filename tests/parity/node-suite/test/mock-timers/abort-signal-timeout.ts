@@ -13,3 +13,12 @@ for (const options of [{ apis: ["setTimeout"] }, { apis: ["AbortSignal.timeout"]
   console.log("after:", signal.aborted, long.aborted);
   mock.timers.reset();
 }
+
+// A delay that does not fit warns once, with the mock and without it.
+let warnings = 0;
+process.on("warning", (warning) => {
+  if (warning.name === "TimeoutOverflowWarning") warnings++;
+});
+AbortSignal.timeout(2 ** 31);
+await wait(20);
+console.log("overflow warnings:", warnings);

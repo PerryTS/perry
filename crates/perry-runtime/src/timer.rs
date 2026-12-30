@@ -1137,8 +1137,10 @@ pub fn schedule_native_timeout(callback: i64, delay_ms: f64, provider_type: &'st
 /// The timer of `AbortSignal.timeout`, an API that `mock.timers` replaces under
 /// its own name.
 pub(crate) fn schedule_abort_timeout(callback: i64, delay_ms: f64) -> i64 {
-    schedule_mock_abort_timeout(callback, normalize_timer_delay(delay_ms))
-        .unwrap_or_else(|| schedule_native_timeout(callback, delay_ms, "Timeout"))
+    // Once: each call of it can emit a warning.
+    let delay_ms = normalize_timer_delay(delay_ms);
+    schedule_mock_abort_timeout(callback, delay_ms)
+        .unwrap_or_else(|| schedule_native_timeout(callback, delay_ms as f64, "Timeout"))
 }
 
 /// The timer of a `node:timers/promises` function: a node `Timeout` of `delay`
