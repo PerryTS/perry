@@ -170,3 +170,23 @@ fn interned_string_cache_scanners_are_registered() {
         "scan_raw_json_key_root_mut must be registered by the JSON installer (#7211)"
     );
 }
+
+/// The JSON caches exist once per thread, and `gc_init` registers their
+/// scanners there once JSON is installed.
+#[test]
+fn gc_init_registers_the_json_cache_scanners() {
+    crate::feature_hooks::js_runtime_install_json_format();
+    let names = std::thread::spawn(|| {
+        crate::gc::gc_init();
+        crate::gc::mutable_root_scanner_names_for_test()
+    })
+    .join()
+    .unwrap();
+    for name in [
+        "json_parse_mutable_root_scanner",
+        "crate::json::raw_json::scan_raw_json_key_root_mut",
+    ] {
+        let count = names.iter().filter(|found| **found == name).count();
+        assert_eq!(count, 1, "{name} after gc_init");
+    }
+}

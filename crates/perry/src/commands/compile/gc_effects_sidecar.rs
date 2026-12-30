@@ -16,10 +16,10 @@
 //! error in a perry that runs from its workspace (the fix is one command). An
 //! installed perry compiles under the all-unsafe table instead and says so
 //! once: sound, slower, and only reachable by replacing shipped files. A
-//! compilation with no prebuilt runtime archive to describe (WASI, a
+//! compilation with no prebuilt runtime archive to describe (a
 //! `--no-link` compile with no archive, Geisterhand's cargo-built runtime, the
 //! runtime copy inside an Android/watchOS/visionOS UI library) compiles under
-//! the all-unsafe table: no table speaks for what links.
+//! the all-unsafe table: no table speaks for what links. WASI has its own, of one row.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -36,12 +36,13 @@ use super::link::{ByStamp, file_stamp};
 
 /// What a compilation links, as far as the effects table is concerned.
 pub(super) enum EffectsLinkSet {
-    /// A runtime no sidecar describes: no native link set (a standalone WASI
-    /// build), Geisterhand's runtime (cargo builds it after codegen, with the
+    /// A runtime no sidecar describes: Geisterhand's runtime (cargo builds it after codegen, with the
     /// `geisterhand` feature), or the runtime copy bundled in the UI library
     /// on Android/watchOS/visionOS (`link::ui_lib_provides_runtime`). The
     /// table proves nothing.
     Undescribed(&'static str),
+    /// A standalone WASI build ([`GcEffects::wasi`]).
+    Wasi,
     /// The prebuilt runtime archive (variant chosen before codegen), and the
     /// stdlib archive when the link line carries it.
     Prebuilt { with_stdlib: bool },
@@ -80,6 +81,7 @@ pub(super) fn compilation_gc_effects(
             }
             return Ok(Arc::new(GcEffects::all_unsafe()));
         }
+        EffectsLinkSet::Wasi => return Ok(Arc::new(GcEffects::wasi())),
         EffectsLinkSet::Prebuilt { with_stdlib } => with_stdlib,
     };
     // No runtime archive at all: there is no link set to bind a table to. A
@@ -115,9 +117,10 @@ pub(super) fn compilation_gc_effects(
     }
 }
 
-/// [`archive_key`], from an earlier build of this process while the archive has
-/// the same size and modification time.
-fn known_archive_key(path: &Path) -> Result<ArchiveKey> {
+/// [`archive_key`], read once per process while the archive has the same size and
+/// modification time. The link cache and the build cache name an archive by it
+/// too, so that a compile hashes each one once.
+pub(super) fn known_archive_key(path: &Path) -> Result<ArchiveKey> {
     static KNOWN: ByStamp<ArchiveKey> = ByStamp::new();
     let stamp = file_stamp(path);
     if let Some(key) = stamp.and_then(|stamp| KNOWN.get(path, stamp)) {

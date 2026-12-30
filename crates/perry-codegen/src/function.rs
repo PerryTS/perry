@@ -202,6 +202,8 @@ pub struct LlFunction {
     /// through, and the blocks made while it was lowered
     /// (`expr::stack_guard`).
     pub region_miss_paths: Vec<(usize, std::ops::Range<usize>)>,
+    /// How many sites the body has claimed so far ([`Self::next_site`]).
+    pub(crate) site_count: u32,
     /// The private resumption ABI denotes a protocol continuation. Optimize
     /// its dispatch/loops for execution, while honoring explicit minsize.
     pub private_resume_entry: bool,
@@ -417,6 +419,14 @@ struct ShadowFramePush {
 }
 
 impl LlFunction {
+    /// Claim the next site ordinal of this body: what tells the globals of its
+    /// sites apart (`FnCtx::site_global`). It counts this function's sites only.
+    pub(crate) fn next_site(&mut self) -> u32 {
+        let site = self.site_count;
+        self.site_count += 1;
+        site
+    }
+
     /// Mark this function as the lowering of a JS body ([`Self::js_frame`]):
     /// what every `FnCtx` is built over.
     pub(crate) fn owning_js_frame(&mut self) -> &mut Self {
@@ -463,6 +473,7 @@ impl LlFunction {
             hot_loop_callee: false,
             has_indexed_owner_region: false,
             region_miss_paths: Vec::new(),
+            site_count: 0,
             private_resume_entry: false,
             alloc_hot: false,
             personality: None,
@@ -1524,7 +1535,10 @@ impl LlFunction {
     pub(crate) fn text_finish(&self, gc_leaf_callees: &HashSet<String>) -> TextFinish {
         TextFinish {
             precise_roots: self.has_homes.then_some(self.home_count),
-            annotate_leaf_calls: self.has_homes && !gc_leaf_callees.is_empty(),
+            // `stack_stores` reads the mark in every function, homes or not.
+            annotate_leaf_calls: (self.has_homes
+                || !crate::codegen::helpers::any_allocation_collects())
+                && !gc_leaf_callees.is_empty(),
             rewrite_eh_phis: self.personality.is_some(),
         }
     }
@@ -2062,10 +2076,11 @@ pub(crate) struct TextFinish {
 
 impl TextFinish {
     pub(crate) fn apply(&self, ir: String, gc_leaf_callees: &HashSet<String>) -> String {
-        // A body without precise roots has no pass to run but the phi one, and
-        // that one only when an invoke split a block.
+        // A body without precise roots has no pass to run but the leaf marks,
+        // where every function needs them, and the phi one, when an invoke
+        // split a block.
         let splits = self.rewrite_eh_phis && ir.contains("eh.cont");
-        if self.precise_roots.is_none() && !splits {
+        if self.precise_roots.is_none() && !splits && !self.annotate_leaf_calls {
             return ir;
         }
         // Every pass below decides on the parsed form of a line; the text is

@@ -38,7 +38,7 @@ impl Page {
     pub fn cell_words(self) -> usize {
         unsafe { *(self.0 as *const u16) as usize }
     }
-    #[inline]
+    #[inline(always)]
     pub fn class(self) -> u8 {
         unsafe { *self.byte(2) }
     }
@@ -66,7 +66,7 @@ impl Page {
     pub fn set_scan(self, s: usize) {
         unsafe { *self.byte(7) = s as u8 }
     }
-    #[inline]
+    #[inline(always)]
     pub fn geom(self) -> &'static Geom {
         &GEOM[self.class() as usize]
     }
@@ -110,15 +110,15 @@ impl Page {
             | !unsafe { *self.mark(w) & *self.age(w) }
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn mark(self, w: usize) -> *mut u64 {
         (self.0 + 8 + 8 * w) as *mut u64
     }
-    #[inline]
+    #[inline(always)]
     pub fn age(self, w: usize) -> *mut u64 {
         (self.0 + 8 + 8 * (self.geom().bw as usize + w)) as *mut u64
     }
-    #[inline]
+    #[inline(always)]
     pub fn born(self, w: usize) -> *mut u64 {
         (self.0 + 8 + 8 * (2 * self.geom().bw as usize + w)) as *mut u64
     }
@@ -145,12 +145,12 @@ impl Page {
         }
     }
     /// Slot holding `addr`. `addr` must lie at or after the first cell.
-    #[inline]
+    #[inline(always)]
     pub fn slot_of(self, addr: usize) -> usize {
         let g = self.geom();
         ((((addr - self.0) >> 3) as u64 - g.hdr_words as u64) * g.inv as u64 >> 32) as usize
     }
-    #[inline]
+    #[inline(always)]
     pub fn slot_addr(self, i: usize) -> usize {
         let g = self.geom();
         self.0 + g.hdr_words as usize * 8 + i * g.words as usize * 8

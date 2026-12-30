@@ -312,14 +312,6 @@ pub(super) fn optimize_and_emit(
         }
     }
 
-    // Shadow frames (wasm32): the frame pops move instead.
-    let wasm32 = effective_target.starts_with("wasm32");
-    if wasm32 {
-        super::tail_calls::apply(
-            module,
-            super::loop_interrupt::polls_enabled_for(effective_target),
-        )?;
-    }
     // A debug build optimizes nothing, and `-Oz` asks for the smallest code.
     let hold = !matches!(opt, '0' | 'z');
     if hold {
@@ -360,8 +352,13 @@ pub(super) fn optimize_and_emit(
         // After every pass that rewrites branches: the slow arms' weights.
         super::cold_paths::reassert(module);
     }
-    if wasm32 {
+    if effective_target.starts_with("wasm32") {
         super::tail_calls::return_in_place(module);
+    }
+    // Behind the optimizer, before the last check of the module.
+    if scan_roots && crate::codegen::helpers::linear_memory_stack(effective_target) {
+        super::stack_stores::poll_at_entries(module);
+        super::stack_stores::apply(module);
     }
     if scan_roots {
         // The one check of a debug build (`verify_once`), and the last of

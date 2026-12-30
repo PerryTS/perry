@@ -322,14 +322,6 @@ unsafe fn arena_alloc_gc_slow_offering(
     arena_alloc_gc_slow(size, 8, crate::gc::GC_TYPE_OBJECT, total)
 }
 
-#[cfg(test)]
-thread_local! {
-    /// Sabotage for the R-LARGE-BIRTH-LIVE fixture: a young-large extent born
-    /// while a cycle marks loses its birth colour.
-    pub(crate) static YOUNG_LARGE_BIRTH_COLOUR_SABOTAGED: std::cell::Cell<bool> =
-        const { std::cell::Cell::new(false) };
-}
-
 /// The current live birth color is read at the allocation, never cached
 /// across a poll. Black births still seed the existing marking worklist,
 /// and kinds requiring exact starts still update the R2 region bitmap.

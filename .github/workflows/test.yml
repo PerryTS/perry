@@ -5017,7 +5017,7 @@ jobs:
         key: wasi-native
         save: "true"
     - name: WASI native EH toolchain and codegen regression
-      run: cargo test --locked --profile perry-dev -p perry-codegen --lib --features target-wasi -- --test-threads=1 wasm_eh wasm_body_names_its_record no_function_record
+      run: cargo test --locked --profile perry-dev -p perry-codegen --lib --features target-wasi -- --test-threads=1 wasm32 stack_stores wasm_eh wasm_body_names_its_record no_function_record
     - name: Link-argument and flavour unit tests (feature-enabled)
       shell: bash
       run: |
@@ -5145,6 +5145,9 @@ jobs:
       run: |
         compiler=target/perry-dev/perry
         python scripts/wasi/wasi_run.py "$compiler" --suite gap --output target/wasi-validation/gap --keep-intermediates
+    - name: Programs under a collection at every allocation match the pinned Node oracle
+      shell: bash
+      run: python scripts/wasi/wasi_run.py target/perry-dev/perry --suite gc-stress --timeout 900 --output target/wasi-validation/gc-stress
     - name: Retain WASI execution evidence
       uses: ./.github/actions/perry/actions/upload-artifact
       with:
@@ -5240,6 +5243,9 @@ jobs:
         grep -q '^ok stdin ' target/wasi-validation/p1-acceptance.log
         grep -q '^ok stdin_busy_loop ' target/wasi-validation/p1-acceptance.log
         python scripts/wasi/wasi_run.py "$compiler" --flavour p1 --suite gap --output target/wasi-validation/p1-gap --keep-intermediates
+    - name: Programs under a collection at every allocation match the pinned Node oracle
+      shell: bash
+      run: python scripts/wasi/wasi_run.py target/perry-dev/perry --flavour p1 --suite gc-stress --timeout 900 --output target/wasi-validation/p1-gc-stress
     - name: Retain WASI preview 1 execution evidence
       uses: ./.github/actions/perry/actions/upload-artifact
       with:

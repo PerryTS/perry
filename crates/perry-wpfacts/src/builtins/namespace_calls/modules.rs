@@ -223,13 +223,20 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
     m.edge(made, loaded);
     // - a `.node` addon (`node_api_host::hooks::load_addon`), only where
     //   perry installed the Node-API host, for a program with an approved
-    //   addon (`Model::node_addons`). Owner 2026-11-29: such an addon is
-    //   like a missing import: it runs no unknown code against program
-    //   values or the global object, and its exports are opaque runtime
-    //   values (no ⊤, no any-key write): the opaque builtin value, which
-    //   holds no program object (`undescribed_member`).
+    //   addon (`Model::node_addons`). Rule R-ADDON-EXPORTS: its exports are
+    //   values foreign code made, ⊤, as the exports of a native library
+    //   without a manifest (`gen/import_values.rs`), and a call of ⊤ is a
+    //   foreign call from now on (`native_value_escapes` replays the calls
+    //   that already ran): the addon writes what it is handed (the
+    //   arguments, `this`, what they reach, what a callback returns), as
+    //   `napi_set_property`, `napi_define_properties` and
+    //   `napi_call_function` do. PREMISE (owner 2026-11-29): like a missing
+    //   import, it writes no intrinsic and nothing on the global object it
+    //   was not handed.
     if m.node_addons {
-        undescribed_member(m, made);
+        m.native_value_escapes();
+        let exports = m.top_val("exports of a native addon");
+        m.edge(exports, made);
     }
     // `cache_exports`: such a value the runtime caches in the program's
     // `require.cache` under the file name, in a fresh record `{ id,

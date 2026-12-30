@@ -1,14 +1,8 @@
-use std::sync::Once;
-
 use perry_ffi::{GcRootVisitor, gc_register_mutable_root_scanner_named};
-
-static GC_REGISTERED: Once = Once::new();
 
 pub(crate) fn ensure_registered() {
     perry_ui::ensure_gc_scanner_registered();
-    GC_REGISTERED.call_once(|| {
-        gc_register_mutable_root_scanner_named("perry-ui-android", scan_roots);
-    });
+    gc_register_mutable_root_scanner_named("perry-ui-android", scan_roots);
 }
 
 fn scan_roots(visitor: &mut GcRootVisitor<'_>) {

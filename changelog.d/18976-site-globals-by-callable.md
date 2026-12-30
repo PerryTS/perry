@@ -1,0 +1,1 @@
+- Faster `perry dev` rebuilds: inline caches and other per-site globals are named by their function, so a new property read no longer changes the code of every function behind it.

@@ -34,6 +34,7 @@ FLAVOURS = {
 }
 MINIMUM_CHECKS = 4
 MINIMUM_HEAP_CHECKS = 6
+NATIVE_CALLEE = "ok a_native_callee_is_called_after_what_is_owed"
 # The page heap's own verifier around every collection, and the collection log.
 # The log is a GC diagnostic: a program installs it only when it is set while
 # compiling, so the same knobs go to the compile and to the run.
@@ -93,10 +94,17 @@ def main() -> int:
             for ir in (work / "ir").rglob("*.ll"))
         if definitions < 2:
             sys.exit(f"coalescing gate needs two defining LLVM modules, found {definitions}")
-        executed = subprocess.run(
-            [args.wasmtime, "run", *wasmtime_flags,
-             *(arg for knob, value in GC_KNOBS.items() for arg in ("--env", f"{knob}={value}")), str(wasm)],
-            cwd=work, capture_output=True, text=True)
+        def run(knobs: dict) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                [args.wasmtime, "run", *wasmtime_flags,
+                 *(arg for knob, value in knobs.items() for arg in ("--env", f"{knob}={value}")), str(wasm)],
+                cwd=work, capture_output=True, text=True)
+
+        # Freed memory overwritten and kept back, and the control that a value
+        # only a handle holds is freed without the handles.
+        poisoned = run(GC_KNOBS | {"PHEAP_POISON": "1"})
+        without_handles = run(GC_KNOBS | {"PHEAP_SABOTAGE": "nohandles"})
+        executed = run(GC_KNOBS)
     sys.stdout.write(executed.stdout)
     sys.stderr.write(executed.stderr)
     if executed.returncode:
@@ -113,6 +121,12 @@ def main() -> int:
     heap = re.search(r"perry wasm page heap: (\d+) checks passed, (\d+) young and (\d+) full", executed.stderr)
     if not heap or int(heap.group(1)) < MINIMUM_HEAP_CHECKS or 0 in (int(heap.group(2)), int(heap.group(3))):
         sys.exit("the page heap checks did not run")
+    if NATIVE_CALLEE not in executed.stderr:
+        sys.exit("the check of a native callee did not run")
+    if poisoned.returncode or poisoned.stdout != executed.stdout or NATIVE_CALLEE not in poisoned.stderr:
+        sys.exit(f"the checks fail under PHEAP_POISON ({poisoned.returncode}):\n{poisoned.stderr[-3000:]}")
+    if without_handles.returncode == 0:
+        sys.exit("the checks pass without the handles: they prove nothing")
     if executed.stderr.count("[gc-log] kind=full") < 4:
         sys.exit("the full-collection subject was not live")
     seeds = re.search(r"wasm static seeds: (\d+) seeds, (\d+) image, (\d+) by-names mints", executed.stderr)

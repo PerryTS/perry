@@ -337,18 +337,6 @@ fn emit_public_typed_function_trampoline(
     );
 }
 
-/// Upper 32 bits of this module's typed-feedback site ids (see
-/// `FnCtx::typed_feedback_site_id`), which differ between two otherwise
-/// identical bodies only by their local site counter.
-fn spec_site_hash(module_prefix: &str) -> u64 {
-    let mut h = 0x811c9dc5u32;
-    for b in module_prefix.bytes() {
-        h ^= b as u32;
-        h = h.wrapping_mul(0x0100_0193);
-    }
-    (h & 0x7fff_ffff) as u64
-}
-
 /// Whether a declaration-guarded clone lowered to the same code as the generic
 /// body, i.e. no parameter proof its public guard establishes was consumed.
 ///
@@ -364,7 +352,7 @@ fn spec_clone_consumes_no_proof(
     public_name: &str,
     generic_name: &str,
     plan: &SpecFnPlan,
-    site_hash: &u64,
+    module_prefix: &str,
 ) -> bool {
     if !plan
         .reps
@@ -380,8 +368,8 @@ fn spec_clone_consumes_no_proof(
     ) else {
         return false;
     };
-    let spec_ir = normalize_clone_ir(&spec.to_ir(), *site_hash);
-    let generic_ir = normalize_clone_ir(&generic.to_ir(), *site_hash);
+    let spec_ir = normalize_clone_ir(module_prefix, spec);
+    let generic_ir = normalize_clone_ir(module_prefix, generic);
     spec_ir == generic_ir
 }
 
@@ -402,7 +390,9 @@ const PER_SITE_GLOBAL_PREFIXES: &[&str] = &[
 /// header line, rename per-site globals and feedback site ids by first
 /// appearance. Every other token — callees, module globals, constants, block
 /// labels — must match exactly.
-fn normalize_clone_ir(ir: &str, site_hash: u64) -> String {
+fn normalize_clone_ir(module_prefix: &str, function: &crate::function::LlFunction) -> String {
+    let ir = function.to_ir();
+    let sites: HashSet<u64> = crate::expr::site_operands(module_prefix, function).collect();
     let mut out = String::with_capacity(ir.len());
     let mut names: HashMap<String, usize> = HashMap::new();
     for line in ir.lines().skip(1) {
@@ -428,8 +418,7 @@ fn normalize_clone_ir(ir: &str, site_hash: u64) -> String {
         }
         out.push('\n');
     }
-    // Site ids are the only integer literals carrying this module's hash in
-    // their upper 32 bits.
+    // A site id is a hash of the copy's symbol and the site's ordinal.
     let mut site_ids: HashMap<u64, usize> = HashMap::new();
     let mut normalized = String::with_capacity(out.len());
     let bytes = out.as_bytes();
@@ -445,7 +434,7 @@ fn normalize_clone_ir(ir: &str, site_hash: u64) -> String {
             }
             let digits = &out[i..j];
             match digits.parse::<u64>() {
-                Ok(value) if site_hash != 0 && value >> 32 == site_hash => {
+                Ok(value) if sites.contains(&value) => {
                     let fresh = site_ids.len();
                     let id = *site_ids.entry(value).or_insert(fresh);
                     normalized.push_str(&format!("SITE{id}"));
@@ -822,7 +811,7 @@ pub(super) fn compile_function(
         params.insert(0, (I64, crate::expr::body_call::JS_BODY_THIS.to_string()));
     }
 
-    let ic_base = llmod.ic_counter;
+    let birth_table_base = llmod.birth_table_counter;
     let buffer_alias_scopes = llmod.buffer_alias_scope_allocator();
     let sig_return = spec_entry
         .and_then(|plan| plan.signature.as_ref())
@@ -1859,7 +1848,7 @@ pub(super) fn compile_function(
         typed_string_closures: &cross_module.typed_string_closures,
         typed_closure_capture_reps: &cross_module.typed_closure_capture_reps,
         was_unrolled: f.was_unrolled,
-        ic_site_counter: ic_base,
+        birth_table_counter: birth_table_base,
         ic_globals: Vec::new(),
         born_let: None,
         typed_parse_rodata: Vec::new(),
@@ -2149,20 +2138,20 @@ pub(super) fn compile_function(
             ctx.block().ret(DOUBLE, &undef);
         }
     }
-    let site_hash = spec_site_hash(ctx.strings.module_prefix());
+    let module_prefix = ctx.strings.module_prefix().to_string();
     crate::expr::agent_ptr::finish_activation(&mut ctx);
     crate::expr::stack_guard::finish_stack_guard(&mut ctx, stack_guard_site);
     crate::expr::ta_hold::prove_regions(&mut ctx)?;
     crate::expr::ta_resolve::prove_uses(&mut ctx)?;
     let ic_globals = std::mem::take(&mut ctx.ic_globals);
     let typed_parse_rodata = std::mem::take(&mut ctx.typed_parse_rodata);
-    let ic_end = ctx.ic_site_counter;
+    let birth_table_end = ctx.birth_table_counter;
     let pending = std::mem::take(&mut ctx.pending_declares);
     let helpers = std::mem::take(&mut ctx.pending_helpers);
     let buffer_alias_scopes = std::mem::take(&mut ctx.buffer_alias_scopes);
     let native_rep_records = std::mem::take(&mut ctx.native_rep_records);
     drop(ctx); // releases &mut LlFunction borrow on llmod
-    llmod.ic_counter = ic_end;
+    llmod.birth_table_counter = birth_table_end;
     llmod.commit_buffer_alias_scopes(buffer_alias_scopes);
     llmod.publish_native_rep_records(native_rep_records);
     for helper in helpers {
@@ -2210,7 +2199,8 @@ pub(super) fn compile_function(
     if let Some(kind) = typed_public_trampoline {
         emit_public_typed_function_trampoline(llmod, f, &public_llvm_name, &llvm_name, kind);
     } else if let Some(plan) = guarded_public_plan.as_ref() {
-        if spec_clone_consumes_no_proof(llmod, &public_llvm_name, &llvm_name, plan, &site_hash) {
+        if spec_clone_consumes_no_proof(llmod, &public_llvm_name, &llvm_name, plan, &module_prefix)
+        {
             // The guard would decide between two identical bodies: take the
             // generic body unconditionally and skip the per-call validation.
             emit_public_forwarder(llmod, f, &public_llvm_name, &llvm_name);

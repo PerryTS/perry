@@ -149,6 +149,8 @@ pub(crate) const NATIVE_ENTRY: &str = "js_gc_native_entry";
 pub struct GcEffects {
     rows: HashMap<String, RuntimeFacts>,
     digest: u64,
+    /// The rows are the whole table of the archive that links: a symbol without one is not in it.
+    described: bool,
 }
 
 impl std::fmt::Debug for GcEffects {
@@ -205,20 +207,46 @@ impl GcEffects {
             })
             .collect();
         let digest = digest_of(&rows);
-        Self { rows, digest }
+        Self {
+            rows,
+            digest,
+            described: true,
+        }
     }
 
     /// The table that proves nothing: every runtime symbol reads `Reenters`,
     /// `throws=yes` ([`OVERRIDES`] still apply). Sound for any link set. A
     /// compilation no table speaks for compiles under it: an installed perry
-    /// whose sidecar is missing or does not match the archives, a WASI build
-    /// (no native link set), a `--no-link` compile with no runtime archive, a
+    /// whose sidecar is missing or does not match the archives, a `--no-link` compile with no runtime archive, a
     /// runtime cargo builds after codegen (Geisterhand), and a module built
     /// outside a compilation.
     pub fn all_unsafe() -> Self {
         let rows = HashMap::new();
         let digest = digest_of(&rows);
-        Self { rows, digest }
+        Self {
+            rows,
+            digest,
+            described: false,
+        }
+    }
+
+    /// The table of a standalone WASI build. No analyzer reads the WASI archive, so it proves
+    /// nothing but `js_pheap_states`: the address of a thread-local, asked by every activation
+    /// that allocates while its operands are live. Read as a call that may collect, it would make
+    /// each of them a store into the frame (`inprocess::stack_stores`).
+    pub fn wasi() -> Self {
+        let leaf = RuntimeFacts {
+            class: RuntimeClass::Leaf,
+            throws: false,
+            births_native: false,
+        };
+        let rows = HashMap::from([("js_pheap_states".to_owned(), leaf)]);
+        let digest = digest_of(&rows);
+        Self {
+            rows,
+            digest,
+            described: false,
+        }
     }
 
     /// The table a function or module built outside a compilation reads. In a
@@ -234,6 +262,14 @@ impl GcEffects {
         {
             std::sync::Arc::new(Self::all_unsafe())
         }
+    }
+
+    /// The runtime symbols the table proves cannot reach the collector.
+    fn leaf_symbols(&self) -> impl Iterator<Item = &str> {
+        self.rows
+            .keys()
+            .map(String::as_str)
+            .filter(|name| self.external_callee_cannot_collect(name))
     }
 
     /// The number of symbols the table proves anything about (diagnostics).
@@ -284,7 +320,7 @@ impl GcEffects {
         }
         match row {
             Some(f) if f.class != RuntimeClass::Reenters => false,
-            None if self.rows.is_empty() => name != "js_gc_loop_safepoint",
+            None if !self.described => name != "js_gc_loop_safepoint",
             _ => crate::ext_registry::extension_may_define(name),
         }
     }
@@ -387,7 +423,11 @@ pub(crate) fn table_from_rows(text: &str) -> GcEffects {
         );
     }
     let digest = digest_of(&rows);
-    GcEffects { rows, digest }
+    GcEffects {
+        rows,
+        digest,
+        described: true,
+    }
 }
 
 /// The test world: the runtime facts the codegen unit tests assume, stated
@@ -695,7 +735,14 @@ pub(crate) fn transitive_leaf_functions(
     gc: &GcEffects,
     functions: &[&LlFunction],
 ) -> HashSet<String> {
-    leaf_closure(gc, functions, None)
+    let mut leaves = leaf_closure(gc, functions, None);
+    // Where an allocation does not collect, `inprocess::stack_stores` reads the
+    // mark at every call, the calls of the runtime included.
+    if crate::codegen::helpers::scan_roots() && !crate::codegen::helpers::any_allocation_collects()
+    {
+        leaves.extend(gc.leaf_symbols().map(str::to_owned));
+    }
+    leaves
 }
 
 /// The module-defined functions that, apart from their stack-limit checks,
@@ -1088,6 +1135,23 @@ mod tests {
                 && !ir.contains("call void @allocating_generated() \"gc-leaf-function\""),
             "allocating generated callee must stay unmarked:\n{ir}"
         );
+    }
+
+    /// A WASI build knows one leaf and nothing else.
+    #[test]
+    fn the_wasi_table_proves_the_class_states_only() {
+        let w = GcEffects::wasi();
+        assert_eq!(w.proven_rows(), 1);
+        assert!(w.external_callee_cannot_collect("js_pheap_states"));
+        assert!(!w.runtime_throws("js_pheap_states"));
+        for name in ["js_pheap_refill", "js_array_alloc", "js_is_truthy"] {
+            assert_eq!(w.classify_direct_callee(name), GcCallEffect::Unknown);
+            assert!(w.runtime_throws(name));
+            // No archive speaks: any other helper may create a native cell, as without a table.
+            assert!(w.enters_native_birth(name));
+        }
+        assert!(!w.enters_native_birth("js_pheap_states"));
+        assert_ne!(w.digest(), GcEffects::all_unsafe().digest());
     }
 
     /// The no-table fallback: nothing proven, overrides kept.

@@ -26,7 +26,9 @@ run would see.
 | Fault | Tool |
 |---|---|
 | A runtime cache without a scanner, or a reference only on the Rust heap | The stress run. The static checker reads only emitted IR. |
-| A missing root in code for wasm or another shadow-frame target | The static checker. The runtime only sees the consequence, later. |
+| A missing root in compiled code for wasm | The stress run on WASI: `scripts/wasi/wasi_run.py <perry> --suite gc-stress`. |
+| A missing handle in a runtime function on wasm | `scripts/gc/wasm_runtime_roots_check.py`, which reads the MIR of the runtime. |
+| A missing root in code for a shadow-frame target | The static checker. The runtime only sees the consequence, later. |
 | A missing write barrier | The stress run, or `PHEAP_VERIFY=1` for the edges the run produced, and an [assertion on the IR](gc-rooting-invariant.md#write-barriers). |
 
 A small program is weak evidence. Libraries spread objects into objects, capture variables in
@@ -66,10 +68,10 @@ shadow-frame build. It reports every collection point that can run between the
 instruction that produces a GC value and the root store that publishes it. An
 unknown call counts as collecting.
 
+No target the compiler emits code for today has shadow frames, so CI runs its
+self-tests only.
+
 ```bash
-cargo build --release --features target-wasi -p perry \
-  -p perry-runtime-static -p perry-stdlib-static
-./scripts/gc/gc_root_dominance_corpus.sh ir-corpus
 python3 scripts/gc/gc_root_dominance_check.py ir-corpus --moving-only \
   --allowlist scripts/gc/gc_root_dominance_allowlist.json -v
 ```

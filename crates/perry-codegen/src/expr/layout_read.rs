@@ -954,14 +954,8 @@ pub(crate) fn begin_global_accessor(ctx: &mut FnCtx<'_>, property: &str) -> Opti
     let hit_label = ctx.block_label(hit_idx);
     let miss_label = ctx.block_label(miss_idx);
     // The site's (ShapeId, slot) word: scalars, not a GC root.
-    let site_id = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
-    let prefix = ctx.strings.module_prefix();
-    let memo = if prefix.is_empty() {
-        format!("perry_gacc_site_{site_id}")
-    } else {
-        format!("perry_gacc_site_{prefix}__{site_id}")
-    };
+    let site_id = ctx.next_site();
+    let memo = ctx.site_global("perry_gacc_site_", site_id);
     // Per agent where the program runs more than one (a layout stamp names
     // a layout of the agent that minted it), as `new_dynamic`'s site words.
     let tls = if ctx.program_has_worker || ctx.program_has_thread_agents {

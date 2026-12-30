@@ -215,10 +215,14 @@ pub(crate) fn lookup_fn(id: f64) -> Option<Rc<InterpFn>> {
 ///
 /// Flipping it to default-on is a separate, evidence-gated decision.
 ///
+/// Where a collection starts in compiled code only (wasm, R-COMPILED-POINT,
+/// `gc::policy::owe_to_compiled_code`) it is always on: a loop in interpreted
+/// code reaches no compiled point, and would never free anything.
+///
 /// Parsed BY VALUE (`1`/`on`/`true`), never by presence — see #7993.
 #[inline]
 pub(crate) fn interp_safepoint() {
-    if !interp_safepoints_enabled() {
+    if !crate::pheap::scan::compiled_points_only() && !interp_safepoints_enabled() {
         return;
     }
     crate::gc::runtime_loop_safepoint();

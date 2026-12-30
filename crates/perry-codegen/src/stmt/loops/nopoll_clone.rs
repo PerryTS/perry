@@ -44,10 +44,10 @@
 //! length, owner flag, data pointer) has no clobber in the loop and is
 //! hoisted by LLVM.
 //!
-//! # Scan targets
+//! # Targets without polls
 //!
-//! A target whose stacks are scanned (`helpers::scan_roots`) has no loop
-//! poll, so the copy has no poll to remove. What it still removes is the cold
+//! A target that collects at any allocation (`helpers::any_allocation_collects`)
+//! has no loop poll, so the copy has no poll to remove. What it still removes is the cold
 //! arm of a plain Array read: a binding whose storage may move is tested for a
 //! forwarded header at every element, and that arm calls, so LLVM reloads the
 //! header per element and unrolls nothing. There the loop is split exactly
@@ -212,8 +212,8 @@ pub(super) fn lower_while(
     if !while_enabled() || !admit_while(condition, body) {
         return rest(ctx, None, Some(condition), None, body);
     }
-    // The entry test replaces the stride count, which a scan target has not.
-    let bound = if bisect_enabled() && !crate::codegen::helpers::scan_roots() {
+    // The entry test replaces the stride count, which only a polling target has.
+    let bound = if bisect_enabled() && !crate::codegen::helpers::any_allocation_collects() {
         bisection(condition, body).map(|b| Bound::Bisection(b.lo, b.hi))
     } else {
         None
@@ -463,14 +463,14 @@ fn split(
     rest: LowerRest,
     bound: Bound,
 ) -> Result<()> {
-    let scan = crate::codegen::helpers::scan_roots();
+    let unpolled = crate::codegen::helpers::any_allocation_collects();
     let strided = bound == Bound::Stride;
-    let counted = strided && !scan;
+    let counted = strided && !unpolled;
     if ctx.nopoll_clone_depth > 0 || !ctx.pending_labels.is_empty() || ctx.block().is_terminated() {
         return rest(ctx, init, condition, update, body);
     }
-    // Scan targets (module docs): no Array binding to heal, no second copy.
-    if scan && healed_receivers(ctx, init, condition, update, body).is_empty() {
+    // Targets without polls (module docs): no Array binding to heal, no second copy.
+    if unpolled && healed_receivers(ctx, init, condition, update, body).is_empty() {
         return rest(ctx, init, condition, update, body);
     }
     let entry = ctx.current_block;
@@ -515,12 +515,12 @@ fn split(
             ctx.func.name
         );
     }
-    let live = if (polls || scan) && !tier_took {
+    let live = if (polls || unpolled) && !tier_took {
         healed_receivers(ctx, init, condition, update, body)
     } else {
         Vec::new()
     };
-    let copied = !tier_took && if scan { !live.is_empty() } else { polls };
+    let copied = !tier_took && if unpolled { !live.is_empty() } else { polls };
     if copied {
         ctx.current_block = fast;
         let f_start = ctx.func.num_blocks();

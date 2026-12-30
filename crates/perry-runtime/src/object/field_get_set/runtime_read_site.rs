@@ -106,6 +106,27 @@ pub(crate) unsafe fn probe(obj: *const ObjectHeader, key: Key<'_>) -> Option<Ans
     crate::object::method_site::read_holder::shape_answer(obj, key)
 }
 
+/// `Get(value, key)` for any `value` when its layouts answer it, as an
+/// emitted `value[key]` site asks them: a data property's value, or
+/// `undefined` for a proven absence. `None` when only the complete read can
+/// answer (a getter to call, a proxy, a handle, a primitive). Runs and
+/// allocates nothing.
+///
+/// # Safety
+/// `value` is a live JS value.
+pub(crate) unsafe fn layout_data(value: f64, key: Key<'_>) -> Option<f64> {
+    let bits = value.to_bits();
+    let payload = (bits & crate::value::POINTER_MASK) as usize;
+    if bits & crate::value::TAG_MASK != crate::value::POINTER_TAG
+        || payload < perry_abi::RECEIVER_HANDLE_FLOOR
+    {
+        return None;
+    }
+    let (key_bits, hash) = key_word(key)?;
+    let found = probe_word(payload as *const ObjectHeader, key_bits, hash);
+    (found.to_bits() != crate::value::TAG_HOLE).then_some(found)
+}
+
 /// `OrdinaryGet(obj, key, receiver)` in one walk of `obj`'s layouts, for a
 /// receiver that is not `obj` (a function whose [[Prototype]] is `obj`, such as
 /// a callable class instance): a data property's value, `undefined` for a

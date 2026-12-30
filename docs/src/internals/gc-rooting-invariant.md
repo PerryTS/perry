@@ -18,7 +18,7 @@ A **collection point** is any of:
 - an allocation;
 - a call that can allocate, which includes most runtime helpers;
 - a call that can run user code (a getter, a proxy trap, a callback);
-- `js_gc_loop_safepoint`, the loop poll of shadow-frame targets;
+- `js_gc_loop_safepoint`, the loop poll of wasm and of shadow-frame targets;
 - `js_gc_collect`, a JavaScript `gc()`.
 
 Treat every call as a collection point unless you have read the runtime source
@@ -26,16 +26,24 @@ and found otherwise.
 
 ## What is a root
 
-| where the reference is | native targets | wasm and other shadow-frame targets |
-|---|---|---|
-| register or stack slot of compiled code | found by the stack scan | only through a shadow slot |
-| local of a runtime function | found by the stack scan | not seen: use a handle |
-| Rust heap, thread-local, static | **not seen**: `HeldValues`, `RootedSlice` or a registered scanner | the same |
-| global cell of compiled code | `js_gc_register_global_root` | the same |
-| field of a GC object | traced from the object; stores need the write barrier | the same |
+| where the reference is | native targets | wasm (WASI) | shadow-frame targets |
+|---|---|---|---|
+| register or stack slot of compiled code | found by the stack scan | found by the stack scan: the compiler stores what a call needs kept into the linear stack | only through a shadow slot |
+| local of a runtime function | found by the stack scan | not seen: use a handle | not seen: use a handle |
+| Rust heap, thread-local, static | **not seen**: `HeldValues`, `RootedSlice` or a registered scanner | the same | the same |
+| global cell of compiled code | `js_gc_register_global_root` | the same | the same |
+| field of a GC object | traced from the object; stores need the write barrier | the same | the same |
+
+On wasm no collection starts inside an allocation, because the locals of a
+runtime function are out of the scan's sight. What is due runs at the next point
+of compiled code (a loop poll, the refill of its allocation window, the entry of
+a function) or before the runtime calls a native function value. A runtime
+function must therefore keep a value in a handle only across a call that can run
+a function value.
 
 Native targets here are arm64 and x86-64 Apple platforms, Linux, Android,
-OpenHarmony and Windows. The other targets are wasm and 32-bit targets.
+OpenHarmony and Windows. wasm is both WASI targets, preview 1 and preview 2. The
+shadow-frame targets are the other 32-bit ones.
 
 ## Runtime code
 

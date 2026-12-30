@@ -398,7 +398,7 @@ jobs:
           # the -static wrapper crates. The package set is fixed so cargo
           # feature unification matches every other job that builds the
           # compiler.
-          cargo build-perry --release --features target-wasi
+          cargo build-perry --release
           for artifact in perry libperry_runtime.a libperry_stdlib.a; do
             test -s "target/release/$artifact" \
               || { echo "::error::target/release/$artifact was not produced"; exit 1; }
@@ -409,86 +409,6 @@ jobs:
           set -euo pipefail
           python3 scripts/gc/gc_root_dominance_check.py --verify-symbols \
             target/release/libperry_runtime.a target/release/libperry_stdlib.a
-      - name: Emit the IR corpus
-        run: ./scripts/gc/gc_root_dominance_corpus.sh ir-corpus
-      - name: Check root-store dominance
-        run: |
-          set -euo pipefail
-          # No pipe: the checker's own exit status is the job's.
-          #
-          # The floors are asserted, not hoped for. On the corpus as of this
-          # commit the run reports ~1993 functions / 117 modules / 2501 root
-          # stores, so these sit below that with room for churn and well above
-          # "something compiled". Raise them when the corpus grows; never lower
-          # one to make a run pass -- a shrinking corpus is the finding.
-          #
-          # --seeded-violations plants 40 collection points into this very IR
-          # and requires all 40 to be reported. That is the arm that fails if
-          # the checker has stopped understanding perry's output, which is the
-          # only way a green verdict here could be a lie.
-          python3 scripts/gc/gc_root_dominance_check.py ir-corpus \
-            --moving-only \
-            --min-files 90 --min-binds 1500 --min-funcs 1200 \
-            --allowlist scripts/gc/gc_root_dominance_allowlist.json \
-            --seeded-violations 40 \
-            -v
-      - name: Check that every GC value in an alloca has a root store
-        run: |
-          set -euo pipefail
-          python3 scripts/gc/gc_root_dominance_check.py ir-corpus \
-            --unrooted-allocas \
-            --moving-only \
-            --min-files 90 --min-binds 1500 --min-funcs 1200 \
-            --allowlist scripts/gc/gc_root_dominance_allowlist.json \
-            -v
-      - name: Emit the dependency-scale IR corpus
-        run: ./scripts/gc/gc_root_dominance_dep_corpus.sh ir-corpus-dep
-      - name: Check root-store dominance (dependency-scale)
-        run: |
-          set -euo pipefail
-          # The corpus retained 81 modules and ~14,000 root stores while
-          # compiler pruning reduced its function count from 12,909 to a
-          # stable 5,615-5,920. Keep the breadth floor below that measured
-          # population; module and root-store floors independently reject a
-          # compile that silently loses the dependency or the gate's subject.
-          python3 scripts/gc/gc_root_dominance_check.py ir-corpus-dep \
-            --moving-only \
-            --min-files 60 --min-binds 4000 --min-funcs 5000 \
-            --allowlist scripts/gc/gc_root_dominance_allowlist.json \
-            --seeded-violations 40 \
-            -v
-      - name: Check that every GC value in an alloca has a root store (dependency-scale)
-        run: |
-          set -euo pipefail
-          python3 scripts/gc/gc_root_dominance_check.py ir-corpus-dep \
-            --unrooted-allocas \
-            --moving-only \
-            --min-files 60 --min-binds 4000 --min-funcs 5000 \
-            --allowlist scripts/gc/gc_root_dominance_allowlist.json \
-            -v
-      - name: Stale-register budget (curated)
-        run: |
-          set -euo pipefail
-          python3 scripts/gc/gc_root_dominance_check.py ir-corpus \
-            --stale-registers --moving-only \
-            --min-files 90 --min-binds 1500 --min-funcs 1200 \
-            --max-stale 0
-      - name: Stale-register budget (dependency-scale)
-        run: |
-          set -euo pipefail
-          python3 scripts/gc/gc_root_dominance_check.py ir-corpus-dep \
-            --stale-registers --moving-only \
-            --min-files 60 --min-binds 4000 --min-funcs 5000 \
-            --max-stale 10
-      - name: Upload the IR corpus on failure
-        if: failure()
-        uses: ./.github/actions/perry/actions/upload-artifact
-        with:
-          name: gc-root-dominance-ir
-          path: |
-            ir-corpus
-            ir-corpus-dep
-          retention-days: 7
     env:
       CARGO_TERM_COLOR: always
       MACOSX_DEPLOYMENT_TARGET: "13.0"

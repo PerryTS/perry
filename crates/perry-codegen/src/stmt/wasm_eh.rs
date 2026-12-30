@@ -4,7 +4,6 @@ use crate::block::EhScope;
 use crate::types::PTR;
 
 pub(super) fn emit_dispatch(ctx: &mut FnCtx<'_>, exc: &str, normal: &str) -> EhScope {
-    assert!(!crate::codegen::helpers::scan_roots());
     ctx.func.personality = Some("__gxx_wasm_personality_v0");
     let outer = ctx.func.innermost_eh_scope().map(|s| s.pad.clone());
     let checkpoint = ctx.func.alloca_entry_bytes_aligned(
@@ -73,7 +72,7 @@ pub(super) fn emit_dispatch(ctx: &mut FnCtx<'_>, exc: &str, normal: &str) -> EhS
 #[cfg(all(test, feature = "target-wasi"))]
 mod tests {
     #[test]
-    fn wasm_eh_nested_regions_use_funclets_and_shadow_roots() {
+    fn wasm_eh_nested_regions_use_funclets_and_no_root_records() {
         use perry_hir::{CatchClause, Expr, Stmt};
         let mut module = perry_hir::Module::new("wasm_eh_nested");
         let catch = || {
@@ -117,7 +116,7 @@ mod tests {
         assert!(!ir.contains("returns_twice"));
         assert!(!ir.contains("statepoint"));
         assert!(!ir.contains("gc \"statepoint-example\""));
-        assert!(ir.contains("js_shadow_frame"));
+        assert!(!ir.contains("js_shadow_"));
         // Exercise the real compile plan and in-process verifier/emitter, not
         // only the textual lowering. In particular the plan's wasm EH flags
         // must be understood by the in-process argument interpreter.

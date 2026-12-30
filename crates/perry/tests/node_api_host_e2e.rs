@@ -1971,6 +1971,9 @@ watcher.writeSnapshot(root, snapshot, {{ backend: "brute-force" }}).then(() => {
     );
 }
 
+#[path = "fixtures/node_api_host/addon_handed_values.rs"]
+mod addon_handed_values;
+
 #[path = "fixtures/node_api_host/computed_require.rs"]
 mod computed_require;
 

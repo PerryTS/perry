@@ -192,8 +192,8 @@ pub(crate) struct Scopes(Vec<Scope>);
 /// Open the loop `l` (before anything of it is lowered). Returns whether
 /// [`end`] has a scope to close.
 pub(crate) fn begin(ctx: &mut FnCtx<'_>, l: Loop<'_>) -> bool {
-    // A scan target has no poll to take back and no entry poll to place.
-    if !enabled() || crate::codegen::helpers::scan_roots() {
+    // No poll to take back and no entry poll to place.
+    if !enabled() || crate::codegen::helpers::any_allocation_collects() {
         return false;
     }
     // A loop in dead code still gets its scope: its polls are its own.

@@ -170,20 +170,6 @@ fn seed_malloc(word: u64, roots: &mut u64) -> bool {
     true
 }
 
-/// A collection inside an allocation on a target whose scan does not see the
-/// runtime's own locals (rule NP-6: the slack valves, `minor()`, an emergency
-/// full; every other collection there starts at a precise point). A helper may
-/// hold a cell it has just made and not yet stored or rooted, so every cell
-/// allocated since the last collection is a root of this one. What of them is
-/// garbage the next collection frees.
-fn seed_births() {
-    crate::pheap::for_each_cell(&mut |cell| {
-        if cell.generation == crate::pheap::Gen::New {
-            unsafe { seed_cell(cell.header as usize) };
-        }
-    });
-}
-
 /// What one scanned word keeps alive: every cell of this thread's page heap
 /// it names (while that heap is being collected), else the malloc object it
 /// names. `seeded` sees the outcome of each named cell. True: the word names
@@ -282,9 +268,12 @@ pub(super) fn scan_roots(valid_ptrs: &ValidPointerSet) {
     });
     let scan_ns = started.elapsed().as_nanos() as u64;
     let alloc_point = ALLOC_POINT.with(|c| c.replace(false));
-    if cells && alloc_point && !roots::conservative_scan_is_effective() {
-        seed_births();
-    }
+    // R-COMPILED-POINT (`gc::policy::owe_to_compiled_code`): a runtime function
+    // on this stack may hold a cell no scanned word names.
+    assert!(
+        !alloc_point || !scan::compiled_points_only(),
+        "a collection started inside an allocation on a target whose scan cannot read the runtime's frames"
+    );
     let s = scan::stats();
     s.collections += 1;
     s.young += young as u64;

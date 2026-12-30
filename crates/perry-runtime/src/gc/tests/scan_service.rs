@@ -557,38 +557,75 @@ fn a_rate_one_schedule_collects_at_every_allocation_slow_path_on_scan_targets() 
     assert_eq!(collections_of(1.0), 4);
 }
 
-/// A target whose scan does not see runtime frames (wasm: rule NP-6): what is
-/// due at an allocation waits for the precise safepoint, and a collection that
-/// runs inside an allocation all the same keeps every new cell once.
-// The seeded schedule is an instrument; a release test binary has none.
-#[cfg(perry_gc_instruments)]
+/// R-COMPILED-POINT: where the scan cannot read the runtime's frames (wasm) an
+/// allocation never collects, however much is owed; a refill of compiled code
+/// starts what is due. The control: the same allocations collect where the
+/// scan reads every frame.
 #[test]
-fn a_scan_without_runtime_frames_defers_and_keeps_births() {
+fn a_scan_without_runtime_frames_collects_in_compiled_code_only() {
     let _guard = GcTestIsolationGuard::new();
     crate::pheap::scan::test_force_scan();
-    let collections_at_an_allocation = || {
-        let _schedule = schedule::ScheduleGuard::set(7, schedule::rate_threshold(1.0));
-        let before = progress::gc_total_collection_count();
-        gc_check_trigger();
-        progress::gc_total_collection_count() - before
+    let text = b"a cell only a runtime local holds, forty bytes";
+    let make = || crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32) as usize;
+    let allocated = |cell: usize| crate::pheap::is_cell_start(cell - GC_HEADER_SIZE);
+    let collections = progress::gc_total_collection_count;
+    let allocate = || {
+        let before = collections();
+        for _ in 0..8 {
+            test_owe_full_to_safepoint();
+            test_allocation_slow_path();
+        }
+        collections() - before
     };
-    assert_eq!(collections_at_an_allocation(), 1);
-    let _wasm = crate::gc::roots::ConservativeScanEffectiveTestGuard::set(false);
-    assert!(!crate::pheap::scan::any_point());
-    assert_eq!(collections_at_an_allocation(), 0);
+    assert!(allocate() > 0);
 
+    let _wasm = crate::gc::roots::ConservativeScanEffectiveTestGuard::set(false);
+    assert!(crate::pheap::scan::compiled_points_only());
     let before =
         crate::pheap::scan::set_sabotage(crate::pheap::scan::NOSTACK | crate::pheap::scan::NOREGS);
-    let text = b"a cell only a runtime local holds, forty bytes";
-    let cell = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32) as usize;
-    let inside_an_allocation = || {
-        let _scan =
-            ManualGcScanGuard::force_full_scan(ConservativeScanSite::NurseryChurnSlackValve);
-        gc_collect_minor();
-    };
-    inside_an_allocation();
-    assert!(crate::pheap::is_cell_start(cell));
-    inside_an_allocation();
-    assert!(!crate::pheap::is_cell_start(cell));
+    let cell = make();
+    assert_eq!(allocate(), 0);
+    assert!(!gc_try_emergency_reclaim());
+    assert!(allocated(cell));
+    assert!(test_safepoint_owed());
+    test_compiled_allocation_slow_path();
+    assert!(!allocated(cell));
+    assert!(!test_safepoint_owed());
     crate::pheap::scan::set_sabotage(before);
+}
+
+extern "C" fn native_callee(
+    _callee: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    value: f64,
+) -> f64 {
+    value
+}
+
+/// R-COMPILED-POINT for a callee that holds no poll: a call of a native
+/// function value runs what is owed before it enters the body, so a runtime
+/// loop over a built-in callback collects. Red without
+/// `safepoint::collect_before_value_call`: the cell is still there. (That the
+/// callee and the operands are kept is checked in the linked module,
+/// `pheap::wasm_checks`: here the scan would find them in the frames.)
+#[test]
+fn a_call_of_a_native_function_value_collects_where_only_compiled_code_does() {
+    let _guard = GcTestIsolationGuard::new();
+    crate::pheap::scan::test_force_scan();
+    let callee = crate::closure::js_closure_alloc(crate::fn_info!(native_callee, 1), 0);
+    let call = || {
+        crate::closure::js_closure_call1(callee, crate::closure::JsThis::UNDEFINED, 7.0);
+    };
+    let _wasm = crate::gc::roots::ConservativeScanEffectiveTestGuard::set(false);
+    assert!(crate::pheap::scan::compiled_points_only());
+    let collections = progress::gc_total_collection_count;
+    let before = collections();
+    call();
+    assert_eq!(collections(), before, "nothing was owed");
+    test_owe_full_to_safepoint();
+    test_allocation_slow_path();
+    assert_eq!(collections(), before);
+    call();
+    assert!(collections() > before);
+    assert!(!test_safepoint_owed());
 }

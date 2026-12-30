@@ -303,7 +303,7 @@ fn host_target_lowering_default_is_native_roots() {
         }
     }
 
-    for triple in ["x86_64-unknown-freebsd", "wasm32-wasip2"] {
+    for triple in ["x86_64-unknown-freebsd", "wasm32-unknown-unknown"] {
         set_scan_target(triple);
         assert!(!scan_roots(), "{triple} is not scanned");
     }

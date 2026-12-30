@@ -100,3 +100,49 @@ fn a_store_into_a_zombie_is_fatal_at_the_next_pass() {
     unsafe { *((own + 24) as *mut u64) = 1 };
     collect_young(&mut h);
 }
+
+/// Where nothing can be made inaccessible (wasm) the quarantine is bounded.
+/// Red without `release_oldest`: every round maps memory.
+#[test]
+fn a_bounded_quarantine_gives_back_what_was_freed_first() {
+    set_poison(true);
+    set_quarantine_limit(700);
+    let keep = young(40, false);
+    let mut h = host(&[keep]);
+    let round = |h: &mut TestHost| {
+        let cells = [
+            young(200, false),
+            young(72, true),
+            young(10 * PAGE - 16, false),
+            young(600 * PAGE, false),
+        ];
+        collect_young(h);
+        cells
+    };
+    let first = round(&mut h);
+    assert_eq!((kind(first[0]), kind(first[2])), (K_QUAR, K_QUAR));
+    assert_eq!((word(first[2]), word(first[2] + 9 * PAGE)), (HEADER, WORD));
+    for _ in 0..3 {
+        round(&mut h);
+    }
+    let mapped = committed_bytes();
+    let runs: std::collections::HashSet<_> = (0..50).map(|_| round(&mut h)[2]).collect();
+    assert!(runs.len() < 50, "a quarantined run was never used again");
+    assert_eq!(committed_bytes(), mapped);
+    collect_full(&mut h);
+    assert_eq!(generation_of(keep), Some(Gen::Old));
+    thread_exit();
+}
+
+#[test]
+#[should_panic(expected = "was written after it was freed: word 700")]
+fn a_store_into_quarantined_memory_is_fatal_before_it_is_used_again() {
+    set_poison(true);
+    set_quarantine_limit(10);
+    let run = young(10 * PAGE - 16, false);
+    let mut h = host(&[]);
+    collect_young(&mut h);
+    unsafe { *((run + 700 * 8) as *mut u64) = 1 };
+    let _ = young(200, false);
+    collect_young(&mut h);
+}

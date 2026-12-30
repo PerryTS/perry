@@ -3,7 +3,7 @@
 //! root records: a cell the scan missed is freed, and the program must then
 //! fail at once instead of reading the cell's old contents.
 //!
-//! With the word set, a collection never gives memory back for reuse:
+//! With the word set, a collection gives no memory back for reuse:
 //! - a small page or an in-region large run with no reached cell is
 //!   QUARANTINED: its pages get kind `K_QUAR`, their memory is returned
 //!   (`MADV_DONTNEED`) and made inaccessible (`PROT_NONE`). Every later read
@@ -13,6 +13,12 @@
 //!   every other word [`WORD`]. The page is never refilled.
 //! - a freed large run with a mapping of its own becomes a ZOMBIE: run state
 //!   [`L_ZOMBIE`], its first page overwritten, the rest inaccessible.
+//!
+//! wasm has no inaccessible memory, and its address space (4 GiB) is less than
+//! what a churning program frees. There quarantined memory is overwritten, and
+//! the oldest is used again once more than [`QUARANTINE_PAGES`] pages are kept
+//! ([`release_oldest`]), after a last check that nothing wrote to it. What is
+//! lost is a stale use that comes that many freed bytes late.
 //! Every later page pass that visits a kept page checks that its freed cells
 //! still hold the pattern (a store through a stale reference) and that no
 //! reached cell holds it (a traced reference to a freed cell).
@@ -37,6 +43,21 @@ pub const HEADER: u64 = 0xDEAD_DEAD_DEAD_00EE;
 /// Run state of a freed large run that has a mapping of its own.
 pub const L_ZOMBIE: u8 = 32;
 
+/// How many quarantined pages are kept: all of them where the system can make
+/// them inaccessible, else 1 GiB.
+pub const QUARANTINE_PAGES: usize = if os::PROTECTS {
+    usize::MAX
+} else {
+    (1 << 30) / PAGE
+};
+
+/// Is quarantined memory inaccessible and kept for ever? Otherwise it is
+/// overwritten and in the end used again.
+#[inline]
+fn forever() -> bool {
+    heap().quarantine_limit == usize::MAX
+}
+
 #[cold]
 #[inline(never)]
 fn fatal(what: std::fmt::Arguments) -> ! {
@@ -52,6 +73,9 @@ fn fatal(what: std::fmt::Arguments) -> ! {
 /// them inaccessible. With an OS page above the heap page the rest of the
 /// range stays readable: see [`alone`].
 fn protect(a: usize, len: usize) {
+    if !forever() {
+        return;
+    }
     match unsafe { os::protect(a, len) } {
         Ok(bytes) => heap().poison_protected += bytes as u64,
         Err(e) => fatal(format_args!("protecting {len} bytes at {a:#x} failed: {e}")),
@@ -80,7 +104,7 @@ pub(super) fn quarantine(a: usize, n: usize, lo: usize, len: usize, large: bool)
         eprintln!("[poison] on: first quarantined page {a:#x}");
     }
     st[if large { 3 } else { 2 }] += n as u64;
-    if large && !os::PROTECTS {
+    if large && !forever() {
         // `small_page` overwrote the cells of a small page.
         unsafe {
             fill(
@@ -91,6 +115,43 @@ pub(super) fn quarantine(a: usize, n: usize, lo: usize, len: usize, large: bool)
         };
     }
     protect(lo, len);
+    remember(a, n, large);
+}
+
+fn remember(a: usize, n: usize, large: bool) {
+    if !forever() {
+        let h = heap();
+        h.quarantined.push_back((a, n, large));
+        h.quarantined_pages += n;
+    }
+}
+
+/// The end of a collection: give back the memory that was quarantined first
+/// until no more than the limit is kept. Its cells must still hold the pattern.
+pub(super) fn release_oldest() {
+    let h = heap();
+    while h.quarantined_pages > h.quarantine_limit {
+        let (a, n, large) = h.quarantined.pop_front().expect("the pages are listed");
+        h.quarantined_pages -= n;
+        h.poison_stats[6] += n as u64;
+        unsafe {
+            if large {
+                let first = (a + LARGE_HDR) as *mut u64;
+                check_free(first, (n * PAGE - LARGE_HDR) / 8, false);
+            } else {
+                let pg = Page(a); // its header was left as it was
+                let words = pg.geom().words as usize;
+                for i in 0..pg.nslots() {
+                    check_free(pg.slot_addr(i) as *mut u64, words, pg.finalize());
+                }
+            }
+            std::ptr::write_bytes(a as *mut u8, 0, n * PAGE);
+        }
+        if let Some(i) = h.zombies.iter().position(|&run| run == a) {
+            h.zombies.swap_remove(i);
+        }
+        h.end_quarantine(a, n);
+    }
 }
 
 unsafe fn fill(c: *mut u64, words: usize, finalize: bool) {
@@ -152,7 +213,7 @@ pub(super) fn swept_page(pg: Page) {
         } else if pg.live_at_end(i >> 6) & (1u64 << (i & 63)) == 0 {
             freed += 1;
             // A page without a kept cell is quarantined whole.
-            if kept || !alone() {
+            if kept || !alone() || !forever() {
                 unsafe { fill(c, words, fin) };
             }
         }
@@ -188,7 +249,7 @@ pub(super) fn small_page(pg: Page) {
             } else if a || b {
                 freed += 1;
                 // A page without a reached cell is quarantined whole.
-                if kept || !alone() {
+                if kept || !alone() || !forever() {
                     fill(c, words, fin);
                 }
             } else {
@@ -207,7 +268,7 @@ pub(super) fn small_page(pg: Page) {
 pub(super) fn zombify(run: usize, len: usize) {
     unsafe {
         *run_state(run) = L_ZOMBIE;
-        let overwritten = if os::PROTECTS { PAGE } else { PAGE + len };
+        let overwritten = if forever() { PAGE } else { PAGE + len };
         fill(
             (run + LARGE_HDR) as *mut u64,
             (overwritten - LARGE_HDR) / 8,
@@ -218,6 +279,7 @@ pub(super) fn zombify(run: usize, len: usize) {
     let st = &mut heap().poison_stats;
     st[4] += 1;
     st[5] += (len / PAGE) as u64 + 1;
+    remember(run, len / PAGE + 1, true);
 }
 
 /// Start of a page pass: no zombie was reached or written.
@@ -244,7 +306,7 @@ pub(super) fn report() {
     }
     let s = h.poison_stats;
     eprintln!(
-        "[poison] freed_cells={} checked_slots={} quarantined_small_pages={} quarantined_run_pages={} zombies={} zombie_pages={} youngs={} fulls={} protected_bytes={} os_page={}",
+        "[poison] freed_cells={} checked_slots={} quarantined_small_pages={} quarantined_run_pages={} zombies={} zombie_pages={} youngs={} fulls={} released_pages={} protected_bytes={} os_page={}",
         s[0],
         s[1],
         s[2],
@@ -253,6 +315,7 @@ pub(super) fn report() {
         s[5],
         h.youngs,
         h.fulls,
+        s[6],
         h.poison_protected,
         os::page()
     );

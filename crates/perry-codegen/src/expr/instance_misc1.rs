@@ -1794,9 +1794,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                     // Emit a per-call-site rodata constant. The IR
                     // byte-escape format matches what
                     // `add_named_string_constant` produces elsewhere.
-                    let idx = ctx.ic_site_counter;
-                    ctx.ic_site_counter += 1;
-                    let gname = format!("perry_typed_parse_keys_{}", idx);
+                    let idx = ctx.next_site();
+                    let gname = ctx.site_global("perry_typed_parse_keys_", idx);
                     let bytes_len = packed_bytes.len();
                     let mut lit = String::with_capacity(bytes_len + 8);
                     lit.push('c');

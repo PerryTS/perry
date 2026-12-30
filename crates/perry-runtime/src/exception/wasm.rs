@@ -4,13 +4,11 @@ use perry_abi::WasmEhCheckpoint;
 /// Save into the caller's activation. Depths contain no managed pointers.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_wasm_eh_checkpoint_save(out: *mut WasmEhCheckpoint) {
-    let shadow = crate::gc::frame_root_savepoint();
     let stacks = super::marks::catch_stack_depths();
     // GC_STORE_AUDIT(STACK): caller-owned checkpoint of stack depths, not managed pointers.
     out.write(WasmEhCheckpoint {
         handles: crate::gc::runtime_handle_stack_len() as u64,
-        shadow_frame_top: shadow.frame_top as u64,
-        shadow_len: shadow.len as u64,
+        held_lists: crate::gc::held_list_mark(),
         async_context: stacks.context_guards as u64,
         temp_roots: crate::gc::temp_root_len() as u64,
         pump: stacks.pump as u64,
@@ -40,6 +38,7 @@ pub unsafe extern "C" fn js_wasm_eh_pad_enter(saved: *const WasmEhCheckpoint) {
     let s = &*saved;
     crate::closure::reset_throw_not_callable_counter();
     crate::gc::runtime_handle_stack_restore_to(depth(s.handles));
+    crate::gc::held_lists_restore_to(s.held_lists);
     crate::object::field_get_set::accessor_receiver_override_clear();
     #[cfg(test)]
     if !crate::native_payload::callback_sabotage("wasm_checkpoint_async_context") {
@@ -61,15 +60,6 @@ pub unsafe extern "C" fn js_wasm_eh_pad_enter(saved: *const WasmEhCheckpoint) {
     crate::json::stringify_calls_restore_depth(depth(s.stringify));
     crate::array::join_receivers::join_receivers_restore_depth(depth(s.join_receivers));
     crate::ui_text_registry::ui_owners_restore_depth(depth(s.ui_owner));
-    let now = crate::gc::frame_root_savepoint();
-    debug_assert!(
-        depth(s.shadow_len) <= now.len,
-        "invalid wasm EH shadow prefix"
-    );
-    crate::gc::frame_root_restore(crate::gc::FrameRootSavepoint {
-        frame_top: depth(s.shadow_frame_top),
-        len: depth(s.shadow_len),
-    });
 }
 
 /// Tag zero is shared with the standard C++ ABI. Only our header is accepted;

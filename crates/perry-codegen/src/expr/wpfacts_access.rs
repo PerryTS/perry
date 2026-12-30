@@ -1204,12 +1204,8 @@ fn class_ids_operand(ctx: &mut FnCtx<'_>, ids: &[u32]) -> (String, String) {
     if ids.is_empty() {
         return ("0".to_string(), "0".to_string());
     }
-    let ordinal = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
-    let global = format!(
-        "perry_wpfacts_cids_{}__{ordinal}",
-        ctx.strings.module_prefix()
-    );
+    let ordinal = ctx.next_site();
+    let global = ctx.site_global("perry_wpfacts_cids_", ordinal);
     let words: Vec<_> = ids.iter().map(|&c| format!("i32 {}", c as i32)).collect();
     ctx.typed_parse_rodata.push(format!(
         "@{global} = private constant [{} x i32] [{}], align 4",

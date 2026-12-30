@@ -833,10 +833,7 @@ pub fn scan_parse_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
         let mut bits = c.get();
         if bits != 0 {
             let addr = (bits & crate::value::POINTER_MASK) as usize;
-            if matches!(
-                crate::arena::classify_heap_generation(addr),
-                crate::arena::HeapGeneration::Unknown
-            ) {
+            if crate::arena::classify_cell_base(addr).is_none() {
                 c.set(0);
             } else {
                 visitor.visit_nanbox_u64_slot(&mut bits);
