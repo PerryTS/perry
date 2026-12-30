@@ -30,6 +30,9 @@ jobs:
     env:
       CARGO_BUILD_JOBS: "2"
       CARGO_INCREMENTAL: "0"
+      # The values of release-packages.yml.
+      CARGO_NET_RETRY: "10"
+      CARGO_HTTP_TIMEOUT: "120"
     steps:
       - name: Checkout the exact release source
         shell: bash
