@@ -142,12 +142,12 @@ unsafe fn date_has_a_user_conversion(date: f64) -> bool {
     {
         return true;
     }
-    let hint = crate::symbol::well_known_symbol_if_cached("toPrimitive");
-    !hint.is_null()
-        && is_user_function(crate::symbol::js_object_get_symbol_property(
-            date.get_nanbox_f64(),
-            crate::value::js_nanbox_pointer(hint as i64),
-        ))
+    // Not only a cached symbol: a class that declares the method makes none.
+    let hint = crate::symbol::well_known_symbol("toPrimitive");
+    is_user_function(crate::symbol::js_object_get_symbol_property(
+        date.get_nanbox_f64(),
+        crate::value::js_nanbox_pointer(hint as i64),
+    ))
 }
 
 fn inspect_format_arg(val: f64) -> String {

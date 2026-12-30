@@ -11,8 +11,14 @@ class Named extends Date {
     return "class text";
   }
 }
+class Primitive extends Date {
+  [Symbol.toPrimitive](hint: string): any {
+    return "class primitive " + hint;
+  }
+}
 class Plain extends Date {}
 console.log("%s", new Named(0));
+console.log("%s", new Primitive(0));
 console.log(util.format("%s", new Plain(0)).endsWith("1970-01-01T00:00:00.000Z"));
 
 const own: any = new Date(0);
