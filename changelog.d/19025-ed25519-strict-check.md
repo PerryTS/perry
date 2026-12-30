@@ -1,0 +1,1 @@
+Ed25519 signatures are checked by the strict rule in `crypto.verify()`, `subtle.verify()`, the updater of compiled apps, the manifests of the `perry` command and `perry updater verify`, as OpenSSL does.

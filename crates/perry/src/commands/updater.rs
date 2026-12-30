@@ -404,8 +404,7 @@ fn run_verify(args: VerifyArgs) -> Result<()> {
     payload.extend_from_slice(&digest);
     payload.extend_from_slice(args.version.as_bytes());
 
-    use ed25519_dalek::Verifier as _;
-    match verifying.verify(&payload, &signature) {
+    match verifying.verify_strict(&payload, &signature) {
         Ok(()) => {
             println!("OK");
             Ok(())
@@ -503,6 +502,18 @@ mod tests {
             signature: perry_codec::base64::engine::general_purpose::STANDARD
                 .encode(signature.to_bytes()),
             pubkey: kp.public_key.clone(),
+        });
+        assert!(bad.is_err());
+
+        // 5) So does a key of low order, here the neutral point.
+        let mut low_order = [0; 64];
+        low_order[0] = 1;
+        let base64 = perry_codec::base64::engine::general_purpose::STANDARD;
+        let bad = run_verify(VerifyArgs {
+            binary: bin_path.clone(),
+            version: "1.2.3".into(),
+            signature: base64.encode(low_order),
+            pubkey: base64.encode(&low_order[..32]),
         });
         assert!(bad.is_err());
 

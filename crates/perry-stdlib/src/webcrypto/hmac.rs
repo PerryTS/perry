@@ -449,8 +449,7 @@ unsafe fn verify(algo_bits: f64, key_bits: f64, sig_bits: f64, data_bits: f64) -
             Ok(sig) => sig,
             Err(_) => return resolve_with_bool_provider(false, "SIGNREQUEST"),
         };
-        use ed25519_dalek::Verifier as _;
-        verifying_key.verify(&data_bytes, &signature).is_ok()
+        verifying_key.verify_strict(&data_bytes, &signature).is_ok()
     } else if let Some(key_algo) = ml_dsa_key_algo_from_name(&algo_upper) {
         if mat.algo != key_algo {
             return reject_with_dom_exception("InvalidAccessError", "Key algorithm mismatch");
