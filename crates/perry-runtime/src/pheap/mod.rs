@@ -200,6 +200,9 @@ struct Heap {
     /// `PHEAP_STRESS=everyslow` (tests): a young collection is due at every allocation slow
     /// path that finds young bytes handed out since the last collection.
     stress_every_slow: bool,
+    /// `PHEAP_STRESS=atbirth`: a collection that falls due at an allocation runs there on every
+    /// target, also where it would wait for a precise point ([`scan::any_point`] is false).
+    stress_at_births: bool,
     /// `PHEAP_STRESS=everyalloc`: runs hold one cell, so every birth of a small cell is a slow
     /// path ([`stress_due`]); the runs opened since the last collection, and the collections
     /// finished when that count began.
@@ -541,6 +544,7 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     poison: false,
     stress_every_slow: false,
     stress_every_alloc: false,
+    stress_at_births: false,
     stress_runs: 0,
     stress_runs_since: 0,
     zombies: Vec::new(),
@@ -628,13 +632,14 @@ impl Heap {
                 let every_alloc = word == "everyalloc" && cfg!(not(feature = "pheap-audit"));
                 self.stress_every_alloc |= every_alloc;
                 self.stress_every_slow |= word == "everyslow";
+                self.stress_at_births |= word == "atbirth";
             }
         }
     }
 }
 
 /// Every `PHEAP_STRESS` word.
-const STRESS_WORDS: [&str; 2] = ["everyslow", "everyalloc"];
+const STRESS_WORDS: [&str; 3] = ["everyslow", "everyalloc", "atbirth"];
 
 /// The words `PHEAP_STRESS` names.
 fn stress_words() -> Vec<&'static str> {
@@ -649,6 +654,12 @@ const STRESS_STEP: u64 = 10_000;
 /// Is a collection due by the `everyalloc` schedule?
 fn stress_due(h: &Heap) -> bool {
     h.stress_every_alloc && h.stress_runs >= 1 << ((h.youngs + h.fulls) / STRESS_STEP).min(40)
+}
+
+/// Does an allocation run the collection it finds due, whatever the target?
+#[inline]
+pub(crate) fn stress_at_births() -> bool {
+    heap().stress_at_births
 }
 
 /// The `everyalloc` schedule: a run of one cell was opened.

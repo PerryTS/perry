@@ -958,7 +958,10 @@ fn gc_check_trigger_ladder(scheduled: bool) {
             // an explicit PERRY_GC_HEAP_LIMIT "a trigger is due" and "the
             // deferral is allowed" became exact complements and this branch was
             // dead — see `GC_MOVING_DEFER_SLACK_BYTES`.
-            if gc_moving_loop_polls_enabled() && !crate::pheap::scan::any_point() {
+            if gc_moving_loop_polls_enabled()
+                && !crate::pheap::scan::any_point()
+                && !crate::pheap::stress_at_births()
+            {
                 let arena_total = crate::arena::arena_total_bytes();
                 let already_deferred = GC_SAFEPOINT_PENDING.with(Cell::get);
                 let deferred_at =

@@ -70,3 +70,27 @@ fn an_adapter_keeps_the_leaf_mark() {
     let marked = inner.iter().filter(|l| l.contains("gc-leaf-function"));
     assert_eq!(marked.count(), 1, "{out}");
 }
+
+/// Asking for the page states of an activation is no collection, so its operands stay in locals.
+#[test]
+fn the_class_states_are_a_leaf_on_wasi() {
+    let ast = perry_parser::parse_typescript(SRC, "wasm32_roots.ts").unwrap();
+    let hir = perry_hir::lower_module(&ast, "wasm32_roots", "wasm32_roots.ts").unwrap();
+    let options = crate::CompileOptions {
+        emit_ir_only: true,
+        is_entry_module: true,
+        target: Some("wasm32-wasip1".into()),
+        gc_effects: std::sync::Arc::new(crate::GcEffects::wasi()),
+        ..Default::default()
+    };
+    let ir = String::from_utf8(crate::compile_module(&hir, options).unwrap()).unwrap();
+    let asks: Vec<_> = ir
+        .lines()
+        .filter(|l| l.contains("call ptr @js_pheap_states("))
+        .collect();
+    assert!(!asks.is_empty());
+    assert!(
+        asks.iter().all(|l| l.contains("gc-leaf-function")),
+        "{asks:?}"
+    );
+}
