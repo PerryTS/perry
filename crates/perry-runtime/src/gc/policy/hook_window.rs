@@ -1,23 +1,27 @@
 //! The window around a lifecycle hook (`async_hooks`, `v8.promiseHooks`).
 //!
 //! The runtime emits a hook from the middle of an operation: allocating a
-//! promise, settling one, entering a timer callback. Its callers hold raw
-//! addresses there and no root names them, so a hook is a place where the
-//! heap may not move or be swept, although the hook itself is a program that
-//! polls and allocates.
+//! promise, settling one, entering a timer callback. Its callers can
+//! hold values there that no root names (in Rust heap memory, or on wasm in
+//! their own locals), so a hook is a place where the heap may not be swept,
+//! although the hook itself is a program that polls and allocates.
+//!
+//! What a hook asked for is owed to the next point that may collect: a precise
+//! safepoint or, where compiled code holds no poll, the next evaluated
+//! allocation slow path (`safepoint::serve_owed_at_allocation_point`).
 
 use super::super::roots::{enter_gc_root_lock, release_gc_root_lock_depth};
 use super::*;
 
 crate::perry_thread_local! {
     /// What a hook asked for (`gc()`) and its window refused, owed to the next
-    /// precise safepoint.
+    /// point that may collect.
     static OWED_TO_SAFEPOINT: Cell<DeferredGcRequest> = const { Cell::new(DeferredGcRequest::None) };
 }
 
 /// No collection runs on this thread while one is open; a request made inside
-/// waits for the next precise safepoint, never for the close: the callers the
-/// window protects are still running then.
+/// waits for the next point that may collect and does not run at the close: the
+/// callers the window protects are still running then.
 ///
 /// The garbage of one hook call stays until the call returns.
 pub(crate) struct HookWindow(());
@@ -60,7 +64,8 @@ impl Drop for HookWindow {
     }
 }
 
-/// Run what a hook asked for. Only a precise safepoint may call this.
+/// Run what a hook asked for. Only a precise safepoint and the service of an
+/// evaluated allocation slow path may call this.
 pub(in crate::gc) fn run_request_owed_to_safepoint() -> bool {
     match OWED_TO_SAFEPOINT.with(|owed| owed.replace(DeferredGcRequest::None)) {
         DeferredGcRequest::None => false,
