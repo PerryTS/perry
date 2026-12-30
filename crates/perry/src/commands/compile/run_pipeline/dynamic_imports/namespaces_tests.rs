@@ -1,3 +1,4 @@
+use super::super::super::pass_results::{Identities, KeptPasses};
 use super::namespaces::{KeptNamespaces, ModuleView, Namespaces, Program, Shape};
 use super::*;
 use perry_codegen::NamespaceEntryKind as Kind;
@@ -200,7 +201,7 @@ fn a_site_is_told_by_its_specifier() {
                 *paths = vec![spec.clone()];
             }
         });
-        import_sites(&module)
+        import_sites(&module).all
     };
     let source = "async function f(p: any) { await import('./a'); await import(p); }";
     assert_eq!(sites(source), [Some("./a".to_owned()), None]);
@@ -244,4 +245,107 @@ fn the_worker_paths_are_those_of_every_site() {
     let both = ["./1.ts", "./2.ts"].map(str::to_owned);
     assert_eq!(worker_paths(&module), BTreeSet::from(both));
     assert!(worker_paths(&lower("main", "const a = 1;")).is_empty());
+}
+
+/// A program whose `import()` and computed `require` edges lead as written,
+/// in a session that keeps `kept`.
+fn session(kept: Option<&Arc<KeptPasses>>, modules: &[(&str, &str)]) -> CompilationContext {
+    let mut ctx = CompilationContext::new(PathBuf::from("/virtual"));
+    for (name, source) in modules {
+        let mut module = lower(name, source);
+        let mut named = BTreeSet::new();
+        perry_hir::for_each_dynamic_import_mut(&mut module, &mut |expr| {
+            if let perry_hir::Expr::DynamicImport { arg, paths, .. } = expr
+                && let perry_hir::Expr::String(spec) = arg.as_ref()
+            {
+                *paths = vec![spec.clone()];
+                named.insert(spec.clone());
+            }
+        });
+        for import in &mut module.imports {
+            let target = import.source.trim_start_matches("./");
+            import.resolved_path = Some(path(target).to_string_lossy().into_owned());
+            import.is_dynamic_target = named.contains(&import.source);
+        }
+        ctx.native_modules.insert(path(name), module);
+    }
+    ctx.final_identities = Identities::now(kept.map(|kept| &**kept), &ctx.native_modules);
+    ctx.pass_results = kept.cloned();
+    ctx
+}
+
+/// Every build of one session finds the targets a cold build finds: the sites
+/// are kept by module, and a target's own kind is read anew.
+#[test]
+fn the_targets_of_import_calls_are_those_of_a_cold_build() {
+    const EDGE: &str = "import './leaf'; export const top = 1;";
+    const CALL: &str = "import './leaf'; export const top = 1; import('./leaf');";
+    const ESM: &str = "export const value = 1;";
+    const CJS: &str = "const _cjs = {}; export const value = 1;";
+    let kept = Arc::new(KeptPasses::default());
+    let targets = |ctx: &CompilationContext| {
+        let found = import_call_paths(ctx).unwrap();
+        // The pass asks for the sites a second time, then drops what left.
+        may_register_loader_hooks(ctx, &HashMap::new()).unwrap();
+        let sites = &kept.dynamic_imports.sites;
+        sites.finish("import() sites", |path| {
+            ctx.native_modules.contains_key(path)
+        });
+        found
+    };
+    let leaf = HashSet::from([path("leaf")]);
+    let none = HashSet::new();
+    let other = ("other", "import './leaf'; import('./leaf');");
+    for (step, modules, expected) in [
+        ("no call", vec![("top", EDGE), ("leaf", ESM)], &none),
+        ("added", vec![("top", CALL), ("leaf", ESM)], &leaf),
+        ("the same", vec![("top", CALL), ("leaf", ESM)], &leaf),
+        ("now CommonJS", vec![("top", CALL), ("leaf", CJS)], &none),
+        (
+            "an ES module again",
+            vec![("top", CALL), ("leaf", ESM)],
+            &leaf,
+        ),
+        ("removed", vec![("top", EDGE), ("leaf", ESM)], &none),
+        (
+            "in a new module",
+            vec![("top", EDGE), ("leaf", ESM), other],
+            &leaf,
+        ),
+        (
+            "that module left",
+            vec![("top", EDGE), ("leaf", ESM)],
+            &none,
+        ),
+        ("without its target", vec![("top", CALL)], &none),
+        ("the target came", vec![("top", CALL), ("leaf", ESM)], &leaf),
+    ] {
+        let warm = targets(&session(Some(&kept), &modules));
+        let cold = import_call_paths(&session(None, &modules)).unwrap();
+        assert_eq!((&warm, &cold), (expected, expected), "{step}");
+    }
+}
+
+/// A computed `require` and `import.defer()` are dynamic edges, and neither
+/// makes its target one of an `import()`.
+#[test]
+fn only_an_import_call_names_its_target() {
+    let of = |synchronous: bool, deferred: bool| {
+        let mut module = lower("top", "import './leaf'; import('./leaf');");
+        perry_hir::for_each_dynamic_import_mut(&mut module, &mut |expr| {
+            if let perry_hir::Expr::DynamicImport {
+                paths,
+                synchronous: s,
+                deferred: d,
+                ..
+            } = expr
+            {
+                *paths = vec!["./leaf".to_owned()];
+                (*s, *d) = (synchronous, deferred);
+            }
+        });
+        import_sites(&module).called
+    };
+    assert_eq!(of(false, false), BTreeSet::from(["./leaf".to_owned()]));
+    assert!(of(true, false).is_empty() && of(false, true).is_empty());
 }

@@ -93,7 +93,7 @@ pub(super) fn compile_module_init(
         // It has external linkage because a module that folded a `const` of
         // this one reads it (`folded_owners`).
         llmod.add_module_state_global(&done_global, I64, "0");
-        if super::ns_populate::standalone(hir, cross_module) {
+        if super::ns_populate::builder(hir, cross_module, module_prefix).is_some() {
             super::ns_populate::declare_guard(llmod, module_prefix);
         }
         let init_name = if browser_eval {
@@ -191,6 +191,10 @@ pub(super) fn compile_module_init(
             {
                 let blk = evaluate_fn.block_mut(0).unwrap();
                 emit_module_eval_prologue(blk, module_prefix);
+                if super::ns_populate::before_evaluation(cross_module) {
+                    let build = super::ns_populate::builder(hir, cross_module, module_prefix);
+                    blk.call_void(&build.expect("a namespace built ahead has a builder"), &[]);
+                }
                 // Trigger init of static-dep + re-export source modules
                 // before the body runs. Each `<dep>__init` is itself
                 // wrapped by the same guard pattern, so this short-
@@ -865,7 +869,9 @@ pub(super) fn compile_module_init(
     // See the same reasoning in the entry emitter: a module that
     // namespace-imports itself must have its namespace populated before its
     // own body runs.
+    let built_ahead = super::ns_populate::before_evaluation(cross_module);
     let self_namespace_populated = cross_module.namespace_self_import
+        && !built_ahead
         && (!cross_module.namespace_entries.is_empty() || cross_module.is_dynamic_import_target)
         && !ctx.block().is_terminated();
     super::ns_populate::define(
@@ -876,12 +882,10 @@ pub(super) fn compile_module_init(
         module_prefix,
         permanent_image,
     );
-    let ns_standalone = super::ns_populate::standalone(hir, cross_module);
-    let populate = |ctx: &mut FnCtx<'_>| match ns_standalone {
-        true => ctx
-            .block()
-            .call_void(&format!("{module_prefix}__ns_populate"), &[]),
-        false => emit_namespace_populator(
+    let ns_builder = super::ns_populate::builder(hir, cross_module, module_prefix);
+    let populate = |ctx: &mut FnCtx<'_>| match &ns_builder {
+        Some(build) => ctx.block().call_void(build, &[]),
+        None => emit_namespace_populator(
             ctx,
             &cross_module.namespace_entries,
             namespace_key_globals,
@@ -932,6 +936,7 @@ pub(super) fn compile_module_init(
     // → an empty NaN-boxed object → stored into `@__perry_ns_<prefix>`,
     // satisfying the consumer-side extern reference.
     if !self_namespace_populated
+        && !built_ahead
         && (!cross_module.namespace_entries.is_empty() || cross_module.is_dynamic_import_target)
         && !ctx.block().is_terminated()
     {
