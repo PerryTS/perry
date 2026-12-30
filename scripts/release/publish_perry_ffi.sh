@@ -30,7 +30,8 @@ WORKSPACE_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$WORKSPACE_ROOT"
 
 VERSION="$(sed -n '/^\[workspace\.package\]/,/^\[/p' Cargo.toml | grep -m1 '^version' | sed -E 's/.*"([^"]+)".*/\1/')"
-echo "Workspace version: ${VERSION}"
+FFI_VERSION="$(sed -n '/^\[package\]/,/^\[/p' crates/perry-ffi/Cargo.toml | grep -m1 '^version' | sed -E 's/.*"([^"]+)".*/\1/')"
+echo "Workspace version: ${VERSION}; perry-ffi version: ${FFI_VERSION}"
 echo "Prerequisites: publish perry-native-registration and perry-abi, then perry-runtime, before perry-ffi."
 echo "The dependency versions required by Cargo.toml must already resolve on crates.io."
 
@@ -68,8 +69,8 @@ if [ "${1:-}" = "--really-publish" ]; then
   echo "===> cargo publish -p perry-ffi (live)"
   cargo publish -p perry-ffi --allow-dirty
   echo
-  echo "perry-ffi ${VERSION} uploaded. Confirm at:"
-  echo "  https://crates.io/crates/perry-ffi/${VERSION}"
+  echo "perry-ffi ${FFI_VERSION} uploaded. Confirm at:"
+  echo "  https://crates.io/crates/perry-ffi/${FFI_VERSION}"
 else
   echo
   echo "Dry run complete. To actually upload, re-run with --really-publish:"

@@ -416,6 +416,8 @@ codegen-units = 1
 codegen-units = 1
 
 [workspace.package]
+# A new major or minor also goes into the `version` of our own path dependencies
+# (below, and perry-intl-data in crates/perry-runtime); cargo refuses the build otherwise.
 version = "0.6.0"
 edition = "2024"
 license = "MIT"
