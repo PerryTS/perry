@@ -400,6 +400,10 @@ pub(super) fn compile_module_entry(
                 .filter(|s| !s.is_empty())
                 .map(|blob| llmod.add_string_constant(blob))
         };
+        let text_rule = (!is_dylib)
+            .then_some(cross_module.app_metadata.text_rule.as_deref())
+            .flatten()
+            .map(|texts| llmod.add_string_constant(texts));
         // Perry executables have no separate runtime script argument, so the
         // compiler embeds the canonical entry module path and gives it to the
         // runtime before user/module initialization. This preserves argv[0]
@@ -831,6 +835,13 @@ pub(super) fn compile_module_entry(
                 blk.call_void(
                     "perry_update_notify_startup",
                     &[(PTR, blob_ptr.as_str()), (I32, len_str.as_str())],
+                );
+            }
+            if let Some((const_name, byte_len)) = text_rule.as_ref() {
+                let (texts, len) = (format!("@{const_name}"), byte_len.to_string());
+                blk.call_void(
+                    "js_text_rule_install",
+                    &[(PTR, texts.as_str()), (I64, len.as_str())],
                 );
             }
             // i18n: register the configured locale list + resolve the runtime

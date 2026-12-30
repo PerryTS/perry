@@ -922,6 +922,8 @@ fn settings(config: WalkConfig<'_>) -> Digest {
         native_addon_wasm,
         strict_eval,
         checks_stdlib_uses,
+        permissions,
+        host_package_name,
         strict_unimplemented,
         strict_dynamic_import,
         cjs_require_diagnostics,
@@ -936,7 +938,7 @@ fn settings(config: WalkConfig<'_>) -> Digest {
         cross_module_class_accessors: _,
         export_prunes,
     } = config;
-    let parts: [&dyn Debug; 38] = [
+    let parts: [&dyn Debug; 40] = [
         &project_root,
         &entry_canonical,
         &cache_root,
@@ -967,6 +969,8 @@ fn settings(config: WalkConfig<'_>) -> Digest {
         &native_addon_wasm,
         &strict_eval,
         &checks_stdlib_uses,
+        &permissions,
+        &host_package_name,
         &strict_unimplemented,
         &strict_dynamic_import,
         &cjs_require_diagnostics,

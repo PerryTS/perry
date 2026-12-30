@@ -735,6 +735,11 @@ pub(crate) fn note_symbol_key_installed(sym_key: usize) {
 /// The cached well-known symbol pointer if `short_name` was ever
 /// materialized, else null. Unlike [`well_known_symbol`], never allocates.
 pub(crate) fn well_known_symbol_if_cached(short_name: &str) -> *mut SymbolHeader {
+    let fast = well_known_fast_slot(short_name)
+        .map_or(0, |slot| slot.load(std::sync::atomic::Ordering::Acquire));
+    if fast != 0 {
+        return fast as *mut SymbolHeader;
+    }
     let guard = WELL_KNOWN_SYMBOLS.lock().unwrap();
     guard
         .as_ref()

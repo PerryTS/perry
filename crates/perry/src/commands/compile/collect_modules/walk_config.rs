@@ -50,6 +50,8 @@ pub(crate) struct WalkConfig<'a> {
     // What is refused, reported, or run at build time.
     pub(crate) strict_eval: bool,
     pub(crate) checks_stdlib_uses: bool,
+    pub(crate) permissions: &'a perry_hir::CapabilityPolicy,
+    pub(crate) host_package_name: Option<&'a str>,
     pub(crate) strict_unimplemented: bool,
     pub(crate) strict_dynamic_import: bool,
     pub(crate) cjs_require_diagnostics: bool,
@@ -98,6 +100,8 @@ impl<'a> WalkConfig<'a> {
             native_addon_wasm: &ctx.native_addon_wasm,
             strict_eval: ctx.strict_eval,
             checks_stdlib_uses: ctx.checks_stdlib_uses(),
+            permissions: &ctx.permissions,
+            host_package_name: ctx.host_package_name.as_deref(),
             strict_unimplemented: ctx.strict_unimplemented,
             strict_dynamic_import: ctx.strict_dynamic_import,
             cjs_require_diagnostics: ctx.cjs_require_diagnostics,

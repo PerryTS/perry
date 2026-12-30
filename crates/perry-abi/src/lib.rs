@@ -11,6 +11,8 @@ mod array_type;
 mod async_module;
 pub use async_module::*;
 pub mod function_metadata;
+mod function_source;
+pub use function_source::function_source;
 mod object_type;
 pub use function_metadata::*;
 mod function_definition;
