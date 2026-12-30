@@ -226,6 +226,7 @@ pub fn map_cons(
             unknown,
             dst: n(dst),
         },
+        StrEqual { strs, dst } => StrEqual { strs, dst: n(dst) },
         ProtoObjects { dst } => ProtoObjects { dst: n(dst) },
         NotRegExp { dst } => NotRegExp { dst: n(dst) },
         NotBuffer { shared, dst } => NotBuffer {
@@ -1051,6 +1052,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | SpreadForeign { .. }
             | RestSpread { .. }
             | TypeIs { .. }
+            | StrEqual { .. }
             | Objects { .. }
             | TypeofObject { .. }
             | PrimEqual { .. }

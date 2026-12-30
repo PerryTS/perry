@@ -165,6 +165,7 @@ impl Model {
             | Cons::NotUndefined { .. }
             | Cons::NotNull { .. }
             | Cons::TypeIs { .. }
+            | Cons::StrEqual { .. }
             | Cons::ProtoObjects { .. }
             | Cons::NotBuffer { .. }
             | Cons::Brand { .. }

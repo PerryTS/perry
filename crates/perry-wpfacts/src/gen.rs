@@ -280,6 +280,9 @@ pub struct Gen<'a> {
     /// Negative control of rule AND-JOIN (`gen/narrow.rs`,
     /// `PERRY_FACTS_SABOTAGE=andjoin`): the right operand's side alone.
     pub and_join_sabotage: bool,
+    /// `PERRY_FACTS_SABOTAGE=liteq`: rule R-LIT-EQ narrows where `x === s`
+    /// is false too.
+    pub lit_eq_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=g1true`): a failed
     /// `x.f === true` is taken for a falsy `x.f`.
     pub g1_sabotage: bool,
@@ -1031,6 +1034,7 @@ impl<'a> Gen<'a> {
             module_lets: Default::default(),
             cell_guard_sabotage: false,
             and_join_sabotage: false,
+            lit_eq_sabotage: false,
             g1_sabotage: false,
             elem_guard_sabotage: false,
             elem_clean: Default::default(),

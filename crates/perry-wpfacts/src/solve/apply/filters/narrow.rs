@@ -439,6 +439,7 @@ impl Model {
                     self.cur_range = saved;
                 }
             }
+            Cons::StrEqual { strs, dst } => self.str_equal(n, strs, dst, toks, prim),
             Cons::CallableValues { dst } => {
                 for &t in toks {
                     if let TokKind::Proxy(p) = self.toks[t as usize] {
@@ -976,6 +977,37 @@ impl Model {
         });
         if open {
             self.add_prim(dst, prim::UNDEF);
+        }
+    }
+
+    /// Rule R-LIT-EQ (`Cons::StrEqual`): `dst` gains each literal of `strs`
+    /// that a value of `n` may be: all of them for ⊤ and for any String, of
+    /// a finite String set the ones it lists or one of its entries may
+    /// stand for (`strs_meet`), none for an object or another primitive.
+    /// Monotone: a value that arrives later only adds literals.
+    fn str_equal(
+        &mut self,
+        n: NodeId,
+        strs: crate::model::StrSet,
+        dst: NodeId,
+        toks: Tokens<'_>,
+        prim: u16,
+    ) {
+        let own = self.nodes[n as usize].strs;
+        let any_str = crate::model::strs_unrestricted(own) || own == crate::model::STRS_NONE;
+        // The decline sentinel is no language value: as `prim_vals`.
+        let any = prim & prim::DECLINED != 0
+            || (prim & prim::STR != 0 && any_str)
+            || toks.iter().any(|&t| t == TOP);
+        let hit = if any {
+            strs
+        } else if prim & prim::STR != 0 {
+            self.strs_meet(strs, own)
+        } else {
+            return;
+        };
+        if hit != crate::model::STRS_NONE {
+            self.add_s(dst, &[], prim::STR, hit);
         }
     }
 

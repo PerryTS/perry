@@ -299,6 +299,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
  | Cons::EventsPart { .. }
  | Cons::SpreadForeign { .. }
         | Cons::TypeIs { .. }
+        | Cons::StrEqual { .. }
         | Cons::NotUndefined { .. }
         | Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::PrimEqual { .. } | Cons::PrimNoneOf { .. } | Cons::TypeofValue { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
         | Cons::DeclaredArm { .. }
@@ -437,6 +438,7 @@ fn array_use(c: &Cons, m: &Model) -> Use {
         | Cons::EventsPart { .. }
         | Cons::SpreadForeign { .. }
         | Cons::TypeIs { .. }
+        | Cons::StrEqual { .. }
         | Cons::NotUndefined { .. }
         | Cons::Guard { .. }
         | Cons::Range { .. }
@@ -1382,6 +1384,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                                     | Cons::EventsPart { .. }
                                     | Cons::SpreadForeign { .. }
                                     | Cons::TypeIs { .. }
+                                    | Cons::StrEqual { .. }
                                     | Cons::NotUndefined { .. }
                                     | Cons::Guard { .. }
                                     | Cons::Defined { .. }
@@ -1940,6 +1943,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::EventsPart { .. }
                 | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
+                | Cons::StrEqual { .. }
                 | Cons::NotUndefined { .. }
                 | Cons::Guard { .. }
                 | Cons::Range { .. }

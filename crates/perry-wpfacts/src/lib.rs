@@ -1109,6 +1109,7 @@ fn generate<'a>(
     g.cell_guard_on = std::env::var("PERRY_FACTS_CELL_GUARD").as_deref() != Ok("0");
     g.cell_guard_sabotage = cfg.sabotage.as_deref() == Some("cellguard");
     g.and_join_sabotage = cfg.sabotage.as_deref() == Some("andjoin");
+    g.lit_eq_sabotage = cfg.sabotage.as_deref() == Some("liteq");
     g.g1_sabotage = cfg.sabotage.as_deref() == Some("g1true");
     g.elem_guard_sabotage = cfg.sabotage.as_deref() == Some("elemguard");
     g.sum_guard_on =

@@ -723,6 +723,7 @@ impl Model {
  | Cons::EventsPart { dst, .. }
  | Cons::SpreadForeign { dst, .. }
                 | Cons::TypeIs { dst, .. }
+                | Cons::StrEqual { dst, .. }
                 | Cons::Objects { dst }
                 | Cons::TypeofObject { dst, .. }
                 | Cons::PrimEqual { dst, .. }
