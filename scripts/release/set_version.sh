@@ -32,4 +32,4 @@ done
 rm "$before"
 
 echo "$old -> $new in:"
-printf '  %s\n' "${files[@]}"
+git diff --name-only -- "${files[@]}" | sed 's/^/  /'
