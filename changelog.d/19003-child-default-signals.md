@@ -1,0 +1,1 @@
+A child process no longer inherits the signals that its parent ignores or blocks: under `nohup`, `child.kill("SIGHUP")` ends the child, as in Node. This holds for `spawn`, `exec`, `execFile`, `fork`, their sync forms, cluster workers and pseudo terminals.
