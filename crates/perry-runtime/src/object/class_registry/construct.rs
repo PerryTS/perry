@@ -129,6 +129,9 @@ pub(super) unsafe fn construct_function_impl(
     ) {
         return value;
     }
+    if let Some(result) = class_direct::construct(func_value, args_ptr, args_len, site) {
+        return result;
+    }
     // #10507: an ordinary compiled function is none of the exotic callees
     // below — a fact of its body, read once from its info. Decided first: a
     // builtin constructor is no compiled body (`FN_COMPILED_BODY` is codegen's)
@@ -165,6 +168,7 @@ pub(super) unsafe fn construct_function_impl(
     // its class: decided first, one closure probe, before the exotic arms.
     if let Some(class_cid) = constructor_class_ref_id(func_value) {
         let entry = site::resolved_site_constructor(site, u64::MAX - 1, class_cid);
+        class_direct::admit(site, class_cid, entry);
         return construct_registered_class_ref_entry(
             class_cid, class_cid, func_value, args_ptr, args_len, entry,
         );
@@ -807,6 +811,7 @@ fn new_target_class_id(new_target: f64) -> Option<u32> {
 
 include!("construct/class_return.rs");
 include!("construct/class_object.rs");
+mod class_direct;
 mod site;
 pub(crate) use site::js_class_value_super_construct_site;
 include!("construct/promise_subclass.rs");
