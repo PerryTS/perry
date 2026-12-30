@@ -1,8 +1,16 @@
 // Every structural try path: caught, finally-on-both-edges, nested rethrow,
 // return-inside-try, catch-with-finally fail path, loop counter mutation.
+// Every throw comes from a callee, which recurses so that it is not inlined: a
+// throw under a handler of its own function branches there without the exception
+// transport (throw-local-handler.ts), and this program is the transport's subject.
+function raise(message: string, depth = 2): never {
+  if (depth > 0) raise(message, depth - 1);
+  throw new Error(message);
+}
+
 function basic(): string {
   try {
-    throw new Error("boom");
+    raise("boom");
   } catch (e) {
     return "caught:" + (e as Error).message;
   }
@@ -13,7 +21,7 @@ function finBoth(x: boolean): string {
   let log = "";
   try {
     log += "T";
-    if (x) throw new Error("x");
+    if (x) raise("x");
     log += "t";
   } catch {
     log += "C";
@@ -27,9 +35,9 @@ console.log(finBoth(true), finBoth(false));
 function nestedRethrow(): string {
   try {
     try {
-      throw new Error("inner");
+      raise("inner");
     } catch (e) {
-      throw new Error("outer:" + (e as Error).message);
+      raise("outer:" + (e as Error).message);
     }
   } catch (e2) {
     return (e2 as Error).message;
@@ -52,9 +60,9 @@ console.log(retInTry());
 function catchFinallyFail(): string {
   try {
     try {
-      throw new Error("a");
+      raise("a");
     } catch {
-      throw new Error("b");
+      raise("b");
     } finally {
       console.log("cf-finally");
     }
@@ -72,7 +80,7 @@ function volatileHazard(): number {
   try {
     acc = 4141;
     acc += 800;
-    throw new Error("bump");
+    raise("bump");
   } catch {
     acc += 1;
   }
@@ -83,7 +91,7 @@ console.log(volatileHazard());
 function tryFinallyRepropagates(): string {
   try {
     try {
-      throw new Error("keep-me");
+      raise("keep-me");
     } finally {
       console.log("tf-finally");
     }
