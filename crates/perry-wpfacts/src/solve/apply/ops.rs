@@ -206,13 +206,19 @@ impl Model {
                     3 => !prim::STR,
                     _ => !0,
                 };
-                let name = if key == 1 { "toString" } else { "valueOf" };
+                let own = key == crate::model::OWN_TO_STRING_PROBE;
+                let name = if key == 1 || own {
+                    "toString"
+                } else {
+                    "valueOf"
+                };
                 // Rule R-DEFKEY-CONV: a function that is not relinked
                 // inherits its `toString` from %Function.prototype%
                 // (20.2.3.5), a member the lock keeps (perry-abi lock.rs:
                 // neither replaced nor deleted). The chain read also gives
-                // %Object.prototype.toString%, which that member shadows.
-                let func = key == 1 && matches!(self.toks[t as usize], TokKind::Func(..));
+                // %Object.prototype.toString%, which that member shadows; the
+                // function's own `toString` is probed beside it.
+                let func = (key == 1 || own) && matches!(self.toks[t as usize], TokKind::Func(..));
                 let ok = prim & !prim_ok == 0
                     && toks.iter().all(|&f| {
                         (key == 1 || key == 2) && self.object_proto_native(f, name)

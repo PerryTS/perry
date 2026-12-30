@@ -178,6 +178,7 @@ impl Model {
             || self.is_escaped(t)
             || self.hard.contains_key(&t)
             || self.super_relink.contains(&t)
+            || self.accessor_keys.contains_key(&t)
         {
             return false;
         }
@@ -185,9 +186,10 @@ impl Model {
         !self.objkey_open.contains(&t)
     }
 
-    /// The [[Prototype]] of `t` is written: a resolve or reject function may
-    /// inherit another `toString` than %Function.prototype.toString%.
-    pub(crate) fn settle_fn_relinked(&mut self, t: Tok) {
+    /// The [[Prototype]] of `t` is written or it gains an own accessor: a
+    /// resolve or reject function may find another `toString` than
+    /// %Function.prototype.toString%.
+    pub(crate) fn settle_fn_changed(&mut self, t: Tok) {
         if self.objkey_probed.contains(&t) && matches!(self.toks[t as usize], TokKind::Func(..)) {
             self.objkey_widen(t);
         }

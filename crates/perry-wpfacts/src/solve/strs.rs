@@ -1875,6 +1875,15 @@ impl Model {
             };
             let key = Key::Named(self.atom(k));
             let dst = self.node_l("objtag-read");
+            if for_key && func && k == "toString" {
+                let own = self.node_l("objkey-own-tostring");
+                let key = crate::model::OBJKEY_PROBE | crate::model::OWN_TO_STRING_PROBE;
+                self.cons(own, Cons::ObjTagProbe { t, key });
+                let a = self.atom(k);
+                for f in [self.field_r(t, a), self.field_any(t)] {
+                    self.edge(f, own);
+                }
+            }
             self.cons(dst, Cons::ObjTagProbe { t, key: i as u8 });
             self.cons(
                 recv,

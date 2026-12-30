@@ -1118,7 +1118,7 @@ pub use records::{
     Protocol, RunOwn, RunOwnSabotage, StoreName, StoreRelay, StoreSite, WK_HAS_INSTANCE,
     WK_TO_PRIMITIVE, WK_TO_STRING_TAG, WorkProfile,
 };
-pub(crate) use records::{OBJECT_TAG_KEYS, OBJKEY_PROBE};
+pub(crate) use records::{OBJECT_TAG_KEYS, OBJKEY_PROBE, OWN_TO_STRING_PROBE};
 mod cons;
 mod filed;
 mod id_set;

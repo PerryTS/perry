@@ -175,6 +175,35 @@ new Promise((_r: any, rej: any) => {{ def(rej); {change} def(rej); }});"#
     }
 }
 
+/// 20.1.3.6: %Object.prototype.toString% stored on the function itself gives
+/// "[object Function]", whichever way it gets there and also after a define.
+#[test]
+fn a_reject_function_that_owns_the_object_to_string_defines_any_name() {
+    for change in [
+        "rej.toString = Object.prototype.toString;",
+        r#"rej[["to", "String"].join("")] = Object.prototype.toString;"#,
+        "Object.assign(rej, { toString: Object.prototype.toString });",
+        r#"Object.defineProperty(rej, "toString", { value: Object.prototype.toString });"#,
+        r#"Object.defineProperty(rej, "toString", { get: () => Object.prototype.toString });"#,
+        "rej.__defineGetter__(\"toString\", () => Object.prototype.toString);",
+    ] {
+        for define in [
+            r#"n.__defineGetter__(k, () => "s")"#,
+            r#"Object.defineProperty(n, k, { value: "s", configurable: true })"#,
+        ] {
+            for first in ["", "def(rej);"] {
+                runs(&string_at(
+                    &format!(
+                        "const def = (k: any) => {{ {define}; }};
+new Promise((_r: any, rej: any) => {{ {first} {change} def(rej); }});"
+                    ),
+                    "[object Function]",
+                ));
+            }
+        }
+    }
+}
+
 /// Another built-in function has its name in its text: any name.
 #[test]
 fn another_builtin_function_key_defines_any_name() {
