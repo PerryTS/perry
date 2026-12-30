@@ -47,6 +47,9 @@
 //!
 //! # Fallback
 //!
+//! A body that takes its arguments in place is resolved once too: its loop
+//! calls it with the arguments on the stack.
+//!
 //! `resolve` answers `None` for a bound method/function, a rest parameter, a
 //! declared arity above the call arity, and an invalid closure pointer. Those
 //! calls go through `js_closure_callN` unchanged, which keeps the
@@ -154,7 +157,7 @@ pub extern "C" fn js_closure_resolve_versioned_loop_direct_call(
 macro_rules! define_direct_call_site {
     (
         $(#[$meta:meta])*
-        $site:ident, $arity:literal, $entry:ident, $slow:ident, $($arg:ident),+
+        $site:ident, $arity:literal, $entry:ident, $slow:ident, $native:ident, $($arg:ident),+
     ) => {
         /// The fallback, a JS body: the full dispatcher with the receiver it
         /// is handed.
@@ -164,6 +167,21 @@ macro_rules! define_direct_call_site {
             $($arg: f64),+
         ) -> f64 {
             $entry(closure, this, $($arg),+)
+        }
+
+        /// A body that takes its arguments in place (`FN_REST_NATIVE_ARGS`).
+        extern "C" fn $native(
+            closure: *const ClosureHeader,
+            this: crate::closure::JsThis,
+            $($arg: f64),+
+        ) -> f64 {
+            crate::stack_guard::check_native_stack();
+            // SAFETY: `resolve` names this entry for a live closure of such a
+            // body only.
+            unsafe {
+                let code = (*(*closure).info).code;
+                crate::closure::registry::call_native_args_body(closure, code, this, &[$($arg),+])
+            }
         }
 
         $(#[$meta])*
@@ -179,9 +197,14 @@ macro_rules! define_direct_call_site {
                 if cfg!(perry_cteval_runner) {
                     return $site($slow);
                 }
-                $site(resolve_direct_func_ptr(closure, $arity).map_or($slow, |func_ptr| unsafe {
-                    crate::closure::body_call::js_body_fn!(func_ptr; $($arg),+)
-                }))
+                if let Some(func_ptr) = resolve_direct_func_ptr(closure, $arity) {
+                    return $site(unsafe {
+                        crate::closure::body_call::js_body_fn!(func_ptr; $($arg),+)
+                    });
+                }
+                let native = crate::closure::closure_info(closure)
+                    .is_some_and(|info| info.flags & crate::codegen_abi::FN_REST_NATIVE_ARGS != 0);
+                $site(if native { $native } else { $slow })
             }
 
             /// Invoke with the CURRENT closure address (see the module docs on
@@ -219,6 +242,7 @@ define_direct_call_site!(
     1,
     js_closure_call1,
     direct_call1_fallback,
+    direct_call1_native_args,
     arg0
 );
 
@@ -229,6 +253,7 @@ define_direct_call_site!(
     2,
     js_closure_call2,
     direct_call2_fallback,
+    direct_call2_native_args,
     arg0,
     arg1
 );
@@ -241,6 +266,7 @@ define_direct_call_site!(
     3,
     js_closure_call3,
     direct_call3_fallback,
+    direct_call3_native_args,
     arg0,
     arg1,
     arg2
@@ -298,6 +324,7 @@ define_direct_call_site!(
     4,
     js_closure_call4,
     direct_call4_fallback,
+    direct_call4_native_args,
     arg0,
     arg1,
     arg2,

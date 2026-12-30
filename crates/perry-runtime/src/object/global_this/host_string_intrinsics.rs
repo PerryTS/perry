@@ -229,13 +229,14 @@ extern "C" fn string_call(_closure: *const ClosureHeader, _this: JsThis, rest: f
     let args = scope.root_nanbox_f64_slice(&args);
     let args = RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
     if !crate::gc::host_active() {
-        return super::builtin_thunks::global_this_string_thunk(
-            _closure,
-            _this,
-            args.first()
-                .copied()
-                .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED)),
-        );
+        return unsafe {
+            super::builtin_thunks::global_this_string_thunk(
+                _closure,
+                _this,
+                args.as_ptr(),
+                args.len(),
+            )
+        };
     }
     converted(&args, true)
 }

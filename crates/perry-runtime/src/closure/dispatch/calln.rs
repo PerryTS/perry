@@ -179,6 +179,11 @@ macro_rules! closure_call_entry {
             // load, so neither admission needs to be repeated.
             let info = unsafe { &*(*closure).info };
             native_bound_call!(closure, info; $($a),*);
+            if info.flags & crate::codegen_abi::FN_REST_NATIVE_ARGS != 0 {
+                crate::stack_guard::check_native_stack();
+                // SAFETY: the flag states the body's ABI, and `closure` is live.
+                return unsafe { crate::closure::registry::call_native_args_body(closure, info.code, this, &[$($a),*]) };
+            }
             $dispatch(closure, this, [$($a),*], Some(info))
         }
     };
