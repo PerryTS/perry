@@ -730,6 +730,7 @@ pub(super) unsafe fn array_record_close(
     throwing: bool,
 ) -> f64 {
     if done
+        || super::iterator_method::array_iteration_unwritten()
         || (crate::object::iterator_prototypes_materialized()
             && crate::array::object_prototype_addr_if_resolved() != 0
             && crate::object::array_record_close_is_absent())

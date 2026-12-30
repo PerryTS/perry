@@ -20,7 +20,7 @@ run_parity() {
         && scripts/build/instr_runtime.sh \
         && npm ci --ignore-scripts --no-audit --no-fund --silent) || return 2
     rm -f "$report"
-    python3 "$REPO_ROOT/scripts/parity.py" run --mode auto --report "$report"
+    python3 "$REPO_ROOT/scripts/parity.py" run --mode auto --alone --report "$report"
     [[ $? -eq 2 || ! -f "$report" ]] && return 2
     python3 - "$report" "$PERRY_TEST_SUMMARY_OUT" <<'PY'
 import json, sys

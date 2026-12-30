@@ -159,10 +159,9 @@ pub extern "C" fn js_bigint_from_string(data: *const u8, len: u32) -> *mut BigIn
             .and_then(parse_bigint_string)
         {
             Ok(limbs) => bigint_alloc_with_limbs(limbs),
-            Err(()) => throw_bigint_syntax_error(&format!(
-                "Cannot convert {} to a BigInt",
-                String::from_utf8_lossy(bytes)
-            )),
+            Err(()) => throw_bigint_syntax_error(
+                &[b"Cannot convert ", bytes, b" to a BigInt".as_slice()].concat(),
+            ),
         }
     }
 }

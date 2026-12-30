@@ -45,6 +45,11 @@ pub extern "C" fn js_buffer_copy(
     })
 }
 
+/// `len` without half of a UTF-16 code unit, which `write` leaves out.
+fn whole_units(len: usize, encoding: i32) -> usize {
+    if encoding == 6 { len & !1 } else { len }
+}
+
 /// Write a string to a buffer
 /// Returns the number of bytes written
 #[unsafe(no_mangle)]
@@ -69,7 +74,7 @@ pub extern "C" fn js_buffer_write(
         let bytes_to_write = super::from::string_bytes_in_encoding(str_bytes, encoding);
 
         let available = (buf_len - offset) as usize;
-        let write_len = bytes_to_write.len().min(available);
+        let write_len = whole_units(bytes_to_write.len().min(available), encoding);
 
         super::bytes::no_gc(|scope| {
             if let Ok(dst) =
@@ -111,7 +116,7 @@ pub extern "C" fn js_buffer_write_len(
 
         let available = (buf_len - offset) as usize;
         let cap = max_len.max(0) as usize;
-        let write_len = bytes_to_write.len().min(available).min(cap);
+        let write_len = whole_units(bytes_to_write.len().min(available).min(cap), encoding);
 
         super::bytes::no_gc(|scope| {
             if let Ok(dst) =

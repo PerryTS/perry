@@ -45,6 +45,7 @@ pub fn declare_phase1(module: &mut LlModule) {
     module.declare_function("perry_store_census_arm", VOID, &[]);
     // DECISIONS 217 prototype-pollution guard (`expr/proto_key_guard.rs`).
     module.declare_function("js_proto_key_guard_arm", VOID, &[]);
+    module.declare_function("js_process_note_foreign_code", VOID, &[]);
     // `set_program_growing_strings_off`.
     module.declare_function("js_growing_strings_off", VOID, &[]);
     module.declare_function("js_proto_key_guard", VOID, &[DOUBLE]);

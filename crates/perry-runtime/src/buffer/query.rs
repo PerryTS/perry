@@ -170,20 +170,14 @@ pub extern "C" fn js_native_buffer_byte_len(value: f64) -> usize {
         .unwrap_or(0)
 }
 
-fn describe_binary_input(value: f64) -> String {
+fn throw_invalid_binary_input(value: f64) -> ! {
+    let prefix = "The \"input\" argument must be an instance of ArrayBuffer, Buffer, or TypedArray. Received ";
     let addr = raw_addr_from_value(value);
     if addr != 0 && is_data_view(addr) {
-        return "an instance of DataView".to_string();
+        let message = format!("{prefix}an instance of DataView");
+        crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     }
-    crate::fs::validate::describe_received(value)
-}
-
-fn throw_invalid_binary_input(value: f64) -> ! {
-    let msg = format!(
-        "The \"input\" argument must be an instance of ArrayBuffer, Buffer, or TypedArray. Received {}",
-        describe_binary_input(value)
-    );
-    crate::fs::validate::throw_type_error_with_code(&msg, "ERR_INVALID_ARG_TYPE")
+    crate::fs::validate::throw_received_type_error(prefix, value)
 }
 
 fn inspect_binary_input(value: f64, utf8: bool) -> bool {
