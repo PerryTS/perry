@@ -426,7 +426,7 @@ impl Model {
         };
         for s in shapes {
             let k = &self.key_shapes[s as usize];
-            debug_assert!(k.except.is_empty() && !k.has_any_symbol());
+            assert!(k.except.is_empty() && !k.has_any_symbol());
             u.globs.extend(k.globs.iter().cloned());
             u.free.extend(k.free.iter().cloned());
             u.numeric |= k.numeric;
