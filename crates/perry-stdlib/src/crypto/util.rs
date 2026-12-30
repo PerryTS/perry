@@ -1738,7 +1738,7 @@ const INVALID_SALT_LEN: KeyRefusal = (
 /// The bytes of salt that a PSS signature of `key` has room for. `None` when
 /// the digest alone does not fit.
 pub(super) fn longest_salt(alg: RsaDigestKind, key: &impl PublicKeyParts) -> Option<usize> {
-    let encoded = (key.n().bits() as usize - 1).div_ceil(8);
+    let encoded = (key.n().bit_width() as usize - 1).div_ceil(8);
     encoded.checked_sub(alg.output_len() + 2)
 }
 
