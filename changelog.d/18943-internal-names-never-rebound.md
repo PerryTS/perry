@@ -1,0 +1,1 @@
+Start a CommonJS program that stores under the key `"*"` and hands the global object on, or that stores into the global object under a run-time key with `--allow-computed-builtin-writes`: the compiler took its own `__perry_*` helpers as names the program may have replaced, and the program ended with `ReferenceError: __perry_declared_keys is not defined`.
