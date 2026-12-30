@@ -89,7 +89,7 @@ pub(crate) extern "C" fn date_time_format_bound_format_thunk(
     _this: crate::closure::JsThis,
     value: f64,
 ) -> f64 {
-    let obj = captured_intl_object(closure, "format", KIND_DATE_TIME);
+    let obj = &*dtf_slots(captured_intl_object(closure, "format", KIND_DATE_TIME));
     let temporal_kind = crate::temporal::temporal_kind(value);
     if let Some(kind) = temporal_kind {
         validate_temporal_dtf_overlap(kind, obj);
@@ -107,7 +107,7 @@ pub(crate) extern "C" fn date_time_format_format_getter_thunk(
     this: crate::closure::JsThis,
 ) -> f64 {
     let obj = this_intl_object(this, "format", KIND_DATE_TIME);
-    get_field(obj, KEY_DTF_BOUND_FORMAT)
+    f64::from_bits(get_slot(obj, KEY_DTF_BOUND_FORMAT).bits())
 }
 
 pub(crate) extern "C" fn date_time_format_to_parts_thunk(
@@ -115,14 +115,14 @@ pub(crate) extern "C" fn date_time_format_to_parts_thunk(
     this: crate::closure::JsThis,
     value: f64,
 ) -> f64 {
-    let obj = this_intl_object(this, "formatToParts", KIND_DATE_TIME);
+    let obj = &*dtf_slots(this_intl_object(this, "formatToParts", KIND_DATE_TIME));
     if let Some(kind) = crate::temporal::temporal_kind(value) {
         validate_temporal_dtf_overlap(kind, obj);
     }
     date_time_format_to_parts_value(obj, value)
 }
 
-fn date_time_format_to_parts_value(obj: *const ObjectHeader, value: f64) -> f64 {
+fn date_time_format_to_parts_value(obj: &DtfSlots, value: f64) -> f64 {
     let temporal_kind = crate::temporal::temporal_kind(value);
     let ms = date_arg_to_clipped_ms(value);
     parts_to_js_array(&format_parts_with_dtf_obj(obj, ms, temporal_kind))
@@ -135,16 +135,17 @@ fn date_time_format_to_parts_value(obj: *const ObjectHeader, value: f64) -> f64 
 /// zone/date semantics — so callers pass `temporal_kind` and get `secs`
 /// unchanged for any Temporal input.
 fn dtf_zone_local_secs(
-    obj: *const ObjectHeader,
+    obj: &DtfSlots,
     secs: i64,
     temporal_kind: Option<crate::temporal::TemporalKind>,
 ) -> i64 {
     if temporal_kind.is_some() {
         return secs;
     }
-    let tz = get_string_field(obj, KEY_TIME_ZONE)
-        .unwrap_or_else(|| crate::date::host_time_zone_name().to_string());
-    secs + crate::date::zone_offset_seconds(&tz, secs)
+    let tz = obj
+        .text(KEY_TIME_ZONE)
+        .unwrap_or_else(|| crate::date::host_time_zone_name());
+    secs + crate::date::zone_offset_seconds(tz, secs)
 }
 
 /// The locale a DateTimeFormat draws its fields in: `dtf_locale` (the
@@ -152,10 +153,10 @@ fn dtf_zone_local_secs(
 /// ResolveLocale keeps a `nu` keyword in the resolved locale only when the tag itself carried it,
 /// so a `numberingSystem` option other than the locale's default is added
 /// back here (`ar-EG` with `latn` writes `2:07`, not `٢:٠٧`).
-fn dtf_format_locale(obj: *const ObjectHeader) -> String {
+fn dtf_format_locale(obj: &DtfSlots) -> String {
     let locale = dtf_locale(obj);
-    match get_string_field(obj, KEY_NUMBERING_SYSTEM) {
-        Some(ns) => locale_with_digits(locale, &ns),
+    match obj.text(KEY_NUMBERING_SYSTEM) {
+        Some(ns) => locale_with_digits(locale, ns),
         None => locale,
     }
 }
@@ -173,7 +174,7 @@ fn locale_with_digits(locale: String, ns: &str) -> String {
 }
 
 fn format_parts_with_dtf_obj(
-    obj: *const ObjectHeader,
+    obj: &DtfSlots,
     ms: f64,
     temporal_kind: Option<crate::temporal::TemporalKind>,
 ) -> Vec<(&'static str, String)> {
@@ -195,7 +196,7 @@ fn format_parts_with_dtf_obj(
 }
 
 fn fallback_parts_with_dtf_obj(
-    obj: *const ObjectHeader,
+    obj: &DtfSlots,
     ms: f64,
     temporal_kind: Option<crate::temporal::TemporalKind>,
 ) -> Vec<(&'static str, String)> {
@@ -206,43 +207,35 @@ fn fallback_parts_with_dtf_obj(
     let secs = dtf_zone_local_secs(obj, (ms as i64).div_euclid(1000), temporal_kind);
     let (year, month, day, hour, minute, second) = crate::date::timestamp_to_components(secs);
     let mi = month.saturating_sub(1).min(11) as usize;
-    let locale = dtf_format_locale(obj);
+    let locale = obj.format_locale.as_str();
 
-    let date_style = get_string_field(obj, KEY_DATE_STYLE);
-    let time_style = get_string_field(obj, KEY_TIME_STYLE);
+    let date_style = obj.text(KEY_DATE_STYLE);
+    let time_style = obj.text(KEY_TIME_STYLE);
 
-    let hour12_v = {
-        let v = JSValue::from_bits(get_field(obj, KEY_HOUR12).to_bits());
-        if v.is_bool() { Some(v.as_bool()) } else { None }
-    };
-    let hour_cycle = get_string_field(obj, KEY_HOUR_CYCLE);
+    let hour12_v = obj.hour12;
+    let hour_cycle = obj.text(KEY_HOUR_CYCLE);
     let (hour12_v, hour_cycle) =
-        temporal_hour_options(&locale, hour12_v, hour_cycle, temporal_kind.is_some());
-    let hour_cycle_eff = dtf_hour_cycle(
-        &locale,
-        hour12_v,
-        hour_cycle.as_deref(),
-        temporal_kind.is_some(),
-    );
+        temporal_hour_options(locale, hour12_v, hour_cycle, temporal_kind.is_some());
+    let hour_cycle_eff = dtf_hour_cycle(locale, hour12_v, hour_cycle, temporal_kind.is_some());
     let use_24h = matches!(hour_cycle_eff, "h23" | "h24");
 
     // Apply same Temporal-kind style filtering as format_ms_with_dtf_obj.
     let (eff_date_style, eff_time_style) = match temporal_kind {
         Some(PlainDate | PlainYearMonth | PlainMonthDay) => {
             if date_style.is_some() {
-                (date_style.as_deref(), None)
+                (date_style, None)
             } else {
-                (date_style.as_deref(), time_style.as_deref())
+                (date_style, time_style)
             }
         }
         Some(PlainTime) => {
             if time_style.is_some() {
-                (None, time_style.as_deref())
+                (None, time_style)
             } else {
-                (date_style.as_deref(), time_style.as_deref())
+                (date_style, time_style)
             }
         }
-        _ => (date_style.as_deref(), time_style.as_deref()),
+        _ => (date_style, time_style),
     };
 
     let date_parts = |ds: &str| -> Vec<(&'static str, String)> {
@@ -346,7 +339,7 @@ fn fallback_parts_with_dtf_obj(
         (Some(_), None) if matches!(temporal_kind, Some(PlainYearMonth | PlainMonthDay)) => None,
         (ds, ts) => icu_style_parts(
             use_icu,
-            &locale,
+            locale,
             CivilTime {
                 year,
                 month,
@@ -358,7 +351,7 @@ fn fallback_parts_with_dtf_obj(
             StyleOptions {
                 date_style: ds,
                 time_style: ts,
-                hour_cycle: hour_cycle.as_deref(),
+                hour_cycle,
                 hour12: hour12_v,
             },
         ),
@@ -423,7 +416,7 @@ fn fallback_parts_with_dtf_obj(
         },
         (None, Some(ts)) => time_parts(ts),
         (None, None) => {
-            let is_default = get_field(obj, KEY_DT_IS_DEFAULT).to_bits() == crate::value::TAG_TRUE;
+            let is_default = obj.is_default;
             let no_primary = dtf_primary_mask(obj) == 0;
             let ampm_for = |h: u32| -> (u32, &'static str) {
                 if h == 0 {
@@ -438,12 +431,12 @@ fn fallback_parts_with_dtf_obj(
             };
             // When default DTF or only supplementary options are used with a
             // Temporal type, emit Temporal-type-appropriate default parts.
-            let era_opt_for_default = get_string_field(obj, KEY_ERA);
+            let era_opt_for_default = obj.text(KEY_ERA);
             if is_default || no_primary {
                 // The era goes right after the date's `date_len` parts.
                 let append_era = |mut v: Vec<(&'static str, String)>, date_len: usize| {
-                    if let Some(ref era_s) = era_opt_for_default {
-                        let era = era_string(year, era_s.as_str()).to_string();
+                    if let Some(era_s) = era_opt_for_default {
+                        let era = era_string(year, era_s).to_string();
                         v.splice(
                             date_len..date_len,
                             [("literal", " ".to_string()), ("era", era)],
@@ -507,55 +500,38 @@ fn fallback_parts_with_dtf_obj(
                 }
             }
             // Build parts from individual component options.
-            let year_opt = get_string_field(obj, KEY_YEAR);
-            let month_opt = get_string_field(obj, KEY_MONTH);
-            let day_opt = get_string_field(obj, KEY_DAY);
-            let hour_opt = get_string_field(obj, KEY_HOUR);
-            let minute_opt = get_string_field(obj, KEY_MINUTE);
-            let second_opt = get_string_field(obj, KEY_SECOND);
-            let weekday_opt = get_string_field(obj, KEY_WEEKDAY);
-            let era_opt = get_string_field(obj, KEY_ERA);
-            let day_period_opt = day_period::effective(
-                get_string_field(obj, KEY_DAY_PERIOD),
-                hour_opt.is_some(),
-                hour_cycle_eff,
-            );
-            let fractional_digits =
-                get_number_field(obj, KEY_FRACTIONAL).map(|n| (n as u8).clamp(1, 3));
+            let year_opt = obj.text(KEY_YEAR);
+            let month_opt = obj.text(KEY_MONTH);
+            let day_opt = obj.text(KEY_DAY);
+            let hour_opt = obj.text(KEY_HOUR);
+            let minute_opt = obj.text(KEY_MINUTE);
+            let second_opt = obj.text(KEY_SECOND);
+            let weekday_opt = obj.text(KEY_WEEKDAY);
+            let era_opt = obj.text(KEY_ERA);
+            let day_period_opt =
+                day_period::effective(obj.text(KEY_DAY_PERIOD), hour_opt.is_some(), hour_cycle_eff);
+            let fractional_digits = obj.fractional.map(|n| (n as u8).clamp(1, 3));
             let has_date = [&year_opt, &month_opt, &day_opt, &weekday_opt, &era_opt]
                 .iter()
                 .any(|o| o.is_some());
             if let Some(parts) = day_period::flexible_parts(
-                &locale,
+                locale,
                 (hour, minute, second),
-                [
-                    hour_opt.as_deref(),
-                    minute_opt.as_deref(),
-                    second_opt.as_deref(),
-                ],
-                day_period_opt.as_deref(),
+                [hour_opt, minute_opt, second_opt],
+                day_period_opt,
                 hour_cycle_eff,
                 has_date || fractional_digits.is_some(),
             ) {
                 return parts;
             }
             if let Some(parts) = dtf_icu_component_parts(
-                &locale,
+                locale,
                 (year, month, day),
                 (hour, minute, second),
-                [
-                    year_opt.as_deref(),
-                    month_opt.as_deref(),
-                    day_opt.as_deref(),
-                    weekday_opt.as_deref(),
-                ],
-                [
-                    hour_opt.as_deref(),
-                    minute_opt.as_deref(),
-                    second_opt.as_deref(),
-                ],
+                [year_opt, month_opt, day_opt, weekday_opt],
+                [hour_opt, minute_opt, second_opt],
                 era_opt.is_some() || day_period_opt.is_some() || fractional_digits.is_some(),
-                (hour_cycle.as_deref(), hour12_v),
+                (hour_cycle, hour12_v),
             ) {
                 return parts;
             }
@@ -572,15 +548,15 @@ fn fallback_parts_with_dtf_obj(
                     mi,
                 },
                 PartOptions {
-                    year_opt: year_opt.as_deref(),
-                    month_opt: month_opt.as_deref(),
-                    day_opt: day_opt.as_deref(),
-                    hour_opt: hour_opt.as_deref(),
-                    minute_opt: minute_opt.as_deref(),
-                    second_opt: second_opt.as_deref(),
-                    weekday_opt: weekday_opt.as_deref(),
-                    era_opt: era_opt.as_deref(),
-                    day_period_opt: day_period_opt.as_deref(),
+                    year_opt,
+                    month_opt,
+                    day_opt,
+                    hour_opt,
+                    minute_opt,
+                    second_opt,
+                    weekday_opt,
+                    era_opt,
+                    day_period_opt,
                     fractional_digits,
                     hour_cycle: hour_cycle_eff,
                 },
@@ -802,7 +778,7 @@ fn build_parts_from_components(
 /// a Temporal *plain* value has no time zone (`temporal-*-formatting-timezonename.js`).
 /// Perry ships no CLDR zone-name data here, so the label is best-effort.
 fn time_zone_name_suffix(
-    obj: *const ObjectHeader,
+    obj: &DtfSlots,
     ms: f64,
     temporal_kind: Option<crate::temporal::TemporalKind>,
 ) -> Option<(&'static str, String)> {
@@ -813,16 +789,16 @@ fn time_zone_name_suffix(
     ) {
         return None;
     }
-    let style = get_string_field(obj, KEY_TIME_ZONE_NAME)?;
-    let tz = get_string_field(obj, KEY_TIME_ZONE).unwrap_or_else(|| "UTC".to_string());
+    let style = obj.text(KEY_TIME_ZONE_NAME)?;
+    let tz = obj.text(KEY_TIME_ZONE).unwrap_or("UTC");
     let mask = dtf_primary_mask(obj);
     let has_time = mask & 0x08 != 0 || (mask == 0 && temporal_kind == Some(Instant));
     let literal = if has_time { " " } else { ", " };
-    if matches!(style.as_str(), "shortOffset" | "longOffset") {
-        let offset = crate::date::zone_offset_seconds(&tz, (ms as i64).div_euclid(1000));
+    if matches!(style, "shortOffset" | "longOffset") {
+        let offset = crate::date::zone_offset_seconds(tz, (ms as i64).div_euclid(1000));
         return Some((literal, gmt_offset_name(offset, style == "longOffset")));
     }
-    Some((literal, time_zone_name_display(&tz, &style)))
+    Some((literal, time_zone_name_display(tz, style)))
 }
 
 /// The English localized GMT format of a zone offset: `GMT-5`, `GMT+5:30`,
@@ -883,35 +859,35 @@ pub(crate) fn date_range_parts_from_ms(ms: f64) -> Vec<(&'static str, String)> {
 ///   bit 1 (0x02) — month dimension (month, dateStyle)
 ///   bit 2 (0x04) — day dimension   (day, weekday, dateStyle)
 ///   bit 3 (0x08) — time dimension  (hour, minute, second, fractional, timeStyle)
-fn dtf_primary_mask(obj: *const ObjectHeader) -> u8 {
+fn dtf_primary_mask(obj: &DtfSlots) -> u8 {
     const BIT_YEAR: u8 = 0x01;
     const BIT_MONTH: u8 = 0x02;
     const BIT_DAY: u8 = 0x04;
     const BIT_TIME: u8 = 0x08;
     let mut mask = 0u8;
-    if get_string_field(obj, KEY_DATE_STYLE).is_some() {
+    if obj.text(KEY_DATE_STYLE).is_some() {
         mask |= BIT_YEAR | BIT_MONTH | BIT_DAY;
     }
-    if get_string_field(obj, KEY_TIME_STYLE).is_some() {
+    if obj.text(KEY_TIME_STYLE).is_some() {
         mask |= BIT_TIME;
     }
-    if get_string_field(obj, KEY_YEAR).is_some() {
+    if obj.text(KEY_YEAR).is_some() {
         mask |= BIT_YEAR;
     }
-    if get_string_field(obj, KEY_MONTH).is_some() {
+    if obj.text(KEY_MONTH).is_some() {
         mask |= BIT_MONTH;
     }
-    if get_string_field(obj, KEY_DAY).is_some() {
+    if obj.text(KEY_DAY).is_some() {
         mask |= BIT_DAY;
     }
-    if get_string_field(obj, KEY_WEEKDAY).is_some() {
+    if obj.text(KEY_WEEKDAY).is_some() {
         mask |= BIT_DAY;
     }
-    if get_string_field(obj, KEY_HOUR).is_some()
-        || get_string_field(obj, KEY_MINUTE).is_some()
-        || get_string_field(obj, KEY_SECOND).is_some()
-        || get_string_field(obj, KEY_DAY_PERIOD).is_some()
-        || get_number_field(obj, KEY_FRACTIONAL).is_some()
+    if obj.text(KEY_HOUR).is_some()
+        || obj.text(KEY_MINUTE).is_some()
+        || obj.text(KEY_SECOND).is_some()
+        || obj.text(KEY_DAY_PERIOD).is_some()
+        || obj.fractional.is_some()
     {
         mask |= BIT_TIME;
     }
@@ -942,8 +918,8 @@ fn temporal_primary_mask(kind: crate::temporal::TemporalKind) -> u8 {
 /// explicit options have no field in common with the Temporal type's data model.
 /// DTFs created with *no* options (defaults applied) skip the check — the spec
 /// only applies to explicitly-constructed option sets.
-fn validate_temporal_dtf_overlap(kind: crate::temporal::TemporalKind, obj: *const ObjectHeader) {
-    let is_default = get_field(obj, KEY_DT_IS_DEFAULT).to_bits() == crate::value::TAG_TRUE;
+fn validate_temporal_dtf_overlap(kind: crate::temporal::TemporalKind, obj: &DtfSlots) {
+    let is_default = obj.is_default;
     if is_default {
         return;
     }
@@ -1106,21 +1082,21 @@ fn format_time_style(hour: u32, minute: u32, second: u32, style: &str, use_24h: 
 /// locale's own cycle of that kind (`h11` writes `12:30 AM` in `en-US`,
 /// `午前0:30` in `ja`); a `-u-hc` keyword in the locale keeps its exact cycle,
 /// and a `Date` keeps both.
-fn temporal_hour_options(
+fn temporal_hour_options<'a>(
     locale: &str,
     hour12: Option<bool>,
-    hour_cycle: Option<String>,
+    hour_cycle: Option<&'a str>,
     temporal: bool,
-) -> (Option<bool>, Option<String>) {
+) -> (Option<bool>, Option<&'a str>) {
     match hour_cycle {
         Some(hc)
             if temporal
                 && hour12.is_none()
                 && unicode_extension_keyword(locale, "hc").is_none() =>
         {
-            let twelve = matches!(hc.as_str(), "h11" | "h12");
+            let twelve = matches!(hc, "h11" | "h12");
             match icu_full::resolved_hour_cycle(locale, Some(twelve), None) {
-                Some(cycle) => (None, Some(cycle.to_string())),
+                Some(cycle) => (None, Some(cycle)),
                 None => (Some(twelve), None),
             }
         }
@@ -1393,7 +1369,7 @@ fn format_components(
 
 /// Format a millisecond timestamp using the options stored on a DTF instance.
 fn format_ms_with_dtf_obj(
-    obj: *const ObjectHeader,
+    obj: &DtfSlots,
     ms: f64,
     temporal_kind: Option<crate::temporal::TemporalKind>,
 ) -> String {
@@ -1410,7 +1386,7 @@ fn format_ms_with_dtf_obj(
 }
 
 fn fallback_format_with_dtf_obj(
-    obj: *const ObjectHeader,
+    obj: &DtfSlots,
     ms: f64,
     temporal_kind: Option<crate::temporal::TemporalKind>,
 ) -> String {
@@ -1421,22 +1397,14 @@ fn fallback_format_with_dtf_obj(
     let secs = dtf_zone_local_secs(obj, (ms as i64).div_euclid(1000), temporal_kind);
     let (year, month, day, hour, minute, second) = crate::date::timestamp_to_components(secs);
 
-    let date_style = get_string_field(obj, KEY_DATE_STYLE);
-    let time_style = get_string_field(obj, KEY_TIME_STYLE);
-    let hour12_v = {
-        let v = JSValue::from_bits(get_field(obj, KEY_HOUR12).to_bits());
-        if v.is_bool() { Some(v.as_bool()) } else { None }
-    };
-    let hour_cycle = get_string_field(obj, KEY_HOUR_CYCLE);
-    let locale = dtf_format_locale(obj);
+    let date_style = obj.text(KEY_DATE_STYLE);
+    let time_style = obj.text(KEY_TIME_STYLE);
+    let hour12_v = obj.hour12;
+    let hour_cycle = obj.text(KEY_HOUR_CYCLE);
+    let locale = obj.format_locale.as_str();
     let (hour12_v, hour_cycle) =
-        temporal_hour_options(&locale, hour12_v, hour_cycle, temporal_kind.is_some());
-    let hour_cycle_eff = dtf_hour_cycle(
-        &locale,
-        hour12_v,
-        hour_cycle.as_deref(),
-        temporal_kind.is_some(),
-    );
+        temporal_hour_options(locale, hour12_v, hour_cycle, temporal_kind.is_some());
+    let hour_cycle_eff = dtf_hour_cycle(locale, hour12_v, hour_cycle, temporal_kind.is_some());
     let use_24h = matches!(hour_cycle_eff, "h23" | "h24");
     // The icu path receives the caller's explicit `hourCycle` / `hour12` verbatim
     // (both absent → icu applies its own CLDR locale default, matching Node);
@@ -1453,26 +1421,26 @@ fn fallback_format_with_dtf_obj(
         Some(PlainDate | PlainYearMonth | PlainMonthDay) => {
             // Date-only: ignore timeStyle when dateStyle also set.
             if date_style.is_some() {
-                (date_style.as_deref(), None)
+                (date_style, None)
             } else {
-                (date_style.as_deref(), time_style.as_deref())
+                (date_style, time_style)
             }
         }
         Some(PlainTime) => {
             // Time-only: ignore dateStyle when timeStyle also set.
             if time_style.is_some() {
-                (None, time_style.as_deref())
+                (None, time_style)
             } else {
-                (date_style.as_deref(), time_style.as_deref())
+                (date_style, time_style)
             }
         }
-        _ => (date_style.as_deref(), time_style.as_deref()),
+        _ => (date_style, time_style),
     };
 
     match (eff_date_style, eff_time_style) {
         (Some(ds), Some(ts)) => icu_style(
             use_icu,
-            &locale,
+            locale,
             CivilTime {
                 year,
                 month,
@@ -1484,7 +1452,7 @@ fn fallback_format_with_dtf_obj(
             StyleOptions {
                 date_style: Some(ds),
                 time_style: Some(ts),
-                hour_cycle: hour_cycle.as_deref(),
+                hour_cycle,
                 hour12: hour12_v,
             },
         )
@@ -1500,7 +1468,7 @@ fn fallback_format_with_dtf_obj(
             Some(PlainMonthDay) => format_month_day_style(month, day, ds),
             _ => icu_style(
                 use_icu,
-                &locale,
+                locale,
                 CivilTime {
                     year,
                     month,
@@ -1512,7 +1480,7 @@ fn fallback_format_with_dtf_obj(
                 StyleOptions {
                     date_style: Some(ds),
                     time_style: None,
-                    hour_cycle: hour_cycle.as_deref(),
+                    hour_cycle,
                     hour12: hour12_v,
                 },
             )
@@ -1520,7 +1488,7 @@ fn fallback_format_with_dtf_obj(
         },
         (None, Some(ts)) => icu_style(
             use_icu,
-            &locale,
+            locale,
             CivilTime {
                 year,
                 month,
@@ -1532,13 +1500,13 @@ fn fallback_format_with_dtf_obj(
             StyleOptions {
                 date_style: None,
                 time_style: Some(ts),
-                hour_cycle: hour_cycle.as_deref(),
+                hour_cycle,
                 hour12: hour12_v,
             },
         )
         .unwrap_or_else(|| format_time_style(hour, minute, second, ts, use_24h)),
         (None, None) => {
-            let is_default = get_field(obj, KEY_DT_IS_DEFAULT).to_bits() == crate::value::TAG_TRUE;
+            let is_default = obj.is_default;
             // Also treat DTFs that only have supplementary options (era, timeZoneName)
             // — no primary date/time fields — as needing Temporal-type-driven defaults.
             let no_primary = dtf_primary_mask(obj) == 0;
@@ -1554,104 +1522,77 @@ fn fallback_format_with_dtf_obj(
                 if is_default || no_primary {
                     match temporal_kind {
                         Some(PlainDateTime) => (
-                            Some("numeric".to_string()),
-                            Some("numeric".to_string()),
-                            Some("numeric".to_string()),
-                            Some("numeric".to_string()),
-                            Some("numeric".to_string()),
-                            Some("numeric".to_string()),
+                            Some("numeric"),
+                            Some("numeric"),
+                            Some("numeric"),
+                            Some("numeric"),
+                            Some("numeric"),
+                            Some("numeric"),
                         ),
                         Some(PlainTime) => (
                             None,
                             None,
                             None,
-                            Some("numeric".to_string()),
-                            Some("numeric".to_string()),
-                            Some("numeric".to_string()),
+                            Some("numeric"),
+                            Some("numeric"),
+                            Some("numeric"),
                         ),
-                        Some(PlainMonthDay) => (
-                            None,
-                            Some("numeric".to_string()),
-                            Some("numeric".to_string()),
-                            None,
-                            None,
-                            None,
-                        ),
-                        Some(PlainYearMonth) => (
-                            Some("numeric".to_string()),
-                            Some("numeric".to_string()),
-                            None,
-                            None,
-                            None,
-                            None,
-                        ),
+                        Some(PlainMonthDay) => {
+                            (None, Some("numeric"), Some("numeric"), None, None, None)
+                        }
+                        Some(PlainYearMonth) => {
+                            (Some("numeric"), Some("numeric"), None, None, None, None)
+                        }
                         _ => (
-                            get_string_field(obj, KEY_YEAR),
-                            get_string_field(obj, KEY_MONTH),
-                            get_string_field(obj, KEY_DAY),
-                            get_string_field(obj, KEY_HOUR),
-                            get_string_field(obj, KEY_MINUTE),
-                            get_string_field(obj, KEY_SECOND),
+                            obj.text(KEY_YEAR),
+                            obj.text(KEY_MONTH),
+                            obj.text(KEY_DAY),
+                            obj.text(KEY_HOUR),
+                            obj.text(KEY_MINUTE),
+                            obj.text(KEY_SECOND),
                         ),
                     }
                 } else {
                     (
-                        get_string_field(obj, KEY_YEAR),
-                        get_string_field(obj, KEY_MONTH),
-                        get_string_field(obj, KEY_DAY),
-                        get_string_field(obj, KEY_HOUR),
-                        get_string_field(obj, KEY_MINUTE),
-                        get_string_field(obj, KEY_SECOND),
+                        obj.text(KEY_YEAR),
+                        obj.text(KEY_MONTH),
+                        obj.text(KEY_DAY),
+                        obj.text(KEY_HOUR),
+                        obj.text(KEY_MINUTE),
+                        obj.text(KEY_SECOND),
                     )
                 };
-            let weekday_opt = get_string_field(obj, KEY_WEEKDAY);
-            let era_opt = get_string_field(obj, KEY_ERA);
-            let day_period_opt = day_period::effective(
-                get_string_field(obj, KEY_DAY_PERIOD),
-                hour_opt.is_some(),
-                hour_cycle_eff,
-            );
-            let fractional_digits =
-                get_number_field(obj, KEY_FRACTIONAL).map(|n| (n as u8).clamp(1, 3));
+            let weekday_opt = obj.text(KEY_WEEKDAY);
+            let era_opt = obj.text(KEY_ERA);
+            let day_period_opt =
+                day_period::effective(obj.text(KEY_DAY_PERIOD), hour_opt.is_some(), hour_cycle_eff);
+            let fractional_digits = obj.fractional.map(|n| (n as u8).clamp(1, 3));
             let has_date = [&year_opt, &month_opt, &day_opt, &weekday_opt, &era_opt]
                 .iter()
                 .any(|o| o.is_some());
             if let Some(parts) = day_period::flexible_parts(
-                &locale,
+                locale,
                 (hour, minute, second),
-                [
-                    hour_opt.as_deref(),
-                    minute_opt.as_deref(),
-                    second_opt.as_deref(),
-                ],
-                day_period_opt.as_deref(),
+                [hour_opt, minute_opt, second_opt],
+                day_period_opt,
                 hour_cycle_eff,
                 has_date || fractional_digits.is_some(),
             ) {
                 return parts.into_iter().map(|(_, value)| value).collect();
             }
             if let Some(parts) = dtf_icu_component_parts(
-                &locale,
+                locale,
                 (year, month, day),
                 (hour, minute, second),
-                [
-                    year_opt.as_deref(),
-                    month_opt.as_deref(),
-                    day_opt.as_deref(),
-                    weekday_opt.as_deref(),
-                ],
-                [
-                    hour_opt.as_deref(),
-                    minute_opt.as_deref(),
-                    second_opt.as_deref(),
-                ],
+                [year_opt, month_opt, day_opt, weekday_opt],
+                [hour_opt, minute_opt, second_opt],
                 era_opt.is_some() || day_period_opt.is_some() || fractional_digits.is_some(),
-                (hour_cycle.as_deref(), hour12_v),
+                (hour_cycle, hour12_v),
             ) {
                 return parts.into_iter().map(|(_, value)| value).collect();
             }
             format_components(
-                &locale,
+                locale,
                 year,
                 month,
                 day,
@@ -1660,15 +1601,15 @@ fn fallback_format_with_dtf_obj(
                 second,
                 secs,
                 ms,
-                year_opt.as_deref(),
-                month_opt.as_deref(),
-                day_opt.as_deref(),
-                hour_opt.as_deref(),
-                minute_opt.as_deref(),
-                second_opt.as_deref(),
-                weekday_opt.as_deref(),
-                era_opt.as_deref(),
-                day_period_opt.as_deref(),
+                year_opt,
+                month_opt,
+                day_opt,
+                hour_opt,
+                minute_opt,
+                second_opt,
+                weekday_opt,
+                era_opt,
+                day_period_opt,
                 fractional_digits,
                 hour_cycle_eff,
             )
@@ -1703,6 +1644,8 @@ fn opt_string(raw: f64) -> Option<String> {
     string_from_string_value(raw)
 }
 
+mod slots;
+use slots::{DtfSlots, dtf_slots};
 mod temporal;
 pub(crate) use temporal::{TemporalLocaleCtx, temporal_locale_string, temporal_locale_string_at};
 pub(super) mod range;
@@ -1939,7 +1882,7 @@ pub(crate) extern "C" fn collator_compare_getter_thunk(
     this: crate::closure::JsThis,
 ) -> f64 {
     let obj = this_intl_object(this, "compare", KIND_COLLATOR);
-    get_field(obj, KEY_COL_BOUND_COMPARE)
+    f64::from_bits(get_slot(obj, KEY_COL_BOUND_COMPARE).bits())
 }
 
 /// Strip the code points a UCA `ignorePunctuation` collator treats as ignorable
@@ -1971,7 +1914,12 @@ pub(crate) fn collator_compare_object(obj: *const ObjectHeader, left: f64, right
     let left = scope.root_nanbox_f64(left);
     let right = scope.root_nanbox_f64(right);
     // The slot is read before ToString can run user code and move the instance.
-    let id = get_number_field(obj, KEY_COL_CONFIG).unwrap_or(0.0) as i32;
+    let id = get_slot(obj, KEY_COL_CONFIG);
+    let id = if id.is_undefined() {
+        0
+    } else {
+        id.to_number() as i32
+    };
     let left = value_to_wtf8(left.get_nanbox_f64());
     let right = value_to_wtf8(right.get_nanbox_f64());
     let order = collate(id, &left, &right).unwrap_or_else(|| {

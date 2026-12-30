@@ -89,14 +89,14 @@ pub(super) fn icu_parts_at(
 /// DateTimeFormat instance, or `None` to use the existing formatter.
 #[cfg(feature = "intl-full-data")]
 pub(super) fn dtf_icu_parts(
-    obj: *const ObjectHeader,
+    obj: &DtfSlots,
     ms: f64,
     temporal_kind: Option<crate::temporal::TemporalKind>,
 ) -> Option<Vec<(&'static str, String)>> {
     if temporal_kind.is_some()
-        || get_string_field(obj, KEY_ERA).is_some()
-        || get_string_field(obj, KEY_DAY_PERIOD).is_some()
-        || get_number_field(obj, KEY_FRACTIONAL).is_some()
+        || obj.text(KEY_ERA).is_some()
+        || obj.text(KEY_DAY_PERIOD).is_some()
+        || obj.fractional.is_some()
     {
         return None;
     }
@@ -104,19 +104,17 @@ pub(super) fn dtf_icu_parts(
     // CLDR patterns as in every `intl-datetime` build: the `yMd`/`yMMdd`
     // date, the short date-time glue, the `a` day period and a `2-digit`
     // hour in every clock. A time-zone name keeps the composer below.
-    if get_string_field(obj, KEY_TIME_ZONE_NAME).is_none() {
+    if obj.text(KEY_TIME_ZONE_NAME).is_none() {
         if let Some(parts) = super::icu_numeric_time_parts(obj, ms, temporal_kind) {
             return Some(parts);
         }
     }
-    let locale = super::dtf_format_locale(obj);
-    let time_zone = get_string_field(obj, KEY_TIME_ZONE)
-        .unwrap_or_else(|| crate::date::host_time_zone_name().to_string());
-    let hour12 = {
-        let v = JSValue::from_bits(get_field(obj, KEY_HOUR12).to_bits());
-        v.is_bool().then(|| v.as_bool())
-    };
-    let s = |key: &str| get_string_field(obj, key);
+    let locale = obj.format_locale.as_str();
+    let time_zone = obj
+        .text(KEY_TIME_ZONE)
+        .unwrap_or_else(|| crate::date::host_time_zone_name());
+    let hour12 = obj.hour12;
+    let s = |key: &str| obj.text(key);
     let (ds, ts, y, mo, d, wd, h, mi, se, tzn, hc) = (
         s(KEY_DATE_STYLE),
         s(KEY_TIME_STYLE),
@@ -132,20 +130,20 @@ pub(super) fn dtf_icu_parts(
     );
     icu_parts_at(
         &DateRequest {
-            locale: &locale,
-            time_zone: &time_zone,
-            date_style: ds.as_deref(),
-            time_style: ts.as_deref(),
-            year: y.as_deref(),
-            month: mo.as_deref(),
-            day: d.as_deref(),
-            weekday: wd.as_deref(),
-            hour: h.as_deref(),
-            minute: mi.as_deref(),
-            second: se.as_deref(),
-            time_zone_name: tzn.as_deref(),
+            locale,
+            time_zone,
+            date_style: ds,
+            time_style: ts,
+            year: y,
+            month: mo,
+            day: d,
+            weekday: wd,
+            hour: h,
+            minute: mi,
+            second: se,
+            time_zone_name: tzn,
             hour12,
-            hour_cycle: hc.as_deref(),
+            hour_cycle: hc,
         },
         ms,
     )

@@ -207,7 +207,7 @@ fn join(parts: Vec<(&'static str, String)>) -> String {
 /// dayPeriod, fractional seconds and non-Gregorian calendars.
 #[cfg(feature = "intl-datetime")]
 pub(super) fn icu_numeric_time_parts(
-    obj: *const super::ObjectHeader,
+    obj: &super::DtfSlots,
     ms: f64,
     temporal_kind: Option<crate::temporal::TemporalKind>,
 ) -> Option<Vec<(&'static str, String)>> {
@@ -218,7 +218,7 @@ pub(super) fn icu_numeric_time_parts(
 /// pattern covers, `one_day` when both have the same date.
 #[cfg(feature = "intl-datetime")]
 pub(super) fn icu_range_endpoint_parts(
-    obj: *const super::ObjectHeader,
+    obj: &super::DtfSlots,
     ms: f64,
     temporal_kind: Option<crate::temporal::TemporalKind>,
     one_day: bool,
@@ -234,7 +234,7 @@ pub(super) fn icu_range_endpoint_parts(
 
 #[cfg(not(feature = "intl-datetime"))]
 pub(super) fn icu_range_endpoint_parts(
-    _obj: *const super::ObjectHeader,
+    _obj: &super::DtfSlots,
     _ms: f64,
     _temporal_kind: Option<crate::temporal::TemporalKind>,
     _one_day: bool,
@@ -244,75 +244,57 @@ pub(super) fn icu_range_endpoint_parts(
 
 #[cfg(feature = "intl-datetime")]
 fn time_parts_for(
-    obj: *const super::ObjectHeader,
+    obj: &super::DtfSlots,
     ms: f64,
     temporal_kind: Option<crate::temporal::TemporalKind>,
     range: Option<super::super::icu_dtf::RangeUse>,
 ) -> Option<Vec<(&'static str, String)>> {
     use super::*;
-    let s = |key: &str| get_string_field(obj, key);
+    let s = |key: &str| obj.text(key);
     // An Instant with no date or time field takes a Date's `any`/`all`
     // defaults: every field `numeric`, in the locale's pattern.
     let instant_defaults = temporal_kind == Some(crate::temporal::TemporalKind::Instant)
-        && (get_field(obj, KEY_DT_IS_DEFAULT).to_bits() == crate::value::TAG_TRUE
-            || dtf_primary_mask(obj) == 0)
+        && (obj.is_default || dtf_primary_mask(obj) == 0)
         && s(KEY_TIME_ZONE_NAME).is_none();
     if (temporal_kind.is_some() && !instant_defaults)
         || s(KEY_CALENDAR).is_some_and(|c| c != "gregory")
         || [KEY_DATE_STYLE, KEY_TIME_STYLE, KEY_WEEKDAY]
             .iter()
             .any(|key| s(key).is_some())
-        || get_number_field(obj, KEY_FRACTIONAL).is_some()
+        || obj.fractional.is_some()
     {
         return None;
     }
-    let locale = super::dtf_format_locale(obj);
-    let hour12 = {
-        let v = JSValue::from_bits(get_field(obj, KEY_HOUR12).to_bits());
-        v.is_bool().then(|| v.as_bool())
-    };
+    let locale = obj.format_locale.as_str();
+    let hour12 = obj.hour12;
     // Beside an hour on a 24-hour clock a `dayPeriod` writes nothing, and the
     // format is the one without it (en-GB `{hour, minute, dayPeriod}` is `6:00`).
     if s(KEY_DAY_PERIOD).is_some()
         && (s(KEY_HOUR).is_none()
             || !matches!(
-                super::super::icu_dtf::resolve_hour_cycle(
-                    &locale,
-                    hour12,
-                    s(KEY_HOUR_CYCLE).as_deref()
-                ),
+                super::super::icu_dtf::resolve_hour_cycle(locale, hour12, s(KEY_HOUR_CYCLE)),
                 "h23" | "h24"
             ))
     {
         return None;
     }
     let secs = dtf_zone_local_secs(obj, (ms as i64).div_euclid(1000), None);
-    let field = |key: &str| s(key).or_else(|| instant_defaults.then(|| "numeric".to_string()));
+    let field = |key: &str| s(key).or_else(|| instant_defaults.then_some("numeric"));
     let (year_opt, month_opt, day_opt) = (field(KEY_YEAR), field(KEY_MONTH), field(KEY_DAY));
     let (hour_opt, minute_opt, second_opt) =
         (field(KEY_HOUR), field(KEY_MINUTE), field(KEY_SECOND));
     numeric_time_parts_at(
-        &locale,
+        locale,
         secs,
-        [
-            year_opt.as_deref(),
-            month_opt.as_deref(),
-            day_opt.as_deref(),
-        ],
-        s(KEY_ERA).as_deref(),
-        [
-            hour_opt.as_deref(),
-            minute_opt.as_deref(),
-            second_opt.as_deref(),
-        ],
+        [year_opt, month_opt, day_opt],
+        s(KEY_ERA),
+        [hour_opt, minute_opt, second_opt],
         HourOptions {
             hour12,
-            hour_cycle: s(KEY_HOUR_CYCLE).as_deref(),
+            hour_cycle: s(KEY_HOUR_CYCLE),
         },
         super::super::icu_dtf::TimeUse {
-            zone: s(KEY_TIME_ZONE_NAME)
-                .as_deref()
-                .map(super::super::icu_dtf::zone_symbol),
+            zone: s(KEY_TIME_ZONE_NAME).map(super::super::icu_dtf::zone_symbol),
             range,
         },
     )
@@ -376,7 +358,7 @@ pub(super) fn numeric_time_parts_at(
 
 #[cfg(not(feature = "intl-datetime"))]
 pub(super) fn icu_numeric_time_parts(
-    _obj: *const super::ObjectHeader,
+    _obj: &super::DtfSlots,
     _ms: f64,
     _temporal_kind: Option<crate::temporal::TemporalKind>,
 ) -> Option<Vec<(&'static str, String)>> {
@@ -385,14 +367,15 @@ pub(super) fn icu_numeric_time_parts(
 
 /// The locale a DateTimeFormat formats in: its resolved locale plus the
 /// resolved calendar when that is not the locale's own (#16436).
-pub(super) fn dtf_locale(obj: *const super::ObjectHeader) -> String {
+pub(super) fn dtf_locale(obj: &super::DtfSlots) -> String {
     use super::*;
-    let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
+    let locale = obj.text(KEY_LOCALE).unwrap_or("en-US");
     #[cfg(feature = "intl-datetime")]
-    if let Some(with_calendar) = get_string_field(obj, KEY_CALENDAR)
-        .and_then(|calendar| super::super::icu_dtf::locale_with_calendar(&locale, &calendar))
+    if let Some(with_calendar) = obj
+        .text(KEY_CALENDAR)
+        .and_then(|calendar| super::super::icu_dtf::locale_with_calendar(locale, calendar))
     {
         return with_calendar;
     }
-    locale
+    locale.to_string()
 }

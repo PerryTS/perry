@@ -98,11 +98,17 @@ fn prefs(
 ) -> Option<DateTimeFormatterPreferences> {
     let loc: Locale = locale.parse().ok()?;
     let mut prefs: DateTimeFormatterPreferences = (&loc).into();
+    prefs.hour_cycle = asked_clock(hour_cycle, hour12).or(prefs.hour_cycle);
+    Some(prefs)
+}
+
+/// The clock the options ask for; with none, the locale's own applies.
+fn asked_clock(hour_cycle: Option<&str>, hour12: Option<bool>) -> Option<HourCycle> {
     // An explicit `hourCycle` pins the exact clock family — collapsing it to a
     // 12h/24h bool would turn `h11`→`h12` (`0:07 AM` vs `12:07 AM`) and
     // `h24`→`h23`. Only fall back to `hour12` (→ h12 / h23, matching Node) when
     // no `hourCycle` was given; absent both, leave the locale default in place.
-    let hc = match hour_cycle {
+    match hour_cycle {
         Some("h11") => Some(HourCycle::H11),
         Some("h12") => Some(HourCycle::H12),
         // icu4x models no `h24` (24:00) variant; fold it to the practical
@@ -113,17 +119,17 @@ fn prefs(
             Some(false) => Some(HourCycle::H23),
             None => None,
         },
-    };
-    if hc.is_some() {
-        prefs.hour_cycle = hc;
     }
-    Some(prefs)
 }
 
 /// The locale's preferred hour cycle (`h11`/`h12`/`h23`/`h24`) from its CLDR
 /// time pattern. Unicode `hc` keywords are ignored here; the caller applies
 /// extension and option overrides.
 pub(crate) fn default_hour_cycle(locale: &str) -> Option<&'static str> {
+    kept::HOUR_CYCLES.with(|all| kept::of_locale(all, locale, || find_hour_cycle(locale)))
+}
+
+fn find_hour_cycle(locale: &str) -> Option<&'static str> {
     let loc: Locale = locale.parse().ok()?;
     let mut prefs: DateTimeFormatterPreferences = (&loc).into();
     prefs.hour_cycle = None;
@@ -249,61 +255,32 @@ pub(crate) fn style_parts(req: &Req) -> Option<Vec<(&'static str, String)>> {
     if matches!(req.time_style, Some(Len::Long) | Some(Len::Full)) {
         return None;
     }
-    let prefs = prefs(req.locale, req.hour_cycle, req.hour12)?;
     let date = Date::try_new_iso(req.year, req.month, req.day).ok()?;
     let time = Time::try_new(req.hour, req.minute, req.second, 0).ok()?;
-    let dt = DateTime { date, time };
-
-    // Build the concrete fieldset, construct the formatter, and format the
-    // matching input, all inline: the fieldset types differ per arm and carry
-    // heavy associated-type bounds, so a generic helper would need to restate
-    // the entire `DateTimeMarkers` where-clause. Only one arm runs, so moving
-    // `prefs` into each is fine.
-    macro_rules! go {
-        ($fs:expr_2021, $input:expr_2021) => {{
-            let dtf = DateTimeFormatter::try_new(prefs, $fs).ok()?;
-            parts_of(&dtf.format($input))
-        }};
-    }
-
-    use fieldsets::{T, YMD, YMDE};
     if let (Some(ds), None) = (req.date_style, req.time_style)
-        && let Some(parts) = cldr_date_style_parts(req.locale, ds, &dt.date)
+        && let Some(parts) = cldr_date_style_parts(req.locale, ds, (req.year, req.month, req.day))
     {
         return Some(parts);
     }
-    match (req.date_style, req.time_style) {
-        // date + time
-        (Some(ds), Some(ts)) => {
-            let secs = ts != Len::Short;
-            match (ds, secs) {
-                (Len::Short, false) => go!(YMD::short().with_time_hm(), &dt),
-                (Len::Short, true) => go!(YMD::short().with_time_hms(), &dt),
-                (Len::Medium, false) => go!(YMD::medium().with_time_hm(), &dt),
-                (Len::Medium, true) => go!(YMD::medium().with_time_hms(), &dt),
-                (Len::Long, false) => go!(YMD::long().with_time_hm(), &dt),
-                (Len::Long, true) => go!(YMD::long().with_time_hms(), &dt),
-                (Len::Full, false) => go!(YMDE::long().with_time_hm(), &dt),
-                (Len::Full, true) => go!(YMDE::long().with_time_hms(), &dt),
-            }
-        }
-        // date only
-        (Some(ds), None) => match ds {
-            Len::Short => go!(YMD::short(), &dt.date),
-            Len::Medium => go!(YMD::medium(), &dt.date),
-            Len::Long => go!(YMD::long(), &dt.date),
-            Len::Full => go!(YMDE::long(), &dt.date),
-        },
-        // time only
-        (None, Some(ts)) => {
-            if ts != Len::Short {
-                go!(T::hms(), &dt.time)
-            } else {
-                go!(T::hm(), &dt.time)
-            }
-        }
-        (None, None) => None,
+    let mut fields = FieldSetBuilder::default();
+    if let Some(style) = req.date_style {
+        fields.date_fields = Some(match style {
+            Len::Full => DateFields::YMDE,
+            _ => DateFields::YMD,
+        });
+        fields.length = Some(match style {
+            Len::Short => Length::Short,
+            Len::Medium => Length::Medium,
+            Len::Long | Len::Full => Length::Long,
+        });
     }
+    fields.time_precision = req.time_style.map(|style| match style {
+        Len::Short => TimePrecision::Minute,
+        _ => TimePrecision::Second,
+    });
+    let clock = asked_clock(req.hour_cycle, req.hour12);
+    let formatter = kept::formatter(req.locale, clock, fields)?;
+    parts_of(&formatter.format(&DateTime { date, time }))
 }
 
 /// A component-based `Intl.DateTimeFormat` request (year/month/day/weekday +
@@ -398,10 +375,8 @@ pub(crate) fn format_components_parts(req: &CompReq) -> Option<Vec<(&'static str
                 (false, false, true, true) => DateFields::DE,
                 (false, false, true, false) => DateFields::D,
                 (false, false, false, true) => DateFields::E,
-                (true, true, false, false) => DateFields::YM,
-                (false, true, false, false) => DateFields::M,
-                (true, false, false, false) => DateFields::Y,
-                // e.g. year+day without month, year+weekday — not expressible.
+                // A month or a year without a day is a period, not a date, and
+                // e.g. year+day or year+weekday is not expressible.
                 _ => return None,
             },
         )
@@ -423,8 +398,6 @@ pub(crate) fn format_components_parts(req: &CompReq) -> Option<Vec<(&'static str
         return None;
     }
 
-    let prefs = prefs(req.locale, req.hour_cycle, req.hour12)?;
-    let has_time = time_precision.is_some();
     let mut builder = FieldSetBuilder::default();
     builder.date_fields = date_fields;
     // A spelled month wins the length; else the weekday's; else Medium.
@@ -433,23 +406,9 @@ pub(crate) fn format_components_parts(req: &CompReq) -> Option<Vec<(&'static str
 
     let date = Date::try_new_iso(req.year, req.month, req.day).ok()?;
     let time = Time::try_new(req.hour, req.minute, req.second, 0).ok()?;
-    let dt = DateTime { date, time };
-    match (has_date, has_time) {
-        (true, true) => {
-            let dtf =
-                DateTimeFormatter::try_new(prefs, builder.build_date_and_time().ok()?).ok()?;
-            parts_of(&dtf.format(&dt))
-        }
-        (true, false) => {
-            let dtf = DateTimeFormatter::try_new(prefs, builder.build_date().ok()?).ok()?;
-            parts_of(&dtf.format(&dt.date))
-        }
-        (false, true) => {
-            let dtf = DateTimeFormatter::try_new(prefs, builder.build_time().ok()?).ok()?;
-            parts_of(&dtf.format(&dt.time))
-        }
-        (false, false) => None,
-    }
+    let clock = asked_clock(req.hour_cycle, req.hour12);
+    let formatter = kept::formatter(req.locale, clock, builder)?;
+    parts_of(&formatter.format(&DateTime { date, time }))
 }
 
 #[derive(Default)]
@@ -496,7 +455,16 @@ impl PartsWrite for DatePartsSink {
 /// The locale's `yMd` pattern, or with `two_digit` its `yMMdd` pattern, which
 /// is the `yMd` one with a two-digit month and day unless `YMMDD_PATTERNS`
 /// lists it.
-fn ymd_pattern(locale: &Locale, two_digit: bool) -> Option<&'static str> {
+fn ymd_pattern(locale: &str, two_digit: bool) -> Option<&'static str> {
+    kept::YMD.with(|all| {
+        kept::of_locale(&all[usize::from(two_digit)], locale, || {
+            find_ymd_pattern(locale, two_digit)
+        })
+    })
+}
+
+fn find_ymd_pattern(locale: &str, two_digit: bool) -> Option<&'static str> {
+    let locale: Locale = locale.parse().ok()?;
     // The tables hold canonical CLDR locale identifiers; walk the CLDR parent
     // chain (zh-HK reads zh-Hant-HK's `d/M/y`, not zh's `y/M/d`).
     let id = locale.id.to_string();
@@ -566,9 +534,8 @@ fn zero_digit_of(c: char) -> Option<char> {
 /// and `yMMdd` (two-digit month and day) localized patterns; ICU still
 /// supplies calendar conversion and digits.
 fn format_default_numeric_parts(req: &CompReq) -> Option<Vec<(&'static str, String)>> {
-    let locale: Locale = req.locale.parse().ok()?;
     let two_digit = req.month_style == Some("2-digit");
-    let pattern = ymd_pattern(&locale, two_digit)?;
+    let pattern = ymd_pattern(req.locale, two_digit)?;
     let mut builder = FieldSetBuilder::default();
     builder.date_fields = Some(DateFields::YMD);
     builder.length = Some(Length::Short);
@@ -576,9 +543,13 @@ fn format_default_numeric_parts(req: &CompReq) -> Option<Vec<(&'static str, Stri
     builder.year_style = Some(YearStyle::Full);
 
     let date = Date::try_new_iso(req.year, req.month, req.day).ok()?;
-    let dtf = DateTimeFormatter::try_new((&locale).into(), builder.build_date().ok()?).ok()?;
+    let time = Time::start_of_day();
+    let formatter = kept::formatter(req.locale, None, builder)?;
     let mut sink = DatePartsSink::default();
-    dtf.format(&date).write_to_parts(&mut sink).ok()?;
+    formatter
+        .format(&DateTime { date, time })
+        .write_to_parts(&mut sink)
+        .ok()?;
 
     // An era-bearing calendar (Japanese `R6/3/5`, ROC `民國113/3/5`) places
     // its era where ICU's own pattern does; the Gregorian tables have none.
@@ -677,51 +648,43 @@ fn format_default_numeric_parts(req: &CompReq) -> Option<Vec<(&'static str, Stri
 fn cldr_date_style_parts(
     locale: &str,
     length: Len,
-    date: &Date<icu_calendar::Iso>,
+    date: (i32, u8, u8),
 ) -> Option<Vec<(&'static str, String)>> {
-    use icu_calendar::Gregorian;
-    use icu_datetime::pattern::{DateTimePattern, FixedCalendarDateTimeNames};
-    use writeable::TryWriteable;
-    if default_calendar(locale)? != "gregory" {
-        return None;
+    let (style, name) = match length {
+        Len::Full => (4, "dateFormat/full"),
+        Len::Long => (3, "dateFormat/long"),
+        Len::Medium => (2, "dateFormat/medium"),
+        Len::Short => (1, "dateFormat/short"),
+    };
+    let key = kept::Key {
+        locale: locale.to_string(),
+        widths: [kept::STYLE + style, 0, 0],
+        time: None,
+        again: false,
+    };
+    let kept = kept::pattern(key, |_| {
+        if default_calendar(locale)? != "gregory" {
+            return None;
+        }
+        let id: Locale = locale.parse().ok()?;
+        let chain = crate::intl::cldr::chain(&id.id.to_string());
+        let pattern = crate::intl::cldr::INTERVALS.get(&chain, name)?;
+        kept::Kept::new(prefs(locale, None, None)?, pattern, None)
+    })?;
+    let mut parts = kept.parts(date, Time::start_of_day())?;
+    for (_, value) in &mut parts {
+        *value = normalize(value);
     }
-    let key = match length {
-        Len::Full => "dateFormat/full",
-        Len::Long => "dateFormat/long",
-        Len::Medium => "dateFormat/medium",
-        Len::Short => "dateFormat/short",
-    };
-    let id: Locale = locale.parse().ok()?;
-    let chain = crate::intl::cldr::chain(&id.id.to_string());
-    let pattern: DateTimePattern = crate::intl::cldr::INTERVALS
-        .get(&chain, key)?
-        .parse()
-        .ok()?;
-    let mut names: FixedCalendarDateTimeNames<Gregorian> =
-        FixedCalendarDateTimeNames::try_new(prefs(locale, None, None)?).ok()?;
-    let input = DateTime {
-        date: date.to_calendar(Gregorian),
-        time: Time::start_of_day(),
-    };
-    let mut sink = DatePartsSink::default();
-    names
-        .include_for_pattern(&pattern)
-        .ok()?
-        .format(&input)
-        .try_write_to_parts(&mut sink)
-        .ok()?
-        .ok()?;
-    Some(
-        sink.parts
-            .into_iter()
-            .map(|(kind, value)| (kind, normalize(&value)))
-            .collect(),
-    )
+    Some(parts)
 }
 
 /// The CLDR calendar identifier ICU4X formats `locale` in (an explicit `ca`
 /// keyword, else the region's preference: `th` buddhist, `fa` persian).
 pub(crate) fn default_calendar(locale: &str) -> Option<&'static str> {
+    kept::CALENDARS.with(|all| kept::of_locale(all, locale, || find_calendar(locale)))
+}
+
+fn find_calendar(locale: &str) -> Option<&'static str> {
     use icu_calendar::AnyCalendarKind as K;
     let loc: Locale = locale.parse().ok()?;
     Some(match K::try_new((&loc).into()).ok()? {

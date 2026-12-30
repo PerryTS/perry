@@ -1,0 +1,1 @@
+- `Intl.NumberFormat` and `Intl.DateTimeFormat` look their locale data up once instead of in each call: a price takes 79 % fewer instructions and a date 76 % fewer. `toLocaleString`, `toLocaleDateString` and `localeCompare` with a language tag and no options keep what they found for the tag.

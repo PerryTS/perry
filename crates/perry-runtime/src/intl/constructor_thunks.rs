@@ -6,7 +6,7 @@ use super::*;
 /// A call of the `[[Construct]]`-only `Intl.<name>`: a TypeError without `new`.
 pub(super) fn construct_only_instance(
     name: &str,
-    kind: &str,
+    kind: &'static str,
     closure: *const ClosureHeader,
     rest: f64,
 ) -> f64 {

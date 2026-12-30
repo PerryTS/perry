@@ -315,6 +315,27 @@
       "name": "WORKER_ENTRIES",
       "verdict": "bounded_by_program",
       "why": "Keyed by the absolute (and canonical) paths of the worker modules compiled into the binary, registered by the generated main before any module runs; nothing inserts at run time, so the table is fixed by the program."
+    },
+    {
+      "file": "crates/perry-runtime/src/intl/icu_dtf/kept.rs",
+      "name": "CALENDARS",
+      "verdict": "removed_elsewhere",
+      "site": "crates/perry-runtime/src/intl/icu_dtf/kept.rs::of_locale",
+      "why": "Every lookup goes through of_locale, which takes the table as an argument and clears it at 128 locales."
+    },
+    {
+      "file": "crates/perry-runtime/src/intl/icu_dtf/kept.rs",
+      "name": "HOUR_CYCLES",
+      "verdict": "removed_elsewhere",
+      "site": "crates/perry-runtime/src/intl/icu_dtf/kept.rs::of_locale",
+      "why": "Every lookup goes through of_locale, which takes the table as an argument and clears it at 128 locales."
+    },
+    {
+      "file": "crates/perry-runtime/src/intl/icu_dtf/kept.rs",
+      "name": "JOINTS",
+      "verdict": "removed_elsewhere",
+      "site": "crates/perry-runtime/src/intl/icu_dtf/kept.rs::of_locale",
+      "why": "Every lookup goes through of_locale, which takes the table as an argument and clears it at 128 locales."
     }
   ]
 }

@@ -68,17 +68,17 @@ impl Endpoint<'_> {
 }
 
 pub(super) fn range_parts(
-    obj: *const ObjectHeader,
+    obj: &DtfSlots,
     (x, y): (f64, f64),
     temporal_kind: Option<crate::temporal::TemporalKind>,
     px: &[Part],
     py: &[Part],
 ) -> Vec<RangePart> {
-    let locale = super::super::dtf_format_locale(obj);
+    let locale = obj.format_locale.as_str();
     // The calendar the endpoint parts are written in.
-    let calendar = crate::intl::icu_dtf::default_calendar(&locale).unwrap_or("gregory");
-    let chain = cldr::chain(&locale);
-    let hour_cycle = get_string_field(obj, KEY_HOUR_CYCLE);
+    let calendar = crate::intl::icu_dtf::default_calendar(locale).unwrap_or("gregory");
+    let chain = cldr::chain(locale);
+    let hour_cycle = obj.text(KEY_HOUR_CYCLE);
     let local = |ms: f64| {
         let secs = dtf_zone_local_secs(obj, (ms as i64).div_euclid(1000), temporal_kind);
         crate::date::timestamp_to_components(secs)
@@ -94,11 +94,11 @@ pub(super) fn range_parts(
     };
     let date_differs = (lx.0, lx.1, lx.2) != (ly.0, ly.1, ly.2);
     let mut ctx = Ctx {
-        locale: &locale,
+        locale,
         calendar,
         chain: &chain,
         forms: calendar_forms(calendar),
-        hour_cycle: hour_cycle.as_deref(),
+        hour_cycle,
         era_width: 1,
     };
     // ICU joins a date to a time interval with the Gregorian standard glue
@@ -130,7 +130,7 @@ pub(super) fn range_parts(
         };
     }
     let zone = &px[zx..];
-    let Some(skeleton) = skeleton_of(obj, &locale, (lx.3, lx.4), &px[..zx]) else {
+    let Some(skeleton) = skeleton_of(obj, locale, (lx.3, lx.4), &px[..zx]) else {
         return if px == py { single() } else { fallback(px, py) };
     };
     ctx.era_width = skeleton
@@ -153,9 +153,10 @@ pub(super) fn range_parts(
             return fallback(&px, &py);
         }
         // Component options join the two in their own way (pt `{1}, {0}`).
-        let own_glue = get_string_field(obj, KEY_DATE_STYLE)
+        let own_glue = obj
+            .text(KEY_DATE_STYLE)
             .is_none()
-            .then(|| crate::intl::icu_dtf::date_time_joint(&locale))
+            .then(|| crate::intl::icu_dtf::date_time_joint(locale))
             .flatten();
         let glues = [own_glue.as_deref().unwrap_or(glue), glue];
         let Some((date, time_at)) = split_date_time(&px[..zx], &py[..zy], glues) else {
@@ -195,7 +196,7 @@ pub(super) fn range_parts(
         let with_date = |end: &Endpoint, all: &[Part]| {
             let (y, m, d, ..) = end.local;
             let date = icu_component_parts(
-                &locale,
+                locale,
                 (y, m, d),
                 (0, 0, 0),
                 [Some("numeric"), Some("numeric"), Some("numeric"), None],
@@ -270,20 +271,20 @@ fn split_zone_literal(parts: &[Part], separator: Option<&str>) -> Vec<Part> {
 /// interval pattern (`joined`) a date of digits keeps its widths (de `05.03.`),
 /// beside two whole times it loses them (`5.3.`).
 fn date_portion(
-    obj: *const ObjectHeader,
+    obj: &DtfSlots,
     ctx: &Ctx,
     skeleton: &[(char, usize)],
     parts: &[Part],
     (year, month, day, ..): Local,
     joined: bool,
 ) -> Option<Vec<Part>> {
-    let asked = [KEY_YEAR, KEY_MONTH, KEY_DAY].map(|key| get_string_field(obj, key));
+    let asked = [KEY_YEAR, KEY_MONTH, KEY_DAY].map(|key| obj.text(key));
     let of_digits = skeleton
         .iter()
         .all(|(c, w)| !"GE".contains(*c) && (*c != 'M' || *w < 3))
         && asked.iter().any(|option| option.is_some());
     if of_digits {
-        let [y, m, d] = [0, 1, 2].map(|at: usize| asked[at].as_deref());
+        let [y, m, d] = [0, 1, 2].map(|at: usize| asked[at]);
         // ICU leaves a month alone as it is.
         let month_alone = y.is_none() && d.is_none();
         if !joined && !month_alone {
@@ -336,7 +337,7 @@ fn date_portion(
     {
         return Some(parts);
     }
-    let date_style = get_string_field(obj, KEY_DATE_STYLE)?;
+    let date_style = obj.text(KEY_DATE_STYLE)?;
     icu_style_parts(
         true,
         ctx.locale,
@@ -349,7 +350,7 @@ fn date_portion(
             second: 0,
         },
         StyleOptions {
-            date_style: Some(&date_style),
+            date_style: Some(date_style),
             time_style: None,
             hour_cycle: None,
             hour12: None,
@@ -371,14 +372,14 @@ fn zone_start(parts: &[Part]) -> usize {
 /// time fields have width 1, a short weekday is `E`, and the year keeps a
 /// two-digit width. `None` for a field CLDR intervals do not cover.
 fn skeleton_of(
-    obj: *const ObjectHeader,
+    obj: &DtfSlots,
     locale: &str,
     (hour, minute): (u32, u32),
     parts: &[Part],
 ) -> Option<Vec<(char, usize)>> {
-    let date_style = get_string_field(obj, KEY_DATE_STYLE);
-    let long_style = matches!(date_style.as_deref(), Some("long" | "full"));
-    let text_width = |key: &str, fallback: usize| match get_string_field(obj, key).as_deref() {
+    let date_style = obj.text(KEY_DATE_STYLE);
+    let long_style = matches!(date_style, Some("long" | "full"));
+    let text_width = |key: &str, fallback: usize| match obj.text(key) {
         Some("long") => 4,
         Some("narrow") => 5,
         Some("short") => 3,
@@ -402,21 +403,14 @@ fn skeleton_of(
             "month" => ('M', text_width(KEY_MONTH, if long_style { 4 } else { 3 })),
             "day" => ('d', 1),
             "weekday" => {
-                let width = text_width(
-                    KEY_WEEKDAY,
-                    if date_style.as_deref() == Some("full") {
-                        4
-                    } else {
-                        1
-                    },
-                );
+                let width = text_width(KEY_WEEKDAY, if date_style == Some("full") { 4 } else { 1 });
                 ('E', if width == 3 { 1 } else { width })
             }
             // A timeStyle's own `B` (zh-TW `Bh:mm`) keys the flexible-period
             // intervals; component options keep the `h` intervals.
             "dayPeriod"
-                if get_string_field(obj, KEY_DAY_PERIOD).is_some()
-                    || get_string_field(obj, KEY_TIME_STYLE).is_some()
+                if obj.text(KEY_DAY_PERIOD).is_some()
+                    || obj.text(KEY_TIME_STYLE).is_some()
                         && crate::intl::icu_dtf::am_pm_name(locale, hour as u8, minute as u8)
                             .is_some_and(|am_pm| am_pm != *value) =>
             {

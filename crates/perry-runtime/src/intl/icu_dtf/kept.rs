@@ -4,6 +4,7 @@
 
 use super::*;
 use icu_calendar::Gregorian;
+use icu_datetime::fieldsets::enums::CompositeDateTimeFieldSet;
 use icu_datetime::pattern::{DateTimePattern, FixedCalendarDateTimeNames};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -13,11 +14,15 @@ use writeable::TryWriteable;
 /// A program with more formats than this finds their patterns again.
 const MOST: usize = 128;
 
+/// More than any width.
+pub(super) const STYLE: usize = 10;
+
 /// What a pattern was looked up by.
 #[derive(PartialEq, Eq, Hash)]
 pub(super) struct Key {
     pub locale: String,
-    /// Year, month and day, or hour, minute and second.
+    /// Year, month and day, or hour, minute and second, or [`STYLE`] and a
+    /// `dateStyle`.
     pub widths: [usize; 3],
     /// The hour cycle and the use of a time, `None` for a date.
     pub time: Option<(HourCycle, bool, TimeUse)>,
@@ -34,8 +39,78 @@ pub(super) struct Kept {
 
 crate::perry_thread_local! {
     static KEPT: RefCell<HashMap<Key, Option<Rc<Kept>>>> = RefCell::new(HashMap::new());
-    /// The joint of a date and a time, by locale.
-    static JOINTS: RefCell<HashMap<String, Option<Rc<str>>>> = RefCell::new(HashMap::new());
+    static FORMATTERS: RefCell<Vec<Built>> = const { RefCell::new(Vec::new()) };
+    /// The joint of a date and a time, by locale, as the other tables here.
+    pub(super) static JOINTS: RefCell<HashMap<String, Option<Rc<str>>>> =
+        RefCell::new(HashMap::new());
+    pub(super) static HOUR_CYCLES: RefCell<HashMap<String, Option<&'static str>>> =
+        RefCell::new(HashMap::new());
+    pub(super) static CALENDARS: RefCell<HashMap<String, Option<&'static str>>> =
+        RefCell::new(HashMap::new());
+    /// The `yMd` patterns, and the `yMMdd` ones.
+    pub(super) static YMD: [RefCell<HashMap<String, Option<&'static str>>>; 2] =
+        [RefCell::new(HashMap::new()), RefCell::new(HashMap::new())];
+}
+
+/// A formatter with the locale, the clock and the fields it was built for.
+type Built = (
+    String,
+    Option<HourCycle>,
+    FieldSetBuilder,
+    Option<Rc<DateTimeFormatter<CompositeDateTimeFieldSet>>>,
+);
+
+/// The formatter of `fields` for `locale`, on the clock `hour_cycle` or, with
+/// none, on the locale's own.
+pub(super) fn formatter(
+    locale: &str,
+    hour_cycle: Option<HourCycle>,
+    fields: FieldSetBuilder,
+) -> Option<Rc<DateTimeFormatter<CompositeDateTimeFieldSet>>> {
+    /// A formatter holds its names, so there is place for few.
+    const MOST: usize = 32;
+    let kept = FORMATTERS.with(|all| {
+        all.borrow()
+            .iter()
+            .find(|(l, h, f, _)| *h == hour_cycle && *f == fields && l == locale)
+            .map(|built| built.3.clone())
+    });
+    if let Some(kept) = kept {
+        return kept;
+    }
+    let build = || {
+        let mut prefs = prefs(locale, None, None)?;
+        prefs.hour_cycle = hour_cycle.or(prefs.hour_cycle);
+        let fields = fields.clone().build_composite_datetime().ok()?;
+        DateTimeFormatter::try_new(prefs, fields).ok().map(Rc::new)
+    };
+    let built = build();
+    FORMATTERS.with(|all| {
+        let mut all = all.borrow_mut();
+        if all.len() >= MOST {
+            all.remove(0);
+        }
+        all.push((locale.to_string(), hour_cycle, fields, built.clone()));
+    });
+    built
+}
+
+/// The value of `locale` in `table`, from `find` the first time.
+pub(super) fn of_locale<V: Clone>(
+    table: &RefCell<HashMap<String, V>>,
+    locale: &str,
+    find: impl FnOnce() -> V,
+) -> V {
+    if let Some(kept) = table.borrow().get(locale) {
+        return kept.clone();
+    }
+    let found = find();
+    let mut table = table.borrow_mut();
+    if table.len() >= MOST {
+        table.clear();
+    }
+    table.insert(locale.to_string(), found.clone());
+    found
 }
 
 /// The pattern of `key`, from `find` the first time.
@@ -52,22 +127,6 @@ pub(super) fn pattern(key: Key, find: impl FnOnce(&Key) -> Option<Kept>) -> Opti
         all.insert(key, kept.clone());
     });
     kept
-}
-
-/// The joint of `locale`, from `find` the first time.
-pub(super) fn joint(locale: &str, find: impl FnOnce(&str) -> Option<Rc<str>>) -> Option<Rc<str>> {
-    if let Some(joint) = JOINTS.with(|all| all.borrow().get(locale).cloned()) {
-        return joint;
-    }
-    let joint = find(locale);
-    JOINTS.with(|all| {
-        let mut all = all.borrow_mut();
-        if all.len() >= MOST {
-            all.clear();
-        }
-        all.insert(locale.to_string(), joint.clone());
-    });
-    joint
 }
 
 impl Kept {
