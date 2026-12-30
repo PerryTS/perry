@@ -2028,7 +2028,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
             }
             // No class above writes a constructor and the last one extends a
             // native: this `super()` ran it, and that class's fields follow.
-            if crate::lower_call::fields_follow_native_super(ctx, &effective_parent_name) {
+            if crate::lower_call::root_fields_follow_super(ctx, &effective_parent_name) {
                 intermediates.push(effective_parent_name.clone());
             }
             // Root-most intermediate first (reverse insertion order).

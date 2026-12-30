@@ -216,7 +216,7 @@ pub(crate) use native::lower_native_method_call;
 // etc. keep resolving after the split.
 pub(crate) use builtin::lower_global_intrinsic_new;
 pub(crate) use field_init::{
-    FieldInitMode, apply_field_initializers_recursive, fields_follow_native_super,
+    FieldInitMode, apply_field_initializers_recursive, root_fields_follow_super,
 };
 pub(crate) use new::{
     emit_class_capture_writeback, lower_new, lower_new_checked, lower_new_member_captured,

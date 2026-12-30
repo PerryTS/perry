@@ -356,7 +356,8 @@ pub(crate) fn call_live(
 
 /// How many of a default constructor's parameters its `super(...args)` passes
 /// on: callers pad the fixed band with `undefined`, which a parent that counts
-/// its arguments (`Array`) must not see.
+/// its arguments (`Array`) must not see. An `undefined` the program passed last
+/// looks like the padding and is dropped too.
 fn passed_count(ctx: &mut FnCtx<'_>, values: &[String]) -> String {
     let mut count = "0".to_string();
     for (index, value) in values.iter().enumerate() {
