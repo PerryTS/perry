@@ -967,7 +967,7 @@ fn old_arena_slot_unrecorded_general(
 
 /// The store of `child_addr` into the slot `slot_addr` of a page-heap parent,
 /// answered from the two headers: only an old parent owes a record, only for a
-/// young child, and once per parent (large run: once per page). False: the
+/// young child, and once per parent (large run: once per slot). False: the
 /// parent or the child lies outside this thread's page heap, or the store is
 /// one the general path counts, and nothing was done.
 ///
@@ -995,17 +995,19 @@ pub(in crate::gc) fn paged_parent_store(
     if flags & GC_FLAG_ARENA == 0 {
         return false;
     }
-    if flags & GC_FLAG_TENURED == 0 || crate::pheap::reads_slot(parent as *mut u8, slot_addr) {
+    if flags & GC_FLAG_TENURED == 0 || crate::pheap::listed_whole(parent, flags) {
         return true;
     }
     let child = child_addr.wrapping_sub(GC_HEADER_SIZE);
     if probe.paged_base(child).is_none() {
-        return false;
+        // No collection frees an image cell, so its parent owes nothing. A
+        // large parent asks for every child: its record is one per slot.
+        return super::image_cells::is_image_cell(child_addr);
     }
     if unsafe { (*(child as *const GcHeader)).gc_flags } & GC_FLAG_TENURED == 0
         && !crate::pheap::collection_off()
     {
-        crate::pheap::remember(parent as *mut u8, slot_addr);
+        crate::pheap::remember_old(parent, flags, slot_addr);
     }
     true
 }
@@ -1224,9 +1226,10 @@ fn replay_paged_parent(parent_addr: usize, slots: usize, count: usize) -> bool {
     if !large && crate::pheap::reads_slot(parent, slots) {
         return true;
     }
-    for i in 0..count {
-        let slot = slots + i * std::mem::size_of::<u64>();
-        let child = decode_heap_addr(unsafe { *(slot as *const u64) });
+    #[cfg(test)]
+    let skip = std::cell::Cell::new(false);
+    let young = |word: u64| {
+        let child = decode_heap_addr(word);
         let young = child != 0
             && if probe
                 .paged_base(child.wrapping_sub(GC_HEADER_SIZE))
@@ -1237,16 +1240,16 @@ fn replay_paged_parent(parent_addr: usize, slots: usize, count: usize) -> bool {
             } else {
                 remembered_child_needs_tracking(child)
             };
-        if young {
-            crate::pheap::remember(parent, slot);
-            if !large {
-                break;
-            }
-            #[cfg(test)]
-            if crate::arena::sabotage::skipping(crate::arena::sabotage::REPLAY_FIRST) {
-                break;
-            }
+        #[cfg(test)]
+        if young && crate::arena::sabotage::skipping(crate::arena::sabotage::REPLAY_FIRST) {
+            return !skip.replace(true);
         }
+        young
+    };
+    if large {
+        crate::pheap::remember_range(parent, slots, count, young);
+    } else if (0..count).any(|i| young(unsafe { *(slots as *const u64).add(i) })) {
+        crate::pheap::remember(parent, slots);
     }
     true
 }

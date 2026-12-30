@@ -53,8 +53,8 @@ pub use pass::{
 };
 pub(crate) use remset::listed_parents;
 pub use remset::{
-    for_each_remembered, reads_slot, record_store, remember, remember_all, remset_keep, remset_len,
-    remset_moved, remset_retain,
+    DueSlots, for_each_remembered, listed_whole, reads_slot, record_store, remember, remember_all,
+    remember_old, remember_range, remset_keep, remset_len, remset_moved, remset_retain,
 };
 pub use verify::{When, verify};
 
@@ -182,6 +182,8 @@ struct Heap {
     /// makes every slot of the page due (the pause checks must fail).
     sabotage_slotbit: bool,
     sabotage_pageslots: bool,
+    /// One of the three above is on: what a store reads.
+    sabotage_record: bool,
     /// `PHEAP_SABOTAGE=freerow`: a large run is taken and its pages stay in the free row
     /// (`PHEAP_VERIFY` must report it). `unsampled`: the pacer's bound reads no bytes handed out.
     sabotage_freerow: bool,
@@ -568,6 +570,7 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     sabotage_dirty: false,
     sabotage_slotbit: false,
     sabotage_pageslots: false,
+    sabotage_record: false,
     sabotage_freerow: false,
     sabotage_unsampled: false,
     sabotage_runstart: false,
@@ -661,6 +664,8 @@ impl Heap {
             self.sabotage_dirty |= sabotage.contains(&"dirtybit");
             self.sabotage_slotbit |= sabotage.contains(&"slotbit");
             self.sabotage_pageslots |= sabotage.contains(&"pageslots");
+            self.sabotage_record |=
+                self.sabotage_dirty || self.sabotage_slotbit || self.sabotage_pageslots;
             self.sabotage_freerow |= sabotage.contains(&"freerow");
             self.sabotage_unsampled |= sabotage.contains(&"unsampled");
             self.sabotage_runstart |= sabotage.contains(&"runstart");
@@ -1356,7 +1361,8 @@ pub fn set_sabotage_births(on: bool) {
 /// Tests: stores leave the dirty bit of a large run's page unset
 /// (`PHEAP_SABOTAGE=dirtybit`).
 pub fn set_sabotage_dirty(on: bool) {
-    heap().sabotage_dirty = on;
+    let h = heap();
+    (h.sabotage_dirty, h.sabotage_record) = (on, on);
 }
 
 /// Tests: stores leave a due slot's bit unset (`PHEAP_SABOTAGE=slotbit`), or
@@ -1365,6 +1371,7 @@ pub fn set_sabotage_dirty(on: bool) {
 pub fn set_sabotage_slots(slotbit: bool, pageslots: bool) {
     let h = heap();
     (h.sabotage_slotbit, h.sabotage_pageslots) = (slotbit, pageslots);
+    h.sabotage_record = slotbit || pageslots;
 }
 
 /// Tests: `PHEAP_POISON`.

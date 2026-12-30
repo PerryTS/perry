@@ -793,7 +793,7 @@ fn promotion_repairs_parents_of_young_children() {
         (generation_of(n), id_of(n) != 0, remset_len()),
         (Some(Gen::Old), true, 0)
     );
-    // The same through a large parent: only the page of the slot is dirty.
+    // The same through a large parent: only the slot that holds `k` is due.
     let big = young(6 * PAGE, false);
     h.roots = vec![big];
     collect_young(&mut h);
@@ -806,8 +806,8 @@ fn promotion_repairs_parents_of_young_children() {
     );
     h.ranges.clear();
     collect_young(&mut h);
-    let page = slot(big, 2 * PAGE / 8) & !(PAGE - 1);
-    assert_eq!(h.ranges, vec![(big, page, page + PAGE)]);
+    let at = slot(big, 2 * PAGE / 8);
+    assert_eq!(h.ranges, vec![(big, at, at + 8)]);
     assert_eq!((generation_of(k), remset_len()), (Some(Gen::Old), 0));
     thread_exit();
 }
@@ -1069,12 +1069,9 @@ fn dirty_bits_never_overlap_the_cell() {
             let (lo, n) = (words as usize, large::run_pages(run));
             assert!(count * 64 >= n && lo + count * 8 <= run + n * PAGE);
             assert!(lo + count * 8 <= c && lo >= run + 8 || lo >= c + total);
-            let (first, end) = (
-                large::slot_words(run, 0) as usize,
-                large::slot_words(run, n) as usize,
-            );
+            let (first, end) = (large::slot_words(run) as usize, run + n * PAGE);
             assert!(first >= c + total && end - first == n * PAGE / 64);
-            assert!(end <= run + n * PAGE && (lo < first || lo >= end));
+            assert!(lo + count * 8 <= first);
             unsafe { std::ptr::write_bytes(slot(c, 0) as *mut u8, 0xff, total - 16) };
             for p in 0..n {
                 assert!(!remset::is_dirty(run, p), "{total}: page {p}");
@@ -1637,6 +1634,9 @@ mod young_rule2_tests;
 /// R-ONE-TRACE: the window is bounded by the data held, and a full collection
 /// takes the readings of a young one.
 mod one_trace_tests;
+
+/// R-SLOT-EXACT: the slot bits of a large run.
+mod due_slot_tests;
 
 /// R-GAPS-NEED: which pages a window takes first.
 mod page_order_tests;

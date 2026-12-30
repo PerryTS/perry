@@ -249,6 +249,28 @@ fn a_listed_large_parent_records_each_slot() {
     });
 }
 
+/// The mark loop reads the due slots of a page and not their neighbours: a
+/// young cell in a slot between two of them that no store recorded is lost.
+#[test]
+fn a_young_collection_reads_only_the_due_slots_of_a_page() {
+    isolated(|| unsafe {
+        let (parent, elements) = alloc_old_test_array(4096);
+        let mut root = ptr_bits(parent as usize);
+        js_gc_register_global_root(&mut root as *mut u64 as i64);
+        let texts = [10usize, 11, 12].map(|index| {
+            let text = crate::arena::arena_alloc_gc(24, 8, GC_TYPE_STRING) as usize;
+            if index == 11 {
+                *elements.add(index) = string_bits(text);
+            } else {
+                store(parent as usize, elements.add(index), string_bits(text));
+            }
+            text
+        });
+        young();
+        assert_eq!(texts.map(|text| alive(text)), [true, false, true]);
+    });
+}
+
 /// Which of the young slots a replay leaves recorded.
 fn replayed(slots: u32, young_at: &'static [usize], sabotaged: u16) -> Vec<bool> {
     isolated(move || unsafe {
