@@ -2,6 +2,7 @@
 
 use super::payload_transport::{self as p, TlsLayer, TlsWrite};
 use super::{payload_events as events, payload_io as io, payload_socket as socket};
+use crate::Asked;
 use perry_ffi::native_payload::OwnerLink;
 use perry_ffi::turnloop_net as tl;
 use perry_ffi::{JsThis, JsValue, RawClosureHeader, TransientRootScope};
@@ -31,6 +32,9 @@ impl p::TlsSessionOps for crate::turnloop_tls::TlsSession {
     fn close_sent(&self) -> bool {
         Self::close_sent(self)
     }
+    fn writes_wait(&self) -> bool {
+        Self::writes_wait(self)
+    }
     fn pump(&mut self) -> crate::turnloop_tls::Progress {
         Self::pump(self)
     }
@@ -42,6 +46,9 @@ impl p::TlsSessionOps for crate::turnloop_tls::TlsSession {
     }
     fn failure(&self) -> Option<&str> {
         Self::failure(self)
+    }
+    fn accepted(&self) -> Option<&crate::Accepted> {
+        Self::accepted(self)
     }
     fn export_keying_material(
         &self,
@@ -293,6 +300,7 @@ pub(crate) fn install_client_config(
             closing: false,
             server: false,
             handshake_deadline: None,
+            asking: None,
         }));
     }
     attach_tls_prototype(owner.get());
@@ -338,6 +346,7 @@ pub(crate) fn install_server(
             handshake_deadline: tls
                 .handshake_timeout()
                 .map(|timeout| std::time::Instant::now() + timeout),
+            asking: crate::Asking::of(tls),
         }));
         let idle = Some((*payload).ext.timeout_ms).filter(|ms| *ms != 0);
         socket::arm_deadline(&mut *payload, link, idle);
@@ -367,8 +376,13 @@ pub(crate) fn handshaking(link: OwnerLink) -> bool {
 pub(crate) fn hang_up(owner: f64) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
-    let error = socket::error("ECONNRESET", "socket hang up");
+    let error = hung_up();
     socket::destroy(owner.get(), error);
+}
+
+/// Not rooted.
+pub fn hung_up() -> f64 {
+    socket::error("ECONNRESET", "socket hang up")
 }
 
 /// Drops a client whose time for the handshake is over. False when the
@@ -524,6 +538,11 @@ pub(crate) fn shutdown(owner: f64, user: u64) -> Result<(), tl::NetError> {
     let drive = unsafe {
         let fields = &mut (*p::socket_ptr(link).map_err(|_| bad_fd("shutdown"))?).ext;
         if let Some(layer) = fields.tls.as_mut() {
+            // Ended before `SNICallback` answered: that refuses the client.
+            if layer.asking.is_some() {
+                hang_up(owner.get());
+                return Ok(());
+            }
             layer.session.close_notify();
             layer.pending_shutdown = Some(user);
             layer.closing = true;
@@ -642,16 +661,169 @@ pub(crate) fn receive(owner: f64, bytes: &[u8], callback: bool) {
     let owner = scope.root_nanbox(owner);
     let link = socket::link(owner.get());
     let _account = p::AccountSocket(link);
-    let drive = unsafe {
+    let (drive, name) = unsafe {
+        let Some(layer) = p::socket_ptr(link)
+            .ok()
+            .and_then(|payload| (*payload).ext.tls.as_mut())
+        else {
+            return;
+        };
+        let asked = layer.asking.as_mut().map(|asking| asking.receive(bytes));
+        let name = match asked {
+            None => {
+                layer.session.receive(bytes);
+                None
+            }
+            Some(Asked::Wait) => return,
+            Some(Asked::Start(bytes)) => {
+                layer.asking = None;
+                layer.session.receive(&bytes);
+                None
+            }
+            Some(Asked::Name(name)) => Some(name),
+        };
+        (layer.drive, name)
+    };
+    match name {
+        Some(name) => ask(owner.get(), link, &name),
+        None => drive(owner.get(), callback),
+    }
+}
+
+/// The field of the socket's state that holds the server's `SNICallback`.
+const SNI_CALLBACK: &str = "sniCallback";
+
+/// Has `callback` choose the context of an accepted `socket`.
+pub fn set_sni_callback(socket: f64, callback: f64) {
+    let scope = TransientRootScope::enter();
+    let callback = scope.root_nanbox(callback);
+    p::record_set(socket::state(socket), SNI_CALLBACK, callback.get());
+}
+
+fn ask(owner: f64, link: OwnerLink, name: &str) {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let state = scope.root_nanbox(socket::state(owner.get()));
+    let callback = scope.root_nanbox(p::record_get(state.get(), SNI_CALLBACK));
+    p::record_set(state.get(), SNI_CALLBACK, p::undefined());
+    // The error of a refused client comes with the name it asked for.
+    let servername = events::string(name);
+    p::record_set(state.get(), "servername", servername);
+    with_accepted(link, |accepted| accepted.asked(name));
+    let info = perry_ffi::js_function_info!(answered, 2; with_flags(perry_ffi::FN_BUILTIN));
+    let answer = perry_ffi::alloc_closure(info, 2);
+    // SAFETY: the fresh closure has two capture slots; nothing allocates before
+    // they are filled. Every value is live, and the callee roots them.
+    let asked = unsafe {
+        perry_ffi::set_closure_capture_f64(answer, 0, owner.get());
+        perry_ffi::set_closure_capture_f64(answer, 1, p::undefined());
+        crate::ask_name(
+            callback.get(),
+            owner.get(),
+            name,
+            p::boxed_addr(answer as i64),
+        )
+    };
+    if let Err(thrown) = asked {
+        refuse(owner.get(), thrown);
+    }
+}
+
+/// Drops a client, without an alert as in Node, for what a callback threw.
+fn refuse(owner: f64, thrown: f64) {
+    if JsValue::from_bits(thrown.to_bits()).is_undefined() {
+        hang_up(owner);
+    } else {
+        socket::destroy(owner, thrown);
+    }
+}
+
+/// `callback(error, context)` of an `SNICallback`. The first answer counts, if
+/// the client still waits, and a second one is an error of the program.
+unsafe extern "C" fn answered(
+    closure: *const RawClosureHeader,
+    _: JsThis,
+    error: f64,
+    context: f64,
+) -> f64 {
+    let scope = TransientRootScope::enter();
+    let context = scope.root_nanbox(context);
+    // SAFETY: the closure was allocated with two capture slots.
+    let (owner, again) = unsafe {
+        let owner = perry_ffi::closure_capture_f64(closure, 0);
+        let again = js_is_truthy(perry_ffi::closure_capture_f64(closure, 1)) != 0;
+        let yes = f64::from_bits(JsValue::TRUE.bits());
+        perry_ffi::set_closure_capture_f64(closure.cast_mut(), 1, yes);
+        (scope.root_nanbox(owner), again)
+    };
+    let Ok(link) = socket::transport_link(owner.get()) else {
+        return p::undefined();
+    };
+    if again {
+        let error = crate::answered_twice();
+        socket::destroy(owner.get(), error);
+        return p::undefined();
+    }
+    if !waits(link) {
+        return p::undefined();
+    }
+    // SAFETY: both are live values; no layer is borrowed while they are read.
+    let answer = unsafe {
+        if js_is_truthy(error) != 0 {
+            // Without an alert, as in Node.
+            socket::destroy(owner.get(), error);
+            return p::undefined();
+        }
+        let Some(server) = with_accepted(link, |accepted| accepted.server()) else {
+            return p::undefined();
+        };
+        server.read_answer(context.get())
+    };
+    // A getter of the context can have ended the connection.
+    if !waits(link) {
+        return p::undefined();
+    }
+    match answer {
+        Ok(chosen) => with_accepted(link, |accepted| accepted.answer(chosen)),
+        Err((code, message)) => {
+            let error = scope.root_nanbox(socket::error(code, &message));
+            if code.is_empty() {
+                p::own_set(error.get(), "code", p::undefined());
+            }
+            socket::destroy(owner.get(), error.get());
+            return p::undefined();
+        }
+    };
+    let _account = p::AccountSocket(link);
+    // SAFETY: the projection ends before the drive, which can run JS.
+    let started = unsafe {
         p::socket_ptr(link).ok().and_then(|payload| {
             let layer = (*payload).ext.tls.as_mut()?;
-            layer.session.receive(bytes);
+            let sent = layer.asking.take()?.sent();
+            layer.session.receive(&sent);
             Some(layer.drive)
         })
     };
-    if let Some(drive) = drive {
-        drive(owner.get(), callback);
+    if let Some(drive) = started {
+        drive(owner.get(), false);
     }
+    p::undefined()
+}
+
+/// Whether the server's `SNICallback` still owes this client an answer.
+fn waits(link: OwnerLink) -> bool {
+    // SAFETY: a callback-free read of a projected payload.
+    unsafe { p::socket_ptr(link) }.is_ok_and(|payload| {
+        let layer = unsafe { (*payload).ext.tls.as_ref() };
+        layer.is_some_and(|layer| layer.asking.is_some())
+    })
+}
+
+/// `f` neither allocates in the JS heap nor runs JS.
+fn with_accepted<R>(link: OwnerLink, f: impl FnOnce(&crate::Accepted) -> R) -> Option<R> {
+    // SAFETY: the payload is live and `f` keeps nothing of it.
+    let layer = unsafe { (*p::socket_ptr(link).ok()?).ext.tls.as_ref() }?;
+    layer.session.accepted().map(f)
 }
 
 /// `ticked`: this runs in the tick the write itself queued.
@@ -721,10 +893,12 @@ fn drive(owner: f64, callback: bool) {
             let output = layer.session.take_output();
             if !output.is_empty() {
                 layer.cipher_written = layer.cipher_written.saturating_add(output.len() as u64);
+                // A flight of the handshake carries no write.
+                let carried = !layer.session.writes_wait();
                 for write in layer
                     .pending
                     .iter_mut()
-                    .filter(|write| write.mark.is_none())
+                    .filter(|write| carried && write.mark.is_none())
                 {
                     write.mark = Some(layer.cipher_written);
                 }

@@ -117,7 +117,7 @@ pub extern "C" fn js_node_https_server_new(first: f64, second: f64) -> f64 {
 /// Only native data lives in the payload. JS options and listeners are
 /// ordinary, traced properties of the public server.
 pub(super) struct HttpsTls {
-    config: Arc<ServerTls>,
+    pub(super) config: Arc<ServerTls>,
     certificate_cn: Option<String>,
 }
 
@@ -132,7 +132,8 @@ unsafe fn is_truthy(value: f64) -> bool {
     unsafe { js_is_truthy(value) != 0 }
 }
 
-pub(super) fn configure(options: f64, set: impl Fn(&str, f64)) -> HttpsTls {
+/// The second value is the `SNICallback`, not rooted.
+pub(super) fn configure(options: f64, set: impl Fn(&str, f64)) -> (HttpsTls, f64) {
     let scope = TransientRootScope::enter();
     // SAFETY: the copy is rooted at once, and lives as long as `get`.
     let options = scope.root_nanbox(unsafe { own_options(options) });
@@ -157,6 +158,7 @@ pub(super) fn configure(options: f64, set: impl Fn(&str, f64)) -> HttpsTls {
         );
     }
     let alpn = given.unwrap_or_else(|| vec![b"http/1.1".to_vec()]);
+    let sni_callback = scope.root_nanbox(get(b"SNICallback"));
     set("key", key.get());
     set("cert", cert.get());
     set("ALPNCallback", callback.get());
@@ -173,10 +175,11 @@ pub(super) fn configure(options: f64, set: impl Fn(&str, f64)) -> HttpsTls {
     let options = unsafe { ServerOptions::read(options.get()) };
     let config = ServerTls::new(ServerOptions { alpn, ..options })
         .unwrap_or_else(|error| throw_option_error(error));
-    HttpsTls {
+    let tls = HttpsTls {
         certificate_cn: perry_ext_net::certificate_common_name(&config.certificate()),
         config,
-    }
+    };
+    (tls, sni_callback.get())
 }
 
 /// The wire format, which `server.ALPNProtocols` shows.
@@ -211,6 +214,13 @@ pub(super) unsafe extern "C" fn handshake(
     net::once(socket.get(), "error", object::value(on_error as i64));
     let on_secure = perry_ffi::alloc_closure(perry_ffi::js_function_info!(secure, 0), 0);
     net::once(socket.get(), "secure", object::value(on_secure as i64));
+    if config.asks() {
+        net::set_sni_callback(socket.get(), object::sni_callback(server.get()));
+        // A callback can destroy its socket, which tells no `'error'`.
+        let on_close =
+            perry_ffi::alloc_closure(perry_ffi::js_function_info!(handshake_closed, 1), 0);
+        net::once(socket.get(), "close", object::value(on_close as i64));
+    }
     if let Err(message) = net::install_server_tls(socket.get(), &config) {
         net::destroy_error(socket.get(), "ERR_TLS_HANDSHAKE_FAILED", &message);
     }
@@ -222,6 +232,22 @@ unsafe extern "C" fn secure(_: *const RawClosureHeader, this: JsThis) -> f64 {
     let socket = scope.root_nanbox(this.as_f64());
     let server = net::record_get(net::state(socket.get()), "httpServer");
     net::emit(server, "secureConnection", &[socket.get()])
+}
+
+/// `'close'` with an error follows the `'error'` that told it.
+unsafe extern "C" fn handshake_closed(
+    closure: *const RawClosureHeader,
+    this: JsThis,
+    had_error: f64,
+) -> f64 {
+    if had_error.to_bits() == JsValue::TRUE.bits() {
+        return undefined();
+    }
+    let scope = TransientRootScope::enter();
+    let socket = scope.root_nanbox(this.as_f64());
+    let error = net::hung_up();
+    // SAFETY: the values are live, and the listener does not read its closure.
+    unsafe { handshake_error(closure, JsThis::from_f64(socket.get()), error) }
 }
 
 unsafe extern "C" fn handshake_error(_: *const RawClosureHeader, this: JsThis, error: f64) -> f64 {

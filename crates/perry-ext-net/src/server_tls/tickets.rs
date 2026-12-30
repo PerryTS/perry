@@ -10,7 +10,7 @@ use ring::digest::{SHA256, digest};
 use ring::rand::{SecureRandom, SystemRandom};
 use rustls::server::ProducesTickets;
 
-use super::{ServerTls, throw_received};
+use super::{Accepted, ServerTls, throw_received};
 use perry_ffi::{ErrorKind, JsValue};
 
 const NAME_LEN: usize = 16;
@@ -127,6 +127,44 @@ impl ProducesTickets for Tickets {
 
     fn decrypt(&self, ticket: &[u8]) -> Option<Vec<u8>> {
         self.decrypt_at(ticket, now_secs()?)
+    }
+}
+
+/// A fingerprint of whom a context trusts.
+pub(super) fn digest_of(ca: Option<&[Vec<u8>]>, issuers: &[Vec<u8>]) -> [u8; 32] {
+    let mut hash = ring::digest::Context::new(&SHA256);
+    for list in [ca, Some(issuers)] {
+        let count = list.map_or(u64::MAX, |list| list.len() as u64);
+        hash.update(&count.to_be_bytes());
+        for text in list.unwrap_or_default() {
+            hash.update(&(text.len() as u64).to_be_bytes());
+            hash.update(text);
+        }
+    }
+    let digest = hash.finish();
+    digest.as_ref().try_into().expect("SHA-256 has 32 bytes")
+}
+
+/// The tickets of a server that asks `SNICallback` and wants a certificate: a
+/// session resumes only where the same `ca` judges the client. rustls has the
+/// context resolved before it reads or writes a ticket.
+impl ProducesTickets for Accepted {
+    fn enabled(&self) -> bool {
+        true
+    }
+
+    fn lifetime(&self) -> u32 {
+        self.default.tickets.lifetime()
+    }
+
+    fn encrypt(&self, plain: &[u8]) -> Option<Vec<u8>> {
+        let trusts = &self.selected.get()?.trusts;
+        self.default.tickets.encrypt(&[&trusts[..], plain].concat())
+    }
+
+    fn decrypt(&self, ticket: &[u8]) -> Option<Vec<u8>> {
+        let plain = self.default.tickets.decrypt(ticket)?;
+        Some(plain.strip_prefix(&self.selected.get()?.trusts)?.to_vec())
     }
 }
 

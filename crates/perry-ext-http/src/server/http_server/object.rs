@@ -48,14 +48,26 @@ pub(in crate::server) fn response_finish_listener(owner: f64) -> f64 {
 }
 
 fn install_finish_listener(child: &perry_ffi::TransientRootedNanbox) {
+    let listener = super::super::response_payload::shared_res_on_finish_listener();
+    define(child, FINISH_LISTENER, listener);
+}
+
+/// Define an own field: an inherited setter must not see the private child.
+fn define(child: &perry_ffi::TransientRootedNanbox, name: &str, value: f64) {
     unsafe extern "C" {
         fn js_object_literal_define(object: f64, key: f64, value: f64) -> f64;
     }
     let scope = TransientRootScope::enter();
-    let key = scope.root_nanbox(constructor::key(FINISH_LISTENER));
-    let listener = super::super::response_payload::shared_res_on_finish_listener();
-    // Define an own field: an inherited setter must not see the private child.
-    unsafe { js_object_literal_define(child.get(), key.get(), listener) };
+    let value = scope.root_nanbox(value);
+    let key = scope.root_nanbox(constructor::key(name));
+    unsafe { js_object_literal_define(child.get(), key.get(), value.get()) };
+}
+
+const SNI_CALLBACK: &str = "sniCallback";
+
+/// The `SNICallback` of an HTTPS server that asks one.
+pub(in crate::server) fn sni_callback(owner: f64) -> f64 {
+    net::record_get(child(owner), SNI_CALLBACK)
 }
 
 pub(crate) fn state(addr: i64) -> Option<*mut HttpServer> {
@@ -121,12 +133,15 @@ fn init(owner: f64, first: f64, second: f64, secure: bool) {
         second,
         |owner, mut state, listener, options| {
             let scope = TransientRootScope::enter();
-            if secure {
-                let tls = crate::server::https_server::configure(options.value(), |name, value| {
-                    owner.set(name, value)
-                });
+            let sni_callback = secure.then(|| {
+                let (tls, sni_callback) =
+                    crate::server::https_server::configure(options.value(), |name, value| {
+                        owner.set(name, value)
+                    });
+                let asks = tls.config.asks();
                 state.tls = Some(Box::new(tls));
-            }
+                asks.then(|| scope.root_nanbox(sni_callback))
+            });
             let child =
                 scope.root_nanbox(unsafe { js_node_http_server_state_create(owner.value()) });
             if let Some(existing) =
@@ -159,6 +174,9 @@ fn init(owner: f64, first: f64, second: f64, secure: bool) {
                 .is_undefined()
             {
                 install_finish_listener(&child);
+            }
+            if let Some(callback) = sni_callback.flatten() {
+                define(&child, SNI_CALLBACK, callback.get());
             }
             if !net::init_http_server(owner.value()) {
                 unsafe { js_throw_type_error_immutable_write(1, b"_handle".as_ptr(), 7) };

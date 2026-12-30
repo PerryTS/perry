@@ -160,19 +160,20 @@ old context, unless the server got `ticketKeys` as an option.
 
 `getConnections(callback)` counts the open connections of every kind of server.
 
-Not supported with `requestCert`: `crl` and `SNICallback`, and `ALPNCallback` on
-a `tls` server, throw `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, because ignoring them would let in clients
+Not supported with `requestCert`: `crl`, and `ALPNCallback` on a `tls` server,
+throw `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, because ignoring them would let in clients
 that Node refuses. A `pskCallback` always throws. `dhparam`, `sessionIdContext`,
 `certificateCompression`, `enableTrace` and the `ALPNCallback` of `https` and
 `http2` servers are ignored.
 
-Without `requestCert`, the `SNICallback` and `ALPNCallback` of a `tls` server run
-only for clients of the same process that connect directly. They run when the
-client starts, and what they choose, `socket.setKeyCert()` included, is for that
-client only. Node holds the handshake until `SNICallback` answers. Perry ignores an
-answer or an error that comes after the client's first message arrived: the
-client gets the certificate of the last matching `addContext()` name, or else the
-server's. So do not rely on `SNICallback` to refuse clients.
+The `SNICallback` of the three kinds of server is asked about every client that sends
+a name, and holds its handshake until it answers. The context it gives serves the
+client and, with `requestCert`, judges it; an error drops the client. Unlike in
+Node, it is also asked when a client resumes a session.
+
+Without `requestCert`, the `ALPNCallback` of a `tls` server runs only for clients of
+the same process that connect directly. It runs when the client starts, and what it
+chooses, `socket.setKeyCert()` included, is for that client only.
 
 ## Secrets of a TLS connection
 

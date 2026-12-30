@@ -4376,6 +4376,7 @@ js_tls_identity_error	f64	ptr,usize,ptr,usize
 js_tls_is_secure_context	bool	f64
 js_tls_lend_exporter	void	ptr
 js_tls_lend_verifier	void	ptr,ptr
+js_tls_native_context	f64	f64
 js_tls_prepare_connect	void	
 js_tls_process_pending	i32s	
 js_tls_secure_context_fields	f64	f64
