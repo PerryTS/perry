@@ -615,6 +615,25 @@ impl Scan<'_> {
         }
     }
 
+    /// What the member `key` of Bun's module reaches; `None` is a member not
+    /// known here. `pathToFileURL` is node:url's and returns a `URL`.
+    fn bun_member(&mut self, key: Option<&str>) {
+        if key.is_none_or(|key| key == "serve") {
+            self.bun_serve();
+        }
+        if key.is_none_or(|key| key == "pathToFileURL") {
+            self.add("URL");
+        }
+    }
+
+    /// A builtin module of which any member may be read.
+    fn whole_module(&mut self, name: &str) {
+        self.native_module(name);
+        if name == "bun" {
+            self.bun_member(None);
+        }
+    }
+
     /// The free `Bun` global (not a program binding of that name).
     fn bun_global(&self, expr: &ast::Expr) -> bool {
         matches!(crate::patched_builtins::peel(expr), ast::Expr::Ident(i) if self.free(i) && &*i.sym == "Bun")
@@ -671,7 +690,7 @@ impl Scan<'_> {
                 .filter(|a| a.spread.is_none())
                 .and_then(|a| constant_string(&a.expr, self.constants))
             {
-                self.native_module(&name);
+                self.whole_module(&name);
                 if callee.is_some() {
                     let name = name.strip_prefix("node:").unwrap_or(&name);
                     self.out.loaded.insert(name.to_string());
@@ -781,9 +800,7 @@ impl Scan<'_> {
                 ast::MemberProp::Computed(c) => self.static_key(&c.expr),
                 _ => None,
             };
-            if key.as_deref().is_none_or(|key| key == "serve") {
-                self.bun_serve();
-            }
+            self.bun_member(key.as_deref());
             self.primitive_prototypes();
             if let ast::MemberProp::Computed(c) = &member.prop {
                 c.expr.visit_with(self);
@@ -818,10 +835,10 @@ impl Visit for Scan<'_> {
             } else {
                 self.add(&i.sym);
             }
-            // `Bun` read as a value (not a member receiver): its `serve`
+            // `Bun` read as a value (not a member receiver): its members
             // can be called through the alias.
             if &*i.sym == "Bun" {
-                self.bun_serve();
+                self.bun_member(None);
             }
         }
         expr.visit_children_with(self);
@@ -878,24 +895,27 @@ impl Visit for Scan<'_> {
         if !import.type_only {
             let source = import.src.value.to_string_lossy();
             self.native_module(&source);
-            // `import { serve } from "bun"`, or the whole module (default or
-            // namespace), reaches `Bun.serve`.
-            if source == "bun"
-                && import.specifiers.iter().any(|specifier| match specifier {
-                    ast::ImportSpecifier::Named(named) => {
-                        !named.is_type_only
-                            && match &named.imported {
-                                Some(ast::ModuleExportName::Ident(i)) => &*i.sym == "serve",
+            // `import { serve } from "bun"`; the default import and the
+            // namespace are the whole module.
+            if source == "bun" {
+                for specifier in &import.specifiers {
+                    match specifier {
+                        ast::ImportSpecifier::Named(named) if named.is_type_only => {}
+                        ast::ImportSpecifier::Named(named) => {
+                            let key = match &named.imported {
+                                Some(ast::ModuleExportName::Ident(i)) => i.sym.to_string(),
                                 Some(ast::ModuleExportName::Str(s)) => {
-                                    s.value.to_string_lossy() == "serve"
+                                    s.value.to_string_lossy().into_owned()
                                 }
-                                None => &*named.local.sym == "serve",
-                            }
+                                None => named.local.sym.to_string(),
+                            };
+                            self.bun_member((key != "default").then_some(key.as_str()));
+                        }
+                        ast::ImportSpecifier::Default(_) | ast::ImportSpecifier::Namespace(_) => {
+                            self.bun_member(None)
+                        }
                     }
-                    ast::ImportSpecifier::Default(_) | ast::ImportSpecifier::Namespace(_) => true,
-                })
-            {
-                self.bun_serve();
+                }
             }
         }
         import.visit_children_with(self);
@@ -904,7 +924,7 @@ impl Visit for Scan<'_> {
     fn visit_named_export(&mut self, export: &ast::NamedExport) {
         if !export.type_only {
             if let Some(source) = &export.src {
-                self.native_module(&source.value.to_string_lossy());
+                self.whole_module(&source.value.to_string_lossy());
             } else if export.specifiers.iter().any(|s| {
                 matches!(s, ast::ExportSpecifier::Named(ast::ExportNamedSpecifier {
                     orig: ast::ModuleExportName::Ident(i), ..
@@ -919,7 +939,7 @@ impl Visit for Scan<'_> {
 
     fn visit_export_all(&mut self, export: &ast::ExportAll) {
         if !export.type_only {
-            self.native_module(&export.src.value.to_string_lossy());
+            self.whole_module(&export.src.value.to_string_lossy());
         }
     }
 
