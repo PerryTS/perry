@@ -96,6 +96,7 @@ fn array_record_absent_close_proof_revokes() {
         let key = crate::string::intern_ascii_literal(b"return");
         super::super::js_object_set_field_by_name(fake, key, 1.0);
         chain_to(fake, shared);
+        crate::array::note_array_iteration_write();
         ARRAY_ITERATOR_PROTOTYPE_PTR.store(fake as i64, Ordering::Release);
         assert!(!array_record_close_is_absent());
         build_iterator_prototypes();
@@ -349,6 +350,7 @@ fn array_record_next_member_identity_guard() {
                 .constfn_info(0)
                 .is_some()
         );
+        crate::array::note_array_iteration_write();
         ARRAY_ITERATOR_PROTOTYPE_PTR.store(proto as i64, Ordering::Release);
         assert!(!array_record_next_is_builtin());
         assert_eq!(crate::array::js_array_record_needs_iterator(array), 1);

@@ -482,7 +482,9 @@ pub use iterator_step::{
     js_iterator_step, js_iterator_step_rest_to_array,
 };
 
-pub(crate) use iterator_method::array_shape_iterator;
+pub(crate) use iterator_method::{
+    array_iteration_unwritten, array_shape_iterator, note_array_iteration_write,
+};
 #[cfg(test)]
 pub(crate) use iterator_step::js_array_record_iterator_at;
 #[cfg(test)]
