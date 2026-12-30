@@ -50,6 +50,9 @@ async function run(label: string, options: any, requests: Record<string, string 
 }
 
 console.log("default", http.maxHeaderSize);
+// The blanks behind a value count, unless there is nothing else in it.
+const padded = (length: number, blank: string) =>
+  `GET / HTTP/1.1\r\nHost: x\r\nX-A: b${blank.repeat(length - 1)}\r\nX: ${blank.repeat(9)}\r\n\r\n`;
 const limits = (max: number) => ({
   "longest url": url(max - 1 - HOST),
   "url too long": url(max - HOST),
@@ -67,6 +70,10 @@ await run("default", {}, {
 });
 await run("small", { maxHeaderSize: 1000 }, {
   ...limits(1000),
+  "longest padded field": padded(1000 - 1 - HOST - 1 - 3 - 1, " "),
+  "padded field too long": padded(1000 - HOST - 1 - 3 - 1, " "),
+  "longest field padded with tabs": padded(1000 - 1 - HOST - 1 - 3 - 1, "\t"),
+  "field padded with tabs too long": padded(1000 - HOST - 1 - 3 - 1, "\t"),
   // The blanks ahead of a value do not count.
   "blanks ahead of the values": `GET / HTTP/1.1\r\nHost: x\r\n${Array.from({ length: 8 }, (_, i) => `X-${i}:${" ".repeat(2500)}a\r\n`).join("")}\r\n`,
   // The extension of a chunk is no part of the head.

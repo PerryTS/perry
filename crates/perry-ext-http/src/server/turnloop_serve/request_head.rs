@@ -19,9 +19,27 @@ pub(super) fn request_decoder(max_header_size: usize) -> http1::Decoder {
 
 /// The bytes node counts against `maxHeaderSize`: the target and every field's
 /// name and value, without the method, the version and what separates them.
-pub(super) fn counted_bytes(head: &http1::Head) -> usize {
-    let field = |h: &http1::Header| h.name.len() + h.value.len();
-    head.target.len() + head.headers.iter().map(field).sum::<usize>()
+/// The blanks behind a value count and `head` has lost them, so the fields are
+/// read from `wire`, the head as it came. `hostless` leaves out the first one,
+/// which [`add_host`] made up.
+pub(super) fn counted_bytes(head: &http1::Head, wire: &[u8], hostless: bool) -> usize {
+    let lines = wire.split(|b| *b == b'\n');
+    let field = |line: &[u8]| {
+        let mut parts = line
+            .strip_suffix(b"\r")
+            .unwrap_or(line)
+            .splitn(2, |b| *b == b':');
+        let name = parts.next().unwrap_or_default();
+        let value = parts.next().unwrap_or_default();
+        let blanks = value.iter().take_while(|b| matches!(b, b' ' | b'\t'));
+        name.len() + value.len() - blanks.count()
+    };
+    let fields = lines.filter(|line| line.len() > 1);
+    head.target.len()
+        + fields
+            .skip(1 + usize::from(hostless))
+            .map(field)
+            .sum::<usize>()
 }
 
 /// Make up the `Host` the decoder insists on, as the first field, for a head

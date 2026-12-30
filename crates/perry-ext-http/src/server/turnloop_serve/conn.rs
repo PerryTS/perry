@@ -761,7 +761,7 @@ fn decode_step(c: &mut Conn) -> Step {
                 if hostless {
                     head.headers.remove(0);
                 }
-                if counted_bytes(&head) >= c.max_header_size {
+                if counted_bytes(&head, &c.input[..consumed], hostless) >= c.max_header_size {
                     return Step::Failed(turnloop_http::Error::new(
                         "HPE_HEADER_OVERFLOW",
                         "head size limit",
