@@ -77,11 +77,14 @@ fn link(dir: &Path, name: &str, source: &str) -> PathBuf {
     output
 }
 
-/// Every writable Rust static of the image and the addresses it is at.
-fn writable_statics(program: &Path) -> BTreeMap<String, BTreeSet<u64>> {
+/// Every writable Rust static of the image and the addresses it is at. Mach-O
+/// lists a thread-local twice under one name, its descriptor
+/// (`__thread_vars`) and its initial image, so the `bool` keeps the
+/// descriptors apart: two copies of the static are two descriptors.
+fn writable_statics(program: &Path) -> BTreeMap<(String, bool), BTreeSet<u64>> {
     let data = std::fs::read(program).expect("read program");
     let image = object::File::parse(&*data).expect("parse program");
-    let mut statics: BTreeMap<String, BTreeSet<u64>> = BTreeMap::new();
+    let mut statics: BTreeMap<(String, bool), BTreeSet<u64>> = BTreeMap::new();
     for symbol in image.symbols().filter(|symbol| symbol.is_definition()) {
         let (Ok(name), Some(section)) = (symbol.name(), symbol.section_index()) else {
             continue;
@@ -109,7 +112,10 @@ fn writable_statics(program: &Path) -> BTreeMap<String, BTreeSet<u64>> {
         let name = name.split(".llvm.").next().unwrap_or(name);
         if name.starts_with("_R") || name.starts_with("_ZN") {
             statics
-                .entry(name.to_string())
+                .entry((
+                    name.to_string(),
+                    section.kind() == SectionKind::TlsVariables,
+                ))
                 .or_default()
                 .insert(symbol.address());
         }
@@ -124,10 +130,12 @@ fn a_program_links_one_copy_of_every_static() {
     for (name, source) in PROGRAMS {
         let statics = writable_statics(&link(dir.path(), name, source));
         assert!(
-            statics.keys().any(|name| name.contains("perry_runtime")),
+            statics
+                .keys()
+                .any(|(name, _)| name.contains("perry_runtime")),
             "{name}: the program lists no perry_runtime static, so this check reads nothing"
         );
-        for (symbol, addresses) in &statics {
+        for ((symbol, _), addresses) in &statics {
             if addresses.len() > 1 {
                 failures.push(format!("{name}: {symbol} at {addresses:x?}"));
             }
@@ -170,7 +178,9 @@ fn a_program_links_only_the_wrappers_it_imports() {
                 .symbols()
                 .filter(|symbol| symbol.is_definition())
                 .filter_map(|symbol| symbol.name().ok())
-                .filter(|symbol| symbol.contains(krate))
+                // A v0 name ends with the crate that instantiated a generic
+                // of another crate: such a body is shared, not the wrapper's.
+                .filter(|symbol| symbol.strip_suffix(krate).unwrap_or(symbol).contains(krate))
                 .take(5)
                 .collect();
             assert_eq!(
