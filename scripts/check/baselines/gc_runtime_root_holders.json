@@ -335,7 +335,7 @@
           "crates/perry-runtime/src/gc/cycle.rs": "484c30fafdfbd5ee2a2a7f735a8f244169028f046763ad6b03d1010d79a5f69f",
           "crates/perry-runtime/src/gc/barrier/mod.rs": "4b34ec76d808559a7ba624a925568d7f642eccb7c7d3b8522de5215fa81e9854",
           "crates/perry-runtime/src/arena/inline.rs": "b4e410b2361b98926740747fd9dfd0cada7d91d87ec7856faa6f3f766dfca1dd",
-          "crates/perry-runtime/src/gc/mod.rs": "0394fd14ec9a5567318a2a9647a3794cb8161345ce33f1011f8087b975e453a5",
+          "crates/perry-runtime/src/gc/mod.rs": "d728083153d86b5435ba8696c783d74e7a53831809aa913d8392ea5427c89627",
           "crates/perry-runtime/src/gc/policy.rs": "3a6679e9d25fd35667f802b68eaba148c2ac761c8aec942c425484ab8362692e",
           "crates/perry-runtime/src/gc/progress.rs": "59fa687d08fe32cc9fa679d9f6d18dad2205aa7f8fa2b625000402dc560bc73b",
           "crates/perry-runtime/src/gc/allocation_pacing.rs": "4d6538570c1e673c9940125b740aebf3595a5a95c091b42f8bcd9635bf2356e3",
@@ -354,7 +354,7 @@
           "crates/perry-runtime/src/gc/policy/old_reclaim.rs": "fc533cbf88b7ca47feca40241f460933b103221ee68a1bfd94b60b8a42771f5e",
           "crates/perry-runtime/src/gc/policy/parse_pressure.rs": "e892781a3a3aeb2622d7f5a5b35747fd2fae1534b4dcd087c2b15719592db5c3",
           "crates/perry-runtime/src/gc/policy/promotion_handoff.rs": "717a097c737b562f6edbbb1655377f092089ab3c345ba8b0e7378b5fcea4bf90",
-          "crates/perry-runtime/src/gc/policy/rebaseline.rs": "dac01a2ad2b50e716e2cc3484c298501125aa0e23ebfa659c900cbe8de85f935",
+          "crates/perry-runtime/src/gc/policy/rebaseline.rs": "0b63756a567c1cdec3cad2a397bf9f18327576090e9b0be7ce8ec8d2282ccf88",
           "crates/perry-runtime/src/gc/policy/safepoint.rs": "bd6cc5cf9ab3adeb9374cb2df1684f397b1780c3276a8c0977642868ad4a4240",
           "crates/perry-runtime/src/gc/policy/suppress.rs": "65fb7adcb021411e4fdcf8c4c3bf041d538c525ca58871d49aaf1d22b17f0aaf"
         }
@@ -1067,6 +1067,12 @@
       "why": "#340/#341 per-realm `perry/tui` singleton HANDLE (`useApp()` / `useStdout()` / `useFocusManager()` must answer the same object on every call, so the object lives here rather than being re-minted). Real GC address, visited by `tui::handle_object::scan_tui_handle_roots_mut` from the registered `object::scan_object_cache_roots_mut`. Uncovered here only because that scanner is in another file."
     },
     {
+      "file": "crates/perry-runtime/src/thread/class_statics.rs",
+      "name": "INHERITED",
+      "verdict": "not_a_gc_pointer",
+      "why": "The launch's deep copy of the static fields (SerializedValue: owned bytes, words and process-wide ids), made to cross to another thread; it never names an object of a heap."
+    },
+    {
       "file": "crates/perry-runtime/src/turnloop_pool/mod.rs",
       "name": "SCANNER_REGISTERED",
       "verdict": "not_a_gc_pointer",
@@ -1628,7 +1634,7 @@
       "sources": {
         "crates/perry-runtime/src/string/intern.rs": "2b40fce4ed9295ca9aac2d76a6e2946c958f39a52ef1af476e3b9288a351f81f",
         "crates/perry-runtime/src/gc/heap_generation.rs": "8344c9995c62342714b40a947dd20338a56fcd1cb8f031356e865b9121d6ee2f",
-        "crates/perry-runtime/src/string/concat.rs": "5e4ac27d9d3bf2f592d14da64cba0a9698eb03bc1f959625f59a152fcc25a711",
+        "crates/perry-runtime/src/string/concat.rs": "5901787fbd3b356c8befa7369fcf8be48981e6e517ca02eab231b384f6d8bf02",
         "crates/perry-runtime/src/gc/malloc.rs": "0008f0603a869b28cdfd73f13a274f40148fd7fe8c06697a6f6c6f91f103de51"
       }
     },
@@ -2228,7 +2234,7 @@
           "crates/perry-runtime/src/gc/barrier/satb.rs": "ec275addbe978320cd309c48d2e9a83b0d8ffd0406655ddb7bdd24ed38359983",
           "crates/perry-runtime/src/gc/barrier/mod.rs": "4b34ec76d808559a7ba624a925568d7f642eccb7c7d3b8522de5215fa81e9854",
           "crates/perry-runtime/src/gc/policy/budgeted.rs": "ad012c17bda55ed697694ec7c8ef29ed88825138086c708d522babe1606cc65a",
-          "crates/perry-runtime/src/gc/mod.rs": "0394fd14ec9a5567318a2a9647a3794cb8161345ce33f1011f8087b975e453a5",
+          "crates/perry-runtime/src/gc/mod.rs": "d728083153d86b5435ba8696c783d74e7a53831809aa913d8392ea5427c89627",
           "crates/perry-runtime/src/gc/minor_in_cycle.rs": "747edababede130e41a4af3067efeb21d95b6c2832a110dbf29c138975e714d5"
         }
       }

@@ -707,7 +707,7 @@ fn proven_index_routes_to_live_clone_while_unproven_index_keeps_public_fallback(
             && clone
                 .lines()
                 .next()
-                .is_some_and(|line| line.contains("i32 %argi12"))
+                .is_some_and(|line| line.contains("i32 %argi1"))
             && clone.contains("arr.guard.deref")
             && clone.contains("call double @perry_array_read_cold_shared("),
         "the clone must take the established integer proof raw and use a guarded direct-slot tier:\n{clone}"
@@ -1047,7 +1047,7 @@ fn checked_reader_gets_a_handle_abi_clone_with_no_array_fallback() {
     );
     assert!(
         clone.lines().next().is_some_and(|line| {
-            line.contains("i64 %fast_array_handle11") && line.contains(" alwaysinline ")
+            line.contains("i64 %fast_array_handle0") && line.contains(" alwaysinline ")
         }),
         "the fallback-free clone must expose the private live-handle ABI:\n{clone}"
     );

@@ -8,6 +8,8 @@
 use super::generator::*;
 use super::*;
 use crate::codegen_abi::LayoutWord;
+use crate::object::native_module::MethodBody;
+use crate::object::shapes::LayoutFacts;
 
 // Private evaluation brands occupy the low serial range. Reserve a high
 // identity for the intrinsic sync-generator brand, carried by all transitions.
@@ -49,11 +51,13 @@ pub(crate) unsafe fn install_class_symbol_method(
         crate::object::native_module::class_method_declaration_value(
             owner.get_nanbox_f64(),
             name.as_bytes(),
-            body,
-            params,
-            false,
-            rest,
-            entry,
+            MethodBody {
+                body,
+                params,
+                synthetic: false,
+                rest,
+                entry,
+            },
             true,
         )
     };
@@ -165,12 +169,14 @@ pub(super) fn record_birth_shape(brand: u64) -> LayoutWord {
     let shape = crate::object::shapes::publish_shape_result(
         crate::object::shapes::shape_descriptor_intern_with_rep(
             list,
-            1,
-            1,
-            0,
-            crate::object::shapes::ShapeObjectKind::Ordinary,
-            0,
-            crate::object::shapes::PROTO_ID_RECORD_HELD,
+            LayoutFacts {
+                logical_key_count: 1,
+                live_inline_slot_count: 1,
+                semantic_generation: 0,
+                object_kind: crate::object::shapes::ShapeObjectKind::Ordinary,
+                hole_count: 0,
+                proto_id: crate::object::shapes::PROTO_ID_RECORD_HELD,
+            },
             summary,
             crate::object::field_rep::REP_ANY,
             &[brand],
@@ -223,12 +229,14 @@ pub(super) fn shape_held_birth_shape_for(proto: f64, brand: u64) -> LayoutWord {
     let shape = crate::object::shapes::publish_shape_result(
         crate::object::shapes::shape_descriptor_intern_with_rep(
             list,
-            1,
-            1,
-            0,
-            crate::object::shapes::ShapeObjectKind::Ordinary,
-            0,
-            proto_id,
+            LayoutFacts {
+                logical_key_count: 1,
+                live_inline_slot_count: 1,
+                semantic_generation: 0,
+                object_kind: crate::object::shapes::ShapeObjectKind::Ordinary,
+                hole_count: 0,
+                proto_id,
+            },
             summary,
             crate::object::field_rep::REP_ANY,
             &[brand],
@@ -914,7 +922,7 @@ pub(super) unsafe fn birth_prototype_holder(
 /// JSValue scanner; no capture-layout update or callable check is needed.
 #[unsafe(no_mangle)]
 #[inline(never)]
-pub unsafe extern "C" fn js_generator_set_slot(
+pub(crate) unsafe extern "C" fn js_generator_set_slot(
     state: *mut crate::closure::ClosureHeader,
     index: u32,
     bits: u64,

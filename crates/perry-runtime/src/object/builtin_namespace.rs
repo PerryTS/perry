@@ -321,7 +321,7 @@ pub(crate) unsafe fn note_write(
             // A funnel that reports before mutating sees the binding intact;
             // the publication after the change is reported again.
             None => match global_data_binding(obj, name) {
-                Some(bits) if live => holder_of_value(bits) as *const ObjectHeader != holder(i),
+                Some(bits) if live => !std::ptr::eq(holder_of_value(bits), holder(i)),
                 Some(bits) => bits != crate::value::js_nanbox_pointer(unborn_ctor as i64).to_bits(),
                 None => true,
             },
@@ -490,7 +490,7 @@ pub extern "C" fn js_builtin_namespace_contract_check(
         let global = crate::object::js_get_global_this();
         let global = (global.to_bits() & crate::value::POINTER_MASK) as *const ObjectHeader;
         match global_data_binding(global, name) {
-            Some(bits) if holder_of_value(bits) as *const ObjectHeader == p => {}
+            Some(bits) if std::ptr::eq(holder_of_value(bits), p) => {}
             _ => violated(i, b"", "globalThis no longer binds the namespace"),
         }
         let member = std::slice::from_raw_parts(member_ptr, member_len);
@@ -518,6 +518,47 @@ pub extern "C" fn js_builtin_namespace_contract_check(
     }
 }
 
+/// Facts verification: why a call proven to run the realm's own
+/// `<namespace>.<member>` would not, if it would not. `value` is the callee's
+/// value, or `undefined` where the call reads the member. Other members may
+/// have changed, so the shadow bit does not answer this.
+pub(crate) fn replaced_member(family: usize, member: &[u8], value: f64) -> Option<&'static str> {
+    if !(FIRST..GLOBAL_FAMILY).contains(&family) {
+        return None;
+    }
+    let i = family - FIRST;
+    let p = holder(i);
+    if !holder_is_live(p) {
+        // Not sealed yet: nothing can have reached the namespace.
+        return None;
+    }
+    let sealed = SNAPSHOT.with(|s| {
+        s.borrow()
+            .iter()
+            .find(|(f, name, _)| *f == i && name.as_slice() == member)
+            .and_then(|(_, _, id)| *id)
+    });
+    let value = value.to_bits();
+    // SAFETY: a live holder.
+    let now = if value == crate::value::TAG_UNDEFINED {
+        unsafe { own_data(p, member) }
+    } else {
+        Some(value)
+    };
+    match (sealed, now) {
+        (Some(sealed), Some(now)) => (function_identity(now) != Some(sealed))
+            .then_some("the member is not the function the realm made"),
+        (Some(_), None) => Some("the member is deleted or an accessor"),
+        // A member the runtime answers by native dispatch (`console`): a value
+        // on the holder is the program's unless the runtime provides it.
+        (None, Some(now)) => {
+            (!crate::builtin_write_guard::is_builtin_function(f64::from_bits(now)))
+                .then_some("the member is not the runtime's function")
+        }
+        (None, None) => None,
+    }
+}
+
 #[cold]
 fn violated(i: usize, member: &[u8], why: &str) -> ! {
     eprintln!(
@@ -528,6 +569,9 @@ fn violated(i: usize, member: &[u8], why: &str) -> ! {
     std::process::abort();
 }
 
+/// Namespace, member and function identity at sealing.
+type SealedMember = (usize, Vec<u8>, Option<usize>);
+
 /// Contract runs (`PERRY_CHECK_CONTRACTS` in the environment) record, at
 /// sealing, the function identity (its static `JsFunctionInfo`) of every
 /// function-valued member, so a guarded site's check can compare the member
@@ -537,6 +581,10 @@ fn violated(i: usize, member: &[u8], why: &str) -> ! {
 // seal), so that the realm seal stays the one function it was.
 #[inline(always)]
 fn contract_mode() -> bool {
+    // A facts-verification build compares members too ([`replaced_member`]).
+    if crate::layout_slot::verifying() {
+        return true;
+    }
     // SAFETY: a NUL-terminated literal; `getenv` only reads the environment.
     let v = unsafe { libc::getenv(c"PERRY_CHECK_CONTRACTS".as_ptr()) };
     // SAFETY: a non-null `getenv` result is a NUL-terminated string.
@@ -549,7 +597,7 @@ fn contract_mode() -> bool {
 
 thread_local! {
     /// (namespace, member, function identity) at sealing; contract runs only.
-    static SNAPSHOT: std::cell::RefCell<Vec<(usize, Vec<u8>, Option<usize>)>> =
+    static SNAPSHOT: std::cell::RefCell<Vec<SealedMember>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 

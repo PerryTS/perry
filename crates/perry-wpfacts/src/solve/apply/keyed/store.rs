@@ -13,7 +13,7 @@ impl Model {
         match *c {
             Cons::DefineAnyKey { .. } => {
                 let d = self.define_any(c).expect("a computed define");
-                self.define_computed_key(d);
+                self.define_by_property_key(d, c);
             }
             Cons::DefineKeyed {
                 o,
@@ -21,7 +21,7 @@ impl Model {
                 accessor,
                 en,
             } => {
-                for k in self.keyed_names(n, o, 0) {
+                for k in self.keyed_names(n, KeyedRule::Define { o, accessor, en }) {
                     let dk = k.unwrap_or_else(|| self.atom(crate::STAR_KEY));
                     self.define_on.insert((o, dk, !accessor));
                     match k {
@@ -83,6 +83,7 @@ impl Model {
                 copy,
             } => {
                 let copy = copy.get();
+                let rule = KeyedRule::Store { o, src, site };
                 // FORIN1: a key that holds String constants only (a shared
                 // for-in run over the keys `for_in_keys` lists,
                 // `for_in_named_run`) is one of them: a named store per
@@ -97,7 +98,7 @@ impl Model {
                     let ks = self.flat_strs(ks);
                     for i in 0..self.str_atoms(ks).len() {
                         let a = self.str_atoms(ks)[i];
-                        if self.keyed_named.insert((n, src, a)) {
+                        if self.keyed_named.insert((n, rule, a)) {
                             if self.forin_self_named(n, a, subj, o, src, site, copy) {
                                 continue;
                             }
@@ -112,7 +113,7 @@ impl Model {
                             );
                         }
                     }
-                } else if let Some(k) = self.keyed_once(n, src, 1) {
+                } else if let Some(k) = self.keyed_once(n, rule) {
                     // The key of a for-in run is a String: EnumerateObjectProperties
                     // never returns a Symbol key (ECMA-262 14.7.5.9, 14.7.5.10).
                     // An unknown one stores under the keys the subject

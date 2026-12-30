@@ -1,0 +1,1 @@
+- `"use native"`: two files that import each other, one of them only types, no longer fail to compile because a constant of the other "is not known yet".

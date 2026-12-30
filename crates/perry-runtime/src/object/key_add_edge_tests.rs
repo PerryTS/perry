@@ -1,6 +1,7 @@
 //! The store probe's named add by the predecessor record's own edge.
 
 use super::*;
+use crate::object::shapes::LayoutFacts;
 use crate::object::shapes::{
     TEST_CACHED_TRANSITION_STAMPS, TEST_CACHED_TRANSITION_WATCH, object_shape_stamp,
 };
@@ -380,12 +381,14 @@ fn an_edge_to_a_layout_that_does_not_fit_is_declined() {
         assert_eq!((d.logical_key_count, room), (3, 3), "premise");
         let wide = shapes::publish_shape_result(shapes::shape_descriptor_ensure_with_rep(
             d.keys_view(),
-            d.logical_key_count,
-            room + 1,
-            d.semantic_generation,
-            d.object_kind,
-            0,
-            d.proto_id,
+            LayoutFacts {
+                logical_key_count: d.logical_key_count,
+                live_inline_slot_count: room + 1,
+                semantic_generation: d.semantic_generation,
+                object_kind: d.object_kind,
+                hole_count: 0,
+                proto_id: d.proto_id,
+            },
             shapes::receiver_facts_of_current(other, &d),
             field_rep::REP_ANY,
             None,

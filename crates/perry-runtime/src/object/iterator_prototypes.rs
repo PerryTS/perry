@@ -881,6 +881,9 @@ unsafe fn prototype_next_is_canonical(proto: *const ObjectHeader, canonical: *co
 /// exists nothing can have named it. Reads only, like
 /// [`prototype_next_is_canonical`].
 pub(crate) fn array_iterator_next_is_canonical() -> bool {
+    if crate::array::array_iteration_unwritten() {
+        return true;
+    }
     let proto = ARRAY_ITERATOR_PROTOTYPE_PTR.load(Ordering::Acquire) as *const ObjectHeader;
     proto.is_null()
         || unsafe { prototype_next_is_canonical(proto, array_iterator_next_thunk as *const u8) }
@@ -1206,9 +1209,7 @@ unsafe fn iterator_family_owner(
         ),
         _ => return None,
     };
-    let Some(own) = super::shapes::object_shape_record(obj) else {
-        return None;
-    };
+    let own = super::shapes::object_shape_record(obj)?;
     // An overflow holds own keys the layout does not list (an own `next`
     // written through a computed key, say): no layout-only proof applies.
     if own.logical_key_count() != 0 || own.summary() != 0 || super::overflow::has_overflow(obj) {
@@ -1933,6 +1934,9 @@ mod shared_parent_tests;
 /// Shape-only absence proof for the optional close method. A named addition,
 /// dictionary conversion or non-ordinary ancestor declines to ordinary Get.
 pub(crate) unsafe fn array_record_close_is_absent() -> bool {
+    if crate::array::array_iteration_unwritten() {
+        return true;
+    }
     // Resolve allocating intrinsic setup before retaining raw shape owners.
     ensure_iterator_prototypes();
     let mut object_proto = crate::array::object_prototype_addr_if_resolved();

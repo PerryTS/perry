@@ -32,9 +32,7 @@ pub(crate) unsafe fn cell_meta_slot(user_ptr: usize) -> Option<*mut *mut ObjectM
     // small-buffer slab addresses, which are heap-plausible but carry no
     // GcHeader — reading one classifies the previous slab entry's bytes as a
     // type tag.
-    let Some(gc_hdr) = crate::value::addr_class::try_read_gc_header(user_ptr) else {
-        return None;
-    };
+    let gc_hdr = crate::value::addr_class::try_read_gc_header(user_ptr)?;
     cell_meta_slot_for_header(user_ptr, gc_hdr)
 }
 

@@ -39,6 +39,11 @@ pub(crate) struct PtyChild {
     pub master: RawFd,
 }
 
+/// Another hold on the master; its descriptor is closed once, by the pump.
+pub(super) fn share_master(master: &RawFd) -> RawFd {
+    *master
+}
+
 /// node-pty's default termios (deps/pty.cc `assign(...)`): interactive line
 /// discipline — canonical mode, echo on, ISIG — exactly what a real terminal
 /// hands a login shell.
@@ -167,7 +172,10 @@ pub(crate) fn spawn_in_pty(req: &PtySpawnRequest) -> io::Result<PtyChild> {
             Ok(())
         });
     }
-    let child = spawn_step!("spawn/exec", command.spawn())?;
+    let child = spawn_step!(
+        "spawn/exec",
+        crate::child_process::default_signals::spawn(&mut command)
+    )?;
     let pid = child.id() as i32;
     // Child::drop does not reap: the reactor's waiter owns waitpid.
     drop(child);

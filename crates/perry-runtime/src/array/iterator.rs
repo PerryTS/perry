@@ -208,7 +208,7 @@ fn named_field(value: f64, name: &[u8]) -> f64 {
     }
     let key = js_string_from_bytes(name.as_ptr(), name.len() as u32);
     let field = js_object_get_field_by_name(ptr as *const ObjectHeader, key);
-    unsafe { f64::from_bits(std::mem::transmute::<_, u64>(field)) }
+    unsafe { f64::from_bits(std::mem::transmute::<crate::JSValue, u64>(field)) }
 }
 
 fn has_named_next(value: f64) -> bool {
@@ -1069,9 +1069,7 @@ fn spread_values_into(
     // not preempt the walk below for that case: `js_get_iterator`'s patched
     // branch reads the PROTOTYPE only, and would throw "not iterable" for an
     // array carrying its own method once the prototype slot has been deleted.
-    if crate::array::js_array_is_array(value.get_nanbox_f64()).to_bits() == crate::value::TAG_TRUE
-        && crate::array::array_iteration_facts() != 0
-    {
+    if crate::array::js_array_is_array(value.get_nanbox_f64()).to_bits() == crate::value::TAG_TRUE {
         let array = crate::array::clean_arr_ptr(
             js_nanbox_get_pointer(value.get_nanbox_f64()) as *const ArrayHeader
         );

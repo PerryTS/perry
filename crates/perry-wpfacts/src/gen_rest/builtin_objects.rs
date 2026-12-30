@@ -788,7 +788,24 @@ impl<'a> Gen<'a> {
                         reason: rb,
                     },
                 );
-                self.m.top_val("structuredClone/transfer result")
+                // The result stays unknown (a transferred object, a host
+                // object), and the realm's own families a clone can be are
+                // named beside it: a read of `constructor` names the built-in.
+                let out = self.m.top_val("structuredClone/transfer result");
+                for x in self.message_clone_tree(mi) {
+                    self.m.add_tok(out, x);
+                }
+                for what in [
+                    "BoxedNumber",
+                    "BoxedString",
+                    "BoxedBoolean",
+                    "BoxedBigInt",
+                    "DataView",
+                ] {
+                    let (x, _) = self.bobj(mi, what);
+                    self.m.add_tok(out, x);
+                }
+                out
             }
             Expr::LinkGeneratorPrototype {
                 obj,

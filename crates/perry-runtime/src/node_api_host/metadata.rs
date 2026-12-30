@@ -198,7 +198,7 @@ pub(crate) fn has_pending_finalizers() -> bool {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_wrap(
+pub(crate) unsafe extern "C" fn napi_wrap(
     env: NapiEnv,
     object: NapiValue,
     native_object: *mut c_void,
@@ -233,7 +233,7 @@ pub unsafe extern "C" fn napi_wrap(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_unwrap(
+pub(crate) unsafe extern "C" fn napi_unwrap(
     env: NapiEnv,
     object: NapiValue,
     result: *mut *mut c_void,
@@ -257,7 +257,7 @@ pub unsafe extern "C" fn napi_unwrap(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_remove_wrap(
+pub(crate) unsafe extern "C" fn napi_remove_wrap(
     env: NapiEnv,
     object: NapiValue,
     result: *mut *mut c_void,
@@ -277,7 +277,7 @@ pub unsafe extern "C" fn napi_remove_wrap(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_add_finalizer(
+pub(crate) unsafe extern "C" fn napi_add_finalizer(
     env: NapiEnv,
     object: NapiValue,
     finalize_data: *mut c_void,
@@ -322,7 +322,7 @@ pub unsafe extern "C" fn napi_add_finalizer(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_get_value_external(
+pub(crate) unsafe extern "C" fn napi_get_value_external(
     env: NapiEnv,
     value: NapiValue,
     result: *mut *mut c_void,
@@ -344,7 +344,7 @@ pub unsafe extern "C" fn napi_get_value_external(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_type_tag_object(
+pub(crate) unsafe extern "C" fn napi_type_tag_object(
     env: NapiEnv,
     value: NapiValue,
     type_tag: *const NapiTypeTag,
@@ -371,7 +371,7 @@ pub unsafe extern "C" fn napi_type_tag_object(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_check_object_type_tag(
+pub(crate) unsafe extern "C" fn napi_check_object_type_tag(
     env: NapiEnv,
     value: NapiValue,
     type_tag: *const NapiTypeTag,

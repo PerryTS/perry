@@ -135,7 +135,7 @@ extern "C" fn napi_callback_thunk(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_create_function(
+pub(crate) unsafe extern "C" fn napi_create_function(
     env: NapiEnv,
     utf8name: *const c_char,
     length: usize,
@@ -212,7 +212,7 @@ pub unsafe extern "C" fn napi_create_function(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_get_cb_info(
+pub(crate) unsafe extern "C" fn napi_get_cb_info(
     env: NapiEnv,
     info: NapiCallbackInfo,
     argc: *mut usize,
@@ -259,7 +259,7 @@ pub unsafe extern "C" fn napi_get_cb_info(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_get_new_target(
+pub(crate) unsafe extern "C" fn napi_get_new_target(
     env: NapiEnv,
     info: NapiCallbackInfo,
     result: *mut NapiValue,
@@ -275,7 +275,7 @@ pub unsafe extern "C" fn napi_get_new_target(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_call_function(
+pub(crate) unsafe extern "C" fn napi_call_function(
     env: NapiEnv,
     recv: NapiValue,
     function: NapiValue,
@@ -330,7 +330,7 @@ pub unsafe extern "C" fn napi_call_function(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_new_instance(
+pub(crate) unsafe extern "C" fn napi_new_instance(
     env: NapiEnv,
     constructor: NapiValue,
     argc: usize,

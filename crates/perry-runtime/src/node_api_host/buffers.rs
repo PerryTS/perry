@@ -161,7 +161,7 @@ unsafe fn initialize_buffer(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_create_buffer(
+pub(crate) unsafe extern "C" fn napi_create_buffer(
     env: NapiEnv,
     length: usize,
     data: *mut *mut c_void,
@@ -171,7 +171,7 @@ pub unsafe extern "C" fn napi_create_buffer(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_create_buffer_copy(
+pub(crate) unsafe extern "C" fn napi_create_buffer_copy(
     env: NapiEnv,
     length: usize,
     data: *const c_void,
@@ -196,7 +196,7 @@ pub unsafe extern "C" fn napi_create_buffer_copy(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_create_external_buffer(
+pub(crate) unsafe extern "C" fn napi_create_external_buffer(
     env: NapiEnv,
     length: usize,
     data: *mut c_void,
@@ -230,7 +230,7 @@ pub unsafe extern "C" fn napi_create_external_buffer(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_is_buffer(
+pub(crate) unsafe extern "C" fn napi_is_buffer(
     env: NapiEnv,
     value: NapiValue,
     result: *mut bool,
@@ -243,7 +243,7 @@ pub unsafe extern "C" fn napi_is_buffer(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_get_buffer_info(
+pub(crate) unsafe extern "C" fn napi_get_buffer_info(
     env: NapiEnv,
     value: NapiValue,
     data: *mut *mut c_void,
@@ -265,7 +265,7 @@ pub unsafe extern "C" fn napi_get_buffer_info(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_create_arraybuffer(
+pub(crate) unsafe extern "C" fn napi_create_arraybuffer(
     env: NapiEnv,
     byte_length: usize,
     data: *mut *mut c_void,
@@ -297,7 +297,7 @@ pub unsafe extern "C" fn napi_create_arraybuffer(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_create_external_arraybuffer(
+pub(crate) unsafe extern "C" fn napi_create_external_arraybuffer(
     env: NapiEnv,
     external_data: *mut c_void,
     byte_length: usize,
@@ -338,7 +338,7 @@ pub unsafe extern "C" fn napi_create_external_arraybuffer(
 /// non-ArrayBuffer is `napi_invalid_arg`, and an out-of-range window throws
 /// `ERR_OUT_OF_RANGE` and returns that throw's status.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn node_api_create_buffer_from_arraybuffer(
+pub(crate) unsafe extern "C" fn node_api_create_buffer_from_arraybuffer(
     env: NapiEnv,
     arraybuffer: NapiValue,
     byte_offset: usize,
@@ -378,7 +378,7 @@ pub unsafe extern "C" fn node_api_create_buffer_from_arraybuffer(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_is_arraybuffer(
+pub(crate) unsafe extern "C" fn napi_is_arraybuffer(
     env: NapiEnv,
     value: NapiValue,
     result: *mut bool,
@@ -391,7 +391,7 @@ pub unsafe extern "C" fn napi_is_arraybuffer(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_get_arraybuffer_info(
+pub(crate) unsafe extern "C" fn napi_get_arraybuffer_info(
     env: NapiEnv,
     arraybuffer: NapiValue,
     data: *mut *mut c_void,
@@ -417,7 +417,7 @@ pub unsafe extern "C" fn napi_get_arraybuffer_info(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_create_typedarray(
+pub(crate) unsafe extern "C" fn napi_create_typedarray(
     env: NapiEnv,
     kind: i32,
     length: usize,
@@ -476,7 +476,7 @@ pub unsafe extern "C" fn napi_create_typedarray(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_is_typedarray(
+pub(crate) unsafe extern "C" fn napi_is_typedarray(
     env: NapiEnv,
     value: NapiValue,
     result: *mut bool,
@@ -492,7 +492,7 @@ pub unsafe extern "C" fn napi_is_typedarray(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_get_typedarray_info(
+pub(crate) unsafe extern "C" fn napi_get_typedarray_info(
     env: NapiEnv,
     typedarray: NapiValue,
     kind: *mut NapiTypedarrayType,
@@ -548,7 +548,7 @@ pub unsafe extern "C" fn napi_get_typedarray_info(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_create_dataview(
+pub(crate) unsafe extern "C" fn napi_create_dataview(
     env: NapiEnv,
     length: usize,
     arraybuffer: NapiValue,
@@ -583,7 +583,7 @@ pub unsafe extern "C" fn napi_create_dataview(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_is_dataview(
+pub(crate) unsafe extern "C" fn napi_is_dataview(
     env: NapiEnv,
     value: NapiValue,
     result: *mut bool,
@@ -596,7 +596,7 @@ pub unsafe extern "C" fn napi_is_dataview(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_get_dataview_info(
+pub(crate) unsafe extern "C" fn napi_get_dataview_info(
     env: NapiEnv,
     dataview: NapiValue,
     byte_length: *mut usize,
@@ -628,7 +628,7 @@ pub unsafe extern "C" fn napi_get_dataview_info(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_detach_arraybuffer(
+pub(crate) unsafe extern "C" fn napi_detach_arraybuffer(
     env: NapiEnv,
     arraybuffer: NapiValue,
 ) -> NapiStatus {
@@ -652,7 +652,7 @@ pub unsafe extern "C" fn napi_detach_arraybuffer(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_is_detached_arraybuffer(
+pub(crate) unsafe extern "C" fn napi_is_detached_arraybuffer(
     env: NapiEnv,
     value: NapiValue,
     result: *mut bool,

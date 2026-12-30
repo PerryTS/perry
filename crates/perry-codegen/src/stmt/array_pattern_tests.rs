@@ -34,6 +34,11 @@ fn lowered(src: &str) -> Module {
 }
 
 fn ir_of(module: &Module, closes: bool, floor: Option<u32>) -> String {
+    ir_held(module, closes, floor, None)
+}
+
+/// `held`: unknown code may hold arrays, and whether it may hold this one.
+fn ir_held(module: &Module, closes: bool, floor: Option<u32>, held: Option<bool>) -> String {
     let mut elision = ElisionFacts {
         array_iteration_unwritten: true.into(),
         array_iterator_close_unwritten: (!closes).into(),
@@ -48,6 +53,12 @@ fn ir_of(module: &Module, closes: bool, floor: Option<u32>) -> String {
         } if name.starts_with("__iterator_record_") => Some(*id),
         _ => None,
     });
+    if let Some(held) = held {
+        elision.arrays_may_be_held = true.into();
+        if !held {
+            elision.unheld_array_locals.extend(sources.clone());
+        }
+    }
     for (source, floor) in sources.zip(floor) {
         let rep = FactsArrRep {
             elem: FactsElemRep::F64,
@@ -281,4 +292,20 @@ fn an_array_is_read_without_asking_for_an_entry() {
     let label = unread.trim_end_matches(':');
     let refused = f.lines().filter(|l| l.contains(&format!("label %{label}")));
     assert!(refused.count() >= 2, "the tag and the header refuse\n{f}");
+}
+
+/// Only a walk of an array that unknown code may hold asks the array, and it
+/// still reads the elements directly when the array answers.
+#[test]
+fn an_array_unknown_code_may_hold_answers_for_itself() {
+    let module = lowered("export function f(a: any): any { const [x, y] = a; return x + y; }\n");
+    let asks = |ir: &str| ir.lines().any(|l| l.starts_with("aprefix.born"));
+    let plain = ir_held(&module, false, None, None);
+    let own = ir_held(&module, false, None, Some(false));
+    let held = ir_held(&module, false, None, Some(true));
+    assert_eq!(plain, own);
+    assert!(!asks(&own) && asks(&held), "{held}");
+    assert!(has_arm(&held) && tests(&held) == 1, "{held}");
+    // A proven floor does not answer for an array unknown code may hold.
+    assert!(asks(&ir_held(&module, false, Some(2), Some(true))));
 }

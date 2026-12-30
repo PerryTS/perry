@@ -28,6 +28,7 @@ impl Environment {
 
     pub(super) fn install(self) {
         CURRENT.with(|current| *current.borrow_mut() = self);
+        super::env_cache::note_write();
     }
 }
 
@@ -38,6 +39,7 @@ static IMAGE: RwLock<Option<Arc<Mutex<Entries>>>> = RwLock::new(None);
 
 pub(super) fn install_image(entries: Option<Entries>) {
     *IMAGE.write().unwrap_or_else(|e| e.into_inner()) = entries.map(|e| Arc::new(Mutex::new(e)));
+    super::env_cache::note_write();
 }
 
 fn image_default() -> Environment {
@@ -91,6 +93,7 @@ pub(super) fn set(name: &str, value: &str) {
             }
         }
     }
+    super::env_cache::note_write();
 }
 
 pub(super) fn remove(name: &str) {
@@ -98,4 +101,5 @@ pub(super) fn remove(name: &str) {
         Environment::Os => unsafe { std::env::remove_var(name) },
         Environment::Private(entries) => entries.lock().unwrap().retain(|(key, _)| key != name),
     }
+    super::env_cache::note_write();
 }

@@ -24,6 +24,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
@@ -31,9 +34,10 @@ fn perry_bin() -> PathBuf {
 const SOURCE: &str =
     include_str!("../../../tests/parity/language/class/remat-global-backed-roots.ts");
 
-/// node 26.5.1 (`.node-version`) on the program above.
+/// node 26.12.1 (`.node-version`) on the program above.
 const NODE_ORACLE: &str = "\
 setup-banner-literal|setup-banner-literal|setup-banner-literal|setup-tail|x,y,label|kind,n
+3|7z 3z|10.5 6.5|10
 hello-remat-literal::0::57000::96120::429::busy::x,y,label/x,y,label/kind,n::the-end
 hello-remat-literal::5::57000::96120::429::busy::x,y,label/x,y,label/kind,n::the-end
 hello-remat-literal::10::57000::96120::429::busy::x,y,label/x,y,label/kind,n::the-end
@@ -114,6 +118,9 @@ fn global_backed_roots_survive_evacuation_when_rematerialized() {
     for key in GC_ENV_OVERRIDES {
         compile.env_remove(key);
     }
+    // The verifier and the copying minor's records are in the diagnostic
+    // collector, which a program links only when it is compiled for it.
+    compile.envs(gc_verify::COMPILE_ENV);
     let compiled = compile.output().expect("run perry compile");
     assert!(
         compiled.status.success(),
@@ -142,18 +149,15 @@ fn global_backed_roots_survive_evacuation_when_rematerialized() {
         remat_reads.join("\n")
     );
 
-    let forced: &[(&str, &str)] = &[
-        ("PERRY_GC_FORCE_EVACUATE", "1"),
-        ("PERRY_GC_VERIFY_EVACUATION", "1"),
-        ("PERRY_GC_DIAG", "1"),
-    ];
+    let mut forced = vec![("PERRY_GC_FORCE_EVACUATE", "1")];
+    forced.extend(gc_verify::RUN_ENV);
     type Arm<'a> = (String, Vec<(&'a str, &'a str)>, bool);
     let mut arms: Vec<Arm<'_>> = vec![
         ("default".into(), vec![], false),
-        ("forced-evacuation".into(), forced.to_vec(), true),
+        ("forced-evacuation".into(), forced.clone(), true),
     ];
     for mb in ["1", "2", "4"] {
-        let mut env = forced.to_vec();
+        let mut env = forced.clone();
         env.push(("PERRY_GC_SCAVENGE_NURSERY_MB", mb));
         arms.push((format!("forced-evacuation nursery={mb}MB"), env, true));
     }
@@ -184,6 +188,7 @@ fn global_backed_roots_survive_evacuation_when_rematerialized() {
              a stale address"
         );
         if *must_move {
+            gc_verify::assert_verified(&stderr, label);
             let moved = copy_minor_relocated_objects(&stderr);
             assert!(
                 moved > 0,

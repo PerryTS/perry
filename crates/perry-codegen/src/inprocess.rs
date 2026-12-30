@@ -43,6 +43,7 @@ mod optimize_emit;
 #[cfg(test)]
 mod parse_ir_text_tests;
 mod root_box;
+mod sincos_spills;
 pub(crate) mod stack_checks;
 mod tail_calls;
 mod verify_facts_copies;

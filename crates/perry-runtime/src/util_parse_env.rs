@@ -158,11 +158,10 @@ fn expand_double_newlines(s: &str) -> String {
 pub extern "C" fn js_util_parse_env(value: f64) -> f64 {
     let jsval = crate::value::JSValue::from_bits(value.to_bits());
     if !jsval.is_any_string() {
-        let message = format!(
-            "The \"content\" argument must be of type string. Received {}",
-            crate::fs::validate::describe_received(value)
+        crate::fs::validate::throw_received_type_error(
+            "The \"content\" argument must be of type string. Received ",
+            value,
         );
-        crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     }
     let content = get_string_content(value);
     let entries = parse_env(&content);

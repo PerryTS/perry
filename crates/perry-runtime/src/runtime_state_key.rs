@@ -34,7 +34,7 @@ macro_rules! runtime_state_key {
             // Process-shared storage: the primary image's (see
             // `class_image::process_shared_memo`).
             static MEMO: $crate::object::layout_probe::site_memo::ReadSiteMemo =
-                $crate::object::layout_probe::site_memo::ReadSiteMemo::EMPTY;
+                $crate::object::layout_probe::site_memo::ReadSiteMemo::empty();
             $crate::object::class_image::process_shared_memo(&MEMO)
         }
         $crate::runtime_state_key::NamedStateKey {

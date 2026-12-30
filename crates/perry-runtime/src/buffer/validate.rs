@@ -45,11 +45,10 @@ fn is_array(value: f64) -> bool {
 pub extern "C" fn js_buffer_validate_size(value: f64) -> i32 {
     let jv = JSValue::from_bits(value.to_bits());
     if !crate::fs::validate::is_numeric(jv) {
-        let msg = format!(
-            "The \"size\" argument must be of type number. Received {}",
-            crate::fs::validate::describe_received(value)
+        crate::fs::validate::throw_received_type_error(
+            "The \"size\" argument must be of type number. Received ",
+            value,
         );
-        crate::fs::validate::throw_type_error_with_code(&msg, "ERR_INVALID_ARG_TYPE");
     }
     let n = jv.as_number();
     if !(0.0..=MAX_LENGTH).contains(&n) {
@@ -85,11 +84,10 @@ pub extern "C" fn js_buffer_validate_size(value: f64) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_validate_concat_list(value: f64) -> i64 {
     if !is_array(value) {
-        let msg = format!(
-            "The \"list\" argument must be an instance of Array. Received {}",
-            crate::fs::validate::describe_received(value)
+        crate::fs::validate::throw_received_type_error(
+            "The \"list\" argument must be an instance of Array. Received ",
+            value,
         );
-        crate::fs::validate::throw_type_error_with_code(&msg, "ERR_INVALID_ARG_TYPE");
     }
     value.to_bits() as i64
 }
@@ -127,9 +125,8 @@ pub(crate) fn validate_byte_length_arg(value: f64) {
     {
         return;
     }
-    let msg = format!(
-        "The \"string\" argument must be of type string or an instance of Buffer or ArrayBuffer. Received {}",
-        crate::fs::validate::describe_received(value)
+    crate::fs::validate::throw_received_type_error(
+        "The \"string\" argument must be of type string or an instance of Buffer or ArrayBuffer. Received ",
+        value,
     );
-    crate::fs::validate::throw_type_error_with_code(&msg, "ERR_INVALID_ARG_TYPE");
 }

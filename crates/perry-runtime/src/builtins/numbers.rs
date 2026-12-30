@@ -64,10 +64,10 @@ fn parse_int_bytes(bytes: &[u8], radix: impl FnOnce() -> f64) -> f64 {
             let radix = parse_int_to_int32(radix());
 
             // Handle sign
-            let (is_negative, trimmed) = if trimmed.starts_with('-') {
-                (true, &trimmed[1..])
-            } else if trimmed.starts_with('+') {
-                (false, &trimmed[1..])
+            let (is_negative, trimmed) = if let Some(rest) = trimmed.strip_prefix('-') {
+                (true, rest)
+            } else if let Some(rest) = trimmed.strip_prefix('+') {
+                (false, rest)
             } else {
                 (false, trimmed)
             };

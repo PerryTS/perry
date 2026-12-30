@@ -57,7 +57,8 @@ fn worker_threads_message_channel_factory() -> Option<MessageChannelFactory> {
     if ptr.is_null() {
         None
     } else {
-        Some(unsafe { std::mem::transmute(ptr) })
+        // NOT-A-JS-BODY: a native Rust helper registered by another crate.
+        Some(unsafe { std::mem::transmute::<*mut (), MessageChannelFactory>(ptr) })
     }
 }
 
@@ -66,7 +67,8 @@ fn worker_threads_broadcast_channel_factory() -> Option<BroadcastChannelFactory>
     if ptr.is_null() {
         None
     } else {
-        Some(unsafe { std::mem::transmute(ptr) })
+        // NOT-A-JS-BODY: a native Rust helper registered by another crate.
+        Some(unsafe { std::mem::transmute::<*mut (), BroadcastChannelFactory>(ptr) })
     }
 }
 

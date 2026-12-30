@@ -412,50 +412,6 @@ pub(crate) fn data_ptr_mut(ta: *mut TypedArrayHeader) -> *mut u8 {
     data_ptr(ta) as *mut u8
 }
 
-/// Return the byte view for a registered typed array.
-///
-/// Native arena views do not store their bytes after `TypedArrayHeader`; this
-/// helper routes through `data_ptr`, which validates disposed native views and
-/// returns the external backing pointer.
-pub unsafe fn typed_array_bytes<'a>(ta: *const TypedArrayHeader) -> Option<&'a [u8]> {
-    let ta = typed_array_for_byte_helper(ta)? as *const TypedArrayHeader;
-    let data = data_ptr(ta);
-    let len = (crate::typedarray::element_length(ta) as usize).saturating_mul(
-        crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta)),
-    );
-    if len == 0 {
-        return Some(std::slice::from_raw_parts(
-            ptr::NonNull::<u8>::dangling().as_ptr(),
-            0,
-        ));
-    }
-    if data.is_null() {
-        return None;
-    }
-    Some(std::slice::from_raw_parts(data, len))
-}
-
-/// Return the mutable byte view for a registered typed array.
-///
-/// See [`typed_array_bytes`] for the native-view layout invariant.
-pub unsafe fn typed_array_bytes_mut<'a>(ta: *mut TypedArrayHeader) -> Option<&'a mut [u8]> {
-    let ta = typed_array_for_byte_helper(ta as *const TypedArrayHeader)?;
-    let data = data_ptr_mut(ta);
-    let len = (crate::typedarray::element_length(ta) as usize).saturating_mul(
-        crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta)),
-    );
-    if len == 0 {
-        return Some(std::slice::from_raw_parts_mut(
-            ptr::NonNull::<u8>::dangling().as_ptr(),
-            0,
-        ));
-    }
-    if data.is_null() {
-        return None;
-    }
-    Some(std::slice::from_raw_parts_mut(data, len))
-}
-
 pub fn typed_array_to_array_buffer(
     ta: *const TypedArrayHeader,
 ) -> *mut crate::buffer::BufferHeader {
@@ -674,12 +630,9 @@ pub(crate) fn to_uint8_clamp(value: f64) -> u8 {
     } else {
         let f = value.floor();
         let frac = value - f;
-        let rounded = if frac > 0.5 {
-            f + 1.0
-        } else if frac < 0.5 {
+        // Half rounds to even.
+        let rounded = if frac < 0.5 || (frac == 0.5 && f % 2.0 == 0.0) {
             f
-        } else if f % 2.0 == 0.0 {
-            f // round half to even
         } else {
             f + 1.0
         };

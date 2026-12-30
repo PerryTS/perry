@@ -24,7 +24,7 @@ fn throw_object_assign_nullish_target() -> ! {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_object_assign_validate_target(target_f64: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_object_assign_validate_target(target_f64: f64) -> f64 {
     let target = JSValue::from_bits(target_f64.to_bits());
     if target.is_undefined() || target.is_null() {
         throw_object_assign_nullish_target();
@@ -360,25 +360,19 @@ unsafe fn plain_bag_keys(source: f64) -> Option<(*mut crate::array::ArrayHeader,
 /// pass, so falling back cannot observe a partially copied target.
 ///
 /// `None` refuses. The answer has a bit for each of the first 64 source keys
-/// that the target holds.
+/// that the target holds in its layout. For a target with an overflow table
+/// with entries every bit is set: each key takes the general store, which
+/// asks the table as it is at that store.
 unsafe fn positional_assign_target_is_safe(
     target: *mut ObjectHeader,
     target_is_array: bool,
     plan: PositionalPlan,
 ) -> Option<u64> {
-    // A table with an entry decides by itself. An object that keeps index keys
-    // as elements is `OrdinaryIndexed`, which the check of the kind below
-    // refuses. In any other target the layout names every key.
-    let table = super::overflow::table(target);
-    if target_is_array || !table.is_null() && (*table).length != 0 {
+    if target_is_array {
         return None;
     }
-    let Some(header) = crate::value::addr_class::try_read_gc_header(target as usize) else {
-        return None;
-    };
-    let Some(target_shape) = super::shapes::object_shape_descriptor(target) else {
-        return None;
-    };
+    let header = crate::value::addr_class::try_read_gc_header(target as usize)?;
+    let target_shape = super::shapes::object_shape_descriptor(target)?;
     const BLOCKING: u16 = crate::gc::OBJ_FLAG_FROZEN
         | crate::gc::OBJ_FLAG_SEALED
         | crate::gc::OBJ_FLAG_NO_EXTEND
@@ -403,18 +397,20 @@ unsafe fn positional_assign_target_is_safe(
     let prototype_count = if default_chain {
         0
     } else {
-        let Some(count) = positional_prototype_shape_keys(target as usize, &mut prototype_keys)
-        else {
-            return None;
-        };
-        count
+        positional_prototype_shape_keys(target as usize, &mut prototype_keys)?
     };
+    // A table with an entry lists every own key, those in a slot of the layout
+    // too. An object that keeps index keys as elements is `OrdinaryIndexed`,
+    // which the check of the kind above refused. In any other target the
+    // layout names every key.
+    let table = super::overflow::table(target);
+    let in_table = !table.is_null() && (*table).length != 0;
     // A key a layout lists ahead of its first store is absent while its slot
     // holds the hole. Without a present key no source key is looked up here.
     let target_keys = super::object_keys(target);
     let view = super::key_view::KeyView::with_keys(target, target_keys);
     let holds_keys = table.is_null() && (0..target_keys.count()).any(|at| view.present(at));
-    let mut held = 0u64;
+    let mut held = if in_table { u64::MAX } else { 0 };
     for i in 0..key_count {
         let key = crate::object::ObjectKeys::new(source_keys, key_count as u32).get(i as u32);
         if !key.is_any_string() {
@@ -422,16 +418,14 @@ unsafe fn positional_assign_target_is_safe(
         }
         let intercepted =
             || default_chain && crate::proto_key_guard::key_is_proto(f64::from_bits(key.bits()));
-        if !holds_keys && prototype_count == 0 {
+        if !holds_keys && !in_table && prototype_count == 0 {
             if intercepted() {
                 return None;
             }
             continue;
         }
         let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-        let Some(key_bytes) = crate::string::js_string_key_bytes(key, &mut sso) else {
-            return None;
-        };
+        let key_bytes = crate::string::js_string_key_bytes(key, &mut sso)?;
 
         if holds_keys
             && let Some(pos) =
@@ -444,6 +438,13 @@ unsafe fn positional_assign_target_is_safe(
             }
             if i < 64 {
                 held |= 1 << i;
+            }
+            continue;
+        }
+        if in_table && let Some(at) = super::overflow::find_key(table, key.bits(), key_bytes) {
+            let entry = *super::overflow::attrs_at(table, at) as u8;
+            if !super::key_attrs::entry_is_plain_writable_data(entry) {
+                return None;
             }
             continue;
         }
@@ -482,9 +483,7 @@ unsafe fn positional_prototype_shape_keys(
         let Some(addr) = proto else {
             return Some(depth);
         };
-        let Some(header) = crate::value::addr_class::try_read_gc_header(addr) else {
-            return None;
-        };
+        let header = crate::value::addr_class::try_read_gc_header(addr)?;
         // A hop with an overflow holds keys and attributes its layout does
         // not list (object model step 4): no positional proof.
         if crate::gc_type_is_not_object!(header.obj_type)
@@ -495,9 +494,7 @@ unsafe fn positional_prototype_shape_keys(
             return None;
         }
         let obj = addr as *const ObjectHeader;
-        let Some(shape) = super::shapes::object_shape_descriptor(obj) else {
-            return None;
-        };
+        let shape = super::shapes::object_shape_descriptor(obj)?;
         // Only store-admissible ordinary shapes own the whole string-keyed
         // answer. The intrinsic Object.prototype is deliberately unmarked,
         // but its reflected accessors/data attributes still live in its
@@ -1020,7 +1017,7 @@ unsafe fn object_assign_to_handle(target_f64: f64, source_f64: f64) -> f64 {
 /// are skipped except string primitives, which expose enumerable index
 /// properties (`Object.assign({}, "ab") -> {0:"a",1:"b"}`).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_object_assign_one(target_f64: f64, source_f64: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_object_assign_one(target_f64: f64, source_f64: f64) -> f64 {
     #[cfg(perry_contract_checks)]
     let _writer = crate::contracts::RuntimeWriter::enter("Object.assign");
     if crate::builtin_write_guard::guards(target_f64) {
@@ -1043,7 +1040,10 @@ pub unsafe extern "C" fn js_object_assign_one(target_f64: f64, source_f64: f64) 
 /// (`Object.assign(Buffer, { from: f })`): the built-in-member guard does not
 /// apply (`builtin_write_guard`).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_object_assign_one_named(target_f64: f64, source_f64: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_object_assign_one_named(
+    target_f64: f64,
+    source_f64: f64,
+) -> f64 {
     #[cfg(perry_contract_checks)]
     let _writer = crate::contracts::RuntimeWriter::enter("Object.assign");
     object_assign_one(target_f64, source_f64, false)
@@ -1058,7 +1058,7 @@ pub unsafe extern "C" fn js_object_assign_one_named(target_f64: f64, source_f64:
 /// object) gets the empty literal's own width. The copy is the unchanged
 /// `Object.assign` of one source.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_object_assign_fresh(source_f64: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_object_assign_fresh(source_f64: f64) -> f64 {
     // With nothing in the way of a store, the copy is the copy of a spread.
     if !super::descriptor_state::object_proto_may_intercept_any()
         && super::spread::assigns_as_spread(source_f64)
@@ -1082,7 +1082,7 @@ pub unsafe extern "C" fn js_object_assign_fresh(source_f64: f64) -> f64 {
 /// (`CreateDataPropertyOrThrow`), never assigned: an `Object.prototype`
 /// accessor or read-only property of the same name neither runs nor rejects.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_object_literal_spread(target_f64: f64, source_f64: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_object_literal_spread(target_f64: f64, source_f64: f64) -> f64 {
     object_assign_one(target_f64, source_f64, true)
 }
 
@@ -1682,6 +1682,12 @@ pub(super) unsafe fn own_enumerable_value_by_name(
     ))
 }
 
+/// How the target takes a copied key.
+struct CopyTarget {
+    define: bool,
+    target_is_array: bool,
+}
+
 /// One own string key `i` of an ordinary-object spread/assign source:
 /// CopyDataProperties (ECMA-262 7.3.25) step 4 for that key.
 ///
@@ -1695,8 +1701,10 @@ pub(super) unsafe fn own_enumerable_value_by_name(
 /// The handles root a live target, source and source keys array.
 #[inline(always)]
 unsafe fn copy_string_key<const RECHECK: bool>(
-    define: bool,
-    target_is_array: bool,
+    CopyTarget {
+        define,
+        target_is_array,
+    }: CopyTarget,
     tgt_h: &crate::gc::RuntimeHandle<'_>,
     src_h: &crate::gc::RuntimeHandle<'_>,
     keys_h: &crate::gc::RuntimeHandle<'_>,
@@ -1824,8 +1832,10 @@ unsafe fn copy_string_keys(
         // deleted. From the first accessor key on, each is re-checked.
         getter_ran = getter_ran
             || copy_string_key::<false>(
-                define,
-                target_is_array,
+                CopyTarget {
+                    define,
+                    target_is_array,
+                },
                 tgt_h,
                 src_h,
                 keys_h,
@@ -1835,8 +1845,10 @@ unsafe fn copy_string_keys(
             );
         if getter_ran {
             copy_string_key::<true>(
-                define,
-                target_is_array,
+                CopyTarget {
+                    define,
+                    target_is_array,
+                },
                 tgt_h,
                 src_h,
                 keys_h,
@@ -1848,6 +1860,10 @@ unsafe fn copy_string_keys(
     }
     getter_ran
 }
+
+#[cfg(test)]
+#[path = "assign_table_tests.rs"]
+mod table_tests;
 
 #[cfg(test)]
 mod handle_tests {

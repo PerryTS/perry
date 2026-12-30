@@ -12,14 +12,8 @@ use crate::types::I64;
 /// The descriptor keeps operand loads on the shared cold miss, so every
 /// evaluation emits only the descriptor address and the shared call.
 fn emit_regexp_site(ctx: &mut FnCtx<'_>, pattern_global: &str, flags_global: &str) -> String {
-    let site_id = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
-    let prefix = ctx.strings.module_prefix();
-    let slot_name = if prefix.is_empty() {
-        format!("perry_regexp_site_{site_id}")
-    } else {
-        format!("perry_regexp_site_{prefix}__{site_id}")
-    };
+    let site_id = ctx.next_site();
+    let slot_name = ctx.site_global("perry_regexp_site_", site_id);
     ctx.typed_parse_rodata.push(format!(
         "@{slot_name} = private global {{ ptr, ptr, i64, i64 }} {{ ptr {pattern_global}, ptr {flags_global}, i64 0, i64 0 }}"
     ));

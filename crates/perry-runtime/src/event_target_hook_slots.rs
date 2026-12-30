@@ -161,6 +161,8 @@ pub(crate) extern "C" fn js_event_subclass_init(
 static JS_EVENT_TARGET_ADD_EVENT_LISTENER: Hook<
     unsafe extern "C" fn(*mut ObjectHeader, *const StringHeader, i64) -> (),
 > = Hook::empty();
+/// # Safety
+/// `target` and `event_name_ptr` must be live, and `callback_ptr` a live closure or object.
 pub unsafe extern "C" fn js_event_target_add_event_listener(
     target: *mut ObjectHeader,
     event_name_ptr: *const StringHeader,
@@ -175,6 +177,8 @@ pub unsafe extern "C" fn js_event_target_add_event_listener(
 static JS_EVENT_TARGET_GET_EVENT_LISTENERS: Hook<
     unsafe extern "C" fn(*mut ObjectHeader, *const StringHeader) -> *mut ArrayHeader,
 > = Hook::empty();
+/// # Safety
+/// `target` and `event_name_ptr` must be null or live.
 pub unsafe extern "C" fn js_event_target_get_event_listeners(
     target: *mut ObjectHeader,
     event_name_ptr: *const StringHeader,
@@ -187,6 +191,8 @@ pub unsafe extern "C" fn js_event_target_get_event_listeners(
 }
 static JS_EVENT_TARGET_GET_MAX_LISTENERS: Hook<unsafe extern "C" fn(*mut ObjectHeader) -> f64> =
     Hook::empty();
+/// # Safety
+/// `target` must be null or live.
 pub unsafe extern "C" fn js_event_target_get_max_listeners(target: *mut ObjectHeader) -> f64 {
     JS_EVENT_TARGET_GET_MAX_LISTENERS.get().map_or_else(
         || f64::from_bits(crate::value::TAG_UNDEFINED),
@@ -195,6 +201,8 @@ pub unsafe extern "C" fn js_event_target_get_max_listeners(target: *mut ObjectHe
 }
 static JS_EVENT_TARGET_IS_EVENT_TARGET: Hook<unsafe extern "C" fn(*const ObjectHeader) -> i32> =
     Hook::empty();
+/// # Safety
+/// `target` must be null or a live object.
 pub unsafe extern "C" fn js_event_target_is_event_target(target: *const ObjectHeader) -> i32 {
     JS_EVENT_TARGET_IS_EVENT_TARGET
         .get()
@@ -207,6 +215,8 @@ pub fn initialize_target(target: *mut ObjectHeader, signal: bool) {
     }
 }
 static DISPATCH_EVENT: Hook<unsafe extern "C" fn(*mut ObjectHeader, f64) -> f64> = Hook::empty();
+/// # Safety
+/// `event` must be a live JavaScript value, and `target` must be null or live.
 pub unsafe fn dispatch_event(target: *mut ObjectHeader, event: f64) -> f64 {
     DISPATCH_EVENT.get().map_or_else(
         || f64::from_bits(crate::value::TAG_TRUE),
@@ -222,6 +232,8 @@ pub(crate) extern "C" fn js_event_target_new() -> *mut ObjectHeader {
 static JS_EVENT_TARGET_REMOVE_EVENT_LISTENER: Hook<
     unsafe extern "C" fn(*mut ObjectHeader, *const StringHeader, i64) -> (),
 > = Hook::empty();
+/// # Safety
+/// `target` and `event_name_ptr` must be live, and `callback_ptr` a live closure or object.
 pub unsafe extern "C" fn js_event_target_remove_event_listener(
     target: *mut ObjectHeader,
     event_name_ptr: *const StringHeader,
@@ -236,6 +248,8 @@ pub unsafe extern "C" fn js_event_target_remove_event_listener(
 static JS_EVENT_TARGET_SET_MAX_LISTENERS: Hook<
     unsafe extern "C" fn(*mut ObjectHeader, f64) -> i32,
 > = Hook::empty();
+/// # Safety
+/// `n` must be a live JavaScript value, and `target` must be null or live.
 pub unsafe extern "C" fn js_event_target_set_max_listeners(
     target: *mut ObjectHeader,
     n: f64,
@@ -426,8 +440,8 @@ pub fn remove_all_listeners(target: *mut ObjectHeader, type_value: f64) {
         run(target, type_value);
     }
 }
-static HYBRID_DISPATCH: Hook<fn(*mut ObjectHeader, f64, f64, &dyn Fn() -> f64) -> bool> =
-    Hook::empty();
+type HybridDispatchFn = fn(*mut ObjectHeader, f64, f64, &dyn Fn() -> f64) -> bool;
+static HYBRID_DISPATCH: Hook<HybridDispatchFn> = Hook::empty();
 /// Node's kHybridDispatch: node-style listeners get `node_value`, the others
 /// the event `make_event` builds (only when one of them is registered).
 pub fn hybrid_dispatch(

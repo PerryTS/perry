@@ -317,11 +317,16 @@ pub(super) fn compile_module_entry(
         // tail of `main` (when `cross_module.namespace_entries` is
         // non-empty) is what makes the entry observable through the
         // dynamic-import namespace; the stub does no work.
+        // The target of an `import()` defines its `__ns_populate` with the
+        // body and builds the namespace ahead of the dependencies.
         if !entry_in_init && !browser_eval {
-            for stub_name in [
-                format!("{module_prefix}__init"),
-                format!("{module_prefix}__ns_populate"),
-            ] {
+            let mut stubs = vec![format!("{module_prefix}__init")];
+            if ns_populate::before_evaluation(cross_module) {
+                ns_populate::declare_guard(llmod, module_prefix);
+            } else {
+                stubs.push(format!("{module_prefix}__ns_populate"));
+            }
+            for stub_name in stubs {
                 let stub = llmod.define_function(&stub_name, VOID, vec![]);
                 let _ = stub.create_block("entry");
                 stub.block_mut(0).unwrap().ret_void();
@@ -376,7 +381,7 @@ pub(super) fn compile_module_entry(
         // root registration), and run top-level statements. Without this,
         // module-level Maps/Arrays would never be registered as GC roots
         // and the first GC cycle after connect() would free them (issue #54).
-        let ic_base = llmod.ic_counter;
+        let birth_table_base = llmod.birth_table_counter;
         let buffer_alias_scopes = llmod.buffer_alias_scope_allocator();
         // Declare `perry_geisterhand_start` BEFORE `main` is created — once
         // `main` holds a mutable borrow on `llmod`, no further
@@ -820,6 +825,10 @@ pub(super) fn compile_module_entry(
             if !crate::expr::proto_key_guard::allowed() {
                 blk.call_void("js_proto_key_guard_arm", &[]);
             }
+            // The native libraries linked in can write the environment.
+            if !cross_module.ffi_signatures.is_empty() {
+                blk.call_void("js_process_note_foreign_code", &[]);
+            }
             if crate::function::program_growing_strings_off() {
                 blk.call_void("js_growing_strings_off", &[]);
             }
@@ -1036,6 +1045,10 @@ pub(super) fn compile_module_entry(
                 let prepare_addr =
                     format!("ptrtoint (ptr @__perry_prepare_literals_{} to i64)", prefix);
                 blk.call_void("js_run_module_init_catching", &[(I64, &prepare_addr)]);
+            }
+            if !entry_in_init && ns_populate::before_evaluation(cross_module) {
+                let build = ns_populate::builder(hir, cross_module, module_prefix);
+                blk.call_void(&build.expect("a namespace built ahead has a builder"), &[]);
             }
             // Image run: the baseline is taken after the runtime prelude and the
             // eager literal pools (strings, function info, ordinary-object shape
@@ -1297,7 +1310,7 @@ pub(super) fn compile_module_entry(
             import_function_node_submodule: &cross_module.import_function_node_submodule,
             namespace_node_submodules: &cross_module.namespace_node_submodules,
             namespace_v8_specifiers: &cross_module.namespace_v8_specifiers,
-            closure_captures: HashMap::new(),
+            closure_captures: Default::default(),
             current_closure_ptr: None,
             current_closure_slot: None,
             step_cells: None,
@@ -1337,7 +1350,7 @@ pub(super) fn compile_module_entry(
             non_escaping_import: None,
             closure_rest_params,
             local_closure_func_ids: HashMap::new(),
-            guard_free_closure_bindings: std::collections::HashSet::new(),
+            immutable_closure_bindings: None,
             local_closure_param_counts: HashMap::new(),
             resolved_plain_callback_targets: HashMap::new(),
             entry_callee_slots: HashMap::new(),
@@ -1562,7 +1575,7 @@ pub(super) fn compile_module_entry(
             typed_string_closures: &cross_module.typed_string_closures,
             typed_closure_capture_reps: &cross_module.typed_closure_capture_reps,
             was_unrolled: hir.init_was_unrolled,
-            ic_site_counter: ic_base,
+            birth_table_counter: birth_table_base,
             ic_globals: Vec::new(),
             born_let: None,
             typed_parse_rodata: Vec::new(),
@@ -1702,7 +1715,19 @@ pub(super) fn compile_module_entry(
             // enumerates it (trails' activesupport does this through
             // `include()`). Populating at the tail left that read seeing the
             // global's initial NaN-boxed `undefined`.
+            let built_ahead = ns_populate::before_evaluation(cross_module);
+            if built_ahead {
+                ns_populate::define(
+                    &mut ctx,
+                    hir,
+                    cross_module,
+                    namespace_key_globals,
+                    module_prefix,
+                    permanent_image,
+                );
+            }
             let self_namespace_populated = cross_module.namespace_self_import
+                && !built_ahead
                 && (!cross_module.namespace_entries.is_empty()
                     || cross_module.is_dynamic_import_target)
                 && !ctx.block().is_terminated();
@@ -1739,6 +1764,7 @@ pub(super) fn compile_module_entry(
             // → an empty NaN-boxed object → stored into `@__perry_ns_<prefix>`,
             // satisfying the consumer-side extern reference.
             if !self_namespace_populated
+                && !built_ahead
                 && (!cross_module.namespace_entries.is_empty()
                     || cross_module.is_dynamic_import_target)
                 && !ctx.block().is_terminated()
@@ -1957,13 +1983,13 @@ pub(super) fn compile_module_entry(
         }
         let ic_globals = std::mem::take(&mut ctx.ic_globals);
         let typed_parse_rodata = std::mem::take(&mut ctx.typed_parse_rodata);
-        let ic_end = ctx.ic_site_counter;
+        let birth_table_end = ctx.birth_table_counter;
         let pending = std::mem::take(&mut ctx.pending_declares);
         let helpers = std::mem::take(&mut ctx.pending_helpers);
         let buffer_alias_scopes = std::mem::take(&mut ctx.buffer_alias_scopes);
         let native_rep_records = std::mem::take(&mut ctx.native_rep_records);
         drop(ctx);
-        llmod.ic_counter = ic_end;
+        llmod.birth_table_counter = birth_table_end;
         llmod.commit_buffer_alias_scopes(buffer_alias_scopes);
         llmod.publish_native_rep_records(native_rep_records);
         for helper in helpers {

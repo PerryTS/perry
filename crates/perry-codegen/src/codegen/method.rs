@@ -3,6 +3,9 @@
 
 use crate::codegen::function::FnTables;
 use crate::codegen::method_trampolines::GuardedReceiver;
+use crate::codegen::param_registers::{
+    array_handle_register, param_position, param_register, raw_index_register,
+};
 use crate::collectors::hir_facts::RegionFactInputs;
 use std::collections::{HashMap, HashSet};
 
@@ -43,7 +46,7 @@ pub(super) use typed::{
 struct LoweredFnArtifacts {
     ic_globals: Vec<String>,
     typed_parse_rodata: Vec<String>,
-    ic_end: u32,
+    birth_table_end: u32,
     pending_helpers: Vec<crate::function::LlFunction>,
     pending_declares: Vec<(String, LlvmType, Vec<LlvmType>)>,
     buffer_alias_scopes: crate::module::BufferAliasScopes,
@@ -56,7 +59,7 @@ fn take_lowered_fn_artifacts(ctx: &mut FnCtx<'_>) -> LoweredFnArtifacts {
     LoweredFnArtifacts {
         ic_globals: std::mem::take(&mut ctx.ic_globals),
         typed_parse_rodata: std::mem::take(&mut ctx.typed_parse_rodata),
-        ic_end: ctx.ic_site_counter,
+        birth_table_end: ctx.birth_table_counter,
         pending_helpers: std::mem::take(&mut ctx.pending_helpers),
         pending_declares: std::mem::take(&mut ctx.pending_declares),
         buffer_alias_scopes: std::mem::take(&mut ctx.buffer_alias_scopes),
@@ -68,7 +71,7 @@ fn take_lowered_fn_artifacts(ctx: &mut FnCtx<'_>) -> LoweredFnArtifacts {
 /// Every exit after body lowering must go through this path: the function IR
 /// already references these names.
 fn publish_lowered_fn_artifacts(llmod: &mut LlModule, artifacts: LoweredFnArtifacts) {
-    llmod.ic_counter = artifacts.ic_end;
+    llmod.birth_table_counter = artifacts.birth_table_end;
     llmod.commit_buffer_alias_scopes(artifacts.buffer_alias_scopes);
     llmod.publish_native_rep_records(artifacts.native_rep_records);
     for helper in artifacts.pending_helpers {
@@ -335,18 +338,19 @@ pub(super) fn compile_method(
         params.push((I64, "%generator_owner".into()));
     }
     params.push((DOUBLE, "%this_arg".to_string()));
-    for p in &method.params {
+    for (position, p) in method.params.iter().enumerate() {
         if raw_index_param_ids.contains(&p.id) {
-            params.push((I32, super::index_entry::raw_param_name(p.id)));
+            params.push((I32, raw_index_register(position)));
         } else {
-            params.push((DOUBLE, format!("%arg{}", p.id)));
+            params.push((DOUBLE, param_register(position)));
         }
     }
     for id in &fast_array_param_ids {
-        params.push((I64, format!("%fast_array_handle{id}")));
+        let position = param_position(&method.params, *id);
+        params.push((I64, array_handle_register(position)));
     }
 
-    let ic_base = llmod.ic_counter;
+    let birth_table_base = llmod.birth_table_counter;
     let buffer_alias_scopes = llmod.buffer_alias_scope_allocator();
     let lowered_function_index = llmod.function_count();
     let llvm_name = if raw_index_entry {
@@ -522,14 +526,14 @@ pub(super) fn compile_method(
             );
         }
         let mut map = HashMap::new();
-        for p in &method.params {
+        for (position, p) in method.params.iter().enumerate() {
             let raw_index = raw_index_param_ids.contains(&p.id);
             let arg_name = if raw_index {
                 // The double view of the raw index: the same Number, in its
                 // canonical (plain double) encoding.
-                blk.sitofp(I32, &super::index_entry::raw_param_name(p.id), DOUBLE)
+                blk.sitofp(I32, &raw_index_register(position), DOUBLE)
             } else {
-                format!("%arg{}", p.id)
+                param_register(position)
             };
             let number =
                 facts_number_params.contains(&p.id) || facts_number_written_params.contains(&p.id);
@@ -555,7 +559,7 @@ pub(super) fn compile_method(
                 // passes an exact int32 double, which the shared
                 // already-guarded conversion reads with one `fptosi`.
                 let raw_i32 = if raw_index {
-                    super::index_entry::raw_param_name(p.id)
+                    raw_index_register(position)
                 } else {
                     super::typed_abi::emit_typed_i32_raw_assuming_guarded(blk, &arg_name)
                 };
@@ -838,7 +842,7 @@ pub(super) fn compile_method(
         import_function_node_submodule: &cross_module.import_function_node_submodule,
         namespace_node_submodules: &cross_module.namespace_node_submodules,
         namespace_v8_specifiers: &cross_module.namespace_v8_specifiers,
-        closure_captures: HashMap::new(),
+        closure_captures: Default::default(),
         current_closure_ptr: generator_owner.then(|| "%generator_owner".into()),
         current_closure_slot,
         step_cells: None,
@@ -874,7 +878,7 @@ pub(super) fn compile_method(
         non_escaping_import: None,
         closure_rest_params,
         local_closure_func_ids: HashMap::new(),
-        guard_free_closure_bindings: std::collections::HashSet::new(),
+        immutable_closure_bindings: None,
         local_closure_param_counts: HashMap::new(),
         resolved_plain_callback_targets: HashMap::new(),
         entry_callee_slots: HashMap::new(),
@@ -1084,7 +1088,10 @@ pub(super) fn compile_method(
         trusted_array_param_handles: fast_array_param_ids
             .iter()
             .copied()
-            .map(|id| (id, format!("%fast_array_handle{id}")))
+            .map(|id| {
+                let position = param_position(&method.params, id);
+                (id, array_handle_register(position))
+            })
             .collect(),
         versioned_indexed_loop_facts: Vec::new(),
         stable_packed_loop_facts: Vec::new(),
@@ -1114,7 +1121,7 @@ pub(super) fn compile_method(
         typed_string_closures: &cross_module.typed_string_closures,
         typed_closure_capture_reps: &cross_module.typed_closure_capture_reps,
         was_unrolled: method.was_unrolled,
-        ic_site_counter: ic_base,
+        birth_table_counter: birth_table_base,
         ic_globals: Vec::new(),
         born_let: None,
         typed_parse_rodata: Vec::new(),
@@ -2120,7 +2127,7 @@ mod tests {
     #[test]
     fn lowered_function_artifacts_are_published_as_one_unit() {
         let mut llmod = LlModule::new(crate::codegen::default_target_triple());
-        llmod.ic_counter = 3;
+        llmod.birth_table_counter = 3;
         let mut scopes = llmod.buffer_alias_scope_allocator();
         let first = scopes.allocate();
         let second = scopes.allocate();
@@ -2133,7 +2140,7 @@ mod tests {
                 typed_parse_rodata: vec![
                     "@issue_9890_rodata = private constant i64 9890".to_string(),
                 ],
-                ic_end: 11,
+                birth_table_end: 11,
                 pending_helpers: vec![],
                 pending_declares: vec![("js_issue_9890".to_string(), DOUBLE, vec![I64])],
                 buffer_alias_scopes: scopes,
@@ -2141,7 +2148,7 @@ mod tests {
             },
         );
 
-        assert_eq!(llmod.ic_counter, 11);
+        assert_eq!(llmod.birth_table_counter, 11);
         assert_eq!(llmod.buffer_alias_scopes(), &[first, second]);
         assert_eq!(llmod.allocate_metadata_id(), second + 3);
         let ir = llmod.to_ir();

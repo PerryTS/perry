@@ -7,6 +7,7 @@
 use super::*;
 use crate::codegen_abi::{LayoutWord, ShapeId};
 use crate::object::shapes::{is_layout_word, object_shape_stamp, shape_descriptor_for_word};
+use crate::object::static_shapes::ConstFnEntries;
 
 const NAMES: [&str; 2] = ["lt4w_left", "lt4w_right"];
 const REQUESTED: u32 = crate::object::static_shapes::fixtures::fixture_word(0x4567);
@@ -146,8 +147,10 @@ fn seed_constfn_here() -> (u32, u64) {
         1,
         1,
         with_slot_rep(0, 0, REP_SPECIAL),
-        entries.as_ptr(),
-        1,
+        ConstFnEntries {
+            entries: entries.as_ptr(),
+            entry_count: 1,
+        },
     );
     let record =
         shape_descriptor_for_word(LayoutWord(id)).expect("agent-local ConstFn seed record");

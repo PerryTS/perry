@@ -734,6 +734,7 @@ pub extern "C" fn perry_plugin_off(api_handle: i64, event: f64, handler: f64) ->
 pub extern "C" fn perry_plugin_load(path_val: f64) -> i64 {
     let path_str = unsafe { extract_string(path_val) };
 
+    crate::process::note_foreign_code();
     let handle = match unsafe { open_library(&path_str) } {
         Some(h) => h,
         None => {

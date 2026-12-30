@@ -183,24 +183,30 @@ fn cp_exec_launch(
     let kinds = [CpStdio::Pipe, CpStdio::Pipe, CpStdio::Pipe];
     let launch = cp_apply_live_stdio(&mut command, &kinds)
         .map_err(|error| (error, Vec::new()))
-        .and_then(|pipes| match command.spawn() {
-            Ok(child) => Ok((child, pipes)),
-            Err(error) => Err((error, pipes)),
-        });
+        .and_then(
+            |pipes| match super::super::default_signals::spawn(&mut command) {
+                Ok(child) => Ok((child, pipes)),
+                Err(error) => Err((error, pipes)),
+            },
+        );
     match launch {
         Ok((child, parents)) => {
             let sockets = cp_attach_pipe_sockets(&scope, cp.get_nanbox_f64(), &kinds, parents);
             let handle = cp_register_live_child(
-                cp.get_nanbox_f64(),
-                sockets.slot(1),
-                sockets.slot(2),
-                sockets.slot(0),
+                ChildObjects {
+                    cp: cp.get_nanbox_f64(),
+                    stdout_obj: sockets.slot(1),
+                    stderr_obj: sockets.slot(2),
+                    stdin_obj: sockets.slot(0),
+                },
                 sockets.readable.len() as u32,
                 child,
                 None,
                 false,
-                None,
-                kill_signal,
+                KillAfter {
+                    timeout: None,
+                    kill_signal,
+                },
             );
             // The reactor only runs on a later pump, so the pending callback is
             // in place before any event of this child is handled.
@@ -282,7 +288,7 @@ fn cp_exec_launch(
     #[cfg(not(windows))]
     let launch =
         crate::agent_state::spawn::refuse_unclaimed_self(&command.get_program().to_string_lossy())
-            .and_then(|()| command.spawn());
+            .and_then(|()| super::super::default_signals::spawn(&mut command));
     #[cfg(windows)]
     let launch = super::super::windows_child::spawn(
         &mut command,

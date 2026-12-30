@@ -43,6 +43,8 @@ static FAMILY: NativePayloadFamily = NativePayloadFamily {
 /// An unclaimed sink slot (the id-route tests hold 3).
 const ROUTE: u8 = 14;
 
+type AttemptListener = fn(OwnerLink, &NetCompletion);
+
 #[derive(Clone, Debug)]
 struct Event {
     kind: i32,
@@ -67,7 +69,7 @@ thread_local! {
     static CHILD: Cell<usize> = const { Cell::new(0) };
     static PUMPS: Cell<usize> = const { Cell::new(0) };
     /// Run inside the sink on each `NET_ATTEMPT`, as a binding's listener would.
-    static ON_ATTEMPT: Cell<Option<fn(OwnerLink, &NetCompletion)>> = const { Cell::new(None) };
+    static ON_ATTEMPT: Cell<Option<AttemptListener>> = const { Cell::new(None) };
     /// Run inside the sink on each `NET_DATA`, as a binding's data path would.
     static ON_DATA: Cell<Option<fn(OwnerLink)>> = const { Cell::new(None) };
     /// When set, the sink queues a nextTick per `Closed` that logs [`TICK`].
@@ -1952,16 +1954,15 @@ fn a_head_and_its_body_arrive_as_one_write() {
     let pattern = |len: usize, step: usize| -> Vec<u8> {
         (0..len).map(|i| (i * step + (i >> 8)) as u8).collect()
     };
-    let mut writes = 0;
     // The last two are larger than any socket buffer: one stops in the body,
     // the other in the head.
-    for (head, body) in [
+    for (writes, (head, body)) in (1..).zip([
         (5, 0),
         (0, 5),
         (200, 81_000),
         (200, 16 << 20),
         (16 << 20, 200),
-    ] {
+    ]) {
         let (mut head, mut body) = (pattern(head, 3), pattern(body, 7));
         let want = [&head[..], &body[..]].concat();
         let queued =
@@ -1981,7 +1982,6 @@ fn a_head_and_its_body_arrive_as_one_write() {
             assert!(got == want, "{} bytes arrived changed", want.len());
             peer
         });
-        writes += 1;
         assert!(pump_until(|| {
             crate::promise::js_promise_run_microtasks();
             count(crate::turnloop_net::NET_WROTE, child) == writes

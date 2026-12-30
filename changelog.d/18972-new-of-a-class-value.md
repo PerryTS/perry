@@ -1,0 +1,1 @@
+`new K(…)` where `K` is a value goes straight to the constructor once its site has resolved the class: 34 to 41 % fewer instructions for a class with its own constructor. A rest parameter, `arguments` and an implicit derived constructor keep the general road.

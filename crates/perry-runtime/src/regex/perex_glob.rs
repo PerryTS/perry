@@ -88,9 +88,11 @@ impl<'s> GlobProgram<'s> {
             subject,
             0,
             CaptureMode::Full,
-            budget,
-            memory,
-            quantum,
+            crate::regex::perex_runtime::SearchLimits {
+                budget,
+                memory,
+                quantum,
+            },
             poll,
         )
         .map(|found| found.is_some())

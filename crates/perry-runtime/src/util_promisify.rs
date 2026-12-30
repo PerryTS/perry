@@ -82,11 +82,10 @@ fn validate_original_function(fn_value: f64) {
     if is_callable_closure(fn_value) {
         return;
     }
-    let message = format!(
-        "The \"original\" argument must be of type function. Received {}",
-        crate::fs::validate::describe_received(fn_value)
+    crate::fs::validate::throw_received_type_error(
+        "The \"original\" argument must be of type function. Received ",
+        fn_value,
     );
-    crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
 }
 
 fn throw_plain_type_error(message: &str) -> ! {
@@ -780,9 +779,7 @@ fn callable_then_field(value: f64) -> Option<f64> {
     // memory, SIGSEGV on Linux (masked on macOS by its ~2 TB heap floor).
     // `try_read_gc_header` classifies by band first and only then reads the
     // header.
-    let Some(gc_header) = (unsafe { crate::value::addr_class::try_read_gc_header(addr) }) else {
-        return None;
-    };
+    let gc_header = (unsafe { crate::value::addr_class::try_read_gc_header(addr) })?;
     if crate::gc_type_is_not_object!(gc_header.obj_type) {
         return None;
     }

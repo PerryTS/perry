@@ -1,9 +1,7 @@
 use super::*;
 
 pub(super) fn mock_option_times(options: f64) -> Option<u64> {
-    let Some(value) = object_property(options, b"times") else {
-        return None;
-    };
+    let value = object_property(options, b"times")?;
     if is_undefined_value(value) {
         return None;
     }

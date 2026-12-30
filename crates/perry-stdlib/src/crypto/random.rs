@@ -91,28 +91,25 @@ unsafe fn validate_random_uuid_options(options_bits: f64) -> bool {
         return false;
     }
     if !value.is_pointer() {
-        let message = format!(
-            "The \"options\" argument must be of type object. Received {}",
-            perry_runtime::fs::validate::describe_received(options_bits)
+        perry_runtime::fs::validate::throw_received_type_error(
+            "The \"options\" argument must be of type object. Received ",
+            options_bits,
         );
-        perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     }
     let ptr = value.as_pointer::<u8>();
     if ptr.is_null() || (ptr as usize) < perry_runtime::gc::GC_HEADER_SIZE + 0x1000 {
-        let message = format!(
-            "The \"options\" argument must be of type object. Received {}",
-            perry_runtime::fs::validate::describe_received(options_bits)
+        perry_runtime::fs::validate::throw_received_type_error(
+            "The \"options\" argument must be of type object. Received ",
+            options_bits,
         );
-        perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     }
     let header =
         &*(ptr.sub(perry_runtime::gc::GC_HEADER_SIZE) as *const perry_runtime::gc::GcHeader);
     if perry_runtime::gc_type_is_array!(header.obj_type) {
-        let message = format!(
-            "The \"options\" argument must be of type object. Received {}",
-            perry_runtime::fs::validate::describe_received(options_bits)
+        perry_runtime::fs::validate::throw_received_type_error(
+            "The \"options\" argument must be of type object. Received ",
+            options_bits,
         );
-        perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     }
     if perry_runtime::gc_type_is_not_object!(header.obj_type) {
         return false;
@@ -123,11 +120,10 @@ unsafe fn validate_random_uuid_options(options_bits: f64) -> bool {
         return false;
     }
     if !field.is_bool() {
-        let message = format!(
-            "The \"options.disableEntropyCache\" property must be of type boolean. Received {}",
-            perry_runtime::fs::validate::describe_received(f64::from_bits(field.bits()))
+        perry_runtime::fs::validate::throw_received_type_error(
+            "The \"options.disableEntropyCache\" property must be of type boolean. Received ",
+            f64::from_bits(field.bits()),
         );
-        perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     }
     field.as_bool()
 }
@@ -174,25 +170,26 @@ fn random_int(min_bits: f64, max_bits: f64) -> f64 {
 /// native state, byte consumer and output encoder as Hash and local chains.
 /// It has no observable Hash object, so no temporary JS object or prototype
 /// dispatch is needed. Root arguments across output allocation and coercion.
-unsafe fn crypto_hash_one_shot(alg_ptr: i64, data: f64, encoding: Option<f64>) -> f64 {
+unsafe fn crypto_hash_one_shot(alg_ptr: i64, data: f64, encoding: f64) -> f64 {
     use super::hash_handles::{
         hash_digest_value, new_hash_state_or_throw, update_hash_state, with_hash_update_bytes,
     };
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    perry_runtime::validators::validate_string_or_buffer_view(
+        data,
+        "input",
+        "of type string or an instance of Buffer, TypedArray, or DataView",
+    );
     let data = scope.root_nanbox_f64(data);
-    let encoding = encoding.map(|value| scope.root_nanbox_f64(value));
+    // Reading the options can run a getter and collect.
+    let algorithm = scope.root_string_ptr(alg_ptr as *const StringHeader);
+    let encoding = super::hash_chain::DigestEncoding::from_hash_options(encoding);
     let undefined = f64::from_bits(JSValue::undefined().bits());
-    let (mut state, output_len) = new_hash_state_or_throw(alg_ptr, undefined);
+    let (mut state, output_len) = algorithm
+        .with_const_ptr(|ptr: *const StringHeader| new_hash_state_or_throw(ptr as i64, undefined));
     with_hash_update_bytes(&[data.get_nanbox_f64()], |bytes| {
         update_hash_state(&mut state, bytes)
     });
-    let encoding = match encoding {
-        Some(handle) => handle.get_nanbox_f64(),
-        None => {
-            f64::from_bits(JSValue::string_ptr(js_string_from_bytes(b"hex".as_ptr(), 3)).bits())
-        }
-    };
-    let encoding = super::hash_chain::DigestEncoding::from_hash_options(encoding);
     hash_digest_value(Some(state), output_len, encoding)
 }
 
@@ -259,9 +256,7 @@ pub(crate) unsafe extern "C" fn js_crypto_native_dispatch(
         // `createHash(alg).update(data).digest(enc)`; do the same here.
         "hash" => {
             validate_string(arg(0), "algorithm");
-            let encoding = (args_len >= 3 && !JSValue::from_bits(arg(2).to_bits()).is_undefined())
-                .then(|| arg(2));
-            crypto_hash_one_shot(str_ptr(0), arg(1), encoding)
+            crypto_hash_one_shot(str_ptr(0), arg(1), arg(2))
         }
         "createSign" | "Sign" => js_crypto_create_sign(arg(0)),
         "createVerify" | "Verify" => js_crypto_create_verify(arg(0)),
@@ -514,11 +509,10 @@ fn raw_addr_from_value(value: f64) -> usize {
 }
 
 fn throw_invalid_random_fill_buffer(value: f64) -> ! {
-    let message = format!(
-        "The \"buf\" argument must be an instance of ArrayBuffer or ArrayBufferView. Received {}",
-        perry_runtime::fs::validate::describe_received(value)
-    );
-    perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
+    perry_runtime::fs::validate::throw_received_type_error(
+        "The \"buf\" argument must be an instance of ArrayBuffer or ArrayBufferView. Received ",
+        value,
+    )
 }
 
 fn random_fill_number_arg(value: f64, name: &str) -> Option<f64> {
@@ -527,12 +521,13 @@ fn random_fill_number_arg(value: f64, name: &str) -> Option<f64> {
         return None;
     }
     if !js.is_number() {
-        let message = format!(
-            "The \"{}\" argument must be of type number. Received {}",
-            name,
-            perry_runtime::fs::validate::describe_received(value)
+        perry_runtime::fs::validate::throw_received_type_error(
+            &format!(
+                "The \"{}\" argument must be of type number. Received ",
+                name
+            ),
+            value,
         );
-        perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     }
     Some(value)
 }

@@ -93,7 +93,7 @@ pub(super) fn compile_module_init(
         // It has external linkage because a module that folded a `const` of
         // this one reads it (`folded_owners`).
         llmod.add_module_state_global(&done_global, I64, "0");
-        if super::ns_populate::standalone(hir, cross_module) {
+        if super::ns_populate::builder(hir, cross_module, module_prefix).is_some() {
             super::ns_populate::declare_guard(llmod, module_prefix);
         }
         let init_name = if browser_eval {
@@ -191,6 +191,10 @@ pub(super) fn compile_module_init(
             {
                 let blk = evaluate_fn.block_mut(0).unwrap();
                 emit_module_eval_prologue(blk, module_prefix);
+                if super::ns_populate::before_evaluation(cross_module) {
+                    let build = super::ns_populate::builder(hir, cross_module, module_prefix);
+                    blk.call_void(&build.expect("a namespace built ahead has a builder"), &[]);
+                }
                 // Trigger init of static-dep + re-export source modules
                 // before the body runs. Each `<dep>__init` is itself
                 // wrapped by the same guard pattern, so this short-
@@ -265,7 +269,7 @@ pub(super) fn compile_module_init(
     if let Some(flag) = &cteval_attach {
         llmod.add_weak_global(flag, I8, "0");
     }
-    let ic_base = llmod.ic_counter;
+    let birth_table_base = llmod.birth_table_counter;
     let buffer_alias_scopes = llmod.buffer_alias_scope_allocator();
     // A browser V2 body returns its script completion value to the host.
     let body_return = if cross_module.program_has_tla || browser_eval {
@@ -506,7 +510,7 @@ pub(super) fn compile_module_init(
         import_function_node_submodule: &cross_module.import_function_node_submodule,
         namespace_node_submodules: &cross_module.namespace_node_submodules,
         namespace_v8_specifiers: &cross_module.namespace_v8_specifiers,
-        closure_captures: HashMap::new(),
+        closure_captures: Default::default(),
         current_closure_ptr: None,
         current_closure_slot: None,
         step_cells: None,
@@ -546,7 +550,7 @@ pub(super) fn compile_module_init(
         non_escaping_import: None,
         closure_rest_params,
         local_closure_func_ids: HashMap::new(),
-        guard_free_closure_bindings: std::collections::HashSet::new(),
+        immutable_closure_bindings: None,
         local_closure_param_counts: HashMap::new(),
         resolved_plain_callback_targets: HashMap::new(),
         entry_callee_slots: HashMap::new(),
@@ -771,7 +775,7 @@ pub(super) fn compile_module_init(
         typed_string_closures: &cross_module.typed_string_closures,
         typed_closure_capture_reps: &cross_module.typed_closure_capture_reps,
         was_unrolled: hir.init_was_unrolled,
-        ic_site_counter: ic_base,
+        birth_table_counter: birth_table_base,
         ic_globals: Vec::new(),
         born_let: None,
         typed_parse_rodata: Vec::new(),
@@ -865,7 +869,9 @@ pub(super) fn compile_module_init(
     // See the same reasoning in the entry emitter: a module that
     // namespace-imports itself must have its namespace populated before its
     // own body runs.
+    let built_ahead = super::ns_populate::before_evaluation(cross_module);
     let self_namespace_populated = cross_module.namespace_self_import
+        && !built_ahead
         && (!cross_module.namespace_entries.is_empty() || cross_module.is_dynamic_import_target)
         && !ctx.block().is_terminated();
     super::ns_populate::define(
@@ -876,12 +882,10 @@ pub(super) fn compile_module_init(
         module_prefix,
         permanent_image,
     );
-    let ns_standalone = super::ns_populate::standalone(hir, cross_module);
-    let populate = |ctx: &mut FnCtx<'_>| match ns_standalone {
-        true => ctx
-            .block()
-            .call_void(&format!("{module_prefix}__ns_populate"), &[]),
-        false => emit_namespace_populator(
+    let ns_builder = super::ns_populate::builder(hir, cross_module, module_prefix);
+    let populate = |ctx: &mut FnCtx<'_>| match &ns_builder {
+        Some(build) => ctx.block().call_void(build, &[]),
+        None => emit_namespace_populator(
             ctx,
             &cross_module.namespace_entries,
             namespace_key_globals,
@@ -932,6 +936,7 @@ pub(super) fn compile_module_init(
     // → an empty NaN-boxed object → stored into `@__perry_ns_<prefix>`,
     // satisfying the consumer-side extern reference.
     if !self_namespace_populated
+        && !built_ahead
         && (!cross_module.namespace_entries.is_empty() || cross_module.is_dynamic_import_target)
         && !ctx.block().is_terminated()
     {
@@ -956,13 +961,13 @@ pub(super) fn compile_module_init(
     }
     let ic_globals = std::mem::take(&mut ctx.ic_globals);
     let typed_parse_rodata = std::mem::take(&mut ctx.typed_parse_rodata);
-    let ic_end = ctx.ic_site_counter;
+    let birth_table_end = ctx.birth_table_counter;
     let pending = std::mem::take(&mut ctx.pending_declares);
     let helpers = std::mem::take(&mut ctx.pending_helpers);
     let buffer_alias_scopes = std::mem::take(&mut ctx.buffer_alias_scopes);
     let native_rep_records = std::mem::take(&mut ctx.native_rep_records);
     drop(ctx);
-    llmod.ic_counter = ic_end;
+    llmod.birth_table_counter = birth_table_end;
     llmod.commit_buffer_alias_scopes(buffer_alias_scopes);
     llmod.publish_native_rep_records(native_rep_records);
     for helper in helpers {

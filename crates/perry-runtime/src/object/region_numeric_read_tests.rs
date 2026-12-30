@@ -3,6 +3,7 @@
 use super::*;
 use crate::codegen_abi::LayoutWord;
 use crate::object::field_rep::{REP_ANY, REP_F64, slot_rep};
+use crate::object::shapes::LayoutFacts;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 fn key(name: &str) -> *mut crate::StringHeader {
@@ -113,12 +114,14 @@ fn unmarked_numeric_read_retains_generation_holes_rep_and_absence_checks() {
         let mint = |generation, holes, rep| {
             publish_shape_result(shape_descriptor_ensure_with_rep(
                 d.keys as usize as *const ArrayHeader,
-                d.logical_key_count,
-                d.live_inline_slot_count,
-                generation,
-                d.object_kind,
-                holes,
-                d.proto_id,
+                LayoutFacts {
+                    logical_key_count: d.logical_key_count,
+                    live_inline_slot_count: d.live_inline_slot_count,
+                    semantic_generation: generation,
+                    object_kind: d.object_kind,
+                    hole_count: holes,
+                    proto_id: d.proto_id,
+                },
                 crate::object::shapes::ReceiverFacts::NONE,
                 rep,
                 None,
@@ -276,12 +279,14 @@ fn native_namespace_virtual_value_cannot_publish_a_numeric_own_slot_word() {
         let native = object_shape_descriptor(obj).unwrap();
         let native_f64 = publish_shape_result(shape_descriptor_ensure_with_rep(
             native.keys as usize as *const ArrayHeader,
-            native.logical_key_count,
-            native.live_inline_slot_count,
-            native.semantic_generation,
-            native.object_kind,
-            native.hole_count,
-            native.proto_id,
+            LayoutFacts {
+                logical_key_count: native.logical_key_count,
+                live_inline_slot_count: native.live_inline_slot_count,
+                semantic_generation: native.semantic_generation,
+                object_kind: native.object_kind,
+                hole_count: native.hole_count,
+                proto_id: native.proto_id,
+            },
             crate::object::shapes::ReceiverFacts::of_descriptor(&native, native.summary),
             rep,
             None,
@@ -361,12 +366,14 @@ fn holes_alone_are_served_with_the_presence_test_and_other_summary_bits_refuse()
         let mint = |summary| {
             publish_shape_result(shape_descriptor_ensure_with_rep(
                 d.keys as usize as *const ArrayHeader,
-                d.logical_key_count,
-                d.live_inline_slot_count,
-                0,
-                d.object_kind,
-                0,
-                d.proto_id,
+                LayoutFacts {
+                    logical_key_count: d.logical_key_count,
+                    live_inline_slot_count: d.live_inline_slot_count,
+                    semantic_generation: 0,
+                    object_kind: d.object_kind,
+                    hole_count: 0,
+                    proto_id: d.proto_id,
+                },
                 crate::object::shapes::ReceiverFacts::summary(summary),
                 d.rep,
                 None,

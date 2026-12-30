@@ -8,7 +8,7 @@ pub enum IterResultOrder {
 }
 
 /// Pointer-bearing members remain rooted across the sole object allocation.
-pub unsafe fn build_iter_result_ordered(
+pub(crate) unsafe fn build_iter_result_ordered(
     first: JSValue,
     second: JSValue,
     order: IterResultOrder,
@@ -58,6 +58,8 @@ unsafe fn init_iter_result(
     crate::js_nanbox_pointer(object as i64)
 }
 
+/// # Safety
+/// `value` must be a live JavaScript value.
 #[inline]
 pub unsafe fn make_iter_result(value: JSValue, done: bool) -> f64 {
     build_iter_result_ordered(value, JSValue::bool(done), IterResultOrder::ValueDone)
@@ -67,6 +69,8 @@ pub(crate) fn iterator_result(value: f64, done: bool) -> f64 {
     unsafe { make_iter_result(JSValue::from_bits(value.to_bits()), done) }
 }
 
+/// # Safety
+/// `value` must be a live JavaScript value.
 #[inline]
 pub unsafe fn make_sqlite_iter_result(value: JSValue, done: bool) -> f64 {
     build_iter_result_ordered(JSValue::bool(done), value, IterResultOrder::DoneValue)

@@ -1,0 +1,1 @@
+- A sine that is kept across a call next to the cosine of the same number, as in `Math.sin(x) + (f(), Math.cos(x))`, no longer crashes the compiler on Linux.

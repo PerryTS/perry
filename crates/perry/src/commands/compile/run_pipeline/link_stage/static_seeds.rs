@@ -1,5 +1,6 @@
 //! The static shape seed object the entry's layout image names.
 
+use super::super::super::archive_answers;
 use super::super::super::pass_results::{PassResult, PassResults};
 use super::super::*;
 use super::TailContext;
@@ -543,7 +544,10 @@ impl LinkCensus {
 /// birth tables anyway. Any other named record counts once per name, a record
 /// without a name once. Derived from the link's own inputs, never a tuning
 /// number.
-#[derive(Default, Debug, PartialEq)]
+///
+/// What the archives said is kept between runs: raise [`CENSUS_VERSION`] when
+/// a field, its meaning or what is read for it changes.
+#[derive(Default, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 struct AtomCensus {
     /// Spellings, and `\u{1}` + the name of a record named otherwise.
     spellings: std::collections::HashSet<Vec<u8>>,
@@ -564,6 +568,7 @@ struct AtomCensus {
     /// R-COLOUR-CONST: the colour `(bit, slot)` of each spelling a coloured
     /// atom record names (codegen marks one with `_pad[0] = 1`, `index = bit |
     /// slot << 8`; `perry-codegen` `layout_desc::atom`, `colour_record`).
+    #[serde(with = "as_list")]
     colour_of: std::collections::BTreeMap<Vec<u8>, (u32, u32)>,
     /// The spellings of string records `perry_atom_<hex>` defined strongly:
     /// such a record wins the link over codegen's weak coloured one.
@@ -572,7 +577,58 @@ struct AtomCensus {
     /// `perry_image_literal_0_<hex>` carries, by spelling (key-length
     /// spellings only); `u32::MAX` for a definition whose bytes the census
     /// cannot read.
+    #[serde(with = "as_list")]
     image_colours: std::collections::HashMap<Vec<u8>, std::collections::BTreeSet<u32>>,
+}
+
+const CENSUS_VERSION: u32 = 1;
+
+/// A map as a list of pairs: a JSON object has only text for keys.
+mod as_list {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(super) fn serialize<'a, M, K, V, S>(map: &'a M, to: S) -> Result<S::Ok, S::Error>
+    where
+        &'a M: IntoIterator<Item = (&'a K, &'a V)>,
+        K: Serialize + 'a,
+        V: Serialize + 'a,
+        S: Serializer,
+    {
+        to.collect_seq(map)
+    }
+
+    pub(super) fn deserialize<'de, M, K, V, D>(from: D) -> Result<M, D::Error>
+    where
+        M: IntoIterator<Item = (K, V)> + FromIterator<(K, V)>,
+        K: Deserialize<'de>,
+        V: Deserialize<'de>,
+        D: Deserializer<'de>,
+    {
+        Ok(Vec::<(K, V)>::deserialize(from)?.into_iter().collect())
+    }
+}
+
+/// A file that notes when it could not be read: the readers of an object take
+/// such a failure for a part the object does not have.
+struct NotedFile<'a> {
+    file: fs::File,
+    failed: &'a std::cell::Cell<bool>,
+}
+
+impl std::io::Read for NotedFile<'_> {
+    fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.file.read(to);
+        self.failed.set(self.failed.get() || read.is_err());
+        read
+    }
+}
+
+impl std::io::Seek for NotedFile<'_> {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        let at = self.file.seek(to);
+        self.failed.set(self.failed.get() || at.is_err());
+        at
+    }
 }
 
 impl AtomCensus {
@@ -841,16 +897,40 @@ impl AtomCensus {
 
     /// Every member of the runtime `archives`; a member that two archives
     /// both hold (the stdlib archive embeds the runtime crate's objects under
-    /// the same member names) is read once. False without a readable archive.
+    /// the same member names) is read once, so the answer kept between runs is
+    /// about the list. False without a readable archive.
     fn add_archives(&mut self, archives: &[PathBuf]) -> bool {
+        let question = archive_answers::Question {
+            name: "atoms",
+            version: CENSUS_VERSION,
+            given: String::new(),
+            archives,
+        };
+        let (census, read_any) = archive_answers::kept(&question, || {
+            let mut census = Self::default();
+            let (read_any, whole) = census.read_archives(archives);
+            ((census, read_any), whole)
+        });
+        self.add(&census);
+        read_any
+    }
+
+    /// Whether an archive could be read, and whether all of all of them was.
+    fn read_archives(&mut self, archives: &[PathBuf]) -> (bool, bool) {
         let mut seen = std::collections::HashSet::new();
         let mut read_any = false;
+        let failed = std::cell::Cell::new(false);
         for archive in archives {
             let Ok(file) = fs::File::open(archive) else {
+                failed.set(true);
                 continue;
             };
-            let data = object::ReadCache::new(file);
+            let data = object::ReadCache::new(NotedFile {
+                file,
+                failed: &failed,
+            });
             let Ok(members) = object::read::archive::ArchiveFile::parse(&data) else {
+                failed.set(true);
                 continue;
             };
             read_any = true;
@@ -867,7 +947,7 @@ impl AtomCensus {
                 }
             }
         }
-        read_any
+        (read_any, !failed.get())
     }
 
     /// The runtime's atom table entry layout: the one every archive that
@@ -899,8 +979,8 @@ impl AtomCensus {
 /// from the member the archive's symbol index names (Mach-O and 32-bit COFF
 /// spell it with a leading `_`). None when the archive does not define it.
 fn entry_layout_in<'d>(
-    data: &'d object::ReadCache<fs::File>,
-    archive: &object::read::archive::ArchiveFile<'d, &'d object::ReadCache<fs::File>>,
+    data: &'d object::ReadCache<NotedFile<'_>>,
+    archive: &object::read::archive::ArchiveFile<'d, &'d object::ReadCache<NotedFile<'_>>>,
 ) -> Option<(u32, u32)> {
     use object::{Object, ObjectSection, ObjectSymbol};
     let wanted = perry_abi::ATOM_ENTRY_LAYOUT_SYMBOL.as_bytes();
@@ -1246,6 +1326,11 @@ mod atom_census_tests {
             sum.add(&one);
         }
         assert_eq!(sum, all);
+        // What an archive said is written down and read back between runs.
+        all.entry_layouts.insert((16, 8));
+        all.colour_of.insert(vec![0xff], (1, 2));
+        let text = serde_json::to_string(&all).unwrap();
+        assert_eq!(serde_json::from_str::<AtomCensus>(&text).unwrap(), all);
         assert_eq!(sum.colour_of[&b"cwds"[..]], (6, 1));
         assert_eq!(sum.image_colours[&b"cwds"[..]].len(), 2);
         assert!(sum.strong_named.contains(&b"cwds"[..]) && sum.unnamed_strings == 1);
@@ -1284,6 +1369,33 @@ mod atom_census_tests {
         assert!(!kept.keeps(&a) && kept.keeps(&b));
         assert!(!build(&[&a, &gone, &b]));
         assert!(kept.keeps(&a) && !kept.keeps(&gone) && !kept.keeps(&b));
+    }
+
+    /// Only a census of all that the archives hold may be kept.
+    #[test]
+    fn a_census_says_whether_it_read_every_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let (good, gone) = (dir.path().join("a.a"), dir.path().join("gone.a"));
+        fs::write(&good, "!<arch>\n").unwrap();
+        let read = |archives: &[&PathBuf]| {
+            let archives: Vec<PathBuf> = archives.iter().map(|path| path.to_path_buf()).collect();
+            AtomCensus::default().read_archives(&archives)
+        };
+        assert_eq!(read(&[&good]), (true, true));
+        assert_eq!(read(&[&good, &gone]), (true, false));
+        let junk = dir.path().join("junk.a");
+        fs::write(&junk, "junk").unwrap();
+        assert_eq!(read(&[&good, &junk]), (true, false));
+        // A file that opens and cannot be read: a directory.
+        assert_eq!(read(&[&good, &dir.path().to_path_buf()]), (true, false));
+
+        let failed = std::cell::Cell::new(false);
+        let file = fs::File::open(dir.path()).unwrap();
+        let mut file = NotedFile {
+            file,
+            failed: &failed,
+        };
+        assert!(std::io::Read::read(&mut file, &mut [0]).is_err() && failed.get());
     }
 
     /// SEEDEXT1: the slot array is laid out only for the one entry layout

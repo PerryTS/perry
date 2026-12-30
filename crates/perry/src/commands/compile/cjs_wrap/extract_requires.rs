@@ -1,5 +1,7 @@
 //! `require(...)` specifier extraction and alias detection.
 
+use crate::commands::compile::require_scan::require_text_calls;
+
 /// Extract `require('X')` / `require("X")` specifiers, preserving order and
 /// deduping. Only matches static string literal arguments — dynamic
 /// `require(someVar)` is unrepresentable as ESM and the bound `require`
@@ -7,27 +9,23 @@
 pub fn extract_require_specifiers(source: &str) -> Vec<String> {
     // A trailing comma is valid in calls and is emitted by formatters for
     // multiline require expressions (including OpenCode's watcher selector).
-    let re =
-        perry_perex::tooling::Regex::new(r#"require\s*\(\s*['"]([^'"]+)['"]\s*,?\s*\)"#).unwrap();
+    let calls = require_text_calls(source);
+    if calls.is_empty() {
+        return Vec::new();
+    }
     let masked = super::detect::strip_comments_and_strings(source);
     let mut specs = Vec::new();
-    for cap in re.captures_iter(source) {
-        let Some(call) = cap.get(0) else {
-            continue;
-        };
-        // The regexp runs on the original source so it can capture the quoted
+    for call in calls {
+        // The scan runs on the original source so it can capture the quoted
         // specifier. Require the `require` token itself to survive the
         // comment/string masking pass, though. Otherwise text such as Next's
         // `"unexpected require(" + request + ") ..."` is mistaken for a call
         // whose specifier is the intervening JavaScript expression.
-        if masked.as_bytes()[call.start()..call.start() + b"require".len()] != *b"require" {
+        if masked.as_bytes()[call.start..call.start + b"require".len()] != *b"require" {
             continue;
         }
-        if let Some(m) = cap.get(1) {
-            let s = m.as_str().to_string();
-            if !specs.contains(&s) {
-                specs.push(s);
-            }
+        if !specs.iter().any(|spec| spec == call.spec) {
+            specs.push(call.spec.to_string());
         }
     }
     specs
@@ -503,73 +501,6 @@ pub fn function_local_specs(source: &str) -> std::collections::HashSet<String> {
             } else {
                 None
             }
-        })
-        .collect()
-}
-
-/// Property reads in a function body cannot be inferred to happen at the
-/// preceding `require()` call. Used by the circular-dependency warning scan:
-/// warning there would run even when the function is called after the cycle
-/// finishes. An immediately invoked function still runs during module init.
-pub(super) fn deferred_function_sites(
-    masked: &str,
-    sites: &[usize],
-) -> std::collections::HashSet<usize> {
-    if sites.is_empty() {
-        return std::collections::HashSet::new();
-    }
-    let bytes = masked.as_bytes();
-    let is_ident = |c: u8| c == b'_' || c == b'$' || c.is_ascii_alphanumeric();
-    let mut open: Vec<Option<usize>> = Vec::new();
-    let mut functions: Vec<(usize, usize, bool)> = Vec::new();
-    for i in 0..bytes.len() {
-        match bytes[i] {
-            b'{' => {
-                let mut p = i;
-                while p > 0 && bytes[p - 1].is_ascii_whitespace() {
-                    p -= 1;
-                }
-                let function = if p >= 2 && &bytes[p - 2..p] == b"=>" {
-                    true
-                } else if p > 0 && bytes[p - 1] == b')' {
-                    !matches!(
-                        matched_open_head(masked, bytes, p - 1, &is_ident).as_str(),
-                        "if" | "for" | "while" | "switch" | "catch" | "with"
-                    )
-                } else {
-                    false
-                };
-                open.push(function.then_some(i));
-            }
-            b'}' => {
-                if let Some(Some(start)) = open.pop() {
-                    let mut after = i + 1;
-                    while after < bytes.len() && bytes[after].is_ascii_whitespace() {
-                        after += 1;
-                    }
-                    while after < bytes.len() && bytes[after] == b')' {
-                        after += 1;
-                        while after < bytes.len() && bytes[after].is_ascii_whitespace() {
-                            after += 1;
-                        }
-                    }
-                    let tail = &masked[after..];
-                    let immediate = tail.starts_with('(')
-                        || tail.starts_with(".call(")
-                        || tail.starts_with(".apply(");
-                    functions.push((start, i, immediate));
-                }
-            }
-            _ => {}
-        }
-    }
-    sites
-        .iter()
-        .copied()
-        .filter(|site| {
-            functions
-                .iter()
-                .any(|(start, end, immediate)| !immediate && start < site && site < end)
         })
         .collect()
 }

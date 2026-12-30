@@ -30,6 +30,8 @@
 //! objects, and a key added to it is placed for the object that added it.
 
 use super::*;
+use crate::object::shapes::LaneFacts;
+use crate::object::shapes::LayoutFacts;
 
 use crate::codegen_abi::LayoutWord;
 use crate::object::field_rep;
@@ -211,16 +213,20 @@ unsafe fn mint_delete_target(
     let (to, obj) = obj_h.across_mut::<crate::object::ObjectHeader, _>(|| {
         publish_shape_result(shape_descriptor_intern_with_special(
             keys.view(),
-            d.logical_key_count - 1,
-            d.live_inline_slot_count,
-            d.semantic_generation,
-            d.object_kind,
-            0,
-            d.proto_id,
-            0,
-            rep,
-            &infos,
-            &[],
+            LayoutFacts {
+                logical_key_count: d.logical_key_count - 1,
+                live_inline_slot_count: d.live_inline_slot_count,
+                semantic_generation: d.semantic_generation,
+                object_kind: d.object_kind,
+                hole_count: 0,
+                proto_id: d.proto_id,
+            },
+            LaneFacts {
+                summary: 0,
+                rep,
+                infos: &infos,
+                brands: &[],
+            },
             None,
             0,
         ))

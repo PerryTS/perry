@@ -195,9 +195,7 @@ pub(crate) fn set_interceptor(
             // Functions continue through the same descriptor walk: a
             // handled readonly write is a failure, not a successful store.
         }
-        let Some(proto) = prototype_of_for_set(current) else {
-            return None;
-        };
+        let proto = prototype_of_for_set(current)?;
         current = proto;
     }
 }

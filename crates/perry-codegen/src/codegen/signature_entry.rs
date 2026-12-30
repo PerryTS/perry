@@ -18,6 +18,7 @@
 //! typed_abi `typed_f64`/`typed_i32`) is dropped for typed functions only;
 //! the budget slot they free is not refilled (T3).
 
+use crate::codegen::param_registers::{boxed_params, param_register};
 use std::collections::HashSet;
 
 use perry_hir::{CompareOp, Expr, Function, Stmt};
@@ -1212,7 +1213,7 @@ pub(crate) fn emit_boxed_method_entry(
         // A function, not an alias: a module split into codegen units may
         // place an alias apart from its definition.
         let mut params: Vec<(LlvmType, String)> = vec![(DOUBLE, "%this_arg".to_string())];
-        params.extend(m.params.iter().map(|p| (DOUBLE, format!("%arg{}", p.id))));
+        params.extend(boxed_params(m.params.len()));
         let name = crate::collectors::pshape_method_name(public_name);
         let wf = llmod.define_function(&name, DOUBLE, params.clone());
         let blk = wf.create_block("entry");
@@ -1236,7 +1237,7 @@ fn emit_entry(
     if receiver.is_some() {
         params.push((DOUBLE, "%this_arg".to_string()));
     }
-    params.extend(f.params.iter().map(|p| (DOUBLE, format!("%arg{}", p.id))));
+    params.extend(boxed_params(f.params.len()));
     let sig_name = super::spec_entry_name(public_name, plan);
     let check = crate::verify_facts::enabled();
     // VR-3b (`record_sig`): the lanes of a record slot have the
@@ -1369,8 +1370,8 @@ fn emit_entry(
         mb.unreachable();
         cur = next;
     }
-    for (param, p) in f.params.iter().enumerate() {
-        let arg = format!("%arg{}", p.id);
+    for param in 0..f.params.len() {
+        let arg = param_register(param);
         // The parameter's first lane in the signature.
         let i = record.map_or(param, |r| r.lane_index(param));
         if let Some(super::record_sig::Slot::Lanes { present, numeric }) =

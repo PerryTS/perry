@@ -2,6 +2,8 @@
 //! the init that queued it, its callback's code address, its delay and whether
 //! it repeats (`snap_pending_timers`), read from the store's own entries.
 use super::*;
+use crate::async_hook_slots::AsyncResourceIds;
+use crate::timer::store::Due;
 use std::time::Duration;
 
 extern "C" fn timer_a(
@@ -22,16 +24,20 @@ extern "C" fn timer_b(
 
 fn entry(id: i64, class: Class, delay_ms: u64, callback: i64, owner: u32) -> Entry {
     let mut e = Entry::callback(
-        id,
-        class,
-        Instant::now() + Duration::from_millis(delay_ms),
-        delay_ms,
+        Due {
+            id,
+            class,
+            deadline: Instant::now() + Duration::from_millis(delay_ms),
+            delay_ms,
+        },
         callback,
         f64::from_bits(crate::value::TAG_UNDEFINED),
         Vec::new(),
         crate::async_context::AsyncContextSnapshot::default(),
-        0,
-        0,
+        AsyncResourceIds {
+            async_id: 0,
+            trigger_async_id: 0,
+        },
         None,
     );
     e.context.snap_init = owner;

@@ -11,15 +11,8 @@ use super::FnCtx;
 /// `js_node_submodule_namespace`. The label uses a per-invocation
 /// counter so multiple call sites in the same function don't collide.
 pub(crate) fn emit_string_literal_global(ctx: &mut FnCtx<'_>, text: &str) -> String {
-    let idx = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
-    let func_part: String = ctx
-        .func
-        .name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    let global_name = format!("perry_node_submod_str_{}_{}", func_part, idx);
+    let idx = ctx.next_site();
+    let global_name = ctx.site_global("perry_node_submod_str_", idx);
     let bytes = text.as_bytes();
     let mut lit = String::with_capacity(bytes.len() + 4);
     lit.push('c');

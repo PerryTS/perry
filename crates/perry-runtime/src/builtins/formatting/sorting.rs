@@ -4,7 +4,7 @@
 use super::settings::{InspectSettingsGuard, Sorted, inspect_settings, user_options};
 use crate::gc::RuntimeHandleScope;
 
-pub(super) fn sort_entries(entries: &mut Vec<String>) {
+pub(super) fn sort_entries(entries: &mut [String]) {
     if entries.len() < 2 {
         return;
     }
@@ -44,7 +44,7 @@ pub(super) fn options_to_keep(sorted: Sorted, options: f64, defaults: f64) -> f6
 /// `entries.sort( options.sorted )`. The function is the program's: it can
 /// throw, collect, and answer without any order.
 #[inline(never)]
-fn sort_by_function(entries: &mut Vec<String>) {
+fn sort_by_function(entries: &mut [String]) {
     let Some(compare) = sorted_option(user_options()) else {
         return;
     };

@@ -12,7 +12,7 @@
 #   FAIL              tier ran and at least one assertion failed
 #   SKIP              tier intentionally not run (host gate or --skip)
 #   NOT_IMPLEMENTED   tier stub; orchestrator may still pass overall but
-#                     --gate-0.6.0 will reject this
+#                     --gate will reject this
 #   ERROR             tier crashed (uncaught non-zero before reaching the
 #                     emit-status path); orchestrator infers this when the
 #                     result.json is missing after the tier exits
@@ -370,7 +370,7 @@ sweep_render_report() {
 }
 
 # sweep_check_gate <output_dir> <allow_skip_csv>
-# Returns 0 if the sweep should be considered green for a 0.6.0 bump:
+# Returns 0 if the sweep should be considered green for a release:
 #   - 0 fail
 #   - 0 error
 #   - 0 not_implemented

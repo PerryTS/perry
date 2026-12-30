@@ -323,6 +323,17 @@ fn now_rfc3339() -> String {
     )
 }
 
+/// This binary's version. A nightly has the number of the next stable release,
+/// so its own version is the one in its tag, which sorts before that release.
+pub fn current_version() -> &'static str {
+    version_of_release(option_env!("PERRY_RELEASE_TAG"))
+}
+
+fn version_of_release(tag: Option<&'static str>) -> &'static str {
+    tag.and_then(|tag| tag.strip_prefix("nightly-v"))
+        .unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
 fn parse_version(version: &str) -> Result<Version> {
     let version = version.strip_prefix('v').unwrap_or(version);
     let suffix_start = version.find(['-', '+']).unwrap_or(version.len());
@@ -471,7 +482,7 @@ pub fn spawn_background_check() -> (JoinHandle<()>, mpsc::Receiver<UpdateStatus>
     let handle = std::thread::spawn(move || {
         let status = match fetch_latest_version() {
             Ok(cache) => {
-                let current = env!("CARGO_PKG_VERSION");
+                let current = current_version();
                 match compare_versions(&cache.latest_version, current) {
                     Ok(Ordering::Greater) => UpdateStatus::UpdateAvailable {
                         current: current.to_string(),
@@ -492,7 +503,7 @@ pub fn spawn_background_check() -> (JoinHandle<()>, mpsc::Receiver<UpdateStatus>
 pub fn check_cached_status() -> UpdateStatus {
     match load_cache() {
         Some(cache) => {
-            let current = env!("CARGO_PKG_VERSION");
+            let current = current_version();
             match compare_versions(&cache.latest_version, current) {
                 Ok(Ordering::Greater) => UpdateStatus::UpdateAvailable {
                     current: current.to_string(),
@@ -808,7 +819,7 @@ impl<W: Write> perry_http_client::BodySink for ArtifactSink<'_, W> {
 }
 
 pub fn perform_self_update(output: UpdateOutput) -> Result<()> {
-    let current = env!("CARGO_PKG_VERSION");
+    let current = current_version();
     let verbose = output.verbose;
     if verbose {
         eprintln!("Fetching latest version info...");
@@ -1689,6 +1700,23 @@ mod tests {
             compare_versions("1.0.0+build.2", "1.0.0+build.1").unwrap(),
             Ordering::Equal
         );
+    }
+
+    #[test]
+    fn a_nightly_is_offered_its_stable_release_and_not_the_one_before() {
+        // The tag as preflight of release-packages.yml spells it.
+        let tag = concat!(
+            "nightly-v",
+            env!("CARGO_PKG_VERSION"),
+            "-20261231-r546a1-g0123abcd"
+        );
+        let nightly = version_of_release(Some(tag));
+        let stable = version_of_release(Some(concat!("v", env!("CARGO_PKG_VERSION"))));
+        assert_eq!(stable, env!("CARGO_PKG_VERSION"));
+        assert_eq!(version_of_release(None), stable);
+        for (older, newer) in [("0.5.1665", nightly), (nightly, stable)] {
+            assert_eq!(compare_versions(older, newer).unwrap(), Ordering::Less);
+        }
     }
 
     #[test]

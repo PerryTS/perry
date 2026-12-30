@@ -320,9 +320,7 @@ pub(in crate::stmt) fn is_packed_f64_loop_foreign_read_index(
     let Some((index_id, offset)) = crate::expr::packed_f64_loop_index_parts(index) else {
         return false;
     };
-    // The lowering loads the index from this slot; without it there is no i32
-    // to bounds-check.
-    if index_id == arr_id || !ctx.i32_counter_slots.contains_key(&index_id) {
+    if index_id == arr_id {
         return false;
     }
     if index_id == counter_id {
@@ -330,8 +328,17 @@ pub(in crate::stmt) fn is_packed_f64_loop_foreign_read_index(
         // shape). The bound proves `k` in range, not `k ± c`, so this takes
         // the identical treatment a foreign counter gets below: one inline
         // `icmp ult` against the live length and the fact's existing side
-        // exit. Offset 0 was already accepted above.
-        return offset != 0;
+        // exit. Offset 0 was already accepted above. A counter still in its
+        // i64 slot gets its i32 slot before the copy is lowered
+        // (`int64_local::narrow`).
+        return offset != 0
+            && (ctx.i32_counter_slots.contains_key(&index_id)
+                || crate::expr::int64_local::range(ctx, index_id).is_some());
+    }
+    // The lowering loads the index from this slot; without it there is no i32
+    // to bounds-check.
+    if !ctx.i32_counter_slots.contains_key(&index_id) {
+        return false;
     }
     ctx.integer_locals.contains(&index_id)
         && !ctx.boxed_vars.contains(&index_id)

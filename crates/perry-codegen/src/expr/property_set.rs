@@ -437,8 +437,8 @@ fn lower_static_key_store(
 /// default build emits the bare `js_put_value_set` call and nothing else.
 ///
 /// The site is always REGISTERED (a no-op call-free counter bump in a default
-/// build) so that `ic_site_counter` -- and with it every later inline-cache
-/// global name in the function -- is numbered whether or not the call is emitted.
+/// build) so that the ordinals of the function's later sites, and with them
+/// their names, are the same whether or not the call is emitted.
 ///
 /// `key_raw` derives the bare `StringHeader*` the observer hashes, and is only
 /// run in an emitting build. It runs BEFORE the observe call and after nothing

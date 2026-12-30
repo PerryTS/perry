@@ -59,6 +59,8 @@ RUN_ENV = {"PATH": "/usr/bin:/bin", "HOME": "/root", "LANG": "C"}
 # and the dump spells that directory as a fixed token (paths derived from it,
 # such as node:module's globalPaths entry <run>/../lib/node, follow).
 WORK_TOKEN = "$REALM_DIFF_WORK"
+# process.versions.perry is Perry's own version, so the references hold a token.
+PERRY_VERSION = re.compile(r'"value":"[^"]*"(,"writable":true\},"key":"perry"\})')
 _WORK = []
 
 
@@ -165,6 +167,7 @@ def dump(binary, names=None, walk=False):
     if run.returncode != 0:
         raise GateError(f"{binary} exited {run.returncode}: {run.stderr[-500:]}")
     text = realm_dump.canonical(realm_dump.graph_from_text(run.stdout), names)
+    text = PERRY_VERSION.sub(r'"value":"$PERRY_VERSION"\1', text)
     return text.replace(str(work_dir()), WORK_TOKEN)
 
 

@@ -365,24 +365,26 @@ fn cross_module_arrow_callback_dispatch_is_resolved_once_and_fails_closed() {
             && line.contains("i32 1, ptr @")),
         "the arrow's info must name its trusted body with the exact one-box capture layout"
     );
+    // `invocations` is initialized before the arrow exists and only ever holds
+    // a Number: its cell has no dead zone to test and needs no barrier. The
+    // arms for a cell that does are checked in `trusted_box_callback_tests`.
     let trusted_callback =
-        llvm_function_body_containing(&all_ir, "$trusted_boxes", "trusted_box.tdz");
+        llvm_function_body_containing(&all_ir, "$trusted_boxes", "@js_array_constructor_single(");
+    let cell_store = trusted_callback
+        .lines()
+        .collect::<Vec<_>>()
+        .windows(2)
+        .any(|pair| pair[0].contains("fadd double") && pair[1].contains("store double"));
     assert!(
-        trusted_callback.contains("getelementptr i8, ptr")
-            && trusted_callback.contains(", i64 16")
-            && trusted_callback.contains("inttoptr i64")
-            && trusted_callback.contains("load i64, ptr")
-            && trusted_callback.contains("store i64")
-            && trusted_callback.contains("call i64 @js_box_get_bits_trusted(")
-            && trusted_callback.contains("capture_set.barrier.")
-            && !trusted_callback.contains("call void @js_write_barrier("),
-        "the private body must inline normal trusted-box access and retain its cold fallback:\n{trusted_callback}"
+        cell_store,
+        "the private body must count in the captured cell itself:\n{trusted_callback}"
     );
     assert!(
         !trusted_callback.contains("@js_closure_get_capture_bits(")
-            && !trusted_callback.contains("@js_box_get_bits(")
-            && !trusted_callback.contains("@js_box_set_bits("),
-        "the private body must not reintroduce generic or superseded trusted-box access:\n{trusted_callback}"
+            && !trusted_callback.contains("@js_box_")
+            && !trusted_callback.contains("trusted_box.tdz")
+            && !trusted_callback.contains("call void @js_write_barrier("),
+        "the private body must reach the cell without a call:\n{trusted_callback}"
     );
 
     let mut forced_command = Command::new(dir.path().join("main_bin"));
@@ -523,7 +525,7 @@ fn whole_type_only_import_does_not_wrap_same_named_runtime_builtin() {
 }
 
 #[test]
-fn type_only_class_import_retains_guarded_readonly_set_field_metadata() {
+fn type_only_class_import_retains_readonly_set_field_metadata() {
     let dir = tempfile::tempdir().expect("tempdir");
     write(
         dir.path(),
@@ -553,12 +555,15 @@ fn type_only_class_import_retains_guarded_readonly_set_field_metadata() {
 
     let (stdout, entry_ir) = compile_and_run_with_llvm_trace(dir.path(), "main.ts");
     assert_eq!(stdout, "true false\n");
+    // The program's only store into the field is a `Set`, which the metadata
+    // carries to the reader: no guard of `js_readonly_set_has` is left.
     assert!(
-        entry_ir.contains("call double @js_readonly_set_has("),
-        "type-only class imports must retain field metadata for guarded collection dispatch:\n{entry_ir}"
+        entry_ir.contains("call i32 @js_set_has("),
+        "type-only class imports must retain field metadata for direct collection dispatch:\n{entry_ir}"
     );
     assert!(
-        !entry_ir.contains("call double @js_typed_feedback_native_call_method_by_id("),
+        !entry_ir.contains("call double @js_readonly_set_has(")
+            && !entry_ir.contains("call double @js_typed_feedback_native_call_method_by_id("),
         "the imported ReadonlySet field should not fall through generic native dispatch:\n{entry_ir}"
     );
 }

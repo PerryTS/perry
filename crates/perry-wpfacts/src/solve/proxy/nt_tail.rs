@@ -1291,7 +1291,7 @@ impl Model {
             Cons::StoreKeyed {
                 o, src, site, region, ..
             } => {
-                if self.keyed_once(n, src, 4).is_some() {
+                if self.keyed_once(n, KeyedRule::StoreAny { o, src, site }).is_some() {
                     self.cons(
                         o,
                         Cons::Store {
@@ -1304,7 +1304,7 @@ impl Model {
                 }
             }
             Cons::AccessorKeyed { holder, f, setter } => {
-                if self.keyed_once(n, f, 5 + setter as u8).is_some() {
+                if self.keyed_once(n, KeyedRule::AccessorAny { holder, f, setter }).is_some() {
                     let key = self.atom(crate::STAR_KEY);
                     self.cons(
                         f,

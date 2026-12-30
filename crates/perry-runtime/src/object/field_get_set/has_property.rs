@@ -1526,7 +1526,7 @@ unsafe fn ordinary_has_property(
                         }
                     }
                     let synth_proto = crate::object::class_prototype_object(cur_class_id);
-                    if !synth_proto.is_null() && synth_proto as *const ObjectHeader != cur {
+                    if !synth_proto.is_null() && !std::ptr::eq(synth_proto, cur) {
                         cur = synth_proto as *const ObjectHeader;
                         continue;
                     }

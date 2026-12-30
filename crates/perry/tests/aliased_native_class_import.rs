@@ -51,7 +51,7 @@ fn print_hir(dir: &Path, source: &str) -> String {
 
 /// Aliased `net.BlockList`: the aliased construction + method dispatch must
 /// lower to the SAME canonical native-class HIR as the un-aliased form
-/// (`New { class_name: "BlockList" }` and the same property reads). Asserted
+/// (the native construction of `BlockList` and the same property reads). Asserted
 /// at the HIR layer because BlockList's runtime
 /// construction has a separate, pre-existing "Invalid socket address" bug that
 /// affects the un-aliased path identically and is out of scope for this fix —
@@ -84,13 +84,15 @@ console.log(typeof q.addSubnet, typeof q.check);
     // ordinary method properties, so no NativeMethodCall tag is expected;
     // compare those reads with the unaliased HIR below.
     assert!(
-        aliased.contains("New { class_name: \"BlockList\""),
+        aliased.contains("method: \"BlockList\""),
         "aliased BlockList construction did not resolve to the canonical \
          class name; HIR:\n{aliased}"
     );
     // It must NOT carry the local alias name anywhere a native class is named.
     assert!(
-        !aliased.contains("class_name: \"Wj4\"") && !aliased.contains("class_name: Some(\"Wj4\")"),
+        !aliased.contains("class_name: \"Wj4\"")
+            && !aliased.contains("class_name: Some(\"Wj4\")")
+            && !aliased.contains("method: \"Wj4\""),
         "aliased BlockList still carries the local alias name; HIR:\n{aliased}"
     );
     // And it must match the un-aliased HIR for the relevant lines, modulo

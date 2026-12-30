@@ -4,6 +4,8 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use perry_perex::tooling::Regex;
+
+use crate::commands::compile::require_scan::{declares_require, literal_calls};
 use serde::Deserialize;
 use serde::de::{MapAccess, SeqAccess, Visitor};
 
@@ -54,7 +56,19 @@ pub(super) fn transform_static_literal_requires_with_bunfs(
     if !require_is_shadowed_by_non_create_require(source, &require_aliases) {
         require_aliases.insert("require".to_string());
     }
-    if require_aliases.is_empty() {
+    // Each alias's `alias.resolve("spec")` and `alias("spec")` sites.
+    let sites: Vec<_> = require_aliases
+        .into_iter()
+        .map(|alias| {
+            let resolves = literal_calls(source, &format!("{alias}.resolve"));
+            let calls = literal_calls(source, &alias);
+            (alias, resolves, calls)
+        })
+        .collect();
+    if sites
+        .iter()
+        .all(|(_, resolves, calls)| resolves.is_empty() && calls.is_empty())
+    {
         return source.to_string();
     }
 
@@ -64,24 +78,20 @@ pub(super) fn transform_static_literal_requires_with_bunfs(
     // sits inside a `try` block. One unguarded use makes it load-bearing, so
     // the whole specifier stays mandatory.
     let mut optional_specs: HashMap<String, bool> = HashMap::new();
-    for alias in &require_aliases {
-        for cap in literal_require_call_re(alias).captures_iter(source) {
-            let Some(full) = cap.name("call") else {
-                continue;
-            };
+    for (_, _, calls) in &sites {
+        for call in calls {
             // Skip matches that only exist inside a comment or string literal
             // — their span is blank in the masked copy. Same filter the
             // hoisting loop below applies. Without it a phantom mention like
             // `// fallback: require("./generated")` outside a `try` would
             // flip a genuinely optional specifier back to mandatory and
             // reintroduce the #6873 hard error.
-            if !is_bare_call(&masked_source, full.start(), full.end()) {
+            if !is_bare_call(&masked_source, call.start, call.end) {
                 continue;
             }
-            let specifier = cap.name("spec").map(|m| m.as_str()).unwrap_or_default();
-            let in_try = is_inside_try_block(&masked_source, full.start());
+            let in_try = is_inside_try_block(&masked_source, call.start);
             optional_specs
-                .entry(specifier.to_string())
+                .entry(call.spec.to_string())
                 .and_modify(|all_in_try| *all_in_try &= in_try)
                 .or_insert(in_try);
         }
@@ -96,15 +106,12 @@ pub(super) fn transform_static_literal_requires_with_bunfs(
     // One static edge function per target (`__perry_require_static_N`).
     let mut edges: HashMap<std::path::PathBuf, String> = HashMap::new();
     let mut edge_fns = String::new();
-    for alias in require_aliases {
-        for cap in literal_require_resolve_call_re(&alias).captures_iter(source) {
-            let Some(full) = cap.name("call") else {
-                continue;
-            };
-            if !is_bare_call(&masked_source, full.start(), full.end()) {
+    for (alias, resolves, calls) in sites {
+        for call in resolves {
+            if !is_bare_call(&masked_source, call.start, call.end) {
                 continue;
             }
-            let specifier = cap.name("spec").map(|m| m.as_str()).unwrap_or_default();
+            let specifier = call.spec;
             if let Some(target) = resolve_static_require(module_dir, specifier, bunfs_root)
                 && discovered_side_effects.insert(target.clone())
             {
@@ -115,15 +122,11 @@ pub(super) fn transform_static_literal_requires_with_bunfs(
                 ));
             }
         }
-        let call_re = literal_require_call_re(&alias);
-        for cap in call_re.captures_iter(source) {
-            let Some(full) = cap.name("call") else {
-                continue;
-            };
-            if !is_bare_call(&masked_source, full.start(), full.end()) {
+        for call in calls {
+            if !is_bare_call(&masked_source, call.start, call.end) {
                 continue;
             }
-            let specifier = cap.name("spec").map(|m| m.as_str()).unwrap_or_default();
+            let specifier = call.spec;
             // A package Perry implements natively is one module for every
             // loader: the resolver sends the specifier to the native bucket,
             // and the call binds the value a bare `require` literal lowers to
@@ -144,7 +147,7 @@ pub(super) fn transform_static_literal_requires_with_bunfs(
                         temp
                     })
                     .clone();
-                replacements.push((full.start(), full.end(), temp));
+                replacements.push((call.start, call.end, temp));
                 continue;
             }
             let require_target = resolve_static_require(module_dir, specifier, bunfs_root);
@@ -217,7 +220,7 @@ pub(super) fn transform_static_literal_requires_with_bunfs(
                         "import {binding} from {:?};",
                         target.to_string_lossy()
                     ));
-                    replacements.push((full.start(), full.end(), binding));
+                    replacements.push((call.start, call.end, binding));
                     continue;
                 }
                 if !matches!(
@@ -272,7 +275,7 @@ pub(super) fn transform_static_literal_requires_with_bunfs(
                                     edge
                                 })
                                 .clone();
-                        replacements.push((full.start(), full.end(), format!("{edge}()")));
+                        replacements.push((call.start, call.end, format!("{edge}()")));
                     }
                     continue;
                 }
@@ -293,7 +296,7 @@ pub(super) fn transform_static_literal_requires_with_bunfs(
                     temp
                 })
                 .clone();
-            replacements.push((full.start(), full.end(), temp));
+            replacements.push((call.start, call.end, temp));
         }
     }
 
@@ -311,7 +314,7 @@ pub(super) fn transform_static_literal_requires_with_bunfs(
 }
 
 fn is_bare_call(masked_source: &str, start: usize, end: usize) -> bool {
-    // The regex excludes an adjacent dot, but whitespace/comments can separate
+    // The scan excludes an adjacent dot, but whitespace/comments can separate
     // it from the method name. Keep `import.meta . require(...)` and ordinary
     // object methods intact; only identifier calls belong to this transform.
     !masked_source[..start].trim_end().ends_with('.')
@@ -755,22 +758,6 @@ fn create_require_decl_re(create_alias: &str) -> Regex {
     .expect("createRequire declaration regex")
 }
 
-fn literal_require_call_re(require_alias: &str) -> Regex {
-    Regex::new(&format!(
-        r#"(?m)(?:^|[^A-Za-z0-9_$\.])(?P<call>{}\s*\(\s*['"](?P<spec>[^'"]+)['"]\s*\))"#,
-        perry_perex::tooling::escape(require_alias)
-    ))
-    .expect("static require literal call regex")
-}
-
-fn literal_require_resolve_call_re(require_alias: &str) -> Regex {
-    Regex::new(&format!(
-        r#"(?m)(?:^|[^A-Za-z0-9_$\.])(?P<call>{}\.resolve\s*\(\s*['\"](?P<spec>[^'\"]+)['\"]\s*\))"#,
-        perry_perex::tooling::escape(require_alias)
-    ))
-    .expect("static require.resolve literal call regex")
-}
-
 /// A package (not a Node builtin) that Perry implements natively and the
 /// project did not opt into `perry.compilePackages`. The static resolver
 /// sends such a specifier to the native bucket (`resolve.rs`). Builtins stay
@@ -809,12 +796,7 @@ fn require_is_shadowed_by_non_create_require(
     if create_require_aliases.contains("require") {
         return false;
     }
-    static SHADOW_RE: OnceLock<Regex> = OnceLock::new();
-    let shadow_re = SHADOW_RE.get_or_init(|| {
-        Regex::new(r#"(?m)^[^\S\n]*(?:function\s+require\s*\(|(?:const|let|var)\s+require\b)"#)
-            .expect("require shadow regex")
-    });
-    shadow_re.is_match(source)
+    declares_require(source)
 }
 
 fn unique_temp_name(source: &str, next_id: &mut usize) -> String {

@@ -96,6 +96,7 @@ mod fetch_userland_tests;
 mod number_local_root_tests;
 #[cfg(test)]
 mod param_cell_root_order_tests;
+pub(crate) mod param_registers;
 mod shared_class_method_bodies;
 pub use constructor_contracts::{ConstructorContracts, ResolvedConstructorContracts};
 mod ctor_arity;
@@ -1442,6 +1443,7 @@ fn lower_module(
         process_stdio_unlinked: opts.process_stdio_unlinked,
         module_graph_has_tla: opts.module_graph_has_tla,
         is_dynamic_import_target: opts.is_dynamic_import_target,
+        is_import_call_target: opts.is_import_call_target,
         namespace_adopts_cjs_exports: opts.namespace_adopts_cjs_exports,
     };
 
@@ -1464,6 +1466,7 @@ fn lower_module(
         module_global_proven_types,
         static_field_globals,
         module_global_transfers,
+        thread_readable_globals,
     } = module_globals_emit::emit_module_globals(
         &mut llmod,
         hir,
@@ -1482,6 +1485,7 @@ fn lower_module(
     );
     cross_module.module_global_proven_types = module_global_proven_types;
     cross_module.module_global_transfers = module_global_transfers;
+    strings.thread_readable = thread_readable_globals;
 
     // Method registry + cross-module method/getter/setter/ctor/static
     // extern declares. See `method_registry::build_method_names`.
@@ -1566,6 +1570,37 @@ fn lower_module(
             &|id| i32_controls.contains(&id) || i1_controls.contains(&id),
         );
         cross_module.scope_map.admit_int_cells(cells);
+    }
+    crate::layout_desc::function_families::collect(
+        hir,
+        &cross_module.wpfacts.constructed,
+        FamilySources {
+            func_names: &func_names,
+            prefix_name: &module_prefix,
+            globals: &module_globals,
+            closures: &closures,
+            boxed: &module_boxed_vars,
+            scopes: &cross_module.scope_map,
+        },
+        permanent_image && crate::target_layout::inline_births_admitted(&triple),
+    );
+    // The births pre-pass ends here: the analyses below serve the bodies, and
+    // the layouts read none of them.
+    if collect_births {
+        crate::layout_desc::emit_module_layouts(
+            &mut llmod,
+            &mut strings,
+            hir,
+            &module_prefix,
+            ModuleLayoutInputs {
+                permanent_image,
+                layouts: &opts.program_layouts,
+                is_entry_module: opts.is_entry_module,
+                namespace: &opts.namespace_entries,
+                adopts_cjs_exports: cross_module.namespace_adopts_cjs_exports,
+            },
+        );
+        return Ok(None);
     }
     cross_module.contents_stable_bindings = crate::collectors::contents_stable_bindings(hir);
     cross_module.option_stable_bindings = crate::collectors::option_stable_bindings(hir);
@@ -1653,35 +1688,6 @@ fn lower_module(
     // inside an arrow callback. Lazy emission tracks declares at the
     // actual emission point so any path the lowering reaches is covered.
 
-    crate::layout_desc::function_families::collect(
-        hir,
-        &cross_module.wpfacts.constructed,
-        FamilySources {
-            func_names: &func_names,
-            prefix_name: &module_prefix,
-            globals: &module_globals,
-            closures: &closures,
-            boxed: &module_boxed_vars,
-            scopes: &cross_module.scope_map,
-        },
-        permanent_image && crate::target_layout::inline_births_admitted(&triple),
-    );
-    if collect_births {
-        crate::layout_desc::emit_module_layouts(
-            &mut llmod,
-            &mut strings,
-            hir,
-            &module_prefix,
-            ModuleLayoutInputs {
-                permanent_image,
-                layouts: &opts.program_layouts,
-                is_entry_module: opts.is_entry_module,
-                namespace: &opts.namespace_entries,
-                adopts_cjs_exports: cross_module.namespace_adopts_cjs_exports,
-            },
-        );
-        return Ok(None);
-    }
     // Step 5C: a method site whose static lane names one of these bodies
     // calls it directly, so it needs each body's exact parameter count.
     static_constfn::set_module_body_arities(&module_prefix, &collected.closure_arities);

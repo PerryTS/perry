@@ -7,6 +7,8 @@
 //! bookkeeping) and `shape_index_migrate_after_delete`.
 
 use crate::codegen_abi::{LayoutWord, ShapeId};
+use crate::object::shapes::LaneFacts;
+use crate::object::shapes::LayoutFacts;
 /// Content hash → candidate slots for one shape, as an open-addressing table
 /// of packed `(hash tag, slot)` cells.
 ///
@@ -993,14 +995,25 @@ pub(super) fn install_external_shape_id(
     install_external_shape_id_with_constfn(
         identity,
         keys,
-        logical_key_count,
-        live_inline_slot_count,
-        proto_id,
-        object_kind,
-        rep,
+        ExternalFacts {
+            logical_key_count,
+            live_inline_slot_count,
+            proto_id,
+            object_kind,
+            rep,
+        },
         &[],
         0,
     )
+}
+
+/// The facts of a layout another image published.
+pub(crate) struct ExternalFacts {
+    pub(crate) logical_key_count: u32,
+    pub(crate) live_inline_slot_count: u32,
+    pub(crate) proto_id: u64,
+    pub(crate) object_kind: super::ShapeObjectKind,
+    pub(crate) rep: u64,
 }
 
 /// Body-aware worker replay. Extras belong to the receiving agent's record;
@@ -1008,11 +1021,13 @@ pub(super) fn install_external_shape_id(
 pub(super) fn install_external_shape_id_with_constfn(
     identity: ShapeId,
     keys: *const super::ArrayHeader,
-    logical_key_count: u32,
-    live_inline_slot_count: u32,
-    proto_id: u64,
-    object_kind: super::ShapeObjectKind,
-    rep: u64,
+    ExternalFacts {
+        logical_key_count,
+        live_inline_slot_count,
+        proto_id,
+        object_kind,
+        rep,
+    }: ExternalFacts,
     infos: &[super::shapes_store::ConstFnSlotInfo],
     to_any: u32,
 ) -> bool {
@@ -1020,11 +1035,13 @@ pub(super) fn install_external_shape_id_with_constfn(
         identity,
         None,
         keys,
-        logical_key_count,
-        live_inline_slot_count,
-        proto_id,
-        object_kind,
-        rep,
+        ExternalFacts {
+            logical_key_count,
+            live_inline_slot_count,
+            proto_id,
+            object_kind,
+            rep,
+        },
         infos,
         to_any,
     )
@@ -1033,11 +1050,13 @@ pub(super) fn install_external_layout_with_constfn(
     identity: ShapeId,
     static_word: Option<LayoutWord>,
     keys: impl Into<super::ShapeKeys>,
-    logical_key_count: u32,
-    live_inline_slot_count: u32,
-    proto_id: u64,
-    object_kind: super::ShapeObjectKind,
-    rep: u64,
+    ExternalFacts {
+        logical_key_count,
+        live_inline_slot_count,
+        proto_id,
+        object_kind,
+        rep,
+    }: ExternalFacts,
     infos: &[super::shapes_store::ConstFnSlotInfo],
     to_any: u32,
 ) -> bool {
@@ -1070,17 +1089,21 @@ pub(super) fn install_external_layout_with_constfn(
         let matches = static_word.is_none_or(|w| w == unsafe { (*existing).layout_word })
             && unsafe { &*existing }.facts_match_proto_with_special(
                 keys as usize as u64,
-                logical_key_count,
-                live_inline_slot_count,
-                0,
-                object_kind,
-                0,
-                proto_id,
-                summary,
-                rep,
-                infos,
-                // An externally named id is a birth or seed content: no brand.
-                &[],
+                LayoutFacts {
+                    logical_key_count,
+                    live_inline_slot_count,
+                    semantic_generation: 0,
+                    object_kind,
+                    hole_count: 0,
+                    proto_id,
+                },
+                LaneFacts {
+                    summary,
+                    rep,
+                    infos,
+                    // An externally named id is a birth or seed content: no brand.
+                    brands: &[],
+                },
             );
         if matches {
             unsafe { (*existing).set(super::shapes_store::RECORD_FLAG_EXTERNAL_CARRIER, true) };

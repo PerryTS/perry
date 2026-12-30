@@ -353,10 +353,16 @@ pub extern "C" fn js_text_decoder_new(label: f64, fatal: f64, ignore_bom: f64) -
     let (encoding, canonical) = match resolve_decoder_label(&label_str) {
         Some(pair) => pair,
         None => {
-            let message = format!("The \"{label_str}\" encoding is not supported");
+            // The label's own bytes: `label_str` has lost a lone surrogate.
+            let mut message = b"The \"".to_vec();
+            let label = f64::from_bits(crate::JSValue::string_ptr(ptr.cast_mut()).bits());
+            crate::string::with_string_value_bytes(label, |label| message.extend_from_slice(label));
+            message.extend_from_slice(b"\" encoding is not supported");
             // WHATWG (and Node) throw a RangeError for an unknown label, not a
             // TypeError — `RangeError [ERR_ENCODING_NOT_SUPPORTED]`.
-            crate::fs::validate::throw_range_error_named(&message, "ERR_ENCODING_NOT_SUPPORTED");
+            let message = js_string_from_bytes(message.as_ptr(), message.len() as u32);
+            crate::node_submodules::register_error_code_pub(message, "ERR_ENCODING_NOT_SUPPORTED");
+            crate::exception::throw_core(crate::error::CoreError::range_error(message))
         }
     };
 
@@ -928,9 +934,9 @@ fn decode_bytes(
                 DecoderEncoding::Utf16Be => u16::from_be_bytes,
                 _ => u16::from_le_bytes,
             };
-            let pairs = bytes.chunks_exact(2);
-            let odd_byte = !pairs.remainder().is_empty();
-            let mut units: Vec<u16> = pairs.map(|p| to_unit([p[0], p[1]])).collect();
+            let (pairs, rest) = bytes.as_chunks::<2>();
+            let odd_byte = !rest.is_empty();
+            let mut units: Vec<u16> = pairs.iter().map(|&pair| to_unit(pair)).collect();
             let s = match String::from_utf16(&units) {
                 Ok(s) if !odd_byte => s,
                 _ if fatal => return Err(DecodeFailure::Malformed),

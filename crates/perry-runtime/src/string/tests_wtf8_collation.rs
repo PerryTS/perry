@@ -132,11 +132,14 @@ fn the_bytes_the_old_borrow_accepted_are_not_valid_utf8() {
     assert_eq!(unsafe { Wtf8Str::from_header(ok) }.as_str(), Some("aé"));
 }
 
+/// Input, NFC, NFD, NFKC, NFKD.
+type NormalForms<'a> = (&'a [u16], &'a [u16], &'a [u16], &'a [u16], &'a [u16]);
+
 /// The oracle table. Node v26.5.1, all four forms, twelve inputs.
 #[test]
 fn normalize_matches_node_on_lone_surrogate_payloads() {
     // (input, NFC, NFD, NFKC, NFKD)
-    let table: &[(&[u16], &[u16], &[u16], &[u16], &[u16])] = &[
+    let table: &[NormalForms<'_>] = &[
         (&[0xD800], &[0xD800], &[0xD800], &[0xD800], &[0xD800]),
         (&[0xDC00], &[0xDC00], &[0xDC00], &[0xDC00], &[0xDC00]),
         (

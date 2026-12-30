@@ -415,7 +415,9 @@ pub(crate) fn push_body(
 ) -> bool {
     let roots = TransientRootScope::enter();
     let owner = roots.root_nanbox(value(handle));
-    if !bytes.is_empty() {
+    // node's `parserOnBody` drops the body of a dumped request: `_dump()` took
+    // its `'data'` listeners, and one added later must not see a part of it.
+    if !bytes.is_empty() && !truthy(unsafe { perry_ffi::runtime_get(owner.get(), b"_dumped") }) {
         let buf = perry_ffi::alloc_buffer(bytes);
         let chunk = roots.root_nanbox(f64::from_bits(
             JsValue::from_object_ptr(buf as usize as *mut u8).bits(),

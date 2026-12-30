@@ -1344,6 +1344,7 @@ fn mathc4_pair_features_equal_the_final_hir() {
                     &Default::default(),
                     &Default::default(),
                     &Default::default(),
+                    false,
                 )
             } else {
                 perry_hir::namespace_pairs::take_intrinsic_arms(module);

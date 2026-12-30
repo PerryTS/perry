@@ -5,7 +5,7 @@ first brace after `fn` for the body reads the pattern and misses the function.
 """
 import re
 
-FN_NAME = re.compile(r"\bfn\s+\$?\w+\s*")
+FN_NAME = re.compile(r"\bfn\s+(?:\$|r#)?\w+\s*")
 
 
 def blank_param_braces(code: str) -> str:

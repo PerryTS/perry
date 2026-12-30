@@ -1,0 +1,1 @@
+- **`node:http`: a handler that answers before it reads the request gets the body.** `end()` with nothing left to send emitted `'finish'` inside the call, which discarded a request nobody read yet. `'finish'` and the callback of `end()` now come on the next tick, and a discarded request takes no later part of its body.

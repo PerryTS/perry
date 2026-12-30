@@ -472,16 +472,16 @@ pub(crate) fn url_search_params_default_entries(
     })
 }
 
-static TRY_READ_AS_SEARCH_PARAMS: Hook<fn(*mut ObjectHeader) -> Option<Vec<(String, String)>>> =
-    Hook::empty();
+type TryReadAsSearchParamsFn = fn(*mut ObjectHeader) -> Option<Vec<(String, String)>>;
+static TRY_READ_AS_SEARCH_PARAMS: Hook<TryReadAsSearchParamsFn> = Hook::empty();
 #[inline]
 pub fn try_read_as_search_params(params: *mut ObjectHeader) -> Option<Vec<(String, String)>> {
     TRY_READ_AS_SEARCH_PARAMS.get().and_then(|f| f(params))
 }
 
-static TRY_URL_SEARCH_PARAMS_DYNAMIC_DISPATCH: Hook<
-    fn(f64, &str, *const f64, usize) -> Option<f64>,
-> = Hook::empty();
+type TryUrlSearchParamsDynamicDispatchFn = fn(f64, &str, *const f64, usize) -> Option<f64>;
+static TRY_URL_SEARCH_PARAMS_DYNAMIC_DISPATCH: Hook<TryUrlSearchParamsDynamicDispatchFn> =
+    Hook::empty();
 #[inline]
 pub fn try_url_search_params_dynamic_dispatch(
     object: f64,

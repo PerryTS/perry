@@ -1,5 +1,10 @@
+use super::guards::{
+    js_closure_exact_func_guard, js_typed_feedback_class_field_get_guard,
+    js_typed_feedback_closure_direct_call_guard, js_typed_feedback_method_direct_call_guard,
+};
 use super::*;
 use crate::codegen_abi::LayoutWord;
+use crate::object::shapes::LayoutFacts;
 
 // Keep the two direct-call fixtures distinguishable under MSVC's identical
 // COMDAT folding: their different Rust signatures otherwise lower to the same
@@ -107,12 +112,14 @@ fn stamp_f64_lane(obj: *mut crate::object::ObjectHeader, slot: u32) -> u32 {
         let d = shape_descriptor_for_word(object_shape_stamp(obj)).expect("live shape");
         let id = publish_shape_result(shape_descriptor_ensure_with_rep(
             d.keys as usize as *const crate::array::ArrayHeader,
-            d.logical_key_count,
-            d.live_inline_slot_count,
-            d.semantic_generation,
-            d.object_kind,
-            d.hole_count,
-            d.proto_id,
+            LayoutFacts {
+                logical_key_count: d.logical_key_count,
+                live_inline_slot_count: d.live_inline_slot_count,
+                semantic_generation: d.semantic_generation,
+                object_kind: d.object_kind,
+                hole_count: d.hole_count,
+                proto_id: d.proto_id,
+            },
             crate::object::shapes::ReceiverFacts::of_descriptor(&d, d.summary),
             with_slot_rep(REP_ANY, slot, REP_F64),
             None,

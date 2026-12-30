@@ -25,7 +25,7 @@
 //! A template replacement runs no user code at all, so it arms no trap.
 use super::perex_api::Reuse;
 use super::perex_match_search::advance;
-use super::perex_memory::{MemoryBudget, StorageError};
+use super::perex_memory::StorageError;
 use super::perex_output::{Offsets, Output, Text};
 use super::perex_owner::HeapSubject;
 use super::perex_replace_storage::{NativeArgs, boxed, call_native, length};
@@ -33,6 +33,7 @@ use super::perex_runtime::{self as host, CaptureMode, EngineError};
 use super::perex_strings::SpanCopies;
 use super::perex_substitution::{Parts, Token, emit, parse};
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
+use crate::regex::perex_runtime::Limits;
 use crate::string::StringHeader;
 use crate::value::{JSValue, TAG_UNDEFINED};
 use perex::Budget;
@@ -155,18 +156,35 @@ fn index(n: usize) -> Result<u32, EngineError> {
     u32::try_from(n).map_err(|_| StorageError::Limit.into())
 }
 
+/// The expression and the subject.
+pub(super) struct Operands<'a> {
+    pub(super) receiver: &'a RuntimeHandle<'a>,
+    pub(super) input: &'a RuntimeHandle<'a>,
+}
+
+/// The flags the replacement reads.
+pub(super) struct ReplaceFlags {
+    pub(super) global: bool,
+    pub(super) unicode: bool,
+}
+
+/// The replacement text and its parsed template.
+pub(super) struct Replacement<'a> {
+    pub(super) replacement: &'a RuntimeHandle<'a>,
+    pub(super) template: Option<&'a RuntimeHandle<'a>>,
+}
+
 pub(super) fn replace(
     scope: &RuntimeHandleScope,
-    receiver: &RuntimeHandle<'_>,
-    input: &RuntimeHandle<'_>,
+    Operands { receiver, input }: Operands<'_>,
     bound: &BoundSubject<HeapSubject<'_>>,
     reuse: &Reuse<'_, '_>,
-    global: bool,
-    unicode: bool,
-    replacement: &RuntimeHandle<'_>,
-    template: Option<&RuntimeHandle<'_>>,
-    budget: &mut Budget,
-    memory: &MemoryBudget,
+    ReplaceFlags { global, unicode }: ReplaceFlags,
+    Replacement {
+        replacement,
+        template,
+    }: Replacement<'_>,
+    Limits { budget, memory }: Limits<'_, '_>,
 ) -> Result<f64, EngineError> {
     #[cfg(test)]
     DIRECT_REPLACES.with(|n| n.set(n.get() + 1));

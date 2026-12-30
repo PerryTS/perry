@@ -908,10 +908,12 @@ unsafe fn keys_of_record(
             t,
             out,
             count,
-            holes,
-            non_enumerable,
-            verbatim,
-            true,
+            KeyCopy {
+                holes,
+                non_enumerable,
+                verbatim,
+                young: true,
+            },
         )
         .map(|fact| (out, fact));
     }
@@ -931,10 +933,12 @@ unsafe fn keys_of_record(
             t,
             out,
             count,
-            holes,
-            non_enumerable,
-            false,
-            false,
+            KeyCopy {
+                holes,
+                non_enumerable,
+                verbatim: false,
+                young: false,
+            },
         )
     });
     complete.map(|fact| (out, fact))
@@ -1128,6 +1132,14 @@ unsafe fn copy_table_keys_verbatim(
     Some((out, fact))
 }
 
+/// What the receiver and the new list are.
+struct KeyCopy {
+    holes: bool,
+    non_enumerable: bool,
+    verbatim: bool,
+    young: bool,
+}
+
 #[inline(always)]
 unsafe fn copy_own_keys(
     obj: *const ObjectHeader,
@@ -1135,10 +1147,12 @@ unsafe fn copy_own_keys(
     t: *mut crate::object::overflow::Table,
     out: *mut ArrayHeader,
     count: u32,
-    holes: bool,
-    non_enumerable: bool,
-    verbatim: bool,
-    young: bool,
+    KeyCopy {
+        holes,
+        non_enumerable,
+        verbatim,
+        young,
+    }: KeyCopy,
 ) -> Option<u64> {
     // Read once: every optional-key hole test below compares against it.
     let cap = if holes {

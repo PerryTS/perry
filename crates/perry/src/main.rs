@@ -29,6 +29,25 @@ use crate::cli::{compile_line, help, logger, terminal_progress, utc};
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// Leaves the allocator working while the process ends.
+///
+/// `exit` runs mimalloc's destructor, and a thread that asks for memory after it
+/// aborts the process. The threads of rayon's global pool cannot be joined, and
+/// `exit` waits for no thread of a compile that ends early or of a report that is
+/// still being sent. Above 1, the option skips the destructor.
+fn keep_allocator_through_exit() {
+    #[cfg(all(any(unix, windows), target_pointer_width = "64", not(test)))]
+    {
+        unsafe extern "C" {
+            fn mi_option_set(option: std::ffi::c_int, value: std::ffi::c_long);
+        }
+        /// `mi_option_destroy_on_exit` of `mimalloc.h`.
+        const DESTROY_ON_EXIT: std::ffi::c_int = 22;
+        // SAFETY: it only stores into mimalloc's static option table.
+        unsafe { mi_option_set(DESTROY_ON_EXIT, 2) };
+    }
+}
+
 use anyhow::Result;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use std::io::IsTerminal;
@@ -38,7 +57,7 @@ use std::io::IsTerminal;
 #[command(name = "perry")]
 #[command(
     author,
-    version,
+    version = update_checker::current_version(),
     about = "Perry compiles TypeScript to native programs"
 )]
 #[command(propagate_version = true)]
@@ -296,6 +315,7 @@ fn main() -> std::process::ExitCode {
 }
 
 fn start() -> Result<()> {
+    keep_allocator_through_exit();
     embedded_wasm_ld::run_if_requested();
     // Install a panic hook that prints a Perry-formatted `Error:` line before
     // the default backtrace dump. Without this, a panic deep in the compile

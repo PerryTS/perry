@@ -345,6 +345,10 @@ fn private_shape_proof_learn(
         is_field,
         element_slot,
     };
+    // An overflow table belongs to one object, not to its layout.
+    if is_field && unsafe { crate::object::overflow::has_overflow(object) } {
+        return Some(learned);
+    }
     PRIVATE_PROOF_CACHE.with(|cache| {
         let [first, second] = &cache[cache_set];
         second.set(first.get());
@@ -757,8 +761,7 @@ pub extern "C" fn js_private_method_guard(
         brand_owner.get_nanbox_f64(),
         declaring_class_id,
         name,
-        1,
-        0,
+        PrivateOp { kind: 1, op: 0 },
         false,
         0,
     );
@@ -785,7 +788,7 @@ const PRIVATE_CALL_SITE_REST: u64 = 1 << 33;
 /// receiver, with the lexical private-name environment the by-name path
 /// established for it.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_private_method_call(
+pub(crate) unsafe extern "C-unwind" fn js_private_method_call(
     receiver: f64,
     brand_owner: f64,
     declaring_class_id: u32,
@@ -871,9 +874,11 @@ pub unsafe extern "C-unwind" fn js_private_method_call(
         this,
         args_ptr,
         args_len,
-        (facts & 0xFFFF_FFFF) as u32,
-        facts & PRIVATE_CALL_SITE_SYNTHETIC_ARGUMENTS != 0,
-        facts & PRIVATE_CALL_SITE_REST != 0,
+        MethodParams {
+            param_count: (facts & 0xFFFF_FFFF) as u32,
+            has_synthetic_arguments: facts & PRIVATE_CALL_SITE_SYNTHETIC_ARGUMENTS != 0,
+            has_rest: facts & PRIVATE_CALL_SITE_REST != 0,
+        },
         private_brand,
     )
 }
@@ -905,7 +910,19 @@ unsafe fn private_method_call_by_storage_name(
     args_len: usize,
     mark: usize,
 ) -> f64 {
-    private_guard_record_access(declaring_class_id, name, 1, false, false, owner, true, mark);
+    private_guard_record_access(
+        declaring_class_id,
+        name,
+        PrivateAccess {
+            kind: 1,
+            is_static: false,
+            is_write: false,
+            on_constructor: false,
+        },
+        owner,
+        true,
+        mark,
+    );
     let storage = format!("#<perry:private-member:{declaring_class_id}:{name}>");
     crate::object::js_native_call_method(
         receiver,
@@ -916,6 +933,16 @@ unsafe fn private_method_call_by_storage_name(
     )
 }
 
+/// The access the guard admits.
+pub(crate) struct PrivateAccess {
+    pub(crate) kind: u32,
+    pub(crate) is_static: bool,
+    pub(crate) is_write: bool,
+    /// The receiver is a class: its by-name accesses are those of its
+    /// properties unless a hint names an instance field.
+    pub(crate) on_constructor: bool,
+}
+
 /// Kind/op legality and the hint records that follow a successful brand check
 /// (spec order: the brand first, then the operation against the member kind).
 /// Shared by the fast and general paths of `js_private_guard`.
@@ -923,9 +950,12 @@ unsafe fn private_method_call_by_storage_name(
 fn private_guard_record_access(
     declaring_class_id: u32,
     name: &'static str,
-    kind: u32,
-    is_static: bool,
-    is_write: bool,
+    PrivateAccess {
+        kind,
+        is_static,
+        is_write,
+        on_constructor,
+    }: PrivateAccess,
     access_owner: Option<u64>,
     record_hints: bool,
     mark: usize,
@@ -941,7 +971,7 @@ fn private_guard_record_access(
     if !record_hints {
         return;
     }
-    if kind != 0 || (!is_static && access_owner.is_some()) {
+    if kind != 0 || (!is_static && (access_owner.is_some() || on_constructor)) {
         PRIVATE_MEMBER_ACCESS_HINTS.with(|hints| {
             hints.borrow_mut().push(
                 mark,
@@ -1045,6 +1075,42 @@ mod private_guard_fast_tests {
                     "fast path proved an access the general path rejects"
                 );
                 assert_eq!(fast, general);
+            }
+        }
+    }
+
+    /// Each object has an overflow table of its own.
+    #[test]
+    fn overflow_fields_are_looked_up_per_object() {
+        unsafe {
+            const CID: u32 = 62_612;
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let spilled = |fields: &[&str]| {
+                let obj = scope.root_nanbox_f64(instance_with(62_613, &[], false));
+                let raw = JSValue::from_bits(obj.get_nanbox_f64().to_bits())
+                    .as_pointer::<ObjectHeader>() as *mut ObjectHeader;
+                crate::object::overflow::ensure(raw);
+                for field in fields {
+                    let key =
+                        crate::string::js_string_from_bytes(field.as_ptr(), field.len() as u32);
+                    js_private_field_add(
+                        obj.get_nanbox_f64(),
+                        CID,
+                        crate::value::js_nanbox_string(key as i64),
+                        1.0,
+                    );
+                }
+                obj
+            };
+            let name = intern_private_name(b"#spilled").unwrap();
+            let owner = spilled(&["#spilled"]);
+            let other = spilled(&[]);
+            let word = |v: f64| private_plain_receiver_shape(v).unwrap().1;
+            let (owner, other) = (owner.get_nanbox_f64(), other.get_nanbox_f64());
+            assert_eq!(word(owner), word(other), "the fixture shares one layout");
+            for _ in 0..2 {
+                assert!(proven(owner, owner, CID, name, 0));
+                assert!(!proven(other, other, CID, name, 0));
             }
         }
     }

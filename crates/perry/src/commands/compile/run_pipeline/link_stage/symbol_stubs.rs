@@ -1,5 +1,7 @@
 //! Stubs for symbols no linked object or archive defines (unresolved imports).
 
+use super::super::super::archive_answers;
+use super::super::super::link::lazy_imports;
 use super::super::*;
 use super::{LinkObjects, OptionalLibs, TailContext};
 use object::{Object, ObjectSymbol};
@@ -31,10 +33,7 @@ pub(super) fn generate(
     // The functions a native glibc link may bind lazily (`link::lazy_imports`):
     // shared-library functions the inputs reference strongly, never weakly,
     // and do not define. This scan reads every input symbol anyway.
-    let lazy_scan = crate::commands::compile::link::lazy_imports::applies(target.as_deref());
-    let lazy_function = |name: &str| {
-        lazy_scan && crate::commands::compile::link::lazy_imports::is_host_function(name)
-    };
+    let lazy_scan = lazy_imports::applies(target.as_deref());
     let found: Found;
     {
         use std::collections::{BTreeSet, HashSet};
@@ -124,49 +123,12 @@ pub(super) fn generate(
         } else {
             "nm".to_string()
         };
-        let stubbed = |name: &str| {
-            name.starts_with("__export_")
-                || name.starts_with("__wrapper_")
-                || (!will_link_stdlib
-                    && matches!(
-                        name,
-                        "js_call_function"
-                            | "js_load_module"
-                            | "js_new_from_handle"
-                            | "js_new_instance"
-                            | "js_create_callback"
-                            | "js_runtime_init"
-                            | "js_set_property"
-                            | "js_get_export"
-                            | "js_await_js_promise"
-                    ))
-                || (is_windows
-                    && (name.starts_with("perry_ui_")
-                        || name.starts_with("perry_system_")
-                        || name.starts_with("perry_plugin_")
-                        || name.starts_with("perry_get_")))
-        };
-        // Each file's symbols for the stubs as `(name, defined)`, and the
-        // shared-library functions it references strongly / references weakly
-        // or defines (`lazy`).
-        let scan = |path: &Path, visit: &mut dyn FnMut(&str, bool), lazy: &mut LazyRefs| {
-            global_symbols_and_weak(path, &nm_cmd, &mut |name, defined, weak| {
-                let name = if is_macho {
-                    name.strip_prefix('_').unwrap_or(name)
-                } else {
-                    name
-                };
-                if lazy_function(name) {
-                    if weak || defined {
-                        lazy.excluded.push(name.to_string());
-                    } else {
-                        lazy.strong.push(name.to_string());
-                    }
-                }
-                if !weak {
-                    visit(name, defined)
-                }
-            })
+        let stubbed = |name: &str| is_stubbed(name, will_link_stdlib, is_windows);
+        let scan = Scan {
+            nm: &nm_cmd,
+            is_macho,
+            is_windows,
+            lazy: lazy_scan,
         };
         let (objects, archives) = all_scan_paths.split_at(obj_paths.len());
         let read_all = || -> Result<Found> {
@@ -180,7 +142,7 @@ pub(super) fn generate(
                 .map(|path| {
                     let (mut undefined, mut defined) = (Vec::new(), Vec::new());
                     let mut lazy = LazyRefs::default();
-                    scan(
+                    scan.file(
                         path,
                         &mut |name, is_defined| {
                             if is_defined {
@@ -209,36 +171,20 @@ pub(super) fn generate(
             }
             // The archives define about 100,000 symbols and only a name something
             // references can matter, so the rest are never stored.
-            let archive_symbols: Vec<(Vec<String>, Vec<String>, LazyRefs)> = archives
+            let archive_symbols: Vec<ArchiveSymbols> = archives
                 .par_iter()
-                .enumerate()
-                .map(|(index, path)| {
-                    // Wrapper-private references do not need the app's generated
-                    // missing-symbol stubs.
-                    let is_ext = (ext_scan_start..ext_scan_end).contains(&(index + objects.len()));
-                    let (mut undefined, mut defined) = (Vec::new(), Vec::new());
-                    let mut lazy = LazyRefs::default();
-                    scan(
-                        path,
-                        &mut |name, is_defined| {
-                            if is_defined {
-                                if stubbed(name) || emitted_ext_syms.contains(name) {
-                                    defined.push(name.to_string());
-                                }
-                            } else if !is_ext && stubbed(name) {
-                                undefined.push(name.to_string());
-                            }
-                        },
-                        &mut lazy,
-                    );
-                    (undefined, defined, lazy)
-                })
+                .map(|path| scan.kept_archive(path))
                 .collect();
-            for (undefined, defined, lazy) in archive_symbols {
-                undefined_syms.extend(undefined);
-                defined_syms.extend(defined);
-                lazy_strong.extend(lazy.strong);
-                lazy_excluded.extend(lazy.excluded);
+            for (index, found) in archive_symbols.into_iter().enumerate() {
+                // Wrapper-private references do not need the app's generated
+                // missing-symbol stubs.
+                if !(ext_scan_start..ext_scan_end).contains(&(index + objects.len())) {
+                    undefined_syms.extend(found.undefined.into_iter().filter(|name| stubbed(name)));
+                }
+                let matters = |name: &String| stubbed(name) || emitted_ext_syms.contains(name);
+                defined_syms.extend(found.defined.into_iter().filter(matters));
+                lazy_strong.extend(found.lazy.strong);
+                lazy_excluded.extend(found.lazy.excluded);
             }
             let missing_ext = optimized_libs::missing_ext_archive_diagnostics(
                 &emitted_ext_syms,
@@ -316,10 +262,118 @@ struct Found {
 
 /// One scanned file's shared-library functions (`generate`'s lazy scan): the
 /// ones it references strongly, and the ones it references weakly or defines.
-#[derive(Default)]
+#[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct LazyRefs {
     strong: Vec<String>,
     excluded: Vec<String>,
+}
+
+/// Does an undefined `name` get a stub?
+fn is_stubbed(name: &str, will_link_stdlib: bool, is_windows: bool) -> bool {
+    name.starts_with("__export_")
+        || name.starts_with("__wrapper_")
+        || (!will_link_stdlib
+            && matches!(
+                name,
+                "js_call_function"
+                    | "js_load_module"
+                    | "js_new_from_handle"
+                    | "js_new_instance"
+                    | "js_create_callback"
+                    | "js_runtime_init"
+                    | "js_set_property"
+                    | "js_get_export"
+                    | "js_await_js_promise"
+            ))
+        || (is_windows
+            && (name.starts_with("perry_ui_")
+                || name.starts_with("perry_system_")
+                || name.starts_with("perry_plugin_")
+                || name.starts_with("perry_get_")))
+}
+
+/// Raised when [`ArchiveSymbols`] or what [`Scan::archive`] takes changes.
+const ARCHIVE_SYMBOLS_VERSION: u32 = 1;
+
+/// The symbols of an archive that can matter to a program, whichever it is.
+#[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct ArchiveSymbols {
+    undefined: Vec<String>,
+    defined: Vec<String>,
+    lazy: LazyRefs,
+}
+
+/// How the link's inputs spell their symbols, and what is looked for.
+struct Scan<'a> {
+    nm: &'a str,
+    is_macho: bool,
+    is_windows: bool,
+    /// Look for shared-library functions too.
+    lazy: bool,
+}
+
+impl Scan<'_> {
+    /// A file's symbols for the stubs as `(name, defined)`, and the
+    /// shared-library functions it references strongly / references weakly
+    /// or defines (`lazy`). False unless [`global_symbols_and_weak`] read it.
+    fn file(&self, path: &Path, visit: &mut dyn FnMut(&str, bool), lazy: &mut LazyRefs) -> bool {
+        global_symbols_and_weak(path, self.nm, &mut |name, defined, weak| {
+            let name = if self.is_macho {
+                name.strip_prefix('_').unwrap_or(name)
+            } else {
+                name
+            };
+            if self.lazy && lazy_imports::is_host_function(name) {
+                if weak || defined {
+                    lazy.excluded.push(name.to_string());
+                } else {
+                    lazy.strong.push(name.to_string());
+                }
+            }
+            if !weak {
+                visit(name, defined)
+            }
+        })
+    }
+
+    fn archive(&self, path: &Path) -> (ArchiveSymbols, bool) {
+        let mut found = ArchiveSymbols::default();
+        let ArchiveSymbols {
+            undefined,
+            defined,
+            lazy,
+        } = &mut found;
+        // A program without the stdlib gets a stub for more names than one with it.
+        let stubbed = |name: &str| is_stubbed(name, false, self.is_windows);
+        let whole = self.file(
+            path,
+            &mut |name, is_defined| {
+                if !is_defined {
+                    if stubbed(name) {
+                        undefined.push(name.to_string());
+                    }
+                } else if stubbed(name)
+                    || perry_codegen::ext_registry::well_known_owner_for_symbol(name).is_some()
+                {
+                    defined.push(name.to_string());
+                }
+            },
+            lazy,
+        );
+        (found, whole)
+    }
+
+    /// [`Self::archive`], or what it found in the same archive in an earlier run.
+    fn kept_archive(&self, path: &Path) -> ArchiveSymbols {
+        let host = self.lazy.then(lazy_imports::host_functions_digest);
+        let question = archive_answers::Question {
+            name: "symbols",
+            version: ARCHIVE_SYMBOLS_VERSION,
+            given: format!("{} {} {host:?}", self.is_macho, self.is_windows),
+            archives: &[path.to_path_buf()],
+        };
+        archive_answers::kept(&question, || self.archive(path))
+    }
 }
 
 /// Visit every global symbol of an object or archive as `(name, defined)`,
@@ -332,13 +386,16 @@ fn global_symbols(path: &Path, nm: &str, visit: &mut dyn FnMut(&str, bool)) {
         if !weak {
             visit(name, defined)
         }
-    })
+    });
 }
 
 /// [`global_symbols`] with the ELF and COFF weak symbols too, as
-/// `(name, defined, weak)`.
-fn global_symbols_and_weak(path: &Path, nm: &str, visit: &mut dyn FnMut(&str, bool, bool)) {
-    let Ok(data) = fs::read(path) else { return };
+/// `(name, defined, weak)`. False when the file could not be read or went to
+/// `nm`, which may be missing or another one in the next run.
+fn global_symbols_and_weak(path: &Path, nm: &str, visit: &mut dyn FnMut(&str, bool, bool)) -> bool {
+    let Ok(data) = fs::read(path) else {
+        return false;
+    };
     match parse_members(&data) {
         Some(members) => {
             for member in &members {
@@ -355,8 +412,12 @@ fn global_symbols_and_weak(path: &Path, nm: &str, visit: &mut dyn FnMut(&str, bo
                     }
                 }
             }
+            true
         }
-        None => nm_symbols(path, nm, &mut |name, defined| visit(name, defined, false)),
+        None => {
+            nm_symbols(path, nm, &mut |name, defined| visit(name, defined, false));
+            false
+        }
     }
 }
 
@@ -461,6 +522,41 @@ mod tests {
             assert_eq!(has("soft", true), weak_counts);
             assert_eq!(has("export_a", true), file == "lib.a");
         }
+    }
+
+    /// The kept answer serves programs with and without the stdlib and with
+    /// any extension call.
+    #[cfg(unix)]
+    #[test]
+    fn an_archive_answer_holds_what_any_program_may_ask() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        let source = "extern int __export_a, js_get_export, unrelated;\n\
+                      int js_call_function(void) { return __export_a + js_get_export; }\n\
+                      int js_bun_build(void) { return unrelated; }\n\
+                      int other(void) { return 1; }\n";
+        fs::write(path("one.c"), source).unwrap();
+        let status = std::process::Command::new("cc")
+            .arg("-c")
+            .args([path("one.c"), "-o".into(), path("one.o")])
+            .status();
+        assert!(status.unwrap().success());
+        let scan = Scan {
+            nm: "nm",
+            is_macho: cfg!(target_vendor = "apple"),
+            is_windows: false,
+            lazy: false,
+        };
+        let (mut found, whole) = scan.archive(&path("one.o"));
+        found.undefined.sort();
+        found.defined.sort();
+        assert_eq!(found.undefined, ["__export_a", "js_get_export"]);
+        assert_eq!(found.defined, ["js_bun_build", "js_call_function"]);
+        assert!(whole);
+        // Left to `nm`, and not there: nothing to keep.
+        fs::write(path("lto.o"), b"BC\xC0\xDE\x35\x14\x00\x00").unwrap();
+        assert!(!scan.archive(&path("lto.o")).1);
+        assert!(!scan.archive(&path("gone.o")).1);
     }
 
     #[test]

@@ -40,6 +40,15 @@ adding tests; sharing one parent directory does not flatten their fixtures.
 | Layout regressions | `python3 tests/tooling/coverage/test_coverage_layout.py -v`, `python3 tests/tooling/features/test_feature_layout.py -v`, `python3 tests/tooling/compat/test_compat_layout.py -v` |
 | Rust | The owning crate's Cargo command; see [AGENTS.md](../AGENTS.md#building-and-testing) |
 
+In fast mode the parity runner puts up to 25 cases of `node-suite/` into one program,
+because a program's compile, link and first start cost more than a small case. Each case
+still runs in its own process, and one that does not pass runs again in its own program.
+That is enough for a quick round; rarely, a case that would fail alone passes there. It
+is not for `language/`: Perry analyses the whole program, so the other cases take a case
+off the fast road it was written for, and it still passes. Those folders share programs
+only with `--join-all`. Before a merge, run them without it. `--alone` turns sharing off
+for every folder; CI always uses it.
+
 Runners that serve several suites live in [`scripts/`](../scripts/README.md); a
 runner of one suite lives beside its inputs here, as in `integration/facts/` and
 `integration/wasi/`. Explicit unittest

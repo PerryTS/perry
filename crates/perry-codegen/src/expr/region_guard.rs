@@ -42,8 +42,7 @@ pub(crate) struct Sites {
 }
 
 pub(crate) fn state_globals(ctx: &mut FnCtx<'_>) -> Sites {
-    let site = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
+    let site = ctx.next_site();
     let base = crate::expr::inline_cache_global_name(ctx, site);
     let word_g = format!("@{base}_region");
     let tries_g = format!("@{base}_region_tries");

@@ -84,7 +84,7 @@ fn alloc_site_sample_interval_is_off_by_value_and_a_floored_magnitude_when_on() 
         MIN_INTERVAL_BYTES,
         "a tiny explicit interval is floored, not honoured"
     );
-    assert!(DEFAULT_INTERVAL_BYTES >= MIN_INTERVAL_BYTES);
+    const { assert!(DEFAULT_INTERVAL_BYTES >= MIN_INTERVAL_BYTES) };
 }
 
 #[test]

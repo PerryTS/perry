@@ -7,6 +7,7 @@
 
 #[cfg(feature = "ohos-napi")]
 use super::println;
+use crate::object::class_registry::dispatch::MethodParams;
 // #9188: the function-name/source registries live in `fn_metadata` now; the
 // console formatter is the one reader left in this file.
 use super::fn_metadata::registered_name_string;
@@ -1215,9 +1216,11 @@ unsafe fn run_inspect_custom_hook(
                 this.get_nanbox_f64(),
                 args.as_ptr(),
                 args.len(),
-                param_count,
-                has_synthetic_arguments,
-                has_rest,
+                MethodParams {
+                    param_count,
+                    has_synthetic_arguments,
+                    has_rest,
+                },
                 None,
             ),
         },
@@ -1355,7 +1358,7 @@ unsafe fn symbol_entries(owner: &crate::gc::RuntimeHandle<'_>, depth: usize) -> 
     let symbols = crate::symbol::js_object_get_own_property_symbols(owner.get_nanbox_f64());
     let scope = crate::gc::RuntimeHandleScope::new();
     let symbols = scope.root_raw_const_ptr(symbols as *const crate::array::ArrayHeader);
-    let count = symbols.with_const_ptr(|symbols| crate::array::js_array_length(symbols));
+    let count = symbols.with_const_ptr(crate::array::js_array_length);
     for i in 0..count {
         let sym = || {
             let sym = symbols.with_const_ptr(|s| crate::array::js_array_get_f64(s, i));
@@ -1426,7 +1429,7 @@ unsafe fn format_object_as_json(
         return body;
     }
 
-    let boxed_base = boxed_primitives::boxed_primitive_base_for_object(obj_ptr);
+    let boxed_base = boxed_primitives::boxed_primitive_base_for_object(&mut obj_ptr);
     // A boxed `String` exposes its characters as integer-index own properties
     // (`"0".."len-1"`). Node folds those into the `[String: '…']` base and never
     // lists them in the `{ … }` body — only extra own keys appear. Skip them.
@@ -1436,8 +1439,10 @@ unsafe fn format_object_as_json(
         // Node names `C.prototype` after the constructor it is an instance
         // of: the parent class, or none for a base class.
         let class_id = if class_id != 0
-            && crate::object::class_decl_prototype_object(class_id) as usize == obj_ptr as usize
-        {
+            && std::ptr::eq(
+                crate::object::class_decl_prototype_object(class_id),
+                obj_ptr,
+            ) {
             crate::object::get_parent_class_id(class_id).unwrap_or(0)
         } else {
             class_id
@@ -1464,8 +1469,10 @@ unsafe fn format_object_as_json(
     let is_error = crate::object::extends_builtin_error(member_class_id);
     let error_headline = if is_error
         && !crate::error::has_captured_subclass_stack(obj_ptr as usize)
-        && crate::object::class_decl_prototype_object(member_class_id) as usize != obj_ptr as usize
-    {
+        && !std::ptr::eq(
+            crate::object::class_decl_prototype_object(member_class_id),
+            obj_ptr,
+        ) {
         let scope = crate::gc::RuntimeHandleScope::new();
         let error = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj_ptr as i64));
         let name = class_name.as_deref().unwrap_or("Error");
@@ -1780,7 +1787,7 @@ unsafe fn own_key_value(
         let stored = f64::from_bits(crate::array::js_array_get(keys.arr(), at).bits());
         jsvalue_string_content(stored).as_deref() == Some(key)
     };
-    let count = keys.count() as u32;
+    let count = keys.count();
     let position = Some(position)
         .filter(|at| *at < count && holds_key(at))
         .or_else(|| (0..count).find(holds_key))?;
@@ -1817,7 +1824,7 @@ unsafe fn class_prototype_accessor_parts(
     let obj = crate::value::js_nanbox_get_pointer(receiver.get_nanbox_f64())
         as *const crate::object::ObjectHeader;
     let mut class_id = crate::object::member_class_id((*obj).class_id);
-    if crate::object::class_decl_prototype_object(class_id) as usize == obj as usize {
+    if std::ptr::eq(crate::object::class_decl_prototype_object(class_id), obj) {
         // A prototype object lists what it inherits, not its own keys again.
         match crate::object::get_parent_class_id(class_id) {
             Some(parent) if parent != 0 => class_id = parent,

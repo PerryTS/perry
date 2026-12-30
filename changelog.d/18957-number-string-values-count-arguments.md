@@ -1,0 +1,1 @@
+`Number` and `String` used as values tell a call without an argument from a call with `undefined`: `[undefined].map(f)` and `f.call(null, undefined)` with `f = Number` give `NaN`, not `0`, `new f(undefined)` holds `NaN`, and `f()` with `f = String` gives `""`, not `"undefined"`.

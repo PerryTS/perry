@@ -18,12 +18,14 @@ mod encoding;
 pub mod received;
 
 pub use crate::node_stream::validate_max_listeners;
+pub use encoding::throw_unknown_encoding;
 pub(crate) use encoding::{default_encoding, validate_encoding, validate_write_encoding};
 
 use crate::value::JSValue;
 use received::{
     format_received_number, is_numeric, throw_range_error_named, throw_type_error_with_code,
 };
+use std::cmp::Ordering;
 
 /// `Number.MIN_SAFE_INTEGER` / `Number.MAX_SAFE_INTEGER` — the default
 /// bounds of node's `validateInteger`.
@@ -129,7 +131,7 @@ pub fn throw_invalid_arg_value(name: &str, reason: &str, received: &str) -> ! {
 }
 
 /// [`throw_invalid_arg_value`] with `util.inspect(value)` as what was received.
-pub(crate) fn throw_invalid_arg_value_inspected(name: &str, reason: &str, value: f64) -> ! {
+pub fn throw_invalid_arg_value_inspected(name: &str, reason: &str, value: f64) -> ! {
     // ERR_INVALID_ARG_VALUE truncates inspect()'s output in UTF-16 code units.
     // Keep the result as a JS string: the slice may end on an unpaired surrogate.
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -180,8 +182,8 @@ pub fn validate_number(value: f64, name: &str, min: Option<f64>, max: Option<f64
         throw_invalid_arg_type(name, "of type number", value);
     }
     let n = number_value(value);
-    let below = min.is_some_and(|m| !(n >= m));
-    let above = max.is_some_and(|m| !(n <= m));
+    let below = min.is_some_and(|m| n.partial_cmp(&m).is_none_or(Ordering::is_lt));
+    let above = max.is_some_and(|m| n.partial_cmp(&m).is_none_or(Ordering::is_gt));
     if below || above {
         let range = match (min, max) {
             (Some(lo), Some(hi)) => format!(
@@ -267,6 +269,18 @@ pub fn validate_object(value: f64, name: &str) {
         && !is_closure_value(value)
         && crate::buffer::js_buffer_is_buffer(value.to_bits() as i64) != 1;
     if !is_plain_object {
+        throw_invalid_arg_type(name, "of type object", value);
+    }
+}
+
+/// Node's `validateObject` in full: any object but an array or a function, a
+/// Proxy, Date, Map or typed array included.
+pub fn validate_object_or_exotic(value: f64, name: &str) {
+    use crate::builtins::arithmetic::{ValueTypeofTag, classify_value_typeof};
+    let is_object = !jv(value).is_null()
+        && classify_value_typeof(value) == ValueTypeofTag::Object
+        && crate::value::js_is_truthy(crate::array::js_array_is_array(value)) == 0;
+    if !is_object {
         throw_invalid_arg_type(name, "of type object", value);
     }
 }

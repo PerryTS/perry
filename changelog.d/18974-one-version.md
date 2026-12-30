@@ -1,0 +1,1 @@
+**`packaging/install.sh` installs the newest stable release**, never a nightly, or the version named as its argument. A nightly names itself by its full version, so `perry update` offers it the stable release of the same number. `process.versions.perry` and the process report hold the real version; they said 0.4.71.

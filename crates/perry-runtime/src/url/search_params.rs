@@ -736,7 +736,7 @@ impl<'s> InitIteration<'s> {
         let source = scope.root_nanbox_f64(value);
         let method = scope.root_nanbox_f64(method);
         // The array proof can materialize an intrinsic, which allocates.
-        if unsafe { crate::array::js_array_record_needs_iterator(value) } == 0 {
+        if unsafe { crate::array::array_record_needs_iterator(value) } == 0 {
             return Some(Self {
                 source,
                 next: None,
@@ -1373,9 +1373,10 @@ fn search_params_of(object: f64) -> Option<*mut ObjectHeader> {
 /// WebIDL's brand check failure for a `URLSearchParams.prototype` member
 /// (node: `ERR_INVALID_THIS`).
 fn throw_invalid_search_params_this() -> ! {
-    let message = "Value of \"this\" must be of type URLSearchParams";
-    let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
-    crate::exception::throw_core(crate::error::CoreError::type_error(msg));
+    crate::fs::validate::throw_type_error_with_code(
+        "Value of \"this\" must be of type URLSearchParams",
+        "ERR_INVALID_THIS",
+    )
 }
 
 fn search_params_proto_call(method: Method, this: crate::closure::JsThis, args: &[f64]) -> f64 {

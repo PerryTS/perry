@@ -1887,3 +1887,43 @@ fn a_constructor_replaced_by_name_is_read_by_new() {
     // A binding of the name is not the global.
     assert!(!reads("globalThis.Date = f; class Date {}", "new Date();"));
 }
+
+/// A store under the key `"*"` and the global object handed on count every
+/// global as written. The `__perry_*` names of the generated modules are no
+/// property of that object, so their calls keep their lowering.
+#[test]
+fn compiler_names_are_not_written_by_a_store_that_may_reach_any_member() {
+    let star = r#"const o: any = {}; o["*"] = 1; o.f(globalThis);"#;
+    let mut whole = PatchedBuiltins::new();
+    whole.insert(pair(&static_key(GLOBAL_HOLDER), ANY_MEMBER));
+    for set in [&scan(star), &whole] {
+        assert!(global_written_in(set, "parseInt"));
+        assert!(static_written_in(set, "Buffer", "from"));
+        for name in ["__perry_declared_keys", "__perry_cjs_init"] {
+            assert!(!global_written_in(set, name), "{name}");
+        }
+    }
+    // Every other name a program may define through a function that is handed
+    // the global object, also one that Perry gives a meaning of its own.
+    let helper = "function install(g: any) { g.fetchWithAuth = f; } install(globalThis);";
+    assert!(global_written(helper, "fetchWithAuth"));
+
+    let calls = r#"
+        const cache = __perry_declared_keys("/a.js");
+        const exports = __perry_declared_keys_object("a");
+        if (__perry_cjs_open()) __perry_cjs_install(cache, exports);
+        __perry_is_builtin("fs"); __perry_require_path_module("/a.js");
+    "#;
+    let lower = |set: PatchedBuiltins| {
+        let mut cache = SourceCache::new();
+        let parsed = parse_typescript_with_cache(calls, "test.ts", &mut cache).expect("parse");
+        set_patched_builtins(Arc::new(set));
+        let module = lower_module(&parsed.module, "test", "test.ts").expect("lower");
+        clear_patched_builtins();
+        format!("{:?}", module.init)
+    };
+    let plain = lower(PatchedBuiltins::new());
+    assert!(!plain.contains("js_global_get_or_throw"), "{plain}");
+    assert_eq!(lower(scan(star)), plain);
+    assert_eq!(lower(whole), plain);
+}

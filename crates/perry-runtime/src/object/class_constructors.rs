@@ -7,6 +7,7 @@
 //! `js_new_function_construct`.
 
 use crate::object::class_image::{ConstructorFlagTable, ConstructorTable, ImageTable};
+use crate::object::class_registry::dispatch::MethodParams;
 use std::collections::HashMap;
 use std::sync::RwLock;
 
@@ -239,7 +240,7 @@ pub static CLASS_CONSTRUCTORS: ImageTable<RwLock<Option<ConstructorTable>>> =
 /// (extends-expr refs join the capture union): the subtraction ate user args
 /// (`new WrappedLogged("alpha")` bound the mixin ctor's `seed` to undefined).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_register_class_constructor(
+pub(crate) unsafe extern "C" fn js_register_class_constructor(
     class_id: i64,
     func_ptr: i64,
     param_count: i64,
@@ -475,6 +476,40 @@ fn class_capture_values(class_id: u32) -> Option<Vec<u64>> {
         crate::thread::refuse_other_agent_capture(f64::from_bits(*bits));
     }
     Some(values)
+}
+
+/// Whether the own constructor of `class_id` takes its arguments one by one,
+/// with no array built for a rest parameter or `arguments`, and is not the
+/// implicit derived one.
+pub(crate) fn constructor_takes_plain_arguments(class_id: u32) -> bool {
+    lookup_class_constructor_flags(class_id).2.is_none()
+        && super::class_registry::declarations::class_declaration(class_id).is_none_or(|d| {
+            d.flags & super::class_registry::declarations::CLASS_DECL_DEFAULT_DERIVED == 0
+        })
+}
+
+/// Fill `slots` from the capture snapshot of `class_id`, `undefined` past its
+/// end.
+pub(crate) fn copy_class_captures(class_id: u32, slots: &mut [f64]) {
+    let foreign = CLASS_CAPTURE_VALUES.with(|m| {
+        let m = m.borrow();
+        let values = m.get(&class_id).map_or(&[][..], |v| v.as_slice());
+        for (i, slot) in slots.iter_mut().enumerate() {
+            *slot = f64::from_bits(
+                values
+                    .get(i)
+                    .copied()
+                    .unwrap_or(crate::value::TAG_UNDEFINED),
+            );
+        }
+        values.contains(&crate::codegen_abi::TAG_OTHER_AGENT)
+    });
+    if foreign {
+        // Throws, with the snapshot no longer borrowed.
+        crate::thread::refuse_other_agent_capture(f64::from_bits(
+            crate::codegen_abi::TAG_OTHER_AGENT,
+        ));
+    }
 }
 
 /// The same with the words a perry/thread worker may not read.
@@ -1272,6 +1307,9 @@ unsafe fn default_error_init_for_implicit_chain(
 /// `Error.prototype.message` (""). Set non-enumerable, matching the built-in
 /// (test262 NativeError/*-message). `name` remains inherited from the
 /// terminating Error-family prototype (#9440).
+///
+/// # Safety
+/// `this_val` and `msg` must be live JavaScript values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_error_subclass_default_init(this_val: f64, msg: f64) {
     let bits = this_val.to_bits();
@@ -1312,7 +1350,7 @@ pub unsafe extern "C" fn js_error_subclass_default_init(this_val: f64, msg: f64)
 /// Default Error forwarding must preserve the options argument even when
 /// message is undefined (effect's YieldableError -> Data.Error chain).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_error_subclass_default_init_with_options(
+pub(crate) unsafe extern "C" fn js_error_subclass_default_init_with_options(
     this_val: f64,
     msg: f64,
     options: f64,
@@ -1369,8 +1407,7 @@ pub(crate) unsafe fn replay_class_object_constructor(
         classobj_value,
         class_cid,
         inst,
-        args_ptr,
-        args_len,
+        ReplayArgs { args_ptr, args_len },
         true,
         None,
         None,
@@ -1388,8 +1425,7 @@ unsafe fn replay_class_object_super_constructor(
         classobj_value,
         class_cid,
         inst,
-        args_ptr,
-        args_len,
+        ReplayArgs { args_ptr, args_len },
         false,
         None,
         None,
@@ -1448,20 +1484,24 @@ pub(crate) unsafe fn construct_class_object_resolved(
         classobj_value,
         class_cid,
         inst,
-        args_ptr,
-        args_len,
+        ReplayArgs { args_ptr, args_len },
         false,
         entry,
         capture_slot,
     )
 }
 
+/// The argument vector of the construction.
+struct ReplayArgs {
+    args_ptr: *const f64,
+    args_len: usize,
+}
+
 unsafe fn replay_class_object_constructor_impl(
     classobj_value: f64,
     class_cid: u32,
     inst: *mut ObjectHeader,
-    args_ptr: *const f64,
-    args_len: usize,
+    ReplayArgs { args_ptr, args_len }: ReplayArgs,
     pin_constructing_class: bool,
     entry: Option<(usize, u32, u32)>,
     capture_slot: Option<(u32, u32)>,
@@ -1504,6 +1544,20 @@ unsafe fn replay_class_object_constructor_impl(
             );
         }
     });
+    // A `super(...)` into a class without a constructor: its compiled body takes
+    // a fixed number of parameters, so a parent that counts its arguments
+    // (`Array`) would not see how many were passed.
+    if let Some(value) = inst_handle.with_mut_ptr::<ObjectHeader, _>(|inst| {
+        super::default_derived_constructor::try_construct(
+            class_cid,
+            Some(classobj_handle.get_nanbox_f64()),
+            crate::value::js_nanbox_pointer(inst as i64),
+            args_ptr,
+            args_len,
+        )
+    }) {
+        return value;
+    }
     // Spec: a derived class with no own `constructor` gets the implicit
     // `constructor(...args) { super(...args) }` — the nearest ancestor's ctor
     // must run with the same argument list. `lookup_class_constructor` holds
@@ -1676,11 +1730,13 @@ unsafe fn replay_class_object_constructor_impl(
             inst as i64,
             final_args.as_ptr(),
             final_args.len(),
-            total_params,
-            false,
-            // Capture-forwarding constructor args are materialized positionally
-            // above (including any caps), so no trailing rest re-packing here.
-            false,
+            MethodParams {
+                param_count: total_params,
+                has_synthetic_arguments: false,
+                // Capture-forwarding constructor args are materialized positionally
+                // above (including any caps), so no trailing rest re-packing here.
+                has_rest: false,
+            },
             capture_owner_handle.get_nanbox_f64(),
         )
     })

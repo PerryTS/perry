@@ -23,8 +23,7 @@ use crate::block::LlBlock;
 /// (`js_tagged_template_get_or_init`); an image restore resets it. Returns
 /// the word's address operand.
 pub(crate) fn emit_template_site_word(ctx: &mut FnCtx<'_>) -> String {
-    let site = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
+    let site = ctx.next_site();
     let slot = format!("@{}_template", inline_cache_global_name(ctx, site));
     let tls = if ctx.program_has_worker || ctx.program_has_thread_agents {
         "thread_local "
@@ -42,8 +41,7 @@ pub(crate) fn emit_template_site_word(ctx: &mut FnCtx<'_>) -> String {
 /// is pinned for the agent's life, so the cached bits never go stale and the
 /// slot needs no root.
 pub(crate) fn emit_class_value_cached(ctx: &mut FnCtx<'_>, class_id: u32) -> String {
-    let site = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
+    let site = ctx.next_site();
     let slot = format!("@{}_classval", inline_cache_global_name(ctx, site));
     let tls = if ctx.program_has_worker || ctx.program_has_thread_agents {
         "thread_local "
@@ -99,6 +97,7 @@ pub(crate) use collection_records::{
     record_collection_typed_value_selected,
 };
 pub(crate) use inline_ctor_return::InlineCtorReturn;
+mod known_closures;
 pub(crate) mod layout_read;
 pub(crate) mod record_witness;
 
@@ -800,7 +799,7 @@ pub(crate) struct FnCtx<'a> {
     /// of an id in this map routes through the runtime
     /// `js_closure_get/set_capture_f64(this_closure, idx)` calls
     /// instead of an alloca slot.
-    pub closure_captures: std::collections::HashMap<u32, u32>,
+    pub closure_captures: crate::scope_env::captures::CaptureMap<'a>,
     /// Inside a closure body, the LLVM SSA value name for the current
     /// closure pointer (`%this_closure`). `Expr::LocalGet` of a captured
     /// id uses this as the first arg to `js_closure_get_capture_bits`.
@@ -966,12 +965,16 @@ pub(crate) struct FnCtx<'a> {
     /// LocalId → closure FuncId mapping. Populated in `Stmt::Let`
     /// when the init expression is `Expr::Closure { func_id, .. }`.
     /// Used by the closure call site in `lower_call` to look up the
-    /// callee's rest param info from `closure_rest_params`.
+    /// callee's rest param info from `closure_rest_params`. Read it through
+    /// [`FnCtx::known_closure`], which also knows the bindings of the module.
     pub local_closure_func_ids: std::collections::HashMap<u32, u32>,
-    /// Bindings whose closure identity holds with `FuncRef` strength (#7170
-    /// R1's single-binding fact: one `Let`, never written anywhere, never
-    /// rebound). A call through one of these needs NO runtime identity guard.
-    pub guard_free_closure_bindings: std::collections::HashSet<u32>,
+    /// The module's bindings that provably hold one specific closure
+    /// (`artifacts.rs`): LocalId → (closure FuncId, declared parameter count,
+    /// single binding). Set in closure bodies, where a captured or
+    /// module-global binding in it is known without a `Let` in this body. Read
+    /// it through [`FnCtx::known_closure`] and
+    /// [`FnCtx::is_guard_free_closure`], which test the capture.
+    pub immutable_closure_bindings: Option<&'a std::collections::HashMap<u32, (u32, usize, bool)>>,
     /// LocalId → closure declared parameter count. Paired with
     /// `local_closure_func_ids` for guarded direct closure calls: direct
     /// calls only fire when the static arity exactly matches the call site.
@@ -2053,8 +2056,9 @@ pub(crate) struct FnCtx<'a> {
     /// manual SIMD = 310-320 ms vs with manual SIMD = 350-360 ms.
     pub was_unrolled: bool,
 
-    /// (Issue #51) Counter for per-site inline cache globals.
-    pub ic_site_counter: u32,
+    /// Module-wide number of the next closure birth table. Sites do not use it:
+    /// see `Self::next_site`.
+    pub birth_table_counter: u32,
 
     /// (Issue #51) Names of IC globals created during lowering. After
     /// the function is emitted, the caller emits one
@@ -2067,10 +2071,10 @@ pub(crate) struct FnCtx<'a> {
     /// `JsonParseTyped` codegen. Each entry is the full LLVM IR line
     /// `@<name> = private unnamed_addr constant [N x i8] c"..."` to
     /// append after the function finishes. Mirrors the `ic_globals`
-    /// drain pattern. Globals use `ic_site_counter` as their module-wide site
-    /// identity: function bodies can be emitted more than once (for example a
-    /// specialised ABI body plus its boxed body), so a per-function counter
-    /// would collide across those emissions.
+    /// drain pattern. A global is named by the emitted function and the
+    /// site's ordinal in it (`Self::site_global`): a body emitted more than
+    /// once (a specialised ABI body plus its boxed body) has a symbol per
+    /// emission.
     pub typed_parse_rodata: Vec<String>,
 
     /// The declaration being lowered whose closure a birth table already bore
@@ -2936,10 +2940,12 @@ pub(crate) fn element_shape_loop_fact_for_property_get<'f>(
     }
 }
 
-mod array_iteration;
+pub(crate) mod array_iteration;
 mod inline_cache_global;
 pub(crate) use array_iteration::{array_iteration_facts, array_program_facts};
-pub(crate) use inline_cache_global::{inline_cache_global_definition, inline_cache_global_name};
+pub(crate) use inline_cache_global::{
+    inline_cache_global_definition, inline_cache_global_name, site_operands,
+};
 
 /// Record a cold-arm bailout for a compiler-private versioned-loop callback.
 /// The stack context is `[counter_slot_ptr, original_bound, resume_index]` as
@@ -3530,13 +3536,9 @@ impl<'a> FnCtx<'a> {
             .expect("valid block index")
     }
 
-    fn typed_feedback_site_id(&self, local_site_id: u32) -> u64 {
-        let mut h = 0x811c9dc5u32;
-        for b in self.strings.module_prefix().bytes() {
-            h ^= b as u32;
-            h = h.wrapping_mul(0x0100_0193);
-        }
-        (((h & 0x7fff_ffff) as u64) << 32) | local_site_id as u64
+    /// The feedback key of `site` of this function (`site_operand`).
+    fn typed_feedback_site_id(&self, site: u32) -> u64 {
+        inline_cache_global::site_operand(self.strings.module_prefix(), &self.func.name, site)
     }
 
     pub fn current_block_label(&self) -> String {
@@ -4342,7 +4344,11 @@ fn lower_bitwise_operand_i32_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<O
     // The guard of a packed loop copy proved the element a Number: ToInt32 of
     // it needs neither a test nor the dynamic operator, whose Number result
     // would take the running value of `s ^= a[i]` through a double.
+    // An element proven a uint32 is its lane.
     if crate::stmt::stable_packed_loop::has_numeric_index_fact(ctx, expr) {
+        if let Some(lane) = lower_packed_u32_loop_index_get(ctx, expr)? {
+            return Ok(Some(lane.value));
+        }
         let value = lower_expr(ctx, expr)?;
         return Ok(Some(ctx.toint32_wrap(&value)));
     }
@@ -4369,26 +4375,11 @@ fn lower_bitwise_operand_i32_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<O
     };
     let value = match lowered.rep {
         NativeRep::I32 | NativeRep::U32 | NativeRep::BufferLen => lowered.value,
-        NativeRep::I8 => {
-            let raw = lowered.value;
-            ctx.block().sext(I8, &raw, I32)
-        }
-        NativeRep::I16 => {
-            let raw = lowered.value;
-            ctx.block().sext(I16, &raw, I32)
-        }
-        NativeRep::U8 => {
-            let raw = lowered.value;
-            ctx.block().zext(I8, &raw, I32)
-        }
-        NativeRep::U16 => {
-            let raw = lowered.value;
-            ctx.block().zext(I16, &raw, I32)
-        }
-        NativeRep::I1 => {
-            let raw = lowered.value;
-            ctx.block().zext(I1, &raw, I32)
-        }
+        NativeRep::I8 => ctx.block().sext(I8, &lowered.value, I32),
+        NativeRep::I16 => ctx.block().sext(I16, &lowered.value, I32),
+        NativeRep::U8 => ctx.block().zext(I8, &lowered.value, I32),
+        NativeRep::U16 => ctx.block().zext(I16, &lowered.value, I32),
+        NativeRep::I1 => ctx.block().zext(I1, &lowered.value, I32),
         NativeRep::F64 => {
             if is_known_i32_range(ctx, expr) {
                 ctx.block().toint32_fast(&lowered.value)

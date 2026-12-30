@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fast pre-push gate for every branch: rustfmt and Clippy on what the push
 # changes, so formatting and deny-level lints fail here instead of in CI.
-# Pushes to main or a v0.5.* tag also run scripts/release/pre_tag_check.sh.
+# Pushes to main or a version tag also run scripts/release/pre_tag_check.sh.
 # A push that touches crates/ also runs scripts/check/check_thread_locals.py.
 #
 # Activate per clone:   git config core.hooksPath .githooks
@@ -21,7 +21,7 @@ release=0
 while read -r _ local_sha remote_ref remote_sha; do
     [[ -z "$local_sha" || "$local_sha" == "$zero" ]] && continue
     case "$remote_ref" in
-        refs/heads/main | refs/tags/v0.5.*) release=1 ;;
+        refs/heads/main | refs/tags/v[0-9]*) release=1 ;;
     esac
     # A new branch has no remote tip; diff it against where it left main.
     if [[ "$remote_sha" == "$zero" ]] || ! git cat-file -e "$remote_sha" 2>/dev/null; then

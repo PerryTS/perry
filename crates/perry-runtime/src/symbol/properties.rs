@@ -544,6 +544,9 @@ pub(crate) fn symbol_property_is_non_writable(obj_f64: f64, sym_f64: f64) -> boo
 /// Installs `value` as the Symbol-keyed member `sym` of `obj`, whatever `obj`
 /// inherits under that key. A program's assignment is
 /// [`set_symbol_property_with_strictness`]. Returns the value (NaN-boxed).
+///
+/// # Safety
+/// `obj_f64`, `sym_f64` and `value_f64` must be live JavaScript values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_set_symbol_property(
     obj_f64: f64,
@@ -635,7 +638,7 @@ unsafe fn class_ref_symbol_write(
 /// normal IndexSet path, but object literals get Node's `[symbol.description]`
 /// name for anonymous functions assigned under symbol keys.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_object_literal_infer_computed_function_name(
+pub(crate) unsafe extern "C" fn js_object_literal_infer_computed_function_name(
     key_f64: f64,
     value_f64: f64,
 ) -> f64 {
@@ -668,7 +671,11 @@ unsafe fn js_object_set_symbol_property_infer_name(
 /// Register a static Symbol-keyed field on a class. Called once per
 /// class + static computed-key field at module init.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_class_register_static_symbol(class_id: u32, sym: f64, value: f64) {
+pub(crate) unsafe extern "C" fn js_class_register_static_symbol(
+    class_id: u32,
+    sym: f64,
+    value: f64,
+) {
     let sym_key = sym_key_from_f64(sym);
     if class_id == 0 {
         return;
@@ -769,7 +776,7 @@ pub(crate) fn class_static_symbol_keys_for_class(class_id: u32) -> Vec<usize> {
 /// When `obj` is an INT32-tagged class ref, also consult
 /// the class function object's static symbol properties.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_object_has_own_symbol(obj_f64: f64, sym_f64: f64) -> bool {
+pub(crate) unsafe extern "C" fn js_object_has_own_symbol(obj_f64: f64, sym_f64: f64) -> bool {
     let bits = obj_f64.to_bits();
     if let Some(class_id) = crate::object::class_value::class_ref_word(bits) {
         return class_static_symbol_lookup(class_id, sym_f64).is_some();
@@ -797,7 +804,7 @@ pub unsafe extern "C" fn js_object_has_own_symbol(obj_f64: f64, sym_f64: f64) ->
 /// (matches `lower_object_literal`'s patching for static-key methods).
 /// Only used by HIR for computed-key method props with `captures_this=true`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_object_set_symbol_method(
+pub(crate) unsafe extern "C" fn js_object_set_symbol_method(
     obj_f64: f64,
     sym_f64: f64,
     closure_f64: f64,
@@ -885,7 +892,7 @@ unsafe fn bind_reserved_this_slot(closure_f64: f64, obj_f64: f64) {
 /// Layout assumption (identical to `js_object_set_symbol_method`): the
 /// LAST capture slot is the reserved `this` slot.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_object_set_method_by_name(
+pub(crate) unsafe extern "C" fn js_object_set_method_by_name(
     obj_f64: f64,
     key_f64: f64,
     closure_f64: f64,

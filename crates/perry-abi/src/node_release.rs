@@ -40,10 +40,14 @@ pub const NAPI_VERSION: u32 = 10;
 /// `process.versions.napi`.
 pub const NAPI_VERSION_STRING: &str = "10";
 
+/// `process.versions.perry`: the workspace version, which this crate shares.
+pub const PERRY_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// The string constant a realm declaration names with `release(NAME)`.
 pub fn constant(name: &str) -> Option<&'static str> {
     Some(match name {
         "NODE_VERSION" => NODE_VERSION,
+        "PERRY_VERSION" => PERRY_VERSION,
         "NODE_SEMVER" => NODE_SEMVER,
         "NODE_RELEASE_NAME" => NODE_RELEASE_NAME,
         "V8_VERSION" => V8_VERSION,
@@ -71,6 +75,7 @@ mod tests {
         assert!(V8_VERSION.starts_with("13.6."), "Node 24 ships V8 13.6");
         for name in [
             "NODE_VERSION",
+            "PERRY_VERSION",
             "NODE_SEMVER",
             "NODE_RELEASE_NAME",
             "V8_VERSION",

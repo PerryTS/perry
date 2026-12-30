@@ -535,3 +535,35 @@ fn a_fresh_literal_answers_from_the_thread_realm_array_row() {
         .join()
         .unwrap();
 }
+
+/// Without a program write the array itself answers: an own member or another
+/// prototype takes the protocol, for a walk that asks and for every helper.
+#[test]
+fn an_array_with_an_own_iterator_answers_for_itself() {
+    let _globals = ArrayGlobalsGuard::new();
+    let _stable = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let make = || {
+            let arr = super::super::js_array_alloc(1);
+            super::super::js_array_push_f64(arr, 17.0)
+        };
+        let asks = perry_abi::ITERATION_ARRAY_MAY_BE_HELD;
+        let answers = |arr: *mut super::super::ArrayHeader| {
+            let value = crate::value::js_nanbox_pointer(arr as i64);
+            let mut head = 0.0;
+            (
+                super::super::js_array_record_enter(value, &mut head, asks),
+                super::super::iterator_step::array_iteration_is_intrinsic_under(arr, 0),
+                super::super::js_array_walk_is_born(value),
+            )
+        };
+        assert_eq!(answers(make()), (0, true, 1));
+        let own = make();
+        crate::symbol::js_object_set_symbol_property(
+            crate::value::js_nanbox_pointer(own as i64),
+            crate::value::js_nanbox_pointer(crate::symbol::well_known_symbol("iterator") as i64),
+            99.0,
+        );
+        assert_eq!(answers(own), (1, false, 0));
+    }
+}

@@ -781,6 +781,33 @@ pub(super) fn program_events_count(m: &mut Model, origin: Tok, call: CallId) {
     handler_parts(m, events, key);
 }
 
+/// `getMaxListeners()`: `target._maxListeners` when it is not `undefined`,
+/// of any type the program stored; else the default, a Number
+/// (`event_emitter_method`).
+pub(super) fn program_events_max(m: &mut Model, origin: Tok, call: CallId) {
+    let target = m.node_l("ee-target");
+    m.add_tok(target, origin);
+    let held = m.node_l("ee-max");
+    let k = named(m, "_maxListeners");
+    m.cons(
+        target,
+        Cons::Load {
+            key: k,
+            dst: held,
+            region: m.thrown,
+        },
+    );
+    let ret = m.calls[call as usize].ret;
+    m.cons(
+        held,
+        Cons::Guard {
+            test: guard::NOT_UNDEF,
+            from: held,
+            dst: ret,
+        },
+    );
+}
+
 /// Rule EE-REMOVE: node's `removeListener(type, listener)` on the program's
 /// map (runtime `remove_stream_listener_for_event`). `list = events[type]`;
 /// a function (the listener, or a wrapper whose `listener` it is):

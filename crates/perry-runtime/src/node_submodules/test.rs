@@ -306,6 +306,7 @@ fn parse_mock_timer_options(options: f64) -> (u32, f64) {
             "setTimeout" => mask |= crate::timer::MOCK_TIMERS_API_SET_TIMEOUT,
             "setInterval" => mask |= crate::timer::MOCK_TIMERS_API_SET_INTERVAL,
             "setImmediate" => mask |= crate::timer::MOCK_TIMERS_API_SET_IMMEDIATE,
+            "AbortSignal.timeout" => mask |= crate::timer::MOCK_TIMERS_API_ABORT_SIGNAL_TIMEOUT,
             _ => {
                 let message = format!(
                     "The property 'options.apis' option {name} is not supported. Received '{name}'"
@@ -726,9 +727,7 @@ fn prepare_mock_state_restore(state: &mut MockState) -> MockRestoreTarget {
 fn restore_mock_state(id: i64) {
     let restore = MOCK_STATES.with(|states| {
         let mut states = states.borrow_mut();
-        let Some(state) = states.iter_mut().find(|state| state.id == id) else {
-            return None;
-        };
+        let state = states.iter_mut().find(|state| state.id == id)?;
         Some(prepare_mock_state_restore(state))
     });
     match restore {

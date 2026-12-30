@@ -270,7 +270,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           node npm/perry/test/detect.test.cjs
-          sh -n packaging/install.sh
+          python3 tests/tooling/infrastructure/test_install_script.py
 
       - name: Typed native results
         if: ${{ !cancelled() }}
@@ -2238,7 +2238,7 @@ jobs:
           # Relative paths: native Python does not read Git Bash's /d/... form.
           PERRY_BIN=target/debug/perry.exe \
           PERRY_RUNTIME_DIR=target/debug \
-          python scripts/parity.py run tests/parity/node-suite/process/env/access.ts --mode fast
+          python scripts/parity.py run tests/parity/node-suite/process/env/access.ts --mode fast --alone
           # A program compiled for a two-phase realm (the default): the entry
           # module's strong definitions of the runtime's weak realm hooks,
           # linked as COFF. Then its twin compiled with the switch off (its
@@ -2246,10 +2246,10 @@ jobs:
           # weak definitions.
           PERRY_BIN=target/debug/perry.exe \
           PERRY_RUNTIME_DIR=target/debug \
-          python scripts/parity.py run tests/parity/node-suite/globals/realm-two-phase-switch-on.ts --mode fast
+          python scripts/parity.py run tests/parity/node-suite/globals/realm-two-phase-switch-on.ts --mode fast --alone
           PERRY_BIN=target/debug/perry.exe \
           PERRY_RUNTIME_DIR=target/debug \
-          python scripts/parity.py run tests/parity/node-suite/globals/realm-two-phase-switch-off.ts --mode fast
+          python scripts/parity.py run tests/parity/node-suite/globals/realm-two-phase-switch-off.ts --mode fast --alone
 
       - name: Verify perry.exe VERSIONINFO resource
         shell: pwsh
@@ -3330,7 +3330,7 @@ jobs:
           export PERRY_BIN="$PWD/target/release/perry"
           export PERRY_RUNTIME_DIR="$PWD/target/release"
           read -r -a folders <<< "$SELECTORS"
-          exec python3 scripts/parity.py run "${folders[@]}" --mode fast --shard "$GAP_SHARD/$GAP_TOTAL"
+          exec python3 scripts/parity.py run "${folders[@]}" --mode fast --alone --shard "$GAP_SHARD/$GAP_TOTAL"
 
       - name: Upload gap report
         if: always()
@@ -3575,7 +3575,7 @@ jobs:
         run: |
           set -euo pipefail
           mapfile -t selected <<< "$SELECTORS"
-          exec python3 scripts/parity.py run "${selected[@]}" --mode auto \
+          exec python3 scripts/parity.py run "${selected[@]}" --mode auto --alone \
             --report tests/parity/reports/latest.json
       - name: Upload report
         if: always() && steps.scope.outputs.selectors != ''
@@ -3664,7 +3664,7 @@ jobs:
         run: chmod +x target/release/perry
       - name: Run parity (shard ${{ matrix.shard }}/${{ fromJSON(needs.plan.outputs.plan).parity.total }}, auto mode)
         run: >-
-          python3 scripts/parity.py run --suite all --mode auto
+          python3 scripts/parity.py run --suite all --mode auto --alone
           --shard ${{ matrix.shard }}/${{ fromJSON(needs.plan.outputs.plan).parity.total }}
           --report tests/parity/reports/latest.json
       # `parity.py accept` seeds or re-baselines linux-auto from these reports.
@@ -6517,7 +6517,7 @@ jobs:
           export PERRY_RUNTIME_DIR=target/release
           report="tests/parity/reports/windows-fast-shard-${SHARD}.json"
           set +e
-          python scripts/parity.py run language typescript perry npm --mode fast \
+          python scripts/parity.py run language typescript perry npm --mode fast --alone \
             --shard "${SHARD}/6" --report "$report"
           rc=$?
           set -e

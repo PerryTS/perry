@@ -37,8 +37,34 @@ pub(super) fn strip_final_binary(
         std::fs::write(path, text)?;
     }
     emit_macos_dsym(exe_path, target);
+    if keeps_symbols(ctx, target, is_dylib) {
+        return Ok(());
+    }
+    // Apple strip removes executable exports unless asked to preserve them.
+    // ELF strip already retains dynamic exports; keeping all ELF globals
+    // would add an unrelated static symbol table to the host-size budget.
+    let keep_exports = ctx.needs_plugins
+        || (cfg!(target_os = "macos") && (!ctx.native_addons.is_empty() || ctx.declares_tools));
+    strip_with("strip".as_ref(), exe_path, keep_exports);
+    Ok(())
+}
+
+/// Is the output meant to hold debug data of the runtime archives? Not one that
+/// [`strip_final_binary`] is to strip; a named target is not looked into. The
+/// link cache asks before the link, so a `strip` that is missing or fails does
+/// not count: that output can keep the archives' earlier line tables, never
+/// their earlier code.
+pub(super) fn keeps_debug_data(
+    ctx: &CompilationContext,
+    target: Option<&str>,
+    is_dylib: bool,
+) -> bool {
+    target.is_some() || keeps_symbols(ctx, target, is_dylib)
+}
+
+fn keeps_symbols(ctx: &CompilationContext, target: Option<&str>, is_dylib: bool) -> bool {
     let platform = LinkPlatform::of(target);
-    if is_dylib
+    is_dylib
         || platform.is_ios
         || platform.is_visionos
         || platform.is_tvos
@@ -62,16 +88,6 @@ pub(super) fn strip_final_binary(
         || std::env::var("PERRY_KEEP_SYMBOLS").is_ok()
         // A sanitizer names the functions of its report by their symbols.
         || super::native_files::sanitizer(ctx).is_some()
-    {
-        return Ok(());
-    }
-    // Apple strip removes executable exports unless asked to preserve them.
-    // ELF strip already retains dynamic exports; keeping all ELF globals
-    // would add an unrelated static symbol table to the host-size budget.
-    let keep_exports = ctx.needs_plugins
-        || (cfg!(target_os = "macos") && (!ctx.native_addons.is_empty() || ctx.declares_tools));
-    strip_with("strip".as_ref(), exe_path, keep_exports);
-    Ok(())
 }
 
 /// Replaces `exe` with its stripped copy once `tool` has written all of it: a

@@ -84,7 +84,7 @@ fn mixed_i32_layout_keeps_ordinary_probe_entries() {
             function.to_bits()
         );
 
-        let memo = site_memo::ReadSiteMemo::EMPTY;
+        let memo = site_memo::ReadSiteMemo::empty();
         assert!(
             site_memo::prime(dir, obj, keys[1].0, keys[1].1, &memo).is_none(),
             "an encoded slot must not become a raw-load memo"

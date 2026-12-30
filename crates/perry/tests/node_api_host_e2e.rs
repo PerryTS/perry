@@ -63,6 +63,18 @@ const ADDON_NULLS_MAIN: &str = include_str!("fixtures/node_api_host/addon_nulls_
 #[cfg(unix)]
 const ADDON_NULLS_EXPECTED: &str = include_str!("fixtures/node_api_host/addon_nulls_expected.txt");
 #[cfg(unix)]
+const ADDON_SELF_REGISTERED_C: &str =
+    include_str!("fixtures/node_api_host/addon_self_registered.c");
+#[cfg(unix)]
+const ADDON_SELF_REGISTERED_MAIN: &str =
+    include_str!("fixtures/node_api_host/addon_self_registered_main.mjs");
+#[cfg(unix)]
+const ADDON_SELF_REGISTERED_WORKER: &str =
+    include_str!("fixtures/node_api_host/addon_self_registered_worker.mjs");
+#[cfg(unix)]
+const ADDON_SELF_REGISTERED_EXPECTED: &str =
+    include_str!("fixtures/node_api_host/addon_self_registered_expected.txt");
+#[cfg(unix)]
 const ADDON_NAMED_PROPS_C: &str = include_str!("fixtures/node_api_host/addon_named_props.c");
 #[cfg(unix)]
 const ADDON_NAMED_PROPS_MAIN: &str =
@@ -1044,6 +1056,81 @@ fn a_package_that_is_an_addon_and_the_nulls_it_passes_match_node() {
     }
 }
 
+/// An addon that registers itself from a constructor loads in every thread,
+/// also after another one loaded it or a worker with it ended. Its package is
+/// not in `compilePackages`, and its `package.json` is still readable data.
+#[cfg(unix)]
+#[test]
+fn an_addon_that_registers_itself_loads_in_every_thread() {
+    if !require_tool("clang") {
+        return;
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let package = root.join("node_modules/fixture-self-registered");
+    std::fs::create_dir_all(&package).expect("create fixture package");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{
+  "name": "perry-node-api-self-registered-e2e",
+  "private": true,
+  "perry": { "nativeAddons": ["fixture-self-registered"] }
+}"#,
+    )
+    .expect("write project manifest");
+    std::fs::write(
+        package.join("package.json"),
+        r#"{"name":"fixture-self-registered","version":"1.2.3","main":"addon.node"}"#,
+    )
+    .expect("write addon manifest");
+    let source = root.join("addon_self_registered.c");
+    std::fs::write(&source, ADDON_SELF_REGISTERED_C).expect("write self-registered fixture");
+    let mut clang = Command::new("clang");
+    clang.current_dir(root).arg("-shared");
+    #[cfg(not(target_os = "macos"))]
+    clang.arg("-fPIC");
+    #[cfg(target_os = "macos")]
+    clang.args(["-undefined", "dynamic_lookup"]);
+    clang.arg("-o").arg(package.join("addon.node")).arg(&source);
+    run(clang, "self-registered fixture build");
+    let entry = root.join("main.mjs");
+    std::fs::write(&entry, ADDON_SELF_REGISTERED_MAIN).expect("write self-registered entry");
+    std::fs::write(root.join("worker.mjs"), ADDON_SELF_REGISTERED_WORKER).expect("write worker");
+
+    let executable = root.join("app");
+    let compile = compile_app(root, &entry, &executable);
+    assert!(
+        compile.status.success(),
+        "self-registered compile failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&compile.stdout),
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let perry = Command::new(&executable)
+        .current_dir(root)
+        .output()
+        .expect("run self-registered executable");
+    assert_eq!(
+        String::from_utf8_lossy(&perry.stdout),
+        ADDON_SELF_REGISTERED_EXPECTED,
+        "Perry must print Node's transcript\nstderr:\n{}",
+        String::from_utf8_lossy(&perry.stderr)
+    );
+    assert!(perry.status.success(), "status: {:?}", perry.status);
+    if command_available("node") {
+        let mut command = Command::new("node");
+        command.current_dir(root).arg(&entry);
+        let node = run(command, "self-registered Node differential");
+        assert_eq!(
+            String::from_utf8_lossy(&node.stdout),
+            ADDON_SELF_REGISTERED_EXPECTED,
+            "the checked-in transcript must still be Node's"
+        );
+    } else {
+        eprintln!("SKIP: node is unavailable for the differential");
+    }
+}
+
 /// A native addon reaches what its Node-API imports reach. This one reads
 /// the global object and calls what it finds (`napi_get_global`,
 /// `napi_get_named_property`, `napi_call_function`): it is open, so the
@@ -1883,6 +1970,9 @@ watcher.writeSnapshot(root, snapshot, {{ backend: "brute-force" }}).then(() => {
         String::from_utf8_lossy(&compile.stdout)
     );
 }
+
+#[path = "fixtures/node_api_host/addon_handed_values.rs"]
+mod addon_handed_values;
 
 #[path = "fixtures/node_api_host/computed_require.rs"]
 mod computed_require;

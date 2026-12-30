@@ -361,10 +361,10 @@
     }
   },
   "crates/perry-runtime/src/process/environment.rs::IMAGE": {
-    "claim": "A lexical name collision, not a reader. This IMAGE is the RwLock<Option<Arc<Mutex<Entries>>>> environment block of an embedded program, written by install_image and read by image_default; the file has no test module. The asserted IMAGE items are the function-local &str in object/class_registry/class_meta.rs and the Image fixtures of value/addr_class/image_tests.rs. Under panic-abort-tests (.cargo/config.toml) each test runs in its own process. Re-audited 2026-12-29 against #18828: image_tests.rs changed only for the tests on Windows; the asserted static and its readers are unchanged.",
+    "claim": "A lexical name collision, not a reader. This IMAGE is the RwLock<Option<Arc<Mutex<Entries>>>> environment block of an embedded program, written by install_image and read by image_default; the file has no test module. The asserted IMAGE items are the function-local &str in object/class_registry/class_meta.rs and the Image fixtures of value/addr_class/image_tests.rs. Under panic-abort-tests (.cargo/config.toml) each test runs in its own process. Re-audited 2026-12-29 against #18828: image_tests.rs changed only for the tests on Windows; the asserted static and its readers are unchanged. Re-audited 2026-12-30 against the kept process.env reads and #18951: install, install_image, set and remove each call env_cache::note_write after their change, which moves a counter in env_cache.rs and does not touch IMAGE; its declaration, its one writer and its one reader are unchanged. class_meta.rs changed only visibility and safety comments. No assertion names this IMAGE; the two agent_state tests that assert variables of an embedded program reach it through run(), which installs a block of their own and removes it, each in its own process. The new gc/tests/env_reads.rs asserts on the table of env_cache.rs only.",
     "source_sha256": {
-      "crates/perry-runtime/src/process/environment.rs": "62ae56a1857b7b37d031e4be2bd173aacad8729faec754c879e3a1ebe54d4a30",
-      "crates/perry-runtime/src/object/class_registry/class_meta.rs": "2afec0efd3e4918b04871612c3c416c2629bc2db36add8a2b731ab8362eca150",
+      "crates/perry-runtime/src/process/environment.rs": "8812f7e2c152316e1d91566eb34c146b4eedc7d71c7872b5e07e545d0e50cf64",
+      "crates/perry-runtime/src/object/class_registry/class_meta.rs": "52f2a14efaec1ebd9ef0a4e6477b494a56d1430b063c7b4888cf1e79b277752c",
       "crates/perry-runtime/src/value/addr_class/image_tests.rs": "4f04c9587ea4c7e4203dd607fecfec3c14a938f57c3963425637b12f52366e44"
     }
   },

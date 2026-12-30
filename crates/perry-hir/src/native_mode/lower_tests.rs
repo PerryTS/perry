@@ -261,6 +261,30 @@ fn constants_and_variables_of_several_files_stay_apart() {
 }
 
 #[test]
+fn an_import_of_types_does_not_order_the_files() {
+    for import in ["import type { Part }", "import { type Part }"] {
+        let whole = format!(
+            "{import} from \"./b.ts\"
+             export const SIZE = 1 << 20
+             export class Whole {{ part: Part | null = null }}"
+        );
+        let files = [
+            ("a.ts", whole.as_str()),
+            (
+                "b.ts",
+                "import { SIZE, type Whole } from \"./a.ts\"
+                 export class Part { n: u32 = 0 }
+                 const STEP: u32 = SIZE / 16384
+                 export function steps(whole: Whole): u32 { return STEP }",
+            ),
+        ];
+        let module = lower_files(&files).unwrap_or_else(|(_, error)| panic!("{import}: {error}"));
+        let text = format!("{:?}", module.functions);
+        assert!(text.contains("64"), "{text}");
+    }
+}
+
+#[test]
 fn a_variable_that_changes_is_not_imported() {
     let files = [
         (

@@ -112,7 +112,8 @@ static HTTP2_SCAN_ROOTS: Hook<for<'a, 'b> fn(&'a mut crate::gc::RuntimeRootVisit
     Hook::empty();
 static HTTP2_SENSITIVE_HEADERS: Hook<fn() -> f64> = Hook::empty();
 static HTTP2_CONSTANT: Hook<fn(&str) -> Option<f64>> = Hook::empty();
-static HTTP2_KEYS: Hook<fn(&str) -> Option<&'static [&'static [u8]]>> = Hook::empty();
+type Http2KeysFn = fn(&str) -> Option<&'static [&'static [u8]]>;
+static HTTP2_KEYS: Hook<Http2KeysFn> = Hook::empty();
 
 /// #6468: the `sensitiveHeaders` symbol slot's root, present once installed.
 pub(crate) fn http2_scan_roots(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {

@@ -82,6 +82,13 @@ impl Model {
         false
     }
 
+    /// May a walk of `t` read an Array's `@@iterator`?
+    pub(crate) fn walks_as_array(&self, t: Tok) -> bool {
+        self.is_arr(t)
+            || self.is_args(t)
+            || matches!(self.toks[t as usize], TokKind::Obj(..)) && self.tok_on_array_chain_now(t)
+    }
+
     /// `tok_on_array_chain` by `tmpl_may_be_array_now`.
     fn tok_on_array_chain_now(&self, t: Tok) -> bool {
         match self.toks[t as usize] {

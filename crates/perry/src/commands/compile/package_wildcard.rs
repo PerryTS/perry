@@ -70,6 +70,8 @@ impl PackageWildcard {
 pub(crate) struct RequirePackages<'a> {
     pub(super) listed: &'a HashSet<String>,
     pub(super) wildcard: Option<&'a PackageWildcard>,
+    /// `@parcel/watcher` is the npm original, not Perry's facade.
+    pub(super) watcher_original: bool,
 }
 
 impl<'a> From<&'a HashSet<String>> for RequirePackages<'a> {
@@ -77,6 +79,7 @@ impl<'a> From<&'a HashSet<String>> for RequirePackages<'a> {
         Self {
             listed,
             wildcard: None,
+            watcher_original: false,
         }
     }
 }
@@ -114,6 +117,7 @@ mod tests {
         RequirePackages {
             listed: &listed,
             wildcard: wildcard.as_ref(),
+            watcher_original: false,
         }
         .takes(package, module)
     }

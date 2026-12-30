@@ -31,6 +31,10 @@ use super::*;
 /// Call function value `func_value` with receiver `this`
 /// (`JsThis::UNDEFINED` for a plain call) and `args_len` arguments at
 /// `args_ptr`: what `func.call(this, ...args)` does.
+///
+/// # Safety
+/// `func_value` and `this` must be live JavaScript values, and `args_ptr` must point to
+/// `args_len` live values.
 #[cfg(panic = "abort")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_native_call_value(
@@ -409,6 +413,10 @@ unsafe fn dispatch_body_args(
 /// call) and `args_len` arguments at `args_ptr` — any count, including more
 /// than the 16 `js_closure_callN` covers. Takes the closure pointer already
 /// unboxed (an integer register), unlike [`js_native_call_value`].
+///
+/// # Safety
+/// `closure_env` must be a live closure, and `args_ptr` must point to `args_len` live
+/// values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_closure_call_array(
     closure_env: i64,
@@ -612,7 +620,7 @@ unsafe fn apply_with_spread_text_impl(
 /// `lower_expr` produces for a closure-typed expression). A null/undefined
 /// box returns TAG_UNDEFINED.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_closure_call_apply_with_spread(
+pub(crate) unsafe extern "C" fn js_closure_call_apply_with_spread(
     closure_box: f64,
     this: crate::closure::JsThis,
     regular_args: *const f64,

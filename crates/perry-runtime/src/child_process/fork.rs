@@ -278,11 +278,13 @@ pub extern "C" fn js_child_process_fork(module_ptr: i64, args: f64, options: f64
             cp.get_nanbox_f64(),
             parents,
             command,
-            advanced,
-            timeout,
-            kill_signal,
-            abort_signal.as_ref().map(|signal| signal.get_nanbox_f64()),
-            opts.get_nanbox_f64(),
+            ForkOptions {
+                advanced,
+                timeout,
+                kill_signal,
+                abort_signal: abort_signal.as_ref().map(|signal| signal.get_nanbox_f64()),
+                opts_val: opts.get_nanbox_f64(),
+            },
             ipc_fd,
             &stdio_kinds,
         ),
@@ -304,11 +306,13 @@ pub extern "C" fn js_child_process_fork(module_ptr: i64, args: f64, options: f64
                     .collect(),
             },
             command,
-            advanced,
-            timeout,
-            kill_signal,
-            abort_signal.as_ref().map(|signal| signal.get_nanbox_f64()),
-            opts.get_nanbox_f64(),
+            ForkOptions {
+                advanced,
+                timeout,
+                kill_signal,
+                abort_signal: abort_signal.as_ref().map(|signal| signal.get_nanbox_f64()),
+                opts_val: opts.get_nanbox_f64(),
+            },
             ipc_fd,
             &stdio_kinds,
         ),
@@ -398,6 +402,15 @@ type ForkFailure = (std::io::Error, Vec<(usize, std::os::fd::OwnedFd)>);
 #[cfg(not(unix))]
 type ForkFailure = (std::io::Error, ());
 
+/// The options of the fork.
+struct ForkOptions {
+    advanced: bool,
+    timeout: Option<Duration>,
+    kill_signal: i32,
+    abort_signal: Option<f64>,
+    opts_val: f64,
+}
+
 /// Wire up the platform IPC transport, launch the child, and register it with
 /// the reactor.
 #[cfg(unix)]
@@ -405,11 +418,13 @@ fn fork_launch(
     cp: f64,
     parents: Vec<(usize, std::os::fd::OwnedFd)>,
     mut command: Command,
-    advanced: bool,
-    timeout: Option<Duration>,
-    kill_signal: i32,
-    abort_signal: Option<f64>,
-    opts_val: f64,
+    ForkOptions {
+        advanced,
+        timeout,
+        kill_signal,
+        abort_signal,
+        opts_val,
+    }: ForkOptions,
     ipc_fd: usize,
     stdio_kinds: &[CpStdio],
 ) -> Result<(), ForkFailure> {
@@ -436,7 +451,7 @@ fn fork_launch(
         });
     }
 
-    match command.spawn() {
+    match super::default_signals::spawn(&mut command) {
         Ok(child) => {
             // The child now holds fd 3; the parent keeps `parent_sock`.
             drop(child_sock);
@@ -466,16 +481,20 @@ fn fork_launch(
             let sockets =
                 reactor::cp_attach_pipe_sockets(&scope, cp.get_nanbox_f64(), stdio_kinds, parents);
             let handle = reactor::cp_register_live_child(
-                cp.get_nanbox_f64(),
-                sockets.slot(1),
-                sockets.slot(2),
-                sockets.slot(0),
+                reactor::ChildObjects {
+                    cp: cp.get_nanbox_f64(),
+                    stdout_obj: sockets.slot(1),
+                    stderr_obj: sockets.slot(2),
+                    stdin_obj: sockets.slot(0),
+                },
                 sockets.readable.len() as u32,
                 child,
                 Some(parent_sock),
                 advanced,
-                timeout,
-                kill_signal,
+                reactor::KillAfter {
+                    timeout,
+                    kill_signal,
+                },
             );
             reactor::cp_watch_pipe_closes(handle, &sockets);
             reactor::cp_install_abort_signal(
@@ -494,11 +513,13 @@ fn fork_launch(
     cp: f64,
     stdio: ForkStdio,
     command: Command,
-    advanced: bool,
-    timeout: Option<Duration>,
-    kill_signal: i32,
-    abort_signal: Option<f64>,
-    opts_val: f64,
+    ForkOptions {
+        advanced,
+        timeout,
+        kill_signal,
+        abort_signal,
+        opts_val,
+    }: ForkOptions,
     ipc_fd: usize,
     stdio_kinds: &[CpStdio],
 ) -> Result<(), ForkFailure> {
@@ -556,11 +577,13 @@ fn fork_launch(
     cp: f64,
     stdio: ForkStdio,
     mut command: Command,
-    _advanced: bool,
-    timeout: Option<Duration>,
-    kill_signal: i32,
-    abort_signal: Option<f64>,
-    opts_val: f64,
+    ForkOptions {
+        advanced: _advanced,
+        timeout,
+        kill_signal,
+        abort_signal,
+        opts_val,
+    }: ForkOptions,
     _ipc_fd: usize,
     _stdio_kinds: &[CpStdio],
 ) -> Result<(), ForkFailure> {
@@ -573,17 +596,21 @@ fn fork_launch(
     match command.spawn() {
         Ok(child) => {
             let handle = reactor::cp_register_live_child(
-                cp,
-                stdout_obj,
-                stderr_obj,
-                stdin_obj,
+                reactor::ChildObjects {
+                    cp,
+                    stdout_obj,
+                    stderr_obj,
+                    stdin_obj,
+                },
                 extra_pipes,
                 0,
                 child,
                 None,
                 false,
-                timeout,
-                kill_signal,
+                reactor::KillAfter {
+                    timeout,
+                    kill_signal,
+                },
             );
             reactor::cp_install_abort_signal(handle, abort_signal, opts_val);
             Ok(())

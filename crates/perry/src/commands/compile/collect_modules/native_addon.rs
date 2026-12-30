@@ -437,10 +437,13 @@ fn find_node_addon_file(dir: &std::path::Path, max_depth: usize) -> Option<PathB
         if file_name == "node_modules" || file_name == ".git" {
             continue;
         }
-        if path.ask_is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("node") {
+        // The name first: each question to the disk is asked again before a kept
+        // build is used, and a wildcard looks at every installed package.
+        if path.extension().and_then(|ext| ext.to_str()) == Some("node") && path.ask_is_file() {
             return Some(path);
         }
-        if path.ask_is_dir()
+        if max_depth > 1
+            && path.ask_is_dir()
             && let Some(found) = find_node_addon_file(&path, max_depth - 1)
         {
             return Some(found);
@@ -592,3 +595,5 @@ pub(super) fn refuse_compile_package_native_addon(
 
 #[cfg(test)]
 mod binary_tests;
+#[cfg(test)]
+mod scan_tests;

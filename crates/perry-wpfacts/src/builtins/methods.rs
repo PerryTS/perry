@@ -1212,6 +1212,9 @@ pub(super) fn object_proto_method_call(m: &mut Model, call: CallId) {
         (Some(o), _) | (None, ThisArg::Tok(o)) => {
             let op = m.tok(TokKind::ObjectProto);
             for name in OBJECT_PROTO_METHODS {
+                if m.define_key_sabotage == 6 && name.ends_with("Setter__") {
+                    continue;
+                }
                 let a = m.atom(name);
                 proto_method(m, op, o, Key::Named(a), call);
             }
@@ -1345,17 +1348,21 @@ fn own_prop_recv(m: &mut Model, call: CallId, label: &'static str, t: Tok, idx: 
 
 /// `Object.prototype`'s methods, one per distinct summary in
 /// `proto_method_inner`: `propertyIsEnumerable` runs as `hasOwnProperty`
-/// does, the setter forms as the getter forms.
+/// does. The getter and the setter forms are both listed: a setter defined
+/// under a known name runs at a store to that name (R-DEFKEY-CONV), which the
+/// getter form does not state.
 /// `toLocaleString` calls the receiver's `toString` (20.1.3.5), which
 /// `toString` itself does not.
-pub(super) const OBJECT_PROTO_METHODS: [&str; 7] = [
+pub(super) const OBJECT_PROTO_METHODS: [&str; 9] = [
     "hasOwnProperty",
     "isPrototypeOf",
     "toString",
     "toLocaleString",
     "valueOf",
     "__defineGetter__",
+    "__defineSetter__",
     "__lookupGetter__",
+    "__lookupSetter__",
 ];
 
 pub(super) fn proto_method_inner(m: &mut Model, p: Tok, origin: Tok, key: Key, call: CallId) {

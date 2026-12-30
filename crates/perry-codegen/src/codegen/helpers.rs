@@ -1746,7 +1746,7 @@ pub(super) fn emit_callee_binding_resolutions(
     // module's global ids into a fresh set here, once per function, made this
     // quadratic in a bundle's size.
     let empty = std::collections::HashSet::new();
-    let no_captures = std::collections::HashMap::new();
+    let no_captures = Default::default();
     let no_globals = std::collections::HashMap::new();
     let (capture_ids, module_global_ids) = if module_rebinds.is_some() {
         (&ctx.closure_captures, ctx.module_globals)
@@ -1774,7 +1774,7 @@ pub(super) fn emit_callee_binding_resolutions(
         // A statically-known callee takes the known-func_id guarded direct
         // path — a static, inlinable call — which beats the entry-resolved
         // indirect call this map would install.
-        if ctx.local_closure_func_ids.contains_key(&id)
+        if ctx.known_closure(id).is_some()
             || (!ctx.wpfacts_off
                 && !ctx.target_triple.contains("wasm")
                 && ctx.wpfacts.local_bodies.contains_key(&id))
