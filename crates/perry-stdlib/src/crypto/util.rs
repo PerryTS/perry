@@ -7,14 +7,7 @@ pub(super) use crate::common::handle::{Handle, get_handle_mut};
 pub(super) use aes::{Aes128, Aes192, Aes256};
 pub(super) use cbc::{
     Decryptor, Encryptor,
-    cipher::{
-        BlockModeDecrypt, BlockModeEncrypt, KeyIvInit,
-        block_padding::{NoPadding, Pkcs7},
-    },
-};
-pub(super) use ecb::cipher::{
-    KeyInit as EcbKeyInit,
-    block_padding::{NoPadding as EcbNoPadding, Pkcs7 as EcbPkcs7},
+    cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7},
 };
 pub(super) use hkdf::Hkdf;
 pub(super) use md5::{Digest as Md5Digest, Md5};
