@@ -36,6 +36,48 @@
   ],
   "holders": [
     {
+      "file": "crates/perry-runtime/src/gc/minor_in_cycle.rs",
+      "name": "ENTER_OLD_SABOTAGED",
+      "verdict": "not_a_gc_pointer",
+      "why": "A bool: the test switch that leaves out the start mark of a block that turned old. No address."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/minor_in_cycle.rs",
+      "name": "SEEDS_HOLD_SABOTAGED",
+      "verdict": "not_a_gc_pointer",
+      "why": "A bool: the test switch that drops the full's gray seeds. The seeds themselves are not stored here."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/tenuring.rs",
+      "name": "TENURING_SURVIVALS",
+      "verdict": "not_a_gc_pointer",
+      "why": "The promotion threshold, a number of survived collections (u8)."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/tenuring.rs",
+      "name": "SURVIVOR_ROUND_MEASURED",
+      "verdict": "not_a_gc_pointer",
+      "why": "A bool: has a survivor round been rated on this thread."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/tenuring.rs",
+      "name": "PROMOTE_LOCK",
+      "verdict": "not_a_gc_pointer",
+      "why": "A bool: the survival-rate lock of the promotion rule."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/tenuring.rs",
+      "name": "PREV_COPIED_BYTES",
+      "verdict": "not_a_gc_pointer",
+      "why": "A byte count, the denominator of the survival rate. Never an address."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/tenuring.rs",
+      "name": "CAP_GROW_STREAK",
+      "verdict": "not_a_gc_pointer",
+      "why": "A count of consecutive votes to grow the nursery cap (u8)."
+    },
+    {
       "file": "crates/perry-runtime/src/intl/icu_dtf/kept.rs",
       "name": "JOINTS",
       "verdict": "not_a_gc_pointer",
