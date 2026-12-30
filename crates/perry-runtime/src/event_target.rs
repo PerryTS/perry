@@ -1265,9 +1265,11 @@ unsafe fn dispatch_records(
     // Native callback checkpoints must not report errors inside this dispatch.
     crate::node_submodules::diagnostics::suppress_uncaught_drain(|| {
         result = crate::exception::catch_thrown(|| {
+            // Outlives the walk below: a listener can remove a later record,
+            // which then nothing else holds.
+            let mut callbacks_keep = crate::gc::RootedSlice::new();
             let callbacks = {
                 let _gc = crate::gc::GcSuppressScope::new();
-                let mut callbacks_keep = crate::gc::RootedSlice::new();
                 let mut callbacks = Vec::new();
                 let bag = value_as_ptr::<ObjectHeader>(target_h.with_mut_ptr::<ObjectHeader, _>(
                     |target_h_ptr| state::get(target_h_ptr, state::LISTENERS),
