@@ -295,8 +295,6 @@ mod icu {
         let high = "\u{10FFFD}";
         renamed.retain(|&cp| match char::from_u32(cp) {
             None => true,
-            // Noncharacters can start CLDR contractions (U+FDD1); keep them.
-            Some(_) if is_noncharacter(cp) => false,
             Some(c) => {
                 let mut buf = [0u8; 4];
                 let s: &str = c.encode_utf8(&mut buf);
@@ -308,7 +306,17 @@ mod icu {
         if renamed.len() > 2 * PLANE {
             return collator.compare_utf8(left, right);
         }
-        let rename = |cp: u32| -> char {
+        // U+FDD1 before the first letter of a script is one unit of the root
+        // collation, below every implicit code point: it keeps its name there.
+        let starts_unit = |next: Option<char>| {
+            next.is_some_and(|next| {
+                collator.compare(&format!("\u{FDD1}{next}"), low) == Ordering::Less
+            })
+        };
+        let rename = |cp: u32, next: Option<u32>| -> char {
+            if cp == 0xFDD1 && starts_unit(next.and_then(char::from_u32)) {
+                return '\u{FDD1}';
+            }
             match renamed.binary_search(&cp) {
                 Ok(rank) => {
                     let target = if rank < PLANE {
@@ -321,9 +329,12 @@ mod icu {
                 Err(_) => char::from_u32(cp).expect("only surrogates are not chars"),
             }
         };
-        let left: String = points(left).map(rename).collect();
-        let right: String = points(right).map(rename).collect();
-        collator.compare(&left, &right)
+        let renamed = |bytes| -> String {
+            let mut points = points(bytes).peekable();
+            std::iter::from_fn(|| points.next().map(|cp| rename(cp, points.peek().copied())))
+                .collect()
+        };
+        collator.compare(&renamed(left), &renamed(right))
     }
 
     /// A WTF-8 lone surrogate is ED A0..BF xx; well-formed UTF-8 has ED 80..9F.
@@ -332,10 +343,6 @@ mod icu {
             && bytes
                 .windows(2)
                 .any(|w| w[0] == 0xED && (0xA0..=0xBF).contains(&w[1]))
-    }
-
-    fn is_noncharacter(cp: u32) -> bool {
-        (0xFDD0..=0xFDEF).contains(&cp) || cp & 0xFFFE == 0xFFFE
     }
 }
 

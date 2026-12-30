@@ -147,6 +147,12 @@ Write the name in the source, or compile with
 [`--allow-computed-builtin-writes`](../cli/flags.md#checks-and-security), to make the
 stores that throw work.
 
+## Sort order of a few languages {#collation}
+
+`localeCompare` and `Intl.Collator` have no rules of their own for Hawaiian, Greenlandic, Lakota,
+Northern Sami, Inari Sami and Yiddish, and none for the `-u-va-posix` variant of English. They
+sort these as English, although `resolvedOptions().locale` names the language.
+
 ## WebAssembly
 
 A program whose source names `WebAssembly` uses an interpreter for it, from a library that Perry
