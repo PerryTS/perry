@@ -27,6 +27,8 @@ impl Model {
     /// Object.defineProperty step 2: the property is ToPropertyKey(P)
     /// (7.1.19). The define reads the converted key
     /// (`converted_define_key`), never the objects `P` held.
+    /// The define on a built-in object or function (`Cons::AccessorKeyed`)
+    /// reads the same converted key (rule R-DEFKEY-REALM).
     /// `PERRY_FACTS_SABOTAGE=defkey-throws`: a define without a callable
     /// defines; `defkey-never`: one with a callable does not.
     pub(super) fn define_by_property_key(&mut self, d: DefineAny, c: &Cons) {
@@ -51,7 +53,7 @@ impl Model {
     /// whichever of the define's nodes grew: the define must not see them as
     /// they are. An object whose conversion changes later arrives on the
     /// node itself (`objkey_widen`), any name there.
-    fn converted_define_key(&mut self, n: NodeId, c: &Cons) -> Option<NodeId> {
+    pub(super) fn converted_define_key(&mut self, n: NodeId, c: &Cons) -> Option<NodeId> {
         if self.key_object_sabotage
             || self.define_key_sabotage == 3
             || (self.nodes[n as usize].pts.is_empty()
