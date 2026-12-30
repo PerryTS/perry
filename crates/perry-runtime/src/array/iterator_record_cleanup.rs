@@ -1,7 +1,10 @@
 //! Shared completion of compiler-owned array iterator records.
 
-// Completion flags carry the already-constructed record predicates:
-// bit 0 selects the protocol, bit 1 is done, bit 2 is throw completion.
+/// Completion flags carry the already-constructed record predicates:
+/// bit 0 selects the protocol, bit 1 is done, bit 2 is throw completion.
+///
+/// # Safety
+/// The operands must be live JavaScript values of one iterator record.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_array_record_finish(
     receiver: f64,
@@ -31,6 +34,9 @@ pub unsafe extern "C-unwind" fn js_array_record_finish(
 
 /// The generated landing pad keeps only the record operands and root release.
 /// Exception capture, close-on-throw and rethrow have one runtime body.
+///
+/// # Safety
+/// The operands must be live JavaScript values of one iterator record.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_array_record_abrupt(
     receiver: f64,

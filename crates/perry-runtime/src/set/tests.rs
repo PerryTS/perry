@@ -455,14 +455,14 @@ fn test_set_mixed_number_values() {
     // Various number values
     js_set_add(set, 0.0);
     js_set_add(set, -1.0);
-    js_set_add(set, 3.14);
+    js_set_add(set, 3.25);
     js_set_add(set, f64::INFINITY);
     js_set_add(set, f64::NEG_INFINITY);
 
     assert_eq!(js_set_size(set), 5);
     assert_eq!(js_set_has(set, 0.0), 1);
     assert_eq!(js_set_has(set, -1.0), 1);
-    assert_eq!(js_set_has(set, 3.14), 1);
+    assert_eq!(js_set_has(set, 3.25), 1);
     assert_eq!(js_set_has(set, f64::INFINITY), 1);
     assert_eq!(js_set_has(set, f64::NEG_INFINITY), 1);
 }

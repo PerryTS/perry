@@ -188,7 +188,16 @@ pub(super) fn enqueue(
         unsafe { ((*next).async_id, (*next).trigger_async_id) }
     };
     publish(
-        step, value, next, is_error, context, activation, async_id, trigger_id,
+        step,
+        value,
+        next,
+        is_error,
+        context,
+        activation,
+        AsyncIds {
+            async_id,
+            trigger_id,
+        },
     );
     notify_published(next)
 }
@@ -206,6 +215,12 @@ fn notify_published(next: *mut Promise) -> *mut Promise {
     result.with_mut_ptr(|result_ptr| result_ptr)
 }
 
+/// The ids of the resource of the step.
+pub(super) struct AsyncIds {
+    pub(super) async_id: u64,
+    pub(super) trigger_id: u64,
+}
+
 /// The observed and unobserved routes publish the identical scanned Task.
 #[inline(never)]
 pub(super) fn publish(
@@ -215,8 +230,10 @@ pub(super) fn publish(
     is_error: bool,
     context: crate::async_context::AsyncContextSnapshot,
     activation: *mut crate::r#box::AsyncBoxActivation,
-    async_id: u64,
-    trigger_id: u64,
+    AsyncIds {
+        async_id,
+        trigger_id,
+    }: AsyncIds,
 ) {
     crate::r#box::retain_async_box_activation(activation);
     // GC_STORE_AUDIT(ROOT): existing Task scanner owns step/value/next;

@@ -659,6 +659,8 @@ mod tests {
         }
     }
 
+    type Mutation = (&'static str, fn(&mut ProtoSignature));
+
     /// The verdict is only reused when EVERY tracked input is unchanged. Each
     /// field below stands for a mutation route into `Object.prototype`
     /// (module docs), so dropping one from the comparison — or from the struct
@@ -669,7 +671,7 @@ mod tests {
         let base = sample_signature();
         assert_eq!(base, sample_signature());
 
-        let mutations: [(&str, fn(&mut ProtoSignature)); 6] = [
+        let mutations: [Mutation; 6] = [
             ("proto_addr — Object.prototype replaced", |s| {
                 s.proto_addr += 8
             }),

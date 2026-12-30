@@ -183,11 +183,13 @@ fn write_set_storage(declarations: &[Value], out: &Path) -> Result<(), String> {
     let (buckets, counts) = index_of(&owned).ok_or("the flags Set has no index")?;
     let source = format!(
         r#"
+type IndexImage<'a> = (&'a [(u32, u32)], (usize, usize));
+
 #[test]
 fn every_image_set_index_equals_the_runtime_add_path() {{
     crate::gc::initialize_runtime_fixture();
     let scope = crate::gc::RuntimeHandleScope::new();
-    let sets: &[(&str, &[&str], Option<(&[(u32, u32)], (usize, usize))>)] = &[ {every_set} ];
+    let sets: &[(&str, &[&str], Option<IndexImage>)] = &[ {every_set} ];
     assert!(!sets.is_empty(), "the full plan has image Sets");
     for (name, entries, expected) in sets {{
         let set = scope.root_nanbox_f64(crate::set::test_set_value(crate::set::js_set_alloc(0)));

@@ -225,10 +225,12 @@ pub(crate) use compare::{
     compare_primitive_strings, js_string_key_bytes, js_string_key_matches,
     js_string_key_matches_bytes, key_bytes_equal, utf16_cmp_bytes,
 };
+#[cfg(test)]
+pub(crate) use concat::{js_string_add_value, js_value_add_string};
 pub use concat::{
-    js_string_add_value, js_string_append_chain, js_string_concat, js_string_concat_box,
-    js_string_concat_chain, js_string_concat_value, js_value_add_string, js_value_concat_string,
-    scan_concat_memo_roots, scan_concat_memo_roots_mut,
+    js_string_append_chain, js_string_concat, js_string_concat_box, js_string_concat_chain,
+    js_string_concat_value, js_value_concat_string, scan_concat_memo_roots,
+    scan_concat_memo_roots_mut,
 };
 pub use concat_parts::{
     js_string_concat_lit_value_box, js_string_concat_parts, js_string_concat_parts_2,
@@ -296,10 +298,9 @@ pub(crate) use intern::{
 #[cfg(test)]
 pub(crate) use intern::{test_clear_intern_table, test_init_string_bytes, test_intern_slot_ptr};
 pub use io::{js_string_error, js_string_warn};
+pub(crate) use iter_object::dispatch_string_iterator_method;
 pub(crate) use iter_object::dispatch_string_iterator_method_builtin;
-pub use iter_object::{
-    STRING_ITERATOR_CLASS_ID, dispatch_string_iterator_method, string_values_iter,
-};
+pub use iter_object::{STRING_ITERATOR_CLASS_ID, string_values_iter};
 pub use locale::{
     js_string_resolve_collator_args, js_string_to_locale_lower_case, js_string_to_locale_upper_case,
 };

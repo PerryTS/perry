@@ -6,20 +6,26 @@
 //! empty store would satisfy most of the ordering assertions vacuously.
 
 use super::*;
+use crate::timer::store::AsyncIds;
+use crate::timer::store::Due;
 use std::time::Duration;
 
 fn entry_at(id: i64, class: Class, base: Instant, delay_ms: u64) -> Entry {
     Entry::callback(
-        id,
-        class,
-        base + Duration::from_millis(delay_ms),
-        delay_ms,
+        Due {
+            id,
+            class,
+            deadline: base + Duration::from_millis(delay_ms),
+            delay_ms,
+        },
         0,
         f64::from_bits(crate::value::TAG_UNDEFINED),
         Vec::new(),
         crate::async_context::AsyncContextSnapshot::default(),
-        0,
-        0,
+        AsyncIds {
+            async_id: 0,
+            trigger_async_id: 0,
+        },
         None,
     )
 }

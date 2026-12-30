@@ -6,6 +6,7 @@
 //! its own file (mirrors how `stdin.rs` / `streams.rs` were split out).
 
 use super::*;
+use crate::child_process::reactor::{ChildObjects, KillAfter};
 
 // ============================================================================
 // Async `exec` / `execFile` — run off the main thread, call back on a later
@@ -191,16 +192,20 @@ fn cp_exec_launch(
         Ok((child, parents)) => {
             let sockets = cp_attach_pipe_sockets(&scope, cp.get_nanbox_f64(), &kinds, parents);
             let handle = cp_register_live_child(
-                cp.get_nanbox_f64(),
-                sockets.slot(1),
-                sockets.slot(2),
-                sockets.slot(0),
+                ChildObjects {
+                    cp: cp.get_nanbox_f64(),
+                    stdout_obj: sockets.slot(1),
+                    stderr_obj: sockets.slot(2),
+                    stdin_obj: sockets.slot(0),
+                },
                 sockets.readable.len() as u32,
                 child,
                 None,
                 false,
-                None,
-                kill_signal,
+                KillAfter {
+                    timeout: None,
+                    kill_signal,
+                },
             );
             // The reactor only runs on a later pump, so the pending callback is
             // in place before any event of this child is handled.

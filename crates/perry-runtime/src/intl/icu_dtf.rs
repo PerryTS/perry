@@ -998,17 +998,20 @@ mod tests {
         })
     }
 
+    /// Locale, year, month, day, weekday and the text of Node.
+    type NamedCase = (
+        &'static str,
+        Option<&'static str>,
+        Option<&'static str>,
+        Option<&'static str>,
+        Option<&'static str>,
+        &'static str,
+    );
+
     #[test]
     fn name_bearing_components_match_node() {
         let n = Some("numeric");
-        let cases: &[(
-            &str,
-            Option<&str>,
-            Option<&str>,
-            Option<&str>,
-            Option<&str>,
-            &str,
-        )] = &[
+        let cases: &[NamedCase] = &[
             ("de", n, Some("long"), n, None, "5. Januar 2026"),
             ("en-US", None, Some("short"), n, None, "Jan 5"),
             (

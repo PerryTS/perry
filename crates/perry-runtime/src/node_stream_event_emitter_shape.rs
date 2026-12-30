@@ -462,7 +462,7 @@ fn chain_lacks_meta_events(events: *const crate::object::ObjectHeader) -> bool {
         let object_proto = crate::agent_ptrs::intrinsic_proto(
             crate::object::builtin_proto::BuiltinProto::Object as usize,
         );
-        proto.is_pointer() && proto.as_pointer::<u8>() as usize == object_proto as usize
+        proto.is_pointer() && std::ptr::eq(proto.as_pointer(), object_proto)
     };
     object_proto
         && crate::object::builtin_proto::pristine(
@@ -850,7 +850,7 @@ pub(super) fn remove_only_listener_fast(target: f64, event: f64, listener: f64) 
     let Some(count) = view.count() else {
         return false;
     };
-    if list != listener.to_bits() || !(count >= 1.0) {
+    if list != listener.to_bits() || count.is_nan() || count < 1.0 {
         return false;
     }
     view.store_count(count - 1.0);

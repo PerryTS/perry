@@ -118,11 +118,7 @@ fn packed_arraylike_loop_guard(
         return None;
     }
     let source = js.as_pointer::<u8>();
-    let Some(source_header) =
-        (unsafe { crate::value::addr_class::try_read_gc_header(source as usize) })
-    else {
-        return None;
-    };
+    let source_header = (unsafe { crate::value::addr_class::try_read_gc_header(source as usize) })?;
     // Array growth preserves identity with a forwarding stub. Captured const
     // slots cannot be canonicalized like compiler-private locals, so admit one
     // validated edge and return the live address to codegen. A longer chain,
@@ -216,17 +212,13 @@ fn packed_arraylike_loop_guard(
         return None;
     }
     let object = raw.cast::<ObjectHeader>();
-    let Some(layout) = dense_layout_for_validated_object(object) else {
-        return None;
-    };
+    let layout = dense_layout_for_validated_object(object)?;
     // Stable-loop codegen already handles both inline and object-owned spill
     // element slots. `layout_length_value` below has the same split for the
     // semantic length slot, so classes with enough declared fields to spill
     // `length` (the real wolf-ecs Query/Archetype shape) are equally safe.
 
-    let Some(length) = nonnegative_u32_length(layout_length_value(object, layout)) else {
-        return None;
-    };
+    let length = nonnegative_u32_length(layout_length_value(object, layout))?;
     let bound = requested_bound.unwrap_or(length);
     if bound > length || bound > layout.dense_prefix_len || length > 16_000_000 {
         return None;
@@ -235,9 +227,7 @@ fn packed_arraylike_loop_guard(
         // The direct ECS clone uses one preheader base. Reject the uncommon
         // layout whose admitted prefix straddles inline object fields and the
         // object-owned spill array; the unchanged generic clone handles it.
-        let Some(end_slot) = layout.element_base.checked_add(bound) else {
-            return None;
-        };
+        let end_slot = layout.element_base.checked_add(bound)?;
         if layout.element_base < layout.live_inline_slots && end_slot > layout.live_inline_slots {
             return None;
         }

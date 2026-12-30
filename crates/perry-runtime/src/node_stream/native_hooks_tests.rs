@@ -147,12 +147,9 @@ extern "C" fn rot13_proto_transform(
     let mut bytes = Vec::new();
     append_chunk_bytes(chunk, &mut bytes, 0);
     let mut consumed = 0;
-    loop {
-        let Ok(payload) =
-            (unsafe { np::payload_mut_attached::<Rot13>(stream.get_nanbox_f64(), &ROT13_FAMILY) })
-        else {
-            break;
-        };
+    while let Ok(payload) =
+        unsafe { np::payload_mut_attached::<Rot13>(stream.get_nanbox_f64(), &ROT13_FAMILY) }
+    {
         let step_in = StepIn {
             op: StreamOp::WRITE,
             flush_kind: 0,

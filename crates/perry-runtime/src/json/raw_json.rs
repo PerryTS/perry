@@ -233,7 +233,7 @@ fn raw_json_key() -> *const StringHeader {
 ///
 /// Returns a NaN-boxed pointer to the wrapper object.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_json_raw_json(text: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_json_raw_json(text: f64) -> f64 {
     let bits = crate::value::flat_string_bits(text.to_bits());
     let s: String = {
         if crate::value::is_heap_string_bits(bits) {
@@ -292,7 +292,7 @@ pub unsafe extern "C" fn js_json_raw_json(text: f64) -> f64 {
 
 /// `JSON.isRawJSON(value)` — returns a NaN-boxed boolean.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_json_is_raw_json(value: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_json_is_raw_json(value: f64) -> f64 {
     let true_val = f64::from_bits(crate::value::TAG_TRUE);
     let false_val = f64::from_bits(crate::value::TAG_FALSE);
     let bits = value.to_bits();

@@ -270,8 +270,10 @@ mod tests {
             .0
     }
 
+    type Recording = (u64, Vec<MintRec>, Vec<(usize, u64)>, Vec<u64>);
+
     /// Recording agent: a draw, one wasted id, a second draw (a gap of one in the counter).
-    fn record_two() -> (u64, Vec<MintRec>, Vec<(usize, u64)>, Vec<u64>) {
+    fn record_two() -> Recording {
         let chunk = chunk_counter().value;
         let (recs, words, after) = agent(None, || {
             let before = counters_now();

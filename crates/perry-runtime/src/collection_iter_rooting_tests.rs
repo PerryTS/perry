@@ -172,7 +172,13 @@ fn element(scope: &RuntimeHandleScope, kind: Element) -> RuntimeHandle<'_> {
 /// Construct through `init`, whose collection inherits a collecting, throwing
 /// `adder`, from an endless iterator over one entry. The iterator closed must
 /// be the live one, and the value rethrown the one the adder threw.
-fn check(kind: &str, adder: &str, make: fn() -> f64, init: fn(f64, f64) -> f64, yielded: Element) {
+fn check(
+    kind: &str,
+    adder: &str,
+    make: fn() -> f64,
+    init: impl Fn(f64, f64) -> f64,
+    yielded: Element,
+) {
     let _gc = moving_gc();
     let scope = RuntimeHandleScope::new();
 
@@ -278,7 +284,7 @@ fn weak_map_constructor_closes_the_live_iterator_after_a_collecting_adder() {
         "WeakMap",
         "set",
         || boxed(crate::weakref::js_weakmap_new()),
-        |map, iterable| crate::weakref::js_weakmap_init_iterable(map, iterable),
+        crate::weakref::js_weakmap_init_iterable,
         Element::Entry,
     );
 }
@@ -289,7 +295,7 @@ fn weak_set_constructor_closes_the_live_iterator_after_a_collecting_adder() {
         "WeakSet",
         "add",
         || boxed(crate::weakref::js_weakset_new()),
-        |set, iterable| crate::weakref::js_weakset_init_iterable(set, iterable),
+        crate::weakref::js_weakset_init_iterable,
         Element::Plain,
     );
 }
@@ -311,7 +317,7 @@ fn weak_map_constructor_reads_the_live_entry_and_key_after_a_collecting_getter()
         "WeakMap",
         "set",
         || boxed(crate::weakref::js_weakmap_new()),
-        |map, iterable| crate::weakref::js_weakmap_init_iterable(map, iterable),
+        crate::weakref::js_weakmap_init_iterable,
         Element::GetterEntry,
     );
 }

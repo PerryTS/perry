@@ -1979,7 +1979,10 @@ pub(crate) extern "C" fn promise_prototype_finally_thunk(
 /// Returns the shared prototype method so `p.then === Promise.prototype.then`
 /// (spec-required identity) and `.call(receiver)` properly receives the caller's
 /// `this` as its receiver parameter rather than a captured pointer.
-pub unsafe fn js_promise_bound_method(_promise: *mut Promise, property: &str) -> Option<f64> {
+pub(crate) unsafe fn js_promise_bound_method(
+    _promise: *mut Promise,
+    property: &str,
+) -> Option<f64> {
     #[cfg(feature = "native-host-objects")]
     if crate::gc::host_active() {
         assert!(

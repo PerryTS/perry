@@ -484,6 +484,8 @@ unsafe fn reflected_prototype_to_string_tag_symbol_property(
     })
 }
 
+/// # Safety
+/// `obj_f64` and `sym_f64` must be live JavaScript values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_get_symbol_property(obj_f64: f64, sym_f64: f64) -> f64 {
     js_object_get_symbol_property_with_receiver(obj_f64, sym_f64, obj_f64)

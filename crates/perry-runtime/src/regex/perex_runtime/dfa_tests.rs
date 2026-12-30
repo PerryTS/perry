@@ -2,6 +2,8 @@
 //! program: every search the automaton answers must give the evaluator's match.
 
 use super::*;
+use crate::regex::perex_runtime::NearEntry;
+use crate::regex::perex_runtime::SearchLimits;
 use crate::regex::tests::make_string;
 use crate::regex::{RegExpHeader, js_regexp_new};
 
@@ -48,9 +50,11 @@ fn both(
         start,
         None,
         mode,
-        &mut budget,
-        &memory,
-        64,
+        SearchLimits {
+            budget: &mut budget,
+            memory: &memory,
+            quantum: 64,
+        },
         &mut poll,
     )
     .unwrap();
@@ -65,13 +69,17 @@ fn both(
             subject: &subject,
         },
         &(),
-        registers,
-        start,
-        None,
+        NearEntry {
+            registers,
+            start,
+            near: None,
+        },
         mode,
-        &mut budget,
-        &memory,
-        64,
+        SearchLimits {
+            budget: &mut budget,
+            memory: &memory,
+            quantum: 64,
+        },
         &mut captures,
         &mut poll,
     )
@@ -164,9 +172,11 @@ fn searched(
                 0,
                 None,
                 mode,
-                &mut budget,
-                &memory,
-                64,
+                SearchLimits {
+                    budget: &mut budget,
+                    memory: &memory,
+                    quantum: 64,
+                },
                 &mut poll,
             )
             .unwrap();

@@ -6,6 +6,7 @@ use super::perex_memory::MemoryBudget;
 use super::perex_owner::HeapSubject;
 use super::perex_runtime::{self as host, EngineError};
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
+use crate::regex::perex_runtime::Limits;
 use crate::string::StringHeader;
 use crate::value::{TAG_NULL, TAG_UNDEFINED, js_nanbox_pointer, js_nanbox_string};
 use perex::Budget;
@@ -226,8 +227,7 @@ fn search(
         receiver,
         input,
         true,
-        budget,
-        memory,
+        Limits { budget, memory },
         &mut host::poll,
         None,
         owner,
@@ -257,8 +257,7 @@ fn matches(
             receiver,
             input,
             true,
-            budget,
-            memory,
+            Limits { budget, memory },
             &mut host::poll,
             None,
             owner,
@@ -279,8 +278,7 @@ fn matches(
             receiver,
             input,
             false,
-            budget,
-            memory,
+            Limits { budget, memory },
             &mut host::poll,
             Some(&reuse),
             owner,

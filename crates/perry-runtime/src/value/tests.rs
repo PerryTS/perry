@@ -119,7 +119,7 @@ fn test_short_string_tag_distinct_from_others() {
     };
     // A runtime-internal 0x7FFE word (P3 B4a: no API builds an INT32 Number).
     let int32 = JSValue::from_bits(INTERNAL_WORD_TAG | 42);
-    let number = JSValue::number(3.14);
+    let number = JSValue::number(3.25);
     let undef = JSValue::undefined();
     assert!(sso.is_short_string());
     assert!(!heap_string.is_short_string());

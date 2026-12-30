@@ -871,9 +871,7 @@ fn file_blob_stream_value(blob_id: usize) -> f64 {
 fn file_blob_stream_next(stream_id: usize) -> f64 {
     let action = FILE_BLOB_STREAMS.with(|streams| {
         let mut streams = streams.borrow_mut();
-        let Some(state) = streams.get_mut(&stream_id) else {
-            return None;
-        };
+        let state = streams.get_mut(&stream_id)?;
         if state.consumed {
             return Some((state.blob_id, true));
         }

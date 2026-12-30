@@ -104,7 +104,8 @@ pub use attributes::{
     js_process_resource_usage, js_process_set_title, js_process_title, js_process_umask,
     js_process_umask_set,
 };
-pub use exec_env::{js_process_chdir_jsv, js_process_execve, js_process_load_env_file};
+pub(crate) use exec_env::js_process_chdir_jsv;
+pub use exec_env::{js_process_execve, js_process_load_env_file};
 
 // ── finalization re-exports ─────────────────────────────────────────────────
 pub use finalization::{
@@ -520,7 +521,10 @@ static MAIN_ARGV: std::sync::atomic::AtomicPtr<*const std::ffi::c_char> =
 /// `js_gc_init_with_layouts`). Windows ignores them: its C `argv` is the
 /// ANSI code page's, and `args_os` already reads the UTF-16 command line.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_set_process_args(argc: i32, argv: *const *const std::ffi::c_char) {
+pub(crate) unsafe extern "C" fn js_set_process_args(
+    argc: i32,
+    argv: *const *const std::ffi::c_char,
+) {
     #[cfg(unix)]
     {
         use std::sync::atomic::Ordering;

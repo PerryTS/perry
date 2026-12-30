@@ -108,13 +108,13 @@ pub use escape::js_regexp_escape;
 #[cfg(feature = "regex-engine")]
 pub(crate) use flags::validate_and_canonicalize_flags;
 #[cfg(feature = "regex-engine")]
+pub(crate) use match_all::dispatch_regexp_string_iterator_method;
+#[cfg(feature = "regex-engine")]
 pub(crate) use match_all::dispatch_regexp_string_iterator_method_builtin;
 #[cfg(all(test, feature = "regex-engine"))]
 pub use match_all::js_string_match_all;
 #[cfg(feature = "regex-engine")]
-pub use match_all::{
-    dispatch_regexp_string_iterator_method, js_string_match_all_js, js_string_match_all_value,
-};
+pub use match_all::{js_string_match_all_js, js_string_match_all_value};
 #[cfg(all(test, feature = "regex-engine"))]
 use utf16::{byte_index_to_utf16_index, utf16_index_to_byte};
 

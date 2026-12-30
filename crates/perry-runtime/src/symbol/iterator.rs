@@ -12,14 +12,14 @@ use crate::string::js_string_from_bytes;
 /// with POINTER_TAG before handing the result to user code.
 #[cfg(not(feature = "native-host-objects"))]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_object_get_own_property_symbols(obj_f64: f64) -> i64 {
+pub(crate) unsafe extern "C" fn js_object_get_own_property_symbols(obj_f64: f64) -> i64 {
     object_get_own_property_symbols_impl(obj_f64)
 }
 
 // Host callback exceptions may cross this generated-code entry.
 #[cfg(feature = "native-host-objects")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_object_get_own_property_symbols(obj_f64: f64) -> i64 {
+pub(crate) unsafe extern "C-unwind" fn js_object_get_own_property_symbols(obj_f64: f64) -> i64 {
     object_get_own_property_symbols_impl(obj_f64)
 }
 
@@ -434,7 +434,7 @@ fn find_iterator(val_h: &crate::gc::RuntimeHandle<'_>) -> Option<f64> {
 /// `js_jsvalue_to_string` (template literals, String(x)), and the
 /// lower_string_coerce_concat path.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_to_primitive(value: f64, hint: i32) -> f64 {
+pub(crate) unsafe extern "C" fn js_to_primitive(value: f64, hint: i32) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_handle = scope.root_nanbox_f64(value);
     let value = value_handle.get_nanbox_f64();

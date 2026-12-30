@@ -16,7 +16,7 @@ use super::*;
 // `(name, code, detail, message, is_the_same_object)` for every warning the
 // registered listener received.
 thread_local! {
-    static CAPTURED: RefCell<Vec<(String, String, String, String, bool)>> =
+    static CAPTURED: RefCell<Vec<Warning>> =
         const { RefCell::new(Vec::new()) };
     /// The error the test passed to `emitWarning`, held rooted for the drain so
     /// its bits are a valid identity comparison inside the listener.
@@ -95,3 +95,4 @@ fn emit_warning_error_keeps_its_own_name_message_and_identity() {
     crate::os::test_clear_process_event_listeners();
     EXPECTED.with(|expected| expected.set(0));
 }
+type Warning = (String, String, String, String, bool);

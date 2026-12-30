@@ -127,19 +127,37 @@ pub(super) struct Entry {
 // (`release_entries_in_freed_ranges`).
 unsafe impl Send for Entry {}
 
+/// Which timer it is and when it is due.
+pub(super) struct Due {
+    pub(super) id: i64,
+    pub(super) class: Class,
+    pub(super) deadline: Instant,
+    pub(super) delay_ms: u64,
+}
+
+/// The ids of the resource of the timer.
+pub(super) struct AsyncIds {
+    pub(super) async_id: u64,
+    pub(super) trigger_async_id: u64,
+}
+
 impl Entry {
     /// A callback entry with everything but the scheduling fields filled in.
     pub(super) fn callback(
-        id: i64,
-        class: Class,
-        deadline: Instant,
-        delay_ms: u64,
+        Due {
+            id,
+            class,
+            deadline,
+            delay_ms,
+        }: Due,
         callback: i64,
         js_handle: f64,
         args: Vec<f64>,
         context: crate::async_context::AsyncContextSnapshot,
-        async_id: u64,
-        trigger_async_id: u64,
+        AsyncIds {
+            async_id,
+            trigger_async_id,
+        }: AsyncIds,
         scheduled: Option<super::ref_states::ScheduledTimerId>,
     ) -> Self {
         // SNAPK4 census: the entry names the init that queued it.

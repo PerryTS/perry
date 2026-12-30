@@ -269,10 +269,10 @@ fn first_member(set: &AsciiSet, bytes: &[u8]) -> Option<usize> {
     // A zero byte of `w ^ splat(x)` is a byte equal to `x`. The test may flag
     // a byte above a true zero as well, but never misses the first one.
     let zero = |w: u64| w.wrapping_sub(LOW) & !w & HIGH;
-    let mut chunks = bytes.chunks_exact(8);
+    let (chunks, rest) = bytes.as_chunks::<8>();
     let mut base = 0;
-    for chunk in &mut chunks {
-        let w = u64::from_le_bytes(chunk.try_into().unwrap());
+    for chunk in chunks {
+        let w = u64::from_le_bytes(*chunk);
         if zero(w ^ sa) | zero(w ^ sb) != 0 {
             return chunk
                 .iter()
@@ -281,9 +281,7 @@ fn first_member(set: &AsciiSet, bytes: &[u8]) -> Option<usize> {
         }
         base += 8;
     }
-    chunks
-        .remainder()
-        .iter()
+    rest.iter()
         .position(|&byte| byte == a || byte == b)
         .map(|i| base + i)
 }

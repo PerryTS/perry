@@ -24,9 +24,10 @@ mod proto_methods;
 mod statics;
 mod zip;
 pub(crate) use proto_methods::install_prototype_methods;
-pub use proto_methods::{
-    dispatch_iterator_helper_method, is_iterator_helper_method,
-    maybe_dispatch_helper_on_builtin_iterator, maybe_dispatch_helper_on_iterator,
+pub use proto_methods::is_iterator_helper_method;
+pub(crate) use proto_methods::{
+    dispatch_iterator_helper_method, maybe_dispatch_helper_on_builtin_iterator,
+    maybe_dispatch_helper_on_iterator,
 };
 pub use statics::js_iterator_from;
 pub(crate) use statics::{

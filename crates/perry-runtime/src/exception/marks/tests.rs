@@ -588,7 +588,8 @@ fn wasm_checkpoint_restores_nonempty_async_contexts() {
 #[cfg(not(windows))]
 fn catch_stack_record_reads_each_stack_depth() {
     type Field = fn(&super::CatchStackDepths) -> usize;
-    let stacks: [(&str, fn() -> usize, fn(u32, usize), Field); 13] = [
+    type Stack = (&'static str, fn() -> usize, fn(u32, usize), Field);
+    let stacks: [Stack; 13] = [
         (
             "async_context",
             async_context::depth,

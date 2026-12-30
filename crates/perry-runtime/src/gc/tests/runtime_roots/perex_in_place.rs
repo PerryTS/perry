@@ -57,10 +57,14 @@ fn spans(
         api::regexp(receiver),
         crate::regex::regexp_data_ptr(api::regexp(receiver)),
         input.with_const_ptr::<StringHeader, _>(|s| s),
-        crate::regex::get_last_index(api::regexp(receiver)),
-        crate::regex::perex_runtime::CaptureMode::All,
-        &mut budget,
-        &memory,
+        api::BuiltinStart {
+            last_index: crate::regex::get_last_index(api::regexp(receiver)),
+            mode: crate::regex::perex_runtime::CaptureMode::All,
+        },
+        api::BuiltinLimits {
+            budget: &mut budget,
+            memory: &memory,
+        },
         &mut captures,
         poll,
     ));
@@ -344,10 +348,14 @@ fn perex_test_entry_holds_no_handle_and_reads_every_base_back_after_a_moving_pol
         api::regexp(&receiver),
         crate::regex::regexp_data_ptr(api::regexp(&receiver)),
         input.with_const_ptr::<StringHeader, _>(|s| s),
-        crate::regex::get_last_index(api::regexp(&receiver)),
-        crate::regex::perex_runtime::CaptureMode::Full,
-        &mut budget,
-        &memory,
+        api::BuiltinStart {
+            last_index: crate::regex::get_last_index(api::regexp(&receiver)),
+            mode: crate::regex::perex_runtime::CaptureMode::Full,
+        },
+        api::BuiltinLimits {
+            budget: &mut budget,
+            memory: &memory,
+        },
         &mut None,
         &mut || {
             polls += 1;

@@ -726,9 +726,7 @@ fn prepare_mock_state_restore(state: &mut MockState) -> MockRestoreTarget {
 fn restore_mock_state(id: i64) {
     let restore = MOCK_STATES.with(|states| {
         let mut states = states.borrow_mut();
-        let Some(state) = states.iter_mut().find(|state| state.id == id) else {
-            return None;
-        };
+        let state = states.iter_mut().find(|state| state.id == id)?;
         Some(prepare_mock_state_restore(state))
     });
     match restore {

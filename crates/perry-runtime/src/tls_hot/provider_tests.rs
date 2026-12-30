@@ -32,8 +32,7 @@ fn provider_copies_share_storage_without_initializing_a_second_value() {
     #[cfg(target_os = "android")]
     static SECOND_STORAGE: crate::tls_os_pool::LocalKey<Storage> =
         crate::tls_os_pool::LocalKey::new(|| Storage::new(Probe::new()));
-    const FIRST_SLOT: super::SlotId = super::SlotId::named("provider-test::shared");
-    const SECOND_SLOT: super::SlotId = super::SlotId::named("provider-test::shared");
+    const SHARED_NAME: &str = "provider-test::shared";
     enum First {}
     impl super::HotResolve for First {
         fn resolve(idx: u32) -> Result<*mut u8, super::AccessError> {
@@ -52,8 +51,10 @@ fn provider_copies_share_storage_without_initializing_a_second_value() {
             })
         }
     }
-    static FIRST: super::HotKey<Probe, First> = super::HotKey::new(FIRST_SLOT);
-    static SECOND: super::HotKey<Probe, Second> = super::HotKey::new(SECOND_SLOT);
+    static FIRST: super::HotKey<Probe, First> =
+        super::HotKey::new(super::SlotId::named(SHARED_NAME));
+    static SECOND: super::HotKey<Probe, Second> =
+        super::HotKey::new(super::SlotId::named(SHARED_NAME));
     // Reverse which provider is touched first, and overlap the threads to
     // exercise independent claim atomics and isolate each thread's value.
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));

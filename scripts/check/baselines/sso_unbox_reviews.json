@@ -56,7 +56,7 @@
     {
       "path": "crates/perry-runtime/src/string/concat.rs",
       "function": "concat_chain_all_heap_strings_no_collect",
-      "body_sha256": "ea9a9f3860d5306814145d9a5687ae81505d6b270dec0354f40f24e734d5162c",
+      "body_sha256": "9e75e17034522750204b73b73d78f17984f19269a148f69466382acecc21e519",
       "claim": "The admission pass returns None for every non-heap tag before dereferencing; concat_chain_sized continues into the rooted full-coercion path. Re-audited 2026-11-26 (string-length-cap): one check_string_length(total_u16) after the size loop, before the no-collect allocation; every part has already passed the heap-tag admission, no header read or admission check changed.",
       "rule": "mask-cast",
       "support_files": [
@@ -138,7 +138,7 @@
     {
       "path": "crates/perry-runtime/src/string/concat.rs",
       "function": "concat_chain_all_heap_strings_no_collect",
-      "body_sha256": "ea9a9f3860d5306814145d9a5687ae81505d6b270dec0354f40f24e734d5162c",
+      "body_sha256": "9e75e17034522750204b73b73d78f17984f19269a148f69466382acecc21e519",
       "claim": "The admission pass returns None for every non-heap tag before dereferencing; concat_chain_sized continues into the rooted full-coercion path. Re-audited 2026-11-26 (string-length-cap): one check_string_length(total_u16) after the size loop, before the no-collect allocation; every part has already passed the heap-tag admission, no header read or admission check changed.",
       "rule": "heap-tag-only",
       "support_files": [
@@ -469,8 +469,8 @@
     }
   ],
   "support_files": {
-    "crates/perry-runtime/src/node_stream_event_emitter.rs": "5337fbd13bf3c989de9837ffe20bc84a0a5ac2b4c549d1552a32769978337048",
-    "crates/perry-runtime/src/string/concat.rs": "5e4ac27d9d3bf2f592d14da64cba0a9698eb03bc1f959625f59a152fcc25a711",
+    "crates/perry-runtime/src/node_stream_event_emitter.rs": "6681e82ba6225e858622b47559610bffd7f5ee8fbc3ed4bc77f802c4a171b6d5",
+    "crates/perry-runtime/src/string/concat.rs": "5901787fbd3b356c8befa7369fcf8be48981e6e517ca02eab231b384f6d8bf02",
     "crates/perry-runtime/src/object/builtin_proto_entries.rs": "39794102e2558bebaf6c2e36829fc6ce36a8cffadc92a39f011da17a447890c5",
     "crates/perry-runtime/src/object/property_ops/put_value.rs": "f202101bb7131abb2fac55c534a19c46855e6d75fa99c9f3fd50f825e49fea1a",
     "crates/perry-runtime/src/array/join.rs": "f1a13047a61d16c687ecdecf7359a126b70ac2b0b55e7536d587457e9ce618b6",

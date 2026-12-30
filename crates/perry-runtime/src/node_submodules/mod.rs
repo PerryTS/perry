@@ -458,7 +458,7 @@ fn find_export(submod: &SubmoduleSpec, name: &str) -> Option<&'static ExportSpec
 /// the export ordinal are the identity; no address of the spec or of its
 /// names enters, so lookups do the same work wherever the link put them.
 struct SubmodSlots {
-    exports: Option<Box<Vec<*mut ClosureHeader>>>,
+    exports: Option<Box<[*mut ClosureHeader]>>,
     namespace: *mut ObjectHeader,
     default_object: *mut ObjectHeader,
 }
@@ -834,8 +834,8 @@ fn ensure_selected_export(
     with_submod_slots_mut(|slots| {
         slots[bucket]
             .exports
-            .get_or_insert_with(|| Box::new(vec![std::ptr::null_mut(); slot.count]))[ordinal] =
-            allocated;
+            .get_or_insert_with(|| vec![std::ptr::null_mut(); slot.count].into_boxed_slice())
+            [ordinal] = allocated;
     });
     ANY_SINGLETON_ALLOCATED.store(1, Ordering::Release);
     allocated
@@ -1140,7 +1140,7 @@ pub(crate) fn test_seed_node_submodule_roots(
 ) {
     SUBMOD_SINGLETONS.with(|m| *m.borrow_mut() = None);
     with_submod_slots_mut(|slots| {
-        slots[0].exports = Some(Box::new(vec![closure]));
+        slots[0].exports = Some(Box::new([closure]));
         slots[0].namespace = namespace;
     });
     DIAG_NOOP_CLOSURE.with(|slot| {
@@ -1267,7 +1267,7 @@ pub unsafe extern "C" fn js_node_submodule_export_as_function(
 /// unlisted exports, but namespace property reads must behave like ordinary JS
 /// objects and return `undefined` for absent properties.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_node_submodule_namespace_member(
+pub(crate) unsafe extern "C" fn js_node_submodule_namespace_member(
     submod_key_ptr: *const u8,
     submod_key_len: u32,
     name_ptr: *const u8,
