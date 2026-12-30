@@ -1692,6 +1692,25 @@ mod tests {
     }
 
     #[test]
+    fn a_nightly_sorts_between_the_last_stable_and_its_own_version() {
+        // Oldest first, spelled as preflight of release-packages.yml makes them.
+        let order = [
+            "0.5.1665",
+            "0.6.0-20261231-r546a1-g0123abcd",
+            "0.6.0-20270101-r547a1-g00000000",
+            "0.6.0",
+            "0.6.1-20270102-r548a1-gffffffff",
+        ];
+        for pair in order.windows(2) {
+            assert_eq!(
+                compare_versions(pair[0], pair[1]).unwrap(),
+                Ordering::Less,
+                "{pair:?}"
+            );
+        }
+    }
+
+    #[test]
     fn test_compare_versions_accepts_legacy_abbreviated_components() {
         assert_eq!(compare_versions("1", "1.0.0").unwrap(), Ordering::Equal);
         assert_eq!(compare_versions("1.2", "1.2.0").unwrap(), Ordering::Equal);

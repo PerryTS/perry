@@ -359,7 +359,7 @@ pub extern "C" fn js_class_field_set_fallback(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_typed_feedback_native_call_method(
+pub(crate) unsafe extern "C-unwind" fn js_typed_feedback_native_call_method(
     site_id: u64,
     object: f64,
     method_name_ptr: *const i8,
@@ -448,7 +448,7 @@ pub(crate) unsafe fn native_call_method_at_site(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_typed_feedback_native_call_method_by_id(
+pub(crate) unsafe extern "C-unwind" fn js_typed_feedback_native_call_method_by_id(
     site_id: u64,
     object: f64,
     method_id: i64,
@@ -510,7 +510,7 @@ pub(crate) unsafe fn native_call_method_at_site_by_id(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_typed_feedback_native_call_method_apply(
+pub(crate) unsafe extern "C-unwind" fn js_typed_feedback_native_call_method_apply(
     site_id: u64,
     object: f64,
     method_name_ptr: *const i8,
@@ -583,7 +583,7 @@ pub unsafe extern "C-unwind" fn js_typed_feedback_native_call_method_apply_by_id
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_typed_feedback_method_direct_call_guard(
+pub(crate) unsafe extern "C" fn js_typed_feedback_method_direct_call_guard(
     site_id: u64,
     receiver: f64,
     expected_class_id: u32,

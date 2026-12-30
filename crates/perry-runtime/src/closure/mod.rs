@@ -36,16 +36,16 @@ pub use alloc::closure_set_capture_word;
 pub use alloc::perry_closure_forget_singletons_v1;
 pub use alloc::{
     CLOSURE_ALLOC_COUNT, CLOSURE_CAP_SINGLETON_HIT, CLOSURE_CAP_SINGLETON_MISS,
-    CLOSURE_SHAPE_OFFSET, ClosureHeader, closure_alloc_storage, closure_capture_slots_mut,
-    closure_own_slot_count, closure_payload_size, js_closure_alloc, js_closure_alloc_empty,
-    js_closure_alloc_fixed, js_closure_alloc_init, js_closure_alloc_init_boxed,
-    js_closure_alloc_singleton, js_closure_alloc_small, js_closure_alloc_with_captures_singleton,
-    js_closure_get_capture_bits, js_closure_get_capture_f64, js_closure_get_capture_ptr,
-    js_closure_get_func, js_closure_set_box_capture_ptr, js_closure_set_capture_bits,
-    js_closure_set_capture_f64, js_closure_set_capture_ptr, note_closure_capture_slot,
-    rebuild_closure_layout_and_barriers, scan_singleton_closure_roots_mut,
+    CLOSURE_SHAPE_OFFSET, ClosureHeader, closure_alloc_storage, closure_own_slot_count,
+    closure_payload_size, js_closure_alloc, js_closure_alloc_empty, js_closure_alloc_fixed,
+    js_closure_alloc_init, js_closure_alloc_init_boxed, js_closure_alloc_singleton,
+    js_closure_alloc_small, js_closure_alloc_with_captures_singleton, js_closure_get_capture_bits,
+    js_closure_get_capture_f64, js_closure_get_capture_ptr, js_closure_get_func,
+    js_closure_set_box_capture_ptr, js_closure_set_capture_bits, js_closure_set_capture_f64,
+    js_closure_set_capture_ptr, scan_singleton_closure_roots_mut,
 };
 pub use alloc::{closure_capture_ref, closure_set_capture_ref};
+pub(crate) use alloc::{closure_capture_slots_mut, rebuild_closure_layout_and_barriers};
 pub(crate) use alloc::{
     closure_install_boxed_captures, closure_set_code_word, forget_captured_singletons,
     gc_capture_slot_range, returned_capture_bits, singleton_closure_if_cached,
@@ -66,24 +66,24 @@ pub use registry::{
     FN_ARROW, FN_ASYNC, FN_ASYNC_GENERATOR, FN_BUILTIN, FN_GENERATOR, FN_HAS_DECLARED,
     FN_HAS_LENGTH, FN_NON_CONSTRUCTOR, FN_REST_MASK, FN_REST_SYNTHETIC_ARGUMENTS, FN_REST_USER,
     FN_REST_USER_AND_ARGUMENTS, FN_STRICT, JsFunctionInfo, NO_THIS_REBIND_FLAG, RestDispatchKind,
-    build_rest_array, build_rest_array_rooted, closure_arity, closure_info, closure_is_arrow,
-    closure_is_bound_method, closure_length, dispatch_rest_bundled, dispatch_with_arity,
+    closure_arity, closure_info, closure_is_arrow, closure_is_bound_method, closure_length,
     info_arity, info_has, info_length, info_rest, real_capture_count, resolve_strategy,
 };
+pub(crate) use registry::{build_rest_array, dispatch_rest_bundled, dispatch_with_arity};
 pub(crate) use registry::{
     closure_body_is_non_constructor, has_direct_call_body, info_receives_primitive_this,
     info_trusted_direct, info_versioned_loop_direct, plain_admits,
 };
 
+pub(crate) use dispatch::js_function_bind;
 #[cfg(feature = "native-host-objects")]
 pub(crate) use dispatch::rebind_explicit_this;
 pub use dispatch::{
-    DirectCall1, DirectCall2, DirectCall3, DirectCall4, clean_closure_ptr, dispatch_bound_function,
-    dispatch_bound_method, get_valid_func_ptr, get_valid_info, js_closure_call_apply_with_spread,
-    js_closure_call_array, js_closure_call0, js_closure_call1, js_closure_call2, js_closure_call3,
-    js_closure_call4, js_closure_call5, js_closure_call6, js_closure_call7, js_closure_call8,
-    js_closure_call9, js_closure_call10, js_closure_call11, js_closure_call12, js_closure_call13,
-    js_closure_call14, js_closure_call15, js_closure_call16, js_function_bind,
+    DirectCall1, DirectCall2, DirectCall3, DirectCall4, clean_closure_ptr, get_valid_func_ptr,
+    get_valid_info, js_closure_call_array, js_closure_call0, js_closure_call1, js_closure_call2,
+    js_closure_call3, js_closure_call4, js_closure_call5, js_closure_call6, js_closure_call7,
+    js_closure_call8, js_closure_call9, js_closure_call10, js_closure_call11, js_closure_call12,
+    js_closure_call13, js_closure_call14, js_closure_call15, js_closure_call16,
     js_native_call_value, throw_not_callable, throw_not_callable_named,
 };
 pub(crate) use dispatch::{

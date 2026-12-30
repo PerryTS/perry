@@ -219,13 +219,15 @@ fn init_debug_name(dst: &mut [u8; DEBUG_NAME_CAP], ptr: *const u8, len: usize) -
 #[inline(never)]
 unsafe fn native_handle_new(
     resource_ptr: i64,
-    type_id: i64,
-    ownership: u8,
-    nullable: i32,
-    thread_affinity: i32,
-    finalizer: *mut c_void,
-    debug_name_ptr: *const u8,
-    debug_name_len: i64,
+    HandleSpec {
+        type_id,
+        ownership,
+        nullable,
+        thread_affinity,
+        finalizer,
+        debug_name_ptr,
+        debug_name_len,
+    }: HandleSpec,
     callbacks: bool,
     #[cfg(feature = "native-host-wasm")] permitted: bool,
 ) -> f64 {
@@ -287,6 +289,17 @@ unsafe fn native_handle_new(
     (*handle)._pad1 = Default::default();
     (*handle).external_bytes = 0;
     f64::from_bits(crate::value::JSValue::pointer(handle as *const u8).bits())
+}
+
+/// What the binding declares of its handle.
+struct HandleSpec {
+    type_id: i64,
+    ownership: u8,
+    nullable: i32,
+    thread_affinity: i32,
+    finalizer: *mut c_void,
+    debug_name_ptr: *const u8,
+    debug_name_len: i64,
 }
 
 unsafe fn handle_from_value(value: f64) -> *mut NativeHandleHeader {
@@ -641,13 +654,15 @@ pub(crate) unsafe fn native_handle_new_rust_payload(
     let word = vtable as *const crate::native_payload::PayloadVTable as *mut c_void;
     let value = native_handle_new(
         resource_ptr as i64,
-        type_id as i64,
-        OWNERSHIP_OWNED,
-        0,
-        THREAD_CREATOR as i32,
-        word,
-        debug_name.as_ptr(),
-        debug_name.len() as i64,
+        HandleSpec {
+            type_id: type_id as i64,
+            ownership: OWNERSHIP_OWNED,
+            nullable: 0,
+            thread_affinity: THREAD_CREATOR as i32,
+            finalizer: word,
+            debug_name_ptr: debug_name.as_ptr(),
+            debug_name_len: debug_name.len() as i64,
+        },
         callbacks,
         #[cfg(feature = "native-host-wasm")]
         crate::native_wasm_v2::owned_resource::permits(type_id, vtable, callbacks),
@@ -823,13 +838,15 @@ pub extern "C" fn js_native_handle_new_owned(
     unsafe {
         native_handle_new(
             resource_ptr,
-            type_id,
-            OWNERSHIP_OWNED,
-            nullable,
-            thread_affinity,
-            finalizer,
-            debug_name_ptr,
-            debug_name_len,
+            HandleSpec {
+                type_id,
+                ownership: OWNERSHIP_OWNED,
+                nullable,
+                thread_affinity,
+                finalizer,
+                debug_name_ptr,
+                debug_name_len,
+            },
             false,
             #[cfg(feature = "native-host-wasm")]
             false,
@@ -851,13 +868,15 @@ pub extern "C" fn js_native_handle_new_borrowed(
     unsafe {
         native_handle_new(
             resource_ptr,
-            type_id,
-            OWNERSHIP_BORROWED,
-            nullable,
-            thread_affinity,
-            ptr::null_mut(),
-            debug_name_ptr,
-            debug_name_len,
+            HandleSpec {
+                type_id,
+                ownership: OWNERSHIP_BORROWED,
+                nullable,
+                thread_affinity,
+                finalizer: ptr::null_mut(),
+                debug_name_ptr,
+                debug_name_len,
+            },
             false,
             #[cfg(feature = "native-host-wasm")]
             false,

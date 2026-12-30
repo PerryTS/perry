@@ -2203,7 +2203,7 @@ unsafe fn heal_forwarded_array_value(
 /// structural objects, proxies, subclasses, primitives, and nullish values
 /// retain ordinary `receiver.get(key)` behavior on a brand miss.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_declared_map_get(receiver: f64, key: f64) -> f64 {
+pub(crate) unsafe extern "C-unwind" fn js_declared_map_get(receiver: f64, key: f64) -> f64 {
     let receiver_value = crate::value::JSValue::from_bits(receiver.to_bits());
     if receiver_value.is_pointer() {
         let raw = receiver_value.as_pointer::<MapHeader>();
@@ -3653,11 +3653,11 @@ mod tests {
             assert_eq!(js_map_delete_string_key(map, keys[i]), 1);
         }
         assert_eq!(js_map_size(map), (COUNT / 2) as u32);
-        for i in 0..COUNT {
+        for (i, &key) in keys.iter().enumerate() {
             if i % 2 == 0 {
-                assert_eq!(js_map_has_string_key(map, keys[i]), 0);
+                assert_eq!(js_map_has_string_key(map, key), 0);
             } else {
-                assert_eq!(js_map_get_string_key(map, keys[i]), i as f64);
+                assert_eq!(js_map_get_string_key(map, key), i as f64);
             }
         }
     }

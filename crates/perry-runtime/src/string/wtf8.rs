@@ -387,13 +387,16 @@ mod tests {
         }
     }
 
+    /// Input, NFC, NFD, NFKC, NFKD.
+    type NormalForms<'a> = (&'a [u16], &'a [u16], &'a [u16], &'a [u16], &'a [u16]);
+
     /// The oracle table, measured under Node v26.5.1 (`.node-version`) with
     /// `node --experimental-strip-types` (#10692); this pins it as a property of the code.
     #[test]
     fn wtf8_normalize_matches_the_node_oracle() {
         use NormalizeForm::*;
         // (input units, NFC, NFD, NFKC, NFKD)
-        let table: &[(&[u16], &[u16], &[u16], &[u16], &[u16])] = &[
+        let table: &[NormalForms<'_>] = &[
             (&[0xD800], &[0xD800], &[0xD800], &[0xD800], &[0xD800]),
             (&[0xDC00], &[0xDC00], &[0xDC00], &[0xDC00], &[0xDC00]),
             (

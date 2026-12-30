@@ -730,14 +730,16 @@ mod tests {
 
     #[test]
     fn band_layout_is_contiguous_and_contained() {
-        assert!(COMMON_HANDLE_BAND_END <= FETCH_HANDLE_BAND_START);
-        assert!(FETCH_HANDLE_BAND_START < FETCH_HANDLE_BAND_END);
-        assert!(FETCH_HANDLE_BAND_END <= UI_WINDOW_ID_BAND_START);
-        assert!(UI_WINDOW_ID_BAND_START < UI_WINDOW_ID_BAND_END);
-        assert!(UI_WINDOW_ID_BAND_END <= UI_STATE_ID_BAND_START);
-        assert!(UI_STATE_ID_BAND_START < UI_STATE_ID_BAND_END);
-        assert!(UI_STATE_ID_BAND_END <= STREAM_ID_BAND_START);
-        assert!(STREAM_ID_BAND_END <= HANDLE_BAND_MAX);
+        const {
+            assert!(COMMON_HANDLE_BAND_END <= FETCH_HANDLE_BAND_START);
+            assert!(FETCH_HANDLE_BAND_START < FETCH_HANDLE_BAND_END);
+            assert!(FETCH_HANDLE_BAND_END <= UI_WINDOW_ID_BAND_START);
+            assert!(UI_WINDOW_ID_BAND_START < UI_WINDOW_ID_BAND_END);
+            assert!(UI_WINDOW_ID_BAND_END <= UI_STATE_ID_BAND_START);
+            assert!(UI_STATE_ID_BAND_START < UI_STATE_ID_BAND_END);
+            assert!(UI_STATE_ID_BAND_END <= STREAM_ID_BAND_START);
+            assert!(STREAM_ID_BAND_END <= HANDLE_BAND_MAX);
+        }
     }
 
     #[test]

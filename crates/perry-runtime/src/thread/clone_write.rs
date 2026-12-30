@@ -102,7 +102,7 @@ pub unsafe fn serialize_message(
     serialize_message_with_ports(bits, transfer, &[], None, uncloneable)
 }
 
-pub unsafe fn serialize_message_with_ports(
+pub(crate) unsafe fn serialize_message_with_ports(
     bits: u64,
     transfer: &[usize],
     ports: &[crate::messaging::port_transport::Lease],

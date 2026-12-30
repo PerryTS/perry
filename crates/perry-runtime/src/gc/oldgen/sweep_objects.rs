@@ -573,7 +573,17 @@ impl ArenaSweepObjectsState {
                 return;
             }
             if flags & GC_FLAG_PINNED != 0 {
-                self.keep_live_object(marks, header, block_idx, flags, age_bump_this, true, true);
+                self.keep_live_object(
+                    marks,
+                    header,
+                    block_idx,
+                    LiveObject {
+                        flags,
+                        age_bump_this,
+                        pinned: true,
+                    },
+                    true,
+                );
                 return;
             }
             if flags & GC_FLAG_FORWARDED != 0 {
@@ -583,7 +593,17 @@ impl ArenaSweepObjectsState {
             if flags & GC_FLAG_MARKED == 0 && self.unmarked_is_provably_dead(block_idx) {
                 self.reclaim_dead_object(header, block_idx);
             } else {
-                self.keep_live_object(marks, header, block_idx, flags, age_bump_this, false, true);
+                self.keep_live_object(
+                    marks,
+                    header,
+                    block_idx,
+                    LiveObject {
+                        flags,
+                        age_bump_this,
+                        pinned: false,
+                    },
+                    true,
+                );
             }
         }
     }
@@ -612,6 +632,13 @@ impl ArenaSweepObjectsState {
     }
 }
 
+/// What the sweep knows of an object it keeps.
+struct LiveObject {
+    flags: u8,
+    age_bump_this: bool,
+    pinned: bool,
+}
+
 impl ArenaSweepObjectsState {
     #[inline(always)]
     fn large_block(&self, block_idx: usize) -> bool {
@@ -625,9 +652,11 @@ impl ArenaSweepObjectsState {
         marks: Option<crate::arena::MarkBits>,
         header: *mut GcHeader,
         block_idx: usize,
-        flags: u8,
-        age_bump_this: bool,
-        pinned: bool,
+        LiveObject {
+            flags,
+            age_bump_this,
+            pinned,
+        }: LiveObject,
         count_in_live_census: bool,
     ) {
         if block_idx >= self.old_block_start {
@@ -692,9 +721,11 @@ impl ArenaSweepObjectsState {
                 marks,
                 header,
                 block_idx,
-                flags,
-                false,
-                false,
+                LiveObject {
+                    flags,
+                    age_bump_this: false,
+                    pinned: false,
+                },
                 count_in_live_census,
             );
             if block_idx < self.resettable_general_n && !self.large_block(block_idx) {

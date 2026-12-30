@@ -222,7 +222,7 @@ pub extern "C" fn js_async_local_storage_new() -> f64 {
 /// store, return result. `args_array` carries the `...args` packed by the
 /// codegen `NA_VARARGS` lowering (#3093).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_async_local_storage_run(
+pub(crate) unsafe extern "C" fn js_async_local_storage_run(
     receiver: i64,
     store: f64,
     callback: f64,
@@ -287,7 +287,7 @@ pub extern "C" fn js_async_local_storage_enter_with(receiver: i64, store: f64) {
 /// restore stack. `args_array` carries the `...args` packed by the codegen
 /// `NA_VARARGS` lowering (#3093).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_async_local_storage_exit(
+pub(crate) unsafe extern "C" fn js_async_local_storage_exit(
     receiver: i64,
     callback: f64,
     args_array: i64,

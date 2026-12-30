@@ -5,6 +5,8 @@ use super::perex_api as api;
 use super::perex_memory::MemoryBudget;
 use super::perex_runtime::{self as host, EngineError};
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
+use crate::regex::perex_api::BuiltinStart;
+use crate::regex::perex_runtime::Limits;
 use crate::string::StringHeader;
 use crate::value::{TAG_NULL, js_nanbox_pointer, js_nanbox_string};
 use perex::Budget;
@@ -157,8 +159,7 @@ pub(crate) fn execute(
         receiver,
         input,
         materialize,
-        budget,
-        memory,
+        Limits { budget, memory },
         poll,
         reuse,
         None,
@@ -168,8 +169,7 @@ pub(crate) fn execute_owned(
     receiver: &RuntimeHandle<'_>,
     input: &RuntimeHandle<'_>,
     materialize: bool,
-    budget: &mut Budget,
-    memory: &MemoryBudget,
+    Limits { budget, memory }: Limits<'_, '_>,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
     reuse: Option<&api::Reuse<'_, '_>>,
     owner: Option<&RuntimeHandle<'_>>,
@@ -180,8 +180,7 @@ pub(crate) fn execute_owned(
             receiver,
             input,
             materialize,
-            budget,
-            memory,
+            Limits { budget, memory },
             poll,
             reuse,
             owner,
@@ -205,8 +204,7 @@ pub(crate) fn execute_owned(
         receiver,
         input,
         materialize,
-        budget,
-        memory,
+        Limits { budget, memory },
         poll,
         reuse,
         owner,
@@ -219,8 +217,7 @@ fn builtin(
     receiver: &RuntimeHandle<'_>,
     input: &RuntimeHandle<'_>,
     materialize: bool,
-    budget: &mut Budget,
-    memory: &MemoryBudget,
+    Limits { budget, memory }: Limits<'_, '_>,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
     reuse: Option<&api::Reuse<'_, '_>>,
     owner: Option<&RuntimeHandle<'_>>,
@@ -494,10 +491,14 @@ pub(crate) fn test_builtin(
         re,
         data,
         input,
-        last_index,
-        host::CaptureMode::Full,
-        &mut budget,
-        &memory,
+        BuiltinStart {
+            last_index,
+            mode: host::CaptureMode::Full,
+        },
+        Limits {
+            budget: &mut budget,
+            memory: &memory,
+        },
         &mut None,
         &mut host::poll,
     )?;

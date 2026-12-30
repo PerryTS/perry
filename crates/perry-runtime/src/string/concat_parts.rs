@@ -350,9 +350,11 @@ fn concat_parts_simple<const M: usize, const UNROLL: bool>(
                 &mut st.piece_ptrs,
                 &st.piece_lens,
                 &st.digits,
-                total_blen,
-                total_u16,
-                flags,
+                JoinedText {
+                    total_blen,
+                    total_u16,
+                    flags,
+                },
             ));
         }
     };
@@ -369,6 +371,13 @@ fn concat_parts_simple<const M: usize, const UNROLL: bool>(
     }
 }
 
+/// The size and the flags of the joined string.
+struct JoinedText {
+    total_blen: u32,
+    total_u16: u32,
+    flags: u32,
+}
+
 /// The block boundary refused the no-collect allocation: root every heap
 /// operand, take the collecting allocation, and re-read each from its handle.
 /// Literals, digits and the stack conversions do not move.
@@ -380,9 +389,11 @@ fn concat_parts_rooted_copy<const M: usize>(
     piece_ptrs: &mut [*const u8; M],
     piece_lens: &[u32; M],
     digits: &[u32; M],
-    total_blen: u32,
-    total_u16: u32,
-    flags: u32,
+    JoinedText {
+        total_blen,
+        total_u16,
+        flags,
+    }: JoinedText,
 ) -> *mut StringHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
     let mut handles = [const { None }; M];

@@ -868,8 +868,6 @@ pub extern "C" fn js_fs_open_callback(path_value: f64, arg1: f64, arg2: f64, arg
         extract_closure_ptr(arg2)
     } else if !is_undefined_value(arg2) {
         required_callback(arg3)
-    } else if !is_undefined_value(arg1) {
-        required_callback(arg1)
     } else {
         required_callback(arg1)
     };

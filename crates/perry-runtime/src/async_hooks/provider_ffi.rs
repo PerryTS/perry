@@ -215,7 +215,10 @@ fn provider_ids(async_id: u64) -> AsyncResourceIds {
 }
 
 /// C ABI used by separately-linked native providers such as perry-ext-zlib.
-pub unsafe extern "C" fn js_async_hooks_provider_init(type_ptr: *const u8, type_len: usize) -> u64 {
+pub(crate) unsafe extern "C" fn js_async_hooks_provider_init(
+    type_ptr: *const u8,
+    type_len: usize,
+) -> u64 {
     if type_ptr.is_null() {
         return 0;
     }
@@ -245,7 +248,7 @@ pub unsafe extern "C" fn js_async_hooks_provider_init(type_ptr: *const u8, type_
     id
 }
 
-pub unsafe extern "C" fn js_async_hooks_provider_init_with_trigger(
+pub(crate) unsafe extern "C" fn js_async_hooks_provider_init_with_trigger(
     type_ptr: *const u8,
     type_len: usize,
     trigger_async_id: u64,
@@ -290,7 +293,7 @@ pub extern "C" fn js_async_hooks_provider_defer_destroy(async_id: u64, check_tur
 /// scope is restored before a JS exception resumes unwinding into generated
 /// code. Rust `Drop` guards cannot provide this guarantee because Perry's JS
 /// exception transport deliberately skips runtime Rust cleanup frames.
-pub unsafe extern "C" fn js_async_hooks_provider_run_catching(
+pub(crate) unsafe extern "C" fn js_async_hooks_provider_run_catching(
     async_id: u64,
     callback: unsafe extern "C" fn(*mut std::ffi::c_void) -> f64,
     data: *mut std::ffi::c_void,
@@ -308,7 +311,7 @@ enum DestroyPolicy {
 /// Variant used by terminal external-provider events. Teardown is scheduled
 /// after scope restoration and before a caught JavaScript exception is
 /// rethrown, so a throwing listener cannot strand the resource.
-pub unsafe extern "C" fn js_async_hooks_provider_run_catching_deferred_destroy(
+pub(crate) unsafe extern "C" fn js_async_hooks_provider_run_catching_deferred_destroy(
     async_id: u64,
     check_turns: u32,
     callback: unsafe extern "C" fn(*mut std::ffi::c_void) -> f64,
@@ -320,7 +323,7 @@ pub unsafe extern "C" fn js_async_hooks_provider_run_catching_deferred_destroy(
 /// Schedule terminal teardown only when scope entry, the callback, or scope
 /// exit throws. This lets a multi-phase provider protect an early phase while
 /// leaving its normal destroy timing to the final phase.
-pub unsafe extern "C" fn js_async_hooks_provider_run_catching_deferred_destroy_on_error(
+pub(crate) unsafe extern "C" fn js_async_hooks_provider_run_catching_deferred_destroy_on_error(
     async_id: u64,
     check_turns: u32,
     callback: unsafe extern "C" fn(*mut std::ffi::c_void) -> f64,
@@ -365,8 +368,8 @@ unsafe fn provider_run_catching(
     if result.is_err() {
         crate::exception::rethrow_caught(result.as_ref().err().unwrap().caught());
     }
-    if leave_result.is_some() {
-        crate::exception::rethrow_caught(leave_result.as_ref().unwrap().caught());
+    if let Some(error) = &leave_result {
+        crate::exception::rethrow_caught(error.caught());
     }
     result.ok().unwrap().get_nanbox_f64()
 }
@@ -376,7 +379,7 @@ unsafe fn provider_run_catching(
 /// and can retire a one-shot provider before propagating a JavaScript
 /// exception. `callback` makes its own JS calls and passes them the receiver
 /// itself: nothing here binds `this` for it.
-pub unsafe extern "C" fn js_async_hooks_provider_run_catching_with_this(
+pub(crate) unsafe extern "C" fn js_async_hooks_provider_run_catching_with_this(
     async_id: u64,
     this_value: f64,
     destroy_after: i32,
@@ -415,11 +418,11 @@ pub unsafe extern "C" fn js_async_hooks_provider_run_catching_with_this(
     if result.is_err() {
         crate::exception::rethrow_caught(result.as_ref().err().unwrap().caught());
     }
-    if leave_result.is_some() {
-        crate::exception::rethrow_caught(leave_result.as_ref().unwrap().caught());
+    if let Some(error) = &leave_result {
+        crate::exception::rethrow_caught(error.caught());
     }
-    if destroy_result.is_some() {
-        crate::exception::rethrow_caught(destroy_result.as_ref().unwrap().caught());
+    if let Some(error) = &destroy_result {
+        crate::exception::rethrow_caught(error.caught());
     }
     result.ok().unwrap().get_nanbox_f64()
 }

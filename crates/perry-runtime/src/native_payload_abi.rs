@@ -103,8 +103,8 @@ unsafe fn family_cell(
 ) -> Option<*mut crate::native_handle::NativeHandleHeader> {
     let matches = |cell: *mut crate::native_handle::NativeHandleHeader| {
         ((*cell).type_id == family_type_id(family)
-            && crate::native_handle::cell_vtable(cell)? as *const _ == family.vtable)
-            .then_some(cell)
+            && std::ptr::eq(crate::native_handle::cell_vtable(cell)?, family.vtable))
+        .then_some(cell)
     };
     crate::native_payload::payload_cell_of_value(value)
         .and_then(matches)
@@ -682,7 +682,7 @@ unsafe fn attached_cell(
     vtable: *const crate::native_payload::PayloadVTable,
 ) -> Option<*mut crate::native_handle::NativeHandleHeader> {
     let cell = crate::native_payload::payload_cell_of_value(value)?;
-    (crate::native_handle::cell_vtable(cell)? as *const _ == vtable).then_some(cell)
+    std::ptr::eq(crate::native_handle::cell_vtable(cell)?, vtable).then_some(cell)
 }
 /// # Safety
 /// vtable describes the payload's Rust type and lives forever.

@@ -182,7 +182,7 @@ unsafe fn load_canonical(canonical: i64) -> f64 {
 /// `cache`: the publishing agent's `AgentGlobalCache` for the binding.
 /// `canonical`: the canonical `@perry_global_*` slot.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_thread_global_publish(cell: i64, cache: i64, canonical: i64) {
+pub(crate) unsafe extern "C" fn js_thread_global_publish(cell: i64, cache: i64, canonical: i64) {
     let cell = &*(cell as *const AtomicUsize);
     let cache = cache as *mut AgentGlobalCache;
     let bits = *(canonical as *const u64);
@@ -217,7 +217,7 @@ pub unsafe extern "C" fn js_thread_global_publish(cell: i64, cache: i64, canonic
 /// path handles `STATE_LOCAL_LEAF_READY` / `STATE_CANONICAL_NONLEAF` inline and
 /// calls this otherwise. May collect (it allocates the local replica).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_thread_global_materialize(
+pub(crate) unsafe extern "C" fn js_thread_global_materialize(
     cell: i64,
     cache: i64,
     canonical: i64,

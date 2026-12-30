@@ -501,12 +501,21 @@ pub(crate) fn classify_mint(
     best.1
 }
 
+/// The key list of a minted row and its hashes.
+pub(crate) struct MintHashes {
+    pub(crate) keys: u64,
+    pub(crate) key_list_hash: u64,
+    pub(crate) layout_hash: u64,
+}
+
 /// Record one mint against complete sibling facts under this keys address.
 pub(crate) fn note_mint(
     id: ShapeId,
-    keys: u64,
-    key_list_hash: u64,
-    layout_hash: u64,
+    MintHashes {
+        keys,
+        key_list_hash,
+        layout_hash,
+    }: MintHashes,
     facts: &MintFacts,
     family_facts: &[MintFacts],
     site_file: &'static str,
@@ -608,6 +617,8 @@ pub(crate) fn note_retire(id: ShapeId) {
         c.age_hist[b] += 1;
     }
 }
+
+type SiteCause<'a> = ((&'a str, u32), MintCause);
 
 pub(crate) fn dump() {
     let Some(sink) = sink().as_ref() else {
@@ -785,7 +796,7 @@ pub(crate) fn dump() {
     for (site, n) in sites.into_iter().take(12) {
         let label = format!("{}:{}", site.0, site.1);
         out.push_str(&format!("    {label:<52} {n:>12}\n"));
-        let mut per: Vec<(&((&str, u32), MintCause), &u64)> = c
+        let mut per: Vec<(&SiteCause<'_>, &u64)> = c
             .by_site_cause
             .iter()
             .filter(|((s, _), _)| s == site)

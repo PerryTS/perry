@@ -30,7 +30,8 @@ pub(crate) fn rearm_process_exit_event() {
         rearm();
     }
 }
-static EMIT_PROCESS_EVENT: Hook<fn(&str, &[f64], bool) -> Option<bool>> = Hook::empty();
+type EmitProcessEventFn = fn(&str, &[f64], bool) -> Option<bool>;
+static EMIT_PROCESS_EVENT: Hook<EmitProcessEventFn> = Hook::empty();
 pub(crate) fn emit_process_event(event: &str, args: &[f64]) -> bool {
     EMIT_PROCESS_EVENT
         .get()

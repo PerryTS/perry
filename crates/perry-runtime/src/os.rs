@@ -618,7 +618,7 @@ static PROCESS_ENTRY_PATH: OnceLock<String> = OnceLock::new();
 /// Seed the source entry used for `process.argv[1]` in a compiled executable.
 /// Generated `main` calls this before any module initialization.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_set_process_entry_path(ptr: *const u8, len: u32) {
+pub(crate) unsafe extern "C" fn js_set_process_entry_path(ptr: *const u8, len: u32) {
     if ptr.is_null() {
         return;
     }

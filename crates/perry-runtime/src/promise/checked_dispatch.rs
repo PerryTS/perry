@@ -118,8 +118,10 @@ pub extern "C" fn js_promise_finally_checked(promise_val: f64, on_finally: f64) 
     box_promise_ptr(js_promise_finally(promise, arg_to_closure(on_finally)))
 }
 
+type UnbornMethod = fn(f64, f64, f64) -> f64;
+
 /// The methods of an unborn `Promise.prototype`.
-const UNBORN_METHODS: [(&str, fn(f64, f64, f64) -> f64); 3] = [
+const UNBORN_METHODS: [(&str, UnbornMethod); 3] = [
     ("then", |p, f, r| js_promise_then_checked(p, f, r)),
     ("catch", |p, r, _| js_promise_catch_checked(p, r)),
     ("finally", |p, f, _| js_promise_finally_checked(p, f)),

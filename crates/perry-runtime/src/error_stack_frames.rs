@@ -304,7 +304,7 @@ mod walk {
     #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
     pub(crate) type Origin = crate::eh_walker::WalkRegs;
     #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
-    pub(crate) type Origin = ();
+    pub(crate) struct Origin;
 
     /// Capture the calling frame's origin. Always inlined, so the origin is
     /// the CALLER's frame, which stays live while the walk runs beneath it.
@@ -315,7 +315,9 @@ mod walk {
     }
     #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
     #[inline(always)]
-    pub(crate) fn origin() -> Origin {}
+    pub(crate) fn origin() -> Origin {
+        Origin
+    }
 
     /// The JS text section's bounds (x86_64 Linux). Codegen places every
     /// body it publishes a named `JsFunctionInfo` for in `perry_js_text`
@@ -484,10 +486,12 @@ mod walk {
         0
     }
 
-    pub(crate) type Origin = ();
+    pub(crate) struct Origin;
 
     #[inline(always)]
-    pub(crate) fn origin() -> Origin {}
+    pub(crate) fn origin() -> Origin {
+        Origin
+    }
 
     pub(super) fn capture_js(
         _origin: Origin,

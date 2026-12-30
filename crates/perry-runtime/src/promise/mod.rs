@@ -126,16 +126,16 @@ pub use spec_combinators::{
 };
 pub use subclass::js_promise_subclass_init;
 pub(crate) use subclass::subclass_backing_promise;
+pub(crate) use then::js_promise_bound_method;
 pub(crate) use then::{
     box_promise_ptr, js_promise_attach_handlers, promise_has_own_constructor,
     promise_has_own_property, promise_proto_method, promise_prototype_catch_thunk,
     promise_prototype_finally_thunk, promise_prototype_then_thunk,
 };
 pub use then::{
-    js_promise_bound_method, js_promise_catch, js_promise_finally, js_promise_new,
-    js_promise_new_cross_thread, js_promise_reason, js_promise_reject, js_promise_resolve,
-    js_promise_resolve_with_promise, js_promise_result, js_promise_state, js_promise_then,
-    js_promise_value,
+    js_promise_catch, js_promise_finally, js_promise_new, js_promise_new_cross_thread,
+    js_promise_reason, js_promise_reject, js_promise_resolve, js_promise_resolve_with_promise,
+    js_promise_result, js_promise_state, js_promise_then, js_promise_value,
 };
 
 #[cfg(test)]

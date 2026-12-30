@@ -39,7 +39,7 @@ use super::wire::{self, Framing};
 use crate::latin1;
 use crate::server::client_error::{self, ClientError, ClientErrorKind};
 use crate::server::http_server::{
-    HttpPendingRequest, limits, with_base_server, with_base_server_mut,
+    Expect, HttpPendingRequest, limits, with_base_server, with_base_server_mut,
 };
 use crate::server::request::{IncomingMessage, alloc_incoming_message, incoming_socket_assign};
 use crate::server::request_payload::ParsedRequest;
@@ -53,11 +53,15 @@ mod body_delivery;
 mod writes;
 use body_delivery::{INCOMING_KEY, release_input, set_reading, settle_input, settle_turn};
 pub(crate) use body_delivery::{flush_bodies, flush_body_of, resume_body};
-use writes::{write_raw, write_raw_notified, write_two, write_two_notified};
+use writes::{call_on_next_tick, write_raw, write_raw_notified, write_two, write_two_notified};
 
 #[cfg(test)]
 #[path = "body_feed_tests.rs"]
 mod body_feed_tests;
+
+#[path = "request_head.rs"]
+mod request_head;
+use request_head::{add_host, counted_bytes, request_decoder};
 
 /// The request being decoded, before it becomes an `IncomingMessage`.
 struct Building {
@@ -67,7 +71,7 @@ struct Building {
     body: Vec<u8>,
     trailers: Vec<(String, String)>,
     version: u8,
-    expects_continue: bool,
+    expect: Expect,
     /// `100 Continue` already went out for this request, at head time.
     continue_sent: bool,
     /// The request's own `Connection` header value, needed to compute the
@@ -184,6 +188,8 @@ pub(crate) struct Conn {
     peer_address: String,
     peer_port: u16,
     decoder: http1::Decoder,
+    /// The server's `maxHeaderSize` as the connection started.
+    max_header_size: usize,
     input: Vec<u8>,
     /// The socket's read is stopped because `input` is full. It restarts once
     /// the decoder has taken enough of it.
@@ -503,6 +509,7 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
         .map(|endpoint| endpoint.port)
         .unwrap_or(0);
     let next_check = Instant::now() + limits::refresh_receipt_limits(server.address());
+    let max_header_size = limits::max_header_size(server.address());
     let secure = net::tls_installed(socket.value());
     let scope = TransientRootScope::enter();
     let parser = scope.root_nanbox(unsafe {
@@ -513,7 +520,8 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
                 server,
                 peer_address,
                 peer_port,
-                decoder: request_decoder(),
+                decoder: request_decoder(max_header_size),
+                max_header_size,
                 input: Vec::with_capacity(8 * 1024),
                 input_stopped: false,
                 building: None,
@@ -738,7 +746,7 @@ fn decode_step(c: &mut Conn) -> Step {
                 if !hostless {
                     return Step::Failed(e);
                 }
-                c.decoder = request_decoder();
+                c.decoder = request_decoder(c.max_header_size);
                 match c.decoder.receive(&c.input) {
                     Ok(step) => step,
                     Err(_) => return Step::Failed(e),
@@ -755,6 +763,12 @@ fn decode_step(c: &mut Conn) -> Step {
                 );
                 if hostless {
                     head.headers.remove(0);
+                }
+                if counted_bytes(&head, &c.input[..consumed], hostless) >= c.max_header_size {
+                    return Step::Failed(turnloop_http::Error::new(
+                        "HPE_HEADER_OVERFLOW",
+                        "head size limit",
+                    ));
                 }
                 let mut building = building_from(head);
                 building.body_limit = body_limit(c.server);
@@ -783,9 +797,7 @@ fn decode_step(c: &mut Conn) -> Step {
                 // body until it sees `100 Continue`. A registry server sends
                 // it with the head; a server object decides at dispatch,
                 // which does not wait for the body.
-                if building.expects_continue
-                    && building.version != 0
-                    && matches!(c.server, ServerOwner::Legacy(_))
+                if building.expect == Expect::Continue && matches!(c.server, ServerOwner::Legacy(_))
                 {
                     building.continue_sent = true;
                     outcome = Step::Continue;
@@ -903,27 +915,6 @@ fn takes_over(c: &Conn, building: &Building) -> bool {
         || building.upgrade && has_listener(server, "upgrade")
 }
 
-fn request_decoder() -> http1::Decoder {
-    http1::Decoder::new(http1::Mode::Request, Default::default())
-}
-
-/// Make up the `Host` the decoder insists on, as the first field, for a head
-/// without one. False for a head that has it.
-fn add_host(input: &mut Vec<u8>) -> bool {
-    let is_host = |line: &[u8]| line.len() > 4 && line[..5].eq_ignore_ascii_case(b"host:");
-    // The decoder skips one empty line ahead of the request line.
-    let blank = if input.starts_with(b"\r\n") { 2 } else { 0 };
-    let mut lines = input[blank..].split_inclusive(|b| *b == b'\n');
-    let Some(first) = lines.next().map(|line| blank + line.len()) else {
-        return false;
-    };
-    if lines.take_while(|line| line.len() > 2).any(is_host) {
-        return false;
-    }
-    input.splice(first..first, *b"Host: -\r\n");
-    true
-}
-
 /// Whether `building` is handed to its handler before its body is complete.
 /// `Bun.serve` builds a finished `Request`, so it waits for the end too.
 /// An upgrade or CONNECT waits for its end: what follows it is not a body,
@@ -943,12 +934,13 @@ fn body_limit(server: ServerOwner) -> Option<usize> {
     }
 }
 
-/// Whether the client of an upgrade request waits for the `100 Continue` that
-/// only its dispatch sends, so its end would never arrive.
+/// Whether the client of an upgrade request may hold its body back until its
+/// dispatch answers what it expects, so its end would never arrive.
+/// `Bun.serve` answers no expectation: it waits for the body, as in [`streams`].
 fn withholds_body(building: &Building) -> bool {
     building.upgrade
-        && building.expects_continue
-        && building.version != 0
+        && building.body_limit.is_none()
+        && building.expect != Expect::Nothing
         && !building.continue_sent
         && building.body.is_empty()
 }
@@ -1182,8 +1174,7 @@ fn building_from(head: http1::Head) -> Building {
                 .split(',')
                 .any(|t| t.trim() == "upgrade")
         });
-    let expects_continue = last_header(&raw_headers, "expect")
-        .is_some_and(|v| v.to_ascii_lowercase().contains("100-continue"));
+    let expect = Expect::of(head.version, &raw_headers);
     Building {
         method: head.method,
         url: head.target,
@@ -1191,7 +1182,7 @@ fn building_from(head: http1::Head) -> Building {
         body: Vec::new(),
         trailers: Vec::new(),
         version: head.version,
-        expects_continue,
+        expect,
         continue_sent: false,
         connection,
         upgrade,
@@ -1215,8 +1206,7 @@ fn finish_request(c: &mut Conn, building: Building) -> (HttpPendingRequest, Pars
 
     // `'checkContinue'` listeners of a server object are counted at dispatch:
     // `listenerCount` is JavaScript, which must not run inside this borrow.
-    let is_check_continue = building.expects_continue
-        && building.version != 0
+    let is_check_continue = building.expect == Expect::Continue
         && match c.server {
             ServerOwner::Http(_) => true,
             ServerOwner::Legacy(id) => with_base_server(id, |server| {
@@ -1231,7 +1221,8 @@ fn finish_request(c: &mut Conn, building: Building) -> (HttpPendingRequest, Pars
     // takes over. hyper sent it when the body was polled; here the caller
     // sends it as soon as the head says the client is waiting, once it has
     // released the connection borrow.
-    let send_continue = building.expects_continue && !is_check_continue && !building.continue_sent;
+    let send_continue =
+        building.expect == Expect::Continue && !is_check_continue && !building.continue_sent;
 
     c.active = Some(Active {
         seq: c.seq,
@@ -1260,7 +1251,10 @@ fn finish_request(c: &mut Conn, building: Building) -> (HttpPendingRequest, Pars
             route: None,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
-            is_check_continue,
+            expect: match building.expect {
+                Expect::Continue if !is_check_continue => Expect::Nothing,
+                expect => expect,
+            },
         },
         parsed,
         send_continue,
@@ -1735,7 +1729,17 @@ pub(crate) fn finish_body_notified(
     let Some(Some((out, framing))) = framed else {
         return false;
     };
-    let armed = write_raw_notified(conn_id, &out, notify);
+    let nothing_to_wait_for =
+        out.is_empty() && conn_id.is_current() && !net::writes_ahead(conn_id.value());
+    let armed = match notify {
+        // node's `end()`: `process.nextTick(finishCallback)`. The program still
+        // has its turn: a reader it attaches now keeps the request's body.
+        Some(notify) if nothing_to_wait_for => {
+            call_on_next_tick(notify());
+            true
+        }
+        notify => write_raw_notified(conn_id, &out, notify),
+    };
     complete_response(conn_id, seq, framing);
     armed
 }
@@ -2546,14 +2550,14 @@ mod building_tests {
             ("X-Bad", b"\xff"),
         ]);
         assert_eq!(b.connection.as_deref(), Some("keep-alive, Upgrade"));
-        assert!(b.upgrade && b.websocket && b.expects_continue);
+        assert!(b.upgrade && b.websocket && b.expect == Expect::Continue);
         assert_eq!(b.raw_headers.last().unwrap().1, "\u{ff}");
         assert_eq!(
             lowercase_headers(&b.raw_headers).get("connection").unwrap(),
             "keep-alive, Upgrade"
         );
         let b = building(&[("Upgrade", b"websocket"), ("Connection", b"keep-alive")]);
-        assert!(!b.upgrade && !b.websocket && !b.expects_continue);
+        assert!(!b.upgrade && !b.websocket && b.expect == Expect::Nothing);
     }
 }
 

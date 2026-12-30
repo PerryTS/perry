@@ -57,6 +57,10 @@ static WEB_DECOMPRESS: crate::feature_hooks::Hook<WebCodecFn> = crate::feature_h
 static WEB_TRANSFORM_FROM_TRANSFORMER_PTR: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 
 /// By-value construction needs the same provider as direct construction.
+///
+/// # Safety
+/// `readable_from_source`, `writable_from_sink` and `transform_from_transformer` must stay
+/// callable, on every thread, for the life of the process.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_web_stream_constructors(
     readable_from_source: WebReadableFromSourceFn,
@@ -75,6 +79,10 @@ pub unsafe extern "C" fn js_register_web_stream_constructors(
 /// other Web stream constructors: the constructors reach every codec,
 /// including the ~820 KB Brotli encoder, so only a program that can name
 /// these classes may link them.
+///
+/// # Safety
+/// `compress` and `decompress` must stay callable, on every thread, for the life of the
+/// process.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_web_compression_stream_constructors(
     compress: WebCodecFn,
@@ -84,6 +92,11 @@ pub unsafe extern "C" fn js_register_web_compression_stream_constructors(
     WEB_DECOMPRESS.set(decompress);
 }
 
+/// # Safety
+/// `readable_new`, `readable_enqueue`, `readable_close`, `readable_error`, `writable_new`,
+/// `readable_get_reader`, `reader_read`, `reader_cancel`, `writable_get_writer`,
+/// `writer_write`, `writer_close` and `writer_abort` must stay callable, on every thread,
+/// for the life of the process.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_node_stream_web_adapter_callbacks(
     readable_new: WebReadableNewFn,

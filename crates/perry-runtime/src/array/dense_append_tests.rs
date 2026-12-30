@@ -300,7 +300,7 @@ fn an_array_that_is_not_plain_declines_the_run() {
 /// funnel of the bulk mutators.
 unsafe fn derived(values: &[u64]) -> *mut ArrayHeader {
     let array = js_array_alloc_with_length(values.len() as u32);
-    let elements = array_elements_ptr(array) as *mut u64;
+    let elements = array_elements_ptr(array);
     for (i, &bits) in values.iter().enumerate() {
         // GC_STORE_AUDIT(INIT): the elements of an array nothing else has seen.
         elements.add(i).write(bits);

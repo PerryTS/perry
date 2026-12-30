@@ -827,9 +827,7 @@ unsafe fn label_from_str_ptr(ptr: *const StringHeader) -> String {
 
 fn format_elapsed(dur: std::time::Duration) -> String {
     let ms = dur.as_secs_f64() * 1000.0;
-    if ms < 1.0 {
-        format!("{:.3}ms", ms)
-    } else if ms < 1000.0 {
+    if ms < 1000.0 {
         format!("{:.3}ms", ms)
     } else {
         format!("{:.3}s", dur.as_secs_f64())

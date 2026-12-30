@@ -11,6 +11,10 @@ use super::perex_replace_storage::{
 use super::perex_runtime::{self as host, EngineError};
 use super::perex_substitution::{Parts, emit, parse};
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
+use crate::regex::perex_replace_direct::Operands;
+use crate::regex::perex_replace_direct::ReplaceFlags;
+use crate::regex::perex_replace_direct::Replacement;
+use crate::regex::perex_runtime::Limits;
 use crate::string::StringHeader;
 use crate::value::{TAG_NULL, TAG_UNDEFINED};
 use perex::Budget;
@@ -160,16 +164,21 @@ pub(crate) fn regexp_owned(
     if super::perex_replace_direct::admissible(&receiver, &reuse) {
         return super::perex_replace_direct::replace(
             &scope,
-            &receiver,
-            &input,
+            Operands {
+                receiver: &receiver,
+                input: &input,
+            },
             &bound,
             &reuse,
-            global,
-            unicode,
-            &replacement,
-            template.as_ref(),
-            &mut budget,
-            &memory,
+            ReplaceFlags { global, unicode },
+            Replacement {
+                replacement: &replacement,
+                template: template.as_ref(),
+            },
+            Limits {
+                budget: &mut budget,
+                memory: &memory,
+            },
         );
     }
     // Only the general path collects results; the direct one never did. The
@@ -186,8 +195,10 @@ pub(crate) fn regexp_owned(
             &receiver,
             &input,
             true,
-            &mut budget,
-            &memory,
+            Limits {
+                budget: &mut budget,
+                memory: &memory,
+            },
             &mut host::poll,
             Some(&reuse),
             owner.as_ref(),

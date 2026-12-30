@@ -187,11 +187,10 @@ fn compare_exchange_loop_loses_no_update() {
 /// A lock built on `acquire` guards a plain, non-atomic counter.
 fn guarded_counter(kind: u8, acquire: fn(f64, u8)) {
     const N: usize = 2000;
-    let counter = std::sync::Arc::new(std::cell::UnsafeCell::new(0u64));
-    struct Shared(std::sync::Arc<std::cell::UnsafeCell<u64>>);
-    unsafe impl Send for Shared {}
+    struct Shared(std::cell::UnsafeCell<u64>);
     unsafe impl Sync for Shared {}
-    let shared = std::sync::Arc::new(Shared(counter.clone()));
+    let counter = std::sync::Arc::new(Shared(std::cell::UnsafeCell::new(0u64)));
+    let shared = counter.clone();
     run_threads(kind, move |_, view| {
         for _ in 0..N {
             acquire(view, kind);
@@ -202,7 +201,7 @@ fn guarded_counter(kind: u8, acquire: fn(f64, u8)) {
             js_atomics_store(std::ptr::null(), this(), view, SLOT, num(kind, 0));
         }
     });
-    assert_eq!(unsafe { *counter.get() }, (THREADS * N) as u64, "{kind}");
+    assert_eq!(unsafe { *counter.0.get() }, (THREADS * N) as u64, "{kind}");
 }
 
 #[test]

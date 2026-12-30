@@ -4,6 +4,7 @@
 
 use super::{ObjectHeader, field_rep, field_rep_store, shapes};
 use crate::codegen_abi::LayoutWord;
+use crate::object::shapes::LayoutFacts;
 
 /// The caller has completed the ordinary Set interception/attribute vet.
 /// Reuse only an exact current cached body edge whose Any publication shape
@@ -56,12 +57,14 @@ unsafe fn try_cached_constfn_key_add(
     let base_rep = field_rep::with_slot_rep(d.rep, slot, field_rep::REP_ANY);
     let Some(any) = shapes::shape_descriptor_find_with_rep(
         keys,
-        d.logical_key_count,
-        d.live_inline_slot_count,
-        d.semantic_generation,
-        d.object_kind,
-        d.hole_count,
-        d.proto_id,
+        LayoutFacts {
+            logical_key_count: d.logical_key_count,
+            live_inline_slot_count: d.live_inline_slot_count,
+            semantic_generation: d.semantic_generation,
+            object_kind: d.object_kind,
+            hole_count: d.hole_count,
+            proto_id: d.proto_id,
+        },
         d.summary,
         base_rep,
         d.brands(),

@@ -1216,7 +1216,7 @@ crate::entry_contracts::kind_entry! {
 /// tower. Every other receiver retains normal JavaScript `receiver.has(value)`
 /// dispatch, including user overrides and the usual TypeError behavior.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_readonly_set_has(receiver: f64, value: f64) -> f64 {
+pub(crate) unsafe extern "C-unwind" fn js_readonly_set_has(receiver: f64, value: f64) -> f64 {
     let receiver_value = crate::value::JSValue::from_bits(receiver.to_bits());
     if receiver_value.is_pointer() {
         let raw = receiver_value.as_pointer::<SetHeader>();

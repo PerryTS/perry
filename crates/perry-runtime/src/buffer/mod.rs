@@ -224,10 +224,8 @@ pub use transcode::js_buffer_transcode;
 pub use validate::{js_buffer_validate_concat_list, js_buffer_validate_size};
 
 // ---- Re-exports: iterator surface (FFI + dispatch hook) ----
-pub use iter::{
-    BUFFER_ITERATOR_CLASS_ID, dispatch_buffer_iterator_method, js_buffer_entries, js_buffer_keys,
-    js_buffer_values,
-};
+pub(crate) use iter::dispatch_buffer_iterator_method;
+pub use iter::{BUFFER_ITERATOR_CLASS_ID, js_buffer_entries, js_buffer_keys, js_buffer_values};
 pub(crate) use iter::{dispatch_buffer_iterator_method_builtin, dispatch_buffer_iterator_step};
 
 #[cfg(test)]
@@ -638,10 +636,10 @@ mod tests {
                  so this test proves nothing"
             );
 
-            for i in 0..elem_size {
+            for (i, byte) in backing.iter().enumerate() {
                 assert_eq!(
                     js_data_view_get(dv, i as f64, DataViewKind::Uint8, false),
-                    backing[i] as f64,
+                    *byte as f64,
                     "kind={kind}: DataView byte {i} lags the typed-array write"
                 );
             }

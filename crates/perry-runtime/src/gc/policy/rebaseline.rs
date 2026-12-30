@@ -207,8 +207,7 @@ fn gc_rebaseline_arena_trigger_after_collection(
     // step is now scored by both and #9831's tiny-parse guard prices its
     // headroom from it — see the note above the `GC_STEP_BYTES` write below.
     let mut scored_pct_freed = 0usize;
-    if pre_in_use > 0 {
-        let pct_freed = (freed * 100) / pre_in_use;
+    if let Some(pct_freed) = (freed * 100).checked_div(pre_in_use) {
         scored_pct_freed = pct_freed;
         // 2026-05-02: widen the "double" band from `>90% || <10%` to
         // `>=85% || <10%`. ECS perf-comprehensive's two

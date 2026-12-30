@@ -5,6 +5,9 @@
 //! `format_date_style`, `format_time_style`, `opt_string`, …).
 
 use super::*;
+use crate::intl::date_collator::icu::CivilTime;
+use crate::intl::date_collator::icu::HourOptions;
+use crate::intl::date_collator::icu::StyleOptions;
 
 /// Context tag for [`temporal_locale_string`] — which Temporal type is being formatted.
 /// Controls default options, type-specific TypeError guards, and timezone handling.
@@ -272,16 +275,20 @@ pub(crate) fn temporal_locale_string_at(
         icu_style(
             use_icu,
             &locale,
-            year,
-            month,
-            day,
-            hour,
-            minute,
-            second,
-            ds,
-            ts,
-            hour_cycle.as_deref(),
-            hour12,
+            CivilTime {
+                year,
+                month,
+                day,
+                hour,
+                minute,
+                second,
+            },
+            StyleOptions {
+                date_style: ds,
+                time_style: ts,
+                hour_cycle: hour_cycle.as_deref(),
+                hour12,
+            },
         )
     };
 
@@ -349,8 +356,10 @@ pub(crate) fn temporal_locale_string_at(
                 pick(&minute_opt, defaults && want_time),
                 pick(&second_opt, defaults && want_time),
             ],
-            hour12,
-            hour_cycle_in.as_deref(),
+            HourOptions {
+                hour12,
+                hour_cycle: hour_cycle_in.as_deref(),
+            },
             super::super::icu_dtf::TimeUse::default(),
         ) {
             return string_value(&parts.into_iter().map(|(_, v)| v).collect::<String>());

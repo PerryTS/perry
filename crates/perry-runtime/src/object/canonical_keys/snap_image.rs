@@ -496,6 +496,13 @@ pub(super) fn reset_to(t: &mut CanonicalTable, b: &CanonBaseline) {
     t.reaped = b.reaped;
 }
 
+/// What one node holds and the owner of its backing.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
+type NodeView = (usize, bool, u32, u64, u32, u32, bool, u32, u32, u32);
+
 /// A trie as plain values: every node's fields with its backing owner, the bucket heads
 /// sorted, and the free list and scalars.
 #[derive(PartialEq, Eq)]
@@ -504,7 +511,7 @@ pub(super) fn reset_to(t: &mut CanonicalTable, b: &CanonBaseline) {
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
 ))]
 pub(crate) struct TrieView {
-    nodes: Vec<(usize, bool, u32, u64, u32, u32, bool, u32, u32, u32)>,
+    nodes: Vec<NodeView>,
     heads: Vec<((u32, u64), u32)>,
     scalars: (u32, (usize, u32, u32), u64, u64),
 }

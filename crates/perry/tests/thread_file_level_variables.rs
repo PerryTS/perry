@@ -23,9 +23,13 @@ function any(f: any, i: number): any { return i > 5 ? parseInt : f; }
 "#;
 
 fn compile(source: &str, lib: Option<&str>) -> (tempfile::TempDir, PathBuf, Output) {
+    compile_text(&format!("{HEAD}{source}"), lib)
+}
+
+fn compile_text(text: &str, lib: Option<&str>) -> (tempfile::TempDir, PathBuf, Output) {
     let dir = tempfile::tempdir().expect("tempdir");
     let entry = dir.path().join("main.ts");
-    std::fs::write(&entry, format!("{HEAD}{source}")).unwrap();
+    std::fs::write(&entry, text).unwrap();
     if let Some(lib) = lib {
         std::fs::write(dir.path().join("lib.ts"), lib).unwrap();
     }
@@ -33,6 +37,7 @@ fn compile(source: &str, lib: Option<&str>) -> (tempfile::TempDir, PathBuf, Outp
     let out = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_perry")))
         .current_dir(dir.path())
         .env("PERRY_NO_CACHE", "1")
+        .env("PERRY_KEEP_SYMBOLS", "1")
         .args(["compile", "--no-auto-optimize"])
         .arg(&entry)
         .arg("-o")
@@ -558,6 +563,30 @@ go();",
             "ends",
         ],
     );
+}
+
+/// Every program makes classes, so the class code reaches the thread copy only
+/// through a slot that a worker fills.
+#[cfg(unix)]
+#[test]
+fn a_program_without_threads_does_not_carry_the_thread_copy() {
+    let class = "class C { static s = { a: 1 }; }\nconst k: any = C;\nconsole.log(k['s'].a);\n";
+    let threads = "run(() => spawn(() => 1), () => 1);\n";
+    for (text, carries) in [
+        (class.to_string(), false),
+        (format!("{HEAD}{class}{threads}"), true),
+    ] {
+        let (_dir, exe, out) = compile_text(&text, None);
+        assert!(
+            out.status.success(),
+            "compile failed\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let nm = Command::new("nm").arg(&exe).output().expect("run nm");
+        assert!(nm.status.success());
+        let symbols = String::from_utf8_lossy(&nm.stdout);
+        assert_eq!(symbols.contains("clone_write"), carries, "{text}");
+    }
 }
 
 #[test]

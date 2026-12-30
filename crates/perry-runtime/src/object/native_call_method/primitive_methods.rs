@@ -1,4 +1,5 @@
 use super::*;
+use crate::object::native_call_method::common_methods::CallRoots;
 
 /// `C.m(args)` on a class function object (routed by the function-shape arm,
 /// which proved the class ShapeId): the class arm of [`dispatch_primitive`]
@@ -32,30 +33,38 @@ pub(crate) unsafe fn class_value_method_call(
     }
     if let Some(r) = class_receiver_arm(
         class_id,
-        &root_scope,
-        &object_handle,
-        &arg_handles,
+        CallRoots {
+            root_scope: &root_scope,
+            object_handle: &object_handle,
+            arg_handles: &arg_handles,
+        },
         object_handle.get_nanbox_f64(),
         method_name,
         name.as_ptr() as *const i8,
         name.len(),
-        args_ptr,
-        args_len,
+        RawArgs { args_ptr, args_len },
     ) {
         return Some(r);
     }
     dispatch_primitive(
-        &root_scope,
-        &object_handle,
-        &arg_handles,
+        CallRoots {
+            root_scope: &root_scope,
+            object_handle: &object_handle,
+            arg_handles: &arg_handles,
+        },
         object_handle.get_nanbox_f64(),
         &super::class_holder::MethodKey::bytes(name),
         method_name,
         name.as_ptr() as *const i8,
         name.len(),
-        args_ptr,
-        args_len,
+        RawArgs { args_ptr, args_len },
     )
+}
+
+/// The argument vector of a call.
+pub(super) struct RawArgs {
+    pub(super) args_ptr: *const f64,
+    pub(super) args_len: usize,
 }
 
 /// The class-constructor arm of the method tower: `C.m(args)` on a class
@@ -64,15 +73,16 @@ pub(crate) unsafe fn class_value_method_call(
 #[inline(never)]
 unsafe fn class_receiver_arm(
     class_id: u32,
-    root_scope: &crate::gc::RuntimeHandleScope,
-    object_handle: &crate::gc::RuntimeHandle,
-    arg_handles: &[crate::gc::RuntimeHandle],
+    CallRoots {
+        root_scope,
+        object_handle,
+        arg_handles,
+    }: CallRoots<'_>,
     object: f64,
     method_name: &str,
     method_name_ptr: *const i8,
     method_name_len: usize,
-    args_ptr: *const f64,
-    args_len: usize,
+    RawArgs { args_ptr, args_len }: RawArgs,
 ) -> Option<f64> {
     let refreshed_args = || crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(arg_handles);
     let _ = (root_scope, &refreshed_args);
@@ -170,16 +180,17 @@ unsafe fn class_receiver_arm(
 }
 
 pub(super) unsafe fn dispatch_primitive(
-    root_scope: &crate::gc::RuntimeHandleScope,
-    object_handle: &crate::gc::RuntimeHandle,
-    arg_handles: &[crate::gc::RuntimeHandle],
+    CallRoots {
+        root_scope,
+        object_handle,
+        arg_handles,
+    }: CallRoots<'_>,
     object: f64,
     key: &super::class_holder::MethodKey<'_>,
     method_name: &str,
     method_name_ptr: *const i8,
     method_name_len: usize,
-    args_ptr: *const f64,
-    args_len: usize,
+    RawArgs { args_ptr, args_len }: RawArgs,
 ) -> Option<f64> {
     if crate::hot_diag::receiver_repr_on() {
         crate::hot_diag::receiver_repr_note_value(object);
@@ -208,15 +219,16 @@ pub(super) unsafe fn dispatch_primitive(
         && let Some(class_id) = crate::object::class_value::class_ref_word(object.to_bits())
         && let Some(r) = class_receiver_arm(
             class_id,
-            root_scope,
-            object_handle,
-            arg_handles,
+            CallRoots {
+                root_scope,
+                object_handle,
+                arg_handles,
+            },
             object,
             method_name,
             method_name_ptr,
             method_name_len,
-            args_ptr,
-            args_len,
+            RawArgs { args_ptr, args_len },
         )
     {
         return Some(r);

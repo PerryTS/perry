@@ -650,13 +650,15 @@ pub extern "C" fn js_date_apply_setter(
         return rebuild_local_with(
             date.get_nanbox_f64(),
             captured,
-            Some(yyyy),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
+            DateFields {
+                year: Some(yyyy),
+                month0: None,
+                day: None,
+                hour: None,
+                minute: None,
+                second: None,
+                millisecond: None,
+            },
         );
     }
     // Spec / V8 / node v26 observable order for the date/time setters (fields
@@ -709,10 +711,34 @@ pub extern "C" fn js_date_apply_setter(
     };
     if is_utc != 0 {
         let date = date.get_nanbox_f64();
-        rebuild_with(date, t, year, month0, day, hour, minute, second, ms)
+        rebuild_with(
+            date,
+            t,
+            DateFields {
+                year,
+                month0,
+                day,
+                hour,
+                minute,
+                second,
+                millisecond: ms,
+            },
+        )
     } else {
         let date = date.get_nanbox_f64();
-        rebuild_local_with(date, t, year, month0, day, hour, minute, second, ms)
+        rebuild_local_with(
+            date,
+            t,
+            DateFields {
+                year,
+                month0,
+                day,
+                hour,
+                minute,
+                second,
+                millisecond: ms,
+            },
+        )
     }
 }
 
@@ -951,13 +977,8 @@ pub extern "C" fn js_date_get_timezone_offset(timestamp: f64) -> f64 {
 // holds this Date (#2089). The numeric ms is returned (what a JS setter
 // evaluates to).
 
-/// Rebuild a Date's timestamp in UTC with the provided component overrides.
-/// Each override is an `Option<f64>`: `None` keeps the current field, `Some`
-/// replaces it (and a `Some(NaN)` makes the whole Date Invalid). `month` is
-/// **0-based** (JS convention), consistent with `js_date_apply_setter`.
-fn rebuild_with(
-    date: f64,
-    timestamp: f64,
+/// The fields a setter replaces.
+struct DateFields {
     year: Option<f64>,
     month0: Option<f64>,
     day: Option<f64>,
@@ -965,6 +986,24 @@ fn rebuild_with(
     minute: Option<f64>,
     second: Option<f64>,
     millisecond: Option<f64>,
+}
+
+/// Rebuild a Date's timestamp in UTC with the provided component overrides.
+/// Each override is an `Option<f64>`: `None` keeps the current field, `Some`
+/// replaces it (and a `Some(NaN)` makes the whole Date Invalid). `month` is
+/// **0-based** (JS convention), consistent with `js_date_apply_setter`.
+fn rebuild_with(
+    date: f64,
+    timestamp: f64,
+    DateFields {
+        year,
+        month0,
+        day,
+        hour,
+        minute,
+        second,
+        millisecond,
+    }: DateFields,
 ) -> f64 {
     let (cy, cm0, cd, ch, cmi, cs, cur_ms) = if timestamp.is_nan() {
         // Setting the year revives an Invalid Date (ECMA MakeDate seeds from
@@ -1031,13 +1070,15 @@ fn rebuild_with(
 fn rebuild_local_with(
     date: f64,
     timestamp: f64,
-    year: Option<f64>,
-    month0: Option<f64>,
-    day: Option<f64>,
-    hour: Option<f64>,
-    minute: Option<f64>,
-    second: Option<f64>,
-    millisecond: Option<f64>,
+    DateFields {
+        year,
+        month0,
+        day,
+        hour,
+        minute,
+        second,
+        millisecond,
+    }: DateFields,
 ) -> f64 {
     let (cy, cm0, cd, ch, cmi, cs, cur_ms) = if timestamp.is_nan() {
         // See `rebuild_with`: a NaN time value with no year override returns NaN

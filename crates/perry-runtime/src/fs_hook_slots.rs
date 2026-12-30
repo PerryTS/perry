@@ -54,7 +54,8 @@ pub(crate) fn utf8_stream_destroy_value(stream_value: f64) -> Option<f64> {
         .and_then(|probe| probe(stream_value))
 }
 
-static UTF8_STREAM_EMIT_VALUE: Hook<fn(f64, f64, f64) -> Option<f64>> = Hook::empty();
+type Utf8StreamEmitValueFn = fn(f64, f64, f64) -> Option<f64>;
+static UTF8_STREAM_EMIT_VALUE: Hook<Utf8StreamEmitValueFn> = Hook::empty();
 pub(crate) fn utf8_stream_emit_value(stream_value: f64, event: f64, arg: f64) -> Option<f64> {
     UTF8_STREAM_EMIT_VALUE
         .get()
@@ -75,14 +76,16 @@ pub(crate) fn utf8_stream_listener_count_value(stream_value: f64, event: f64) ->
         .and_then(|probe| probe(stream_value, event))
 }
 
-static UTF8_STREAM_OFF_VALUE: Hook<fn(f64, f64, f64) -> Option<f64>> = Hook::empty();
+type Utf8StreamOffValueFn = fn(f64, f64, f64) -> Option<f64>;
+static UTF8_STREAM_OFF_VALUE: Hook<Utf8StreamOffValueFn> = Hook::empty();
 pub(crate) fn utf8_stream_off_value(stream_value: f64, event: f64, cb: f64) -> Option<f64> {
     UTF8_STREAM_OFF_VALUE
         .get()
         .and_then(|probe| probe(stream_value, event, cb))
 }
 
-static UTF8_STREAM_ON_VALUE: Hook<fn(f64, f64, f64, bool) -> Option<f64>> = Hook::empty();
+type Utf8StreamOnValueFn = fn(f64, f64, f64, bool) -> Option<f64>;
+static UTF8_STREAM_ON_VALUE: Hook<Utf8StreamOnValueFn> = Hook::empty();
 pub(crate) fn utf8_stream_on_value(
     stream_value: f64,
     event: f64,

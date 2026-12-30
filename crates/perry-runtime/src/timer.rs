@@ -24,6 +24,7 @@
 mod async_lifecycle;
 mod mock;
 mod phases;
+use crate::timer::store::Due;
 pub use phases::timers_phase_has_run;
 mod store;
 #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
@@ -701,7 +702,7 @@ pub extern "C" fn js_timer_refresh(timer_id: i64) {
 /// the callable case so the codegen can pass it straight to the
 /// scheduling entry without a second unbox.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_timer_validate_callback(value: f64, fn_name_idx: i32) -> i64 {
+pub(crate) unsafe extern "C" fn js_timer_validate_callback(value: f64, fn_name_idx: i32) -> i64 {
     const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
     const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
     let bits = value.to_bits();
@@ -953,16 +954,17 @@ fn schedule_real_callback_timer(
             h.get_nanbox_f64()
         });
     let mut entry = Entry::callback(
-        id,
-        class,
-        deadline,
-        delay_ms,
+        Due {
+            id,
+            class,
+            deadline,
+            delay_ms,
+        },
         callback as i64,
         js_handle_value,
         crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&arg_handles),
         context,
-        ids.async_id,
-        ids.trigger_async_id,
+        ids,
         Some(scheduled),
     );
     entry.job_receiver = matches!(receiver, Receiver::Job);
@@ -985,7 +987,7 @@ fn schedule_real_callback_timer(
 /// JS-style setTimeout that takes a callback function, delay, and a buffer
 /// of trailing arguments (`setTimeout(resolve, delay, res)`; refs #665).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_set_timeout_callback_args(
+pub(crate) unsafe extern "C" fn js_set_timeout_callback_args(
     callback: i64,
     delay_ms: f64,
     args_ptr: *const f64,
@@ -1002,7 +1004,7 @@ pub unsafe extern "C" fn js_set_timeout_callback_args(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_set_immediate_callback_args(
+pub(crate) unsafe extern "C" fn js_set_immediate_callback_args(
     callback: i64,
     args_ptr: *const f64,
     n_args: i32,
@@ -1244,7 +1246,7 @@ pub extern "C" fn setInterval(callback: i64, interval_ms: f64) -> i64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_set_interval_callback_args(
+pub(crate) unsafe extern "C" fn js_set_interval_callback_args(
     callback: i64,
     interval_ms: f64,
     args_ptr: *const f64,

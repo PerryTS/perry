@@ -502,6 +502,11 @@ fn matrix_from_values_builder_establishes_or_heals_but_never_lies() {
 // would mean a family stopped revoking without any single test noticing.
 // ---------------------------------------------------------------------------
 
+type Family = (
+    &'static str,
+    Box<dyn Fn(*mut ArrayHeader) -> *mut ArrayHeader>,
+);
+
 /// A roll-up that fails if *any* bulk family silently stops revoking.
 ///
 /// The per-family tests above name the rule each site breaks; this one exists
@@ -513,7 +518,7 @@ fn matrix_from_values_builder_establishes_or_heals_but_never_lies() {
 fn matrix_every_bulk_family_revokes() {
     let _serialized = test_serialize();
 
-    let families: Vec<(&str, Box<dyn Fn(*mut ArrayHeader) -> *mut ArrayHeader>)> = vec![
+    let families: Vec<Family> = vec![
         ("reverse", Box::new(js_array_reverse)),
         ("sort", Box::new(js_array_sort_default)),
         (

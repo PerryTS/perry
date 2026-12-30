@@ -39,6 +39,11 @@ pub(crate) struct PtyChild {
     pub master: RawFd,
 }
 
+/// Another hold on the master; its descriptor is closed once, by the pump.
+pub(super) fn share_master(master: &RawFd) -> RawFd {
+    *master
+}
+
 /// node-pty's default termios (deps/pty.cc `assign(...)`): interactive line
 /// discipline — canonical mode, echo on, ISIG — exactly what a real terminal
 /// hands a login shell.

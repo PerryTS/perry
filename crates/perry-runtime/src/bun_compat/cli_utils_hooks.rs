@@ -17,8 +17,8 @@ static TOML: Hook<fn() -> f64> = Hook::empty();
 static SEMVER: Hook<fn() -> f64> = Hook::empty();
 static JSONL: Hook<fn() -> f64> = Hook::empty();
 static DECORATE_HASH: Hook<fn(f64) -> f64> = Hook::empty();
-static TOML_PARSE: Hook<fn(&str) -> Result<f64, crate::builtin_value_support::DataError>> =
-    Hook::empty();
+type TomlParseFn = fn(&str) -> Result<f64, crate::builtin_value_support::DataError>;
+static TOML_PARSE: Hook<TomlParseFn> = Hook::empty();
 
 fn undefined() -> f64 {
     f64::from_bits(crate::value::TAG_UNDEFINED)

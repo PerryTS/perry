@@ -815,10 +815,10 @@ fn hour_cycles_of(p: ParsedLocale) -> f64 {
         Some(hc) => vec![hc.clone()],
         None => {
             #[cfg(feature = "intl-full-data")]
-            let preferred = super::icu_dtf::default_hour_cycle(&base_name(&p));
+            let preferred = super::icu_dtf::default_hour_cycle(&base_name(&p)).unwrap_or("h12");
             #[cfg(not(feature = "intl-full-data"))]
-            let preferred: Option<&str> = None;
-            vec![preferred.unwrap_or("h12").to_string()]
+            let preferred = "h12";
+            vec![preferred.to_string()]
         }
     };
     string_array_value(&list)

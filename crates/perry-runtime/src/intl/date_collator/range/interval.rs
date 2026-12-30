@@ -6,6 +6,8 @@
 
 use super::*;
 use crate::intl::cldr::{self, INTERVALS};
+use crate::intl::date_collator::icu::CivilTime;
+use crate::intl::date_collator::icu::StyleOptions;
 
 const RS: char = '\u{1e}';
 const US: char = '\u{1f}';
@@ -338,16 +340,20 @@ fn date_portion(
     icu_style_parts(
         true,
         ctx.locale,
-        year,
-        month,
-        day,
-        0,
-        0,
-        0,
-        Some(&date_style),
-        None,
-        None,
-        None,
+        CivilTime {
+            year,
+            month,
+            day,
+            hour: 0,
+            minute: 0,
+            second: 0,
+        },
+        StyleOptions {
+            date_style: Some(&date_style),
+            time_style: None,
+            hour_cycle: None,
+            hour12: None,
+        },
     )
 }
 
@@ -586,13 +592,13 @@ fn greatest_difference(
     (has(letter) || letter == 'a' || below_shown(letter)).then_some(letter)
 }
 
+/// The fields of a skeleton with their widths, and its pattern.
+type Candidate = (Vec<(char, usize)>, &'static str);
+
 /// The interval skeleton with the same fields as `skeleton` and the smallest
 /// width distance, from the most specific locale that defines one.
-fn best_candidate(
-    ctx: &Ctx,
-    skeleton: &[(char, usize)],
-) -> Option<(Vec<(char, usize)>, &'static str)> {
-    let mut best: Option<(usize, Vec<(char, usize)>, &'static str)> = None;
+fn best_candidate(ctx: &Ctx, skeleton: &[(char, usize)]) -> Option<Candidate> {
+    let mut best: Option<(usize, Candidate)> = None;
     // Gregorian skeletons the calendar does not define are no candidates.
     let absent = ctx.get("absent").unwrap_or("-");
     let mut seen: Vec<&str> = absent.split(RS).collect();
@@ -623,12 +629,12 @@ fn best_candidate(
                     distance += width.abs_diff(*cw);
                 }
                 if distance != usize::MAX && best.as_ref().is_none_or(|(d, ..)| distance < *d) {
-                    best = Some((distance, candidate, value));
+                    best = Some((distance, (candidate, value)));
                 }
             }
         }
     }
-    best.map(|(_, candidate, value)| (candidate, value))
+    best.map(|(_, found)| found)
 }
 
 fn parse_skeleton(key: &str) -> Vec<(char, usize)> {

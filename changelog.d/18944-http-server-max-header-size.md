@@ -1,0 +1,1 @@
+An HTTP server now counts the head of a request as Node does: target, field names and field values together below `maxHeaderSize`, 16 KiB unless the server sets it. Before, a request URL or a field longer than 8 KiB was answered with 431, `maxHeaderSize` had no effect, and up to 32 KiB of fields were taken.

@@ -785,7 +785,7 @@ pub(crate) unsafe fn stringify_array_with_replacer_pretty(
 /// type_hint: 0=unknown, 1=object, 2=array
 /// replacer_ptr: pointer to a ClosureHeader (the replacer function)
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_json_stringify_with_replacer(
+pub(crate) unsafe extern "C" fn js_json_stringify_with_replacer(
     value: f64,
     type_hint: u32,
     replacer_ptr: i64,
@@ -1588,6 +1588,9 @@ crate::cteval!(pure);
 ///
 /// Returns i64 JSValue bits: a heap or inline string, or TAG_UNDEFINED when
 /// `JSON.stringify(undefined)` should return `undefined`.
+///
+/// # Safety
+/// `value`, `replacer_f64` and `spacer_f64` must be live JavaScript values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_json_stringify_full(
     value: f64,

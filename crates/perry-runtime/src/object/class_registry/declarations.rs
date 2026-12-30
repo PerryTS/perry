@@ -211,8 +211,7 @@ impl ClassDeclaration {
         }
         let members = self.members();
         let mut order: Option<u32> = None;
-        for i in 0..members.len() {
-            let m = &members[i];
+        for m in members {
             if m.is_method() && m.name_bytes() == Some(name) {
                 order = Some(order.map_or(m.definition_order, |o| o.min(m.definition_order)));
             }
@@ -228,8 +227,7 @@ impl ClassDeclaration {
         }
         let members = self.members();
         let mut best: Option<(u32, Option<u32>)> = None;
-        for i in 0..members.len() {
-            let m = &members[i];
+        for m in members {
             if m.is_method()
                 && m.name_bytes() == Some(name)
                 && best.is_none_or(|(order, _)| m.definition_order >= order)
@@ -748,9 +746,7 @@ fn declaration_publishes(decl: &ClassDeclaration) -> bool {
         return true;
     }
     let members = decl.members();
-    // Index loops: the members are addressed from their base each iteration.
-    for i in 0..members.len() {
-        let member = &members[i];
+    for member in members {
         let Some(name) = member.literal_name() else {
             continue;
         };
@@ -775,8 +771,7 @@ fn declaration_registered(class_id: u32, decl: &ClassDeclaration, previous: &[Cl
         super::registration::publish_unbuilt_holder(class_id, declaration_surfaced(decl));
     }
     let mut noted: Vec<&str> = Vec::new();
-    for i in 0..members.len() {
-        let member = &members[i];
+    for member in members {
         let Some(name) = member.literal_name() else {
             continue;
         };

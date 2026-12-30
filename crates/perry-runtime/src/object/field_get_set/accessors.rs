@@ -227,6 +227,9 @@ pub unsafe extern "C" fn js_object_record_set_by_bytes(
 ///
 /// The getter runs user code, so the caller must not hold GC values across
 /// this call.
+///
+/// # Safety
+/// `receiver` must be a live JavaScript value, and `obj` must be live.
 pub unsafe fn own_property_get_by_bytes(
     obj: *const ObjectHeader,
     key: &[u8],

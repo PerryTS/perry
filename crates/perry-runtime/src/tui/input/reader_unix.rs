@@ -69,12 +69,12 @@ fn read_input(input: OwnedFd, wake: UnixStream) {
             let count = unsafe { libc::read(input.as_raw_fd(), (&mut byte as *mut u8).cast(), 1) };
             if count == 1 {
                 super::PENDING_BYTES.lock().unwrap().push(byte);
-            } else if count == 0 {
-                break;
-            } else if !matches!(
-                io::Error::last_os_error().kind(),
-                io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
-            ) {
+            } else if count == 0
+                || !matches!(
+                    io::Error::last_os_error().kind(),
+                    io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                )
+            {
                 break;
             }
         } else if descriptors[1].revents != 0 {

@@ -134,6 +134,7 @@ pub(super) struct PrepInputs<'a> {
     pub(super) target: Option<&'a str>,
     pub(super) compile_packages: &'a HashSet<String>,
     pub(super) package_wildcard: Option<&'a PackageWildcard>,
+    pub(super) watcher_original: bool,
     pub(super) native_addon_paths: &'a BTreeMap<PathBuf, String>,
     pub(super) bunfs_root: Option<&'a Path>,
     pub(super) debug_symbols: bool,
@@ -150,6 +151,7 @@ impl<'a> PrepInputs<'a> {
             target,
             compile_packages: config.compile_packages,
             package_wildcard: config.package_wildcard,
+            watcher_original: config.npm_package_answers("@parcel/watcher"),
             native_addon_paths: config.native_addon_paths,
             bunfs_root: config.bunfs_root,
             debug_symbols: config.debug_symbols || config.strict_eval || config.checks_stdlib_uses,
@@ -170,6 +172,7 @@ struct PrepConfig {
     target: Option<String>,
     compile_packages: HashSet<String>,
     package_wildcard: Option<PackageWildcard>,
+    watcher_original: bool,
     native_addon_paths: BTreeMap<PathBuf, String>,
     debug_symbols: bool,
     cjs_demanded_exports: BTreeMap<PathBuf, BTreeSet<String>>,
@@ -187,6 +190,7 @@ impl PrepConfig {
             target: target.map(str::to_string),
             compile_packages: ctx.compile_packages.clone(),
             package_wildcard: ctx.package_wildcard.clone(),
+            watcher_original: WalkConfig::of(ctx).npm_package_answers("@parcel/watcher"),
             native_addon_paths: ctx.native_addon_paths.clone(),
             debug_symbols: ctx.debug_symbols || ctx.strict_eval || ctx.checks_stdlib_uses(),
             cjs_demanded_exports: ctx.cjs_demanded_exports.clone(),
@@ -203,6 +207,7 @@ impl PrepConfig {
         self.target == other.target
             && self.compile_packages == other.compile_packages
             && self.package_wildcard == other.package_wildcard
+            && self.watcher_original == other.watcher_original
             && self.native_addon_paths == other.native_addon_paths
             && self.debug_symbols == other.debug_symbols
             && self.expression_defines == other.expression_defines
@@ -214,6 +219,7 @@ impl PrepConfig {
             target: self.target.as_deref(),
             compile_packages: &self.compile_packages,
             package_wildcard: self.package_wildcard.as_ref(),
+            watcher_original: self.watcher_original,
             native_addon_paths: &self.native_addon_paths,
             bunfs_root: None,
             debug_symbols: self.debug_symbols,
@@ -369,6 +375,7 @@ pub(super) fn prepare_from_raw(
                 compile_packages: Some(RequirePackages {
                     listed: inputs.compile_packages,
                     wildcard: inputs.package_wildcard,
+                    watcher_original: inputs.watcher_original,
                 }),
                 native_addon_paths: Some(inputs.native_addon_paths),
                 demanded_exports: inputs.cjs_demanded_exports.get(canonical),

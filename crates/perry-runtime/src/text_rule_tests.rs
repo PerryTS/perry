@@ -6,7 +6,7 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
-const READ: &str = "(function(a){\nreturn a\n})\01 + 1";
+const READ: &str = "(function(a){\nreturn a\n})\x001 + 1";
 
 struct Rule;
 

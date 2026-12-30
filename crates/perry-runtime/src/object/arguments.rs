@@ -1350,7 +1350,7 @@ pub extern "C-unwind" fn js_arguments_forward_apply(
 /// exact unchanged Arguments layout and intrinsic iterator step admit the
 /// borrowed-list arm. The existing iterator owner shape proves the step.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_arguments_call_spread(
+pub(crate) unsafe extern "C-unwind" fn js_arguments_call_spread(
     method: f64,
     target: f64,
     method_id: i64,
@@ -1438,7 +1438,7 @@ pub unsafe extern "C-unwind" fn js_arguments_call_spread(
 /// a patched `next` gets the object the binding stands for, rebuilt here, on
 /// [`js_arguments_call_spread`]'s complete path.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_arguments_bundle_call_spread(
+pub(crate) unsafe extern "C-unwind" fn js_arguments_bundle_call_spread(
     method: f64,
     target: f64,
     method_id: i64,

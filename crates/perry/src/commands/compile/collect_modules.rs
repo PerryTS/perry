@@ -586,6 +586,9 @@ fn collect_module_one(
         perry_parser::say!("{dump}");
     }
     for module in stdlib_modules {
+        if ctx.config.npm_package_answers_require(&module) {
+            continue;
+        }
         ctx.out.needs_stdlib = true;
         ctx.out.native_module_imports.insert(module);
     }
@@ -791,7 +794,14 @@ fn collect_module_one(
     // is rayon-safe (each worker thread has its own copy) and cleared
     // immediately after the lower call so it can't leak to subsequent
     // unrelated work on the same thread.
-    perry_hir::set_compile_packages_override(ctx.config.compile_packages.clone());
+    perry_hir::set_compile_packages_override(
+        ctx.config
+            .compile_packages
+            .iter()
+            .filter(|package| ctx.config.npm_package_answers(package))
+            .cloned()
+            .collect(),
+    );
     // #5009: install the `process.env.<NAME>` build-time defines so a static
     // `process.env.X` read folds to its `perry.define` literal at lowering —
     // esbuild-style, in every context and independent of tree-shaking. Keyed
@@ -874,7 +884,7 @@ fn collect_module_one(
     }
     for module in &reach.loaded {
         ctx.out.uses_dns |= is_dns(module);
-        if perry_hir::requires_stdlib(module) {
+        if perry_hir::requires_stdlib(module) && !ctx.config.npm_package_answers_require(module) {
             ctx.out.needs_stdlib = true;
             ctx.out.native_module_imports.insert(module.clone());
         }

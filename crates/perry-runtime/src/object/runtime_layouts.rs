@@ -235,6 +235,28 @@ macro_rules! runtime_layout {
     (@entry_attrs [$($ty:tt)?] $($attrs:expr_2021)?) => { runtime_layout!(@attrs $($attrs)?) };
     (@make_half get $get:ident $set:ident) => { $get() };
     (@make_half set $get:ident $set:ident) => { $set() };
+    (@descriptor get $get:ident) => {
+        $crate::object::AccessorDescriptor { get: runtime_layout!(@closure_bits $get), set: 0 }
+    };
+    (@descriptor set $set:ident) => {
+        $crate::object::AccessorDescriptor { get: 0, set: runtime_layout!(@closure_bits $set) }
+    };
+    (@descriptor get $get:ident, set $set:ident) => {
+        $crate::object::AccessorDescriptor {
+            get: runtime_layout!(@closure_bits $get),
+            set: runtime_layout!(@closure_bits $set),
+        }
+    };
+    (@descriptor set $set:ident, get $get:ident) => {
+        $crate::object::AccessorDescriptor {
+            set: runtime_layout!(@closure_bits $set),
+            get: runtime_layout!(@closure_bits $get),
+        }
+    };
+    (@closure_bits $side:ident) => {
+        $side.with_mut_ptr::<$crate::closure::ClosureHeader, _>(|p|
+            $crate::value::js_nanbox_pointer(p as i64).to_bits())
+    };
     (@half get) => { crate::codegen_abi::LAYOUT_KEY_HAS_GET };
     (@half set) => { crate::codegen_abi::LAYOUT_KEY_HAS_SET };
     (@slot) => { None };
@@ -300,11 +322,7 @@ macro_rules! runtime_layout {
                     &dyn Fn(*mut $crate::object::ObjectHeader)),
             ) {
                 $(let $side = runtime_layout!(@make_half $side get set);)+
-                let descriptor = $crate::object::AccessorDescriptor {
-                    $($side: $side.with_mut_ptr::<$crate::closure::ClosureHeader, _>(|p|
-                        $crate::value::js_nanbox_pointer(p as i64).to_bits()),)+
-                    ..Default::default()
-                };
+                let descriptor = runtime_layout!(@descriptor $($side $side),+);
                 let attrs = $crate::object::PropertyAttrs {
                     bits: $crate::object::key_attrs::entry_to_attr_bits(runtime_layout!(@attrs $($attrs)?)),
                 };
@@ -378,6 +396,7 @@ macro_rules! runtime_layout {
             unsafe { $crate::object::runtime_layouts::perry_alloc_runtime_record(desc()) }
         }
         #[allow(dead_code)]
+        /// # Safety
         /// Every input word must be a live NaN-boxed value.
         pub unsafe fn build_record(values: &mut [f64; SLOT_COUNT]) -> *mut $crate::object::ObjectHeader {
             // The input has one cell per declared physical slot.

@@ -10,6 +10,9 @@
 
 use super::*;
 use crate::codegen_abi::LayoutWord;
+use crate::object::shapes::LaneFacts;
+use crate::object::shapes::LayoutFacts;
+use crate::object::shapes::StaticBirth;
 
 /// Stamp fresh, unobserved `obj` with the shape of `keys[0..count]` (a
 /// canonical list carrying its attribute entries), [[Prototype]] identity
@@ -79,24 +82,30 @@ pub(crate) unsafe fn stamp_linked_final_shape_requested(
     shapes_prototype::write_identity_word(proto_id, proto_bits);
     let Ok(id) = shape_descriptor_intern_with_special_mode(
         shape_keys,
-        count,
-        count,
-        if requested.is_some() {
-            (1u64 << 63) | u64::from((*obj).class_id)
-        } else {
-            0
+        LayoutFacts {
+            logical_key_count: count,
+            live_inline_slot_count: count,
+            semantic_generation: if requested.is_some() {
+                (1u64 << 63) | u64::from((*obj).class_id)
+            } else {
+                0
+            },
+            object_kind: store_kind::mint_kind(birth.object_kind, obj),
+            hole_count: 0,
+            proto_id,
         },
-        store_kind::mint_kind(birth.object_kind, obj),
-        0,
-        proto_id,
-        summary,
-        rep,
-        &infos,
-        // The receiver's private brands carry over (#11791).
-        birth.brands(),
+        LaneFacts {
+            summary,
+            rep,
+            infos: &infos,
+            // The receiver's private brands carry over (#11791).
+            brands: birth.brands(),
+        },
         requested.map(|r| r.identity),
-        requested,
-        true,
+        StaticBirth {
+            static_request: requested,
+            static_constfn: true,
+        },
         0,
     ) else {
         return false;

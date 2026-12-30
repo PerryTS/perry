@@ -1044,13 +1044,16 @@ fn stdin_flow_op(slot: &std::sync::atomic::AtomicPtr<()>) -> Option<extern "C" f
     Some(unsafe { std::mem::transmute::<*mut (), extern "C" fn()>(p) })
 }
 
-/// True when readline owns the stdin listener registry (it always does once
-/// perry-stdlib is linked).
-fn stdin_ops_provider() -> Option<(
+/// Add, remove and remove all listeners of an event.
+type StdinOps = (
     extern "C" fn(*const u8, usize, i64, i32),
     extern "C" fn(*const u8, usize, i64),
     extern "C" fn(*const u8, usize, i32),
-)> {
+);
+
+/// True when readline owns the stdin listener registry (it always does once
+/// perry-stdlib is linked).
+fn stdin_ops_provider() -> Option<StdinOps> {
     let on = STDIN_ON_FN.load(std::sync::atomic::Ordering::Acquire);
     let off = STDIN_OFF_FN.load(std::sync::atomic::Ordering::Acquire);
     let remove_all = STDIN_REMOVE_ALL_FN.load(std::sync::atomic::Ordering::Acquire);

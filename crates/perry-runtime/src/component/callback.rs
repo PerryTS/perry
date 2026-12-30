@@ -137,25 +137,39 @@ pub(super) unsafe extern "C" fn invoke(
     invoke_for(
         &*(token as usize as *const Frame<'_>),
         None,
+        ImportCall {
+            interface,
+            interface_len,
+            function,
+            function_len,
+            args,
+            args_len,
+        },
+        output,
+    )
+}
+
+/// The import a component calls, and its arguments.
+pub(super) struct ImportCall {
+    pub(super) interface: *const u8,
+    pub(super) interface_len: usize,
+    pub(super) function: *const u8,
+    pub(super) function_len: usize,
+    pub(super) args: *const u8,
+    pub(super) args_len: usize,
+}
+
+pub(super) unsafe fn invoke_for(
+    frame: &Frame<'_>,
+    origin: Option<u64>,
+    ImportCall {
         interface,
         interface_len,
         function,
         function_len,
         args,
         args_len,
-        output,
-    )
-}
-
-pub(super) unsafe fn invoke_for(
-    frame: &Frame<'_>,
-    origin: Option<u64>,
-    interface: *const u8,
-    interface_len: usize,
-    function: *const u8,
-    function_len: usize,
-    args: *const u8,
-    args_len: usize,
+    }: ImportCall,
     output: *mut Buffer,
 ) -> i32 {
     let scope = RuntimeHandleScope::new();

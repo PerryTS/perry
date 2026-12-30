@@ -2,6 +2,7 @@
 //! `call`/`apply`/`bind`-as-value reification helpers.
 
 use super::*;
+use crate::object::class_registry::dispatch::MethodParams;
 
 /// Resolve a bound class-method value to the raw method body whose source was
 /// registered by codegen. Ordinary instance methods carry an owner prototype
@@ -96,7 +97,7 @@ unsafe fn init_bound_native_receiver(
 /// Extracts the namespace object and method name from the closure captures,
 /// then calls js_native_call_method with the packed arguments.
 #[inline]
-pub unsafe fn dispatch_bound_method(
+pub(crate) unsafe fn dispatch_bound_method(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,
     args: &[f64],
@@ -182,9 +183,11 @@ pub unsafe fn dispatch_bound_method(
                     call_this.to_bits() as i64,
                     args.as_ptr(),
                     args.len(),
-                    param_count,
-                    has_synth_args,
-                    has_rest,
+                    MethodParams {
+                        param_count,
+                        has_synthetic_arguments: has_synth_args,
+                        has_rest,
+                    },
                     brand,
                 )
             } else {
@@ -261,9 +264,11 @@ pub unsafe fn dispatch_bound_method(
             call_receiver,
             args.as_ptr(),
             args.len(),
-            param_count,
-            has_synth_args,
-            has_rest,
+            MethodParams {
+                param_count,
+                has_synthetic_arguments: has_synth_args,
+                has_rest,
+            },
             private_brand,
         );
     }
@@ -375,7 +380,7 @@ unsafe fn dispatch_symbol_bound_method(
 /// target closure with the bound receiver as its `this`.
 /// Refs #2840.
 #[inline(never)]
-pub unsafe fn dispatch_bound_function(closure: *const ClosureHeader, args: &[f64]) -> f64 {
+pub(crate) unsafe fn dispatch_bound_function(closure: *const ClosureHeader, args: &[f64]) -> f64 {
     let slots = crate::closure::closure_capture_slots_mut(closure as *mut ClosureHeader);
     // Empty inline arguments need only the internal operand read. Keep the
     // partial-argument scratch buffer and adapter frame in one shared helper.
@@ -823,7 +828,7 @@ pub(crate) unsafe fn bound_length_of(c: *const ClosureHeader) -> Option<u32> {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_function_bind(
+pub(crate) unsafe extern "C" fn js_function_bind(
     target_value: f64,
     args_ptr: *const f64,
     args_len: usize,

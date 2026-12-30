@@ -1,7 +1,7 @@
 use super::*;
 use crate::codegen_abi::LayoutWord;
 use crate::object::class_image::{
-    ImageTable, StaticAccessorTable, StaticMethodTable, StringMemberOrderTable,
+    ImageTable, Registered, StaticAccessorTable, StaticMethodTable, StringMemberOrderTable,
 };
 use std::collections::HashMap;
 use std::sync::RwLock;
@@ -648,13 +648,16 @@ pub static CLASS_STATIC_ACCESSORS: ImageTable<RwLock<Option<StaticAccessorTable>
 pub static CLASS_STRING_MEMBER_ORDERS: ImageTable<RwLock<Option<StringMemberOrderTable>>> =
     ImageTable::new(|image| &image.string_member_orders);
 
+/// (class_id, member name).
+type ClassMember = (u32, Vec<u8>);
+
 /// Spec `Function.prototype.length` per (class_id, method/accessor name) — the
 /// count of formal parameters before the first one with a default or a rest.
 /// The vtable only records the *total* param count (needed for call dispatch),
 /// which overcounts methods with default-valued params; codegen computes the
 /// real `.length` at registration and stashes it here so `C.prototype.m.length`
 /// is exact (Test262 .../class/*/dflt-params-trailing-comma).
-pub static CLASS_METHOD_BIND_LENGTHS: ImageTable<RwLock<Option<HashMap<(u32, Vec<u8>), u32>>>> =
+pub static CLASS_METHOD_BIND_LENGTHS: ImageTable<Registered<HashMap<ClassMember, u32>>> =
     ImageTable::new(|image| &image.method_bind_lengths);
 
 /// The closure-convention entry declared for method `name` of class
@@ -675,9 +678,8 @@ pub(crate) fn class_method_entry_at(class_id: u32, index: u32) -> Option<usize> 
 /// both `static m(a, b = 1)` and `m(c)` keeps independent lengths instead of
 /// colliding on the (class_id, name) key. (Test262 *-method-static
 /// dflt-params-trailing-comma.)
-pub static CLASS_STATIC_METHOD_BIND_LENGTHS: ImageTable<
-    RwLock<Option<HashMap<(u32, Vec<u8>), u32>>>,
-> = ImageTable::new(|image| &image.static_method_bind_lengths);
+pub static CLASS_STATIC_METHOD_BIND_LENGTHS: ImageTable<Registered<HashMap<ClassMember, u32>>> =
+    ImageTable::new(|image| &image.static_method_bind_lengths);
 
 /// Set of all registered class ids. Populated at module init by codegen
 /// emitting `js_register_class_id(cid)` for every user class — even

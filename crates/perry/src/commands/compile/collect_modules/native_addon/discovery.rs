@@ -212,7 +212,21 @@ fn matches_target(path: &Path, triple: &str) -> Result<bool> {
         } else {
             name.contains("musl")
         };
-    Ok(file.architecture() == architecture && file.format() == format && !wrong_libc)
+    // FreeBSD's ELF files are for Linux only by their header: argon2 ships both.
+    let other_unix = triple.contains("-linux-")
+        && matches!(
+            file.flags(),
+            object::FileFlags::Elf {
+                os_abi: object::elf::ELFOSABI_FREEBSD,
+                ..
+            }
+        );
+    Ok(
+        file.architecture() == architecture
+            && file.format() == format
+            && !wrong_libc
+            && !other_unix,
+    )
 }
 
 #[cfg(test)]
@@ -271,6 +285,28 @@ mod tests {
                 .to_string()
                 .contains("unsupported symbol")
         );
+    }
+
+    #[test]
+    fn a_freebsd_file_is_not_a_linux_addon() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("addon.node");
+        // An ELF header alone: 64 bits, little endian, a shared aarch64 file.
+        let mut elf = [0u8; 64];
+        elf[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        elf[16] = 3;
+        elf[18] = 183;
+        elf[20] = 1;
+        elf[52] = 64;
+        for (os_abi, ours) in [(0, true), (3, true), (9, false)] {
+            elf[7] = os_abi;
+            fs::write(&path, elf).unwrap();
+            assert_eq!(
+                matches_target(&path, "aarch64-unknown-linux-gnu").unwrap(),
+                ours,
+                "OS ABI {os_abi}"
+            );
+        }
     }
 
     #[test]

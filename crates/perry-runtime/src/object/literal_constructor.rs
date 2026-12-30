@@ -92,7 +92,7 @@ mod tests {
         let mut keys = crate::value::JSValue::pointer(crate::object::js_build_class_keys_array(
             1017302,
             3,
-            b"head\0text\0n\0".as_ptr(),
+            b"head\0text\0n\0".as_slice().as_ptr(),
             12,
             0,
         ) as *const u8)

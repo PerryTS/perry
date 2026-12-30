@@ -1157,9 +1157,7 @@ pub(crate) unsafe fn try_strict_dense_number_store(
     // A plain double or an INT32 box (`value_bits_to_number` already refuses
     // the class-reference values that share that tag). NaN keeps the general
     // path so its canonical encoding stays in one place.
-    let Some(number) = super::header::value_bits_to_number(value_bits) else {
-        return None;
-    };
+    let number = super::header::value_bits_to_number(value_bits)?;
     if number.is_nan() {
         return None;
     }

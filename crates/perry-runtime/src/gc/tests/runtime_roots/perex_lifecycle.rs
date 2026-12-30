@@ -290,15 +290,16 @@ fn regexp_active_binding_survives_eviction_and_relocation() {
             &subject,
             0,
             host::CaptureMode::Full,
-            &mut Budget::new(api::WORK),
-            &MemoryBudget::new(api::SCRATCH_BYTES),
-            api::QUANTUM,
+            host::SearchLimits {
+                budget: &mut Budget::new(api::WORK),
+                memory: &MemoryBudget::new(api::SCRATCH_BYTES),
+                quantum: api::QUANTUM,
+            },
             &mut host::poll
         )
         .unwrap()
         .is_some()
     );
-    drop(program);
     drop(scope);
     gc_collect_minor();
     assert_eq!(programs(), before);

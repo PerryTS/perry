@@ -49,6 +49,7 @@
 
 use super::shapes_store::{self, RECORD_FLAG_BIRTH_OWNER, RECORD_FLAG_FACTS_INDEXED, ShapeRecord};
 use super::{PROTO_ID_CLASS, PROTO_ID_DEFAULT, ShapeObjectKind, ShapeTableInner};
+use crate::object::shapes::LayoutFacts;
 
 use crate::codegen_abi::LayoutWord;
 /// How many births of a keyless birth shape are served while tracking.
@@ -77,12 +78,14 @@ fn find_birth_record(
 ) -> Option<(LayoutWord, *mut ShapeRecord)> {
     let facts = shapes_store::facts_key_proto(
         shapes_store::list_identity(crate::object::canonical_keys::ROOT_NODE, 0),
-        0,
-        0,
-        0,
-        ShapeObjectKind::Ordinary,
-        0,
-        proto_id,
+        LayoutFacts {
+            logical_key_count: 0,
+            live_inline_slot_count: 0,
+            semantic_generation: 0,
+            object_kind: ShapeObjectKind::Ordinary,
+            hole_count: 0,
+            proto_id,
+        },
         0,
         0,
     );
@@ -94,7 +97,19 @@ fn find_birth_record(
         // SAFETY: a live slab record, read immediately on this agent.
         let r = unsafe { &*record };
         if r.has(RECORD_FLAG_FACTS_INDEXED)
-            && r.facts_match_proto(0, 0, 0, 0, ShapeObjectKind::Ordinary, 0, proto_id, 0, 0)
+            && r.facts_match_proto(
+                0,
+                LayoutFacts {
+                    logical_key_count: 0,
+                    live_inline_slot_count: 0,
+                    semantic_generation: 0,
+                    object_kind: ShapeObjectKind::Ordinary,
+                    hole_count: 0,
+                    proto_id,
+                },
+                0,
+                0,
+            )
         {
             return Some((id, record));
         }
@@ -242,7 +257,19 @@ fn birth_record_for_prototype(
     // SAFETY: this agent's present record, consumed without a safepoint.
     let r = unsafe { &*record };
     (r.has(RECORD_FLAG_FACTS_INDEXED)
-        && r.facts_match_proto(0, 0, 0, 0, ShapeObjectKind::Ordinary, 0, proto_id, 0, 0))
+        && r.facts_match_proto(
+            0,
+            LayoutFacts {
+                logical_key_count: 0,
+                live_inline_slot_count: 0,
+                semantic_generation: 0,
+                object_kind: ShapeObjectKind::Ordinary,
+                hole_count: 0,
+                proto_id,
+            },
+            0,
+            0,
+        ))
     .then_some((id, record))
 }
 

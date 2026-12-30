@@ -7,6 +7,8 @@
 //! logic changes.
 
 use super::*;
+use crate::object::native_call_method::common_methods::CallRoots;
+use crate::object::native_call_method::primitive_methods::RawArgs;
 
 mod bare_receiver;
 pub(crate) mod class_holder;
@@ -60,10 +62,10 @@ use bare_receiver::{
 };
 pub(crate) use common_methods::apply_argument_list;
 use computed_key::call_field_this;
-pub use computed_key::{
-    js_native_call_method_value, js_native_call_method_value_apply,
-    js_native_call_method_value_apply_text, js_native_call_method_value_text,
-};
+pub(crate) use computed_key::js_native_call_method_value;
+#[cfg(test)]
+pub(crate) use computed_key::js_native_call_method_value_apply;
+pub use computed_key::{js_native_call_method_value_apply_text, js_native_call_method_value_text};
 use disposal::try_disposable_stack_method_dispatch;
 pub(crate) use handle_methods::try_dispatch_handle_method_value;
 pub use object_proto::js_value_to_locale_string;
@@ -499,6 +501,10 @@ unsafe fn builtin_proto_user_value(
 /// `js_native_call_method`. Refs #420 / drizzle's
 /// `this.session[isOneTimeQuery ? "prepareOneTimeQuery" :
 /// "prepareQuery"](...)` chain.
+///
+/// # Safety
+/// `object` must be a live JavaScript value, `name_handle` a live string, and `args_ptr`
+/// must point to `args_len` live values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_native_call_method_str_key(
     object: f64,
@@ -562,7 +568,7 @@ crate::cteval!(dispatch);
 /// a thread-local heap pointer. The runtime resolves it to its read-only byte
 /// slice while preserving the existing dispatch tower.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_native_call_method_by_id(
+pub(crate) unsafe extern "C-unwind" fn js_native_call_method_by_id(
     object: f64,
     method_id: i64,
     args_ptr: *const f64,
@@ -590,7 +596,7 @@ pub unsafe extern "C-unwind" fn js_native_call_method_by_id(
 /// Get-then-Call. The tests here are a subset of the by-id path's own-slot
 /// arm (`call_by_id`): no name decode, descriptor probe or key compare.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_call_late_own_value(
+pub(crate) unsafe extern "C-unwind" fn js_call_late_own_value(
     object: f64,
     value: i64,
     method_id: i64,
@@ -619,7 +625,7 @@ pub unsafe extern "C-unwind" fn js_call_late_own_value(
 
 /// Apply/spread sibling of `js_native_call_method_by_id`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_native_call_method_apply_by_id(
+pub(crate) unsafe extern "C-unwind" fn js_native_call_method_apply_by_id(
     object: f64,
     method_id: i64,
     args_array_handle: i64,
@@ -631,7 +637,7 @@ pub unsafe extern "C-unwind" fn js_native_call_method_apply_by_id(
 /// (`callee_text`: null, or a static NUL-terminated string), which the
 /// not-a-function TypeError prints in place of the bare method name.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_native_call_method_apply_by_id_text(
+pub(crate) unsafe extern "C-unwind" fn js_native_call_method_apply_by_id_text(
     object: f64,
     method_id: i64,
     args_array_handle: i64,
@@ -656,7 +662,7 @@ pub unsafe extern "C-unwind" fn js_native_call_method_apply_by_id_text(
 /// `js_native_call_method`. Lets the caller use a single uniform shape for
 /// `recv.method(...args)` without exposing array layout to the dispatcher.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_native_call_method_apply(
+pub(crate) unsafe extern "C-unwind" fn js_native_call_method_apply(
     object: f64,
     method_name_ptr: *const i8,
     method_name_len: usize,
@@ -890,7 +896,7 @@ pub(crate) unsafe fn object_ptr_from_value(value: f64) -> Option<*mut ObjectHead
 /// of the member read like everywhere else (codegen tests the base before the
 /// arguments, `expr/member_base.rs`).
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_native_call_method_nullsafe(
+pub(crate) unsafe extern "C-unwind" fn js_native_call_method_nullsafe(
     object: f64,
     method_name_ptr: *const i8,
     method_name_len: usize,
@@ -1027,9 +1033,11 @@ pub(crate) unsafe fn string_native_method(recv: f64, name: &str, args: &[f64]) -
     let object_handle = root_scope.root_nanbox_f64(recv);
     let arg_handles = root_scope.root_nanbox_f64_slice(args);
     string_methods::dispatch_string(
-        &root_scope,
-        &object_handle,
-        &arg_handles,
+        CallRoots {
+            root_scope: &root_scope,
+            object_handle: &object_handle,
+            arg_handles: &arg_handles,
+        },
         recv,
         name,
         name.as_ptr().cast(),
@@ -1040,6 +1048,9 @@ pub(crate) unsafe fn string_native_method(recv: f64, name: &str, args: &[f64]) -
 }
 
 crate::cteval!(dispatch);
+/// # Safety
+/// `object` must be a live JavaScript value, `method_name_ptr` must be readable for
+/// `method_name_len` bytes, and `args_ptr` must point to `args_len` live values.
 #[unsafe(no_mangle)]
 // Dynamic native calls may synchronously throw from the selected module
 // implementation. Keep this bridge unwind-capable so a generated caller's JS
@@ -2015,24 +2026,27 @@ unsafe fn native_call_method_tower_keyed(
     }
 
     if let Some(r) = primitive_methods::dispatch_primitive(
-        &root_scope,
-        &object_handle,
-        &arg_handles,
+        CallRoots {
+            root_scope: &root_scope,
+            object_handle: &object_handle,
+            arg_handles: &arg_handles,
+        },
         object(),
         &key,
         method_name,
         method_name_ptr,
         method_name_len,
-        args_ptr,
-        args_len,
+        RawArgs { args_ptr, args_len },
     ) {
         return r;
     }
 
     if let Some(r) = string_methods::dispatch_string(
-        &root_scope,
-        &object_handle,
-        &arg_handles,
+        CallRoots {
+            root_scope: &root_scope,
+            object_handle: &object_handle,
+            arg_handles: &arg_handles,
+        },
         object(),
         method_name,
         method_name_ptr,
@@ -2044,9 +2058,11 @@ unsafe fn native_call_method_tower_keyed(
     }
 
     if let Some(r) = handle_methods::dispatch_handle(
-        &root_scope,
-        &object_handle,
-        &arg_handles,
+        CallRoots {
+            root_scope: &root_scope,
+            object_handle: &object_handle,
+            arg_handles: &arg_handles,
+        },
         object(),
         method_name,
         &key,
@@ -2068,9 +2084,11 @@ unsafe fn native_call_method_tower_keyed(
     }
 
     if let Some(r) = common_methods::dispatch_common(
-        &root_scope,
-        &object_handle,
-        &arg_handles,
+        CallRoots {
+            root_scope: &root_scope,
+            object_handle: &object_handle,
+            arg_handles: &arg_handles,
+        },
         object(),
         method_name,
         method_name_ptr,
@@ -2741,16 +2759,20 @@ mod receiver_repr_guard_tests {
             let object = scope.root_nanbox_f64(1.25);
             assert!(
                 primitive_methods::dispatch_primitive(
-                    &scope,
-                    &object,
-                    &[],
+                    CallRoots {
+                        root_scope: &scope,
+                        object_handle: &object,
+                        arg_handles: &[]
+                    },
                     1.25,
                     &class_holder::MethodKey::bytes(b"receiver_repr_miss"),
                     "receiver_repr_miss",
                     std::ptr::null(),
                     0,
-                    std::ptr::null(),
-                    0,
+                    RawArgs {
+                        args_ptr: std::ptr::null(),
+                        args_len: 0
+                    },
                 )
                 .is_none()
             );

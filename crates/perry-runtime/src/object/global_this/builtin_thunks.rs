@@ -48,12 +48,18 @@ pub(crate) extern "C" fn global_this_array_thunk(
     crate::value::js_nanbox_pointer(arr as i64)
 }
 
-pub(crate) extern "C" fn global_this_string_thunk(
+/// `String` as a value. `String()` is `""` and `String(undefined)` is
+/// `"undefined"`, so the body takes its arguments in place.
+pub(crate) unsafe extern "C" fn global_this_string_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
-    value: f64,
+    args: *const f64,
+    len: usize,
 ) -> f64 {
-    let string_ptr = crate::builtins::js_string_coerce(value);
+    let string_ptr = match unsafe { super::array_error::native_args(args, len) }.first() {
+        Some(&value) => crate::builtins::js_string_coerce(value),
+        None => crate::string::js_string_from_bytes(b"".as_ptr(), 0),
+    };
     crate::value::js_nanbox_string(string_ptr as i64)
 }
 
@@ -428,19 +434,18 @@ pub(crate) extern "C" fn global_this_unescape_thunk(
 // `Object`/`String` already have dedicated thunks above; these mirror the
 // bare-call HIR lowering (`Expr::NumberCoerce` / `Expr::BooleanCoerce`) so
 // `const N = Number; N("42")` and `const B = Boolean; B(0)` match Node.
-pub(crate) extern "C" fn global_this_number_thunk(
+/// `Number()` is 0 and `Number(undefined)` is NaN, so the body takes its
+/// arguments in place.
+pub(crate) unsafe extern "C" fn global_this_number_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
-    value: f64,
+    args: *const f64,
+    len: usize,
 ) -> f64 {
-    let jsv = crate::value::JSValue::from_bits(value.to_bits());
-    if jsv.is_undefined() {
-        // `Number()` with no args returns 0; an explicit `undefined` arg → NaN.
-        // The closure-call path zero-fills missing args with TAG_UNDEFINED, so
-        // we can't distinguish — match the common `Number()` → 0 case.
-        return f64::from_bits(crate::value::JSValue::number(0.0).bits());
+    match unsafe { super::array_error::native_args(args, len) }.first() {
+        Some(&value) => crate::builtins::js_number_from_value(value),
+        None => 0.0,
     }
-    crate::builtins::js_number_from_value(value)
 }
 
 pub(crate) extern "C" fn global_this_boolean_thunk(

@@ -8,6 +8,8 @@
 
 use super::store::{self, Class, Entry};
 use super::*;
+use crate::async_hook_slots::AsyncResourceIds;
+use crate::timer::store::Due;
 
 pub(crate) const TEST_CALLBACK_TIMER_ID: i64 = i64::MIN + 101;
 pub(crate) const TEST_INTERVAL_TIMER_ID: i64 = i64::MIN + 102;
@@ -39,29 +41,37 @@ pub(crate) fn test_seed_timer_scanner_roots(
     store::with_current(|timers| {
         timers.insert_timer(Entry::promise(deadline, promise, value, true));
         timers.insert_timer(Entry::callback(
-            TEST_CALLBACK_TIMER_ID,
-            Class::Timeout,
-            deadline,
-            86_400_000,
+            Due {
+                id: TEST_CALLBACK_TIMER_ID,
+                class: Class::Timeout,
+                deadline,
+                delay_ms: 86_400_000,
+            },
             callback,
             f64::from_bits(crate::value::TAG_UNDEFINED),
             vec![arg],
             context.clone(),
-            0,
-            0,
+            AsyncResourceIds {
+                async_id: 0,
+                trigger_async_id: 0,
+            },
             None,
         ));
         timers.insert_timer(Entry::callback(
-            TEST_INTERVAL_TIMER_ID,
-            Class::Interval,
-            deadline,
-            86_400_000,
+            Due {
+                id: TEST_INTERVAL_TIMER_ID,
+                class: Class::Interval,
+                deadline,
+                delay_ms: 86_400_000,
+            },
             callback,
             f64::from_bits(crate::value::TAG_UNDEFINED),
             Vec::new(),
             context.clone(),
-            0,
-            0,
+            AsyncResourceIds {
+                async_id: 0,
+                trigger_async_id: 0,
+            },
             None,
         ));
     });

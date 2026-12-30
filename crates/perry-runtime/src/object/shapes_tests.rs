@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::codegen_abi::LayoutWord;
+use crate::object::shapes::LayoutFacts;
 
 #[cfg(test)]
 mod c3c_tests {
@@ -1363,12 +1364,14 @@ mod prototype_identity_tests {
     fn mint(proto_id: u64) -> u32 {
         publish_shape_result(shape_descriptor_ensure_with_holes(
             std::ptr::null(),
-            0,
-            3,
-            0,
-            ShapeObjectKind::Ordinary,
-            0,
-            proto_id,
+            LayoutFacts {
+                logical_key_count: 0,
+                live_inline_slot_count: 3,
+                semantic_generation: 0,
+                object_kind: ShapeObjectKind::Ordinary,
+                hole_count: 0,
+                proto_id,
+            },
             crate::object::shapes::ReceiverFacts::NONE,
             None,
         ))
@@ -1446,12 +1449,14 @@ mod field_rep_identity_tests {
     fn mint(rep: u64) -> u32 {
         publish_shape_result(shape_descriptor_ensure_with_rep(
             std::ptr::null(),
-            0,
-            3,
-            0,
-            ShapeObjectKind::Ordinary,
-            0,
-            PROTO,
+            LayoutFacts {
+                logical_key_count: 0,
+                live_inline_slot_count: 3,
+                semantic_generation: 0,
+                object_kind: ShapeObjectKind::Ordinary,
+                hole_count: 0,
+                proto_id: PROTO,
+            },
             crate::object::shapes::ReceiverFacts::NONE,
             rep,
             None,
@@ -1493,12 +1498,14 @@ mod field_rep_identity_tests {
         let mint_keys = |rep: u64| {
             publish_shape_result(shape_descriptor_ensure_with_rep(
                 keys,
-                3,
-                3,
-                0,
-                ShapeObjectKind::Ordinary,
-                0,
-                PROTO,
+                LayoutFacts {
+                    logical_key_count: 3,
+                    live_inline_slot_count: 3,
+                    semantic_generation: 0,
+                    object_kind: ShapeObjectKind::Ordinary,
+                    hole_count: 0,
+                    proto_id: PROTO,
+                },
                 crate::object::shapes::ReceiverFacts::NONE,
                 rep,
                 None,
@@ -1526,12 +1533,14 @@ mod field_rep_identity_tests {
         let explicit = mint(REP_ANY);
         let legacy = publish_shape_result(shape_descriptor_ensure_with_holes(
             std::ptr::null(),
-            0,
-            3,
-            0,
-            ShapeObjectKind::Ordinary,
-            0,
-            PROTO,
+            LayoutFacts {
+                logical_key_count: 0,
+                live_inline_slot_count: 3,
+                semantic_generation: 0,
+                object_kind: ShapeObjectKind::Ordinary,
+                hole_count: 0,
+                proto_id: PROTO,
+            },
             crate::object::shapes::ReceiverFacts::NONE,
             None,
         ));
@@ -1545,12 +1554,14 @@ mod field_rep_identity_tests {
         let lane = with_slot_rep(0, 2, crate::object::field_rep::REP_SPECIAL);
         let id = shape_descriptor_ensure_with_rep(
             std::ptr::null(),
-            0,
-            3,
-            0,
-            ShapeObjectKind::Ordinary,
-            0,
-            PROTO,
+            LayoutFacts {
+                logical_key_count: 0,
+                live_inline_slot_count: 3,
+                semantic_generation: 0,
+                object_kind: ShapeObjectKind::Ordinary,
+                hole_count: 0,
+                proto_id: PROTO,
+            },
             crate::object::shapes::ReceiverFacts::NONE,
             lane,
             None,

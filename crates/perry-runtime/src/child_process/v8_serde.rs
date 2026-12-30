@@ -1359,8 +1359,8 @@ pub(crate) fn prune_dead_v8_instances(is_dead: &dyn Fn(usize) -> bool) {
     }
 }
 
-static PRUNE_DEAD: crate::feature_hooks::Hook<fn(&dyn Fn(usize) -> bool)> =
-    crate::feature_hooks::Hook::empty();
+type PruneDeadFn = fn(&dyn Fn(usize) -> bool);
+static PRUNE_DEAD: crate::feature_hooks::Hook<PruneDeadFn> = crate::feature_hooks::Hook::empty();
 
 fn prune_dead(is_dead: &dyn Fn(usize) -> bool) {
     DESERIALIZERS.with(|d| d.borrow_mut().drop_dead(is_dead));
@@ -1611,11 +1611,7 @@ fn int_to_value(v: i64) -> f64 {
 /// Build a NaN-boxed typed array of `kind` from raw little-endian bytes.
 fn make_typed_array(kind: u8, bytes: &[u8]) -> f64 {
     let elem_size = crate::typedarray_hook_slots::elem_size_for_kind(kind);
-    let length = if elem_size == 0 {
-        0
-    } else {
-        bytes.len() / elem_size
-    };
+    let length = bytes.len().checked_div(elem_size).unwrap_or(0);
     let ta = crate::typedarray_hook_slots::js_typed_array_new_empty(kind as i32, length as i32);
     if ta.is_null() {
         return cp_undefined();

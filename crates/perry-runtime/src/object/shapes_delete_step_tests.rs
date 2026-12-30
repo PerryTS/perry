@@ -3,6 +3,7 @@
 //! replay, and the computed-key delete that stays in dictionary mode.
 
 use super::*;
+use crate::object::shapes::LayoutFacts;
 
 use crate::object::{ObjectHeader, js_object_alloc_null_proto, js_object_get_field_by_name};
 
@@ -243,12 +244,14 @@ fn a_cached_layout_that_does_not_fit_is_declined() {
         let layout = |live| {
             publish_shape_result(shape_descriptor_ensure_with_rep(
                 d.keys_view(),
-                d.logical_key_count,
-                live,
-                d.semantic_generation,
-                d.object_kind,
-                0,
-                d.proto_id,
+                LayoutFacts {
+                    logical_key_count: d.logical_key_count,
+                    live_inline_slot_count: live,
+                    semantic_generation: d.semantic_generation,
+                    object_kind: d.object_kind,
+                    hole_count: 0,
+                    proto_id: d.proto_id,
+                },
                 receiver_facts_of_current(obj, &d),
                 field_rep::REP_ANY,
                 None,

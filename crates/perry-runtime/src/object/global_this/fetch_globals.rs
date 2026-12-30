@@ -700,7 +700,7 @@ fn realm_setup(phases: RealmPhases, poison: bool) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_global_or_console_property_by_name(
+pub(crate) unsafe extern "C" fn js_global_or_console_property_by_name(
     key: *const crate::StringHeader,
 ) -> f64 {
     if !key.is_null() {
@@ -1232,7 +1232,7 @@ fn is_uncallable_builtin_super_parent_class_id(class_id: u32) -> bool {
 /// preserving the prior behavior for every other
 /// runtime-value parent (Effect's `Data.Class`, etc.).
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
+pub(crate) unsafe extern "C-unwind" fn js_fetch_or_value_super(
     parent_val: f64,
     this_box: f64,
     args_ptr: *const f64,

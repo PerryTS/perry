@@ -262,7 +262,7 @@ pub(super) fn build_namespace_object(
         // `obj.k = v` and `js_object_assign_one` populate objects, so
         // downstream reads (PropertyGet PIC, Object.keys, JSON.stringify)
         // all work without special-casing the namespace shape.
-        for i in 0..count {
+        for (i, value_handle) in value_handles.iter().enumerate() {
             let key_data = *keys.add(i);
             let key_len = *key_lens.add(i);
             let key_len_u = if key_len < 0 { 0u32 } else { key_len as u32 };
@@ -271,7 +271,7 @@ pub(super) fn build_namespace_object(
             // pointer. Pre-SSO-only would crash on >7-byte export names.
             let key_hdr = crate::string::js_string_from_bytes(key_data, key_len_u);
             obj = obj_handle.get_raw_mut_ptr::<ObjectHeader>();
-            let val = value_handles[i].get_nanbox_f64();
+            let val = value_handle.get_nanbox_f64();
             if !live_flags.is_null() && *live_flags.add(i) != 0 {
                 let key_handle = scope.root_string_ptr(key_hdr);
                 obj_handle.with_mut_ptr::<ObjectHeader, _>(|current_obj| {

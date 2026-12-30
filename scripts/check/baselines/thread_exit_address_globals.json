@@ -4246,6 +4246,22 @@
    ],
    "verdict": "no_heap_address",
    "why": "The load address of the program image from dladdr, subtracted from return addresses in report lines."
+  },
+  {
+   "file": "crates/perry-runtime/src/node_api_host/loader.rs",
+   "names": [
+    "SELF_REGISTERED"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Library handles of the platform loader and descriptors inside those libraries, which are never closed."
+  },
+  {
+   "file": "crates/perry-runtime/src/node_api_host/scopes.rs",
+   "names": [
+    "FOREIGN_RELEASES"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Addresses of an Env box and of its ReferenceRecord boxes (Rust heap). An entry is used only on the thread whose live NODE_API_ENV has that address, after a lookup in its own references, and a new environment drops the entries left at its address."
   }
  ]
 }

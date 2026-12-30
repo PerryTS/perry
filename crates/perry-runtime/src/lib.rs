@@ -567,7 +567,7 @@ pub use closure::{ClosureHeader, JsThis};
 pub use map::MapHeader;
 pub use object::ObjectHeader;
 pub use object::header::meta_form_alloc_bytes;
-pub use object::{object_live_slot_count, perry_object_header_abi_revision};
+pub use object::perry_object_header_abi_revision;
 pub use promise::Promise;
 pub use regex::RegExpHeader;
 pub use set::SetHeader;
@@ -1467,10 +1467,7 @@ mod init_guard {
 
     // Support up to 2048 modules (256 bytes). Each bit = one module.
     const GUARD_BYTES: usize = 256;
-    static INIT_GUARD: [AtomicU8; GUARD_BYTES] = {
-        const ZERO: AtomicU8 = AtomicU8::new(0);
-        [ZERO; GUARD_BYTES]
-    };
+    static INIT_GUARD: [AtomicU8; GUARD_BYTES] = [const { AtomicU8::new(0) }; GUARD_BYTES];
 
     /// Check and set the init guard for a module. Returns 1 if already set (skip init),
     /// 0 if not set (proceed with init). The guard is set atomically.
