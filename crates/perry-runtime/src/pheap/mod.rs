@@ -924,9 +924,17 @@ pub fn is_cell_slot(base: usize, addr: usize) -> bool {
 #[inline]
 pub fn check_barrier_parent(header: usize) {
     if heap().verify && !is_cell_start(header) {
-        eprintln!("[pheap-verify] FATAL: barrier parent header {header:#x} is not a cell start");
-        std::process::abort();
+        bad_barrier_parent(header);
     }
+}
+
+/// A panic, not a print and an abort: the store barriers are GC leaves by the
+/// call graph, which cuts the panic entry on every target and cannot follow
+/// the print machinery of the Windows standard library.
+#[cold]
+#[inline(never)]
+fn bad_barrier_parent(header: usize) -> ! {
+    panic!("[pheap-verify] FATAL: barrier parent header {header:#x} is not a cell start");
 }
 
 /// Does this thread's heap own `addr`?
