@@ -264,13 +264,28 @@ crate::cteval!(pure);
 /// keys/reparenting are already described by the array's header shape word.
 /// The prototype shape describes the iteration member and its ConstFn body.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_array_record_needs_iterator(value: f64) -> i32 {
+pub unsafe extern "C-unwind" fn js_array_record_needs_iterator(
+    value: f64,
+    iterator_writable: u32,
+) -> i32 {
     array_record_enter(
         value,
         std::ptr::null_mut(),
-        super::array_iteration_facts(),
+        iterator_writable,
         false,
         std::ptr::null_mut(),
+    )
+}
+
+/// [`js_array_record_needs_iterator`] for the runtime's own walks: no compiled
+/// site speaks for `value`, so the array itself is asked.
+///
+/// # Safety
+/// `value` is a live JS value.
+pub(crate) unsafe fn array_record_needs_iterator(value: f64) -> i32 {
+    js_array_record_needs_iterator(
+        value,
+        super::array_iteration_facts() | perry_abi::ITERATION_ARRAY_MAY_BE_HELD,
     )
 }
 
@@ -465,20 +480,31 @@ unsafe fn array_record_enter(
     if !out.is_null() {
         *out = value;
     }
-    if iterator_writable & super::ITERATION_MEMBER_WRITABLE != 0 {
-        let method = array_iterator_property(array);
-        if !matches!(method, super::iterator_method::IteratorMethod::Intrinsic) {
-            return array_record_refused(value, record, Some(method));
-        }
-    }
-    if iterator_writable & super::ITERATION_NEXT_REACHABLE != 0
-        && !crate::object::iterator_prototypes::array_iterator_next_is_canonical()
+    // One test for the walk that asks nothing.
+    if iterator_writable
+        & (super::ITERATION_MEMBER_WRITABLE
+            | super::ITERATION_NEXT_REACHABLE
+            | perry_abi::ITERATION_ARRAY_MAY_BE_HELD)
+        != 0
     {
-        return array_record_refused(
-            value,
-            record,
-            Some(super::iterator_method::IteratorMethod::Intrinsic),
-        );
+        if iterator_writable & super::ITERATION_MEMBER_WRITABLE != 0
+            || iterator_writable & perry_abi::ITERATION_ARRAY_MAY_BE_HELD != 0
+                && !super::array_has_plain_shape_resolved(array)
+        {
+            let method = array_iterator_property(array);
+            if !matches!(method, super::iterator_method::IteratorMethod::Intrinsic) {
+                return array_record_refused(value, record, Some(method));
+            }
+        }
+        if iterator_writable & super::ITERATION_NEXT_REACHABLE != 0
+            && !crate::object::iterator_prototypes::array_iterator_next_is_canonical()
+        {
+            return array_record_refused(
+                value,
+                record,
+                Some(super::iterator_method::IteratorMethod::Intrinsic),
+            );
+        }
     }
     let flags = crate::array::array_object_flags_resolved(array);
     if counted && crate::typed_feedback::packed_f64_loop_admits_live_array(array, flags) {
@@ -505,7 +531,9 @@ unsafe fn lazy_record_admits(raw: usize, iterator_writable: u32) -> bool {
     if (*lazy).magic != crate::json_tape::LAZY_ARRAY_MAGIC {
         return false;
     }
-    if iterator_writable & super::ITERATION_MEMBER_WRITABLE != 0
+    if iterator_writable
+        & (super::ITERATION_MEMBER_WRITABLE | perry_abi::ITERATION_ARRAY_MAY_BE_HELD)
+        != 0
         && crate::object::prototype_chain::array_static_proto_recorded()
     {
         return false;
@@ -564,14 +592,17 @@ pub(crate) unsafe fn array_iterator_property(
 
 /// Is iterating `array` the builtin element walk under the program's
 /// iteration `facts` (`indexing_support::ARRAY_ITERATION_FACTS`)? With none
-/// it is, unchecked; otherwise the array's iteration member (one fixed slot
-/// of `%Array.prototype%`'s layout, or the array's own) must be the
-/// intrinsic, and `%ArrayIteratorPrototype%.next` the builtin.
+/// the array's own shape answers: unknown code that holds it may have given
+/// it an own member or another prototype. Otherwise the array's iteration
+/// member (one fixed slot of `%Array.prototype%`'s layout, or the array's
+/// own) must be the intrinsic, and `%ArrayIteratorPrototype%.next` the builtin.
 pub(crate) unsafe fn array_iteration_is_intrinsic_under(
     array: *const crate::array::ArrayHeader,
     facts: u32,
 ) -> bool {
-    (facts & super::ITERATION_MEMBER_WRITABLE == 0
+    // An array without own properties, on its birth prototype, finds the
+    // prototype's member; the program's claim speaks for that one only.
+    (facts & super::ITERATION_MEMBER_WRITABLE == 0 && super::array_has_plain_shape_resolved(array)
         || matches!(
             array_iterator_property(array),
             super::iterator_method::IteratorMethod::Intrinsic
@@ -624,6 +655,33 @@ pub(crate) unsafe fn fresh_array_iteration_is_intrinsic(facts: u32) -> bool {
     (facts & super::ITERATION_MEMBER_WRITABLE == 0 || member_intrinsic())
         && (facts & super::ITERATION_NEXT_REACHABLE == 0
             || crate::object::iterator_prototypes::array_iterator_next_is_canonical())
+}
+
+/// Check mode, at a walk that rests on the program's claim: 0 when `value` is
+/// an Array whose `@@iterator` is not the builtin's.
+///
+/// # Safety
+/// `value` is a live JS value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_array_walk_is_born(value: f64) -> i32 {
+    if !JSValue::from_bits(value.to_bits()).is_pointer() {
+        return 1;
+    }
+    let raw = js_nanbox_get_pointer(value) as usize;
+    let Some(header) = crate::value::addr_class::try_read_gc_header(raw) else {
+        return 1;
+    };
+    if crate::gc_type_is_not_array!(header.obj_type) {
+        return 1;
+    }
+    let array = crate::array::clean_arr_ptr(raw as *const crate::array::ArrayHeader);
+    i32::from(
+        array.is_null()
+            || matches!(
+                array_iterator_property(array),
+                super::iterator_method::IteratorMethod::Intrinsic
+            ),
+    )
 }
 
 #[unsafe(no_mangle)]

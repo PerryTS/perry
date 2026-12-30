@@ -257,6 +257,7 @@ mod grown_name;
 mod guards1;
 mod guards3;
 mod hard_keeps_chain;
+mod held_arrays;
 mod held_lengths;
 mod hold_once;
 mod holder_written;

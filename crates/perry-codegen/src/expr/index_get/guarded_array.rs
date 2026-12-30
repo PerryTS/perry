@@ -314,10 +314,12 @@ pub(in crate::expr) fn emit_and_no_named_layout(
 /// are then exactly the values the drain would produce. Emitted from the
 /// current block; every miss branches to `miss_l`. Returns the array handle,
 /// its length and its capacity, live in the (new) current block. Nothing
-/// between this test and the element loads allocates.
+/// between this test and the element loads allocates. With `asks` the array
+/// itself must show that it iterates as it was born.
 pub(crate) fn emit_spread_stack_admission(
     ctx: &mut FnCtx<'_>,
     src_box: &str,
+    asks: bool,
     need: usize,
     miss_l: &str,
 ) -> (String, String, String) {
@@ -339,6 +341,14 @@ pub(crate) fn emit_spread_stack_admission(
     let typed = emit_array_guard_word_typed(ctx.block(), &word);
     ctx.block().cond_br(&typed, &loads_l, miss_l);
     ctx.current_block = loads_idx;
+    if asks {
+        let born =
+            crate::expr::array_proto_guard::emit_array_iterates_as_born(ctx.block(), &handle);
+        let born_idx = ctx.new_block("spread.adm.born");
+        let born_l = ctx.block_label(born_idx);
+        ctx.block().cond_br(&born, &born_l, miss_l);
+        ctx.current_block = born_idx;
+    }
     let blk = ctx.block();
     let ptr = blk.inttoptr(I64, &handle);
     let len = blk.load(I32, &ptr);
@@ -962,16 +972,26 @@ fn emit_live_array_guard(ctx: &mut FnCtx<'_>, arr_bits: &str, miss: &str) -> Str
 /// prefix, or whose slots all do: the iterator is done at its length, and a
 /// pull after that gives `undefined`. Every other receiver branches to
 /// `miss`. One test covers all pulls, because nothing between it and the
-/// loads runs code or allocates.
+/// loads runs code or allocates. With `asks` the array itself must show that
+/// it iterates as it was born.
 pub(crate) fn emit_dense_prefix_elements(
     ctx: &mut FnCtx<'_>,
     arr_box: &str,
+    asks: bool,
     count: usize,
     positions: &[usize],
     miss: &str,
 ) -> Vec<String> {
     let bits = ctx.block().bitcast_double_to_i64(arr_box);
     let handle = emit_live_array_guard(ctx, &bits, miss);
+    if asks {
+        let born =
+            crate::expr::array_proto_guard::emit_array_iterates_as_born(ctx.block(), &handle);
+        let born_idx = ctx.new_block("aprefix.born");
+        let born_l = ctx.block_label(born_idx);
+        ctx.block().cond_br(&born, &born_l, miss);
+        ctx.current_block = born_idx;
+    }
     let [hit_idx, short_idx, whole_idx, done_idx] = [
         ctx.new_block("aprefix.hit"),
         ctx.new_block("aprefix.short"),
