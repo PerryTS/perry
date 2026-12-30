@@ -76,7 +76,7 @@ use explicit_target::{
     WEAROS_TILE_TARGET_NAMES, WEB_LEGACY_TARGET_NAMES, validate_explicit_target,
 };
 pub(crate) use export_tables::KeptTables;
-pub(crate) use link_stage::AtomCensuses;
+pub(crate) use link_stage::{AtomCensuses, KeptSymbols};
 pub(crate) use program_layouts::KeptCensus;
 pub(crate) use static_shapes::BirthsPass;
 

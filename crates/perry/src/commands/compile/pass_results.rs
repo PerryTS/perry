@@ -20,8 +20,11 @@ use super::bootstrap::KeptLinks;
 use super::collect_modules::feature_detect::FeaturePass;
 use super::dev_session::verify_requested;
 use super::kept_build::KeptBuild;
+use super::link::KeptLink;
 use super::object_cache::KeptEntries;
-use super::run_pipeline::{AtomCensuses, BirthsPass, KeptCensus, KeptDynamicImports, KeptTables};
+use super::run_pipeline::{
+    AtomCensuses, BirthsPass, KeptCensus, KeptDynamicImports, KeptSymbols, KeptTables,
+};
 
 /// What a session keeps of the passes, from its last build.
 #[derive(Default)]
@@ -31,8 +34,10 @@ pub(crate) struct KeptPasses {
     pub(super) final_features: FeaturePass,
     pub(super) births: BirthsPass,
     pub(super) censuses: AtomCensuses,
+    pub(super) symbols: KeptSymbols,
     /// All that comes after the walks.
     pub(super) build: KeptBuild,
+    pub(super) link: KeptLink,
     pub(super) facts: KeptFacts,
     pub(super) exports: KeptTables,
     pub(super) dynamic_imports: KeptDynamicImports,

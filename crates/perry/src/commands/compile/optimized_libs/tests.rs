@@ -44,10 +44,7 @@ fn missing_ext_archive_names_emitted_symbols_and_their_providers() {
     }));
 
     let resolved = [PathBuf::from("/archive").join(archive("perry_ext_parcel_watcher"))];
-    let definitions = HashSet::from([
-        "js_bun_tcp_nm_install".to_string(),
-        "js_ext_http_nm_install".to_string(),
-    ]);
+    let definitions = HashSet::from(["js_bun_tcp_nm_install", "js_ext_http_nm_install"]);
     assert!(missing_ext_archive_diagnostics(&emitted, &definitions, &resolved, None).is_empty());
 }
 

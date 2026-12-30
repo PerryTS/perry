@@ -166,7 +166,7 @@ use library_search::{
     find_ui_library, find_wasm_host_library, find_windows_archiver, windows_archiver_command,
     windows_default_output_extension, windows_pe_subsystem_flag, windows_subsystem_needs_ui,
 };
-use link::{LinkInvocation, LinkPlatform, build_and_run_link, write_link_cache_manifest};
+use link::{LinkInvocation, LinkPlatform, build_and_run_link, keep_link};
 pub use lock_scan::collect_native_archives_for_lock;
 pub(crate) use lock_scan::run_lock_verify_for_compile;
 use native_addon_sidecar::stage_native_addon_sidecar;
