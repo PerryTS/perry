@@ -102,6 +102,7 @@ pub(crate) use block::{
 /// consumed by `tls_hot::fill`; the `hot_*` half is the cached accessor the
 /// allocation path uses instead of a per-access `_tlv_get_addr`.
 pub(crate) use block::{arena_hot_addr, hot_arena, hot_inline_state, inline_state_hot_addr};
+pub(crate) use page_meta::classify_cell_base;
 #[cfg(test)]
 pub(crate) use page_meta::unregister_old_block_pages;
 pub(crate) use page_meta::{
