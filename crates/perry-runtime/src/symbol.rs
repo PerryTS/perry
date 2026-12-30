@@ -511,6 +511,7 @@ mod host_persistent_tests;
 
 /// Does the raw word `addr` lie on a handed-out cell of the leaked symbol
 /// space (well-known and persistent runtime symbols)? Reads no memory.
+#[cfg(debug_assertions)]
 #[inline]
 pub(crate) fn is_permanent_symbol_space(addr: usize) -> bool {
     space::holds(addr)

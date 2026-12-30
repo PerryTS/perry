@@ -464,7 +464,7 @@ jobs:
             echo "$NAME: $stats"
             fast=$(echo "$stats" | sed -E 's/.*fast=([0-9]+).*/\1/')
             fb=$(echo "$stats" | sed -E 's/.*fallback=([0-9]+).*/\1/')
-            [ "$fast" -gt 0 ] || { echo "walker never took the fast path"; exit 1; }
+            [ "${fast:-0}" -gt 0 ] || { echo "walker never took the fast path"; exit 1; }
             [ "$fb" -eq 0 ] || { echo "walker fell back $fb time(s)"; exit 1; }
 
             # AGREEMENT: re-prove the prediction against the system
@@ -475,7 +475,7 @@ jobs:
             echo "$NAME: $diffout"
             ver=$(echo "$diffout" | sed -E 's/.*verified=([0-9]+).*/\1/')
             dec=$(echo "$diffout" | sed -E 's/.*declined=([0-9]+).*/\1/')
-            [ "$ver" -gt 0 ] || { echo "diff mode verified nothing"; exit 1; }
+            [ "${ver:-0}" -gt 0 ] || { echo "diff mode verified nothing"; exit 1; }
             [ "$dec" -eq 0 ] || { echo "walk declined $dec throw(s)"; exit 1; }
 
             # FALLBACK: the escape hatch must still produce correct output —
@@ -503,14 +503,16 @@ jobs:
           echo "threads: $stats"
           fast=$(echo "$stats" | sed -E 's/.*fast=([0-9]+).*/\1/')
           fb=$(echo "$stats" | sed -E 's/.*fallback=([0-9]+).*/\1/')
-          [ "$fast" -gt 0 ] || { echo "walker never took the fast path on workers"; exit 1; }
+          # 8 elements of 25 throws and a spawn of 20: a throw that the compiler
+          # turns into a branch leaves the walker, and the step its subject.
+          [ "${fast:-0}" -eq 220 ] || { echo "walker carried ${fast:-0} of 220 worker throws"; exit 1; }
           [ "$fb" -eq 0 ] || { echo "walker fell back $fb time(s) on workers"; exit 1; }
 
           diffout=$(PERRY_EH_WALKER=diff /tmp/eh_threads 2>&1 >/dev/null | { grep "eh-walker diff:" || true; })
           echo "threads: $diffout"
           dec=$(echo "$diffout" | sed -E 's/.*declined=([0-9]+).*/\1/')
           ver=$(echo "$diffout" | sed -E 's/.*verified=([0-9]+).*/\1/')
-          [ "$ver" -gt 0 ] || { echo "diff mode verified nothing on workers"; exit 1; }
+          [ "${ver:-0}" -eq 220 ] || { echo "diff mode verified ${ver:-0} of 220 worker throws"; exit 1; }
           [ "$dec" -eq 0 ] || { echo "walk declined $dec worker throw(s)"; exit 1; }
       - name: Cross-helper throws + unwind-table self-check
         run: |
