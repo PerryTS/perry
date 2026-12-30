@@ -194,6 +194,7 @@ impl Model {
                 format!("NotBuffer shared={shared} dst={:?}", dst)
             }
             Cons::Objects { dst } => format!("Objects dst={:?}", dst),
+            Cons::KeySplit { split } => format!("KeySplit split={split}"),
             Cons::TypeofObject { function, dst } => {
                 format!("TypeofObject function={function} dst={:?}", dst)
             }

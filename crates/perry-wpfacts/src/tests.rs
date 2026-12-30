@@ -337,6 +337,7 @@ mod loop_step;
 mod made_root_calls;
 mod map_entry_pairs;
 mod map_identity_ops;
+mod map_object_keys;
 mod map_values;
 mod mapkeys;
 mod mathb1;

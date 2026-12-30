@@ -262,6 +262,7 @@ pub fn map_cons(
             dst: n(dst),
         },
         Objects { dst } => Objects { dst: n(dst) },
+        KeySplit { split } => KeySplit { split },
         TypeofObject { function, dst } => TypeofObject {
             function,
             dst: n(dst),

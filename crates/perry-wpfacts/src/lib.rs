@@ -1085,6 +1085,8 @@ fn generate<'a>(
     g.m.map_values = solve::map_vals::enabled();
     g.m.map_values_sabotage = cfg.sabotage.as_deref() == Some("mapvals");
     g.m.map_get_key_sabotage = cfg.sabotage.as_deref() == Some("mapgetkey");
+    g.m.map_obj_keys = g.m.map_values && solve::map_vals::object_keys();
+    g.m.key_sabotage = summary::KeySabotage::named(cfg.sabotage.as_deref());
     booleans::configure(&mut g.m, cfg.sabotage.as_deref());
     g.m.rest_lane_sabotage = cfg.sabotage.as_deref() == Some("restlane");
     g.m.exact_rules = !cfg.no_exact_rules;

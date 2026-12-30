@@ -928,6 +928,10 @@ pub enum Cons {
     /// kind (`guard::BOXED_NUM` .. `BOXED_OTHER`, `builtins::to_object_into`). A rule of the program text, like
     /// `NotNullish`.
     Objects { dst: NodeId },
+    /// Rule R-KEY-RUN: the node is the key argument of calls that run once
+    /// per key object: each object goes to the parameters of the runs of its
+    /// layout (`SumState::key_splits`), and nowhere else.
+    KeySplit { split: u32 },
     /// Rule TYPEOF-CALL: the objects `typeof x === "object"` (`function`
     /// false) or `"function"` (`function` true) leaves `x` (ECMA-262 13.5.3
     /// typeof table: an Object without [[Call]] is "object", one with
@@ -2118,6 +2122,7 @@ impl Cons {
             Cons::NotRegExp { .. } => "notregexp",
             Cons::ProtoObjects { .. } => "protoobjects",
             Cons::Objects { .. } => "objects",
+            Cons::KeySplit { .. } => "keysplit",
             Cons::TypeofObject { .. } => "typeofobject",
             Cons::Brand { .. } => "brand",
             Cons::Hard { .. } => "hard",
@@ -2268,6 +2273,7 @@ impl Cons {
             | Cons::StrEqual { .. }
             | Cons::Falsy { .. }
             | Cons::Objects { .. }
+            | Cons::KeySplit { .. }
             | Cons::TypeofObject { .. }
             | Cons::Brand { .. }
             | Cons::FieldTruthy { .. }

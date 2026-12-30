@@ -325,6 +325,13 @@ impl Model {
             true => self.called_val(call, f),
             false => RunVal::Any,
         };
+        // Rule R-KEY-RUN: any other run keeps its key and, beside a constant,
+        // the whole argument.
+        let whole = by_val && self.key_param(f).is_some() && !self.takes_key_object(key);
+        let val = match val {
+            RunVal::Layout(_) | RunVal::Prim(_) if whole => RunVal::Any,
+            v => v,
+        };
         // Its argument holds nothing yet: the run is chosen once the
         // worklist is empty (`settle_val_runs`).
         if val == RunVal::Any && by_val && self.called_pending(call, f) {
@@ -336,7 +343,7 @@ impl Model {
         }
         // Rule M1: an argument that holds only string constants runs the
         // run of each one (the clauses a value it holds selects, none other).
-        let vals = match val == RunVal::Any && by_val {
+        let vals = match val == RunVal::Any && by_val && !whole {
             true => self.switch_vals(call, f),
             false => Vec::new(),
         };

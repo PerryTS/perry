@@ -2198,6 +2198,18 @@ pub struct Model {
     /// node misses the common node, so `get` under a constant key reads
     /// only the values `set` stored under that constant.
     pub map_get_key_sabotage: bool,
+    /// Rule R-MAP-GET-KEY also keeps values apart per key object, and
+    /// R-KEY-RUN is on (`map_vals::object_keys`).
+    pub map_obj_keys: bool,
+    /// The value node of a closed Map per key object (`Model::map_obj_vals`).
+    pub map_obj_vals: FxHashMap<(Tok, Tok), NodeId>,
+    /// The value node of a closed Map under every primitive key but a String.
+    pub map_prim_vals: FxHashMap<Tok, NodeId>,
+    /// The edges `Cons::MapKeyed` made for objects: (Map, key object, value
+    /// or result node, `get`).
+    pub map_obj_done: crate::pts::FxHashSet<(Tok, Tok, NodeId, bool)>,
+    /// Negative controls of the key object rules (tests only).
+    pub key_sabotage: crate::summary::KeySabotage,
     /// Store sites of `a[i] = v` whose element stores `Cons::LenIndex`
     /// judges against the birth length (`Model::arr_len_store`).
     pub indexed_store_sites: crate::pts::FxHashSet<SiteId>,

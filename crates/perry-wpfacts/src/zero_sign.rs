@@ -247,6 +247,8 @@ fn classify(m: &Model, n: NodeId, c: &Cons, ruled: &mut Ruled) -> Use {
         | Cons::Raise { .. } | Cons::HandRaise { .. }
         | Cons::Identity { .. }
         | Cons::MapKeyed { .. }
+        // Objects only.
+        | Cons::KeySplit { .. }
         | Cons::Detached
         | Cons::HasProp { .. }
         | Cons::OwnProp { .. }

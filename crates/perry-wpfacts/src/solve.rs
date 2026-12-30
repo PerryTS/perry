@@ -612,6 +612,7 @@ impl Model {
                 | Cons::TypeIs { .. }
                 | Cons::StrEqual { .. }
                 | Cons::Objects { .. }
+                | Cons::KeySplit { .. }
                 | Cons::TypeofObject { .. }
                 | Cons::Brand { .. }
                 | Cons::NotUndefined { .. }

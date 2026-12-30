@@ -178,6 +178,7 @@ impl Model {
             | Cons::NotRegExp { .. } => self.apply_narrow(n, c, toks, prim),
             Cons::FieldTruthy { .. }
             | Cons::Objects { .. }
+            | Cons::KeySplit { .. }
             | Cons::TypeofObject { .. }
             | Cons::Fulfil { .. }
             | Cons::IterSelf { .. }

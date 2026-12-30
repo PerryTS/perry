@@ -50,6 +50,7 @@ impl Cons {
             | Cons::OwnValues { .. }
             | Cons::MapEntryAt { .. }
             | Cons::MapKeyed { .. }
+            | Cons::KeySplit { .. }
             | Cons::OwnKeys { .. }
             | Cons::OwnNames { .. }
             | Cons::DescriptorKey { .. }

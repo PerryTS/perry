@@ -317,7 +317,11 @@ pub enum RunVal {
     /// that is no String (its `prim` kinds): strictly equal to no
     /// string-literal case (ECMA-262 7.2.16: another type), it enters the
     /// default clause and runs on from there (14.12.4), else no clause.
+    /// Rule R-KEY-RUN: the calls that pass such a value as the key.
     Prim(u16),
+    /// Rule R-KEY-RUN: the calls that pass a key object of this layout
+    /// (`Model::recv_lay`); `LAY_NONE`: an object that keys no run.
+    Layout(u32),
 }
 
 impl RunVal {
@@ -329,6 +333,7 @@ impl RunVal {
             RunVal::Func(t) => Some(t),
             RunVal::Atom(x) => Some(x),
             RunVal::Prim(kinds) => Some(0xFFFF_0000 | kinds as u32),
+            RunVal::Layout(lay) => Some(lay),
         }
     }
 }
@@ -426,6 +431,16 @@ pub struct SumState {
     /// Templates that are plain calls (`Cons::Call` on the callee value):
     /// a copy of one in a run is that run's kind-0 site (NESTED-SITE-RUN).
     pub site_tmpls: FxHashSet<CallId>,
+    /// Rule R-KEY-RUN: (function, parameter) pairs that look up or store in a
+    /// Map under the parameter (`key_runs::key_params`).
+    pub key_params: FxHashSet<(FnIdx, u32)>,
+    /// Rule R-KEY-RUN: the splits of key arguments (`Cons::KeySplit`), and
+    /// (argument node, function) -> its split.
+    pub key_splits: Vec<KeySplit>,
+    pub key_split_of: FxHashMap<(NodeId, FnIdx), u32>,
+    /// Rule R-KEY-RUN: layout -> the functions under whose key object runs
+    /// its object was born (`Model::born_under`).
+    pub lay_makers: FxHashMap<u32, Vec<FnIdx>>,
     /// A call an instance made -> that instance.
     pub call_inst: FxHashMap<CallId, u32>,
     /// Instances that are some caller's own context (a site, an object, a
@@ -480,6 +495,8 @@ pub struct SumState {
     pub made_of: FxHashMap<(CallId, Maker, u32), CallId>,
     /// Maker context `BORN - 1 - i` -> (its birth site, its maker).
     pub made: Vec<(CallId, Maker)>,
+    /// The value chain of each maker context (`Inst::vc`).
+    pub made_vc: Vec<u32>,
     /// Rule SINKBIRTH: the instance copies of calls whose result reaches
     /// only nodes every run shares (`sink_calls`), with the operands every
     /// run shares (bit 0 the receiver, bit 1 + i argument i): the object
@@ -686,6 +703,8 @@ mod bind;
 mod calls;
 mod fill;
 mod for_in;
+mod key_runs;
+pub use key_runs::{KeySabotage, KeySplit};
 mod layout;
 mod this_arg;
 mod vals;
