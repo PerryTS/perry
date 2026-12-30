@@ -252,7 +252,12 @@ impl Accepted {
     /// What `SNICallback` answered for this connection; `None` leaves the
     /// server's own context in charge.
     pub fn answer(&self, chosen: Option<Selected>) {
-        let _ = self.answer.set(chosen.and_then(|it| it.0));
+        let chosen = chosen.and_then(|it| it.0);
+        if chosen.is_some() {
+            // The later choice counts, as in Node.
+            *self.key_cert.lock().unwrap() = None;
+        }
+        let _ = self.answer.set(chosen);
     }
 
     pub fn server(&self) -> Arc<ServerTls> {
