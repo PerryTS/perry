@@ -308,6 +308,8 @@ pub(crate) fn asserts_of(f: &perry_hir::Function) -> Option<(&[perry_hir::Param]
     (!guards.is_empty()).then_some((f.params.as_slice(), guards))
 }
 
+type DiffGuard = (u32, Bound, u32, usize);
+
 /// Rule ALIAS-GUARD: the `(v, x)` pairs of the statements `let v = x` (`x`
 /// a local) in the run right before the early-exit guard `ss[i]` of such
 /// lets and early-exit guards (no `else`) whose tests write nothing; empty
@@ -356,7 +358,7 @@ pub(crate) fn guard_aliases(
     i: usize,
     own: &dyn Fn(u32) -> bool,
     run_sabotage: bool,
-) -> (Vec<(u32, u32)>, Vec<(u32, Bound, u32, usize)>) {
+) -> (Vec<(u32, u32)>, Vec<DiffGuard>) {
     let writes = |c: &Expr| {
         expr_has(c, &mut |x| {
             written_local(x).is_some() || matches!(x, Expr::Closure { .. })

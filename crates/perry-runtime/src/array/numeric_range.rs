@@ -157,7 +157,7 @@ static KEEP_ARRAY_NUMERIC_RANGE_ADD_LEN: extern "C" fn(f64, f64, f64) -> i64 =
 /// the same constant, so there is no per-slot failure mode once the receiver
 /// qualifies.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_array_fill_range_strided_tagged(
+pub(crate) unsafe extern "C" fn js_array_fill_range_strided_tagged(
     receiver: f64,
     start: f64,
     end: f64,

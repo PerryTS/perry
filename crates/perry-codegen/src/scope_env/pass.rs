@@ -51,6 +51,8 @@ pub fn group_scope_boxes(hir: &mut HirModule) {
     rewrite_module(hir, &mut edits, &grouped);
 }
 
+type GroupMember = (u32, u32, usize, usize);
+
 fn plan_body(
     params: &[Param],
     stmts: &[Stmt],
@@ -73,7 +75,7 @@ fn plan_body(
     let facts = analysis::analyze_body(stmts, &declared);
     let seeds = !super::seed_params(params, stmts, module_boxed, counts).is_empty();
     // One activation record per statement list and initialization kind.
-    let mut groups: BTreeMap<(u32, bool), Vec<(u32, u32, usize, usize)>> = BTreeMap::new();
+    let mut groups: BTreeMap<(u32, bool), Vec<GroupMember>> = BTreeMap::new();
     let mut ids: Vec<u32> = declared.iter().copied().collect();
     ids.sort_unstable();
     for id in ids {

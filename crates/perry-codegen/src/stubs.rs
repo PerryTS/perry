@@ -420,11 +420,13 @@ fn static_shape_seed_ll_impl(
         &plan,
         allow_constfn,
         triple,
-        true,
-        None,
-        &[],
-        None,
-        None,
+        SeedImage {
+            permanent_image: true,
+            layouts: None,
+            desc_rows: &[],
+            seed_image: None,
+            row_colours: None,
+        },
     )
 }
 
@@ -581,6 +583,9 @@ fn seed_keys_index_listed(names: &[&[u8]]) -> bool {
     index
 }
 
+/// Flags, enumeration bits, facts key, and the colour and store masks of a row.
+pub(crate) type DescRecord = (u32, u32, u64, [u64; 2], [u64; 2]);
+
 /// R-STATIC-BAND S4.4 (R-RECORD-IMAGE): a descriptor row's finished record
 /// facts, by the runtime's own rules, for its list born as band node `node`:
 /// `(flags, enum_bits, facts key, colour mask, colour store mask)` of
@@ -598,7 +603,7 @@ pub(crate) fn desc_row_record(
     row: &crate::layout_ordinals::DescBandRow,
     node: u32,
     row_colours: RowColours,
-) -> Option<(u32, u32, u64, [u64; 2], [u64; 2])> {
+) -> Option<DescRecord> {
     use perry_abi::facts;
     let names: Vec<Vec<u8>> = row
         .keys
@@ -730,7 +735,7 @@ struct DescBandEmit {
     node: u32,
     first: u32,
     end: u32,
-    record: Option<(u32, u32, u64, [u64; 2], [u64; 2])>,
+    record: Option<DescRecord>,
     class_proto: u32,
     /// R-ROW-IMAGE (desc rows): the row's whole record
     /// ([`desc_image_record`]); `None` on a 32-bit target or a row without
@@ -744,7 +749,7 @@ struct DescBandEmit {
 fn desc_image_record(
     row: &crate::layout_ordinals::DescBandRow,
     node: u32,
-    record: (u32, u32, u64, [u64; 2], [u64; 2]),
+    record: DescRecord,
 ) -> ImageRecord {
     let (flags, enum_bits, _, colour, store) = record;
     let mapped = row
@@ -781,6 +786,15 @@ fn desc_image_record(
     })
 }
 
+/// The records and descriptors of the band.
+#[derive(Clone, Copy)]
+struct StaticBandRows<'a> {
+    records: &'a [(u32, u64, u32)],
+    seeds: usize,
+    desc_nodes: u32,
+    desc_rows: &'a [DescBandEmit],
+}
+
 /// R-STATIC-BAND S1: the program's static band: the seed image's trie as
 /// the runtime stores it (`perry_abi::PerryBandNodeV1` rows, root first,
 /// image ordinal `i` as node `i + 1`, bucket links as birth chains them) and
@@ -798,10 +812,12 @@ fn emit_static_band(
     llmod: &mut LlModule,
     rows: &[(u32, u32, u64, String)],
     published: &[Option<(bool, String)>],
-    records: &[(u32, u64, u32)],
-    seeds: usize,
-    desc_nodes: u32,
-    desc_rows: &[DescBandEmit],
+    StaticBandRows {
+        records,
+        seeds,
+        desc_nodes,
+        desc_rows,
+    }: StaticBandRows<'_>,
     complete: bool,
     family_nodes: Option<[u32; 2]>,
     image_rows: Option<&ImageRows>,
@@ -1240,16 +1256,27 @@ fn image_rows_header(llmod: &mut LlModule, image_rows: Option<&ImageRows>) -> St
     )
 }
 
+/// The layouts and rows of the image.
+pub struct SeedImage<'a> {
+    pub permanent_image: bool,
+    pub layouts: Option<&'a crate::layout_families::ProgramLayouts>,
+    pub desc_rows: &'a [crate::layout_ordinals::DescBandRow],
+    pub seed_image: Option<bool>,
+    pub row_colours: RowColours<'a>,
+}
+
 pub fn static_shape_seed_ll_with_plan(
     seeds: &[(u32, crate::BirthShape)],
     plan: &crate::ProgramLayoutOrdinals,
     allow_constfn: bool,
     triple: Option<&str>,
-    permanent_image: bool,
-    layouts: Option<&crate::layout_families::ProgramLayouts>,
-    desc_rows: &[crate::layout_ordinals::DescBandRow],
-    seed_image: Option<bool>,
-    row_colours: RowColours,
+    SeedImage {
+        permanent_image,
+        layouts,
+        desc_rows,
+        seed_image,
+        row_colours,
+    }: SeedImage<'_>,
 ) -> String {
     assert!(
         allow_constfn || seeds.iter().all(|(_, shape)| shape.constfn.is_empty()),
@@ -1832,10 +1859,12 @@ pub fn static_shape_seed_ll_with_plan(
                 &mut llmod,
                 &band_rows,
                 &band_published,
-                &band_records,
-                entries.len(),
-                (band_rows.len() - image_nodes) as u32,
-                &desc_band,
+                StaticBandRows {
+                    records: &band_records,
+                    seeds: entries.len(),
+                    desc_nodes: (band_rows.len() - image_nodes) as u32,
+                    desc_rows: &desc_band,
+                },
                 complete,
                 family_nodes,
                 image_rows_of(&image_rows, entries.len(), &triple).as_ref(),
@@ -1905,16 +1934,27 @@ pub fn generate_static_shape_seed_object(
     )
 }
 
+/// `SeedImage` of a program that has layouts.
+pub struct SeedObject<'a> {
+    pub permanent_image: bool,
+    pub layouts: &'a crate::layout_families::ProgramLayouts,
+    pub desc_rows: &'a [crate::layout_ordinals::DescBandRow],
+    pub seed_image: Option<bool>,
+    pub row_colours: RowColours<'a>,
+}
+
 /// Driver entry: the seed unit consumes the exact plan shared by every package.
 pub fn generate_static_shape_seed_object_with_plan(
     seeds: &[(u32, crate::BirthShape)],
     plan: &crate::ProgramLayoutOrdinals,
     target: Option<&str>,
-    permanent_image: bool,
-    layouts: &crate::layout_families::ProgramLayouts,
-    desc_rows: &[crate::layout_ordinals::DescBandRow],
-    seed_image: Option<bool>,
-    row_colours: RowColours,
+    SeedObject {
+        permanent_image,
+        layouts,
+        desc_rows,
+        seed_image,
+        row_colours,
+    }: SeedObject<'_>,
 ) -> Result<Vec<u8>> {
     let triple = target.and_then(crate::resolve_target_triple);
     compile_ll_to_object(
@@ -1923,11 +1963,13 @@ pub fn generate_static_shape_seed_object_with_plan(
             plan,
             true,
             triple.as_deref(),
-            permanent_image,
-            Some(layouts),
-            desc_rows,
-            seed_image,
-            row_colours,
+            SeedImage {
+                permanent_image,
+                layouts: Some(layouts),
+                desc_rows,
+                seed_image,
+                row_colours,
+            },
         ),
         triple.as_deref(),
     )

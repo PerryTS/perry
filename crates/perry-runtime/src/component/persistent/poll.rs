@@ -700,11 +700,9 @@ pub(super) fn drive(component: f64, id: u64) -> f64 {
         }
         records::get(origin_row(component.get_nanbox_f64(), id), records::RESULT)
     });
-    result.set_nanbox_f64(if outcome.is_err() {
-        first_error(component.get_nanbox_f64(), id)
-            .unwrap_or_else(|| (outcome.unwrap_err()).value())
-    } else {
-        outcome.unwrap()
+    result.set_nanbox_f64(match outcome {
+        Err(error) => first_error(component.get_nanbox_f64(), id).unwrap_or_else(|| error.value()),
+        Ok(value) => value,
     });
     unsafe {
         (*state(component.get_nanbox_f64()))

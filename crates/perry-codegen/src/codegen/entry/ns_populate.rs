@@ -6,6 +6,10 @@
 //! calls this instead of `<prefix>__init`, and an import cycle that reads the
 //! namespace before the module's body ran gets the namespace, not the body.
 //! The init tail calls it too, and the guard makes the second call a no-op.
+//!
+//! The target of an `import()` builds its namespace before its dependencies and
+//! its body evaluate (`before_evaluation`): the call may run in either, where
+//! `<prefix>__init` returns at once and the namespace is read next.
 
 use super::*;
 
@@ -22,11 +26,37 @@ pub(super) fn standalone(hir: &HirModule, cross_module: &CrossModuleCtx) -> bool
         && (!cross_module.namespace_entries.is_empty() || cross_module.is_dynamic_import_target)
 }
 
+/// Whether the namespace is built ahead of the module's evaluation. A
+/// top-level-await program settles `import()` through the async record, after
+/// the evaluation.
+pub(super) fn before_evaluation(cross_module: &CrossModuleCtx) -> bool {
+    cross_module.is_import_call_target
+        && !cross_module.program_has_tla
+        && !cross_module.namespace_adopts_cjs_exports
+}
+
+/// The function that builds the namespace once, when the module has one. A
+/// module evaluated on demand keeps `__ns_populate` for the read that
+/// evaluates it and builds in a function of its own.
+pub(super) fn builder(
+    hir: &HirModule,
+    cross_module: &CrossModuleCtx,
+    prefix: &str,
+) -> Option<String> {
+    if standalone(hir, cross_module) {
+        Some(format!("{prefix}__ns_populate"))
+    } else if before_evaluation(cross_module) {
+        Some(format!("{prefix}__ns_build"))
+    } else {
+        None
+    }
+}
+
 fn guard_global(prefix: &str) -> String {
     format!("__perry_ns_built_{prefix}")
 }
 
-/// The once-flag of a standalone populate, per agent as the namespace is.
+/// The once-flag of a `builder`, per agent as the namespace is.
 pub(super) fn declare_guard(llmod: &mut LlModule, prefix: &str) {
     let guard = guard_global(prefix);
     if llmod.slots_per_agent() {
@@ -36,7 +66,8 @@ pub(super) fn declare_guard(llmod: &mut LlModule, prefix: &str) {
     }
 }
 
-/// Defines `<prefix>__ns_populate` beside the init body `ctx` lowers.
+/// Defines `<prefix>__ns_populate`, and the `builder` when it is another
+/// function, beside the init body `ctx` lowers.
 pub(super) fn define(
     ctx: &mut FnCtx<'_>,
     hir: &HirModule,
@@ -45,15 +76,17 @@ pub(super) fn define(
     prefix: &str,
     permanent_image: bool,
 ) {
-    let name = format!("{prefix}__ns_populate");
-    let mut f = ctx.func.sibling(&name, VOID);
     if !standalone(hir, cross_module) {
+        let mut f = ctx.func.sibling(format!("{prefix}__ns_populate"), VOID);
         let b = f.create_block("entry");
         b.call_void(&format!("{prefix}__init"), &[]);
         b.ret_void();
         ctx.pending_helpers.push(f);
-        return;
     }
+    let Some(name) = builder(hir, cross_module, prefix) else {
+        return;
+    };
+    let mut f = ctx.func.sibling(&name, VOID);
     let guard = format!("@{}", guard_global(prefix));
     f.create_block("entry");
     f.create_block("build");

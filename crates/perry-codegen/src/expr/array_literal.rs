@@ -11,6 +11,7 @@
 //! then re-reads them below the collecting slow arm. It owns release across
 //! outlined, inline and large-array exits, including lowering errors.
 
+use crate::expr::write_barrier::SlotUpkeep;
 use anyhow::Result;
 use perry_hir::Expr;
 
@@ -430,12 +431,14 @@ pub(crate) fn emit_array_birth<'f>(
                         blk,
                         &elem_ptr,
                         v,
-                        &user_ptr_as_i64,
-                        &slot_index,
-                        layout_notes_needed[i],
-                        &user_ptr_as_i64,
-                        "0",
-                        false,
+                        SlotUpkeep {
+                            layout_parent_bits: &user_ptr_as_i64,
+                            slot_index: &slot_index,
+                            layout_note_needed: layout_notes_needed[i],
+                            barrier_parent_bits: &user_ptr_as_i64,
+                            slot_addr: "0",
+                            write_barrier_needed: false,
+                        },
                     );
                 }
                 blk.br(&done_label);
@@ -487,12 +490,14 @@ pub(crate) fn emit_array_birth<'f>(
                 blk,
                 &elem_ptr,
                 v,
-                &user_ptr_as_i64,
-                &slot_index,
-                layout_notes_needed[i],
-                &user_ptr_as_i64,
-                "0",
-                false,
+                SlotUpkeep {
+                    layout_parent_bits: &user_ptr_as_i64,
+                    slot_index: &slot_index,
+                    layout_note_needed: layout_notes_needed[i],
+                    barrier_parent_bits: &user_ptr_as_i64,
+                    slot_addr: "0",
+                    write_barrier_needed: false,
+                },
             );
         }
 
@@ -522,12 +527,14 @@ pub(crate) fn emit_array_birth<'f>(
             ctx.block(),
             &elem_ptr,
             v,
-            &arr,
-            &slot_index,
-            layout_notes_needed[i],
-            &arr,
-            &elem_addr,
-            layout_notes_needed[i],
+            SlotUpkeep {
+                layout_parent_bits: &arr,
+                slot_index: &slot_index,
+                layout_note_needed: layout_notes_needed[i],
+                barrier_parent_bits: &arr,
+                slot_addr: &elem_addr,
+                write_barrier_needed: layout_notes_needed[i],
+            },
         );
     }
 
@@ -655,17 +662,10 @@ fn try_lower_const_array_descriptor(ctx: &mut FnCtx<'_>, elements: &[Expr]) -> O
     }
 
     // Emit the blob as a module-private rodata constant (mirrors
-    // `expr/strings.rs::emit_string_literal_global`; `ic_site_counter` is the
-    // module-wide site identity so re-emitted bodies don't collide).
-    let idx = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
-    let func_part: String = ctx
-        .func
-        .name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    let global_name = format!("perry_const_arr_{}_{}", func_part, idx);
+    // `expr/strings.rs::emit_string_literal_global`; named by its
+    // site, `FnCtx::site_global`).
+    let idx = ctx.next_site();
+    let global_name = ctx.site_global("perry_const_arr_", idx);
     let mut lit = String::with_capacity(blob.len() + 4);
     lit.push('c');
     lit.push('"');

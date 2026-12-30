@@ -6,15 +6,20 @@
 #   scripts/dev_build.sh test perry-ext-http [filter]   # one crate's unit tests
 #   scripts/dev_build.sh instr                    # the instrumented runtime and stdlib archives
 #   scripts/dev_build.sh clone <built worktree>   # first, in a new worktree: start from its target
-#   scripts/dev_build.sh clean                    # build, then delete what that build does not use
+#   scripts/dev_build.sh clean                    # at every pause: build, then delete the rest
 #
 # Every build first deletes what the last three builds did not use
 # (scripts/build/dev_prune.py).
 #
+# Start a new worktree with `clone`, and run `clean` whenever you stop editing.
+# `clean` also deletes the incremental cache, more than half of a built worktree:
+# a clone builds as fast as any other way, and the next edit of a crate is slow once.
+# It deletes nothing while another build runs or a program from the worktree is open.
+#
 # Everything goes to target/perry-dev. The archives bundle perry-ext-http, -net,
 # -ws, -zlib and -bcrypt, so those need no `-p` and no `--features`.
 #
-# `--no-incremental` before the command saves the 30 GB of the incremental cache,
+# `--no-incremental` before the command builds without the incremental cache,
 # for a worktree that builds a tree once. The worktree remembers it; only `clean`
 # changes it in a built one, and `--incremental` is the way back.
 set -euo pipefail

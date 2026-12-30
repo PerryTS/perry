@@ -22,6 +22,7 @@
 //! for the caller's ordinary [[Get]] from that holder.
 
 use super::*;
+use crate::object::class_registry::dispatch::MethodParams;
 use crate::object::native_get::NamedRead;
 
 /// The name being called, with what its call site already proved about it.
@@ -1029,9 +1030,11 @@ pub(crate) unsafe fn call_non_property_member(
         receiver,
         args_ptr,
         args_len,
-        param_count,
-        has_synthetic_arguments,
-        has_rest,
+        MethodParams {
+            param_count,
+            has_synthetic_arguments,
+            has_rest,
+        },
         None,
     ))
 }

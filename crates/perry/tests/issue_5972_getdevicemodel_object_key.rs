@@ -79,6 +79,7 @@ fn get_device_model_is_a_string_usable_as_object_key() {
     let dir = tempfile::tempdir().expect("tempdir");
     let stdout = compile_and_run(
         dir.path(),
+        &[],
         r#"
 import { getDeviceModel } from "perry/system";
 
@@ -126,6 +127,7 @@ fn numeric_and_nan_object_keys_do_not_crash() {
     let dir = tempfile::tempdir().expect("tempdir");
     let stdout = compile_and_run(
         dir.path(),
+        &[],
         r#"
 const obj: any = { "1": "one", "NaN": "not-a-number" };
 

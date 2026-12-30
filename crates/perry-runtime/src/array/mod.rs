@@ -1,7 +1,8 @@
 //! Array representation for Perry — split into topical sub-modules.
 mod alloc;
 mod append;
-pub use append::js_array_append_set;
+#[cfg(test)]
+pub(crate) use append::js_array_append_set;
 pub(crate) use append::{try_append, try_fill_hole};
 #[cfg(test)]
 mod append_tests;
@@ -306,12 +307,12 @@ pub use self::iter_methods::{
     js_array_forEach, js_array_map, js_array_map_discard, js_array_reduce, js_array_some,
     js_array_to_locale_string, js_validate_array_callback, js_validate_array_map_callback,
 };
+pub(crate) use self::iter_object::dispatch_array_iterator_method;
 pub(crate) use self::iter_object::dispatch_array_iterator_method_builtin;
 pub(crate) use self::iter_object::typed_view_iter;
 pub use self::iter_object::{
     ARRAY_ITERATOR_CLASS_ID, arguments_values_iter, array_entries_iter, array_keys_iter,
-    array_values_iter, dispatch_array_iterator_method, js_array_entries_iter_obj,
-    js_array_keys_iter_obj, js_array_values_iter_obj,
+    array_values_iter, js_array_entries_iter_obj, js_array_keys_iter_obj, js_array_values_iter_obj,
 };
 pub(crate) use self::iterator::iter_bt_dump;
 pub(crate) use self::iterator::{
@@ -328,9 +329,7 @@ pub use self::join::{js_array_join, js_array_join_value};
 /// The element kind a realm array birth declares.
 pub use perry_abi::realm_header::ArrayElements;
 
-pub use self::numeric_range::{
-    js_array_fill_range_strided_tagged, js_array_numeric_range_add, js_array_numeric_range_add_len,
-};
+pub use self::numeric_range::{js_array_numeric_range_add, js_array_numeric_range_add_len};
 #[cfg(test)]
 pub(crate) use self::prototype_addr::birth_writes_thread_entries;
 pub use self::prototype_addr::scan_prototype_addr_cache_roots_mut;

@@ -56,8 +56,10 @@ fn proven_super_method_call_is_a_direct_call() {
 
 #[test]
 fn a_dynamic_write_guards_the_super_call_by_the_holder_bits() {
-    let mut census = perry_hir::ProtoCensus::default();
-    census.dynamic_write = true;
+    let census = perry_hir::ProtoCensus {
+        dynamic_write: true,
+        ..Default::default()
+    };
     let ir = crate::proto_constants::with_test_census(census, || emit(SOURCE));
     let bodies = child_bodies(&ir);
     assert!(!bodies.is_empty(), "no Child.m body in\n{ir}");

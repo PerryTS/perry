@@ -16,6 +16,7 @@ fn type_erased_searchparams_methods_dispatch() {
     let dir = tempfile::tempdir().expect("tempdir");
     let stdout = compile_and_run(
         dir.path(),
+        &[],
         r#"
 const u = new URL("https://x.com/p");
 const o: any = [u.searchParams][0]; // launder the static type
@@ -32,10 +33,17 @@ console.log("SIZE", o.size);
 o.delete("b");
 console.log("AFTER", u.toString());
 
-// Property-read-then-call (non-fused) must work too.
+// Property-read-then-call (non-fused) must work too, on the receiver the
+// call names: the method is not bound to the object it was read from.
 const m: any = o.append;
-m("c", "3");
-console.log("BOUND", o.has("c"));
+m.call(o, "c", "3");
+console.log("CALLED", o.has("c"));
+try {
+  m("d", "4");
+  console.log("UNBOUND returned", o.has("d"));
+} catch (e: any) {
+  console.log("UNBOUND", e.name, e.code, o.has("d"));
+}
 "#,
     );
     assert!(stdout.contains("T function"), "typeof: {stdout}");
@@ -47,5 +55,9 @@ console.log("BOUND", o.has("c"));
         stdout.contains("AFTER https://x.com/p?a=2"),
         "delete/owner-sync: {stdout}"
     );
-    assert!(stdout.contains("BOUND true"), "bound method: {stdout}");
+    assert!(stdout.contains("CALLED true"), "method.call: {stdout}");
+    assert!(
+        stdout.contains("UNBOUND TypeError ERR_INVALID_THIS false"),
+        "a method without its receiver throws, as in Node: {stdout}"
+    );
 }

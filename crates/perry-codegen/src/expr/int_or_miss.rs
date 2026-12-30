@@ -297,10 +297,8 @@ impl Walk {
                 }
             }
             Stmt::Expr(e) | Stmt::Throw(e) => self.expr(e, false),
-            Stmt::Return(e, _) => {
-                if let Some(e) = e {
-                    self.expr(e, false);
-                }
+            Stmt::Return(Some(e), _) => {
+                self.expr(e, false);
             }
             Stmt::If {
                 condition,

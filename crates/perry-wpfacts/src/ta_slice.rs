@@ -229,6 +229,8 @@ fn own_constructor(m: &Model, rtm: TmplId) -> bool {
         })
 }
 
+type KindOf<'a> = &'a dyn Fn(&HashMap<TmplId, u8>, TmplId) -> Option<u8>;
+
 /// The kinds of the slice templates whose result is an owner, and one dump
 /// line per slice template. `kind_of(tm)`: the element kind of a receiver
 /// template (a typed-array birth of a known kind, `Model::ta_elem` or
@@ -237,7 +239,7 @@ fn own_constructor(m: &Model, rtm: TmplId) -> bool {
 /// result is a fresh copy, only its kind comes from the receiver.
 pub(crate) fn kinds(
     m: &Model,
-    kind_of: &dyn Fn(&HashMap<TmplId, u8>, TmplId) -> Option<u8>,
+    kind_of: KindOf<'_>,
     probe: Option<&mut Vec<String>>,
 ) -> HashMap<TmplId, u8> {
     let mut out: HashMap<TmplId, u8> = HashMap::new();

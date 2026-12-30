@@ -12,6 +12,7 @@
 //! tag keeps them off the heap edge.
 
 use super::*;
+use crate::derive::site::judge::JudgedRead;
 
 /// Is the Map arm of call site `s` proven over the receiver tokens `toks`
 /// (a set no source left a value out of)?
@@ -37,7 +38,19 @@ pub(super) fn map_arm(
         }
     }
     !maps.is_empty()
-        && judge(m, by_id, runtime, s, key, &maps, 0, top_recv).2 == Verdict::NativeMember
+        && judge(
+            m,
+            by_id,
+            runtime,
+            JudgedRead {
+                s,
+                key,
+                toks: &maps,
+                prim: 0,
+                top_recv,
+            },
+        )
+        .2 == Verdict::NativeMember
 }
 
 /// Are the instances of class template `tm` ordinary cells: no class on its

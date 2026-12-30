@@ -140,12 +140,12 @@ unsafe fn parse_template_value(value: JSValue) -> Option<ParseTemplateValue> {
         return None;
     }
     let mut values = [JSValue::undefined(); PARSE_OBJECT_TEMPLATE_MAX_ARRAY];
-    for index in 0..(*array).length as usize {
+    for (index, value) in values.iter_mut().enumerate().take((*array).length as usize) {
         let element = crate::array::js_array_get(array, index as u32);
         if element.is_pointer() {
             return None;
         }
-        values[index] = element;
+        *value = element;
     }
     Some(ParseTemplateValue::Array {
         values,

@@ -576,7 +576,7 @@ fn r_top_holds_every_runtime_date_birth_is_declared() {
         Reader,
         Entries(&'static [&'static str]),
         /// The read value can hold no Date: why.
-        NoDate(#[allow(dead_code)] &'static str),
+        NoDate(&'static str),
     }
     const READERS: &[&str] = &[
         "deserialize_nanbox_on_current_thread",
@@ -806,7 +806,8 @@ fn r_top_holds_every_runtime_date_birth_is_declared() {
     };
     for (file, by) in declared {
         match by {
-            By::Date | By::Reader | By::NoDate(_) => {}
+            By::Date | By::Reader => {}
+            By::NoDate(why) => assert!(!why.is_empty(), "{file}: say why"),
             By::Entries(es) => {
                 for e in *es {
                     assert!(

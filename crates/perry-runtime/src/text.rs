@@ -928,9 +928,9 @@ fn decode_bytes(
                 DecoderEncoding::Utf16Be => u16::from_be_bytes,
                 _ => u16::from_le_bytes,
             };
-            let pairs = bytes.chunks_exact(2);
-            let odd_byte = !pairs.remainder().is_empty();
-            let mut units: Vec<u16> = pairs.map(|p| to_unit([p[0], p[1]])).collect();
+            let (pairs, rest) = bytes.as_chunks::<2>();
+            let odd_byte = !rest.is_empty();
+            let mut units: Vec<u16> = pairs.iter().map(|&pair| to_unit(pair)).collect();
             let s = match String::from_utf16(&units) {
                 Ok(s) if !odd_byte => s,
                 _ if fatal => return Err(DecodeFailure::Malformed),

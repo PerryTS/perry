@@ -2,6 +2,8 @@
 //! `codegen/mod.rs`). Behavior is unchanged — this only contains
 //! `compile_function`.
 
+use crate::codegen::param_registers::{boxed_params, param_register};
+use crate::collectors::hir_facts::TypeFactInputs;
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result, anyhow};
@@ -43,11 +45,7 @@ fn emit_public_arena_threaded_wrapper(
     public_name: &str,
     body_name: &str,
 ) {
-    let params: Vec<(LlvmType, String)> = f
-        .params
-        .iter()
-        .map(|p| (DOUBLE, format!("%arg{}", p.id)))
-        .collect();
+    let params: Vec<(LlvmType, String)> = boxed_params(f.params.len()).collect();
     let mut call_args: Vec<(LlvmType, String)> = params.clone();
     let direct_tls = crate::expr::agent_ptr::executable_tls(&llmod.target_triple);
     let wrapper = llmod.define_function(public_name, DOUBLE, params);
@@ -87,11 +85,10 @@ pub(super) fn compile_typed_f64_function(
     let llvm_name = typed_f64_function_name(&generic_name);
     let param_reps = typed_param_reps_for_params(&f.params)
         .ok_or_else(|| anyhow!("typed-f64 function '{}' has unsupported parameter", f.name))?;
-    let params: Vec<(LlvmType, String)> = f
-        .params
+    let params: Vec<(LlvmType, String)> = param_reps
         .iter()
-        .zip(param_reps.iter())
-        .map(|(p, rep)| (rep.llvm_ty(), format!("%arg{}", p.id)))
+        .enumerate()
+        .map(|(i, rep)| (rep.llvm_ty(), param_register(i)))
         .collect();
     let lf = llmod.define_function(&llvm_name, DOUBLE, params);
     lf.linkage = "internal".to_string();
@@ -123,11 +120,10 @@ pub(super) fn compile_typed_i32_function(
     let llvm_name = typed_i32_function_name(&generic_name);
     let param_reps = typed_param_reps_for_params(&f.params)
         .ok_or_else(|| anyhow!("typed-i32 function '{}' has unsupported parameter", f.name))?;
-    let params: Vec<(LlvmType, String)> = f
-        .params
+    let params: Vec<(LlvmType, String)> = param_reps
         .iter()
-        .zip(param_reps.iter())
-        .map(|(p, rep)| (rep.llvm_ty(), format!("%arg{}", p.id)))
+        .enumerate()
+        .map(|(i, rep)| (rep.llvm_ty(), param_register(i)))
         .collect();
     let lf = llmod.define_function(&llvm_name, I32, params);
     lf.linkage = "internal".to_string();
@@ -160,11 +156,10 @@ pub(super) fn compile_typed_i1_function(
     let llvm_name = typed_i1_function_name(&generic_name);
     let param_reps = typed_param_reps_for_params(&f.params)
         .ok_or_else(|| anyhow!("typed-i1 function '{}' has unsupported parameter", f.name))?;
-    let params: Vec<(LlvmType, String)> = f
-        .params
+    let params: Vec<(LlvmType, String)> = param_reps
         .iter()
-        .zip(param_reps.iter())
-        .map(|(p, rep)| (rep.llvm_ty(), format!("%arg{}", p.id)))
+        .enumerate()
+        .map(|(i, rep)| (rep.llvm_ty(), param_register(i)))
         .collect();
     let lf = llmod.define_function(&llvm_name, I1, params);
     lf.linkage = "internal".to_string();
@@ -200,11 +195,10 @@ pub(super) fn compile_typed_string_function(
             f.name
         )
     })?;
-    let params: Vec<(LlvmType, String)> = f
-        .params
+    let params: Vec<(LlvmType, String)> = param_reps
         .iter()
-        .zip(param_reps.iter())
-        .map(|(p, rep)| (rep.llvm_ty(), format!("%arg{}", p.id)))
+        .enumerate()
+        .map(|(i, rep)| (rep.llvm_ty(), param_register(i)))
         .collect();
     let lf = llmod.define_function(&llvm_name, I64, params);
     lf.linkage = "internal".to_string();
@@ -311,12 +305,8 @@ fn emit_public_typed_function_trampoline(
         TypedFunctionTrampolineKind::StringRef => typed_param_reps_for_params(&f.params)
             .unwrap_or_else(|| vec![TypedParamRep::StringRef; f.params.len()]),
     };
-    let params: Vec<(LlvmType, String)> = f
-        .params
-        .iter()
-        .map(|p| (DOUBLE, format!("%arg{}", p.id)))
-        .collect();
-    let arg_names: Vec<String> = f.params.iter().map(|p| format!("%arg{}", p.id)).collect();
+    let params: Vec<(LlvmType, String)> = boxed_params(f.params.len()).collect();
+    let arg_names: Vec<String> = (0..f.params.len()).map(param_register).collect();
     let wf = llmod.define_function(public_name, DOUBLE, params);
     let _ = wf.create_block("entry");
 
@@ -347,18 +337,6 @@ fn emit_public_typed_function_trampoline(
     );
 }
 
-/// Upper 32 bits of this module's typed-feedback site ids (see
-/// `FnCtx::typed_feedback_site_id`), which differ between two otherwise
-/// identical bodies only by their local site counter.
-fn spec_site_hash(module_prefix: &str) -> u64 {
-    let mut h = 0x811c9dc5u32;
-    for b in module_prefix.bytes() {
-        h ^= b as u32;
-        h = h.wrapping_mul(0x0100_0193);
-    }
-    (h & 0x7fff_ffff) as u64
-}
-
 /// Whether a declaration-guarded clone lowered to the same code as the generic
 /// body, i.e. no parameter proof its public guard establishes was consumed.
 ///
@@ -374,7 +352,7 @@ fn spec_clone_consumes_no_proof(
     public_name: &str,
     generic_name: &str,
     plan: &SpecFnPlan,
-    site_hash: &u64,
+    module_prefix: &str,
 ) -> bool {
     if !plan
         .reps
@@ -390,8 +368,8 @@ fn spec_clone_consumes_no_proof(
     ) else {
         return false;
     };
-    let spec_ir = normalize_clone_ir(&spec.to_ir(), *site_hash);
-    let generic_ir = normalize_clone_ir(&generic.to_ir(), *site_hash);
+    let spec_ir = normalize_clone_ir(module_prefix, spec);
+    let generic_ir = normalize_clone_ir(module_prefix, generic);
     spec_ir == generic_ir
 }
 
@@ -412,7 +390,9 @@ const PER_SITE_GLOBAL_PREFIXES: &[&str] = &[
 /// header line, rename per-site globals and feedback site ids by first
 /// appearance. Every other token — callees, module globals, constants, block
 /// labels — must match exactly.
-fn normalize_clone_ir(ir: &str, site_hash: u64) -> String {
+fn normalize_clone_ir(module_prefix: &str, function: &crate::function::LlFunction) -> String {
+    let ir = function.to_ir();
+    let sites: HashSet<u64> = crate::expr::site_operands(module_prefix, function).collect();
     let mut out = String::with_capacity(ir.len());
     let mut names: HashMap<String, usize> = HashMap::new();
     for line in ir.lines().skip(1) {
@@ -438,8 +418,7 @@ fn normalize_clone_ir(ir: &str, site_hash: u64) -> String {
         }
         out.push('\n');
     }
-    // Site ids are the only integer literals carrying this module's hash in
-    // their upper 32 bits.
+    // A site id is a hash of the copy's symbol and the site's ordinal.
     let mut site_ids: HashMap<u64, usize> = HashMap::new();
     let mut normalized = String::with_capacity(out.len());
     let bytes = out.as_bytes();
@@ -455,7 +434,7 @@ fn normalize_clone_ir(ir: &str, site_hash: u64) -> String {
             }
             let digits = &out[i..j];
             match digits.parse::<u64>() {
-                Ok(value) if site_hash != 0 && value >> 32 == site_hash => {
+                Ok(value) if sites.contains(&value) => {
                     let fresh = site_ids.len();
                     let id = *site_ids.entry(value).or_insert(fresh);
                     normalized.push_str(&format!("SITE{id}"));
@@ -479,18 +458,10 @@ fn emit_public_forwarder(
     public_name: &str,
     generic_body_name: &str,
 ) {
-    let params: Vec<(LlvmType, String)> = f
-        .params
-        .iter()
-        .map(|p| (DOUBLE, format!("%arg{}", p.id)))
-        .collect();
+    let params: Vec<(LlvmType, String)> = boxed_params(f.params.len()).collect();
     let wf = llmod.define_function(public_name, DOUBLE, params);
     let _ = wf.create_block("entry");
-    let args: Vec<(LlvmType, String)> = f
-        .params
-        .iter()
-        .map(|p| (DOUBLE, format!("%arg{}", p.id)))
-        .collect();
+    let args: Vec<(LlvmType, String)> = boxed_params(f.params.len()).collect();
     let call_args: Vec<(LlvmType, &str)> = args.iter().map(|(ty, a)| (*ty, a.as_str())).collect();
     let blk = wf.block_mut(0).unwrap();
     let value = blk.call(DOUBLE, generic_body_name, &call_args);
@@ -508,12 +479,8 @@ fn emit_public_spec_function_trampoline(
     generic_body_name: &str,
     plan: &SpecFnPlan,
 ) {
-    let params: Vec<(LlvmType, String)> = f
-        .params
-        .iter()
-        .map(|p| (DOUBLE, format!("%arg{}", p.id)))
-        .collect();
-    let arg_names: Vec<String> = f.params.iter().map(|p| format!("%arg{}", p.id)).collect();
+    let params: Vec<(LlvmType, String)> = boxed_params(f.params.len()).collect();
+    let arg_names: Vec<String> = (0..f.params.len()).map(param_register).collect();
     let spec_name = spec_function_name(public_name, &plan.reps);
     // A small specialized clone flattens into its callers before statepoint
     // rewriting, guard included, the way a method's guarded trampoline does
@@ -649,25 +616,46 @@ fn emit_public_spec_function_trampoline(
     );
 }
 
+/// The module tables a function body reads.
+pub(crate) struct FnTables<'a> {
+    pub(crate) func_names: &'a HashMap<u32, String>,
+    pub(crate) strings: &'a mut StringPool,
+    pub(crate) classes: &'a HashMap<String, &'a perry_hir::Class>,
+    pub(crate) methods: &'a HashMap<(String, String), String>,
+    pub(crate) module_globals: &'a HashMap<u32, String>,
+    pub(crate) module_global_types: &'a HashMap<u32, perry_hir::types::Type>,
+    pub(crate) import_function_prefixes: &'a HashMap<String, String>,
+    pub(crate) enums: &'a crate::EnumTable,
+    pub(crate) static_field_globals: &'a HashMap<(String, String), String>,
+    pub(crate) class_ids: &'a HashMap<String, u32>,
+    pub(crate) func_signatures: &'a HashMap<u32, (usize, bool, bool)>,
+    pub(crate) func_synthetic_arguments: &'a std::collections::HashSet<u32>,
+    pub(crate) module_boxed_vars: &'a std::collections::HashSet<u32>,
+    pub(crate) closure_rest_params: &'a HashMap<u32, usize>,
+    pub(crate) cross_module: &'a CrossModuleCtx<'a>,
+}
+
 /// Compile a single user function into the module.
 pub(super) fn compile_function(
     llmod: &mut LlModule,
     f: &Function,
-    func_names: &HashMap<u32, String>,
-    strings: &mut StringPool,
-    classes: &HashMap<String, &perry_hir::Class>,
-    methods: &HashMap<(String, String), String>,
-    module_globals: &HashMap<u32, String>,
-    module_global_types: &HashMap<u32, perry_hir::types::Type>,
-    import_function_prefixes: &HashMap<String, String>,
-    enums: &crate::EnumTable,
-    static_field_globals: &HashMap<(String, String), String>,
-    class_ids: &HashMap<String, u32>,
-    func_signatures: &HashMap<u32, (usize, bool, bool)>,
-    func_synthetic_arguments: &std::collections::HashSet<u32>,
-    module_boxed_vars: &std::collections::HashSet<u32>,
-    closure_rest_params: &HashMap<u32, usize>,
-    cross_module: &CrossModuleCtx,
+    FnTables {
+        func_names,
+        strings,
+        classes,
+        methods,
+        module_globals,
+        module_global_types,
+        import_function_prefixes,
+        enums,
+        static_field_globals,
+        class_ids,
+        func_signatures,
+        func_synthetic_arguments,
+        module_boxed_vars,
+        closure_rest_params,
+        cross_module,
+    }: FnTables<'_>,
     typed_public_trampoline: Option<TypedFunctionTrampolineKind>,
     spec_entry: Option<&SpecFnPlan>,
 ) -> Result<()> {
@@ -784,8 +772,8 @@ pub(super) fn compile_function(
     };
 
     // Phase A assumes all user-function params are `double`. Parameter
-    // registers are named `%arg{LocalId}` so the body can store them into
-    // alloca slots keyed by the same HIR LocalId. Specialized entries
+    // registers are named by position (`param_registers`); the body stores
+    // them into alloca slots keyed by the parameter's HIR LocalId. Specialized entries
     // (representation-selection Phase 2) instead type each parameter register
     // by its rep — raw i32, raw f64, or raw typed-array header pointer (i64).
     let mut params: Vec<(LlvmType, String)> = match spec_entry {
@@ -798,25 +786,23 @@ pub(super) fn compile_function(
             .params
             .iter()
             .zip(sig.params.iter().zip(reps))
-            .map(|(p, (rep, spec))| {
+            .enumerate()
+            .map(|(i, (_, (rep, spec)))| {
                 let ty = match spec {
                     crate::collectors::SpecParamRep::IntOrUndefined { .. } => I64,
                     _ => super::signature_entry::sig_llvm_ty(*rep),
                 };
-                (ty, format!("%arg{}", p.id))
+                (ty, param_register(i))
             })
             .collect(),
         Some(plan) => f
             .params
             .iter()
             .zip(plan.reps.iter())
-            .map(|(p, rep)| (spec_rep_llvm_ty(*rep), format!("%arg{}", p.id)))
+            .enumerate()
+            .map(|(i, (_, rep))| (spec_rep_llvm_ty(*rep), param_register(i)))
             .collect(),
-        None => f
-            .params
-            .iter()
-            .map(|p| (DOUBLE, format!("%arg{}", p.id)))
-            .collect(),
+        None => boxed_params(f.params.len()).collect(),
     };
     if arena_threaded {
         params.push((PTR, "%perry_arena_state".to_string()));
@@ -825,7 +811,7 @@ pub(super) fn compile_function(
         params.insert(0, (I64, crate::expr::body_call::JS_BODY_THIS.to_string()));
     }
 
-    let ic_base = llmod.ic_counter;
+    let birth_table_base = llmod.birth_table_counter;
     let buffer_alias_scopes = llmod.buffer_alias_scope_allocator();
     let sig_return = spec_entry
         .and_then(|plan| plan.signature.as_ref())
@@ -978,7 +964,7 @@ pub(super) fn compile_function(
         let blk = lf.block_mut(0).unwrap();
         let mut map = HashMap::new();
         for (idx, p) in f.params.iter().enumerate() {
-            let mut arg_name = format!("%arg{}", p.id);
+            let mut arg_name = param_register(idx);
             // P2: an I32 register the body writes binds as today's double.
             if spec_entry
                 .and_then(|plan| plan.signature.as_ref())
@@ -1279,26 +1265,28 @@ pub(super) fn compile_function(
     let mut native_facts = crate::collectors::collect_native_region_fact_graph_with_spec_params(
         &f.body,
         &f.params,
-        &flat_const_ids,
-        &clamp_fn_ids,
-        &cross_module.clamp3_functions,
-        &boxed_vars,
-        module_globals,
-        // #6369: declared types of module-scope bindings this body reads through.
-        &local_types,
-        classes,
-        &cross_module.compile_time_constants,
-        &cross_module.module_dispatch,
-        &spec_ta_lens,
-        &spec_ta_params,
-        &spec_i32_params,
-        &spec_numeric_params,
-        &spec_number_array_params,
-        // #9363: module-scope bindings whose CONSTRUCTION (not annotation)
-        // proves a numeric typed-array/Uint8Array kind, so `g[i]` off one is
-        // Number-or-`undefined` exactly as a body-local `const` view is.
-        &cross_module.module_global_proven_types,
-        &facts_int32_lets,
+        TypeFactInputs {
+            flat_const_ids: &flat_const_ids,
+            clamp_fn_ids: &clamp_fn_ids,
+            arg_dependent_clamp_fn_ids: &cross_module.clamp3_functions,
+            boxed_vars: &boxed_vars,
+            module_globals,
+            // #6369: declared types of module-scope bindings this body reads through.
+            binding_types: &local_types,
+            classes,
+            compile_time_constants: &cross_module.compile_time_constants,
+            module_dispatch: &cross_module.module_dispatch,
+            spec_ta_lens: &spec_ta_lens,
+            spec_ta_params: &spec_ta_params,
+            spec_i32_params: &spec_i32_params,
+            spec_numeric_params: &spec_numeric_params,
+            spec_number_array_params: &spec_number_array_params,
+            // #9363: module-scope bindings whose CONSTRUCTION (not annotation)
+            // proves a numeric typed-array/Uint8Array kind, so `g[i]` off one is
+            // Number-or-`undefined` exactly as a body-local `const` view is.
+            module_global_proven_types: &cross_module.module_global_proven_types,
+            proven_int32: &facts_int32_lets,
+        },
     );
     crate::collectors::bigint64_locals::refine(
         &mut native_facts,
@@ -1588,7 +1576,7 @@ pub(super) fn compile_function(
         import_function_node_submodule: &cross_module.import_function_node_submodule,
         namespace_node_submodules: &cross_module.namespace_node_submodules,
         namespace_v8_specifiers: &cross_module.namespace_v8_specifiers,
-        closure_captures: HashMap::new(),
+        closure_captures: Default::default(),
         current_closure_ptr: None,
         current_closure_slot: None,
         step_cells: None,
@@ -1624,7 +1612,7 @@ pub(super) fn compile_function(
         non_escaping_import: None,
         closure_rest_params,
         local_closure_func_ids: HashMap::new(),
-        guard_free_closure_bindings: std::collections::HashSet::new(),
+        immutable_closure_bindings: None,
         local_closure_param_counts: HashMap::new(),
         resolved_plain_callback_targets: HashMap::new(),
         entry_callee_slots: HashMap::new(),
@@ -1851,6 +1839,8 @@ pub(super) fn compile_function(
         typed_string_methods: &cross_module.typed_string_methods,
         typed_i1_method_param_reps: &cross_module.typed_i1_method_param_reps,
         typed_f64_closures: &cross_module.typed_f64_closures,
+        env_free_closures: &cross_module.env_free_closures,
+        closure_object_unread: false,
         closure_signatures: &cross_module.closure_signatures,
         typed_i32_closures: &cross_module.typed_i32_closures,
         typed_i1_closures: &cross_module.typed_i1_closures,
@@ -1858,7 +1848,7 @@ pub(super) fn compile_function(
         typed_string_closures: &cross_module.typed_string_closures,
         typed_closure_capture_reps: &cross_module.typed_closure_capture_reps,
         was_unrolled: f.was_unrolled,
-        ic_site_counter: ic_base,
+        birth_table_counter: birth_table_base,
         ic_globals: Vec::new(),
         born_let: None,
         typed_parse_rodata: Vec::new(),
@@ -2148,20 +2138,20 @@ pub(super) fn compile_function(
             ctx.block().ret(DOUBLE, &undef);
         }
     }
-    let site_hash = spec_site_hash(ctx.strings.module_prefix());
+    let module_prefix = ctx.strings.module_prefix().to_string();
     crate::expr::agent_ptr::finish_activation(&mut ctx);
     crate::expr::stack_guard::finish_stack_guard(&mut ctx, stack_guard_site);
     crate::expr::ta_hold::prove_regions(&mut ctx)?;
     crate::expr::ta_resolve::prove_uses(&mut ctx)?;
     let ic_globals = std::mem::take(&mut ctx.ic_globals);
     let typed_parse_rodata = std::mem::take(&mut ctx.typed_parse_rodata);
-    let ic_end = ctx.ic_site_counter;
+    let birth_table_end = ctx.birth_table_counter;
     let pending = std::mem::take(&mut ctx.pending_declares);
     let helpers = std::mem::take(&mut ctx.pending_helpers);
     let buffer_alias_scopes = std::mem::take(&mut ctx.buffer_alias_scopes);
     let native_rep_records = std::mem::take(&mut ctx.native_rep_records);
     drop(ctx); // releases &mut LlFunction borrow on llmod
-    llmod.ic_counter = ic_end;
+    llmod.birth_table_counter = birth_table_end;
     llmod.commit_buffer_alias_scopes(buffer_alias_scopes);
     llmod.publish_native_rep_records(native_rep_records);
     for helper in helpers {
@@ -2209,7 +2199,8 @@ pub(super) fn compile_function(
     if let Some(kind) = typed_public_trampoline {
         emit_public_typed_function_trampoline(llmod, f, &public_llvm_name, &llvm_name, kind);
     } else if let Some(plan) = guarded_public_plan.as_ref() {
-        if spec_clone_consumes_no_proof(llmod, &public_llvm_name, &llvm_name, plan, &site_hash) {
+        if spec_clone_consumes_no_proof(llmod, &public_llvm_name, &llvm_name, plan, &module_prefix)
+        {
             // The guard would decide between two identical bodies: take the
             // generic body unconditionally and skip the per-call validation.
             emit_public_forwarder(llmod, f, &public_llvm_name, &llvm_name);

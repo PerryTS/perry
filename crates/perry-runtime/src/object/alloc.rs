@@ -1231,7 +1231,7 @@ pub extern "C" fn js_object_alloc_with_shape(
 /// but the physical allocation reserves enough slots so subsequent
 /// `js_object_set_field_by_name` calls have somewhere to append.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_object_clone_with_extra(
+pub(crate) unsafe extern "C" fn js_object_clone_with_extra(
     src_f64: f64,
     extra_count: u32,
     _static_keys_ptr: *const u8,
@@ -1378,7 +1378,7 @@ pub unsafe extern "C" fn js_object_clone_with_extra(
 /// `{...a, ...b}` to apply each additional spread after the first has been cloned via
 /// `js_object_clone_with_extra`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_object_copy_own_fields(dst_i64: i64, src_f64: f64) {
+pub(crate) unsafe extern "C" fn js_object_copy_own_fields(dst_i64: i64, src_f64: f64) {
     // `dst` is an object, NaN-boxed or raw; nothing else takes fields.
     let dst_raw = crate::value::addr_class::receiver_addr(dst_i64 as u64);
     match crate::value::addr_class::try_read_gc_header(dst_raw) {

@@ -5,7 +5,8 @@ The Cargo workspace is the source of truth for packages and dependency edges;
 `workspace-architecture.json` records the human decision for every package.
 This script joins both views so CI can reject accidental members, unclassified
 crates, expanded default builds, missing workspace lints, and new production
-dependencies from native bindings into `perry-runtime`.
+dependencies from native bindings into `perry-runtime`. It also holds the version
+of Perry to its one line, `[workspace.package].version`.
 
 Usage:
   python3 scripts/check/workspace_architecture.py --check --print-summary
@@ -21,6 +22,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from collections import defaultdict
 from pathlib import Path
@@ -248,6 +250,55 @@ def build_inventory(metadata, policy):
     return rows
 
 
+OUR_MANIFEST = re.compile(r"crates/[^/]+/Cargo\.toml")
+# perry-ffi carries the number of its ABI.
+ABI_VERSIONED = "crates/perry-ffi/Cargo.toml"
+
+
+def _dependency_tables(table):
+    for key, value in table.items():
+        if isinstance(value, dict):
+            if key.endswith("dependencies"):
+                yield value
+            else:
+                yield from _dependency_tables(value)
+
+
+def version_errors(versions, files):
+    """`versions` maps our crates to their versions, `files` tracked paths to text."""
+    errors = []
+    for path, text in sorted(files.items()):
+        document = tomllib.loads(text)
+        if path.endswith(".lock"):
+            for package in document.get("package", []):
+                name = package["name"]
+                if "source" not in package and versions.get(name, package["version"]) != package["version"]:
+                    errors.append(
+                        "{} has {} {}, not {}: run cargo update --offline --workspace there".format(
+                            path, name, package["version"], versions[name]
+                        )
+                    )
+            continue
+        own = document.get("package", {}).get("version")
+        if OUR_MANIFEST.fullmatch(path) and isinstance(own, str) and path != ABI_VERSIONED:
+            errors.append("{} has version {}: write `version.workspace = true`".format(path, own))
+        for dependencies in _dependency_tables(document):
+            for key, spec in dependencies.items():
+                name = spec.get("package", key) if isinstance(spec, dict) else key
+                if name in versions and (isinstance(spec, str) or "version" in spec):
+                    errors.append(
+                        "{} gives {} a version: keep only its path or `workspace = true`".format(path, name)
+                    )
+    return errors
+
+
+def tracked_cargo_files():
+    paths = subprocess.check_output(
+        ["git", "ls-files", "*Cargo.toml", "*Cargo.lock"], cwd=str(ROOT), text=True
+    ).splitlines()
+    return {path: (ROOT / path).read_text(encoding="utf-8") for path in paths}
+
+
 def audit(metadata, policy, manifest_text):
     errors = []
     packages = workspace_packages(metadata)
@@ -458,6 +509,25 @@ something = "1"
             "c": {"dependencies": []},
         }
         self.assertEqual(dependency_closure(packages, {"a"}), {"a", "b"})
+
+    def test_a_second_copy_of_the_version_fails(self):
+        versions = {"ours": "2.0.0", "ffi": "0.6.0"}
+        lock = '[[package]]\nname = "ours"\nversion = "{}"\n'
+        for name, text, count in [
+            ("Cargo.lock", lock.format("2.0.0"), 0),
+            ("a/Cargo.lock", lock.format("1.9.0"), 1),
+            ("Cargo.lock", lock.format("1.9.0") + 'source = "registry"\n', 0),
+            ("Cargo.toml", '[workspace.dependencies]\nours = { path = "o", version = "2.0.0" }', 1),
+            ("Cargo.toml", '[target.x.dev-dependencies]\nother = { package = "ours", version = "1" }', 1),
+            ("Cargo.toml", '[dependencies]\nffi = "0.6"\nserde = "1"', 1),
+            ("Cargo.toml", '[dependencies]\nours.workspace = true\nffi = { path = "f" }', 0),
+            ("crates/ours/Cargo.toml", '[package]\nversion = "2.0.0"', 1),
+            ("crates/ours/Cargo.toml", "[package]\nversion.workspace = true", 0),
+            ("crates/ours/fuzz/Cargo.toml", '[package]\nversion = "0.0.0"', 0),
+            ("crates/perry-ffi/Cargo.toml", '[package]\nversion = "0.6.0"', 0),
+        ]:
+            with self.subTest(name=name, text=text):
+                self.assertEqual(len(version_errors(versions, {name: text})), count)
 
     def test_ci_scopes_share_the_host_exclusion_source(self):
         policy = {
@@ -797,6 +867,10 @@ def main():
 
     if args.check:
         errors = audit(metadata, policy, manifest_text)
+        versions = {
+            name: package["version"] for name, package in workspace_packages(metadata).items()
+        }
+        errors += version_errors(versions, tracked_cargo_files())
         if errors:
             for error in errors:
                 print("workspace architecture error: {}".format(error), file=sys.stderr)

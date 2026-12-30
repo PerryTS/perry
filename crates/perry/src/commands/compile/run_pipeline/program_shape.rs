@@ -61,7 +61,7 @@ pub(super) fn analyze(
     // without worker_threads use keep process-wide globals.
     // A precompiled native Web Worker image runs once per worker agent, so its
     // module state takes the same per-thread lowering as a Worker program.
-    let program_has_worker = args.native_worker_image
+    let program_has_worker = args.native_host.native_worker_image
         || ctx.uses_worker_threads
         || !ctx.worker_url_entries.is_empty()
         || ctx.native_modules.values().any(|hir_module| {

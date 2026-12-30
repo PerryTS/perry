@@ -17,7 +17,7 @@ type Binding = (u32, bool, u32);
 pub(crate) enum ConstInit {
     /// An expression a constant may come of (`Gen::const_eval`, or another
     /// binding).
-    Value(Expr),
+    Value(Box<Expr>),
     /// A literal of this class.
     Lit(String),
 }
@@ -40,7 +40,7 @@ impl ConstInit {
             | Expr::Conditional { .. }
             | Expr::SymbolFor(_)
             | Expr::LocalGet(_)
-            | Expr::GlobalGet(_) => Some(ConstInit::Value(e.clone())),
+            | Expr::GlobalGet(_) => Some(ConstInit::Value(Box::new(e.clone()))),
             _ => None,
         }
     }
@@ -223,11 +223,11 @@ impl<'a> Gen<'a> {
             }
             seen.push(b);
             match self.const_inits.get(&b)? {
-                ConstInit::Value(x) => e = x.clone(),
+                ConstInit::Value(x) => e = (**x).clone(),
                 ConstInit::Lit(_) => return None,
             }
         }
-        self.const_eval(mi, &e)
+        self.const_eval(&e)
     }
 
     /// Rule SYMKEY: the registry key `s` when `e` is `Symbol.for(s)` of a

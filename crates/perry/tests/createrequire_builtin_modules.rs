@@ -25,6 +25,7 @@ fn createrequire_and_get_builtin_module_reach_every_builtin_modules_entry() {
     let dir = tempfile::tempdir().expect("tempdir");
     let stdout = compile_and_run(
         dir.path(),
+        &[],
         r#"
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);

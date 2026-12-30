@@ -25,6 +25,8 @@ use super::{
     EXOTIC_SHAPE_ID_BASE, SHAPE_ID_BASE, SITE_SHAPE_ID_END, ShapeDescriptor, ShapeObjectKind,
 };
 use crate::codegen_abi::{LayoutRow, LayoutWord, PublishedShape, ShapeId};
+use crate::object::shapes::LaneFacts;
+use crate::object::shapes::LayoutFacts;
 use std::cell::UnsafeCell;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1155,27 +1157,33 @@ impl ShapeRecord {
     pub(super) fn facts_match_proto(
         &self,
         keys: u64,
-        logical_key_count: u32,
-        live_inline_slot_count: u32,
-        semantic_generation: u64,
-        object_kind: ShapeObjectKind,
-        hole_count: u32,
-        proto_id: u64,
-        summary: u8,
-        rep: u64,
-    ) -> bool {
-        self.facts_match_proto_with_special(
-            keys,
+        LayoutFacts {
             logical_key_count,
             live_inline_slot_count,
             semantic_generation,
             object_kind,
             hole_count,
             proto_id,
-            summary,
-            rep,
-            &[],
-            &[],
+        }: LayoutFacts,
+        summary: u8,
+        rep: u64,
+    ) -> bool {
+        self.facts_match_proto_with_special(
+            keys,
+            LayoutFacts {
+                logical_key_count,
+                live_inline_slot_count,
+                semantic_generation,
+                object_kind,
+                hole_count,
+                proto_id,
+            },
+            LaneFacts {
+                summary,
+                rep,
+                infos: &[],
+                brands: &[],
+            },
         )
     }
 
@@ -1183,16 +1191,20 @@ impl ShapeRecord {
     pub(super) fn facts_match_proto_with_special(
         &self,
         keys: u64,
-        logical_key_count: u32,
-        live_inline_slot_count: u32,
-        semantic_generation: u64,
-        object_kind: ShapeObjectKind,
-        hole_count: u32,
-        proto_id: u64,
-        summary: u8,
-        rep: u64,
-        infos: &[ConstFnSlotInfo],
-        brands: &[u64],
+        LayoutFacts {
+            logical_key_count,
+            live_inline_slot_count,
+            semantic_generation,
+            object_kind,
+            hole_count,
+            proto_id,
+        }: LayoutFacts,
+        LaneFacts {
+            summary,
+            rep,
+            infos,
+            brands,
+        }: LaneFacts<'_>,
     ) -> bool {
         let Some(mask) = constfn_mask(infos, live_inline_slot_count) else {
             return false;
@@ -1249,16 +1261,20 @@ impl ShapeRecord {
         integrity_facts_key(
             facts_key_proto_with_special(
                 list_identity(self.keys_node(), keys),
-                self.logical_key_count,
-                self.live_inline_slot_count,
-                self.semantic_generation,
-                self.object_kind(),
-                self.hole_count,
-                self.proto_id,
-                self.summary(),
-                self.rep,
-                self.constfn_infos(),
-                self.brands(),
+                LayoutFacts {
+                    logical_key_count: self.logical_key_count,
+                    live_inline_slot_count: self.live_inline_slot_count,
+                    semantic_generation: self.semantic_generation,
+                    object_kind: self.object_kind(),
+                    hole_count: self.hole_count,
+                    proto_id: self.proto_id,
+                },
+                LaneFacts {
+                    summary: self.summary(),
+                    rep: self.rep,
+                    infos: self.constfn_infos(),
+                    brands: self.brands(),
+                },
             ),
             self.integrity_flags(),
         )
@@ -1314,12 +1330,14 @@ pub(super) fn facts_key(
 ) -> u64 {
     facts_key_proto(
         keys,
-        logical_key_count,
-        live_inline_slot_count,
-        semantic_generation,
-        object_kind,
-        hole_count,
-        0,
+        LayoutFacts {
+            logical_key_count,
+            live_inline_slot_count,
+            semantic_generation,
+            object_kind,
+            hole_count,
+            proto_id: 0,
+        },
         0,
         0,
     )
@@ -1330,27 +1348,33 @@ pub(super) fn facts_key(
 #[inline]
 pub(super) fn facts_key_proto(
     keys: u64,
-    logical_key_count: u32,
-    live_inline_slot_count: u32,
-    semantic_generation: u64,
-    object_kind: ShapeObjectKind,
-    hole_count: u32,
-    proto_id: u64,
-    summary: u8,
-    rep: u64,
-) -> u64 {
-    facts_key_proto_with_special(
-        keys,
+    LayoutFacts {
         logical_key_count,
         live_inline_slot_count,
         semantic_generation,
         object_kind,
         hole_count,
         proto_id,
-        summary,
-        rep,
-        &[],
-        &[],
+    }: LayoutFacts,
+    summary: u8,
+    rep: u64,
+) -> u64 {
+    facts_key_proto_with_special(
+        keys,
+        LayoutFacts {
+            logical_key_count,
+            live_inline_slot_count,
+            semantic_generation,
+            object_kind,
+            hole_count,
+            proto_id,
+        },
+        LaneFacts {
+            summary,
+            rep,
+            infos: &[],
+            brands: &[],
+        },
     )
 }
 
@@ -1419,16 +1443,20 @@ pub(super) fn list_identity(node: u32, keys: u64) -> u64 {
 #[inline(always)]
 pub(super) fn facts_key_proto_with_special(
     list: u64,
-    logical_key_count: u32,
-    live_inline_slot_count: u32,
-    semantic_generation: u64,
-    object_kind: ShapeObjectKind,
-    hole_count: u32,
-    proto_id: u64,
-    summary: u8,
-    rep: u64,
-    infos: &[ConstFnSlotInfo],
-    brands: &[u64],
+    LayoutFacts {
+        logical_key_count,
+        live_inline_slot_count,
+        semantic_generation,
+        object_kind,
+        hole_count,
+        proto_id,
+    }: LayoutFacts,
+    LaneFacts {
+        summary,
+        rep,
+        infos,
+        brands,
+    }: LaneFacts<'_>,
 ) -> u64 {
     // SEEDLINK S3: the scalar facts fold with the driver's seed image rows
     // (`perry_abi::facts`); the kind folds as its DISCRIMINANT (`code`), so
@@ -2175,8 +2203,10 @@ impl Clone for IdList {
                 ids: self.ids,
             },
             Some(v) => {
-                let mut out = IdList::default();
-                out.len = SPILLED;
+                let mut out = IdList {
+                    len: SPILLED,
+                    ids: [LayoutWord(0); 3],
+                };
                 out.set_spill_ptr(Box::into_raw(Box::new(v.clone())));
                 out
             }

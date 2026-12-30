@@ -23,7 +23,7 @@ macro_rules! closure_call_dispatch {
         /// Route one closure call with a known receiver: a plain body takes
         /// the call as it is, anything else goes down the ladder.
         #[inline(always)]
-        pub(crate) fn $dispatch(closure: *const ClosureHeader, this: JsThis $(, $a: f64)*, checked: Option<&crate::closure::JsFunctionInfo>) -> f64 {
+        pub(crate) fn $dispatch(closure: *const ClosureHeader, this: JsThis, [$($a),*]: [f64; $n], checked: Option<&crate::closure::JsFunctionInfo>) -> f64 {
             let info = match checked {
                 Some(info) => info,
                 None => {
@@ -140,7 +140,7 @@ macro_rules! closure_call_entry {
             #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             {
                 let Some(info) = crate::closure::closure_info(closure) else {
-                    return $dispatch(closure, this $(, $a)*, None);
+                    return $dispatch(closure, this, [$($a),*], None);
                 };
                 cteval_callee!("js_closure_call", info);
                 if plain_admits(info, $n) {
@@ -164,7 +164,7 @@ macro_rules! closure_call_entry {
             }
             #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
             {
-                $dispatch(closure, this $(, $a)*, None)
+                $dispatch(closure, this, [$($a),*], None)
             }
         }
 
@@ -179,7 +179,12 @@ macro_rules! closure_call_entry {
             // load, so neither admission needs to be repeated.
             let info = unsafe { &*(*closure).info };
             native_bound_call!(closure, info; $($a),*);
-            $dispatch(closure, this $(, $a)*, Some(info))
+            if info.flags & crate::codegen_abi::FN_REST_NATIVE_ARGS != 0 {
+                crate::stack_guard::check_native_stack();
+                // SAFETY: the flag states the body's ABI, and `closure` is live.
+                return unsafe { crate::closure::registry::call_native_args_body(closure, info.code, this, &[$($a),*]) };
+            }
+            $dispatch(closure, this, [$($a),*], Some(info))
         }
     };
 }

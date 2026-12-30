@@ -11,6 +11,8 @@
 //! (external carrier); nothing is learned at use.
 use super::*;
 use crate::codegen_abi::{LayoutWord, ShapeId};
+use crate::object::shapes::LaneFacts;
+use crate::object::shapes::LayoutFacts;
 use perry_abi::builtin_records::{self as table, BUILTIN_RECORDS, PerryBuiltinRecordV1};
 
 const _: () = {
@@ -184,16 +186,20 @@ pub(crate) fn built_builtin_records() -> Vec<(ShapeId, LayoutWord, ShapeRecord, 
         shapes_store::integrity_facts_key(
             shapes_store::facts_key_proto_with_special(
                 shapes_store::list_identity(crate::object::canonical_keys::ROOT_NODE, 0),
-                0,
-                0,
-                0,
-                kind,
-                0,
-                proto,
-                summary,
-                rep,
-                &[],
-                brands,
+                LayoutFacts {
+                    logical_key_count: 0,
+                    live_inline_slot_count: 0,
+                    semantic_generation: 0,
+                    object_kind: kind,
+                    hole_count: 0,
+                    proto_id: proto,
+                },
+                LaneFacts {
+                    summary,
+                    rep,
+                    infos: &[],
+                    brands,
+                },
             ),
             0,
         )

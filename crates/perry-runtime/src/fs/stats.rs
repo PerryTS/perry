@@ -170,19 +170,37 @@ fn ensure_stats_date_accessors_registered() {
     });
 }
 
+/// The fields a stat reports.
+pub(crate) struct StatFields {
+    pub(crate) is_file: bool,
+    pub(crate) is_dir: bool,
+    pub(crate) is_symlink: bool,
+    pub(crate) size: u64,
+    pub(crate) mode: u32,
+    pub(crate) uid: f64,
+    pub(crate) gid: f64,
+    pub(crate) nlink: f64,
+    pub(crate) atime_ms: f64,
+    pub(crate) mtime_ms: f64,
+    pub(crate) ctime_ms: f64,
+    pub(crate) birthtime_ms: f64,
+}
+
 pub(crate) unsafe fn build_stats_object(
-    is_file: bool,
-    is_dir: bool,
-    is_symlink: bool,
-    size: u64,
-    mode: u32,
-    uid: f64,
-    gid: f64,
-    nlink: f64,
-    atime_ms: f64,
-    mtime_ms: f64,
-    ctime_ms: f64,
-    birthtime_ms: f64,
+    StatFields {
+        is_file,
+        is_dir,
+        is_symlink,
+        size,
+        mode,
+        uid,
+        gid,
+        nlink,
+        atime_ms,
+        mtime_ms,
+        ctime_ms,
+        birthtime_ms,
+    }: StatFields,
     bigint: bool,
     meta_extra: Option<&fs::Metadata>,
 ) -> f64 {
@@ -441,18 +459,20 @@ unsafe fn build_embedded_stats(meta: crate::embedded::EmbeddedMetadata, bigint: 
         0o100444
     };
     build_stats_object(
-        meta.is_file,
-        meta.is_directory,
-        false,
-        meta.size as u64,
-        mode,
-        -1.0,
-        -1.0,
-        1.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
+        StatFields {
+            is_file: meta.is_file,
+            is_dir: meta.is_directory,
+            is_symlink: false,
+            size: meta.size as u64,
+            mode,
+            uid: -1.0,
+            gid: -1.0,
+            nlink: 1.0,
+            atime_ms: 0.0,
+            mtime_ms: 0.0,
+            ctime_ms: 0.0,
+            birthtime_ms: 0.0,
+        },
         bigint,
         None,
     )
@@ -493,7 +513,22 @@ pub extern "C" fn js_fs_stat_sync_options(path_value: f64, options_value: f64) -
             Some(s) => s,
             None => {
                 return build_stats_object(
-                    false, false, false, 0, 0, -1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, bigint, None,
+                    StatFields {
+                        is_file: false,
+                        is_dir: false,
+                        is_symlink: false,
+                        size: 0,
+                        mode: 0,
+                        uid: -1.0,
+                        gid: -1.0,
+                        nlink: 0.0,
+                        atime_ms: 0.0,
+                        mtime_ms: 0.0,
+                        ctime_ms: 0.0,
+                        birthtime_ms: 0.0,
+                    },
+                    bigint,
+                    None,
                 );
             }
         };
@@ -518,18 +553,20 @@ pub extern "C" fn js_fs_stat_sync_options(path_value: f64, options_value: f64) -
                 let nlink = metadata_nlink(&meta);
                 let (atime, mtime, ctime, birth) = metadata_times_ms(&meta);
                 build_stats_object(
-                    is_file,
-                    is_dir,
-                    is_symlink,
-                    size,
-                    mode,
-                    uid,
-                    gid,
-                    nlink,
-                    atime,
-                    mtime,
-                    ctime,
-                    birth,
+                    StatFields {
+                        is_file,
+                        is_dir,
+                        is_symlink,
+                        size,
+                        mode,
+                        uid,
+                        gid,
+                        nlink,
+                        atime_ms: atime,
+                        mtime_ms: mtime,
+                        ctime_ms: ctime,
+                        birthtime_ms: birth,
+                    },
                     bigint,
                     Some(&meta),
                 )
@@ -559,7 +596,22 @@ pub extern "C" fn js_fs_lstat_sync_options(path_value: f64, options_value: f64) 
             Some(s) => s,
             None => {
                 return build_stats_object(
-                    false, false, false, 0, 0, -1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, bigint, None,
+                    StatFields {
+                        is_file: false,
+                        is_dir: false,
+                        is_symlink: false,
+                        size: 0,
+                        mode: 0,
+                        uid: -1.0,
+                        gid: -1.0,
+                        nlink: 0.0,
+                        atime_ms: 0.0,
+                        mtime_ms: 0.0,
+                        ctime_ms: 0.0,
+                        birthtime_ms: 0.0,
+                    },
+                    bigint,
+                    None,
                 );
             }
         };
@@ -582,18 +634,20 @@ pub extern "C" fn js_fs_lstat_sync_options(path_value: f64, options_value: f64) 
                 let nlink = metadata_nlink(&meta);
                 let (atime, mtime, ctime, birth) = metadata_times_ms(&meta);
                 build_stats_object(
-                    ft.is_file(),
-                    ft.is_dir(),
-                    ft.is_symlink(),
-                    size,
-                    mode,
-                    uid,
-                    gid,
-                    nlink,
-                    atime,
-                    mtime,
-                    ctime,
-                    birth,
+                    StatFields {
+                        is_file: ft.is_file(),
+                        is_dir: ft.is_dir(),
+                        is_symlink: ft.is_symlink(),
+                        size,
+                        mode,
+                        uid,
+                        gid,
+                        nlink,
+                        atime_ms: atime,
+                        mtime_ms: mtime,
+                        ctime_ms: ctime,
+                        birthtime_ms: birth,
+                    },
                     bigint,
                     Some(&meta),
                 )
@@ -623,7 +677,22 @@ mod tests {
         let _global = crate::gc::global_side_table_test_lock();
         unsafe {
             let value = build_stats_object(
-                true, false, false, 14, 0o644, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, false, None,
+                StatFields {
+                    is_file: true,
+                    is_dir: false,
+                    is_symlink: false,
+                    size: 14,
+                    mode: 0o644,
+                    uid: 0.0,
+                    gid: 0.0,
+                    nlink: 1.0,
+                    atime_ms: 0.0,
+                    mtime_ms: 0.0,
+                    ctime_ms: 0.0,
+                    birthtime_ms: 0.0,
+                },
+                false,
+                None,
             );
             let obj =
                 crate::value::js_nanbox_get_pointer(value) as *mut crate::object::ObjectHeader;

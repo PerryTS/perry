@@ -23,9 +23,10 @@
 //! `native_root_coverage::derived_pointers`.
 use std::process::Command;
 
+#[path = "support/gc_schedule.rs"]
+mod gc_schedule;
 #[path = "support/gc_verify.rs"]
 mod gc_verify;
-use gc_verify::Verify;
 
 /// Collector knobs a developer's shell could export. Cleared before every
 /// compile and run, then this test's own are set.
@@ -51,7 +52,7 @@ const GC_ENV_OVERRIDES: &[&str] = &[
 ];
 
 /// The stress line of the late-rewrite design (memory-model.md, the moving
-/// collector's verification knobs), beside the schedule `Verify` sets.
+/// collector's verification knobs), beside the schedule `gc_schedule` sets.
 const STRESS_RUN_ENV: &[(&str, &str)] = &[
     ("PERRY_GC_FORCE_EVACUATE", "1"),
     ("PERRY_GC_PROTECT_FROMSPACE", "1"),
@@ -90,7 +91,7 @@ fn run_fixture(source: &str, node_oracle: &str) {
     }
     // The seed only picks the run's schedule; every seed compiles the same.
     compile
-        .envs(Verify::Scheduled { seed: 1 }.compile_env())
+        .envs(gc_schedule::compile_env())
         .env("PERRY_GC_MOVING_LOOP_POLLS", "1");
     let compiled = compile.output().expect("run perry compile");
     assert!(
@@ -106,7 +107,7 @@ fn run_fixture(source: &str, node_oracle: &str) {
         for key in GC_ENV_OVERRIDES {
             run.env_remove(key);
         }
-        run.envs(Verify::Scheduled { seed }.run_env())
+        run.envs(gc_schedule::run_env(seed))
             .envs(STRESS_RUN_ENV.iter().copied());
         let ran = run.output().expect("run compiled binary");
         let stderr = String::from_utf8_lossy(&ran.stderr);

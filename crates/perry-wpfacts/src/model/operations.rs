@@ -1205,7 +1205,7 @@ impl Model {
                 // Never inert: its nodes delivered all along.
                 crate::model::FN_LIVE => {
                     if let Some(v) = a.fn_nodes.get_mut(i) {
-                        *v = Vec::new();
+                        drop(std::mem::take(v));
                     }
                 }
                 _ => {}

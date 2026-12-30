@@ -119,6 +119,15 @@ pub(super) fn tower_layout_proven(ctx: &FnCtx<'_>, owner: &str, cid: u32) -> boo
     proved
 }
 
+/// The class that owns the method.
+#[derive(Clone, Copy)]
+pub(crate) struct TowerOwner<'a> {
+    /// The receiver class of this case (`route` is its clone): a class born on
+    /// a family carries the family word, not the keys global's static id.
+    pub(crate) owner: &'a str,
+    pub(crate) cid: u32,
+}
+
 /// Emit the keys-guarded diamond for one dispatch-tower case: inline shape
 /// re-check → `{public}$pshape` on a match, the unchanged public body
 /// otherwise. With `layout_proven` (the facts prove the arm's class keeps its
@@ -152,10 +161,7 @@ pub(super) fn emit_tower_pshape_call(
     recv_handle: &str,
     case_arg_slices: &[(crate::types::LlvmType, &str)],
     layout_proven: bool,
-    // The receiver class of this case (`route` is its clone): a class born on
-    // a family carries the family word, not the keys global's static id.
-    owner: &str,
-    cid: u32,
+    TowerOwner { owner, cid }: TowerOwner<'_>,
 ) -> String {
     // A facts-verification build keeps the recheck: its miss is the witness.
     let verify = layout_proven && crate::verify_facts::enabled();

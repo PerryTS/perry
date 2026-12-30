@@ -91,6 +91,26 @@ fn class_name_is_number_valued_view(name: &str) -> bool {
     )
 }
 
+/// What is known of the locals of a body.
+pub(crate) struct NumberInputs<'a> {
+    pub(crate) boxed_vars: &'a HashSet<u32>,
+    pub(crate) module_globals: &'a HashMap<u32, String>,
+    pub(crate) binding_types: &'a HashMap<u32, HirType>,
+    pub(crate) spec_ta_lens: &'a HashMap<u32, i64>,
+    /// #13740: every spec-ABI `TaPtr` parameter, with or without a proven
+    /// `const_len`; `spec_ta_lens` holds only the length-proven subset.
+    pub(crate) spec_ta_params: &'a HashSet<u32>,
+    pub(crate) spec_numeric_params: &'a HashSet<u32>,
+    pub(crate) not_bigint_locals: &'a HashSet<u32>,
+    pub(crate) module_global_proven_types: &'a HashMap<u32, HirType>,
+    /// #10777: shape-proven receivers and the property names numeric on all of
+    /// them, from `collect_shape_proven_ptr_locals`. Empty reproduces the
+    /// pre-fix behaviour exactly.
+    pub(crate) shape_members: &'a HashSet<u32>,
+    pub(crate) shape_numeric_fields: &'a HashSet<String>,
+    pub(crate) written_elsewhere: &'a HashSet<u32>,
+}
+
 /// Locals whose every write is number-producing by construction.
 ///
 /// Deliberately independent of `PERRY_PTR_SHAPE_LOCALS`: the fact is about
@@ -102,22 +122,19 @@ fn class_name_is_number_valued_view(name: &str) -> bool {
 pub(crate) fn collect_number_by_construction_locals(
     stmts: &[Stmt],
     params: &[Param],
-    boxed_vars: &HashSet<u32>,
-    module_globals: &HashMap<u32, String>,
-    binding_types: &HashMap<u32, HirType>,
-    spec_ta_lens: &HashMap<u32, i64>,
-    // #13740: every spec-ABI `TaPtr` parameter, with or without a proven
-    // `const_len`; `spec_ta_lens` holds only the length-proven subset.
-    spec_ta_params: &HashSet<u32>,
-    spec_numeric_params: &HashSet<u32>,
-    not_bigint_locals: &HashSet<u32>,
-    module_global_proven_types: &HashMap<u32, HirType>,
-    // #10777: shape-proven receivers and the property names numeric on all of
-    // them, from `collect_shape_proven_ptr_locals`. Empty reproduces the
-    // pre-fix behaviour exactly.
-    shape_members: &HashSet<u32>,
-    shape_numeric_fields: &HashSet<String>,
-    written_elsewhere: &HashSet<u32>,
+    NumberInputs {
+        boxed_vars,
+        module_globals,
+        binding_types,
+        spec_ta_lens,
+        spec_ta_params,
+        spec_numeric_params,
+        not_bigint_locals,
+        module_global_proven_types,
+        shape_members,
+        shape_numeric_fields,
+        written_elsewhere,
+    }: NumberInputs<'_>,
 ) -> HashSet<u32> {
     if !enabled() {
         return HashSet::new();
@@ -161,14 +178,16 @@ pub(crate) fn collect_number_by_construction_locals(
     );
     let mut numeric = super::ptr_shape::collect_numeric_by_construction_locals_for_type_analysis(
         stmts,
-        boxed_vars,
-        module_globals,
-        not_bigint_locals,
-        &HashMap::new(),
-        &numeric_ta_views,
-        shape_members,
-        shape_numeric_fields,
-        written_elsewhere,
+        crate::collectors::ptr_shape::numeric::ConstructionInputs {
+            boxed_vars,
+            module_globals,
+            not_bigint_locals,
+            const_local_inits: &HashMap::new(),
+            numeric_ta_views: &numeric_ta_views,
+            shape_members,
+            shape_numeric_fields,
+            written_elsewhere,
+        },
     );
     numeric.extend(collect_number_at_read_after_undefined(
         stmts,
@@ -245,7 +264,6 @@ fn collect_number_at_read_after_undefined(
             candidates: &candidates,
             types: &types,
             ta_lens: &ta_lens,
-            numeric_index_locals: spec_numeric_params,
             invalid: HashSet::new(),
             targets: Vec::new(),
             pending_labels: Vec::new(),
@@ -345,7 +363,6 @@ struct NumberAtReadFlow<'a, 'h> {
     candidates: &'a HashSet<u32>,
     types: &'a HashMap<u32, HirType>,
     ta_lens: &'a HashMap<u32, i64>,
-    numeric_index_locals: &'a HashSet<u32>,
     invalid: HashSet<u32>,
     targets: Vec<JumpTarget>,
     /// Labels of a `Stmt::Labeled` chain waiting for the loop/switch it names.
@@ -709,7 +726,6 @@ impl<'h> NumberAtReadFlow<'_, 'h> {
             self.types,
             self.ta_lens,
             numberish,
-            self.numeric_index_locals,
         ) {
             numberish.insert(target);
         } else {
@@ -1222,14 +1238,16 @@ mod tests {
     fn run_fixpoint(stmts: &[Stmt], ta_views: &HashSet<u32>) -> HashSet<u32> {
         crate::collectors::ptr_shape::collect_numeric_by_construction_locals_for_type_analysis(
             stmts,
-            &HashSet::new(),
-            &HashMap::new(),
-            &HashSet::new(),
-            &HashMap::new(),
-            ta_views,
-            &HashSet::new(),
-            &HashSet::new(),
-            &HashSet::new(),
+            crate::collectors::ptr_shape::numeric::ConstructionInputs {
+                boxed_vars: &HashSet::new(),
+                module_globals: &HashMap::new(),
+                not_bigint_locals: &HashSet::new(),
+                const_local_inits: &HashMap::new(),
+                numeric_ta_views: ta_views,
+                shape_members: &HashSet::new(),
+                shape_numeric_fields: &HashSet::new(),
+                written_elsewhere: &HashSet::new(),
+            },
         )
     }
 
@@ -1408,14 +1426,16 @@ mod shape_input_tests {
     ) -> HashSet<u32> {
         super::super::ptr_shape::collect_numeric_by_construction_locals_for_type_analysis(
             stmts,
-            &HashSet::new(),
-            &HashMap::new(),
-            &HashSet::new(),
-            &HashMap::new(),
-            &HashSet::new(),
-            members,
-            fields,
-            &HashSet::new(),
+            crate::collectors::ptr_shape::numeric::ConstructionInputs {
+                boxed_vars: &HashSet::new(),
+                module_globals: &HashMap::new(),
+                not_bigint_locals: &HashSet::new(),
+                const_local_inits: &HashMap::new(),
+                numeric_ta_views: &HashSet::new(),
+                shape_members: members,
+                shape_numeric_fields: fields,
+                written_elsewhere: &HashSet::new(),
+            },
         )
     }
 

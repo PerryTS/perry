@@ -1,4 +1,6 @@
 use super::*;
+use crate::expr::record_value::ValueRecord;
+use crate::expr::ta_element_read::AddressedKind;
 
 /// R-TA-I32-LEAF: an element read that is an operand of a bitwise operator
 /// (`| & ^ << >> >>>`, `~`), at a site whose receiver kind this lowering
@@ -97,12 +99,14 @@ pub(crate) fn try_lower_read_i32(
             None,
             "TypedArrayGet.int_kind_i32",
             &crate::native_value::LoweredValue::i32(value.clone()),
-            None,
-            None,
-            None,
-            false,
-            false,
-            vec![format!("kind={kind}"), proof_note(proven).to_string()],
+            ValueRecord {
+                bounds_state: None,
+                alias_state: None,
+                materialization_reason: None,
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec![format!("kind={kind}"), proof_note(proven).to_string()],
+            },
         );
         Ok(Some(value))
     })
@@ -297,12 +301,14 @@ pub(crate) fn try_lower_int_compare<'f>(
         None,
         "ordinary_expr_value.typed_element_int_compare_i1",
         &crate::native_value::LoweredValue::i1(result.clone()),
-        None,
-        None,
-        None,
-        false,
-        false,
-        notes,
+        ValueRecord {
+            bounds_state: None,
+            alias_state: None,
+            materialization_reason: None,
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes,
+        },
     );
     Ok(Some(result))
 }
@@ -526,8 +532,10 @@ fn int_compare_arms<'f>(
                     object,
                     &boxed,
                     &key,
-                    *kind,
-                    integer_index,
+                    AddressedKind {
+                        kind: *kind,
+                        integer_index,
+                    },
                     &slow_l,
                     sabotaged("r2") || int_cmp_sabotage("bounds"),
                 );
@@ -824,12 +832,14 @@ pub(crate) fn try_lower_read_lane(
             None,
             "TypedArrayGet.int_kind_lane",
             &crate::native_value::LoweredValue::i32(value.clone()),
-            None,
-            None,
-            None,
-            false,
-            false,
-            vec![format!("kind={kind}"), proof_note(proven).to_string()],
+            ValueRecord {
+                bounds_state: None,
+                alias_state: None,
+                materialization_reason: None,
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec![format!("kind={kind}"), proof_note(proven).to_string()],
+            },
         );
         Ok(Some((value, nan)))
     })

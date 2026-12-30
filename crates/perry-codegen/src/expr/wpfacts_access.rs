@@ -38,6 +38,7 @@
 //! re-derives class, slot and kind from the object and aborts, naming the
 //! site, on a mismatch.
 
+use crate::expr::record_value::FactsRecord;
 use anyhow::Result;
 use perry_hir::Expr;
 
@@ -397,6 +398,9 @@ pub(crate) fn class_method_absent(ctx: &FnCtx<'_>, member: &Expr, property: &str
         .map_or_else(Vec::new, |call| call.absent.clone())
 }
 
+/// Whether every class is named, the body of each class, and the classes without the method.
+pub(crate) type MethodSwitch = (bool, Vec<(u32, String, crate::DirectAbi)>, Vec<u32>);
+
 /// R5: the whole receiver of the call of `member`, where the facts name a
 /// body for every value it may hold (`ElisionFacts::class_method_calls`), or
 /// say that its class lacks the method (the third answer, the absent classes),
@@ -408,7 +412,7 @@ pub(crate) fn class_method_switch(
     object: &Expr,
     member: &Expr,
     property: &str,
-) -> Option<(bool, Vec<(u32, String, crate::DirectAbi)>, Vec<u32>)> {
+) -> Option<MethodSwitch> {
     let Expr::PropertyGet { byte_offset, .. } = member else {
         return None;
     };
@@ -538,7 +542,7 @@ pub(crate) fn note_tested(ctx: &mut FnCtx<'_>, object: &Expr) {
     }
 }
 
-fn tested_in_block(ctx: &FnCtx<'_>, object: &Expr) -> bool {
+pub(crate) fn tested_in_block(ctx: &FnCtx<'_>, object: &Expr) -> bool {
     stable_binding(ctx, object).is_some_and(|b| {
         ctx.wpfacts_tested
             .iter()
@@ -563,7 +567,7 @@ pub(crate) fn proves_number(ctx: &FnCtx<'_>, expr: &Expr) -> bool {
 /// The receiver is not a heap object: a scalar-replaced local, or `this` of
 /// a constructor inlined into one. Its reads take the scalar slot route in
 /// `property_get`, not [`try_lower_get`], so the proof does not select them.
-fn scalar_receiver(ctx: &FnCtx<'_>, object: &Expr) -> bool {
+pub(crate) fn scalar_receiver(ctx: &FnCtx<'_>, object: &Expr) -> bool {
     match object {
         Expr::LocalGet(id) => ctx.scalar_replaced.contains_key(id),
         Expr::This => !ctx.scalar_ctor_target.is_empty(),
@@ -1200,12 +1204,8 @@ fn class_ids_operand(ctx: &mut FnCtx<'_>, ids: &[u32]) -> (String, String) {
     if ids.is_empty() {
         return ("0".to_string(), "0".to_string());
     }
-    let ordinal = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
-    let global = format!(
-        "perry_wpfacts_cids_{}__{ordinal}",
-        ctx.strings.module_prefix()
-    );
+    let ordinal = ctx.next_site();
+    let global = ctx.site_global("perry_wpfacts_cids_", ordinal);
     let words: Vec<_> = ids.iter().map(|&c| format!("i32 {}", c as i32)).collect();
     ctx.typed_parse_rodata.push(format!(
         "@{global} = private constant [{} x i32] [{}], align 4",
@@ -1674,23 +1674,25 @@ pub(crate) fn try_lower_get(
             llvm_ty: DOUBLE,
             value: value.clone(),
         },
-        Some(BoundsState::Guarded {
-            guard_id: "wpfacts_t0".to_string(),
-        }),
-        None,
-        Some(BufferAccessMode::CheckedNative),
-        None,
-        None,
-        None,
-        Vec::new(),
-        Vec::new(),
-        false,
-        false,
-        vec![
-            format!("field={property}"),
-            format!("field_index={}", p.slot),
-            format!("receiver_proof=wpfacts:{}", p.binding),
-        ],
+        FactsRecord {
+            bounds_state: Some(BoundsState::Guarded {
+                guard_id: "wpfacts_t0".to_string(),
+            }),
+            alias_state: None,
+            access_mode: Some(BufferAccessMode::CheckedNative),
+            materialization_reason: None,
+            scalar_conversion: None,
+            buffer_access: None,
+            extra_consumed_facts: Vec::new(),
+            extra_rejected_facts: Vec::new(),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                format!("field={property}"),
+                format!("field_index={}", p.slot),
+                format!("receiver_proof=wpfacts:{}", p.binding),
+            ],
+        },
     );
     record(ctx, site, "get", property, &p);
     Ok(Some(value))

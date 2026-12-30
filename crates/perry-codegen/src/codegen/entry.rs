@@ -1,5 +1,7 @@
 //! Module-entry function emission. Split out of `codegen.rs` (now `codegen/mod.rs`).
 
+use crate::codegen::entry::module_init::InitTables;
+use crate::collectors::hir_facts::RegionFactInputs;
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result};
@@ -115,26 +117,52 @@ pub(super) fn entry_evaluates_as_esm(hir: &HirModule, cross_module: &CrossModule
         )
 }
 
+/// The module tables the entry of a module reads.
+pub(crate) struct EntryTables<'a> {
+    pub(crate) func_names: &'a HashMap<u32, String>,
+    pub(crate) strings: &'a mut StringPool,
+    pub(crate) classes: &'a HashMap<String, &'a perry_hir::Class>,
+    pub(crate) methods: &'a HashMap<(String, String), String>,
+    pub(crate) module_globals: &'a HashMap<u32, String>,
+    pub(crate) import_function_prefixes: &'a HashMap<String, String>,
+    pub(crate) enums: &'a crate::EnumTable,
+    pub(crate) static_field_globals: &'a HashMap<(String, String), String>,
+    pub(crate) class_ids: &'a HashMap<String, u32>,
+    pub(crate) func_signatures: &'a HashMap<u32, (usize, bool, bool)>,
+    pub(crate) func_synthetic_arguments: &'a std::collections::HashSet<u32>,
+    pub(crate) module_prefix: &'a str,
+    pub(crate) is_entry: bool,
+    pub(crate) non_entry_module_prefixes: &'a [String],
+    pub(crate) module_boxed_vars: &'a std::collections::HashSet<u32>,
+    pub(crate) closure_rest_params: &'a HashMap<u32, usize>,
+    pub(crate) cross_module: &'a CrossModuleCtx<'a>,
+}
+
+/// Pointers, lengths, count, default locale and currencies of the table.
+type I18nStartup = (String, String, usize, usize, Option<(String, usize)>);
+
 pub(super) fn compile_module_entry(
     llmod: &mut LlModule,
     hir: &HirModule,
-    func_names: &HashMap<u32, String>,
-    strings: &mut StringPool,
-    classes: &HashMap<String, &perry_hir::Class>,
-    methods: &HashMap<(String, String), String>,
-    module_globals: &HashMap<u32, String>,
-    import_function_prefixes: &HashMap<String, String>,
-    enums: &crate::EnumTable,
-    static_field_globals: &HashMap<(String, String), String>,
-    class_ids: &HashMap<String, u32>,
-    func_signatures: &HashMap<u32, (usize, bool, bool)>,
-    func_synthetic_arguments: &std::collections::HashSet<u32>,
-    module_prefix: &str,
-    is_entry: bool,
-    non_entry_module_prefixes: &[String],
-    module_boxed_vars: &std::collections::HashSet<u32>,
-    closure_rest_params: &HashMap<u32, usize>,
-    cross_module: &CrossModuleCtx,
+    EntryTables {
+        func_names,
+        strings,
+        classes,
+        methods,
+        module_globals,
+        import_function_prefixes,
+        enums,
+        static_field_globals,
+        class_ids,
+        func_signatures,
+        func_synthetic_arguments,
+        module_prefix,
+        is_entry,
+        non_entry_module_prefixes,
+        module_boxed_vars,
+        closure_rest_params,
+        cross_module,
+    }: EntryTables<'_>,
     output_type: &str,
     // [`super::CompileOptions::permanent_image`]: whether the namespace has a
     // layout (`layout_desc::namespace_layout`).
@@ -220,22 +248,24 @@ pub(super) fn compile_module_entry(
         module_init::compile_module_init(
             llmod,
             hir,
-            func_names,
-            strings,
-            classes,
-            methods,
-            module_globals,
-            import_function_prefixes,
-            enums,
-            static_field_globals,
-            class_ids,
-            func_signatures,
-            func_synthetic_arguments,
-            module_prefix,
-            is_entry,
-            module_boxed_vars,
-            closure_rest_params,
-            cross_module,
+            InitTables {
+                func_names,
+                strings,
+                classes,
+                methods,
+                module_globals,
+                import_function_prefixes,
+                enums,
+                static_field_globals,
+                class_ids,
+                func_signatures,
+                func_synthetic_arguments,
+                module_prefix,
+                is_entry,
+                module_boxed_vars,
+                closure_rest_params,
+                cross_module,
+            },
             output_type,
             permanent_image,
             namespace_key_globals,
@@ -287,11 +317,16 @@ pub(super) fn compile_module_entry(
         // tail of `main` (when `cross_module.namespace_entries` is
         // non-empty) is what makes the entry observable through the
         // dynamic-import namespace; the stub does no work.
+        // The target of an `import()` defines its `__ns_populate` with the
+        // body and builds the namespace ahead of the dependencies.
         if !entry_in_init && !browser_eval {
-            for stub_name in [
-                format!("{module_prefix}__init"),
-                format!("{module_prefix}__ns_populate"),
-            ] {
+            let mut stubs = vec![format!("{module_prefix}__init")];
+            if ns_populate::before_evaluation(cross_module) {
+                ns_populate::declare_guard(llmod, module_prefix);
+            } else {
+                stubs.push(format!("{module_prefix}__ns_populate"));
+            }
+            for stub_name in stubs {
                 let stub = llmod.define_function(&stub_name, VOID, vec![]);
                 let _ = stub.create_block("entry");
                 stub.block_mut(0).unwrap().ret_void();
@@ -346,7 +381,7 @@ pub(super) fn compile_module_entry(
         // root registration), and run top-level statements. Without this,
         // module-level Maps/Arrays would never be registered as GC roots
         // and the first GC cycle after connect() would free them (issue #54).
-        let ic_base = llmod.ic_counter;
+        let birth_table_base = llmod.birth_table_counter;
         let buffer_alias_scopes = llmod.buffer_alias_scope_allocator();
         // Declare `perry_geisterhand_start` BEFORE `main` is created — once
         // `main` holds a mutable borrow on `llmod`, no further
@@ -431,57 +466,56 @@ pub(super) fn compile_module_entry(
         // still mutable — `main` claims the borrow below.
         //
         // (ptrs_global, lens_global, count, default_idx, currencies_const)
-        let i18n_startup: Option<(String, String, usize, usize, Option<(String, usize)>)> =
-            if is_dylib {
-                None
-            } else {
-                cross_module
-                    .i18n
-                    .as_ref()
-                    .filter(|i| !i.locale_codes.is_empty())
-                    .map(|i18n| {
-                        let mut ptr_elems: Vec<String> = Vec::new();
-                        let mut len_elems: Vec<String> = Vec::new();
-                        for code in &i18n.locale_codes {
-                            let (name, len) = llmod.add_string_constant(code);
-                            ptr_elems.push(format!("ptr @{}", name));
-                            len_elems.push(format!("i32 {}", len));
-                        }
-                        let count = i18n.locale_codes.len();
-                        let ptrs_global = "__perry_i18n_locale_ptrs".to_string();
-                        let lens_global = "__perry_i18n_locale_lens".to_string();
-                        llmod.add_raw_global(format!(
-                            "@{} = private unnamed_addr constant [{} x ptr] [{}]",
-                            ptrs_global,
-                            count,
-                            ptr_elems.join(", ")
-                        ));
-                        llmod.add_raw_global(format!(
-                            "@{} = private unnamed_addr constant [{} x i32] [{}]",
-                            lens_global,
-                            count,
-                            len_elems.join(", ")
-                        ));
-                        let currencies = if i18n.currencies.is_empty() {
-                            None
-                        } else {
-                            let joined = i18n
-                                .currencies
-                                .iter()
-                                .map(|(l, c)| format!("{}={}", l, c))
-                                .collect::<Vec<_>>()
-                                .join(",");
-                            Some(llmod.add_string_constant(&joined))
-                        };
-                        (
-                            ptrs_global,
-                            lens_global,
-                            count,
-                            i18n.default_locale_idx,
-                            currencies,
-                        )
-                    })
-            };
+        let i18n_startup: Option<I18nStartup> = if is_dylib {
+            None
+        } else {
+            cross_module
+                .i18n
+                .as_ref()
+                .filter(|i| !i.locale_codes.is_empty())
+                .map(|i18n| {
+                    let mut ptr_elems: Vec<String> = Vec::new();
+                    let mut len_elems: Vec<String> = Vec::new();
+                    for code in &i18n.locale_codes {
+                        let (name, len) = llmod.add_string_constant(code);
+                        ptr_elems.push(format!("ptr @{}", name));
+                        len_elems.push(format!("i32 {}", len));
+                    }
+                    let count = i18n.locale_codes.len();
+                    let ptrs_global = "__perry_i18n_locale_ptrs".to_string();
+                    let lens_global = "__perry_i18n_locale_lens".to_string();
+                    llmod.add_raw_global(format!(
+                        "@{} = private unnamed_addr constant [{} x ptr] [{}]",
+                        ptrs_global,
+                        count,
+                        ptr_elems.join(", ")
+                    ));
+                    llmod.add_raw_global(format!(
+                        "@{} = private unnamed_addr constant [{} x i32] [{}]",
+                        lens_global,
+                        count,
+                        len_elems.join(", ")
+                    ));
+                    let currencies = if i18n.currencies.is_empty() {
+                        None
+                    } else {
+                        let joined = i18n
+                            .currencies
+                            .iter()
+                            .map(|(l, c)| format!("{}={}", l, c))
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        Some(llmod.add_string_constant(&joined))
+                    };
+                    (
+                        ptrs_global,
+                        lens_global,
+                        count,
+                        i18n.default_locale_idx,
+                        currencies,
+                    )
+                })
+        };
         // Rule R-MODULE-INDEX: every module a runtime `require(absolutePath)`
         // may load (the Deferred `.next/server/**` modules, the
         // `perry.compilePackages` modules, the on-demand CommonJS modules of a
@@ -1008,6 +1042,10 @@ pub(super) fn compile_module_entry(
                     format!("ptrtoint (ptr @__perry_prepare_literals_{} to i64)", prefix);
                 blk.call_void("js_run_module_init_catching", &[(I64, &prepare_addr)]);
             }
+            if !entry_in_init && ns_populate::before_evaluation(cross_module) {
+                let build = ns_populate::builder(hir, cross_module, module_prefix);
+                blk.call_void(&build.expect("a namespace built ahead has a builder"), &[]);
+            }
             // Image run: the baseline is taken after the runtime prelude and the
             // eager literal pools (strings, function info, ordinary-object shape
             // registrations), right before the first module body, so none of
@@ -1103,22 +1141,24 @@ pub(super) fn compile_module_entry(
         let main_native_facts = crate::collectors::collect_native_region_fact_graph(
             main_init,
             &[],
-            &flat_const_ids,
-            &clamp_fn_ids,
-            &cross_module.clamp3_functions,
-            &main_boxed_vars,
-            module_globals,
-            // Module scope IS this body: its `Stmt::Let`s are walked directly, so
-            // there is nothing to seed from an enclosing scope (#6369).
-            &HashMap::new(),
-            classes,
-            &cross_module.compile_time_constants,
-            &cross_module.module_dispatch,
-            // #9363: module-scope views need their construction proofs here
-            // too — passing an empty map kept top-level accumulator loops on
-            // the rooted/guarded path while in-function ones were clean.
-            &cross_module.module_global_proven_types,
-            crate::codegen::facts_int32_locals::none(),
+            RegionFactInputs {
+                flat_const_ids: &flat_const_ids,
+                clamp_fn_ids: &clamp_fn_ids,
+                arg_dependent_clamp_fn_ids: &cross_module.clamp3_functions,
+                boxed_vars: &main_boxed_vars,
+                module_globals,
+                // Module scope IS this body: its `Stmt::Let`s are walked directly, so
+                // there is nothing to seed from an enclosing scope (#6369).
+                binding_types: &HashMap::new(),
+                classes,
+                compile_time_constants: &cross_module.compile_time_constants,
+                module_dispatch: &cross_module.module_dispatch,
+                // #9363: module-scope views need their construction proofs here
+                // too — passing an empty map kept top-level accumulator loops on
+                // the rooted/guarded path while in-function ones were clean.
+                module_global_proven_types: &cross_module.module_global_proven_types,
+                proven_int32: crate::codegen::facts_int32_locals::none(),
+            },
         );
         // #9363: the same redundant-shadow-slot pruning `codegen/function.rs`
         // does, which module init never got. The shadow map is built above
@@ -1266,7 +1306,7 @@ pub(super) fn compile_module_entry(
             import_function_node_submodule: &cross_module.import_function_node_submodule,
             namespace_node_submodules: &cross_module.namespace_node_submodules,
             namespace_v8_specifiers: &cross_module.namespace_v8_specifiers,
-            closure_captures: HashMap::new(),
+            closure_captures: Default::default(),
             current_closure_ptr: None,
             current_closure_slot: None,
             step_cells: None,
@@ -1306,7 +1346,7 @@ pub(super) fn compile_module_entry(
             non_escaping_import: None,
             closure_rest_params,
             local_closure_func_ids: HashMap::new(),
-            guard_free_closure_bindings: std::collections::HashSet::new(),
+            immutable_closure_bindings: None,
             local_closure_param_counts: HashMap::new(),
             resolved_plain_callback_targets: HashMap::new(),
             entry_callee_slots: HashMap::new(),
@@ -1522,6 +1562,8 @@ pub(super) fn compile_module_entry(
             typed_string_methods: &cross_module.typed_string_methods,
             typed_i1_method_param_reps: &cross_module.typed_i1_method_param_reps,
             typed_f64_closures: &cross_module.typed_f64_closures,
+            env_free_closures: &cross_module.env_free_closures,
+            closure_object_unread: false,
             closure_signatures: &cross_module.closure_signatures,
             typed_i32_closures: &cross_module.typed_i32_closures,
             typed_i1_closures: &cross_module.typed_i1_closures,
@@ -1529,7 +1571,7 @@ pub(super) fn compile_module_entry(
             typed_string_closures: &cross_module.typed_string_closures,
             typed_closure_capture_reps: &cross_module.typed_closure_capture_reps,
             was_unrolled: hir.init_was_unrolled,
-            ic_site_counter: ic_base,
+            birth_table_counter: birth_table_base,
             ic_globals: Vec::new(),
             born_let: None,
             typed_parse_rodata: Vec::new(),
@@ -1669,7 +1711,19 @@ pub(super) fn compile_module_entry(
             // enumerates it (trails' activesupport does this through
             // `include()`). Populating at the tail left that read seeing the
             // global's initial NaN-boxed `undefined`.
+            let built_ahead = ns_populate::before_evaluation(cross_module);
+            if built_ahead {
+                ns_populate::define(
+                    &mut ctx,
+                    hir,
+                    cross_module,
+                    namespace_key_globals,
+                    module_prefix,
+                    permanent_image,
+                );
+            }
             let self_namespace_populated = cross_module.namespace_self_import
+                && !built_ahead
                 && (!cross_module.namespace_entries.is_empty()
                     || cross_module.is_dynamic_import_target)
                 && !ctx.block().is_terminated();
@@ -1706,6 +1760,7 @@ pub(super) fn compile_module_entry(
             // → an empty NaN-boxed object → stored into `@__perry_ns_<prefix>`,
             // satisfying the consumer-side extern reference.
             if !self_namespace_populated
+                && !built_ahead
                 && (!cross_module.namespace_entries.is_empty()
                     || cross_module.is_dynamic_import_target)
                 && !ctx.block().is_terminated()
@@ -1924,13 +1979,13 @@ pub(super) fn compile_module_entry(
         }
         let ic_globals = std::mem::take(&mut ctx.ic_globals);
         let typed_parse_rodata = std::mem::take(&mut ctx.typed_parse_rodata);
-        let ic_end = ctx.ic_site_counter;
+        let birth_table_end = ctx.birth_table_counter;
         let pending = std::mem::take(&mut ctx.pending_declares);
         let helpers = std::mem::take(&mut ctx.pending_helpers);
         let buffer_alias_scopes = std::mem::take(&mut ctx.buffer_alias_scopes);
         let native_rep_records = std::mem::take(&mut ctx.native_rep_records);
         drop(ctx);
-        llmod.ic_counter = ic_end;
+        llmod.birth_table_counter = birth_table_end;
         llmod.commit_buffer_alias_scopes(buffer_alias_scopes);
         llmod.publish_native_rep_records(native_rep_records);
         for helper in helpers {

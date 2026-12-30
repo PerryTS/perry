@@ -24,8 +24,9 @@ npm ci --ignore-scripts --no-audit --no-fund
 npm run test:scripts
 ```
 
-Set the version in `[workspace.package]` of `Cargo.toml`, which is the only copy, if the current one
-already has a tag. Pull requests do not change it. Then make a branch for the release:
+The version stands in one place, `[workspace.package]` of `Cargo.toml`. If it already has a tag, move
+to the next one with `scripts/release/set_version.sh <version>`, which also refreshes the lock files.
+Other pull requests do not change it. Then make a branch for the release:
 
 ```bash
 VERSION=0.x.y                                        # the version in Cargo.toml
@@ -100,6 +101,9 @@ its identity to npm by itself.
   public are skipped if their bytes are equal; otherwise the release needs a new version.
 - After the tag, the workflow updates Homebrew, APT, winget and the build workers. Watch these too:
   they do not block.
+- After a stable release, move `main` to the next version with
+  `scripts/release/set_version.sh <version>` in a pull request. No nightly is built until then, because
+  it would count as older than the release.
 
 ### Settings on npm
 

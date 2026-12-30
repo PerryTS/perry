@@ -55,9 +55,11 @@ fn mode(e: &Expr) -> Option<u32> {
         _ => None,
     }
 }
+type RecordLoop<'a> = (u32, u32, u32, u32, bool, &'a [Stmt]);
+
 /// The payload, `next`, value and state locals of the loop over record `m`,
 /// whether it is fused, and its body.
-fn bound(stmts: &[Stmt], m: u32) -> Option<(u32, u32, u32, u32, bool, &[Stmt])> {
+fn bound(stmts: &[Stmt], m: u32) -> Option<RecordLoop<'_>> {
     for s in stmts {
         match s {
             Stmt::For {

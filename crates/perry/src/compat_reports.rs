@@ -16,7 +16,7 @@
 //! `CompatibilityReport::build`, the redacted version is what flushes
 //! out, and the cache only stores `snippet_hash` (already redaction-only).
 
-use crate::commands::publish::{load_config, save_config};
+use crate::commands::saved_config::{load_config, save_config};
 use crate::telemetry::{
     self, CompatibilityReports, TelemetryConfig, generate_client_id, load_telemetry_config,
     save_telemetry_config,

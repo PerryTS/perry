@@ -40,6 +40,11 @@ static DEV: AtomicBool = AtomicBool::new(false);
 /// `--no-cache`: the memory is neither read nor written.
 static NO_CACHE: AtomicBool = AtomicBool::new(false);
 
+/// `--no-cache` or `PERRY_NO_CACHE=1`.
+pub(super) fn no_cache() -> bool {
+    NO_CACHE.load(Ordering::Relaxed) || std::env::var("PERRY_NO_CACHE").is_ok_and(|v| v == "1")
+}
+
 /// Every build of this process is one of `perry dev`.
 pub(crate) fn use_dev_budget() {
     DEV.store(true, Ordering::Relaxed);
@@ -54,8 +59,8 @@ pub(super) fn apply(args: &CompileArgs, debug: bool) {
     let set = |name: &str| std::env::var(name).is_ok_and(|v| !v.trim().is_empty());
     // `perry dev` compiles again in this process: its own value is not the
     // user's.
-    let explicit = args.facts.is_some()
-        || args.facts_budget.is_some()
+    let explicit = args.speed.facts.is_some()
+        || args.speed.facts_budget.is_some()
         || set("PERRY_FACTS_MODE")
         || (set(VARIABLE) && !active());
     if let Some(units) = budget_for(debug, DEV.load(Ordering::Relaxed), explicit) {
@@ -166,10 +171,7 @@ impl Memory {
 /// Caches off, or an analysis-only or dump run (it wants the attempt).
 pub(super) fn always_attempts() -> bool {
     let on = |name: &str| std::env::var(name).is_ok_and(|v| v == "1");
-    NO_CACHE.load(Ordering::Relaxed)
-        || on("PERRY_NO_CACHE")
-        || on("PERRY_FACTS_ONLY")
-        || std::env::var_os("PERRY_FACTS_DUMP").is_some()
+    no_cache() || on("PERRY_FACTS_ONLY") || std::env::var_os("PERRY_FACTS_DUMP").is_some()
 }
 
 /// One file per program and stage: a new outcome replaces the old one.

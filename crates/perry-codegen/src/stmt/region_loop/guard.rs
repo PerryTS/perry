@@ -124,6 +124,14 @@ pub(super) fn emit_guard_word(ctx: &mut FnCtx<'_>, rv: &mut Receiver) -> (Sites,
     (sites, word)
 }
 
+/// Where the guard goes on.
+#[derive(Clone, Copy)]
+pub(crate) struct BodyGuardExits<'a> {
+    pub(crate) inline_l: &'a str,
+    pub(crate) spill_l: &'a str,
+    pub(crate) fail_l: &'a str,
+}
+
 /// A single-receiver BODY region's guard, emitted as control flow straight
 /// into its F copies: the all-inline word's match branches to `inline_l`, the
 /// spill word's to `spill_l`, anything else to `fail_l`. Run every iteration,
@@ -136,9 +144,11 @@ pub(super) fn emit_body_guard_direct(
     sites: &Sites,
     word: &str,
     entry_tests: &[u32],
-    inline_l: &str,
-    spill_l: &str,
-    fail_l: &str,
+    BodyGuardExits {
+        inline_l,
+        spill_l,
+        fail_l,
+    }: BodyGuardExits<'_>,
     tested_words_enter: bool,
 ) -> Result<()> {
     let live = ctx.block().icmp_ne(I64, word, RETIRED_WORD);

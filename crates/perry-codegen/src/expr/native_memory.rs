@@ -1,3 +1,5 @@
+use crate::expr::record_value::AccessRecord;
+use crate::native_value::rep::BufferViewShape;
 use anyhow::Result;
 use perry_hir::Expr;
 use perry_hir::types::Type as HirType;
@@ -288,26 +290,30 @@ fn record_bulk_view(
     let lowered = buffer_view_lowered_value(
         data_ptr,
         len_i32,
-        view.elem.clone(),
-        view.element_width_bytes,
-        view.index_unit,
-        view.view_byte_offset,
-        view.length_offset_from_data,
-        bounds.clone(),
-        alias.clone(),
+        BufferViewShape {
+            elem: view.elem.clone(),
+            element_width_bytes: view.element_width_bytes,
+            index_unit: view.index_unit,
+            view_byte_offset: view.view_byte_offset,
+            length_offset_from_data: view.length_offset_from_data,
+            bounds: bounds.clone(),
+            alias: alias.clone(),
+        },
     );
     ctx.record_lowered_value_with_access_mode(
         expr_kind,
         Some(local_id),
         consumer,
         &lowered,
-        Some(bounds),
-        Some(alias),
-        Some(BufferAccessMode::CheckedNative),
-        None,
-        false,
-        false,
-        Vec::new(),
+        AccessRecord {
+            bounds_state: Some(bounds),
+            alias_state: Some(alias),
+            access_mode: Some(BufferAccessMode::CheckedNative),
+            materialization_reason: None,
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: Vec::new(),
+        },
     );
     attach_buffer_view_facts(ctx, view);
 }
@@ -324,13 +330,15 @@ fn record_runtime_fallback(
         None,
         consumer,
         &lowered,
-        Some(BoundsState::Unknown),
-        Some(AliasState::Unknown),
-        Some(BufferAccessMode::DynamicFallback),
-        Some(reason),
-        false,
-        false,
-        Vec::new(),
+        AccessRecord {
+            bounds_state: Some(BoundsState::Unknown),
+            alias_state: Some(AliasState::Unknown),
+            access_mode: Some(BufferAccessMode::DynamicFallback),
+            materialization_reason: Some(reason),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: Vec::new(),
+        },
     );
 }
 

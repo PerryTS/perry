@@ -52,7 +52,7 @@ mod closure_analysis;
 /// the array path; function-value wrappers keep every declared param.
 #[cfg(test)]
 mod closure_call_arity_tests;
-mod console_promise;
+pub(crate) mod console_promise;
 pub(crate) mod field_read_call;
 pub(crate) mod member_call;
 #[cfg(test)]
@@ -93,6 +93,9 @@ pub(crate) mod imported_call;
 pub(crate) mod index_split;
 #[cfg(test)]
 mod pipeline_call_tests;
+mod proto_call;
+#[cfg(test)]
+mod proto_call_tests;
 pub(crate) mod proven_call;
 #[cfg(test)]
 mod proven_call_tests;
@@ -212,7 +215,9 @@ pub(crate) use native::lower_native_method_call;
 // (codegen.rs / expr.rs / stmt.rs) so `crate::lower_call::lower_new`
 // etc. keep resolving after the split.
 pub(crate) use builtin::lower_global_intrinsic_new;
-pub(crate) use field_init::{FieldInitMode, apply_field_initializers_recursive};
+pub(crate) use field_init::{
+    FieldInitMode, apply_field_initializers_recursive, root_fields_follow_super,
+};
 pub(crate) use new::{
     emit_class_capture_writeback, lower_new, lower_new_checked, lower_new_member_captured,
 };
@@ -356,6 +361,9 @@ pub(crate) fn lower_operands_rooted<'a>(
     lower_operands_rooted_checked(ctx, first, args, None)
 }
 
+/// Runs on the value of the leading operand before the first argument is evaluated.
+pub(crate) type OperandCheck<'a> = Option<&'a mut dyn FnMut(&mut FnCtx<'_>, &str)>;
+
 /// [`lower_operands_rooted`] with `check` run on the leading operand's value
 /// after it is evaluated and before the first argument is: a receiver whose
 /// member read throws (ToObject of `null`/`undefined`, ECMA-262 13.3.6.1
@@ -365,7 +373,7 @@ pub(crate) fn lower_operands_rooted_checked<'a>(
     ctx: &mut FnCtx<'_>,
     first: &'a Expr,
     args: &'a [Expr],
-    check: Option<&mut dyn FnMut(&mut FnCtx<'_>, &str)>,
+    check: OperandCheck<'_>,
 ) -> Result<(String, Vec<String>, crate::rooting::RootedGroup<'a>)> {
     let mut group = crate::rooting::open_rooted_group(1 + args.len());
     let collects = crate::rooting::any_operand_may_collect(ctx, args.iter());
@@ -920,6 +928,14 @@ fn lower_call_ordinary(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Res
     }
     // ONCHANGE2: a call the facts prove runs one class method body calls it.
     if let Some(value) = property_get::try_lower_proven_method_call(ctx, callee, args)? {
+        return Ok(value);
+    }
+    // R-PROTO-CALL: one that runs one function expression stored on a
+    // prototype calls that body.
+    if let Some(value) =
+        index_split::with_call_site(callee, || proto_call::try_lower(ctx, callee, args))?
+    {
+        crate::codegen::facts_rep::witness_number_call(ctx, callee, &value);
         return Ok(value);
     }
     // The call's site offset, for every route that consults the call-site

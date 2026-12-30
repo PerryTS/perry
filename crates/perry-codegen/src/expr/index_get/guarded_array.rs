@@ -16,6 +16,7 @@
 //! `*_index_get_guard` helpers are the only calls in the receiver's live range,
 //! and neither re-enters user code.
 
+use crate::expr::record_value::FactsRecord;
 use anyhow::Result;
 
 use crate::nanbox::POINTER_MASK_I64;
@@ -88,6 +89,14 @@ fn lower_trusted_numeric_array_index_get(
     }
 }
 
+/// How an element read may leave the fast lane.
+#[derive(Clone, Copy)]
+pub(crate) struct ArrayReadMode<'a> {
+    pub(crate) require_numeric_layout: bool,
+    pub(crate) coerce_numeric_fallback: bool,
+    pub(crate) receiver_slot: Option<&'a str>,
+}
+
 /// Consume #9254 phase 3's one-time receiver validation at an exact bounded
 /// read. `valid_i1` dominates the loop and is invariant; the true arm needs
 /// only the refreshed handle load and raw element access, while the false arm
@@ -98,9 +107,11 @@ pub(super) fn lower_region_validated_array_index_get(
     arr_box: &str,
     idx_i32: &str,
     block_prefix: &str,
-    require_numeric_layout: bool,
-    coerce_numeric_fallback: bool,
-    receiver_slot: Option<&str>,
+    ArrayReadMode {
+        require_numeric_layout,
+        coerce_numeric_fallback,
+        receiver_slot,
+    }: ArrayReadMode<'_>,
 ) -> Result<String> {
     let Some(access) = ctx
         .receiver_descriptors
@@ -149,24 +160,26 @@ pub(super) fn lower_region_validated_array_index_get(
             Some(arr_id),
             "receiver_descriptor",
             &lowered,
-            Some(BoundsState::Proven {
-                proof: BoundsProof::LoopGuard,
-            }),
-            None,
-            Some(BufferAccessMode::CheckedNative),
-            None,
-            None,
-            None,
-            vec![raw_f64_layout_fact(
-                Some(arr_id),
-                "consumed",
-                "receiver_descriptor",
-                None,
-            )],
-            Vec::new(),
-            false,
-            false,
-            vec!["receiver_region=validated_once".to_string()],
+            FactsRecord {
+                bounds_state: Some(BoundsState::Proven {
+                    proof: BoundsProof::LoopGuard,
+                }),
+                alias_state: None,
+                access_mode: Some(BufferAccessMode::CheckedNative),
+                materialization_reason: None,
+                scalar_conversion: None,
+                buffer_access: None,
+                extra_consumed_facts: vec![raw_f64_layout_fact(
+                    Some(arr_id),
+                    "consumed",
+                    "receiver_descriptor",
+                    None,
+                )],
+                extra_rejected_facts: Vec::new(),
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec!["receiver_region=validated_once".to_string()],
+            },
         );
     }
 
@@ -368,11 +381,22 @@ pub(super) fn lower_guarded_array_index_get(
         arr_box,
         GuardedArrayIndex::Signed(idx_i32),
         block_prefix,
-        require_numeric_layout,
-        coerce_numeric_fallback,
-        receiver_slot,
-        None,
+        BoundedReadMode {
+            require_numeric_layout,
+            coerce_numeric_fallback,
+            receiver_slot,
+            negative_exit: None,
+        },
     )
+}
+
+/// `ArrayReadMode` with an exit for a negative index.
+#[derive(Clone, Copy)]
+pub(crate) struct BoundedReadMode<'a> {
+    pub(crate) require_numeric_layout: bool,
+    pub(crate) coerce_numeric_fallback: bool,
+    pub(crate) receiver_slot: Option<&'a str>,
+    pub(crate) negative_exit: Option<&'a str>,
 }
 
 /// [`lower_guarded_array_index_get`] for a key the caller has NOT tested
@@ -383,20 +407,24 @@ pub(super) fn lower_guarded_array_index_get_bounded(
     arr_box: &str,
     idx_i32: &str,
     block_prefix: &str,
-    require_numeric_layout: bool,
-    coerce_numeric_fallback: bool,
-    receiver_slot: Option<&str>,
-    negative_exit: Option<&str>,
+    BoundedReadMode {
+        require_numeric_layout,
+        coerce_numeric_fallback,
+        receiver_slot,
+        negative_exit,
+    }: BoundedReadMode<'_>,
 ) -> Result<String> {
     lower_guarded_array_index_get_with_index(
         ctx,
         arr_box,
         GuardedArrayIndex::Signed(idx_i32),
         block_prefix,
-        require_numeric_layout,
-        coerce_numeric_fallback,
-        receiver_slot,
-        negative_exit,
+        BoundedReadMode {
+            require_numeric_layout,
+            coerce_numeric_fallback,
+            receiver_slot,
+            negative_exit,
+        },
     )
 }
 
@@ -485,10 +513,12 @@ pub(super) fn lower_unsigned_array_index_get(
             number: index,
         },
         "array_record_index",
-        false,
-        false,
-        receiver_slot,
-        None,
+        BoundedReadMode {
+            require_numeric_layout: false,
+            coerce_numeric_fallback: false,
+            receiver_slot,
+            negative_exit: None,
+        },
     )
 }
 
@@ -502,17 +532,19 @@ fn lower_guarded_array_index_get_with_index(
     arr_box: &str,
     index: GuardedArrayIndex<'_>,
     block_prefix: &str,
-    require_numeric_layout: bool,
-    coerce_numeric_fallback: bool,
-    receiver_slot: Option<&str>,
-    negative_exit: Option<&str>,
+    BoundedReadMode {
+        require_numeric_layout,
+        coerce_numeric_fallback,
+        receiver_slot,
+        negative_exit,
+    }: BoundedReadMode<'_>,
 ) -> Result<String> {
     let canonical = matches!(index, GuardedArrayIndex::Signed(_));
     let (idx_i32, unsigned_index) = match index {
         GuardedArrayIndex::Signed(value) => (value, None),
         GuardedArrayIndex::Unsigned { i32_value, number } => (i32_value, Some(number)),
     };
-    let site_id = ctx.typed_feedback_site_id(ctx.ic_site_counter);
+    let site_id = ctx.typed_feedback_site_id(ctx.func.site_count);
     crate::typed_feedback_profile::register_site(
         site_id,
         &ctx.func.name,
@@ -685,7 +717,6 @@ fn lower_guarded_array_index_get_with_index(
         &cold_mode,
         &idx_box,
         &feedback_site_id,
-        true,
         coerce_numeric_fallback,
         unsigned_index.and(receiver_slot),
     );
@@ -699,33 +730,35 @@ fn lower_guarded_array_index_get_with_index(
             None,
             "js_typed_feedback_array_index_get_fallback_boxed",
             &fallback,
-            Some(BoundsState::Unknown),
-            None,
-            Some(BufferAccessMode::DynamicFallback),
-            Some(MaterializationReason::RuntimeApi),
-            None,
-            None,
-            Vec::new(),
-            vec![
-                raw_f64_layout_fact(
-                    None,
-                    "rejected",
-                    "numeric_array_index_get_guard",
-                    Some(MaterializationReason::RuntimeApi),
-                ),
-                raw_f64_layout_fact(
-                    None,
-                    "invalidated",
-                    "runtime_api",
-                    Some(MaterializationReason::RuntimeApi),
-                ),
-            ],
-            false,
-            false,
-            replay_fact
-                .as_ref()
-                .map(|fact| vec![format!("typed_feedback_replay_fallback={}", fact.fact_id)])
-                .unwrap_or_default(),
+            FactsRecord {
+                bounds_state: Some(BoundsState::Unknown),
+                alias_state: None,
+                access_mode: Some(BufferAccessMode::DynamicFallback),
+                materialization_reason: Some(MaterializationReason::RuntimeApi),
+                scalar_conversion: None,
+                buffer_access: None,
+                extra_consumed_facts: Vec::new(),
+                extra_rejected_facts: vec![
+                    raw_f64_layout_fact(
+                        None,
+                        "rejected",
+                        "numeric_array_index_get_guard",
+                        Some(MaterializationReason::RuntimeApi),
+                    ),
+                    raw_f64_layout_fact(
+                        None,
+                        "invalidated",
+                        "runtime_api",
+                        Some(MaterializationReason::RuntimeApi),
+                    ),
+                ],
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: replay_fact
+                    .as_ref()
+                    .map(|fact| vec![format!("typed_feedback_replay_fallback={}", fact.fact_id)])
+                    .unwrap_or_default(),
+            },
         );
     }
 
@@ -768,35 +801,39 @@ fn lower_guarded_array_index_get_with_index(
             None,
             "js_array_numeric_get_f64_unboxed",
             &fast,
-            Some(BoundsState::Guarded {
-                guard_id: "numeric_array_index_get_guard".to_string(),
-            }),
-            None,
-            Some(BufferAccessMode::CheckedNative),
-            None,
-            None,
-            None,
-            {
-                let mut facts = vec![raw_f64_layout_fact(
-                    None,
-                    "consumed",
-                    "numeric_array_index_get_guard",
-                    None,
-                )];
-                if let Some(fact) = &replay_fact {
-                    facts.push(fact.clone());
-                }
-                facts
+            FactsRecord {
+                bounds_state: Some(BoundsState::Guarded {
+                    guard_id: "numeric_array_index_get_guard".to_string(),
+                }),
+                alias_state: None,
+                access_mode: Some(BufferAccessMode::CheckedNative),
+                materialization_reason: None,
+                scalar_conversion: None,
+                buffer_access: None,
+                extra_consumed_facts: {
+                    let mut facts = vec![raw_f64_layout_fact(
+                        None,
+                        "consumed",
+                        "numeric_array_index_get_guard",
+                        None,
+                    )];
+                    if let Some(fact) = &replay_fact {
+                        facts.push(fact.clone());
+                    }
+                    facts
+                },
+                extra_rejected_facts: Vec::new(),
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: replay_fact
+                    .as_ref()
+                    .map(|_| {
+                        vec![
+                            "typed_feedback_replay_selected=fresh_numeric_array_observation".into(),
+                        ]
+                    })
+                    .unwrap_or_default(),
             },
-            Vec::new(),
-            false,
-            false,
-            replay_fact
-                .as_ref()
-                .map(|_| {
-                    vec!["typed_feedback_replay_selected=fresh_numeric_array_observation".into()]
-                })
-                .unwrap_or_default(),
         );
     }
 
@@ -1030,9 +1067,8 @@ pub(super) fn emit_read_cold(
     mode: &str,
     boxed_index: &str,
     site: &str,
-    _numeric_layout: bool,
     coerce: bool,
-    _receiver_slot: Option<&str>,
+    receiver_slot: Option<&str>,
 ) -> String {
     crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_READ_COLD);
     // Low bit carries coercion for either a small operation code or the
@@ -1043,7 +1079,7 @@ pub(super) fn emit_read_cold(
     } else {
         mode.to_string()
     };
-    let scratch = (_receiver_slot.is_some() || typed_feedback_emission_enabled())
+    let scratch = (receiver_slot.is_some() || typed_feedback_emission_enabled())
         .then(|| ctx.func.alloca_entry_array(I64, 3));
     let (control, source) = if let Some(scratch) = &scratch {
         ctx.block().store(I64, site, scratch);
@@ -1054,7 +1090,7 @@ pub(super) fn emit_read_cold(
         let control = ctx.block().or(
             I64,
             &pointer,
-            if _receiver_slot.is_some() { "6" } else { "2" },
+            if receiver_slot.is_some() { "6" } else { "2" },
         );
         (control, Some(source))
     } else {
@@ -1065,7 +1101,7 @@ pub(super) fn emit_read_cold(
         "perry_array_read_cold_shared",
         &[(DOUBLE, receiver), (DOUBLE, boxed_index), (I64, &control)],
     );
-    if let (Some(source), Some(root)) = (source, _receiver_slot) {
+    if let (Some(source), Some(root)) = (source, receiver_slot) {
         let live = ctx.block().load(DOUBLE, &source);
         ctx.block().store(DOUBLE, &live, root);
     }
@@ -1162,31 +1198,33 @@ pub(super) fn lower_packed_f64_loop_index_get(
         Some(arr_id),
         array_kind.load_consumer_f64(),
         &lowered,
-        Some(BoundsState::Guarded {
-            guard_id: guard_id.to_string(),
-        }),
-        None,
-        Some(BufferAccessMode::CheckedNative),
-        None,
-        None,
-        None,
-        vec![
-            array_kind_fact(
-                Some(arr_id),
-                "consumed",
-                array_kind.array_kind_label(),
-                None,
-            ),
-            raw_f64_layout_fact(Some(arr_id), "consumed", guard_id, None),
-        ],
-        Vec::new(),
-        false,
-        false,
-        vec![
-            "index_range=nonnegative_i32".to_string(),
-            "length_range=guarded_i32".to_string(),
-            "storage_layout=raw_f64_numeric_slots".to_string(),
-        ],
+        FactsRecord {
+            bounds_state: Some(BoundsState::Guarded {
+                guard_id: guard_id.to_string(),
+            }),
+            alias_state: None,
+            access_mode: Some(BufferAccessMode::CheckedNative),
+            materialization_reason: None,
+            scalar_conversion: None,
+            buffer_access: None,
+            extra_consumed_facts: vec![
+                array_kind_fact(
+                    Some(arr_id),
+                    "consumed",
+                    array_kind.array_kind_label(),
+                    None,
+                ),
+                raw_f64_layout_fact(Some(arr_id), "consumed", guard_id, None),
+            ],
+            extra_rejected_facts: Vec::new(),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                "index_range=nonnegative_i32".to_string(),
+                "length_range=guarded_i32".to_string(),
+                "storage_layout=raw_f64_numeric_slots".to_string(),
+            ],
+        },
     );
     value
 }

@@ -69,6 +69,35 @@ pub(super) struct LinkInputs {
     pub(super) wasm_host_lib_resolved: Option<PathBuf>,
 }
 
+/// What stays the same during the whole tail.
+#[derive(Clone, Copy)]
+struct TailContext<'a> {
+    args: &'a CompileArgs,
+    ctx: &'a CompilationContext,
+    format: OutputFormat,
+    target: &'a Option<String>,
+    compiled_features: &'a [String],
+    object_output_dir: &'a Path,
+    object_cache: &'a ObjectCache,
+    native_class_receipt: &'a Option<serde_json::Value>,
+    verbose: u8,
+}
+
+/// The objects of the link. `fingerprints` runs parallel to `paths`.
+struct LinkObjects {
+    cleanup_paths: Vec<PathBuf>,
+    fingerprints: Vec<Option<String>>,
+    paths: Vec<PathBuf>,
+}
+
+/// The runtime archives beside the runtime itself.
+#[derive(Clone, Copy)]
+struct OptionalLibs<'a> {
+    optimized_libs: &'a OptimizedLibs,
+    stdlib_lib_resolved: &'a Option<PathBuf>,
+    wasm_host_lib_resolved: &'a Option<PathBuf>,
+}
+
 pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     let LinkInputs {
         args,
@@ -90,9 +119,9 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         format,
         i18n_config,
         i18n_table,
-        mut obj_cleanup_paths,
-        mut obj_fingerprints,
-        mut obj_paths,
+        obj_cleanup_paths,
+        obj_fingerprints,
+        obj_paths,
         object_bytes_materialized,
         object_cache_paths_reused,
         object_cache_paths_stored,
@@ -118,6 +147,22 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         verbose,
         wasm_host_lib_resolved,
     } = inputs;
+    let mut objects = LinkObjects {
+        cleanup_paths: obj_cleanup_paths,
+        fingerprints: obj_fingerprints,
+        paths: obj_paths,
+    };
+    let cx = TailContext {
+        args: &args,
+        ctx: &ctx,
+        format,
+        target: &target,
+        compiled_features: &compiled_features,
+        object_output_dir: &object_output_dir,
+        object_cache: &object_cache,
+        native_class_receipt: &native_class_receipt,
+        verbose,
+    };
     // ── Loud failure summary ─────────────────────────────────────────
     //
     // Render the per-module compile errors prominently *here*, before
@@ -202,8 +247,8 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     let mut atom_census = (!wasi).then(|| {
         static_seeds::CensusInputs::new(
             &args,
-            &obj_paths,
-            &obj_fingerprints,
+            &objects.paths,
+            &objects.fingerprints,
             program_layout_ordinals.dynamic_layouts,
             &atom_archives,
             kept_passes.as_ref().map(|kept| &kept.censuses),
@@ -214,42 +259,32 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     // `perry_codegen::stubs::static_shape_seed_ll`), the seed table the
     // entry's layout image names; empty when the program has no seedable id.
     let seed_path = static_seeds::write_object(
-        &args,
-        format,
-        &object_output_dir,
-        &program_layout_ordinals,
-        &program_layouts,
-        program_static_seeds,
-        &desc_rows,
+        &cx,
+        static_seeds::LayoutRows {
+            ordinals: &program_layout_ordinals,
+            layouts: &program_layouts,
+            static_seeds: program_static_seeds,
+            desc_rows: &desc_rows,
+        },
         &link_plan,
         &mut atom_census,
-        &target,
-        verbose,
     )?;
     #[cfg(feature = "target-wasi")]
     if let Some(flavour) = target
         .as_deref()
         .and_then(super::super::wasi_flavour::Flavour::from_target)
     {
-        return wasi::link(
-            &args,
-            &compiled_features,
-            &ctx,
-            flavour,
-            web_runtime,
-            web_loop,
-            format,
-            obj_cleanup_paths,
-            obj_paths,
-            &object_output_dir,
-            seed_path,
-            verbose,
-        );
+        return wasi::link(&cx, flavour, web_runtime, web_loop, objects, seed_path);
     }
 
     // Resolved before codegen (design §4.4); a WASI build returned above.
     let optimized_libs: OptimizedLibs =
         optimized_libs.expect("native link set is resolved before codegen");
+    let libs = OptionalLibs {
+        optimized_libs: &optimized_libs,
+        stdlib_lib_resolved: &stdlib_lib_resolved,
+        wasm_host_lib_resolved: &wasm_host_lib_resolved,
+    };
 
     // Optional runtime features — and perry-stdlib's, when the stdlib is
     // linked — install through the installers this object registers (see
@@ -257,29 +292,14 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     // auto-optimized archive, only this program's features for a prebuilt
     // full-feature one. Generated before the stub scan below so the scan sees
     // its install references resolved by the runtime/stdlib archives.
-    runtime_installs::emit(
-        &component_host_lib,
-        &ctx,
-        family_live,
-        format,
-        &mut obj_cleanup_paths,
-        &mut obj_fingerprints,
-        &mut obj_paths,
-        &object_output_dir,
-        &optimized_libs,
-        &stdlib_lib_resolved,
-        &target,
-        verbose,
-        &wasm_host_lib_resolved,
-        args.native_worker_image,
-    )?;
+    runtime_installs::emit(&cx, &component_host_lib, family_live, &mut objects, &libs)?;
 
     // Keep the native object order unchanged; WASI appended this same seed
     // object before its early return above.
     if let Some(seed_path) = seed_path {
-        obj_cleanup_paths.push(seed_path.clone());
-        obj_paths.push(seed_path);
-        obj_fingerprints.push(None);
+        objects.cleanup_paths.push(seed_path.clone());
+        objects.paths.push(seed_path);
+        objects.fingerprints.push(None);
     }
     // R-SEED-IMAGE P2: the atom image covers the key records of every object
     // the link holds so far (the program's modules, the seed unit, installs):
@@ -294,35 +314,23 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         &args,
         &link_plan,
         atom_census,
-        &obj_paths,
+        &objects.paths,
         &object_output_dir,
         &target,
     )? {
-        obj_cleanup_paths.push(atom_image.clone());
+        objects.cleanup_paths.push(atom_image.clone());
         if args.output_type == "staticlib" && !args.no_link {
             staticlib_atom_image = Some(atom_image);
         } else {
-            obj_paths.push(atom_image);
-            obj_fingerprints.push(None);
+            objects.paths.push(atom_image);
+            objects.fingerprints.push(None);
         }
     }
 
     // Generate stubs for missing symbols from unresolved imports (npm packages etc.)
     // The same scan names the shared-library functions a native glibc link
     // binds lazily (`link::lazy_imports`).
-    let lazy_import_candidates = symbol_stubs::generate(
-        &ctx,
-        &link_plan,
-        format,
-        &mut obj_cleanup_paths,
-        &mut obj_fingerprints,
-        &mut obj_paths,
-        &object_output_dir,
-        &optimized_libs,
-        &stdlib_lib_resolved,
-        &target,
-        &wasm_host_lib_resolved,
-    )?;
+    let lazy_import_candidates = symbol_stubs::generate(&cx, &link_plan, &mut objects, &libs)?;
 
     // Generate JS bundle if needed
     let _js_bundle_path = if !ctx.js_modules.is_empty() {
@@ -344,9 +352,9 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
                 if matches!(format, OutputFormat::Text) {
                     println!("Embedded JS bundle: {}", obj.display());
                 }
-                obj_cleanup_paths.push(obj.clone());
-                obj_paths.push(obj);
-                obj_fingerprints.push(None);
+                objects.cleanup_paths.push(obj.clone());
+                objects.paths.push(obj);
+                objects.fingerprints.push(None);
             }
             Err(e) => {
                 // Don't hard-fail — the on-disk `__perry_js_bundle.js`
@@ -387,10 +395,6 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     // layer (no `main` emission, `perry_module_init` entrypoint), but the
     // link step uses `ar` instead of `cc -shared`.
     let is_staticlib = args.output_type == "staticlib";
-    // #854: kept as documentation of the library-output predicate; the
-    // exe_path closure below branches on is_dylib/is_staticlib directly,
-    // so this aggregate is currently unread.
-    let _is_library_output = is_dylib || is_staticlib;
     let exe_path = match args.output.clone() {
         Some(p) => output_path::requested_output_path(p, is_dylib, is_staticlib, target.as_deref()),
         // The default output path when no `-o` is given. Lives in
@@ -416,15 +420,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         exe_path
     };
 
-    failure::link_empty_stubs(
-        &ctx,
-        &failed_modules,
-        &mut obj_cleanup_paths,
-        &mut obj_fingerprints,
-        &mut obj_paths,
-        &object_output_dir,
-        &target,
-    )?;
+    failure::link_empty_stubs(&cx, &failed_modules, &mut objects)?;
 
     // Resolve every explicit and graph-discovered asset before the no-link
     // return so diagnostics and the provenance manifest are available for
@@ -436,18 +432,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         // the object defining it is emitted beside the other program objects
         // (the linked path emits it below).
         if args.output_type == "staticlib" {
-            embedded_assets::link_object(
-                &args,
-                &bunfs_text_modules,
-                &ctx,
-                &embedded_assets,
-                format,
-                &mut obj_cleanup_paths,
-                &mut obj_fingerprints,
-                &mut obj_paths,
-                &object_output_dir,
-                &target,
-            )?;
+            embedded_assets::link_object(&cx, &bunfs_text_modules, &embedded_assets, &mut objects)?;
         }
         if perry_codegen::verify_facts::enabled() {
             perry_codegen::verify_facts::write_manifest(&exe_path)?;
@@ -463,15 +448,14 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
             None
         };
         super::super::native_class_ids::write_receipt(
-            &args.native_class_id_receipt,
+            &args.native_host.native_class_id_receipt,
             &native_class_receipt,
-            &obj_paths,
+            &objects.paths,
         )?;
         return Ok(CompileResult {
             output_path: exe_path,
             target: target.clone().unwrap_or_else(|| "native".to_string()),
             bundle_id: None,
-            is_dylib,
             codegen_cache_stats,
         });
     }
@@ -484,32 +468,15 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     // config are package/project-root-relative, so use the same walked-up root
     // as package.json, perry.toml, and the on-disk caches. Otherwise an entry
     // at `src/main.ts` makes `--embed ./dist/**` silently search `src/dist`.
-    embedded_assets::link_object(
-        &args,
-        &bunfs_text_modules,
-        &ctx,
-        &embedded_assets,
-        format,
-        &mut obj_cleanup_paths,
-        &mut obj_fingerprints,
-        &mut obj_paths,
-        &object_output_dir,
-        &target,
-    )?;
+    embedded_assets::link_object(&cx, &bunfs_text_modules, &embedded_assets, &mut objects)?;
     // runtime archive), so the program's TLS slots get pages of their own.
-    snap_image::push_tls_anchors(
-        &mut obj_cleanup_paths,
-        &mut obj_fingerprints,
-        &mut obj_paths,
-        &object_output_dir,
-        &target,
-    )?;
+    snap_image::push_tls_anchors(&cx, &mut objects)?;
     // CTEVAL: the runner unit the entry hands to `js_cteval_enter`.
     if let Some(c) = &cteval {
         let runner = c.runner_object(&object_output_dir, &exe_path)?;
-        obj_cleanup_paths.push(runner.clone());
-        obj_fingerprints.push(None);
-        obj_paths.push(runner);
+        objects.cleanup_paths.push(runner.clone());
+        objects.fingerprints.push(None);
+        objects.paths.push(runner);
     }
 
     match format {
@@ -523,22 +490,12 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         OutputFormat::Json => {}
     }
 
-    let is_ios = matches!(target.as_deref(), Some("ios-simulator") | Some("ios"));
-    let is_visionos = matches!(
-        target.as_deref(),
-        Some("visionos-simulator") | Some("visionos")
-    );
-    let is_android = is_android_target(target.as_deref());
-    let is_harmonyos = matches!(
-        target.as_deref(),
-        Some("harmonyos") | Some("harmonyos-simulator")
-    );
-    let is_linux = matches!(target.as_deref(), Some(t) if t.starts_with("linux"))
-        || (target.is_none() && cfg!(target_os = "linux"));
-    let _is_windows = is_windows_target(target.as_deref());
-    // is_watchos / is_tvos are defined below (near the per-platform link step).
-    // The is_cross_* bindings are derived inside `link::build_and_run_link`, which is the
-    // only consumer.
+    let LinkPlatform {
+        is_android,
+        is_harmonyos,
+        is_linux,
+        ..
+    } = LinkPlatform::of(target.as_deref());
 
     // #1088 — staticlib output: bundle the object files into a `.a` / `.lib`
     // archive. Skip runtime / stdlib linking entirely; the Rust/C/C++ host
@@ -547,40 +504,12 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     // emits `perry_module_init` instead of `main` (see is_dylib branch in
     // codegen/entry.rs, which now also covers `staticlib`).
     if is_staticlib {
-        return staticlib::link(
-            &args,
-            &compiled_features,
-            &native_class_receipt,
-            &ctx,
-            exe_path,
-            format,
-            obj_cleanup_paths,
-            obj_paths,
-            staticlib_atom_image,
-            &object_cache,
-            &optimized_libs,
-            &stdlib_lib_resolved,
-            &target,
-            verbose,
-            &wasm_host_lib_resolved,
-        );
+        return staticlib::link(&cx, exe_path, objects, staticlib_atom_image, &libs);
     }
 
     // For dylib output, skip runtime/stdlib linking — symbols resolve from host at dlopen time
     if is_dylib {
-        return dylib::link(
-            &args,
-            &native_class_receipt,
-            &ctx,
-            exe_path,
-            format,
-            is_linux,
-            obj_cleanup_paths,
-            obj_paths,
-            &object_cache,
-            &target,
-            verbose,
-        );
+        return dylib::link(&cx, exe_path, is_linux, objects);
     }
 
     // Refresh the entire Geisterhand Cargo graph even when archives exist.
@@ -613,11 +542,6 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     } else {
         stdlib_lib_resolved.clone()
     };
-    let is_watchos = matches!(
-        target.as_deref(),
-        Some("watchos") | Some("watchos-simulator")
-    );
-    let is_tvos = matches!(target.as_deref(), Some("tvos") | Some("tvos-simulator"));
 
     // Issue #76 — locate the wasmi-based host library when WebAssembly runtime
     // support is requested. Absence is
@@ -651,24 +575,31 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         report.check()?;
     }
 
-    let (image_objs, image_fps, mut image_prep, image_args) = snap_image::prepare(
-        &args,
-        &compiled_features,
-        &ctx,
-        &exe_path,
+    let program_link = LinkInvocation {
+        args_input: &args.input,
+        ctx: &ctx,
+        target: target.as_deref(),
+        obj_paths: &objects.paths,
+        obj_fingerprints: &objects.fingerprints,
+        compiled_features: &compiled_features,
+        runtime_lib: &runtime_lib,
+        stdlib_lib: &stdlib_lib,
+        geisterhand_libs: geisterhand_libs.as_ref(),
+        well_known_libs: &optimized_libs.well_known_libs,
+        prefer_well_known_before_stdlib: optimized_libs.prefer_well_known_before_stdlib,
+        wasm_host_lib: &wasm_host_lib,
+        exe_path: &exe_path,
         format,
-        &geisterhand_libs,
-        &mut obj_fingerprints,
-        &mut obj_paths,
-        &object_output_dir,
-        &optimized_libs,
-        &runtime_lib,
-        &stdlib_lib,
-        &target,
+        debug_symbols: args.debug_symbols,
         verbose,
-        &wasm_host_lib,
-        &lazy_import_candidates,
-    )?;
+        lazy_import_candidates: &lazy_import_candidates,
+    };
+    let snap_image::ImageLink {
+        paths: image_objs,
+        fingerprints: image_fps,
+        prepared: mut image_prep,
+        args: image_args,
+    } = snap_image::prepare(&program_link, &object_output_dir)?;
 
     // CTEVAL: the runner's link wraps every `dispatch` entry with the
     // runtime's gate; the program's own link below does not.
@@ -682,25 +613,13 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         None => (runtime_lib.clone(), stdlib_lib.clone()),
     };
     let first_link = std::time::Instant::now();
-    let link_cache_status = build_and_run_link(
-        &args.input,
-        &ctx,
-        target.as_deref(),
-        &image_objs,
-        &image_fps,
-        &compiled_features,
-        &first_runtime_lib,
-        &first_stdlib_lib,
-        geisterhand_libs.as_ref(),
-        &optimized_libs.well_known_libs,
-        optimized_libs.prefer_well_known_before_stdlib,
-        &wasm_host_lib,
-        &exe_path,
-        format,
-        args.debug_symbols,
-        verbose,
-        &lazy_import_candidates,
-    )?;
+    let link_cache_status = build_and_run_link(LinkInvocation {
+        obj_paths: &image_objs,
+        obj_fingerprints: &image_fps,
+        runtime_lib: &first_runtime_lib,
+        stdlib_lib: &first_stdlib_lib,
+        ..program_link
+    })?;
     drop(cteval_wrap);
     drop(image_args);
     snap_image::verify(&exe_path, &mut image_prep)?;
@@ -715,39 +634,25 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         // module is imaged) replaces the imaged modules' globals and attach
         // flags (the first link was the runner's).
         let image = c.run(&exe_path, &object_output_dir)?;
-        let program_link = std::time::Instant::now();
+        let second_link = std::time::Instant::now();
         {
             let mut objs = image_objs.clone();
             let mut fps = image_fps.clone();
             if let Some(image) = image {
                 objs.push(image.clone());
                 fps.push(None);
-                obj_cleanup_paths.push(image);
+                objects.cleanup_paths.push(image);
             }
-            build_and_run_link(
-                &args.input,
-                &ctx,
-                target.as_deref(),
-                &objs,
-                &fps,
-                &compiled_features,
-                &runtime_lib,
-                &stdlib_lib,
-                geisterhand_libs.as_ref(),
-                &optimized_libs.well_known_libs,
-                optimized_libs.prefer_well_known_before_stdlib,
-                &wasm_host_lib,
-                &exe_path,
-                format,
-                args.debug_symbols,
-                verbose,
-                &lazy_import_candidates,
-            )?;
+            build_and_run_link(LinkInvocation {
+                obj_paths: &objs,
+                obj_fingerprints: &fps,
+                ..program_link
+            })?;
         }
         if c.explicit() {
             eprintln!(
                 "[cteval] program link {} ms",
-                program_link.elapsed().as_millis()
+                second_link.elapsed().as_millis()
             );
         }
     }
@@ -761,16 +666,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         println!("Wrote Node-API sidecar: {}", sidecar.display());
     }
 
-    platform_staging::stage(
-        &args,
-        &ctx,
-        &exe_path,
-        format,
-        is_android,
-        is_harmonyos,
-        &project_root,
-        &target,
-    )?;
+    platform_staging::stage(&cx, &exe_path, is_android, is_harmonyos, &project_root)?;
 
     if let Some(report) = &reach_report {
         report.finish(&exe_path)?;
@@ -784,41 +680,26 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     // Finish editing the executable before copying/sealing an app bundle.
     // The link-cache fingerprint is written below, after bundle signing.
     if link_cache_status.stats().linked {
-        strip_final_binary(
-            &ctx,
-            &exe_path,
-            target.as_deref(),
-            is_dylib,
-            is_ios,
-            is_visionos,
-            is_tvos,
-            is_watchos,
-            is_harmonyos,
-        )?;
+        strip_final_binary(&ctx, &exe_path, target.as_deref(), is_dylib)?;
     }
 
     let (result_bundle_id, result_app_dir) = bundle::finish(
-        &args,
+        &cx,
         &build_cache_stats,
-        &ctx,
+        bundle::BundleLink {
+            cache_status: &link_cache_status,
+            macos_layout: &macos_bundle_layout,
+            object_bytes_materialized,
+            object_cache_paths_reused,
+            object_cache_paths_stored,
+            object_temp_writes,
+        },
         &exe_path,
-        format,
-        &i18n_config,
-        &i18n_table,
-        is_harmonyos,
-        is_ios,
-        is_tvos,
-        is_visionos,
-        is_watchos,
-        &link_cache_status,
-        &macos_bundle_layout,
-        object_bytes_materialized,
-        &object_cache,
-        object_cache_paths_reused,
-        object_cache_paths_stored,
-        object_temp_writes,
+        BundleI18n {
+            table: i18n_table.as_ref(),
+            config: i18n_config.as_ref(),
+        },
         stem,
-        &target,
     )?;
 
     emit_android_i18n_resources(
@@ -843,8 +724,11 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     if let Some(path) = &wasm_host_lib {
         build_cache_runtime_inputs.push(path.clone());
     }
-    let build_cache_object_fingerprints: Vec<String> =
-        obj_fingerprints.iter().filter_map(Clone::clone).collect();
+    let build_cache_object_fingerprints: Vec<String> = objects
+        .fingerprints
+        .iter()
+        .filter_map(Clone::clone)
+        .collect();
 
     emit_attestation_sidecar(&ctx, &exe_path, format);
     if let Some(layout) = macos_bundle_layout.as_ref()
@@ -855,9 +739,9 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
 
     print_binary_size(format, &exe_path);
 
-    emit_size_report(format, &exe_path, args.report_size);
+    emit_size_report(format, &exe_path, args.speed.report_size);
 
-    cleanup_intermediates(args.keep_intermediates, &obj_cleanup_paths);
+    cleanup_intermediates(args.keep_intermediates, &objects.cleanup_paths);
 
     // #5206 / #5230: visible end-of-compile notice listing every
     // ahead-of-time-unsupported site that was compiled to a deferred runtime
@@ -873,12 +757,19 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     let rest = build_cache_probe.write_manifest_after_success(
         &mut build_cache_stats,
         &ctx,
-        &exe_path,
-        target.as_deref(),
-        &compiled_features,
-        &build_cache_object_fingerprints,
-        &build_cache_runtime_inputs,
-        failed_modules.len(),
+        super::super::build_cache::FinishedLink {
+            output_path: &exe_path,
+            target: target.as_deref(),
+            compiled_features: &compiled_features,
+            object_fingerprints: &build_cache_object_fingerprints,
+            runtime_inputs: &build_cache_runtime_inputs,
+            keeps_debug_data: super::super::post_link::keeps_debug_data(
+                &ctx,
+                target.as_deref(),
+                is_dylib,
+            ),
+            failed_modules: failed_modules.len(),
+        },
     );
     if let Some(kept) = &ctx.pass_results {
         let inputs = link_cache_status.inputs();
@@ -893,7 +784,6 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         output_path: final_output_path,
         target: target.unwrap_or_else(|| "native".to_string()),
         bundle_id: result_bundle_id,
-        is_dylib,
         codegen_cache_stats,
     })
 }

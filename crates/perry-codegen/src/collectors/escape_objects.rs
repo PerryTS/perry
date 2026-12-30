@@ -314,15 +314,11 @@ pub fn check_object_literal_escapes_in_stmts(
             Stmt::Expr(e) | Stmt::Throw(e) => {
                 check_object_literal_escapes_in_expr(e, candidates, escaped);
             }
-            Stmt::Return(opt, _) => {
-                if let Some(e) = opt {
-                    check_object_literal_escapes_in_expr(e, candidates, escaped);
-                }
+            Stmt::Return(Some(e), _) => {
+                check_object_literal_escapes_in_expr(e, candidates, escaped);
             }
-            Stmt::Let { init, .. } => {
-                if let Some(e) = init {
-                    check_object_literal_escapes_in_expr(e, candidates, escaped);
-                }
+            Stmt::Let { init: Some(e), .. } => {
+                check_object_literal_escapes_in_expr(e, candidates, escaped);
             }
             Stmt::If {
                 condition,
@@ -431,9 +427,7 @@ pub fn check_object_literal_escapes_in_expr(
             if let Expr::LocalGet(id) = object.as_ref()
                 && let Some(keys) = candidates.get(id) {
                     let key_known = keys.iter().any(|k| k == property);
-                    if !key_known {
-                        escaped.insert(*id);
-                    } else if expr_contains_local_get(value, *id) {
+                    if !key_known || expr_contains_local_get(value, *id) {
                         escaped.insert(*id);
                     }
                     check_object_literal_escapes_in_expr(value, candidates, escaped);
@@ -454,9 +448,7 @@ pub fn check_object_literal_escapes_in_expr(
                 && id == receiver_id
                     && let Some(keys) = candidates.get(id) {
                         let key_known = keys.iter().any(|k| k == property);
-                        if !key_known {
-                            escaped.insert(*id);
-                        } else if expr_contains_local_get(value, *id) {
+                        if !key_known || expr_contains_local_get(value, *id) {
                             escaped.insert(*id);
                         }
                         check_object_literal_escapes_in_expr(value, candidates, escaped);

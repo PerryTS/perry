@@ -131,10 +131,8 @@ fn expr_is_packed_i32_loop_store_rhs_safe(
             expr_is_packed_i32_loop_store_rhs_safe(ctx, left, arr_id, counter_id)
         }
         Expr::Binary {
-            op, left, right, ..
-        } if matches!(
-            op,
-            BinaryOp::Add
+            op:
+                BinaryOp::Add
                 | BinaryOp::Sub
                 | BinaryOp::Mul
                 | BinaryOp::BitAnd
@@ -142,9 +140,11 @@ fn expr_is_packed_i32_loop_store_rhs_safe(
                 | BinaryOp::BitXor
                 | BinaryOp::Shl
                 | BinaryOp::Shr
-                | BinaryOp::UShr
-        ) =>
-        {
+                | BinaryOp::UShr,
+            left,
+            right,
+            ..
+        } => {
             expr_is_packed_i32_loop_store_rhs_safe(ctx, left, arr_id, counter_id)
                 && expr_is_packed_i32_loop_store_rhs_safe(ctx, right, arr_id, counter_id)
         }

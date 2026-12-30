@@ -245,11 +245,11 @@ fn sanitizer_refusal(
 
 /// Refuses what `--native-sanitize` cannot build, before anything is compiled.
 pub(crate) fn check_sanitizer(args: &CompileArgs) -> Result<()> {
-    let Some(sanitizer) = &args.native_sanitize else {
+    let Some(sanitizer) = &args.checks.native_sanitize else {
         return Ok(());
     };
     let (output_type, target) = (args.output_type.as_str(), args.target.as_deref());
-    match sanitizer_refusal(args.native_debug, output_type, target, cfg!(windows)) {
+    match sanitizer_refusal(args.checks.native_debug, output_type, target, cfg!(windows)) {
         Some(reason) => bail!("--native-sanitize {sanitizer} {reason}"),
         None => Ok(()),
     }

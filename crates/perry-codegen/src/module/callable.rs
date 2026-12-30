@@ -17,11 +17,11 @@ pub(crate) struct CallableModuleOutput {
     functions: Vec<OwnedFunction>,
     declarations: Vec<(String, String)>,
     globals: Vec<String>,
-    site_globals: Vec<String>,
+    birth_tables: Vec<String>,
     constants: Vec<String>,
     /// The content of each `add_string_constant` line, by its name here.
     literals: HashMap<String, String>,
-    ic_count: u32,
+    birth_table_count: u32,
     metadata_count: u32,
     alias_scopes: Vec<u32>,
     coalesced: HashMap<String, String>,
@@ -68,14 +68,14 @@ impl LlModule {
             functions,
             declarations: self.declarations,
             globals: self.globals,
-            site_globals: self.site_globals,
+            birth_tables: self.birth_tables,
             constants: self.string_constants,
             literals: self
                 .literal_names
                 .into_iter()
                 .map(|(value, name)| (name, value))
                 .collect(),
-            ic_count: self.ic_counter,
+            birth_table_count: self.birth_table_counter,
             metadata_count: self.next_metadata_id - 1,
             alias_scopes: self.buffer_alias_scopes,
             coalesced: self.coalesced_definitions,
@@ -93,11 +93,7 @@ impl LlModule {
         mut symbols: HashMap<String, String>,
     ) -> crate::codegen::callable_reloc::Relocations {
         use crate::codegen::callable_reloc::Relocations;
-        let mut reloc = Relocations::new(
-            &self.symbol_prefix,
-            self.ic_counter,
-            self.next_metadata_id - 1,
-        );
+        let mut reloc = Relocations::new(self.birth_table_counter, self.next_metadata_id - 1);
         // A literal another group already brought keeps its one definition.
         let mut repeated = HashSet::new();
         for line in &output.constants {
@@ -114,8 +110,8 @@ impl LlModule {
                 symbols.insert(name.to_string(), merged);
             }
         }
-        for name in &output.site_globals {
-            reloc.add_site(name, &mut symbols);
+        for name in &output.birth_tables {
+            reloc.add_birth_table(name, &mut symbols);
         }
         reloc.symbols = symbols;
         for f in output.functions {
@@ -160,7 +156,7 @@ impl LlModule {
             reloc.text(&mut line);
             self.string_constants.push(line);
         }
-        self.ic_counter += output.ic_count;
+        self.birth_table_counter += output.birth_table_count;
         let metadata_base = self.next_metadata_id - 1;
         self.buffer_alias_scopes
             .extend(output.alias_scopes.into_iter().map(|id| id + metadata_base));
@@ -183,32 +179,57 @@ impl LlModule {
 mod tests {
     use super::*;
 
+    /// A site global is named by its function, so groups cannot clash and the
+    /// merge leaves it alone. A birth table still carries a number.
     #[test]
-    fn callable_merge_numbers_every_site_global() {
+    fn callable_merge_numbers_birth_tables_only() {
         let mut module = LlModule::new("x86_64-unknown-linux-gnu");
         let input = module.callable_input();
-        for _ in 0..2 {
+        for function in ["f", "g"] {
             let mut local = input.module();
-            local.add_site_global("@any_family_m__0 = private constant [1 x i32] [i32 7]".into());
-            local.add_site_global("@any_family_m__1_role = private global i64 0".into());
-            local.add_raw_global("@fixed_2 = external global i64".into());
-            local.ic_counter = 2;
-            let f = local.define_function(
-                format!("f{}", module.function_count()),
-                crate::types::VOID,
-                vec![],
+            local.add_site_global(format!("@perry_ic_{function}__0 = private global ptr null"));
+            local.add_site_global("@perry_births_h_0 = private constant [1 x i32] [i32 7]".into());
+            local.add_site_global(
+                "@perry_births_h_0_captures = private constant [1 x i32] [i32 1]".into(),
             );
-            f.create_block("entry").emit_raw(
-                "; ptrtoint (ptr @any_family_m__0 to i64), @any_family_m__1_role, @fixed_2",
-            );
+            local.birth_table_counter = 1;
+            let f = local.define_function(function, crate::types::VOID, vec![]);
+            f.create_block("entry").emit_raw(format!(
+                "; @perry_ic_{function}__0, @perry_births_h_0, @perry_births_h_0_captures"
+            ));
             module.merge_callable(local.into_callable_output(), &input, HashMap::new());
         }
+        module.check_sites().unwrap();
         let ir = module.to_ir();
-        for name in ["_0", "_1_role", "_2", "_3_role"] {
-            let definition = format!("@any_family_m_{name} = ");
-            assert_eq!(ir.matches(&definition).count(), 1, "{definition}");
+        assert!(ir.contains("; @perry_ic_f__0, @perry_births_h_0, @perry_births_h_0_captures"));
+        assert!(ir.contains("; @perry_ic_g__0, @perry_births_h_1, @perry_births_h_1_captures"));
+    }
+
+    #[test]
+    fn two_sites_with_one_name_fail_the_build() {
+        let mut module = LlModule::new("x86_64-unknown-linux-gnu");
+        module.add_site_global("@perry_ic_f__0 = private global ptr null".into());
+        module.add_site_global("@perry_ic_f__1 = private global ptr null".into());
+        module.check_sites().unwrap();
+        // The same name as a site that lost its ordinal would give.
+        module.add_site_global("@perry_ic_f__0 = private global ptr null".into());
+        let error = module.check_sites().unwrap_err().to_string();
+        assert!(error.contains("@perry_ic_f__0 twice"), "{error}");
+    }
+
+    #[test]
+    fn two_sites_with_one_operand_fail_the_build() {
+        let mut module = LlModule::new("x86_64-unknown-linux-gnu");
+        for function in ["f", "g"] {
+            let f = module.define_function(function, crate::types::VOID, vec![]);
+            assert_eq!((f.next_site(), f.next_site()), (0, 1));
         }
-        assert!(ir.contains("(ptr @any_family_m__2 to i64), @any_family_m__3_role, @fixed_2"));
+        module.check_sites().unwrap();
+        // Two bodies of one symbol claim the same ordinals.
+        let twin = module.define_function("f", crate::types::VOID, vec![]);
+        twin.next_site();
+        let error = module.check_sites().unwrap_err().to_string();
+        assert!(error.contains("one of them in f"), "{error}");
     }
 
     /// Literals are named by content, so groups that share one share its name

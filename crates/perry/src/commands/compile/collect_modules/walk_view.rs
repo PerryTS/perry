@@ -407,9 +407,9 @@ impl<'a> WalkView<'a> {
 
     // CommonJS support.
 
-    pub(crate) fn has_cjs_support_key(&self, key: &String) -> bool {
+    pub(crate) fn has_cjs_support_key(&self, key: &str) -> bool {
         self.ask(
-            key.clone(),
+            key.to_string(),
             |ctx, key| ctx.cjs_support_keys.contains(key),
             digest_of,
         )

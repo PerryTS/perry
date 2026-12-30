@@ -322,8 +322,8 @@ pub extern "C" fn js_typed_array_fill(
             std::ptr::write_bytes(base, word as u8, total);
         } else if total < 8 {
             let bytes = word.to_le_bytes();
-            for i in 0..total {
-                *base.add(i) = bytes[i];
+            for (i, &byte) in bytes.iter().enumerate().take(total) {
+                *base.add(i) = byte;
             }
         } else {
             let words = total / 8;

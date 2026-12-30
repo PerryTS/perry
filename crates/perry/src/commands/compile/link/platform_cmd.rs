@@ -122,20 +122,24 @@ pub fn select_linker_command(
     target: Option<&str>,
     obj_paths: &[PathBuf],
     compiled_features: &[String],
-    is_ios: bool,
-    is_visionos: bool,
-    is_android: bool,
-    is_harmonyos: bool,
-    is_linux: bool,
-    is_windows: bool,
-    is_cross_windows: bool,
-    is_cross_ios: bool,
-    is_cross_visionos: bool,
-    is_cross_macos: bool,
-    is_watchos: bool,
-    is_tvos: bool,
-    is_cross_tvos: bool,
+    platform: LinkPlatform,
 ) -> Result<Command> {
+    let LinkPlatform {
+        is_ios,
+        is_visionos,
+        is_android,
+        is_harmonyos,
+        is_linux,
+        is_windows,
+        is_watchos,
+        is_tvos,
+        is_cross_windows,
+        is_cross_ios,
+        is_cross_visionos,
+        is_cross_macos,
+        is_cross_tvos,
+    } = platform;
+
     if is_cross_ios && needs_foundation_models_bridge(ctx) {
         return Err(anyhow!(
             "perry/ios requires Apple's Swift compiler and Foundation Models SDK; build this target on macOS with Xcode 26 or later"

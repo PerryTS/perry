@@ -445,7 +445,9 @@ pub extern "C" fn js_util_format_with_options(
         compact,
         is_compact_true: super::settings::is_compact_true(&[options, default_options]),
     };
-    let options = super::sorting::options_to_keep(sorted, options);
+    // Node takes no comparison function from the defaults here.
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let options = super::sorting::options_to_keep(sorted, options, undefined);
     let _settings = InspectSettingsGuard::with_options(settings, options);
     args.with_const_ptr(js_util_format)
 }
@@ -500,7 +502,7 @@ pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
         compact,
         is_compact_true: super::settings::is_compact_true(&[options, default_options]),
     };
-    let options = super::sorting::options_to_keep(sorted, options);
+    let options = super::sorting::options_to_keep(sorted, options, default_options);
     let _settings = InspectSettingsGuard::with_options(settings, options);
     let value = value.get_nanbox_f64();
     let out = if crate::validators::is_string(value) {

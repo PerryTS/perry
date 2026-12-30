@@ -131,17 +131,23 @@ pub(crate) fn enter(
     let mut writes = BTreeMap::new();
     crate::stmt::stable_packed_accumulator::collect_local_writes(body, &mut writes);
     let mut candidates: Vec<(u32, u32, bool)> = Vec::new();
-    for (&id, &index) in ctx.closure_captures.iter() {
+    for &id in ctx
+        .compiler_private_async_i32_control_locals
+        .iter()
+        .chain(ctx.compiler_private_async_i1_control_locals)
+    {
+        let Some(&index) = ctx.closure_captures.get(&id) else {
+            continue;
+        };
         if index == EXECUTING_INDEX || ctx.boxed_vars.contains(&id) {
             continue;
         }
-        let i32_control = ctx.compiler_private_async_i32_control_locals.contains(&id);
         let i1_control = ctx.compiler_private_async_i1_control_locals.contains(&id);
-        if i32_control || i1_control {
-            candidates.push((id, index, i1_control));
-        }
+        candidates.push((id, index, i1_control));
     }
     candidates.sort();
+    // An id in both sets is one control.
+    candidates.dedup();
     let owner = current_closure_ptr_value(ctx, "resume locals")?;
     let mut slots = BTreeMap::new();
     for (id, index, boolean) in candidates {

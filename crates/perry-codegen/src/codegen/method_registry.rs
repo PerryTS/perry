@@ -20,17 +20,28 @@ use super::ImportedClass;
 use super::helpers::{scoped_method_name, scoped_static_method_name};
 use super::static_method_registry_key;
 
+/// The classes whose methods are named.
+pub(crate) struct MethodOwners<'a> {
+    pub(crate) imported_classes: &'a [ImportedClass],
+    pub(crate) class_table: &'a HashMap<String, &'a perry_hir::Class>,
+    pub(crate) class_ids: &'a HashMap<String, u32>,
+    pub(crate) imported_class_prefix: &'a HashMap<String, String>,
+    pub(crate) imported_class_source_name: &'a HashMap<String, String>,
+}
+
 /// Build the `(class, method) → symbol` registry and emit extern declares
 /// for imported classes. `class_table` is the merged local+imported lookup;
 /// the remaining maps disambiguate imported renamed/shadowed classes.
 pub(crate) fn build_method_names(
     llmod: &mut LlModule,
     hir: &HirModule,
-    imported_classes: &[ImportedClass],
-    class_table: &HashMap<String, &perry_hir::Class>,
-    class_ids: &HashMap<String, u32>,
-    imported_class_prefix: &HashMap<String, String>,
-    imported_class_source_name: &HashMap<String, String>,
+    MethodOwners {
+        imported_classes,
+        class_table,
+        class_ids,
+        imported_class_prefix,
+        imported_class_source_name,
+    }: MethodOwners<'_>,
     module_prefix: &str,
 ) -> HashMap<(String, String), String> {
     // Method registry: (class_name, method_name) → LLVM function name.
@@ -266,10 +277,7 @@ pub(crate) fn build_method_names(
         // the factory. The dispatch in `lower_new` applies `js_ctor_return_override`
         // to this value.
         let ctor_fn = crate::symbol_names::constructor(src, &ic.name);
-        let mut ctor_params: Vec<crate::types::LlvmType> = vec![DOUBLE];
-        for _ in 0..ic.constructor_param_count {
-            ctor_params.push(DOUBLE);
-        }
+        let ctor_params: Vec<crate::types::LlvmType> = vec![DOUBLE; 1 + ic.constructor_param_count];
         llmod.declare_function(&ctor_fn, DOUBLE, &ctor_params);
 
         // Cross-module static methods. Source modules emit these as static

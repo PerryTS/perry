@@ -1691,7 +1691,7 @@ pub(crate) unsafe fn current_list_to_array(filter: impl Fn(&PerfEntry) -> bool) 
     crate::value::js_nanbox_pointer(arr as i64)
 }
 
-pub unsafe fn current_list_get_entries() -> f64 {
+pub(crate) unsafe fn current_list_get_entries() -> f64 {
     current_list_to_array(|_| true)
 }
 
@@ -1707,7 +1707,7 @@ pub(crate) fn validate_perf_list_filter_arg(value: f64, name: &str, missing: boo
     }
 }
 
-pub unsafe fn current_list_get_by_type(type_val: f64) -> f64 {
+pub(crate) unsafe fn current_list_get_by_type(type_val: f64) -> f64 {
     require_entry_query_argument(type_val, "type");
     let want = coerce_to_string(type_val);
     match entry_type_code(&want) {
@@ -1716,7 +1716,7 @@ pub unsafe fn current_list_get_by_type(type_val: f64) -> f64 {
     }
 }
 
-pub unsafe fn current_list_get_by_name(name_val: f64) -> f64 {
+pub(crate) unsafe fn current_list_get_by_name(name_val: f64) -> f64 {
     require_entry_query_argument(name_val, "name");
     let want = coerce_to_string(name_val);
     current_list_to_array(move |e| e.name == want)

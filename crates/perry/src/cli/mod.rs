@@ -8,6 +8,7 @@
 #[cfg(feature = "apple-api")]
 pub mod apple_jwt;
 pub mod compile_line;
+#[cfg(any(feature = "publish-cli", test))]
 pub mod dotenv;
 pub mod help;
 pub mod logger;

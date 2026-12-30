@@ -35,7 +35,7 @@ impl Const {
 }
 
 impl<'a> Gen<'a> {
-    pub(crate) fn const_eval(&mut self, mi: u32, e: &Expr) -> Option<Const> {
+    pub(crate) fn const_eval(&mut self, e: &Expr) -> Option<Const> {
         Some(match e {
             Expr::String(s) => Const::Str(s.clone()),
             Expr::Number(n) => Const::Num(*n),
@@ -43,22 +43,22 @@ impl<'a> Gen<'a> {
             Expr::Bool(b) => Const::Bool(*b),
             Expr::Undefined => Const::Undef,
             Expr::Null => Const::Null,
-            Expr::TypeOf(x) => Const::Str(self.const_eval(mi, x)?.type_of().into()),
+            Expr::TypeOf(x) => Const::Str(self.const_eval(x)?.type_of().into()),
             Expr::Unary {
                 op: UnaryOp::Not,
                 operand,
-            } => Const::Bool(!self.const_eval(mi, operand)?.truthy()),
+            } => Const::Bool(!self.const_eval(operand)?.truthy()),
             Expr::Compare {
                 op, left, right, ..
             } => {
-                let l = self.const_eval(mi, left)?;
-                let r = self.const_eval(mi, right)?;
+                let l = self.const_eval(left)?;
+                let r = self.const_eval(right)?;
                 Const::Bool(compare(*op, &l, &r)?)
             }
             Expr::Logical {
                 op, left, right, ..
             } => {
-                let l = self.const_eval(mi, left)?;
+                let l = self.const_eval(left)?;
                 let pick_left = match op {
                     LogicalOp::And => !l.truthy(),
                     LogicalOp::Or => l.truthy(),
@@ -67,7 +67,7 @@ impl<'a> Gen<'a> {
                 if pick_left {
                     l
                 } else {
-                    self.const_eval(mi, right)?
+                    self.const_eval(right)?
                 }
             }
             Expr::Conditional {
@@ -76,10 +76,10 @@ impl<'a> Gen<'a> {
                 else_expr,
                 ..
             } => {
-                if self.const_eval(mi, condition)?.truthy() {
-                    self.const_eval(mi, then_expr)?
+                if self.const_eval(condition)?.truthy() {
+                    self.const_eval(then_expr)?
                 } else {
-                    self.const_eval(mi, else_expr)?
+                    self.const_eval(else_expr)?
                 }
             }
             Expr::NativeMethodCall {
@@ -90,7 +90,7 @@ impl<'a> Gen<'a> {
             } => {
                 let m = module.strip_prefix("node:").unwrap_or(module);
                 if m == "module" && method == "isBuiltin" && args.len() == 1 {
-                    let Const::Str(s) = self.const_eval(mi, &args[0])? else {
+                    let Const::Str(s) = self.const_eval(&args[0])? else {
                         return Some(Const::Bool(false));
                     };
                     return Some(Const::Bool(crate::builtins::is_builtin_module(&s)));

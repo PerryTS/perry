@@ -4,7 +4,6 @@
 //! through one pipe (`screen`), whose reader is the only writer of the
 //! terminal: it prints whole lines above the progress line and leaves out the
 //! notes the line replaces. Without a line nothing is redirected.
-#![cfg_attr(not(any(unix, windows)), allow(dead_code))]
 
 use super::terminal_progress::ProgressBar;
 use crate::OutputFormat;

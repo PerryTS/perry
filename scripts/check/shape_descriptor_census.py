@@ -15,6 +15,8 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
+from rust_params import blank_param_braces
+
 
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE_PATH = ROOT / "scripts/check/baselines" / "shape_descriptor_census_baseline.json"
@@ -189,7 +191,7 @@ def observed_census(sources: dict[str, str]) -> dict[str, object]:
 
 
 def function_body(source: str, name: str) -> str:
-    blanked = blank_rust_comments_and_literals(source)
+    blanked = blank_param_braces(blank_rust_comments_and_literals(source))
     match = re.search(rf"\bfn\s+{re.escape(name)}\b", blanked)
     if not match:
         raise CensusError(f"missing function body: {name}")

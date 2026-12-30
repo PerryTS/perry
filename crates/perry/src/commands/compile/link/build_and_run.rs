@@ -7,6 +7,54 @@
 use super::*;
 use rayon::prelude::*;
 
+/// One link of an executable.
+#[derive(Clone, Copy)]
+pub(crate) struct LinkInvocation<'a> {
+    pub(crate) args_input: &'a Path,
+    pub(crate) ctx: &'a CompilationContext,
+    pub(crate) target: Option<&'a str>,
+    pub(crate) obj_paths: &'a [PathBuf],
+    pub(crate) obj_fingerprints: &'a [Option<String>],
+    pub(crate) compiled_features: &'a [String],
+    pub(crate) runtime_lib: &'a Path,
+    pub(crate) stdlib_lib: &'a Option<PathBuf>,
+    pub(crate) geisterhand_libs: Option<&'a super::super::geisterhand::GeisterhandLibs>,
+    /// #466 Phase 4 step 2: well-known native binding archives. Added
+    /// to the link line right after `stdlib_lib`. The matching
+    /// perry-stdlib feature was already stripped during the auto-
+    /// optimize rebuild, so the resulting link contains exactly one
+    /// copy of each `_js_<package>_*` symbol — no duplicates.
+    pub(crate) well_known_libs: &'a [PathBuf],
+    /// No-auto / auto-fallback keeps the full prebuilt stdlib, so the
+    /// matching perry-stdlib feature was not stripped. Put wrappers first
+    /// in that shape so wrapper-only handles keep using their own surface
+    /// symbols instead of the bundled stdlib copies, but only after archive
+    /// preparation has removed unsafe duplicate allocator/runtime objects.
+    pub(crate) prefer_well_known_before_stdlib: bool,
+    /// Issue #76 — `libperry_wasm_host.a` (wasmi-backed WebAssembly host
+    /// runtime). Only `Some(...)` when the user passed `--enable-wasm-runtime`
+    /// and the archive was located. Appended to the link command after the
+    /// stdlib block so the linker resolves `perry_wasm_host_*`
+    /// symbols referenced by `js_webassembly_*` shims in `perry-runtime`.
+    pub(crate) wasm_host_lib: &'a Option<PathBuf>,
+    pub(crate) exe_path: &'a Path,
+    pub(crate) format: OutputFormat,
+    /// `--debug-symbols`: keep symbols / emit a PDB so RUST_BACKTRACE
+    /// panics in the compiled app symbolize. Windows-active today.
+    pub(crate) debug_symbols: bool,
+    /// `--verbose` (#6899): print the exact linker invocation before spawning
+    /// it and its exit status after. The hang reported in #6899 sits between
+    /// the `[strip-dedup]` line and the `Wrote executable:` line, a window that logs
+    /// nothing without `--verbose`, so a report could not tell "linker never spawned" from
+    /// "linker hung" from "post-link step hung". These two lines split that window.
+    pub(crate) verbose: u8,
+    /// The shared-library functions the inputs reference strongly, never
+    /// weakly, and do not define (`symbol_stubs::generate`): a native glibc
+    /// executable binds the ones its `-l` libraries define lazily
+    /// (`lazy_imports`).
+    pub(crate) lazy_import_candidates: &'a std::collections::BTreeSet<String>,
+}
+
 /// Construct the platform-specific linker command, append every required
 /// argument (object files, libraries, frameworks, system libs, native libs,
 /// geisterhand libs), invoke it, and bail on non-zero status.
@@ -15,51 +63,26 @@ use rayon::prelude::*;
 /// only covers executable link. `args_input` is the user-supplied entry
 /// `.ts` path (used for objcopy entry-stem matching on watchOS / visionOS /
 /// iOS game-loop renames).
-pub(crate) fn build_and_run_link(
-    args_input: &Path,
-    ctx: &CompilationContext,
-    target: Option<&str>,
-    obj_paths: &[PathBuf],
-    obj_fingerprints: &[Option<String>],
-    compiled_features: &[String],
-    runtime_lib: &Path,
-    stdlib_lib: &Option<PathBuf>,
-    geisterhand_libs: Option<&super::super::geisterhand::GeisterhandLibs>,
-    // #466 Phase 4 step 2: well-known native binding archives. Added
-    // to the link line right after `stdlib_lib`. The matching
-    // perry-stdlib feature was already stripped during the auto-
-    // optimize rebuild, so the resulting link contains exactly one
-    // copy of each `_js_<package>_*` symbol — no duplicates.
-    well_known_libs: &[PathBuf],
-    // No-auto / auto-fallback keeps the full prebuilt stdlib, so the
-    // matching perry-stdlib feature was not stripped. Put wrappers first
-    // in that shape so wrapper-only handles keep using their own surface
-    // symbols instead of the bundled stdlib copies, but only after archive
-    // preparation has removed unsafe duplicate allocator/runtime objects.
-    prefer_well_known_before_stdlib: bool,
-    // Issue #76 — `libperry_wasm_host.a` (wasmi-backed WebAssembly host
-    // runtime). Only `Some(...)` when the user passed `--enable-wasm-runtime`
-    // and the archive was located. Appended to the link command after the
-    // stdlib block so the linker resolves `perry_wasm_host_*`
-    // symbols referenced by `js_webassembly_*` shims in `perry-runtime`.
-    wasm_host_lib: &Option<PathBuf>,
-    exe_path: &Path,
-    format: OutputFormat,
-    // `--debug-symbols`: keep symbols / emit a PDB so RUST_BACKTRACE
-    // panics in the compiled app symbolize. Windows-active today.
-    debug_symbols: bool,
-    // `--verbose` (#6899): print the exact linker invocation before spawning
-    // it and its exit status after. The hang reported in #6899 sits between
-    // the `[strip-dedup]` line and the `Wrote executable:` line, a window that logs
-    // nothing without `--verbose`, so a report could not tell "linker never spawned" from
-    // "linker hung" from "post-link step hung". These two lines split that window.
-    verbose: u8,
-    // The shared-library functions the inputs reference strongly, never
-    // weakly, and do not define (`symbol_stubs::generate`): a native glibc
-    // executable binds the ones its `-l` libraries define lazily
-    // (`lazy_imports`).
-    lazy_import_candidates: &std::collections::BTreeSet<String>,
-) -> Result<LinkCacheStatus> {
+pub(crate) fn build_and_run_link(link: LinkInvocation<'_>) -> Result<LinkCacheStatus> {
+    let LinkInvocation {
+        args_input,
+        ctx,
+        target,
+        obj_paths,
+        obj_fingerprints,
+        compiled_features,
+        runtime_lib,
+        stdlib_lib,
+        geisterhand_libs,
+        well_known_libs,
+        prefer_well_known_before_stdlib,
+        wasm_host_lib,
+        exe_path,
+        format,
+        debug_symbols,
+        verbose,
+        lazy_import_candidates,
+    } = link;
     // #498 - supply-chain gate. Before any prebuilt archive hits the
     // linker, hash it and compare against `perry.lock`. First build
     // writes the lockfile; subsequent builds verify. Mismatch fails
@@ -74,13 +97,22 @@ pub(crate) fn build_and_run_link(
         super::super::library_search::check_missing_stdlib(target)?;
     }
 
-    let is_ios = matches!(target, Some("ios-simulator") | Some("ios"));
-    let is_visionos = matches!(target, Some("visionos-simulator") | Some("visionos"));
-    // Wear OS and every Android architecture share the NDK/cdylib link path.
-    let is_android = is_android_target(target);
-    let is_harmonyos = matches!(target, Some("harmonyos") | Some("harmonyos-simulator"));
-    let is_linux = matches!(target, Some(t) if t.starts_with("linux"))
-        || (target.is_none() && cfg!(target_os = "linux"));
+    let platform = LinkPlatform::of(target);
+    let LinkPlatform {
+        is_ios,
+        is_visionos,
+        is_android,
+        is_harmonyos,
+        is_linux,
+        is_windows,
+        is_watchos,
+        is_tvos,
+        is_cross_ios,
+        is_cross_visionos,
+        is_cross_macos,
+        is_cross_tvos,
+        ..
+    } = platform;
     // Fully-static musl Linux target (#4826) — a sub-case of is_linux. The
     // link command itself is built in select_linker_command (musl driver +
     // `-static`); here it only changes which system libs we request.
@@ -111,14 +143,6 @@ pub(crate) fn build_and_run_link(
     let mut android_exports_script: Option<PathBuf> = None;
     let mut android_companion_imports: std::collections::BTreeSet<String> =
         std::collections::BTreeSet::new();
-    let is_windows = is_windows_target(target);
-    let is_cross_windows = is_windows && !cfg!(target_os = "windows");
-    let is_cross_ios = is_ios && !cfg!(target_os = "macos");
-    let is_cross_visionos = is_visionos && !cfg!(target_os = "macos");
-    let is_cross_macos = matches!(target, Some("macos")) && !cfg!(target_os = "macos");
-    let is_watchos = matches!(target, Some("watchos") | Some("watchos-simulator"));
-    let is_tvos = matches!(target, Some("tvos") | Some("tvos-simulator"));
-    let is_cross_tvos = is_tvos && !cfg!(target_os = "macos");
 
     let mut cmd = select_linker_command(
         args_input,
@@ -126,19 +150,7 @@ pub(crate) fn build_and_run_link(
         target,
         obj_paths,
         compiled_features,
-        is_ios,
-        is_visionos,
-        is_android,
-        is_harmonyos,
-        is_linux,
-        is_windows,
-        is_cross_windows,
-        is_cross_ios,
-        is_cross_visionos,
-        is_cross_macos,
-        is_watchos,
-        is_tvos,
-        is_cross_tvos,
+        platform,
     )?;
 
     // When ios-game-loop is enabled, rename _main to _perry_user_main in the
@@ -344,21 +356,17 @@ pub(crate) fn build_and_run_link(
         super::function_layout::add_link_args(
             &mut cmd,
             &ctx.cache_dir,
-            is_linux,
-            is_android,
-            is_harmonyos,
-            is_cross_ios || is_cross_visionos || is_cross_macos || is_cross_tvos,
-            is_watchos || is_visionos,
-            &runtime_archives,
-            runs_lld,
-            // The default hot-data order: native glibc Linux executables,
-            // where it was recorded and measured (`hot_data_order`).
-            cfg!(target_os = "linux")
-                && is_linux
-                && !is_musl
-                && matches!(target, None | Some("linux")),
-            // Layout only, and the shortest link is lld's without them.
-            !(runs_lld && super::super::bootstrap::is_debug_build()),
+            platform,
+            super::function_layout::DefaultOrders {
+                runtime_archives: &runtime_archives,
+                lld: runs_lld, // The default hot-data order: native glibc Linux executables,
+                // where it was recorded and measured (`hot_data_order`).
+                data_order: cfg!(target_os = "linux")
+                    && is_linux
+                    && !is_musl
+                    && matches!(target, None | Some("linux")), // Layout only, and the shortest link is lld's without them.
+                enabled: !(runs_lld && super::super::bootstrap::is_debug_build()),
+            },
             verbose,
         )?;
         // PERRY_LINK_MAP=<path> — emit a linker map (which archive each symbol
@@ -1831,6 +1839,7 @@ pub(crate) fn build_and_run_link(
         obj_paths,
         obj_fingerprints,
         exe_path,
+        super::super::post_link::keeps_debug_data(ctx, target, false),
     );
     if !link_cache_status.linked {
         if let Some(path) = embedded_info_plist_path {

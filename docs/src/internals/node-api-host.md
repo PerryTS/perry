@@ -77,8 +77,8 @@ declared. A higher one, and an experimental one, is refused before its initializ
 ## Threads
 
 A foreign thread may only call `napi_call_threadsafe_function`, acquire or release such a function,
-and call `napi_fatal_error`. Anything else returns `napi_generic_failure` and touches no JavaScript
-state.
+give up a reference, and call `napi_fatal_error`. Anything else returns `napi_invalid_arg` and
+touches no JavaScript state.
 
 - The `execute` half of async work runs on a worker, and its completion on the owning thread. Work
   can be cancelled only before it starts; the completion still runs, with `napi_cancelled`.
@@ -86,6 +86,12 @@ state.
   call waits for room, but on the owner's own thread it returns `napi_would_deadlock`. After an
   abort, the remaining items are delivered with a null environment.
 - A thread-safe function keeps the event loop alive until it is unreferenced.
+- `napi_reference_unref` and `napi_delete_reference` from a foreign thread return `napi_ok`, and the
+  owning thread carries them out at its next turn. The count they report is then 0, whatever the
+  real one is.
+- Each worker loads an addon for itself and runs its initializer. An addon that registers itself from
+  a constructor (`napi_module_register`) does that once per process: the host keeps its descriptor,
+  and the library stays loaded until the process ends.
 
 ## Functions that differ from Node.js
 

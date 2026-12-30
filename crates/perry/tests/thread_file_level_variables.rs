@@ -20,9 +20,13 @@ function any(f: any, i: number): any { return i > 5 ? parseInt : f; }
 "#;
 
 fn compile(source: &str, lib: Option<&str>) -> (tempfile::TempDir, PathBuf, Output) {
+    compile_text(&format!("{HEAD}{source}"), lib)
+}
+
+fn compile_text(text: &str, lib: Option<&str>) -> (tempfile::TempDir, PathBuf, Output) {
     let dir = tempfile::tempdir().expect("tempdir");
     let entry = dir.path().join("main.ts");
-    std::fs::write(&entry, format!("{HEAD}{source}")).unwrap();
+    std::fs::write(&entry, text).unwrap();
     if let Some(lib) = lib {
         std::fs::write(dir.path().join("lib.ts"), lib).unwrap();
     }
@@ -30,6 +34,7 @@ fn compile(source: &str, lib: Option<&str>) -> (tempfile::TempDir, PathBuf, Outp
     let out = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_perry")))
         .current_dir(dir.path())
         .env("PERRY_NO_CACHE", "1")
+        .env("PERRY_KEEP_SYMBOLS", "1")
         .args(["compile", "--no-auto-optimize"])
         .arg(&entry)
         .arg("-o")
@@ -380,6 +385,59 @@ run(async () => (await spawn(() => all())) + ' ' + (await spawn(() => any(all, 1
     );
 }
 
+/// The body of a file with a top-level await is a function that stores into
+/// the file's variables; their one initialization counts as such.
+#[test]
+fn variables_of_a_file_with_a_top_level_await() {
+    runs(
+        "await null;
+const N = 4, S = 'a ' + 'string', B = 12345678901234567890n;
+let later = 1; later = 5;
+const sab = new SharedArrayBuffer(4);
+function all() { return [N, S, B, later].join('|'); }
+await null;
+const late = 'late ' + 'string';
+await spawn(() => Atomics.add(new Int32Array(sab), 0, 3));
+run(async () => (await spawn(() => all() + late)) + ' ' + (await spawn(() => any(all, 1)())), () => new Int32Array(sab)[0]);",
+        None,
+        &[
+            "resolved 4|a string|12345678901234567890|5late string 4|a string|12345678901234567890|5",
+            "main 3",
+        ],
+    );
+    runs(
+        "await null;
+var unset: any; var sometimes: any;
+if (process.argv.length > 90) sometimes = { n: 1 };
+function get() { return String(unset) + (sometimes === undefined ? 10 : sometimes.n); }
+run(() => spawn(() => get()), () => unset);",
+        None,
+        &["resolved undefined10"],
+    );
+    refused(
+        "await null;
+const list: any[] = [];
+await spawn(() => list.push(1));",
+        None,
+        &["`list`"],
+    );
+    refused(
+        "await null;
+const list: any[] = [];
+function add() { return list.push(1); }
+await spawn(() => add());",
+        None,
+        &["function `add` uses file-level variable `list`"],
+    );
+    runs(
+        "await null;
+const list: any[] = []; function add() { list.push({ w: 1 }); return list.length; }
+run(() => spawn(() => any(add, 1)()), () => list);",
+        None,
+        &["rejected true", "'list'", "main []"],
+    );
+}
+
 // ── A program that also starts Workers ───────────────────────────────────────
 
 /// There every agent has its own file-level variables, and a thread runs no
@@ -502,6 +560,30 @@ go();",
             "ends",
         ],
     );
+}
+
+/// Every program makes classes, so the class code reaches the thread copy only
+/// through a slot that a worker fills.
+#[cfg(unix)]
+#[test]
+fn a_program_without_threads_does_not_carry_the_thread_copy() {
+    let class = "class C { static s = { a: 1 }; }\nconst k: any = C;\nconsole.log(k['s'].a);\n";
+    let threads = "run(() => spawn(() => 1), () => 1);\n";
+    for (text, carries) in [
+        (class.to_string(), false),
+        (format!("{HEAD}{class}{threads}"), true),
+    ] {
+        let (_dir, exe, out) = compile_text(&text, None);
+        assert!(
+            out.status.success(),
+            "compile failed\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let nm = Command::new("nm").arg(&exe).output().expect("run nm");
+        assert!(nm.status.success());
+        let symbols = String::from_utf8_lossy(&nm.stdout);
+        assert_eq!(symbols.contains("clone_write"), carries, "{text}");
+    }
 }
 
 #[test]

@@ -18,10 +18,10 @@ use crate::value::JSValue;
 /// is the word, never the descriptor: a program that does not reach a layout
 /// defines no descriptor for it, and naming one is a birth (`desc()` aborts).
 /// A matching word proves the layout was born, so `desc()` cannot abort there.
-type LayoutEntry = (u32, fn() -> *mut PerryLayoutDesc);
+type InstanceLayout = (u32, fn() -> *mut PerryLayoutDesc);
 
 /// The declared layout of the sealed node prototype of intrinsic `serial`.
-fn prototype_layout(serial: u64) -> Option<LayoutEntry> {
+fn prototype_layout(serial: u64) -> Option<InstanceLayout> {
     use crate::closure::shape::*;
     use crate::object::runtime_layouts as rl;
     Some(match serial {
@@ -138,7 +138,7 @@ unsafe fn sealed_prototype_chain(proto: f64, mut serial: u64) -> bool {
 /// prototype reaches this layout too (`new (proto.constructor)()` and a
 /// derived `new F` birth on it), so after the chain matches, `desc()` is that
 /// birth.
-fn instance_layout_of_prototype(serial: u64) -> Option<LayoutEntry> {
+fn instance_layout_of_prototype(serial: u64) -> Option<InstanceLayout> {
     use crate::closure::shape::*;
     use crate::object::runtime_layouts as rl;
     Some(match serial {
@@ -186,7 +186,7 @@ pub(crate) unsafe fn derived_layout(proto: u64) -> Option<*const PerryLayoutDesc
 ///
 /// # Safety
 /// As [`derived_layout`].
-unsafe fn derived_layout_entry(proto: u64) -> Option<LayoutEntry> {
+unsafe fn derived_layout_entry(proto: u64) -> Option<InstanceLayout> {
     use crate::object::key_attrs::SUMMARY_BLOCKS_STORE;
     use crate::object::shapes::ShapeObjectKind;
     let mut bits = proto;
@@ -305,7 +305,7 @@ pub(crate) unsafe fn hole_fills_in_place(obj: *const ObjectHeader, slot: u32) ->
 /// a program that does not reach a layout defines no descriptor for it, and
 /// naming one is a birth (`desc()` aborts). A matching word proves the layout
 /// was born, so its descriptor is defined and `desc()` cannot abort there.
-const INSTANCE_LAYOUTS: [(u32, fn() -> *mut PerryLayoutDesc); 9] = {
+const INSTANCE_LAYOUTS: [InstanceLayout; 9] = {
     use crate::object::runtime_layouts as rl;
     [
         (rl::EVENT_EMITTER::WORD, rl::EVENT_EMITTER::desc),

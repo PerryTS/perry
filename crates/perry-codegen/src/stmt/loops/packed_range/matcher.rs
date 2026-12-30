@@ -1,6 +1,7 @@
 //! Matching a `for` loop to the packed f64 range shape.
 
 use super::*;
+use crate::stmt::stable_packed_accumulator::ProvenReads;
 
 /// #6011: cap on the |constant offset| accepted in `arr[i ± c]` accesses by
 /// the range-preguarded packed-f64 loop matcher.
@@ -136,10 +137,12 @@ fn clone_body_is_proven(
         body,
         &arrays,
         counter_id,
-        true,
-        accesses.values().any(|a| a.stat.is_some()),
-        accesses.values().any(|a| a.affine),
-        false,
+        ProvenReads {
+            offset_reads_inlined: true,
+            masked_reads_validated: accesses.values().any(|a| a.stat.is_some()),
+            affine_reads: accesses.values().any(|a| a.affine),
+            foreign_reads_tested: false,
+        },
     );
     let proven = range_body_is_proven_with(ctx, body, counter_id, &arrays, &numbers);
     if !proven && !accesses.is_empty() {
@@ -368,10 +371,12 @@ pub(super) fn match_packed_f64_range_loop(
                 collected_body,
                 &array_ids,
                 counter_id,
-                true,
-                masked_reads_validated,
-                affine_reads,
-                false,
+                ProvenReads {
+                    offset_reads_inlined: true,
+                    masked_reads_validated,
+                    affine_reads,
+                    foreign_reads_tested: false,
+                },
             );
             if !pending_accumulators.iter().all(|id| admitted.contains(id)) {
                 return range_loop_reject("accumulator_not_provable");

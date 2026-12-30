@@ -12,16 +12,16 @@ use super::*;
 /// `PERRY_GC_CENSUS`: per-thread object tables (`RuntimeState`): the fixed
 /// shape and transition caches.
 pub(crate) fn object_tables_census() -> Vec<crate::gc::census::SideTableRow> {
-    let mut rows: Vec<crate::gc::census::SideTableRow> = Vec::new();
-    rows.push((
-        "object.transition_cache(fixed)",
-        TRANSITION_CACHE_SIZE,
-        TRANSITION_CACHE_SIZE * std::mem::size_of::<TransitionEntry>(),
-    ));
-    rows.push((
-        "object.shape_inline_cache(fixed)",
-        SHAPE_INLINE_CACHE_SIZE,
-        SHAPE_INLINE_CACHE_SIZE * std::mem::size_of::<ShapeCacheEntry>(),
-    ));
-    rows
+    vec![
+        (
+            "object.transition_cache(fixed)",
+            TRANSITION_CACHE_SIZE,
+            TRANSITION_CACHE_SIZE * std::mem::size_of::<TransitionEntry>(),
+        ),
+        (
+            "object.shape_inline_cache(fixed)",
+            SHAPE_INLINE_CACHE_SIZE,
+            SHAPE_INLINE_CACHE_SIZE * std::mem::size_of::<ShapeCacheEntry>(),
+        ),
+    ]
 }

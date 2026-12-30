@@ -208,7 +208,7 @@ fn named_field(value: f64, name: &[u8]) -> f64 {
     }
     let key = js_string_from_bytes(name.as_ptr(), name.len() as u32);
     let field = js_object_get_field_by_name(ptr as *const ObjectHeader, key);
-    unsafe { f64::from_bits(std::mem::transmute::<_, u64>(field)) }
+    unsafe { f64::from_bits(std::mem::transmute::<crate::JSValue, u64>(field)) }
 }
 
 fn has_named_next(value: f64) -> bool {

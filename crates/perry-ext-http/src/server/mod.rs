@@ -228,6 +228,9 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
     iter_handles_of_mut::<Http2SecureServer, _>(|s| {
         if s.base.owner_agent == agent {
             visitor.visit_i64_slot(&mut s.handler);
+            for callback in &mut s.tls_callbacks {
+                visitor.visit_nanbox_f64_slot(callback);
+            }
             scan_base_server_roots(&mut s.base, visitor);
         }
     });
@@ -649,9 +652,11 @@ mod tests {
         let h2_handler = young_gc_root();
         let h2_base_handler = young_gc_root();
         let h2_listener = young_gc_root();
+        let h2_tls_callbacks = [young_gc_value(), young_gc_value()];
         let h2_handle = register_handle(Http2SecureServer {
             handler: h2_handler,
             tls_config: None,
+            tls_callbacks: h2_tls_callbacks,
             plaintext: false,
             base: http_server(h2_base_handler, listener_map("close", h2_listener)),
             settings: crate::server::http2_session_settings::Http2SettingsState::default(),
@@ -713,6 +718,9 @@ mod tests {
             assert_rewritten(h2_handler, h2.handler);
             assert_rewritten(h2_base_handler, h2.base.handler);
             assert_rewritten(h2_listener, h2.base.listeners["close"][0]);
+            for (before, after) in h2_tls_callbacks.into_iter().zip(h2.tls_callbacks) {
+                assert_nanbox_rewritten(before, after);
+            }
 
             let incoming = get_handle::<IncomingMessage>(incoming_handle).expect("incoming");
             assert_rewritten(incoming_listener, incoming.listeners["data"][0]);
@@ -851,7 +859,7 @@ mod tests {
             route: None,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
-            is_check_continue: false,
+            expect: crate::server::http_server::Expect::Nothing,
         });
         let _ = perry_runtime::gc::gc_collect_minor();
         let exchange = http_server::take_server_pending(handle()).expect("decoded exchange");
@@ -877,6 +885,7 @@ mod tests {
             let http2 = Http2SecureServer {
                 handler: root,
                 tls_config: None,
+                tls_callbacks: [f64::from_bits(types::TAG_UNDEFINED); 2],
                 plaintext: true,
                 base,
                 settings: http2_session_settings::Http2SettingsState::default(),
@@ -987,7 +996,7 @@ mod tests {
             route: None,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
-            is_check_continue: false,
+            expect: crate::server::http_server::Expect::Nothing,
         });
         http.in_flight
             .push(http_server::InFlightRequest::parked_for_test(

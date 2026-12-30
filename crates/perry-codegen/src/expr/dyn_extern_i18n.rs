@@ -1307,12 +1307,22 @@ fn lower_i18n_string(
             string_idx,
             plural_forms,
             plural_param,
-            &templates,
-            default_idx,
-            &locale_codes,
+            I18nRows {
+                templates: &templates,
+                default_idx,
+                locale_codes: &locale_codes,
+            },
             &lowered_params,
         )
     })
+}
+
+/// The rows of the translation table.
+#[derive(Clone, Copy)]
+pub(crate) struct I18nRows<'a> {
+    pub(crate) templates: &'a [String],
+    pub(crate) default_idx: usize,
+    pub(crate) locale_codes: &'a [String],
 }
 
 fn lower_i18n_rows(
@@ -1321,9 +1331,11 @@ fn lower_i18n_rows(
     string_idx: u32,
     plural_forms: &[(u8, u32)],
     plural_param: &Option<String>,
-    templates: &[String],
-    default_idx: usize,
-    locale_codes: &[String],
+    I18nRows {
+        templates,
+        default_idx,
+        locale_codes,
+    }: I18nRows<'_>,
     lowered_params: &I18nParams<'_, '_>,
 ) -> Result<String> {
     // A runtime locale index is only meaningful when the table

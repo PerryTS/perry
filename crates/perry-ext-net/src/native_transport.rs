@@ -876,6 +876,7 @@ pub fn install_server_tls(
 ) -> Result<(), String> {
     crate::payload_tls::install_server(owner, tls)
 }
+pub use crate::payload_tls::{set_key_cert, set_server_callbacks};
 
 /// Owned certificate facts for a prebuilt client configuration. Callback
 /// identity and promises belong to the Socket's ordinary JS state.
@@ -932,6 +933,8 @@ pub fn handshake_failed(state: f64) -> bool {
     let is_set = |key| p::record_get(state, key).to_bits() == JsValue::TRUE.bits();
     !is_set("tlsConnected") || is_set("identityRefused")
 }
+/// The error of a client that went away before it became secure, not rooted.
+pub use crate::payload_tls::hung_up;
 /// Whether the socket's bytes go through TLS, or will once it connects.
 pub fn tls_installed(owner: f64) -> bool {
     socket::transport_link(owner).is_ok_and(|link| {

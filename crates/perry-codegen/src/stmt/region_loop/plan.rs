@@ -1189,6 +1189,14 @@ pub(crate) enum Recheck {
     Always,
 }
 
+/// The statement of the nested loop and the three sets its walk filled.
+type InnerSets<'p> = (
+    usize,
+    &'p HashSet<usize>,
+    &'p HashSet<usize>,
+    &'p HashSet<usize>,
+);
+
 /// Plan the split of `tail` (the whole body for a loop region). `cands` are
 /// the eligible receivers; the facts are FRESH at the tail's top. `loop_ctl`
 /// carries the loop's condition and update for the re-check decision (loop
@@ -1206,7 +1214,7 @@ pub(super) fn plan(
     wide: &HashMap<Recv, String>,
 
     loop_ctl: Option<(Option<&Expr>, Option<&Expr>)>,
-    inner: Option<(usize, &HashSet<usize>, &HashSet<usize>, &HashSet<usize>)>,
+    inner: Option<InnerSets<'_>>,
 ) -> Option<Plan> {
     let empty_reads = HashSet::new();
     let empty_locals = HashSet::new();
@@ -1217,8 +1225,10 @@ pub(super) fn plan(
         wide,
         loop_ctl,
         inner,
-        &empty_reads,
-        &empty_locals,
+        ProofUses {
+            proof_reads: &empty_reads,
+            proof_locals: &empty_locals,
+        },
     );
     let seed = seed?;
     let mut proof_reads: HashSet<usize> = seed
@@ -1258,8 +1268,10 @@ pub(super) fn plan(
             wide,
             loop_ctl,
             inner,
-            &proof_reads,
-            &proof_locals,
+            ProofUses {
+                proof_reads: &proof_reads,
+                proof_locals: &proof_locals,
+            },
         )?;
         let reads: HashSet<usize> = p
             .bare_reads
@@ -1297,6 +1309,13 @@ pub(super) fn plan(
     None
 }
 
+/// The reads and locals the proof used.
+#[derive(Clone, Copy)]
+pub(crate) struct ProofUses<'p> {
+    pub(crate) proof_reads: &'p HashSet<usize>,
+    pub(crate) proof_locals: &'p HashSet<u32>,
+}
+
 fn plan_once<'p, 'a>(
     ctx: &'p FnCtx<'a>,
     tail: &[Stmt],
@@ -1304,14 +1323,11 @@ fn plan_once<'p, 'a>(
     wide: &HashMap<Recv, String>,
 
     loop_ctl: Option<(Option<&Expr>, Option<&Expr>)>,
-    inner: Option<(
-        usize,
-        &'p HashSet<usize>,
-        &'p HashSet<usize>,
-        &'p HashSet<usize>,
-    )>,
-    proof_reads: &'p HashSet<usize>,
-    proof_locals: &'p HashSet<u32>,
+    inner: Option<InnerSets<'p>>,
+    ProofUses {
+        proof_reads,
+        proof_locals,
+    }: ProofUses<'p>,
 ) -> Option<Plan> {
     if cands.is_empty() {
         return None;

@@ -81,6 +81,9 @@ pub(super) fn date_chain(locale: &Locale) -> Vec<String> {
     chain
 }
 
+/// How far a skeleton is from the wanted one; the smallest wins.
+type Distance = (usize, usize, usize);
+
 /// The locale's pattern for a date with fields of these widths. A field whose
 /// width is the skeleton's keeps the pattern's (`MM-dd` for en-CA `Md`).
 fn date_pattern(chain: &[String], wanted: [usize; 3]) -> Option<String> {
@@ -94,7 +97,7 @@ fn date_pattern(chain: &[String], wanted: [usize; 3]) -> Option<String> {
     });
     // Of two equally close skeletons ICU takes the one it read first: that of
     // the nearer locale (en-ZA `Md` before en-001 `MMdd`), then the longer one.
-    let mut best: Option<((usize, usize, usize), [usize; 3], &str)> = None;
+    let mut best: Option<(Distance, [usize; 3], &str)> = None;
     for (widths, depth, pattern) in available.chain(styles) {
         if widths
             .iter()

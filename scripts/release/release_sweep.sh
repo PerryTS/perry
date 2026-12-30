@@ -16,10 +16,10 @@
 #   scripts/release/release_sweep.sh --tier=3                     # just tier 3
 #   scripts/release/release_sweep.sh --tier=3,7,12                # subset
 #   scripts/release/release_sweep.sh --skip=10                    # everything except tier 10
-#   scripts/release/release_sweep.sh --gate-0.6.0                 # exit non-zero unless every
+#   scripts/release/release_sweep.sh --gate                       # exit non-zero unless every
 #                                                          # tier passes (no SKIP without
 #                                                          # --allow-skip, no NOT_IMPLEMENTED)
-#   scripts/release/release_sweep.sh --gate-0.6.0 --allow-skip=11 # green even if tier 11 SKIPs
+#   scripts/release/release_sweep.sh --gate --allow-skip=11       # green even if tier 11 SKIPs
 #                                                          # (e.g. running on macOS)
 #
 # Output:
@@ -79,8 +79,8 @@ Usage: $(basename "$0") [options]
 Options:
   --tier=<id[,id...]>     run only the listed tiers (zero-padded or bare ids)
   --skip=<id[,id...]>     run everything except the listed tiers
-  --gate-0.6.0            exit non-zero unless every applicable tier passed
-  --allow-skip=<id[,...]> tiers permitted to SKIP under --gate-0.6.0
+  --gate                  exit non-zero unless every applicable tier passed
+  --allow-skip=<id[,...]> tiers permitted to SKIP under --gate
   --output=<dir>          override target/release-sweep/<timestamp>
   -h, --help              show this message
 
@@ -97,7 +97,7 @@ for arg in "$@"; do
     case "$arg" in
         --tier=*)        opt_only_tiers="${arg#--tier=}" ;;
         --skip=*)        opt_skip_tiers="${arg#--skip=}" ;;
-        --gate-0.6.0)    opt_gate=1 ;;
+        --gate)          opt_gate=1 ;;
         --allow-skip=*)  opt_allow_skip="${arg#--allow-skip=}" ;;
         --output=*)      opt_output="${arg#--output=}" ;;
         -h|--help)       usage; exit 0 ;;
@@ -195,11 +195,11 @@ echo "release_sweep: report → $output_dir/report.md"
 if [[ "$opt_gate" -eq 1 ]]; then
     norm_allow="$(sweep_normalize_ids "$opt_allow_skip" | sed 's/  */,/g; s/,$//')"
     if sweep_check_gate "$output_dir" "$norm_allow"; then
-        echo "release_sweep: --gate-0.6.0 → GREEN"
-        echo "release_sweep: suggested bump → [workspace.package] version = \"0.6.0\""
+        echo "release_sweep: --gate → GREEN"
+        echo "release_sweep: next → scripts/release/set_version.sh <version>"
         exit 0
     else
-        echo "release_sweep: --gate-0.6.0 → RED" >&2
+        echo "release_sweep: --gate → RED" >&2
         exit 1
     fi
 fi

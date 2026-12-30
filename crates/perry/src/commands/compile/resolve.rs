@@ -50,6 +50,7 @@ pub(crate) mod subpath_imports;
 pub(crate) mod tsconfig_paths;
 #[cfg(test)]
 use native_library::split_module_spec;
+#[cfg(feature = "native-cli")]
 pub(crate) use native_library::validate_native_library_manifest_value;
 pub(super) use native_library::{
     ergonomic_export_alias, has_perry_native_library, has_perry_native_module,
@@ -740,6 +741,11 @@ pub(super) fn is_ts_file(path: &Path) -> bool {
     }
 }
 
+/// JSON is data: the walk compiles it for every package, listed or not.
+fn is_json_file(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "json")
+}
+
 pub(super) fn resolve_relative_import_path(
     import_source: &str,
     importer_path: &Path,
@@ -1102,12 +1108,12 @@ pub(super) fn resolve_import_with_bunfs(
                 return Some((entry.ask_canonicalize().ok()?, ModuleKind::NativeCompiled));
             }
             // For other node_modules packages, classify by file
-            // extension. `.ts` / `.tsx` sources are compiled natively.
+            // extension. `.ts` / `.tsx` sources and JSON are compiled natively.
             // `.js` / `.mjs` / `.cjs` and other shapes stay Interpreted;
             // reaching one of these is a hard error surfaced by the V8-free gate after
             // module collection.
             let canonical = entry.ask_canonicalize().ok()?;
-            let kind = if is_ts_file(&canonical) {
+            let kind = if is_ts_file(&canonical) || is_json_file(&canonical) {
                 ModuleKind::NativeCompiled
             } else {
                 ModuleKind::Interpreted
@@ -1166,7 +1172,7 @@ pub(super) fn resolve_import_with_bunfs(
         // node_modules JS stays Interpreted.
         let canonical = entry.ask_canonicalize().ok()?;
         let in_node_modules = canonical.to_string_lossy().contains("node_modules");
-        let kind = if is_ts_file(&canonical) || !in_node_modules {
+        let kind = if is_ts_file(&canonical) || is_json_file(&canonical) || !in_node_modules {
             ModuleKind::NativeCompiled
         } else {
             ModuleKind::Interpreted

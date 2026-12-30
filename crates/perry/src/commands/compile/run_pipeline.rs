@@ -80,7 +80,7 @@ pub(crate) use program_layouts::KeptCensus;
 pub(crate) use static_shapes::BirthsPass;
 
 /// What a perry built without `target-wasi` says for `--target web`; it never falls back to the previous backend.
-#[cfg_attr(feature = "target-wasi", allow(dead_code))]
+#[cfg(any(test, not(feature = "target-wasi")))]
 const WEB_NEEDS_WASI: &str = "--target web needs a Perry build with WASI support (the `target-wasi` feature), \
 and this one has none. Install the npm package (`npm install -g @perryts/perry`), or rebuild with \
 `cargo build --release -p perry --features target-wasi`; `--target web-legacy` is the previous backend.";
@@ -291,7 +291,6 @@ fn compile_target(
             output_path: ctx.cache_dir.join("audit.json"),
             target: "module-graph".into(),
             bundle_id: None,
-            is_dylib: false,
             codegen_cache_stats: None,
         });
     }
@@ -607,6 +606,7 @@ fn compile_target(
 
     let dynamic_imports::DynamicImportTables {
         namespaces,
+        import_call_paths,
         per_module_dyn_import_targets,
         program_may_register_loader_hooks,
     } = dynamic_imports::build(
@@ -825,6 +825,7 @@ fn compile_target(
         deferred_readiness: &deferred_readiness,
         disable_buffer_fast_path,
         dyn_target_paths: &namespaces.dyn_target_paths,
+        import_call_paths: &import_call_paths,
         entry_path: &entry_path,
         exported_classes: &exported_classes,
         exported_enums: &exported_enums,
@@ -926,6 +927,13 @@ fn compile_target(
             .map(|s| (s, perry_codegen::DirectAbi::default())),
         }
     };
+    let program_tables = static_shapes::ProgramTables {
+        module_pool: &module_pool,
+        constructor_contracts: &constructor_contracts,
+        program_layouts: &program_layouts,
+        program_facts: &program_facts,
+        accessor_symbol: &accessor_symbol,
+    };
     let layout_bands = super::layout_bands::request(&args)?;
     let static_shapes::StaticShapes {
         module_births,
@@ -936,19 +944,17 @@ fn compile_target(
         desc_rows,
     } = static_shapes::assign(
         &ctx,
-        &module_pool,
         &mut module_options,
-        &constructor_contracts,
-        &program_layouts,
-        &program_facts,
-        &accessor_symbol,
+        &program_tables,
         &exported_object_literals,
         &program_step,
-        static_shape_started,
-        args.native_dynamic_layouts,
-        &layout_bands,
-        args.output_type == "executable",
-        target.as_deref(),
+        static_shapes::ShapeImage {
+            static_shape_started,
+            dynamic_layouts: args.native_host.native_dynamic_layouts,
+            layout_bands: &layout_bands,
+            executable: args.output_type == "executable",
+            target: target.as_deref(),
+        },
         // A build that must lower every module takes no births over either.
         ctx.pass_results
             .as_deref()
@@ -1030,16 +1036,11 @@ fn compile_target(
                 program_class_shape_ids.restricted_to(class_ids.iter().copied());
         }
     };
-    #[cfg_attr(not(feature = "target-wasi"), allow(unused_mut))]
-    let mut prepared_options = module_options::prepare_all(
+    let prepared_options = module_options::prepare_all(
         &module_options_env,
-        &constructor_contracts,
-        &program_layouts,
-        &module_pool,
+        &program_tables,
         &codegen_modules,
         module_options,
-        &program_facts,
-        &accessor_symbol,
         &realm_reach,
     );
     program_step("module options", Some(options_started));
@@ -1063,6 +1064,8 @@ fn compile_target(
     if web_runtime && ctx.needs_ui && ctx.native_modules.contains_key(&entry_path) {
         ctx.web_dom_is_closed = optimized_libs::web_dom_is_closed(&ctx);
     }
+    #[cfg(feature = "target-wasi")]
+    let mut prepared_options = prepared_options;
     #[cfg(feature = "target-wasi")]
     if web_runtime {
         ctx.web_ffi =
@@ -1125,11 +1128,13 @@ fn compile_target(
         result
     };
     let compile_results = module_job::run_all(
-        &module_pool,
-        module_jobs,
-        &codegen_budget,
-        &module_start_order,
-        &module_memory_estimates,
+        module_job::JobSchedule {
+            module_pool: &module_pool,
+            module_jobs,
+            codegen_budget: &codegen_budget,
+            module_start_order: &module_start_order,
+            module_memory_estimates: &module_memory_estimates,
+        },
         &codegen_modules,
         &module_inputs,
         &slice_shape_ids,
@@ -1158,10 +1163,12 @@ fn compile_target(
         compile_results,
         &ctx,
         format,
-        &mut obj_cleanup_paths,
-        &mut obj_paths,
-        &object_cache,
-        &parse_cache,
+        artifacts::ObjectOutputs {
+            obj_cleanup_paths: &mut obj_cleanup_paths,
+            obj_paths: &mut obj_paths,
+            object_cache: &object_cache,
+            parse_cache: &parse_cache,
+        },
         verbose,
     )?;
     if let Some(store) = &unit_store {

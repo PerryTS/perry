@@ -4,6 +4,7 @@
 //! Pure mechanical move — match arm bodies are verbatim copies, called from
 //! `lower_expr`'s outer dispatch.
 
+use crate::lower_call::console_promise::SplitCallTail;
 use anyhow::Result;
 use perry_hir::Expr;
 use perry_hir::types::Type as HirType;
@@ -49,8 +50,7 @@ pub(crate) fn emit_static_call_guard(
     miss_args: &[(crate::types::LlvmType, String)],
 ) -> String {
     use crate::types::I1;
-    let site = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
+    let site = ctx.next_site();
     let site_name = crate::expr::inline_cache_global_name(ctx, site);
     let memo = format!("@{site_name}_smemo");
     let unarmed = format!("@{site_name}_sunarmed");
@@ -224,8 +224,10 @@ fn lower_imported_value_method(
         args,
         offset,
         &[],
-        None,
-        None,
+        SplitCallTail {
+            optional: None,
+            continuation: None,
+        },
     )
 }
 
@@ -320,8 +322,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     args,
                     offset,
                     &[],
-                    None,
-                    None,
+                    SplitCallTail {
+                        optional: None,
+                        continuation: None,
+                    },
                 );
             }
             if let Some(fn_name) = ctx.methods.get(&key).cloned() {
@@ -665,8 +669,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         args,
                         offset,
                         &[],
-                        None,
-                        None,
+                        SplitCallTail {
+                            optional: None,
+                            continuation: None,
+                        },
                     );
                 }
                 if let Some(imported) =

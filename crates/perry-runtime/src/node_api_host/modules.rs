@@ -153,7 +153,7 @@ fn emit_uncaught_callback_deprecation() {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn node_api_get_module_file_name(
+pub(crate) unsafe extern "C" fn node_api_get_module_file_name(
     env: NapiEnv,
     result: *mut *const c_char,
 ) -> NapiStatus {

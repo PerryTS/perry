@@ -37,6 +37,7 @@ struct Published {
     relaxed: usize,
     /// `[low, top)` of the stack, both 0 while unknown. See
     /// [`on_live_native_stack`].
+    #[cfg(any(test, debug_assertions))]
     low: usize,
     top: usize,
 }
@@ -45,7 +46,13 @@ struct Published {
 // the hot-TLS fill, which that macro's accessor would re-enter.
 thread_local! {
     static LIMITS: Cell<Published> = const {
-        Cell::new(Published { limit: 0, relaxed: 0, low: 0, top: 0 })
+        Cell::new(Published {
+            limit: 0,
+            relaxed: 0,
+            #[cfg(any(test, debug_assertions))]
+            low: 0,
+            top: 0,
+        })
     };
 }
 
@@ -136,7 +143,8 @@ pub(crate) fn publish_stack_limit() {
         return;
     }
     let bounds = stack_bounds();
-    let (range_low, top) = stack_range_of(bounds);
+    let range = stack_range_of(bounds);
+    let top = range.1;
     let (limit, relaxed) = bounds.map_or((0, 0), |(low, size)| {
         (low + reserve(size), low + reserve(size) / 2)
     });
@@ -144,7 +152,8 @@ pub(crate) fn publish_stack_limit() {
         l.set(Published {
             limit,
             relaxed,
-            low: range_low,
+            #[cfg(any(test, debug_assertions))]
+            low: range.0,
             top,
         })
     });

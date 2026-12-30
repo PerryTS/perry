@@ -114,18 +114,12 @@ fn current_interval() -> usize {
 /// The sampler caps the inline limit (on, and not LIFE I2 A).
 #[inline(always)]
 fn caps() -> bool {
-    if current_interval() == 0 {
-        return false;
-    }
+    let capped = current_interval() != 0;
     #[cfg(perry_gc_instruments)]
-    if super::alloc_life::on() {
-        return false;
-    }
+    let capped = capped && !super::alloc_life::on();
     #[cfg(test)]
-    if TEST_SABOTAGE.with(Cell::get) == 1 {
-        return false;
-    }
-    true
+    let capped = capped && TEST_SABOTAGE.with(Cell::get) != 1;
+    capped
 }
 
 #[cfg(not(perry_gc_instruments))]

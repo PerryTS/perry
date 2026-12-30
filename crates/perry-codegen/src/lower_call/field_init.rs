@@ -480,7 +480,8 @@ pub(crate) enum FieldInitMode {
     /// Apply every class after the root ancestor through the leaf. Used
     /// when a default-derived constructor chain has no explicit inherited
     /// constructor body, so there is no SuperCall site to apply intermediate
-    /// class fields.
+    /// class fields. A root that extends a native constructor is included:
+    /// nothing staged it (`root_fields_follow_super`).
     AfterRoot,
     /// Apply the named class and every descendant through the leaf. Used when
     /// a constructor-free static chain reaches a dynamic-parent edge: the
@@ -640,15 +641,28 @@ fn imported_constructor_installs_root(ctx: &FnCtx<'_>, chain: &[String]) -> bool
         })
 }
 
+/// Do the fields of `root`, the first class of its chain, follow the `super()`
+/// it does not write? It is a class of this module with a default derived
+/// constructor, and no class above it, so that `super(...args)` runs a native
+/// or run-time parent. Its fields are never staged: whoever runs that
+/// constructor applies them (`AfterRoot`, or the walk after `Expr::SuperCall`).
+pub(crate) fn root_fields_follow_super(ctx: &FnCtx<'_>, root: &str) -> bool {
+    ctx.classes
+        .get(root)
+        .is_some_and(|class| !class.is_imported_stub() && class.is_default_derived())
+}
+
 /// The classes a constructor-owning `leaf` must stage BEFORE its body runs:
 /// the chain root only (every later class is installed by the body's
-/// `super()` — see `AncestorsOnly`), and not even the root when the root
-/// installs its own fields at its own `super()` (#10443) or when the leaf's
-/// `super(...spread)` re-runs the whole parent constructor (#11120).
+/// `super()` — see `AncestorsOnly`), and not even the root when it extends a
+/// native constructor (`root_fields_follow_super`, or #10443 when it writes
+/// a constructor) or when the leaf's `super(...spread)` re-runs the whole
+/// parent constructor (#11120).
 fn staged_before_ctor_body(ctx: &FnCtx<'_>, chain: &[String], leaf: &str) -> Vec<String> {
     if chain.len() <= 1
         || imported_constructor_installs_root(ctx, chain)
         || root_fields_run_at_own_super(ctx, &chain[0])
+        || root_fields_follow_super(ctx, &chain[0])
         || ctor_super_reruns_parent_ctor(ctx, leaf)
     {
         Vec::new()
@@ -698,7 +712,7 @@ pub(crate) fn apply_field_initializers_recursive(
     //   SelfOnly: keep only the leaf
     //   UpToInclusive(stop_at): keep chain[0..=index_of(stop_at)]
     //   BetweenExclusiveTo(stop_at): keep chain[index_of(stop_at)+1..]
-    //   AfterRoot: keep chain[1..]
+    //   AfterRoot: keep chain[1..], or all when the root extends a native
     //   FromInclusive(start_at): keep chain[index_of(start_at)..]
     let chain: Vec<String> = match &mode {
         FieldInitMode::All => chain,
@@ -789,7 +803,10 @@ pub(crate) fn apply_field_initializers_recursive(
             }
         }
         FieldInitMode::AfterRoot => {
-            if chain.len() > 1 {
+            if chain.len() > 1
+                && (imported_constructor_installs_root(ctx, &chain)
+                    || !root_fields_follow_super(ctx, &chain[0]))
+            {
                 chain[1..].to_vec()
             } else {
                 // The leaf directly extends a NON-user parent (a built-in like

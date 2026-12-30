@@ -35,6 +35,8 @@
 //! keep the runtime path, because an `fptosi`/wrapped i32 could alias a
 //! different (in-bounds) element.
 
+use crate::expr::i32_fast_path::I32LoweringFacts;
+use crate::expr::record_value::AccessRecord;
 use anyhow::Result;
 use perry_hir::{BinaryOp, Expr};
 
@@ -93,8 +95,11 @@ pub(crate) fn index_is_exact_i32_shape(ctx: &FnCtx<'_>, index: &Expr) -> bool {
         // under the unsigned bounds check when read BARE.
         Expr::LocalGet(id) => ctx.local_slot_reps.contains_key(id),
         Expr::Binary {
-            op, left, right, ..
-        } if matches!(op, BinaryOp::Add) => {
+            op: BinaryOp::Add,
+            left,
+            right,
+            ..
+        } => {
             match (left.as_ref(), right.as_ref()) {
                 (Expr::LocalGet(id), Expr::Integer(c)) | (Expr::Integer(c), Expr::LocalGet(id)) => {
                     // SIGNED reps only: a `U32` local's value near 2^32 is a
@@ -158,16 +163,18 @@ fn proven_view_for(
         }
         if !can_lower_expr_as_i32(
             index,
-            &ctx.i32_counter_slots,
-            ctx.flat_const_arrays,
-            &ctx.array_row_aliases,
-            ctx.integer_locals,
-            &ctx.const_number_locals,
-            ctx.clamp3_functions,
-            ctx.clamp_u8_functions,
-            ctx.integer_returning_functions,
-            ctx.i32_identity_functions,
-            ctx.unsigned_i32_locals,
+            I32LoweringFacts {
+                i32_slots: &ctx.i32_counter_slots,
+                flat_const_arrays: ctx.flat_const_arrays,
+                array_row_aliases: &ctx.array_row_aliases,
+                integer_locals: ctx.integer_locals,
+                const_number_locals: &ctx.const_number_locals,
+                clamp3_fns: ctx.clamp3_functions,
+                clamp_u8_fns: ctx.clamp_u8_functions,
+                integer_returning_fns: ctx.integer_returning_functions,
+                i32_identity_fns: ctx.i32_identity_functions,
+                unsigned_locals: ctx.unsigned_i32_locals,
+            },
         ) {
             return None;
         }
@@ -353,15 +360,17 @@ pub(crate) fn try_lower_proven_view_checked_f64_load(
         Some(id),
         "TypedArrayGet.proven_view_checked",
         &lowered,
-        Some(BoundsState::Guarded {
-            guard_id: "proven_view_checked_bounds".to_string(),
-        }),
-        Some(view.alias.clone()),
-        Some(BufferAccessMode::CheckedNative),
-        None,
-        false,
-        false,
-        vec!["proven_view=checked_inline; guards=none".to_string()],
+        AccessRecord {
+            bounds_state: Some(BoundsState::Guarded {
+                guard_id: "proven_view_checked_bounds".to_string(),
+            }),
+            alias_state: Some(view.alias.clone()),
+            access_mode: Some(BufferAccessMode::CheckedNative),
+            materialization_reason: None,
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec!["proven_view=checked_inline; guards=none".to_string()],
+        },
     );
     attach_buffer_view_facts(ctx, &view);
     Ok(Some(result))
@@ -433,15 +442,17 @@ pub(crate) fn try_lower_proven_view_checked_u32_load(
             Some(id),
             "TypedArrayGet.proven_view_common_bound_u32",
             &lowered,
-            Some(BoundsState::Guarded {
-                guard_id: "stable_packed_u32_component_bound".to_string(),
-            }),
-            Some(view.alias.clone()),
-            Some(BufferAccessMode::UncheckedNative),
-            None,
-            false,
-            false,
-            vec!["proven_view=unchecked_common_bound_u32".to_string()],
+            AccessRecord {
+                bounds_state: Some(BoundsState::Guarded {
+                    guard_id: "stable_packed_u32_component_bound".to_string(),
+                }),
+                alias_state: Some(view.alias.clone()),
+                access_mode: Some(BufferAccessMode::UncheckedNative),
+                materialization_reason: None,
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec!["proven_view=unchecked_common_bound_u32".to_string()],
+            },
         );
         attach_buffer_view_facts(ctx, &view);
         return Ok(Some(lowered));
@@ -475,15 +486,17 @@ pub(crate) fn try_lower_proven_view_checked_u32_load(
         Some(id),
         "TypedArrayGet.proven_view_checked_u32",
         &lowered,
-        Some(BoundsState::Guarded {
-            guard_id: "proven_view_checked_bounds".to_string(),
-        }),
-        Some(view.alias.clone()),
-        Some(BufferAccessMode::CheckedNative),
-        None,
-        false,
-        false,
-        vec!["proven_view=checked_inline_u32; guards=none".to_string()],
+        AccessRecord {
+            bounds_state: Some(BoundsState::Guarded {
+                guard_id: "proven_view_checked_bounds".to_string(),
+            }),
+            alias_state: Some(view.alias.clone()),
+            access_mode: Some(BufferAccessMode::CheckedNative),
+            materialization_reason: None,
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec!["proven_view=checked_inline_u32; guards=none".to_string()],
+        },
     );
     attach_buffer_view_facts(ctx, &view);
     Ok(Some(lowered))
@@ -615,15 +628,17 @@ pub(crate) fn try_lower_proven_view_checked_store(
             Some(id),
             "TypedArraySet.proven_view_common_bound",
             &value_native,
-            Some(BoundsState::Guarded {
-                guard_id: "stable_packed_u32_component_bound".to_string(),
-            }),
-            Some(view.alias.clone()),
-            Some(BufferAccessMode::UncheckedNative),
-            None,
-            false,
-            false,
-            vec!["proven_view=unchecked_common_bound".to_string()],
+            AccessRecord {
+                bounds_state: Some(BoundsState::Guarded {
+                    guard_id: "stable_packed_u32_component_bound".to_string(),
+                }),
+                alias_state: Some(view.alias.clone()),
+                access_mode: Some(BufferAccessMode::UncheckedNative),
+                materialization_reason: None,
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec!["proven_view=unchecked_common_bound".to_string()],
+            },
         );
         attach_buffer_view_facts(ctx, &view);
         return Ok(Some(value_native));
@@ -652,15 +667,17 @@ pub(crate) fn try_lower_proven_view_checked_store(
         Some(id),
         "TypedArraySet.proven_view_checked",
         &value_native,
-        Some(BoundsState::Guarded {
-            guard_id: "proven_view_checked_bounds".to_string(),
-        }),
-        Some(view.alias.clone()),
-        Some(BufferAccessMode::CheckedNative),
-        None,
-        false,
-        false,
-        vec!["proven_view=checked_inline; guards=none".to_string()],
+        AccessRecord {
+            bounds_state: Some(BoundsState::Guarded {
+                guard_id: "proven_view_checked_bounds".to_string(),
+            }),
+            alias_state: Some(view.alias.clone()),
+            access_mode: Some(BufferAccessMode::CheckedNative),
+            materialization_reason: None,
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec!["proven_view=checked_inline; guards=none".to_string()],
+        },
     );
     attach_buffer_view_facts(ctx, &view);
     Ok(Some(value_native))

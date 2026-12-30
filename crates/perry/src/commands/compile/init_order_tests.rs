@@ -23,11 +23,13 @@ fn reaching(files: &[(&str, &str)]) -> Vec<String> {
         &dir.join("main.ts"),
         &mut ctx,
         &mut HashSet::new(),
-        OutputFormat::Text,
-        None,
-        &perry_hir::ClassIds::sequential(1),
-        false,
-        &VerboseProgress::new(OutputFormat::Text, 0),
+        crate::commands::compile::collect_modules::WalkMode {
+            format: OutputFormat::Text,
+            target: None,
+            class_ids: &perry_hir::ClassIds::sequential(1),
+            skip_transforms: false,
+            progress: &VerboseProgress::new(OutputFormat::Text, 0),
+        },
         None,
     )
     .unwrap();

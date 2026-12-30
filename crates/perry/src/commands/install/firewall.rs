@@ -165,12 +165,9 @@ pub fn resolve_sfw() -> Option<PathBuf> {
     } else {
         None
     };
-    for candidate in path_candidates("sfw", env::var_os("PATH").as_deref(), pathext.as_deref()) {
-        if candidate.is_file() && probe(&candidate) {
-            return Some(candidate);
-        }
-    }
-    None
+    path_candidates("sfw", env::var_os("PATH").as_deref(), pathext.as_deref())
+        .into_iter()
+        .find(|candidate| candidate.is_file() && probe(candidate))
 }
 
 /// What happened to the network-time layer for one `perry install`.

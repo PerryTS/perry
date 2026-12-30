@@ -193,6 +193,14 @@ jobs:
               echo "::error::could not resolve a stable workspace version for the nightly build."
               exit 1
             fi
+            # A nightly sorts just before the version it carries, so that one must
+            # still be ahead of what users have.
+            STABLE=$(gh api "repos/$REPO/releases/latest" --jq .tag_name)
+            STABLE="${STABLE#v}"
+            if [ "$VERSION" = "$STABLE" ] || [ "$(printf '%s\n' "$STABLE" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ]; then
+              echo "::error::Cargo.toml says $VERSION, but the last stable release is $STABLE, so this nightly would count as older than it. Run scripts/release/set_version.sh <next version> and merge that into main."
+              exit 1
+            fi
             TAG="nightly-v${VERSION}-$(date -u +%Y%m%d)-r${RUN_NUMBER}a${RUN_ATTEMPT}-g${SHA:0:8}"
           elif [ "$CUT_RELEASE" = "true" ] && [ -n "$EXISTING_TAG" ]; then
             echo "::error::cut_release and existing_tag are mutually exclusive — cut_release derives the tag from Cargo.toml."

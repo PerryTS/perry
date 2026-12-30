@@ -24,6 +24,21 @@ class Tagged {
   }
 }
 
+// `span` stays out of the heap until a call whose argument may be no number
+// builds the object for it, from the function's class-keys cache (the slot
+// this test rematerializes).
+class Span {
+  from: number;
+  to: number;
+  constructor(from: number, to: number) {
+    this.from = from;
+    this.to = to;
+  }
+  shifted(by: number): number {
+    return this.from + this.to + by;
+  }
+}
+
 function churn(n: number): number {
   let acc = 0;
   for (let i = 0; i < n; i++) {
@@ -41,8 +56,6 @@ function run(round: number): string {
   const pts: Point[] = [];
   const tags: Tagged[] = [];
   let sum = 0;
-  // Out-of-loop `new` sites take the outlined allocator, which reads the
-  // function's class-keys cache (the slot this test rematerializes).
   const head = new Point(-1, -2, greeting);
   sum = (sum + churn(1500)) | 0;
   const first = new Tagged(tail, -1);
@@ -70,9 +83,7 @@ function run(round: number): string {
 
 // Called once, before anything else collects: the literals are still in the
 // nursery when `churn` runs its first copying minors, so they MOVE between the
-// store into `banner` and the reads below it. Not in a loop and not a hot-loop
-// callee, so its `new` sites take the outlined allocator and read the
-// function's class-keys cache.
+// store into `banner` and the reads below it.
 function setup(): string {
   var banner = "setup-banner-literal";
   const a = new Tagged(banner, 1);
@@ -83,6 +94,17 @@ function setup(): string {
   return banner + "|" + a.kind + "|" + b.label + "|" + c.kind + "|" + Object.keys(b).join(",") + "|" + Object.keys(c).join(",");
 }
 console.log(setup());
+
+const shifts: any[] = [1, "z", 2.5];
+function shift(i: number): string {
+  const span = new Span(i, 2);
+  churn(30000);
+  const first = span.shifted(shifts[i % 3]);
+  churn(30000);
+  const next = new Span(i, 7);
+  return first + "|" + next.shifted(shifts[(i + 1) % 3]);
+}
+console.log(shift(0), shift(1), shift(2));
 
 const captured = "captured-literal";
 const readers: Array<() => string> = [];

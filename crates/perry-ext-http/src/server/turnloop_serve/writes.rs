@@ -53,3 +53,12 @@ pub(super) fn write_two(conn_id: &RootedSocket, head: &[u8], bytes: &[u8], user:
         destroy_connection(conn_id)
     }
 }
+
+/// Run the closure `callback` on the next tick, with no error to report.
+pub(super) fn call_on_next_tick(callback: f64) {
+    unsafe extern "C" {
+        fn js_queue_next_tick(callback: i64);
+    }
+    // SAFETY: the caller's closure, stored before anything can allocate.
+    unsafe { js_queue_next_tick((callback.to_bits() & crate::server::types::PTR_MASK) as i64) };
+}

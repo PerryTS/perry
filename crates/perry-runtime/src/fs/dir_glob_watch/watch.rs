@@ -1,4 +1,5 @@
 use super::*;
+use crate::fs::stats::StatFields;
 use crate::iter_result::iterator_result;
 // Disambiguate from the private `crate::fs::string_value` pulled in by the
 // `use crate::fs::*` glob below — this module wants the trunk's
@@ -355,18 +356,20 @@ fn zero_stat_snapshot() -> StatSnapshot {
 fn build_stat_value(snapshot: &StatSnapshot, bigint: bool) -> f64 {
     unsafe {
         build_stats_object(
-            snapshot.is_file,
-            snapshot.is_dir,
-            snapshot.is_symlink,
-            snapshot.size,
-            snapshot.mode,
-            snapshot.uid,
-            snapshot.gid,
-            snapshot.nlink,
-            snapshot.atime_ms,
-            snapshot.mtime_ms,
-            snapshot.ctime_ms,
-            snapshot.birthtime_ms,
+            StatFields {
+                is_file: snapshot.is_file,
+                is_dir: snapshot.is_dir,
+                is_symlink: snapshot.is_symlink,
+                size: snapshot.size,
+                mode: snapshot.mode,
+                uid: snapshot.uid,
+                gid: snapshot.gid,
+                nlink: snapshot.nlink,
+                atime_ms: snapshot.atime_ms,
+                mtime_ms: snapshot.mtime_ms,
+                ctime_ms: snapshot.ctime_ms,
+                birthtime_ms: snapshot.birthtime_ms,
+            },
             bigint,
             None,
         )
@@ -987,9 +990,7 @@ extern "C" fn watch_file_poll_impl(
     let id = js_closure_get_capture_f64(closure, 0) as usize;
     let delivery = WATCH_FILE_STATES.with(|states| {
         let mut states = states.borrow_mut();
-        let Some(state) = states.get_mut(&id) else {
-            return None;
-        };
+        let state = states.get_mut(&id)?;
         let current = stat_snapshot(&state.path);
         if current == state.previous {
             return None;

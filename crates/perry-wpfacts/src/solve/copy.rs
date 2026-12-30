@@ -1,6 +1,15 @@
 //! Copy edges subscribe to future deliveries; registration sends current values.
 use crate::delta::{Batch, Delta, Tokens};
 use crate::model::*;
+/// The part of a delivery that is no token.
+#[derive(Clone, Copy)]
+pub(super) struct Scalars<'a> {
+    pub(super) prim: u16,
+    pub(super) strs: StrSet,
+    pub(super) sdelta: Option<&'a [Atom]>,
+    pub(super) syms: StrSet,
+}
+
 impl Model {
     pub(crate) fn prune_successors(&mut self, n: NodeId, keep: &[bool]) {
         let node = &mut self.nodes[n as usize];
@@ -197,7 +206,17 @@ impl Model {
         // pair (rule SUBSET-EDGE).
         let whole = self.nodes[a as usize].pts.set_id();
         self.left_out = false;
-        self.copy_to(a, b, Tokens::Slice(&toks), prim, strs, None, syms);
+        self.copy_to(
+            a,
+            b,
+            Tokens::Slice(&toks),
+            Scalars {
+                prim,
+                strs,
+                sdelta: None,
+                syms,
+            },
+        );
         if let Some(id) = whole {
             self.subset_learn(id, a, b, true);
             self.offered_learn(id, a, b);
@@ -215,10 +234,12 @@ impl Model {
         _src: NodeId,
         dst: NodeId,
         toks: Tokens<'_>,
-        prim: u16,
-        strs: StrSet,
-        sdelta: Option<&[Atom]>,
-        syms: StrSet,
+        Scalars {
+            prim,
+            strs,
+            sdelta,
+            syms,
+        }: Scalars<'_>,
     ) -> u64 {
         self.add_tokens_vd(dst, toks, prim, strs, sdelta, syms);
         0
@@ -516,10 +537,7 @@ impl Model {
         dst: NodeId,
         successor: u32,
         delta: &Delta,
-        prim: u16,
-        strs: StrSet,
-        sdelta: Option<&[Atom]>,
-        syms: StrSet,
+        scalars: Scalars<'_>,
     ) -> bool {
         let count = delta.delivery_len(successor);
         let source = &self.nodes[src as usize];
@@ -541,7 +559,7 @@ impl Model {
         }
         let batch = delta.batch_for(successor);
         let pts = self.nodes[src as usize].pts.clone();
-        self.adopt_delivery(src, dst, pts, &batch, prim, strs, sdelta, syms);
+        self.adopt_delivery(src, dst, pts, &batch, scalars);
         true
     }
     fn adopt_delivery(
@@ -550,10 +568,12 @@ impl Model {
         dst: NodeId,
         pts: crate::pts::Pts,
         batch: &Batch,
-        prim: u16,
-        strs: StrSet,
-        sdelta: Option<&[Atom]>,
-        syms: StrSet,
+        Scalars {
+            prim,
+            strs,
+            sdelta,
+            syms,
+        }: Scalars<'_>,
     ) {
         let top = (self.explain || self.diagnostic.is_some() || self.stop_top.is_some())
             && self.nodes[src as usize].pts.contains_tok(TOP)

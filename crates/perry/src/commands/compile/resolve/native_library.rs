@@ -14,6 +14,7 @@ use super::super::{
     NativeLibraryManifest, TargetNativeConfig, android_target, is_android_target,
 };
 
+#[cfg(feature = "native-cli")]
 pub(crate) fn validate_native_library_manifest_value(
     package_dir: &Path,
     module_name: &str,
@@ -92,6 +93,7 @@ pub(super) fn native_manifest_target_key(target: Option<&str>) -> &'static str {
     }
 }
 
+#[cfg(feature = "native-cli")]
 fn base_target_key(target_key: &str) -> Option<&str> {
     const BASES: &[&str] = &[
         "macos",

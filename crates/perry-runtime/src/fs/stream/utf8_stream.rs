@@ -531,9 +531,7 @@ fn utf8_add_listener(id: usize, event: &str, cb: f64, once: bool) {
     }
     let immediate = UTF8_STREAM_REGISTRY.with(|registry| {
         let registry = registry.borrow();
-        let Some(state) = registry.get(&id) else {
-            return None;
-        };
+        let state = registry.get(&id)?;
         match event {
             "ready" if state.fd >= 0 && !state.destroyed => Some(("ready", undefined_value())),
             "finish" if state.ending && state.destroyed => Some(("finish", undefined_value())),

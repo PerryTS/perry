@@ -1,6 +1,12 @@
 //! Class-method and static-method compilation. Split out of
 //! `codegen.rs` (now `codegen/mod.rs`).
 
+use crate::codegen::function::FnTables;
+use crate::codegen::method_trampolines::GuardedReceiver;
+use crate::codegen::param_registers::{
+    array_handle_register, param_position, param_register, raw_index_register,
+};
+use crate::collectors::hir_facts::RegionFactInputs;
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result, anyhow};
@@ -23,7 +29,7 @@ use super::opts::CrossModuleCtx;
 mod typed;
 
 #[path = "method_static.rs"]
-mod static_method;
+pub(crate) mod static_method;
 use super::typed_abi::{
     TypedFunctionTrampolineKind, TypedReceiverMethodInfo, generic_method_body_name,
     lower_typed_f64_body, lower_typed_f64_receiver_body, lower_typed_i1_body, lower_typed_i32_body,
@@ -40,7 +46,7 @@ pub(super) use typed::{
 struct LoweredFnArtifacts {
     ic_globals: Vec<String>,
     typed_parse_rodata: Vec<String>,
-    ic_end: u32,
+    birth_table_end: u32,
     pending_helpers: Vec<crate::function::LlFunction>,
     pending_declares: Vec<(String, LlvmType, Vec<LlvmType>)>,
     buffer_alias_scopes: crate::module::BufferAliasScopes,
@@ -53,7 +59,7 @@ fn take_lowered_fn_artifacts(ctx: &mut FnCtx<'_>) -> LoweredFnArtifacts {
     LoweredFnArtifacts {
         ic_globals: std::mem::take(&mut ctx.ic_globals),
         typed_parse_rodata: std::mem::take(&mut ctx.typed_parse_rodata),
-        ic_end: ctx.ic_site_counter,
+        birth_table_end: ctx.birth_table_counter,
         pending_helpers: std::mem::take(&mut ctx.pending_helpers),
         pending_declares: std::mem::take(&mut ctx.pending_declares),
         buffer_alias_scopes: std::mem::take(&mut ctx.buffer_alias_scopes),
@@ -65,7 +71,7 @@ fn take_lowered_fn_artifacts(ctx: &mut FnCtx<'_>) -> LoweredFnArtifacts {
 /// Every exit after body lowering must go through this path: the function IR
 /// already references these names.
 fn publish_lowered_fn_artifacts(llmod: &mut LlModule, artifacts: LoweredFnArtifacts) {
-    llmod.ic_counter = artifacts.ic_end;
+    llmod.birth_table_counter = artifacts.birth_table_end;
     llmod.commit_buffer_alias_scopes(artifacts.buffer_alias_scopes);
     llmod.publish_native_rep_records(artifacts.native_rep_records);
     for helper in artifacts.pending_helpers {
@@ -126,6 +132,19 @@ fn synthesized_super_parent(ctx: &FnCtx<'_>, class: &perry_hir::Class) -> Option
     effective_parent.map(str::to_string)
 }
 
+/// Which of a method's bodies is compiled.
+pub(crate) struct MethodVariant<'a> {
+    pub(crate) typed_public_trampoline: Option<TypedFunctionTrampolineKind>,
+    pub(crate) force_generic_body: bool,
+    pub(crate) proven_this: Option<crate::collectors::PtrShapeLocal>,
+    pub(crate) nonnegative_index_params: Option<&'a [u32]>,
+    pub(crate) fast_array_handle_clone: bool,
+    pub(crate) ptr_array_cache_clone: bool,
+    pub(crate) guarded_undefined_clone: bool,
+    pub(crate) pshape_arg_clone: bool,
+    pub(crate) generator_owner: bool,
+}
+
 /// Compile a class instance method as a top-level LLVM function with the
 /// signature `perry_method_<class>_<name>(this_box: double, args: double…)
 /// -> double`. The first parameter (`this`) is stored in a slot whose
@@ -135,30 +154,34 @@ pub(super) fn compile_method(
     llmod: &mut LlModule,
     class: &perry_hir::Class,
     method: &Function,
-    func_names: &HashMap<u32, String>,
-    strings: &mut StringPool,
-    classes: &HashMap<String, &perry_hir::Class>,
-    methods: &HashMap<(String, String), String>,
-    module_globals: &HashMap<u32, String>,
-    module_global_types: &HashMap<u32, perry_hir::types::Type>,
-    import_function_prefixes: &HashMap<String, String>,
-    enums: &crate::EnumTable,
-    static_field_globals: &HashMap<(String, String), String>,
-    class_ids: &HashMap<String, u32>,
-    func_signatures: &HashMap<u32, (usize, bool, bool)>,
-    func_synthetic_arguments: &std::collections::HashSet<u32>,
-    module_boxed_vars: &std::collections::HashSet<u32>,
-    closure_rest_params: &HashMap<u32, usize>,
-    cross_module: &CrossModuleCtx,
-    typed_public_trampoline: Option<TypedFunctionTrampolineKind>,
-    force_generic_body: bool,
-    proven_this: Option<crate::collectors::PtrShapeLocal>,
-    nonnegative_index_params: Option<&[u32]>,
-    fast_array_handle_clone: bool,
-    ptr_array_cache_clone: bool,
-    guarded_undefined_clone: bool,
-    pshape_arg_clone: bool,
-    generator_owner: bool,
+    FnTables {
+        func_names,
+        strings,
+        classes,
+        methods,
+        module_globals,
+        module_global_types,
+        import_function_prefixes,
+        enums,
+        static_field_globals,
+        class_ids,
+        func_signatures,
+        func_synthetic_arguments,
+        module_boxed_vars,
+        closure_rest_params,
+        cross_module,
+    }: FnTables<'_>,
+    MethodVariant {
+        typed_public_trampoline,
+        force_generic_body,
+        proven_this,
+        nonnegative_index_params,
+        fast_array_handle_clone,
+        ptr_array_cache_clone,
+        guarded_undefined_clone,
+        pshape_arg_clone,
+        generator_owner,
+    }: MethodVariant<'_>,
     sig: Option<&super::signature_entry::TypedMethod>,
 ) -> Result<()> {
     let public_llvm_name = methods
@@ -273,9 +296,7 @@ pub(super) fn compile_method(
             &family_name,
             guarded_undefined_param.expect("undefined clone parameter"),
         )
-    } else if guarded_undefined_param.is_some() {
-        generic_method_body_name(&family_name)
-    } else if guarded_index_family {
+    } else if guarded_undefined_param.is_some() || guarded_index_family {
         generic_method_body_name(&family_name)
     } else if ptr_array_cache_clone || is_pshape_clone || pshape_arg_clone {
         family_name.clone()
@@ -317,18 +338,19 @@ pub(super) fn compile_method(
         params.push((I64, "%generator_owner".into()));
     }
     params.push((DOUBLE, "%this_arg".to_string()));
-    for p in &method.params {
+    for (position, p) in method.params.iter().enumerate() {
         if raw_index_param_ids.contains(&p.id) {
-            params.push((I32, super::index_entry::raw_param_name(p.id)));
+            params.push((I32, raw_index_register(position)));
         } else {
-            params.push((DOUBLE, format!("%arg{}", p.id)));
+            params.push((DOUBLE, param_register(position)));
         }
     }
     for id in &fast_array_param_ids {
-        params.push((I64, format!("%fast_array_handle{id}")));
+        let position = param_position(&method.params, *id);
+        params.push((I64, array_handle_register(position)));
     }
 
-    let ic_base = llmod.ic_counter;
+    let birth_table_base = llmod.birth_table_counter;
     let buffer_alias_scopes = llmod.buffer_alias_scope_allocator();
     let lowered_function_index = llmod.function_count();
     let llvm_name = if raw_index_entry {
@@ -504,14 +526,14 @@ pub(super) fn compile_method(
             );
         }
         let mut map = HashMap::new();
-        for p in &method.params {
+        for (position, p) in method.params.iter().enumerate() {
             let raw_index = raw_index_param_ids.contains(&p.id);
             let arg_name = if raw_index {
                 // The double view of the raw index: the same Number, in its
                 // canonical (plain double) encoding.
-                blk.sitofp(I32, &super::index_entry::raw_param_name(p.id), DOUBLE)
+                blk.sitofp(I32, &raw_index_register(position), DOUBLE)
             } else {
-                format!("%arg{}", p.id)
+                param_register(position)
             };
             let number =
                 facts_number_params.contains(&p.id) || facts_number_written_params.contains(&p.id);
@@ -537,7 +559,7 @@ pub(super) fn compile_method(
                 // passes an exact int32 double, which the shared
                 // already-guarded conversion reads with one `fptosi`.
                 let raw_i32 = if raw_index {
-                    super::index_entry::raw_param_name(p.id)
+                    raw_index_register(position)
                 } else {
                     super::typed_abi::emit_typed_i32_raw_assuming_guarded(blk, &arg_name)
                 };
@@ -601,19 +623,21 @@ pub(super) fn compile_method(
     let mut native_facts = crate::collectors::collect_native_region_fact_graph(
         method_body,
         &[],
-        &flat_const_ids,
-        &clamp_fn_ids,
-        &cross_module.clamp3_functions,
-        &method_boxed_vars,
-        module_globals,
-        // #6369: declared types of module-scope bindings this body reads through.
-        &local_types,
-        classes,
-        &cross_module.compile_time_constants,
-        &cross_module.module_dispatch,
-        // #9363: a method body reads the same module-scope views.
-        &cross_module.module_global_proven_types,
-        &facts_int32_lets,
+        RegionFactInputs {
+            flat_const_ids: &flat_const_ids,
+            clamp_fn_ids: &clamp_fn_ids,
+            arg_dependent_clamp_fn_ids: &cross_module.clamp3_functions,
+            boxed_vars: &method_boxed_vars,
+            module_globals,
+            // #6369: declared types of module-scope bindings this body reads through.
+            binding_types: &local_types,
+            classes,
+            compile_time_constants: &cross_module.compile_time_constants,
+            module_dispatch: &cross_module.module_dispatch,
+            // #9363: a method body reads the same module-scope views.
+            module_global_proven_types: &cross_module.module_global_proven_types,
+            proven_int32: &facts_int32_lets,
+        },
     );
     crate::collectors::bigint64_locals::refine(
         &mut native_facts,
@@ -818,7 +842,7 @@ pub(super) fn compile_method(
         import_function_node_submodule: &cross_module.import_function_node_submodule,
         namespace_node_submodules: &cross_module.namespace_node_submodules,
         namespace_v8_specifiers: &cross_module.namespace_v8_specifiers,
-        closure_captures: HashMap::new(),
+        closure_captures: Default::default(),
         current_closure_ptr: generator_owner.then(|| "%generator_owner".into()),
         current_closure_slot,
         step_cells: None,
@@ -854,7 +878,7 @@ pub(super) fn compile_method(
         non_escaping_import: None,
         closure_rest_params,
         local_closure_func_ids: HashMap::new(),
-        guard_free_closure_bindings: std::collections::HashSet::new(),
+        immutable_closure_bindings: None,
         local_closure_param_counts: HashMap::new(),
         resolved_plain_callback_targets: HashMap::new(),
         entry_callee_slots: HashMap::new(),
@@ -1064,7 +1088,10 @@ pub(super) fn compile_method(
         trusted_array_param_handles: fast_array_param_ids
             .iter()
             .copied()
-            .map(|id| (id, format!("%fast_array_handle{id}")))
+            .map(|id| {
+                let position = param_position(&method.params, id);
+                (id, array_handle_register(position))
+            })
             .collect(),
         versioned_indexed_loop_facts: Vec::new(),
         stable_packed_loop_facts: Vec::new(),
@@ -1085,6 +1112,8 @@ pub(super) fn compile_method(
         typed_string_methods: &cross_module.typed_string_methods,
         typed_i1_method_param_reps: &cross_module.typed_i1_method_param_reps,
         typed_f64_closures: &cross_module.typed_f64_closures,
+        env_free_closures: &cross_module.env_free_closures,
+        closure_object_unread: false,
         closure_signatures: &cross_module.closure_signatures,
         typed_i32_closures: &cross_module.typed_i32_closures,
         typed_i1_closures: &cross_module.typed_i1_closures,
@@ -1092,7 +1121,7 @@ pub(super) fn compile_method(
         typed_string_closures: &cross_module.typed_string_closures,
         typed_closure_capture_reps: &cross_module.typed_closure_capture_reps,
         was_unrolled: method.was_unrolled,
-        ic_site_counter: ic_base,
+        birth_table_counter: birth_table_base,
         ic_globals: Vec::new(),
         born_let: None,
         typed_parse_rodata: Vec::new(),
@@ -2077,8 +2106,10 @@ pub(super) fn compile_method(
                     wrapper_name,
                     &llvm_name,
                     params,
-                    expected_class_id,
-                    keys_global,
+                    GuardedReceiver {
+                        expected_class_id,
+                        expected_keys_global: keys_global,
+                    },
                     falsy_default,
                 );
             } else {
@@ -2096,7 +2127,7 @@ mod tests {
     #[test]
     fn lowered_function_artifacts_are_published_as_one_unit() {
         let mut llmod = LlModule::new(crate::codegen::default_target_triple());
-        llmod.ic_counter = 3;
+        llmod.birth_table_counter = 3;
         let mut scopes = llmod.buffer_alias_scope_allocator();
         let first = scopes.allocate();
         let second = scopes.allocate();
@@ -2109,7 +2140,7 @@ mod tests {
                 typed_parse_rodata: vec![
                     "@issue_9890_rodata = private constant i64 9890".to_string(),
                 ],
-                ic_end: 11,
+                birth_table_end: 11,
                 pending_helpers: vec![],
                 pending_declares: vec![("js_issue_9890".to_string(), DOUBLE, vec![I64])],
                 buffer_alias_scopes: scopes,
@@ -2117,7 +2148,7 @@ mod tests {
             },
         );
 
-        assert_eq!(llmod.ic_counter, 11);
+        assert_eq!(llmod.birth_table_counter, 11);
         assert_eq!(llmod.buffer_alias_scopes(), &[first, second]);
         assert_eq!(llmod.allocate_metadata_id(), second + 3);
         let ir = llmod.to_ir();

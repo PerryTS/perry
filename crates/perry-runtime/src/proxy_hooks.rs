@@ -30,7 +30,7 @@ pub fn property_bag(owner: usize) -> *mut crate::object::ObjectHeader {
 static PROPERTY_BAG_ENSURE: Hook<unsafe fn(usize) -> *mut crate::object::ObjectHeader> =
     Hook::empty();
 #[inline]
-pub unsafe fn property_bag_ensure(owner: usize) -> *mut crate::object::ObjectHeader {
+pub(crate) unsafe fn property_bag_ensure(owner: usize) -> *mut crate::object::ObjectHeader {
     PROPERTY_BAG_ENSURE
         .get()
         .map_or(std::ptr::null_mut(), |f| unsafe { f(owner) })
@@ -79,7 +79,8 @@ pub fn is_array_proxy_step(value: f64) -> Option<f64> {
     IS_ARRAY_PROXY_STEP.get().and_then(|f| f(value))
 }
 
-static CALL_PROXY_VALUE_WITH_THIS: Hook<fn(f64, f64, &[f64]) -> f64> = Hook::empty();
+type CallProxyValueWithThisFn = fn(f64, f64, &[f64]) -> f64;
+static CALL_PROXY_VALUE_WITH_THIS: Hook<CallProxyValueWithThisFn> = Hook::empty();
 #[inline]
 pub fn call_proxy_value_with_this(proxy: f64, this_arg: f64, args: &[f64]) -> f64 {
     CALL_PROXY_VALUE_WITH_THIS.get().map_or_else(
@@ -142,7 +143,8 @@ pub extern "C" fn proxy_set(proxy_boxed: f64, key: f64, value: f64) -> f64 {
     )
 }
 
-static PROXY_SET_WITH_RECEIVER: Hook<fn(f64, f64, f64, f64) -> f64> = Hook::empty();
+type ProxySetWithReceiverFn = fn(f64, f64, f64, f64) -> f64;
+static PROXY_SET_WITH_RECEIVER: Hook<ProxySetWithReceiverFn> = Hook::empty();
 #[inline]
 pub fn proxy_set_with_receiver(proxy_boxed: f64, key: f64, value: f64, receiver: f64) -> f64 {
     PROXY_SET_WITH_RECEIVER.get().map_or_else(
@@ -201,14 +203,13 @@ pub fn proxy_own_property_symbols(proxy_boxed: f64) -> f64 {
     )
 }
 
-static PROXY_DEFINE_OWN_PROPERTY_DECODED: Hook<
-    unsafe fn(
-        &crate::gc::RuntimeHandleScope,
-        &crate::gc::RuntimeHandle<'_>,
-        &crate::gc::RuntimeHandle<'_>,
-        &crate::object::object_ops::DescView<'_>,
-    ) -> bool,
-> = Hook::empty();
+type ProxyDefineOwnPropertyDecodedFn = unsafe fn(
+    &crate::gc::RuntimeHandleScope,
+    &crate::gc::RuntimeHandle<'_>,
+    &crate::gc::RuntimeHandle<'_>,
+    &crate::object::object_ops::DescView<'_>,
+) -> bool;
+static PROXY_DEFINE_OWN_PROPERTY_DECODED: Hook<ProxyDefineOwnPropertyDecodedFn> = Hook::empty();
 #[inline]
 pub(crate) unsafe fn proxy_define_own_property_decoded(
     scope: &crate::gc::RuntimeHandleScope,

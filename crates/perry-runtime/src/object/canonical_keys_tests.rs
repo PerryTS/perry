@@ -594,7 +594,7 @@ fn published_prefix_survives_object_and_reflection_writers() {
                     );
                     assert_prefix(prefix);
                 }
-                let result = object.with_const_ptr(|o| crate::object::js_object_keys(o));
+                let result = object.with_const_ptr(crate::object::js_object_keys);
                 prefix.with_mut_ptr(|a| assert_ne!(result, a));
                 let result = crate::array::js_array_sort_default(result);
                 crate::array::js_array_set(result, 0, JSValue::number(99.0));

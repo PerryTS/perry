@@ -263,11 +263,13 @@ pub(super) fn add(
             if let Some(local) = namespace_like_local {
                 namespace::register(
                     env,
-                    import,
-                    spec,
-                    local,
-                    &resolved_path_str,
-                    source_module,
+                    namespace::NamespaceImport {
+                        import,
+                        spec,
+                        local,
+                        resolved_path_str: &resolved_path_str,
+                        source_module,
+                    },
                     bound_import_locals,
                     routes,
                 );

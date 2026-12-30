@@ -10,7 +10,7 @@ use perry_codegen::target_os_of;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{CompilationContext, ObjectCache, is_android_target};
+use super::{CompilationContext, LinkPlatform, ObjectCache};
 
 /// Strip debug symbols from the final binary (reduces size
 /// significantly). Skipped for: dylib output, every cross-
@@ -25,11 +25,6 @@ pub(super) fn strip_final_binary(
     exe_path: &Path,
     target: Option<&str>,
     is_dylib: bool,
-    is_ios: bool,
-    is_visionos: bool,
-    is_tvos: bool,
-    is_watchos: bool,
-    is_harmonyos: bool,
 ) -> anyhow::Result<()> {
     super::fallback_diag::emit(exe_path)?;
     if perry_codegen::verify_facts::enabled() {
@@ -42,15 +37,42 @@ pub(super) fn strip_final_binary(
         std::fs::write(path, text)?;
     }
     emit_macos_dsym(exe_path, target);
-    if is_dylib
-        || is_ios
-        || is_visionos
-        || is_tvos
-        || is_watchos
-        || is_harmonyos
+    if keeps_symbols(ctx, target, is_dylib) {
+        return Ok(());
+    }
+    // Apple strip removes executable exports unless asked to preserve them.
+    // ELF strip already retains dynamic exports; keeping all ELF globals
+    // would add an unrelated static symbol table to the host-size budget.
+    let keep_exports = ctx.needs_plugins
+        || (cfg!(target_os = "macos") && (!ctx.native_addons.is_empty() || ctx.declares_tools));
+    strip_with("strip".as_ref(), exe_path, keep_exports);
+    Ok(())
+}
+
+/// Is the output meant to hold debug data of the runtime archives? Not one that
+/// [`strip_final_binary`] is to strip; a named target is not looked into. The
+/// link cache asks before the link, so a `strip` that is missing or fails does
+/// not count: that output can keep the archives' earlier line tables, never
+/// their earlier code.
+pub(super) fn keeps_debug_data(
+    ctx: &CompilationContext,
+    target: Option<&str>,
+    is_dylib: bool,
+) -> bool {
+    target.is_some() || keeps_symbols(ctx, target, is_dylib)
+}
+
+fn keeps_symbols(ctx: &CompilationContext, target: Option<&str>, is_dylib: bool) -> bool {
+    let platform = LinkPlatform::of(target);
+    is_dylib
+        || platform.is_ios
+        || platform.is_visionos
+        || platform.is_tvos
+        || platform.is_watchos
+        || platform.is_harmonyos
         // Android and Wear OS ship a dlopen'd .so — stripping would drop the
         // no_mangle JNI/FFI symbols PerryActivity resolves at load.
-        || is_android_target(target)
+        || platform.is_android
         // A PE image: a `strip` of macOS or Linux cannot read it, and the linker
         // puts debug data in a PDB, not in the image.
         || target.map_or(cfg!(windows), |t| target_os_of(t) == Some("windows"))
@@ -66,16 +88,6 @@ pub(super) fn strip_final_binary(
         || std::env::var("PERRY_KEEP_SYMBOLS").is_ok()
         // A sanitizer names the functions of its report by their symbols.
         || super::native_files::sanitizer(ctx).is_some()
-    {
-        return Ok(());
-    }
-    // Apple strip removes executable exports unless asked to preserve them.
-    // ELF strip already retains dynamic exports; keeping all ELF globals
-    // would add an unrelated static symbol table to the host-size budget.
-    let keep_exports = ctx.needs_plugins
-        || (cfg!(target_os = "macos") && (!ctx.native_addons.is_empty() || ctx.declares_tools));
-    strip_with("strip".as_ref(), exe_path, keep_exports);
-    Ok(())
 }
 
 /// Replaces `exe` with its stripped copy once `tool` has written all of it: a

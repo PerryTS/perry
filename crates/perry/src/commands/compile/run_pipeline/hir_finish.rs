@@ -106,7 +106,7 @@ pub(super) fn run(
     }
 
     if trace_hir {
-        dump_hir_for_debug(ctx, args.focus.as_deref());
+        dump_hir_for_debug(ctx, args.compiler.focus.as_deref());
     }
 
     write_i18n_key_registry(ctx, i18n_table.as_ref());

@@ -301,7 +301,6 @@ const MAIN_GUARDED_ENTRYPOINTS = [
   'constants.mts',
   'stage-target.mts',
   'brew/tap-publish.mts',
-  'cargo/ffi-publish.mts',
 ] as const
 
 function assertMainGuardIsTrailing(relPath: string): void {

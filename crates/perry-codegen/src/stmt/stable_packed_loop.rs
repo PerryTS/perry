@@ -5,6 +5,8 @@
 //! immutable closure captures reload and revalidate at every iteration. A
 //! failed admission resumes the unchanged generic loop at the current counter.
 
+use crate::expr::record_value::FactsRecord;
+use crate::stmt::stable_packed_accumulator::ProvenReads;
 use anyhow::Result;
 use perry_hir::{CompareOp, Expr, Stmt, UpdateOp};
 
@@ -426,21 +428,23 @@ fn record_capture_rejection(ctx: &mut FnCtx<'_>, array_id: u32, reason: &str) {
         Some(array_id),
         "stable_packed_arraylike_capture_rejected",
         &lowered,
-        Some(BoundsState::Unknown),
-        None,
-        Some(BufferAccessMode::DynamicFallback),
-        Some(MaterializationReason::RuntimeApi),
-        None,
-        None,
-        Vec::new(),
-        Vec::new(),
-        false,
-        false,
-        vec![
-            "candidate_storage=closure_capture_slot".to_string(),
-            format!("rejection={reason}"),
-            "fallback=generic_counted_loop".to_string(),
-        ],
+        FactsRecord {
+            bounds_state: Some(BoundsState::Unknown),
+            alias_state: None,
+            access_mode: Some(BufferAccessMode::DynamicFallback),
+            materialization_reason: Some(MaterializationReason::RuntimeApi),
+            scalar_conversion: None,
+            buffer_access: None,
+            extra_consumed_facts: Vec::new(),
+            extra_rejected_facts: Vec::new(),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                "candidate_storage=closure_capture_slot".to_string(),
+                format!("rejection={reason}"),
+                "fallback=generic_counted_loop".to_string(),
+            ],
+        },
     );
 }
 
@@ -825,43 +829,47 @@ fn record_artifacts(ctx: &mut FnCtx<'_>, candidate: &Candidate, receiver: &str) 
         Some(array_id),
         "stable_packed_arraylike_preheader",
         &lowered,
-        Some(BoundsState::Guarded {
-            guard_id: "packed_arraylike_loop_guard".to_string(),
-        }),
-        None,
-        Some(BufferAccessMode::CheckedNative),
-        None,
-        None,
-        None,
-        Vec::new(),
-        Vec::new(),
-        false,
-        false,
-        selected_facts,
+        FactsRecord {
+            bounds_state: Some(BoundsState::Guarded {
+                guard_id: "packed_arraylike_loop_guard".to_string(),
+            }),
+            alias_state: None,
+            access_mode: Some(BufferAccessMode::CheckedNative),
+            materialization_reason: None,
+            scalar_conversion: None,
+            buffer_access: None,
+            extra_consumed_facts: Vec::new(),
+            extra_rejected_facts: Vec::new(),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: selected_facts,
+        },
     );
     ctx.record_lowered_value_with_access_mode_and_facts(
         "StablePackedArraylikeLoop",
         Some(array_id),
         "stable_packed_arraylike_generic_side_exit",
         &lowered,
-        Some(BoundsState::Unknown),
-        None,
-        Some(BufferAccessMode::DynamicFallback),
-        Some(MaterializationReason::RuntimeApi),
-        None,
-        None,
-        Vec::new(),
-        Vec::new(),
-        false,
-        false,
-        vec![
-            "loop_versioning=stable_packed_arraylike_fallback".to_string(),
-            format!(
-                "fallback_identity=stable_packed_arraylike:{}:{}",
-                candidate.array_id, candidate.counter_id
-            ),
-            "resume=current_index".to_string(),
-        ],
+        FactsRecord {
+            bounds_state: Some(BoundsState::Unknown),
+            alias_state: None,
+            access_mode: Some(BufferAccessMode::DynamicFallback),
+            materialization_reason: Some(MaterializationReason::RuntimeApi),
+            scalar_conversion: None,
+            buffer_access: None,
+            extra_consumed_facts: Vec::new(),
+            extra_rejected_facts: Vec::new(),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                "loop_versioning=stable_packed_arraylike_fallback".to_string(),
+                format!(
+                    "fallback_identity=stable_packed_arraylike:{}:{}",
+                    candidate.array_id, candidate.counter_id
+                ),
+                "resume=current_index".to_string(),
+            ],
+        },
     );
 }
 
@@ -1666,10 +1674,12 @@ pub(super) fn lower(
             body,
             &std::collections::BTreeSet::from([candidate.array_id]),
             candidate.counter_id,
-            false,
-            false,
-            false,
-            false,
+            ProvenReads {
+                offset_reads_inlined: false,
+                masked_reads_validated: false,
+                affine_reads: false,
+                foreign_reads_tested: false,
+            },
         )
     } else {
         Vec::new()

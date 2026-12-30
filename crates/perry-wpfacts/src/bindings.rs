@@ -794,6 +794,9 @@ fn indexed_owner(g: &Gen, w: &OwnerWrites<'_>, nodes: &[NodeId]) -> Option<Index
     out
 }
 
+/// A call site and the interval of each argument, `None` for any value.
+pub type CallArgRanges = (u32, Vec<Option<(i64, i64)>>);
+
 /// Per module: `(local id, facts)` and `(HIR function id, facts of this)`,
 /// both sorted by id.
 #[derive(Clone, Debug, Default)]
@@ -817,7 +820,7 @@ pub struct ModuleBindings {
     /// at the call (after narrowing: `gen::narrow`), joined over every copy
     /// of the call the program holds (inlining duplicates a site); `None`
     /// for an argument that may be anything but such a Number.
-    pub call_arg_ranges: Vec<(u32, Vec<Option<(i64, i64)>>)>,
+    pub call_arg_ranges: Vec<CallArgRanges>,
     /// R-NEW-CLASS: `new f(..)` sites (`Expr::NewDynamic::byte_offset`)
     /// whose callee value is one class object and nothing else at every copy
     /// of the site the program holds (`class_object_of` of the callee read:
@@ -1767,7 +1770,7 @@ pub(crate) fn collect(g: &Gen, verify: bool) -> Vec<ModuleBindings> {
     }
     for mb in &mut out {
         mb.call_arg_ranges.sort_by_key(|(o, _)| *o);
-        let mut joined: Vec<(u32, Vec<Option<(i64, i64)>>)> = Vec::new();
+        let mut joined: Vec<CallArgRanges> = Vec::new();
         for (o, iv) in std::mem::take(&mut mb.call_arg_ranges) {
             match joined.last_mut() {
                 Some((lo, prev)) if *lo == o => {
@@ -1844,10 +1847,10 @@ pub(crate) fn numeric_functions(m: &perry_hir::Module) -> Vec<(u32, Vec<u32>, pe
             continue;
         }
         let params: Vec<_> = f.params.iter().map(|p| p.id).collect();
-        if let [perry_hir::Stmt::Return(Some(e), _)] = f.body.as_slice() {
-            if pure(e, &params) {
-                out.push((f.id, params, e.clone()));
-            }
+        if let [perry_hir::Stmt::Return(Some(e), _)] = f.body.as_slice()
+            && pure(e, &params)
+        {
+            out.push((f.id, params, e.clone()));
         }
     }
     out

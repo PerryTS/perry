@@ -61,6 +61,7 @@
 //!
 //! `PERRY_FACTS_INT_CELLS=0` turns the rule off for A/B comparison.
 
+use crate::expr::record_value::ValueRecord;
 use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
@@ -531,12 +532,14 @@ pub(crate) fn lower_get(ctx: &mut FnCtx<'_>, id: u32) -> Result<LoweredValue> {
         Some(id),
         "int_cell.read_i32",
         &lowered,
-        None,
-        None,
-        None,
-        false,
-        false,
-        Vec::new(),
+        ValueRecord {
+            bounds_state: None,
+            alias_state: None,
+            materialization_reason: None,
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: Vec::new(),
+        },
     );
     Ok(lowered)
 }

@@ -105,7 +105,7 @@ crate::realm_decl! { "process.chdir", effects = { coerce(arg(0), ShallowInspect)
 /// the right error code instead of garbage-deref'ing to an `ENOENT`
 /// based on whatever bytes the numeric value masqueraded as.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_process_chdir_jsv(value: f64) {
+pub(crate) unsafe extern "C" fn js_process_chdir_jsv(value: f64) {
     crate::process::worker_restrictions::ensure_worker_operation_allowed("chdir");
     let jv = JSValue::from_bits(value.to_bits());
     if !jv.is_any_string() {

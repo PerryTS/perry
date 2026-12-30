@@ -2,6 +2,8 @@
 //! tables, V8 fallback bridges, and generic `perry_fn_<src>__<name>` calls.
 
 use super::builtin_table_gate::callee_is_from_perry_module;
+use crate::expr::record_value::ValueRecord;
+use crate::native_value::rep::BufferViewShape;
 use anyhow::{Result, anyhow};
 use perry_api_manifest::{
     NativeAbiType, NativeHandleAbi, NativeHandleOwnership, NativeHandleThreadAffinity, NativePodAbi,
@@ -119,16 +121,18 @@ fn materialize_checked_integer_return(
         None,
         "native_library.checked_integer_return",
         &lowered,
-        None,
-        None,
-        Some(MaterializationReason::ReturnAbi),
-        false,
-        false,
-        vec![
-            format!("descriptor={}", descriptor.canonical_kind()),
-            format!("guard={helper}"),
-            "requirement=exact_js_safe_integer".to_string(),
-        ],
+        ValueRecord {
+            bounds_state: None,
+            alias_state: None,
+            materialization_reason: Some(MaterializationReason::ReturnAbi),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                format!("descriptor={}", descriptor.canonical_kind()),
+                format!("guard={helper}"),
+                "requirement=exact_js_safe_integer".to_string(),
+            ],
+        },
     );
     value
 }
@@ -210,13 +214,15 @@ pub(super) fn lower_buffer_and_len_param(
     let ptr_value = LoweredValue::buffer_view(
         data_ptr.clone(),
         byte_len.clone(),
-        BufferElem::U8,
-        1,
-        BufferIndexUnit::Byte,
-        None,
-        0,
-        BoundsState::Unknown,
-        AliasState::Unknown,
+        BufferViewShape {
+            elem: BufferElem::U8,
+            element_width_bytes: 1,
+            index_unit: BufferIndexUnit::Byte,
+            view_byte_offset: None,
+            length_offset_from_data: 0,
+            bounds: BoundsState::Unknown,
+            alias: AliasState::Unknown,
+        },
     );
     record_native_abi_param(
         ctx,
@@ -271,12 +277,21 @@ fn handle_debug_name_global(ctx: &mut FnCtx<'_>, handle: &NativeHandleAbi) -> (S
     )
 }
 
+/// An argument's place in the call and in the ABI.
+#[derive(Clone, Copy)]
+pub(crate) struct ArgIndex {
+    pub(crate) js_argument_index: usize,
+    pub(crate) abi_slot_index: usize,
+}
+
 fn lower_native_handle_param(
     ctx: &mut FnCtx<'_>,
     descriptor: &NativeAbiType,
     handle: &NativeHandleAbi,
-    js_argument_index: usize,
-    abi_slot_index: usize,
+    ArgIndex {
+        js_argument_index,
+        abi_slot_index,
+    }: ArgIndex,
     val: &str,
     lowered: &mut Vec<String>,
     arg_types: &mut Vec<crate::types::LlvmType>,
@@ -383,8 +398,10 @@ fn flat_string_argument(ctx: &mut FnCtx<'_>, val: &str) -> String {
 pub(super) fn lower_manifest_param(
     ctx: &mut FnCtx<'_>,
     descriptor: &NativeAbiType,
-    js_argument_index: usize,
-    abi_slot_index: usize,
+    ArgIndex {
+        js_argument_index,
+        abi_slot_index,
+    }: ArgIndex,
     val: &str,
     coerced_ptr: Option<&str>,
     lowered: &mut Vec<String>,
@@ -728,8 +745,10 @@ pub(super) fn lower_manifest_param(
                 ctx,
                 descriptor,
                 handle,
-                js_argument_index,
-                abi_slot_index,
+                ArgIndex {
+                    js_argument_index,
+                    abi_slot_index,
+                },
                 val,
                 lowered,
                 arg_types,
@@ -1121,18 +1140,17 @@ pub fn try_lower_extern_func_call(
         // garbage value out of x0/x1 since Perry put the handle in
         // d-registers.
         let manifest_sig = ctx.ffi_signatures.get(name).cloned();
-        if manifest_sig.is_none() {
-            if let Some(row) = super::ui_tables::declared_runtime_symbol_lookup(name) {
-                let padded = super::ui_tables::pad_declared_call(row, args);
-                let result =
-                    lower_perry_ui_table_call(ctx, row, padded.as_deref().unwrap_or(args))?;
-                return Ok(Some(match row.ret {
-                    perry_dispatch::ReturnKind::Void => {
-                        double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-                    }
-                    _ => result,
-                }));
-            }
+        if manifest_sig.is_none()
+            && let Some(row) = super::ui_tables::declared_runtime_symbol_lookup(name)
+        {
+            let padded = super::ui_tables::pad_declared_call(row, args);
+            let result = lower_perry_ui_table_call(ctx, row, padded.as_deref().unwrap_or(args))?;
+            return Ok(Some(match row.ret {
+                perry_dispatch::ReturnKind::Void => {
+                    double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
+                }
+                _ => result,
+            }));
         }
         // The declaration decides the ABI form of a text or an array. The
         // argument's proven type cannot: it differs between the bodies one
@@ -1206,8 +1224,10 @@ pub fn try_lower_extern_func_call(
                     ctx,
                     descriptor,
                     pod,
-                    idx,
-                    abi_slot_index,
+                    ArgIndex {
+                        js_argument_index: idx,
+                        abi_slot_index,
+                    },
                     a,
                     &mut pod_lowered,
                     &mut pod_types,
@@ -1223,8 +1243,10 @@ pub fn try_lower_extern_func_call(
                     ctx,
                     descriptor,
                     pod,
-                    idx,
-                    abi_slot_index,
+                    ArgIndex {
+                        js_argument_index: idx,
+                        abi_slot_index,
+                    },
                     a,
                     &mut pod_lowered,
                     &mut pod_types,
@@ -1290,8 +1312,10 @@ pub fn try_lower_extern_func_call(
                 lower_manifest_param(
                     ctx,
                     descriptor,
-                    idx,
-                    slot_index,
+                    ArgIndex {
+                        js_argument_index: idx,
+                        abi_slot_index: slot_index,
+                    },
                     &val,
                     coerced_ptr.as_deref(),
                     &mut lowered,

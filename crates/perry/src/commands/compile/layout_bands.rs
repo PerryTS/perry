@@ -19,12 +19,12 @@ pub(super) enum Mode {
 
 pub(super) fn request(args: &CompileArgs) -> Result<Mode> {
     let (rows, families) = (
-        args.native_layout_worker_rows,
-        args.native_layout_worker_families,
+        args.native_host.native_layout_worker_rows,
+        args.native_host.native_layout_worker_families,
     );
-    let bands = args.native_layout_bands.as_ref();
+    let bands = args.native_host.native_layout_bands.as_ref();
     if rows == 0 && families == 0 {
-        return match (args.native_dynamic_layouts, bands) {
+        return match (args.native_host.native_dynamic_layouts, bands) {
             (true, Some(path)) => Ok(Mode::InBands(read(path)?)),
             (false, Some(_)) => bail!(
                 "--native-layout-bands needs --native-layout-worker-rows (application image) or --native-dynamic-layouts (worker image)"
@@ -32,7 +32,7 @@ pub(super) fn request(args: &CompileArgs) -> Result<Mode> {
             _ => Ok(Mode::Ordinary),
         };
     }
-    if args.native_dynamic_layouts {
+    if args.native_host.native_dynamic_layouts {
         bail!(
             "--native-layout-worker-rows belongs to the application image, not a --native-dynamic-layouts image"
         );

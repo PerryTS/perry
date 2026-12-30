@@ -3,7 +3,7 @@
 
 mod arrays;
 mod builtin_objects;
-mod calls;
+pub(crate) mod calls;
 mod function_proto;
 mod iteration;
 mod species;

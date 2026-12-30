@@ -2,7 +2,7 @@
 
 This directory holds the fixtures consumed by the **release sweep**, a
 local test orchestrator at `scripts/release/release_sweep.sh` that gates the
-0.6.0 (and future) version bumps. It runs every tier-of-coverage we
+version bumps. It runs every tier-of-coverage we
 care about — Rust unit tests, Perry parity, real npm packages,
 cross-platform link, simulator/emulator smoke — and produces a single
 aggregated report.
@@ -20,9 +20,9 @@ each PR.
 # Just one tier
 ./scripts/release/release_sweep.sh --tier=3
 
-# Gate the result for a 0.6.0 bump (RED unless every tier PASSes or is
+# Gate the result for a release (RED unless every tier PASSes or is
 # in --allow-skip)
-./scripts/release/release_sweep.sh --gate-0.6.0 --allow-skip=10,11
+./scripts/release/release_sweep.sh --gate --allow-skip=10,11
 
 # Output goes to:
 #   target/release-sweep/<timestamp>/
@@ -81,7 +81,7 @@ fixture: see `tests/integration/release/packages/README.md` for the exact shape
 - **SKIP** — the tier was intentionally not run, either because of a
   host-gate mismatch (tier 11 SKIPs on macOS) or because a precondition
   failed (no Android NDK, no MinIO binary). The reason is recorded in
-  `result.json`'s `message` field. Under `--gate-0.6.0`, SKIPs only
+  `result.json`'s `message` field. Under `--gate`, SKIPs only
   flag if not in `--allow-skip`.
 - **NOT_IMPLEMENTED** — historical (no tiers in this state today; was
   used during stub phase).

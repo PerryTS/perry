@@ -36,16 +36,14 @@ impl Fixture {
             f.names.push(format!("lib__util{u}"));
             f.bytes.push(size());
         }
-        let mut closures = 0;
         for c in 0..classes {
             let base = f.names.len() as u32;
             for m in 0..METHODS {
                 f.names.push(format!("perry_method_lib__C{c}__m{m}"));
                 f.bytes.push(size());
             }
-            f.names.push(format!("perry_closure_lib__{closures}"));
+            f.names.push(format!("perry_closure_lib__{c}"));
             f.bytes.push(size());
-            closures += 1;
             let call = |from, to| UnitEdge {
                 from,
                 to,

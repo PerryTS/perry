@@ -102,7 +102,7 @@ pub(crate) fn string_values_iter_with_prototype(s: *const StringHeader, prototyp
 use crate::iter_result::make_iter_result;
 
 /// Dispatch `.next()` / `[Symbol.iterator]()` on a String iterator object.
-pub unsafe fn dispatch_string_iterator_method(
+pub(crate) unsafe fn dispatch_string_iterator_method(
     iter_obj: *mut ObjectHeader,
     method_name: &str,
 ) -> f64 {

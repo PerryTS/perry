@@ -323,6 +323,17 @@ fn now_rfc3339() -> String {
     )
 }
 
+/// This binary's version. A nightly has the number of the next stable release,
+/// so its own version is the one in its tag, which sorts before that release.
+pub fn current_version() -> &'static str {
+    version_of_release(option_env!("PERRY_RELEASE_TAG"))
+}
+
+fn version_of_release(tag: Option<&'static str>) -> &'static str {
+    tag.and_then(|tag| tag.strip_prefix("nightly-v"))
+        .unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
 fn parse_version(version: &str) -> Result<Version> {
     let version = version.strip_prefix('v').unwrap_or(version);
     let suffix_start = version.find(['-', '+']).unwrap_or(version.len());
@@ -471,7 +482,7 @@ pub fn spawn_background_check() -> (JoinHandle<()>, mpsc::Receiver<UpdateStatus>
     let handle = std::thread::spawn(move || {
         let status = match fetch_latest_version() {
             Ok(cache) => {
-                let current = env!("CARGO_PKG_VERSION");
+                let current = current_version();
                 match compare_versions(&cache.latest_version, current) {
                     Ok(Ordering::Greater) => UpdateStatus::UpdateAvailable {
                         current: current.to_string(),
@@ -492,7 +503,7 @@ pub fn spawn_background_check() -> (JoinHandle<()>, mpsc::Receiver<UpdateStatus>
 pub fn check_cached_status() -> UpdateStatus {
     match load_cache() {
         Some(cache) => {
-            let current = env!("CARGO_PKG_VERSION");
+            let current = current_version();
             match compare_versions(&cache.latest_version, current) {
                 Ok(Ordering::Greater) => UpdateStatus::UpdateAvailable {
                     current: current.to_string(),
@@ -537,32 +548,15 @@ pub fn print_update_notice(current: &str, latest: &str, url: &str, use_color: bo
 }
 
 pub fn platform_artifact_name() -> Option<&'static str> {
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    {
-        return Some("perry-macos-aarch64.tar.gz");
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Some("perry-macos-aarch64.tar.gz"),
+        ("macos", "x86_64") => Some("perry-macos-x86_64.tar.gz"),
+        ("linux", "x86_64") => Some("perry-linux-x86_64.tar.gz"),
+        ("linux", "aarch64") => Some("perry-linux-aarch64.tar.gz"),
+        ("windows", "x86_64") => Some("perry-windows-x86_64.zip"),
+        ("windows", "aarch64") => Some("perry-windows-aarch64.zip"),
+        _ => None,
     }
-    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-    {
-        return Some("perry-macos-x86_64.tar.gz");
-    }
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    {
-        return Some("perry-linux-x86_64.tar.gz");
-    }
-    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-    {
-        return Some("perry-linux-aarch64.tar.gz");
-    }
-    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-    {
-        return Some("perry-windows-x86_64.zip");
-    }
-    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
-    {
-        return Some("perry-windows-aarch64.zip");
-    }
-    #[allow(unreachable_code)]
-    None
 }
 
 #[derive(Debug, Deserialize)]
@@ -825,7 +819,7 @@ impl<W: Write> perry_http_client::BodySink for ArtifactSink<'_, W> {
 }
 
 pub fn perform_self_update(output: UpdateOutput) -> Result<()> {
-    let current = env!("CARGO_PKG_VERSION");
+    let current = current_version();
     let verbose = output.verbose;
     if verbose {
         eprintln!("Fetching latest version info...");
@@ -1401,7 +1395,8 @@ fn transactional_install(
         }
     }
     let mut prepared = Vec::new();
-    for (index, (target, source, executable)) in replacements.iter().enumerate() {
+    for (index, replacement) in replacements.iter().enumerate() {
+        let (target, source, _) = replacement;
         let staged = payload.join(format!("new-{}", index));
         injected_install_failure(1).context("injected disk-full/copy failure")?;
         fs::copy(source, &staged)
@@ -1412,7 +1407,7 @@ fn transactional_install(
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(
                 &staged,
-                fs::Permissions::from_mode(if *executable { 0o755 } else { 0o644 }),
+                fs::Permissions::from_mode(if replacement.2 { 0o755 } else { 0o644 }),
             )?;
         }
         sync_file(&staged)?;
@@ -1448,38 +1443,43 @@ fn transactional_install(
     // files that nothing runs, through the loop below.
     #[cfg(all(windows, not(test)))]
     {
-        start_windows_update_helper("apply", current_exe, &payload, install_dir)?;
-        return Ok(());
+        start_windows_update_helper("apply", current_exe, &payload, install_dir)
     }
-    for (target, staged) in &prepared {
-        if let Err(error) = injected_install_failure(2).and_then(|_| replace_path(staged, target)) {
-            let rollback = rollback_install(&journal);
-            return match rollback {
-                Ok(()) => Err(error).with_context(|| {
-                    format!(
-                        "failed to install {}; restored previous version",
-                        target.display()
-                    )
-                }),
-                Err(rollback_error) => Err(anyhow::anyhow!(
-                    "failed to install {}: {}; rollback also failed; recovery will run on next launch: {}",
-                    target.display(),
-                    error,
-                    rollback_error
-                )),
-            };
-        }
-    }
-    #[cfg(unix)]
+    #[cfg(any(not(windows), test))]
     {
-        fs::File::open(install_dir)?.sync_all()?;
+        for (target, staged) in &prepared {
+            if let Err(error) =
+                injected_install_failure(2).and_then(|_| replace_path(staged, target))
+            {
+                let rollback = rollback_install(&journal);
+                return match rollback {
+                    Ok(()) => Err(error).with_context(|| {
+                        format!(
+                            "failed to install {}; restored previous version",
+                            target.display()
+                        )
+                    }),
+                    Err(rollback_error) => Err(anyhow::anyhow!(
+                        "failed to install {}: {}; rollback also failed; recovery will run on next launch: {}",
+                        target.display(),
+                        error,
+                        rollback_error
+                    )),
+                };
+            }
+        }
+        #[cfg(unix)]
+        {
+            fs::File::open(install_dir)?.sync_all()?;
+        }
+        fs::remove_file(recovery_journal_path(install_dir))
+            .context("installed update but failed to disarm recovery journal")?;
+        let _ = fs::remove_dir_all(&payload);
+        Ok(())
     }
-    fs::remove_file(recovery_journal_path(install_dir))
-        .context("installed update but failed to disarm recovery journal")?;
-    let _ = fs::remove_dir_all(&payload);
-    Ok(())
 }
 
+#[cfg(any(not(windows), test))]
 fn rollback_install(journal: &RecoveryJournal) -> Result<()> {
     injected_install_failure(3).context("injected rollback failure")?;
     for entry in journal.entries.iter().rev() {
@@ -1489,6 +1489,7 @@ fn rollback_install(journal: &RecoveryJournal) -> Result<()> {
     Ok(())
 }
 
+#[cfg(any(not(windows), test))]
 fn entry_install_dir(journal: &RecoveryJournal) -> Result<&std::path::Path> {
     journal
         .entries
@@ -1699,6 +1700,23 @@ mod tests {
             compare_versions("1.0.0+build.2", "1.0.0+build.1").unwrap(),
             Ordering::Equal
         );
+    }
+
+    #[test]
+    fn a_nightly_is_offered_its_stable_release_and_not_the_one_before() {
+        // The tag as preflight of release-packages.yml spells it.
+        let tag = concat!(
+            "nightly-v",
+            env!("CARGO_PKG_VERSION"),
+            "-20261231-r546a1-g0123abcd"
+        );
+        let nightly = version_of_release(Some(tag));
+        let stable = version_of_release(Some(concat!("v", env!("CARGO_PKG_VERSION"))));
+        assert_eq!(stable, env!("CARGO_PKG_VERSION"));
+        assert_eq!(version_of_release(None), stable);
+        for (older, newer) in [("0.5.1665", nightly), (nightly, stable)] {
+            assert_eq!(compare_versions(older, newer).unwrap(), Ordering::Less);
+        }
     }
 
     #[test]

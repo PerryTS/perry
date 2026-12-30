@@ -4,6 +4,7 @@
 //! image descriptor list `emission()` returns. Deriving the facts is `collect`'s
 //! job; this module only turns a decided family into IR.
 use super::*;
+use crate::expr::write_barrier::TestedSlot;
 
 /// Statement lowering, before `stmts[i]`: a `const a = Object.create(P)`
 /// whose family the statements after it make is the next creation point.
@@ -374,10 +375,12 @@ pub(crate) fn lower_add(
             ctx,
             &slot_ptr,
             &val_double,
-            &obj_handle,
-            &obj_bits,
-            &slot_addr,
-            true,
+            TestedSlot {
+                layout_parent_bits: &obj_handle,
+                barrier_parent_bits: &obj_bits,
+                slot_addr: &slot_addr,
+                write_barrier_needed: true,
+            },
             "family_set",
             stored,
         );
@@ -569,10 +572,12 @@ pub(crate) fn lower_assign(ctx: &mut FnCtx<'_>, site: &Site, expr: &Expr) -> Res
                 ctx,
                 &slot_ptr,
                 &value,
-                &obj_handle,
-                &obj_bits,
-                &slot_addr,
-                barrier_needed,
+                TestedSlot {
+                    layout_parent_bits: &obj_handle,
+                    barrier_parent_bits: &obj_bits,
+                    slot_addr: &slot_addr,
+                    write_barrier_needed: barrier_needed,
+                },
                 "family_set",
             );
         }

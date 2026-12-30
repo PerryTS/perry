@@ -99,7 +99,20 @@ pub(crate) fn closure(
         size,
         None,
         false,
-        |ctx, raw| closure_image(ctx, raw, size, true, info, header, words, own_slots),
+        |ctx, raw| {
+            closure_image(
+                ctx,
+                raw,
+                ClosureImageHead {
+                    size,
+                    arena: true,
+                    info,
+                    header,
+                },
+                words,
+                own_slots,
+            )
+        },
         slow,
     )
     .0
@@ -160,7 +173,18 @@ pub(crate) fn closure_frame(
     } else {
         ctx.func.alloca_entry_bytes_aligned(size as u32, 8)
     };
-    closure_image(ctx, &slot, size, false, info, header, words, 0)
+    closure_image(
+        ctx,
+        &slot,
+        ClosureImageHead {
+            size,
+            arena: false,
+            info,
+            header,
+        },
+        words,
+        0,
+    )
 }
 
 /// The negative control of the S2 fixtures (`PERRY_FACTS_SABOTAGE=frame-unrooted`,
@@ -214,16 +238,27 @@ const _: () = assert!(
     "a frame closure header word decodes as a root"
 );
 
+/// The head of a closure's image.
+#[derive(Clone, Copy)]
+pub(crate) struct ClosureImageHead<'a> {
+    pub(crate) size: u64,
+    pub(crate) arena: bool,
+    pub(crate) info: &'a str,
+    pub(crate) header: &'a str,
+}
+
 /// Writes a closure cell's whole image at `raw` (its GcHeader word) and
 /// returns the user address as an `i64`: the heap birth's (`arena`: the
 /// nursery cell) and the frame birth's.
 fn closure_image(
     ctx: &mut FnCtx<'_>,
     raw: &str,
-    size: u64,
-    arena: bool,
-    info: &str,
-    header: &str,
+    ClosureImageHead {
+        size,
+        arena,
+        info,
+        header,
+    }: ClosureImageHead<'_>,
     words: &[String],
     own_slots: usize,
 ) -> String {

@@ -157,8 +157,26 @@ pub(super) fn get(
 ) -> Result<String> {
     let receiver = lower_expr(ctx, object)?;
     emit(
-        ctx, &receiver, property, function, keys, None, false, contained, false,
+        ctx,
+        &receiver,
+        property,
+        function,
+        keys,
+        None,
+        AccessorMode {
+            strict: false,
+            contained,
+            value_i32: false,
+        },
     )
+}
+
+/// How the accessor is called.
+#[derive(Clone, Copy)]
+pub(crate) struct AccessorMode {
+    pub(crate) strict: bool,
+    pub(crate) contained: bool,
+    pub(crate) value_i32: bool,
 }
 
 pub(super) fn emit(
@@ -168,9 +186,11 @@ pub(super) fn emit(
     function: &str,
     keys: &str,
     value: Option<&str>,
-    strict: bool,
-    contained: bool,
-    value_i32: bool,
+    AccessorMode {
+        strict,
+        contained,
+        value_i32,
+    }: AccessorMode,
 ) -> Result<String> {
     let fast = ctx.new_block("named_accessor.hit");
     let slow = ctx.new_cold_block("named_accessor.miss");
@@ -187,12 +207,8 @@ pub(super) fn emit(
     let (generic_body, chain) =
         crate::codegen::static_prototype::accessor_chain(ctx, &class, property, value.is_some())
             .expect("accessor holder candidate");
-    let slot = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
-    let global = format!(
-        "perry_accessor_candidate_{}__{slot}",
-        ctx.strings.module_prefix()
-    );
+    let slot = ctx.next_site();
+    let global = ctx.site_global("perry_accessor_candidate_", slot);
     let words: Vec<_> = chain
         .iter()
         .enumerate()
@@ -223,9 +239,11 @@ pub(super) fn emit(
             &expected,
             &family,
             &chain,
-            &global,
-            &fast_label,
-            &slow_label,
+            GuardLabels {
+                candidate: &global,
+                fast: &fast_label,
+                slow: &slow_label,
+            },
         );
     }
     ctx.current_block = fast;
@@ -311,6 +329,14 @@ fn family_word(
     blk.or(I64, &high, &class_id.to_string())
 }
 
+/// Where the guard goes on.
+#[derive(Clone, Copy)]
+pub(crate) struct GuardLabels<'a> {
+    pub(crate) candidate: &'a str,
+    pub(crate) fast: &'a str,
+    pub(crate) slow: &'a str,
+}
+
 /// One shared proof keeps arbitrary receivers out of per-site dispatch
 /// lattices. Only the call and its result branch remain at the site.
 fn emit_general_guard(
@@ -319,9 +345,11 @@ fn emit_general_guard(
     expected: &str,
     family: &str,
     chain: &[(u32, crate::layout_ordinals::StaticWord)],
-    candidate: &str,
-    fast: &str,
-    slow: &str,
+    GuardLabels {
+        candidate,
+        fast,
+        slow,
+    }: GuardLabels<'_>,
 ) {
     use crate::types::PTR;
     let pass = ctx.block().call_gc_leaf(

@@ -175,7 +175,7 @@ fn each_worker_keeps_its_own_data_for_a_site() {
             let scope = RuntimeHandleScope::new();
             let again = scope.root_raw_mut_ptr(js_regexp_literal(address as i64));
             assert_eq!(agent_data(number) as usize, data(&again));
-            let source = again.with_const_ptr(|p| super::super::js_regexp_get_source(p));
+            let source = again.with_const_ptr(super::super::js_regexp_get_source);
             assert_eq!(super::super::string_as_str(source), "per-worker");
             crate::agent::retire_agent(agent);
             number

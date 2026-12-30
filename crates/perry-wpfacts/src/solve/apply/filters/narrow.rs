@@ -41,9 +41,7 @@ impl Model {
         };
         let mut admits = bits != 0;
         for &t in toks {
-            let matches = if t == TOP {
-                true
-            } else if matches!(kind, Defined | NonNullish | Truthy) {
+            let matches = if t == TOP || matches!(kind, Defined | NonNullish | Truthy) {
                 true
             } else if let TokKind::Proxy(p) = self.toks[t as usize] {
                 if matches!(kind, Callable | OtherDefined | Array | Other) {

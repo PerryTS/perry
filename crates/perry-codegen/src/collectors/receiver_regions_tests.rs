@@ -11,6 +11,7 @@
 //! draft of the model survived review and died here.
 
 use super::receiver_regions::*;
+use crate::collectors::receiver_regions::ArraySlots;
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, CatchClause, CompareOp, Expr, Stmt, UnaryOp, UpdateOp};
 
@@ -436,9 +437,11 @@ fn ordinary_loop_descriptor_carries_conditional_array_validation() {
         table
             .materialize_region_validated_array(
                 OBJ,
-                "%region.box".into(),
-                "%region.handle".into(),
-                "%region.source".into(),
+                ArraySlots {
+                    rooted_box_slot: "%region.box".into(),
+                    base_handle_slot: "%region.handle".into(),
+                    source_root: "%region.source".into()
+                },
                 ReceiverArrayValidationKind::Numeric,
                 "%region.valid".into(),
                 &[RegionEnder::BackEdgePoll],
@@ -468,9 +471,11 @@ fn plain_validation_cannot_serve_a_numeric_read() {
     table
         .materialize_region_validated_array(
             OBJ,
-            "%box".into(),
-            "%handle".into(),
-            "%source".into(),
+            ArraySlots {
+                rooted_box_slot: "%box".into(),
+                base_handle_slot: "%handle".into(),
+                source_root: "%source".into(),
+            },
             ReceiverArrayValidationKind::Plain,
             "%valid".into(),
             &[],
@@ -486,9 +491,11 @@ fn ordinary_loop_descriptor_is_not_installed_across_a_call() {
     let violation = table
         .materialize_region_validated_array(
             OBJ,
-            "%box".into(),
-            "%handle".into(),
-            "%source".into(),
+            ArraySlots {
+                rooted_box_slot: "%box".into(),
+                base_handle_slot: "%handle".into(),
+                source_root: "%source".into(),
+            },
             ReceiverArrayValidationKind::Numeric,
             "%valid".into(),
             &[RegionEnder::CollectingCall],
@@ -1368,9 +1375,11 @@ fn a_flow_refined_number_local_joins_and_leaves_its_copy_scope() {
 fn cold_arm(table: &mut ReceiverDescriptorTable, receiver: u32) -> Result<bool, BoundaryViolation> {
     table.materialize_cold_arm_array(
         receiver,
-        format!("%box{receiver}"),
-        format!("%handle{receiver}"),
-        format!("%source{receiver}"),
+        ArraySlots {
+            rooted_box_slot: format!("%box{receiver}"),
+            base_handle_slot: format!("%handle{receiver}"),
+            source_root: format!("%source{receiver}"),
+        },
         ReceiverArrayValidationKind::Plain,
         format!("%valid{receiver}"),
         &[RegionEnder::ColdArmCall, RegionEnder::BackEdgePoll],
@@ -1408,9 +1417,11 @@ fn a_cold_arm_is_refused_beside_a_phase_three_address() {
     table
         .materialize_region_validated_array(
             NUM2,
-            "%b".into(),
-            "%h".into(),
-            "%s".into(),
+            ArraySlots {
+                rooted_box_slot: "%b".into(),
+                base_handle_slot: "%h".into(),
+                source_root: "%s".into(),
+            },
             ReceiverArrayValidationKind::Numeric,
             "%v".into(),
             &[RegionEnder::BackEdgePoll],
@@ -1438,9 +1449,11 @@ fn a_cold_arm_descriptor_is_refused_across_other_user_code() {
         let v = table
             .materialize_cold_arm_array(
                 OBJ,
-                "%b".into(),
-                "%h".into(),
-                "%s".into(),
+                ArraySlots {
+                    rooted_box_slot: "%b".into(),
+                    base_handle_slot: "%h".into(),
+                    source_root: "%s".into(),
+                },
                 ReceiverArrayValidationKind::Plain,
                 "%v".into(),
                 &[RegionEnder::ColdArmCall, ender],

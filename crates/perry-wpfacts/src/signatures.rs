@@ -540,14 +540,13 @@ pub(crate) fn call_borders(g: &Gen<'_>, sites: &[SiteFacts]) -> crate::int_webs:
         .collect()
 }
 
+type SitesByCallee<'g> = std::collections::BTreeMap<(u32, u32), ((u32, u32), Vec<&'g CallSiteRec>)>;
+
 /// The call sites a typed entry can serve before any signature is known
 /// (§2, E3): per source call `(module, offset)`, the one body every copy
 /// resolves to, with the copies. A call at offset 0, a spread call, copies of
 /// different spans or kinds, or a callee holding anything else is absent.
-pub(crate) fn call_targets<'g>(
-    g: &'g Gen<'_>,
-    sites: &[SiteFacts],
-) -> std::collections::BTreeMap<(u32, u32), ((u32, u32), Vec<&'g CallSiteRec>)> {
+pub(crate) fn call_targets<'g>(g: &'g Gen<'_>, sites: &[SiteFacts]) -> SitesByCallee<'g> {
     resolve(g, sites)
         .into_iter()
         .filter_map(|(key, (t, recs))| Some((key, (t.ok()?, recs))))

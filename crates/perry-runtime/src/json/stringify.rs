@@ -36,7 +36,7 @@ pub(crate) fn check_stringify_nesting_depth(depth: usize) {
 /// Canonical ownership gate, shared with native string validators. Immutable
 /// image strings are valid GC-header addresses even though GC never owns them.
 #[inline]
-pub unsafe fn ptr_is_tracked_heap_object(ptr: *const u8) -> bool {
+pub(crate) unsafe fn ptr_is_tracked_heap_object(ptr: *const u8) -> bool {
     crate::value::addr_class::try_read_tracked_gc_header(ptr as usize).is_some()
 }
 

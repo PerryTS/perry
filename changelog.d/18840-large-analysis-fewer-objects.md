@@ -1,1 +1,1 @@
-Performance: the whole-program analysis of a large program keeps at most 16 objects of one template apart by who made them. A program with zod analyzes in about a third of the time, with the same facts. On Windows, a build whose output file is running or held open now says that the file is in use.
+On Windows, a build whose output file is running or held open now says that the file is in use.

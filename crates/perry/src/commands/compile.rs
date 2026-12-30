@@ -71,6 +71,7 @@ mod incr_verify;
 mod init_order;
 mod kept_answers;
 mod kept_build;
+mod kept_digests;
 mod layout_bands;
 mod library_search;
 mod link;
@@ -95,6 +96,7 @@ mod precompile_capture;
 mod program_facts;
 mod reach_report;
 mod reachability;
+mod require_scan;
 mod size_report;
 mod solid_config;
 mod source_need;
@@ -146,7 +148,7 @@ pub(crate) use debug_facts_budget::use_dev_budget;
 use bootstrap::harvest_harmonyos_index_ets;
 use build_cache::BuildCacheProbe;
 use bundle_apple::{bundle_for_tvos, bundle_for_visionos, bundle_for_watchos};
-use bundle_ios::build_ios_app_bundle;
+use bundle_ios::{AppBundle, BundleI18n, build_ios_app_bundle};
 #[cfg(test)]
 use collect_modules::collect_modules;
 use harmonyos_shim::emit_harmonyos_arkts_stubs;
@@ -161,7 +163,7 @@ use library_search::{
     find_ui_library, find_wasm_host_library, find_windows_archiver, windows_archiver_command,
     windows_default_output_extension, windows_pe_subsystem_flag, windows_subsystem_needs_ui,
 };
-use link::{build_and_run_link, write_link_cache_manifest};
+use link::{LinkInvocation, LinkPlatform, build_and_run_link, write_link_cache_manifest};
 pub use lock_scan::collect_native_archives_for_lock;
 pub(crate) use lock_scan::run_lock_verify_for_compile;
 use native_addon_sidecar::stage_native_addon_sidecar;
@@ -177,6 +179,7 @@ use post_link::{
     summarize_codegen_cache_stats,
 };
 pub use resolve::find_perry_workspace_root;
+#[cfg(feature = "native-cli")]
 pub(crate) use resolve::validate_native_library_manifest_value;
 use resolve::{
     cached_resolve_import, compute_module_prefix, declaration_sidecar_for_resolved_import,
@@ -228,8 +231,6 @@ mod helpers;
 mod run_pipeline;
 
 pub use dev_session::{DevSession, compare_units, verify_requested};
-#[cfg(windows)]
-pub(crate) use helpers::is_windows_reserved_file_stem;
 pub(crate) use helpers::{
     NativeObjectArtifact, apply_libc_to_target, canonical_class_source_prefix,
     native_object_file_stem, object_cache_project_root, print_deferred_eval_notice,

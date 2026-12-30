@@ -23,7 +23,7 @@
 
 #[path = "support/program.rs"]
 mod program;
-use program::compile_and_run_no_cache;
+use program::compile_and_run;
 
 /// FINDING 1 guard: a same-module `new C()` whose captured outer (`x`) was
 /// MUTATED after the class declaration must read the LIVE value `"b"`, not the
@@ -32,8 +32,9 @@ use program::compile_and_run_no_cache;
 #[test]
 fn same_module_mutated_capture_uses_live_param_not_stale_snapshot() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 let x = "a";
 class C {
@@ -62,8 +63,9 @@ console.log(c.x);
 #[test]
 fn derived_ctor_reads_capture_before_super() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 function make() {
   const cap = "live-cap";

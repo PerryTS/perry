@@ -55,12 +55,15 @@ struct InheritedMember {
 }
 
 /// The computed instance member keys of every class whose definition the
-/// spawner had seen evaluated, sorted by class id, and the static fields.
+/// spawner had seen evaluated, sorted by class id.
 #[derive(Debug, Default)]
-pub struct InheritedEvaluations(
-    Vec<(u32, Box<[InheritedMember]>)>,
-    crate::thread::class_statics::ClassStatics,
-);
+pub struct InheritedEvaluations(Vec<(u32, Box<[InheritedMember]>)>);
+
+/// Gives the class with this id the static fields the launch of this worker
+/// copied. A slot, set by the first worker: every program mints classes, and a
+/// direct call would link the thread copy, with ports and events, into each.
+pub(crate) static REPLAY_STATICS: crate::feature_hooks::Hook<fn(u32)> =
+    crate::feature_hooks::Hook::empty();
 
 impl InheritedEvaluations {
     fn class(&self, class_id: u32) -> Option<&[InheritedMember]> {
@@ -117,14 +120,9 @@ unsafe fn inherited_key(value: f64) -> Option<InheritedKey> {
 /// keys on its own minted holders, else the records it inherited itself.
 pub(crate) fn inherited_evaluations_for_spawn() -> Arc<InheritedEvaluations> {
     let own_inherited = inherited();
-    let mut statics = own_inherited
-        .as_ref()
-        .map(|seed| seed.1.clone())
-        .unwrap_or_default();
-    crate::thread::class_statics::copy_declared(&mut statics);
     let mut out: Vec<(u32, Box<[InheritedMember]>)> = Vec::new();
     let Ok(index) = CLASS_DECLARATIONS.read() else {
-        return Arc::new(InheritedEvaluations(out, statics));
+        return Arc::new(InheritedEvaluations(out));
     };
     for (class_id, decl) in index.entries() {
         if !decl.has_computed_members() {
@@ -159,7 +157,7 @@ pub(crate) fn inherited_evaluations_for_spawn() -> Arc<InheritedEvaluations> {
     }
     drop(index);
     crate::cold_sort::sort_by_u64_key(&mut out, |e| u64::from(e.0));
-    Arc::new(InheritedEvaluations(out, statics))
+    Arc::new(InheritedEvaluations(out))
 }
 
 /// Start the calling worker agent's realm with `evaluations` (before any of
@@ -233,10 +231,8 @@ pub(crate) fn replay_inherited_evaluation(class_id: u32) {
 /// The holder of class `class_id` has its ClassBody static members: give it the
 /// static fields its definition gave the spawner's.
 pub(crate) fn replay_inherited_statics(class_id: u32) {
-    if let Some(seed) = inherited()
-        && let Some(fields) = seed.1.get(&class_id)
-    {
-        crate::thread::class_statics::define(class_id, fields);
+    if let Some(replay) = REPLAY_STATICS.peek() {
+        replay(class_id);
     }
 }
 

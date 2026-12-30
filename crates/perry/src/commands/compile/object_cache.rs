@@ -711,6 +711,11 @@ fn compute_object_cache_key_with_env(
             "0"
         },
     );
+    // Moves the populator ahead of the module's dependencies and body.
+    h.field(
+        "import_call_target",
+        if opts.is_import_call_target { "1" } else { "0" },
+    );
     h.field(
         "cjs_ns",
         if opts.namespace_adopts_cjs_exports {
@@ -1512,10 +1517,7 @@ impl ObjectCache {
     /// The seed lines are decoded here: an entry whose sidecar does not
     /// decode is unreadable, and an unreadable entry is a miss like a missing
     /// one (the module recompiles and the entry is rewritten), never an error.
-    pub fn lookup_path_with_ffi(
-        &self,
-        key: u64,
-    ) -> Option<(PathBuf, Vec<String>, Vec<(u32, perry_codegen::BirthShape)>)> {
+    pub fn lookup_path_with_ffi(&self, key: u64) -> Option<reads::CachedObject> {
         let path = self.path_for(key)?;
         let manifest_path = self.ffi_manifest_path_for(key)?;
         let seeds_path = self.static_seeds_path_for(key)?;

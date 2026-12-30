@@ -119,15 +119,11 @@ fn refs_stmts<const FREE: bool>(stmts: &[perry_hir::Stmt], out: &mut HashSet<u32
     for s in stmts {
         match s {
             perry_hir::Stmt::Expr(e) | perry_hir::Stmt::Throw(e) => refs_expr::<FREE>(e, out),
-            perry_hir::Stmt::Return(opt, _) => {
-                if let Some(e) = opt {
-                    refs_expr::<FREE>(e, out);
-                }
+            perry_hir::Stmt::Return(Some(e), _) => {
+                refs_expr::<FREE>(e, out);
             }
-            perry_hir::Stmt::Let { init, .. } => {
-                if let Some(e) = init {
-                    refs_expr::<FREE>(e, out);
-                }
+            perry_hir::Stmt::Let { init: Some(e), .. } => {
+                refs_expr::<FREE>(e, out);
             }
             perry_hir::Stmt::If {
                 condition,

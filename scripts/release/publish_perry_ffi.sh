@@ -21,18 +21,23 @@
 #
 # Run from the workspace root. perry-ffi carries its OWN version
 # (`crates/perry-ffi/Cargo.toml`, 0.6 since the receiver became a body
-# parameter); its dependencies ship at the `[workspace.package].version`
-# currently in `Cargo.toml`, so make sure the changeset + Cargo.toml were
-# updated for this release first (the standard workflow already covers that).
+# parameter); its dependencies ship at `[workspace.package].version`. Cargo wants
+# that number beside their paths, so this script writes it there while it runs.
 set -euo pipefail
 
 WORKSPACE_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$WORKSPACE_ROOT"
 
-VERSION="$(grep -E '^version = "0\.5\.' Cargo.toml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')"
-echo "Workspace version: ${VERSION}"
+VERSION="$(sed -n '/^\[workspace\.package\]/,/^\[/p' Cargo.toml | grep -m1 '^version' | sed -E 's/.*"([^"]+)".*/\1/')"
+FFI_VERSION="$(sed -n '/^\[package\]/,/^\[/p' crates/perry-ffi/Cargo.toml | grep -m1 '^version' | sed -E 's/.*"([^"]+)".*/\1/')"
+echo "Workspace version: ${VERSION}; perry-ffi version: ${FFI_VERSION}"
 echo "Prerequisites: publish perry-native-registration and perry-abi, then perry-runtime, before perry-ffi."
-echo "The dependency versions required by Cargo.toml must already resolve on crates.io."
+echo "They must already resolve on crates.io at ${VERSION}."
+
+BEFORE="$(mktemp)"
+cp Cargo.toml "$BEFORE"
+trap 'cat "$BEFORE" > Cargo.toml; rm "$BEFORE"' EXIT
+sed -E "s#^(perry-(abi|native-registration|runtime) = \{ path = \"[^\"]+\")#\1, version = \"${VERSION}\"#" "$BEFORE" > Cargo.toml
 
 # Verify the package builds and would publish cleanly. `--allow-dirty`
 # is fine because this script is meant to be run from a clean main
@@ -68,8 +73,8 @@ if [ "${1:-}" = "--really-publish" ]; then
   echo "===> cargo publish -p perry-ffi (live)"
   cargo publish -p perry-ffi --allow-dirty
   echo
-  echo "perry-ffi ${VERSION} uploaded. Confirm at:"
-  echo "  https://crates.io/crates/perry-ffi/${VERSION}"
+  echo "perry-ffi ${FFI_VERSION} uploaded. Confirm at:"
+  echo "  https://crates.io/crates/perry-ffi/${FFI_VERSION}"
 else
   echo
   echo "Dry run complete. To actually upload, re-run with --really-publish:"

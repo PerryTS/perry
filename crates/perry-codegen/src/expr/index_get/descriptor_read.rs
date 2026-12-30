@@ -28,6 +28,7 @@
 //! admission requires that every other active receiver fact and loop table
 //! refuses or survives a cold arm (`ReceiverDescriptorTable::cold_arm_refreshes`).
 
+use crate::collectors::receiver_regions::ArraySlots;
 use anyhow::Result;
 use perry_hir::{Expr, Stmt};
 
@@ -452,9 +453,11 @@ pub(crate) fn install(ctx: &mut FnCtx<'_>, body: &[Stmt], controls: &[&Expr]) ->
         }
         match ctx.receiver_descriptors.materialize_cold_arm_array(
             id,
-            rooted,
-            handle,
-            source,
+            ArraySlots {
+                rooted_box_slot: rooted,
+                base_handle_slot: handle,
+                source_root: source,
+            },
             ReceiverArrayValidationKind::Plain,
             valid,
             &enders,

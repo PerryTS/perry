@@ -5,10 +5,12 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Weak};
 
+type SelectedMethod = (String, Vec<(u32, u32)>, usize);
+
 // Guards name the prototype's shape identity.
 // One selection rule serves both the emitted index and call-site eligibility.
 // In particular, an unrelated prototype's method cannot make a family eligible.
-fn selected(fam: &ClassFamilyLayout) -> Vec<(String, Vec<(u32, u32)>, usize)> {
+fn selected(fam: &ClassFamilyLayout) -> Vec<SelectedMethod> {
     let mut cid = fam.class_id;
     let mut guards = Vec::new();
     let mut seen = BTreeSet::new();

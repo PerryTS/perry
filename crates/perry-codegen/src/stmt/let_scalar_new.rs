@@ -7,6 +7,7 @@
 use super::let_stmt_facts::{collect_scalar_class_data, note_ptr_shape_scalar_replaced};
 use super::unused_expr::lower_unused_expr;
 use super::*;
+use crate::expr::record_value::AccessRecord;
 use crate::native_value::{NativeRep, SemanticKind};
 
 /// Returns `Ok(true)` when the binding was scalar-replaced and `lower_let`
@@ -146,13 +147,15 @@ pub(super) fn try_lower_scalar_replaced_new(
                                 Some(id),
                                 "scalar_object_field_store",
                                 &lowered,
-                                None,
-                                None,
-                                None,
-                                None,
-                                false,
-                                false,
-                                vec![field_note],
+                                AccessRecord {
+                                    bounds_state: None,
+                                    alias_state: None,
+                                    access_mode: None,
+                                    materialization_reason: None,
+                                    emitted_inbounds: false,
+                                    emitted_noalias: false,
+                                    notes: vec![field_note],
+                                },
                             );
                         }
                     }

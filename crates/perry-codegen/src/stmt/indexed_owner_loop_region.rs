@@ -1,4 +1,5 @@
 use super::*;
+use crate::expr::record_value::ValueRecord;
 
 /// Negative control `PERRY_FACTS_SABOTAGE=regionstart`: a local some iteration
 /// may leave unwritten enters its integer slot untested.
@@ -791,32 +792,34 @@ pub(in super::super) fn lower(
             Some(counter),
             "IndexedOwnerLoop.hoisted_numeric_region",
             &marker,
-            None,
-            None,
-            None,
-            false,
-            false,
-            vec![
-                format!(
-                    "owners={:?};ascii_strings={:?};string_arrays={:?};data_views={:?}",
-                    p.arrays, p.strings, p.sarrays, p.data_views
-                ),
-                format!("index_windows={}", indices.len()),
-                format!(
-                    "dynamic_entry_guards={dynamic_entry_guards};nested_loops={}",
-                    p.nested.len()
-                ),
-                format!(
-                    "static_index_windows={static_windows};static_owners={}",
-                    p.arrays
-                        .iter()
-                        .filter(|(id, k)| owner_proof(ctx, **id, **k).is_some())
-                        .count()
-                ),
-                "proof=live_owner_header+exact_integer_intervals+number_inputs".into(),
-                "effects=emitted_call_free;aliases=disjoint_live_byte_spans;exit=original_loop"
-                    .into(),
-            ],
+            ValueRecord {
+                bounds_state: None,
+                alias_state: None,
+                materialization_reason: None,
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec![
+                    format!(
+                        "owners={:?};ascii_strings={:?};string_arrays={:?};data_views={:?}",
+                        p.arrays, p.strings, p.sarrays, p.data_views
+                    ),
+                    format!("index_windows={}", indices.len()),
+                    format!(
+                        "dynamic_entry_guards={dynamic_entry_guards};nested_loops={}",
+                        p.nested.len()
+                    ),
+                    format!(
+                        "static_index_windows={static_windows};static_owners={}",
+                        p.arrays
+                            .iter()
+                            .filter(|(id, k)| owner_proof(ctx, **id, **k).is_some())
+                            .count()
+                    ),
+                    "proof=live_owner_header+exact_integer_intervals+number_inputs".into(),
+                    "effects=emitted_call_free;aliases=disjoint_live_byte_spans;exit=original_loop"
+                        .into(),
+                ],
+            },
         );
     }
 

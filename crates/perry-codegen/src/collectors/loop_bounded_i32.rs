@@ -144,17 +144,19 @@ pub fn collect_loop_bounded_i32_locals(
     compile_time_constants: &HashMap<u32, f64>,
     written_elsewhere: &HashSet<u32>,
 ) -> HashSet<u32> {
-    let mut st = State::default();
-    st.module_consts = compile_time_constants
-        .iter()
-        .filter_map(|(&id, &v)| {
-            (v.is_finite()
-                && v.fract() == 0.0
-                && v.abs() <= i32::MAX as f64
-                && !(v == 0.0 && v.is_sign_negative()))
-            .then_some((id, v as i64))
-        })
-        .collect();
+    let mut st = State {
+        module_consts: compile_time_constants
+            .iter()
+            .filter_map(|(&id, &v)| {
+                (v.is_finite()
+                    && v.fract() == 0.0
+                    && v.abs() <= i32::MAX as f64
+                    && !(v == 0.0 && v.is_sign_negative()))
+                .then_some((id, v as i64))
+            })
+            .collect(),
+        ..Default::default()
+    };
     collect_declarations(stmts, &mut st);
     collect_const_ints(stmts, &mut st);
     st.written_elsewhere(written_elsewhere);
@@ -270,17 +272,19 @@ fn analysed_state(
     compile_time_constants: &HashMap<u32, f64>,
     written_elsewhere: &HashSet<u32>,
 ) -> State {
-    let mut st = State::default();
-    st.module_consts = compile_time_constants
-        .iter()
-        .filter_map(|(&id, &v)| {
-            (v.is_finite()
-                && v.fract() == 0.0
-                && v.abs() <= i32::MAX as f64
-                && !(v == 0.0 && v.is_sign_negative()))
-            .then_some((id, v as i64))
-        })
-        .collect();
+    let mut st = State {
+        module_consts: compile_time_constants
+            .iter()
+            .filter_map(|(&id, &v)| {
+                (v.is_finite()
+                    && v.fract() == 0.0
+                    && v.abs() <= i32::MAX as f64
+                    && !(v == 0.0 && v.is_sign_negative()))
+                .then_some((id, v as i64))
+            })
+            .collect(),
+        ..Default::default()
+    };
     collect_declarations(stmts, &mut st);
     collect_const_ints(stmts, &mut st);
     st.written_elsewhere(written_elsewhere);
@@ -424,16 +428,12 @@ pub(crate) fn collect_written_locals(stmts: &[Stmt], out: &mut HashSet<u32>) {
     fn walk(stmts: &[Stmt], out: &mut HashSet<u32>) {
         for s in stmts {
             match s {
-                Stmt::Let { init, .. } => {
-                    if let Some(e) = init {
-                        in_expr(e, out);
-                    }
+                Stmt::Let { init: Some(e), .. } => {
+                    in_expr(e, out);
                 }
                 Stmt::Expr(e) | Stmt::Throw(e) => in_expr(e, out),
-                Stmt::Return(opt, _) => {
-                    if let Some(e) = opt {
-                        in_expr(e, out);
-                    }
+                Stmt::Return(Some(e), _) => {
+                    in_expr(e, out);
                 }
                 Stmt::If {
                     condition,
@@ -517,10 +517,8 @@ fn for_each_let(stmts: &[Stmt], f: &mut dyn FnMut(u32, Option<&Expr>, bool)) {
                 }
             }
             Stmt::Expr(e) | Stmt::Throw(e) => for_each_let_in_expr(e, f),
-            Stmt::Return(opt, _) => {
-                if let Some(e) = opt {
-                    for_each_let_in_expr(e, f);
-                }
+            Stmt::Return(Some(e), _) => {
+                for_each_let_in_expr(e, f);
             }
             Stmt::If {
                 condition,
@@ -665,16 +663,14 @@ fn scan_level_steps(
 fn scan_level_writes(stmts: &[Stmt], id: u32, st: &State, f: &mut dyn FnMut(Option<(Dir, i64)>)) {
     for s in stmts {
         match s {
-            Stmt::Let { init, .. } => {
-                if let Some(init) = init {
-                    scan_level_writes_in_expr(init, id, st, f);
-                }
+            Stmt::Let {
+                init: Some(init), ..
+            } => {
+                scan_level_writes_in_expr(init, id, st, f);
             }
             Stmt::Expr(e) | Stmt::Throw(e) => scan_level_writes_in_expr(e, id, st, f),
-            Stmt::Return(opt, _) => {
-                if let Some(e) = opt {
-                    scan_level_writes_in_expr(e, id, st, f);
-                }
+            Stmt::Return(Some(e), _) => {
+                scan_level_writes_in_expr(e, id, st, f);
             }
             Stmt::If {
                 condition,
@@ -881,16 +877,14 @@ fn flip_compare(op: CompareOp) -> Option<CompareOp> {
 fn walk_stmts(stmts: &[Stmt], guard: &HashMap<u32, GuardedLevel>, st: &mut State) {
     for s in stmts {
         match s {
-            Stmt::Let { init, .. } => {
-                if let Some(init) = init {
-                    walk_expr(init, guard, st);
-                }
+            Stmt::Let {
+                init: Some(init), ..
+            } => {
+                walk_expr(init, guard, st);
             }
             Stmt::Expr(e) | Stmt::Throw(e) => walk_expr(e, guard, st),
-            Stmt::Return(opt, _) => {
-                if let Some(e) = opt {
-                    walk_expr(e, guard, st);
-                }
+            Stmt::Return(Some(e), _) => {
+                walk_expr(e, guard, st);
             }
             Stmt::If {
                 condition,
@@ -1337,17 +1331,17 @@ fn walk_accumulator_stmts(
 ) {
     for stmt in stmts {
         match stmt {
-            Stmt::Let { init, .. } => {
-                if let Some(init) = init {
-                    walk_accumulator_expr(
-                        init,
-                        execution,
-                        induction,
-                        induction_intervals,
-                        mode,
-                        accumulators,
-                    );
-                }
+            Stmt::Let {
+                init: Some(init), ..
+            } => {
+                walk_accumulator_expr(
+                    init,
+                    execution,
+                    induction,
+                    induction_intervals,
+                    mode,
+                    accumulators,
+                );
             }
             Stmt::Expr(expr) | Stmt::Throw(expr) => walk_accumulator_expr(
                 expr,
@@ -1357,17 +1351,15 @@ fn walk_accumulator_stmts(
                 mode,
                 accumulators,
             ),
-            Stmt::Return(value, _) => {
-                if let Some(value) = value {
-                    walk_accumulator_expr(
-                        value,
-                        execution,
-                        induction,
-                        induction_intervals,
-                        mode,
-                        accumulators,
-                    );
-                }
+            Stmt::Return(Some(value), _) => {
+                walk_accumulator_expr(
+                    value,
+                    execution,
+                    induction,
+                    induction_intervals,
+                    mode,
+                    accumulators,
+                );
             }
             Stmt::If {
                 condition,

@@ -35,6 +35,8 @@
 pub(crate) mod for_in_live;
 pub(crate) mod for_in_slot;
 
+use crate::expr::NumberKeyFallback;
+use crate::expr::NumberKeySelected;
 use anyhow::{Result, bail};
 use perry_hir::Expr;
 
@@ -67,14 +69,8 @@ use super::{
 /// vtable entry. Scalars only, so it is not a GC root; same naming and
 /// `typed_parse_rodata` publication as [`emit_regexp_site_key`].
 pub(crate) fn emit_private_site_cache(ctx: &mut FnCtx<'_>, words: usize) -> String {
-    let site_id = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
-    let prefix = ctx.strings.module_prefix();
-    let slot_name = if prefix.is_empty() {
-        format!("perry_private_site_{site_id}")
-    } else {
-        format!("perry_private_site_{prefix}__{site_id}")
-    };
+    let site_id = ctx.next_site();
+    let slot_name = ctx.site_global("perry_private_site_", site_id);
     ctx.typed_parse_rodata.push(format!(
         "@{slot_name} = private global [{words} x i64] zeroinitializer"
     ));
@@ -207,10 +203,12 @@ fn guarded_map_number_key_delete(ctx: &mut FnCtx<'_>, map_handle: &str, key_box:
         "MapDelete",
         "collection_number_key.map_delete",
         &key_raw,
-        "map",
-        "number_key_helper",
-        "js_map_delete_number_key",
-        "key",
+        NumberKeySelected {
+            receiver_kind: "map",
+            fact_suffix: "number_key_helper",
+            helper: "js_map_delete_number_key",
+            key_label: "key",
+        },
     );
     let after_fast = ctx.block().label.clone();
     if !ctx.block().is_terminated() {
@@ -228,11 +226,13 @@ fn guarded_map_number_key_delete(ctx: &mut FnCtx<'_>, map_handle: &str, key_box:
         "MapDelete",
         "collection_number_key.map_delete_generic",
         key_box,
-        "map",
-        "number_key_helper",
-        "js_map_delete",
-        "runtime_key_guard_failed",
-        "key",
+        NumberKeyFallback {
+            receiver_kind: "map",
+            fact_suffix: "number_key_helper",
+            helper: "js_map_delete",
+            reason: "runtime_key_guard_failed",
+            key_label: "key",
+        },
     );
     let after_fallback = ctx.block().label.clone();
     if !ctx.block().is_terminated() {

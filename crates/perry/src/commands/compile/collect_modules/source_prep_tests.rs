@@ -102,24 +102,29 @@ fn fixture_ctx(root: &Path, workers: usize) -> CompilationContext {
 }
 
 fn render(root: &Path, workers: usize) -> String {
+    render_with(root, &mut fixture_ctx(root, workers))
+}
+
+fn render_with(root: &Path, ctx: &mut CompilationContext) -> String {
     let entry = root.join("main.js");
-    let mut ctx = fixture_ctx(root, workers);
     let mut visited = HashSet::new();
     let class_ids = perry_hir::ClassIds::sequential(1);
     let progress = VerboseProgress::new(OutputFormat::Text, 0);
     collect_modules(
         &entry,
-        &mut ctx,
+        ctx,
         &mut visited,
-        OutputFormat::Text,
-        None,
-        &class_ids,
-        false,
-        &progress,
+        super::WalkMode {
+            format: OutputFormat::Text,
+            target: None,
+            class_ids: &class_ids,
+            skip_transforms: false,
+            progress: &progress,
+        },
         None,
     )
     .expect("fixture collects");
-    render_ctx(&ctx, visited, &class_ids)
+    render_ctx(ctx, visited, &class_ids)
 }
 
 fn render_ctx(
@@ -171,6 +176,80 @@ fn prepared_ahead_and_serial_walks_collect_identical_modules() {
     assert_eq!(collect(dir.path(), 1), serial);
 }
 
+/// `require` follows `perry.compilePackages` as `import` does: a listed npm
+/// package brings its own code, and Perry's version of it is not linked.
+#[test]
+fn a_required_npm_package_does_not_link_our_version_of_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    write(
+        root,
+        "node_modules/better-sqlite3/package.json",
+        r#"{"name":"better-sqlite3","version":"1.0.0","main":"index.js"}"#,
+    );
+    write(
+        root,
+        "node_modules/better-sqlite3/index.js",
+        "module.exports = class Database {};",
+    );
+    for source in [
+        "const Database = require('better-sqlite3'); console.log(Database);",
+        "import { createRequire } from 'node:module';\n\
+         console.log(createRequire(import.meta.url)('better-sqlite3'));",
+    ] {
+        write(root, "main.js", source);
+        for listed in [false, true] {
+            let mut ctx = fixture_ctx(root, 0);
+            if listed {
+                ctx.compile_packages.insert("better-sqlite3".into());
+            }
+            render_with(root, &mut ctx);
+            assert_eq!(
+                ctx.native_module_imports.contains("better-sqlite3"),
+                !listed,
+                "listed: {listed}, {source}"
+            );
+        }
+    }
+}
+
+/// `@parcel/watcher` is Perry's facade until `perry.nativeAddons` approves the
+/// npm original: listing it in `compilePackages` alone changes nothing.
+#[test]
+fn an_approved_watcher_is_the_npm_original() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    write(
+        root,
+        "node_modules/@parcel/watcher/package.json",
+        r#"{"name":"@parcel/watcher","version":"1.0.0","main":"index.js"}"#,
+    );
+    write(
+        root,
+        "node_modules/@parcel/watcher/index.js",
+        "exports.subscribe = function original() {};",
+    );
+    for source in [
+        "import watcher from '@parcel/watcher'; watcher.subscribe('.', () => {});",
+        "const watcher = require('@parcel/watcher'); watcher.subscribe('.', () => {});",
+    ] {
+        write(root, "main.js", source);
+        for approved in [false, true] {
+            let mut ctx = fixture_ctx(root, 0);
+            ctx.compile_packages.insert("@parcel/watcher".into());
+            if approved {
+                ctx.native_addon_packages.insert("@parcel/watcher".into());
+            }
+            let rendered = render_with(root, &mut ctx);
+            assert_eq!(
+                rendered.contains("module: \"@parcel/watcher\""),
+                !approved,
+                "approved: {approved}, {source}"
+            );
+        }
+    }
+}
+
 /// The fixture walked twice the way a compile walks it
 /// (`rerun_collect_with_class_field_types`: the second walk lowers against
 /// the first walk's class field types, with computed-require diagnostics
@@ -192,11 +271,13 @@ fn collect_twice(root: &Path, workers: usize, reuse: bool) -> (Vec<String>, usiz
             &entry,
             ctx,
             visited,
-            OutputFormat::Text,
-            None,
-            class_ids,
-            false,
-            &progress,
+            super::WalkMode {
+                format: OutputFormat::Text,
+                target: None,
+                class_ids,
+                skip_transforms: false,
+                progress: &progress,
+            },
             None,
             sources,
         )
@@ -411,11 +492,13 @@ fn commonjs_worker_entries_survive_preparation_and_reuse() {
         &root.join("main.js"),
         &mut ctx,
         &mut HashSet::new(),
-        OutputFormat::Text,
-        None,
-        &perry_hir::ClassIds::sequential(1),
-        false,
-        &VerboseProgress::new(OutputFormat::Text, 0),
+        super::WalkMode {
+            format: OutputFormat::Text,
+            target: None,
+            class_ids: &perry_hir::ClassIds::sequential(1),
+            skip_transforms: false,
+            progress: &VerboseProgress::new(OutputFormat::Text, 0),
+        },
         None,
     )
     .unwrap();
@@ -464,11 +547,13 @@ fn named_ids(root: &Path) -> std::collections::BTreeMap<(String, String), u32> {
             &entry,
             ctx,
             &mut visited,
-            OutputFormat::Text,
-            None,
-            class_ids,
-            false,
-            &progress,
+            super::WalkMode {
+                format: OutputFormat::Text,
+                target: None,
+                class_ids,
+                skip_transforms: false,
+                progress: &progress,
+            },
             None,
         )
         .expect("program collects");

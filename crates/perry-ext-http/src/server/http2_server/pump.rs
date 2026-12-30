@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 
 use perry_ffi::{get_handle, get_handle_mut};
 
-use crate::server::http_server::{HttpPendingRequest, finalize_or_park_request};
+use crate::server::http_server::{Expect, HttpPendingRequest, finalize_or_park_request};
 use crate::server::request::{IncomingMessage, handle_to_pointer_f64};
 use crate::server::turnloop_serve as serve;
 use crate::server::types::js_promise_run_microtasks_await_loop;
@@ -65,15 +65,20 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
         }
     }
     let dropped = connection.as_ref().is_some_and(serve::past_limit);
+    let event = match pending.expect {
+        _ if dropped => "dropRequest",
+        Expect::Other => "checkExpectation",
+        _ => "request",
+    };
     let mut request_listeners = Vec::new();
     if let Some(server) = get_handle_mut::<Http2SecureServer>(pending.server_handle) {
         // The `createServer` handler is the first `'request'` listener.
-        if server.handler != 0 && !dropped {
+        if server.handler != 0 && event == "request" {
             request_listeners.push(server.handler);
         }
         request_listeners.extend(crate::server::http_server::take_server_event_listeners(
             &mut server.base,
-            if dropped { "dropRequest" } else { "request" },
+            event,
         ));
     }
     // An HTTP/2 answer given before the body arrived ends after it.
@@ -107,12 +112,17 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
         let second = socket.map_or_else(|| res_root.get(), |socket| socket.value());
         [req_root.get(), second]
     });
-    if dropped && thrown.is_none() {
+    let refusal = match event {
+        "dropRequest" => Some(503.0),
+        "checkExpectation" if request_listeners.is_empty() => Some(417.0),
+        _ => None,
+    };
+    if let Some(status) = refusal.filter(|_| thrown.is_none()) {
         // SAFETY: the rooted response is a live object. The program can have
         // replaced its methods.
         let refused = unsafe {
             crate::server::bun_server::call_catching(|| {
-                perry_ffi::runtime_call(res_root.get(), b"writeHead", &[503.0]);
+                perry_ffi::runtime_call(res_root.get(), b"writeHead", &[status]);
                 perry_ffi::runtime_call(res_root.get(), b"end", &[])
             })
         };

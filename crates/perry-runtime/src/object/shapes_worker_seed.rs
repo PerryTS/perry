@@ -12,6 +12,7 @@
 
 use super::ShapeObjectKind;
 use super::shapes_store::RECORD_FLAG_EXTERNAL_CARRIER;
+use crate::object::shapes::shapes_slot_list::ExternalFacts;
 
 use crate::codegen_abi::{LayoutWord, ShapeId};
 #[derive(Clone)]
@@ -120,11 +121,13 @@ pub(crate) fn install_worker_shape_seed(seed: &WorkerShapeSeed) {
             // the node is the worker's (CKI Q3): seeds carry names, never a
             // spawner's array or node.
             keys,
-            r.logical_key_count,
-            r.live_inline_slot_count,
-            r.proto_id,
-            ShapeObjectKind::Ordinary,
-            r.rep,
+            ExternalFacts {
+                logical_key_count: r.logical_key_count,
+                live_inline_slot_count: r.live_inline_slot_count,
+                proto_id: r.proto_id,
+                object_kind: ShapeObjectKind::Ordinary,
+                rep: r.rep,
+            },
             &r.infos,
             r.to_any,
         );
@@ -149,8 +152,13 @@ mod tests {
         let rep = REP_F64 | (REP_F64 << 4);
         let (id, seed) = std::thread::spawn(move || {
             crate::object::class_image::enter_current_thread_image();
-            let k = crate::object::js_build_class_keys_array(CID, 3, b"x\0y\0z\0".as_ptr(), 6, rep)
-                as usize as u64;
+            let k = crate::object::js_build_class_keys_array(
+                CID,
+                3,
+                b"x\0y\0z\0".as_slice().as_ptr(),
+                6,
+                rep,
+            ) as usize as u64;
             let id = js_object_shape_id_for_class_keys(k, 3, CID, rep);
             let image = crate::object::class_image::current_image_handle();
             let seed = super::worker_shape_seed();
@@ -206,9 +214,13 @@ mod tests {
         std::thread::spawn(|| {
             crate::object::class_image::enter_current_thread_image();
             let rep = REP_F64;
-            let source_keys =
-                crate::object::js_build_class_keys_array(WORKER_CID, 2, b"x\0m\0".as_ptr(), 4, rep)
-                    as usize;
+            let source_keys = crate::object::js_build_class_keys_array(
+                WORKER_CID,
+                2,
+                b"x\0m\0".as_slice().as_ptr(),
+                4,
+                rep,
+            ) as usize;
             let id = js_object_shape_id_for_class_keys(source_keys as u64, 2, WORKER_CID, rep);
             let image = crate::object::class_image::current_image_handle();
             let seed = super::worker_shape_seed();

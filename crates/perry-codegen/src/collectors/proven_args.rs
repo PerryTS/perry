@@ -147,6 +147,14 @@ fn class_fields_cover(
     !fields.is_empty() && field_reads.is_subset(&fields)
 }
 
+/// One argument of a method call.
+pub(crate) struct ArgRoute<'a> {
+    pub(crate) method: &'a str,
+    pub(crate) param_index: usize,
+    pub(crate) arg: &'a Expr,
+    pub(crate) call_args: &'a [Expr],
+}
+
 /// Check the caller-side provenance and alias terms for one guarded route.
 ///
 /// A route may only be admitted when the clone preserves containment for the
@@ -164,10 +172,12 @@ pub(super) fn route_preserves_argument_containment(
     roots: &HashMap<u32, u32>,
     receiver_root: Option<u32>,
     owner_class: Option<&str>,
-    method: &str,
-    param_index: usize,
-    arg: &Expr,
-    call_args: &[Expr],
+    ArgRoute {
+        method,
+        param_index,
+        arg,
+        call_args,
+    }: ArgRoute<'_>,
 ) -> bool {
     let Expr::LocalGet(id) = arg else {
         return false;

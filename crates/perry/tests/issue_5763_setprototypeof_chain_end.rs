@@ -26,7 +26,7 @@
 
 #[path = "support/program.rs"]
 mod program;
-use program::compile_and_run_no_cache;
+use program::compile_and_run;
 
 /// Bug 1 guard: setPrototypeOf onto acyclic chains of length 2 and 4 must
 /// succeed and establish inheritance. Pre-fix the hare walked past the chain
@@ -35,8 +35,9 @@ use program::compile_and_run_no_cache;
 #[test]
 fn set_prototype_of_acyclic_chain_longer_than_one_link() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 const base = {
   greet() {
@@ -72,8 +73,9 @@ console.log("ok");
 #[test]
 fn set_prototype_of_function_statics_link() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 function Base() {}
 function Derived() {}
@@ -96,8 +98,9 @@ console.log("statics linked");
 #[test]
 fn set_prototype_of_class_ref_links_static_object_properties() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 const schema = { ast: { marker: "schema-ast" } };
 
@@ -133,8 +136,9 @@ console.log(PartialRequest.ast);
 #[test]
 fn object_literal_proto_array_feature_test() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 const probe: any = { __proto__: [] };
 console.log(typeof probe);
@@ -153,8 +157,9 @@ console.log("feature test ok");
 #[test]
 fn cycle_detection_still_throws() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 const a: any = {};
 const b: any = {};
@@ -183,8 +188,9 @@ console.log("cycle detected:", threw);
 #[test]
 fn set_prototype_of_class_ref_is_invisible_to_instances() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 const schema = { ast: "STATIC-ONLY", greet() { return "static-only"; } };
 class Opaque {}
@@ -229,8 +235,9 @@ console.log(Object.prototype.hasOwnProperty.call(schema, "added"));
 #[test]
 fn set_prototype_of_class_ref_serves_the_whole_static_side() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 const schema = { ast: 1, make(x) { return x + 1; } };
 class Opaque {}

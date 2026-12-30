@@ -133,15 +133,18 @@ pub(super) fn native_addons_unsupported(target: &str) -> bool {
     )
 }
 
+/// The `[i18n]` settings and the translations: locale -> key -> text.
+pub(super) type I18nSettings = (
+    Option<perry_transform::i18n::I18nConfig>,
+    BTreeMap<String, BTreeMap<String, String>>,
+);
+
 pub(super) fn apply_pkg_and_toml_config(
     args: &CompileArgs,
     project_root: &Path,
     ctx: &mut CompilationContext,
     format: OutputFormat,
-) -> Result<(
-    Option<perry_transform::i18n::I18nConfig>,
-    BTreeMap<String, BTreeMap<String, String>>,
-)> {
+) -> Result<I18nSettings> {
     let mut fp_contract_explicit = false;
     // Whether the host pinned a `perry.compilePackages` value at all (an
     // array, a scalar switch, or `false`/`[]` to compile nothing). When it
@@ -706,10 +709,10 @@ pub(super) fn apply_pkg_and_toml_config(
         }
     }
 
-    if args.fast_math {
+    if args.speed.fast_math {
         ctx.fast_math = true;
     }
-    if let Some(mode) = args.fp_contract.as_deref() {
+    if let Some(mode) = args.speed.fp_contract.as_deref() {
         ctx.fp_contract_mode = parse_fp_contract_mode(mode, "--fp-contract")?;
         fp_contract_explicit = true;
     }
@@ -773,7 +776,7 @@ pub(super) fn apply_pkg_and_toml_config(
         Ok(v) if v == "0" || v.eq_ignore_ascii_case("false") => ctx.emit_attest = false,
         _ => {}
     }
-    if args.emit_attest {
+    if args.checks.emit_attest {
         ctx.emit_attest = true;
     }
 
@@ -785,7 +788,7 @@ pub(super) fn apply_pkg_and_toml_config(
         Ok(v) if v == "0" || v.eq_ignore_ascii_case("false") => ctx.emit_sandbox = false,
         _ => {}
     }
-    if args.emit_sandbox {
+    if args.checks.emit_sandbox {
         ctx.emit_sandbox = true;
     }
 
@@ -797,7 +800,7 @@ pub(super) fn apply_pkg_and_toml_config(
         Ok(v) if v == "0" || v.eq_ignore_ascii_case("false") => ctx.lockdown = false,
         _ => {}
     }
-    if args.lockdown {
+    if args.checks.lockdown {
         ctx.lockdown = true;
     }
 
@@ -867,12 +870,12 @@ pub(super) fn apply_pkg_and_toml_config(
         }
     }
     // CLI flags opt in.
-    if args.strict_dynamic_import {
+    if args.checks.strict_dynamic_import {
         ctx.strict_dynamic_import = true;
     }
     // #5245: `--strict-unimplemented` opts the recognized-but-unimplemented-API
     // gate back into the historical hard `#463` refusal.
-    if args.strict_unimplemented {
+    if args.checks.strict_unimplemented {
         ctx.strict_unimplemented = true;
     }
     // Back-compat: `PERRY_ALLOW_EVAL` forces non-strict for a one-off build,
@@ -1333,7 +1336,7 @@ pub(super) fn apply_pkg_and_toml_config(
 }
 
 fn parse_fp_contract_mode(value: &str, source: &str) -> Result<FpContractMode> {
-    FpContractMode::from_str(value.trim()).ok_or_else(|| {
+    FpContractMode::from_name(value.trim()).ok_or_else(|| {
         anyhow::anyhow!(
             "{} must be one of `off`, `on`, or `fast` (got `{}`)",
             source,

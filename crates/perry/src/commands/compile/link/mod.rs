@@ -63,6 +63,7 @@ mod macos_libs;
 mod mobile_system_libs;
 mod native_features;
 mod pkg_config;
+mod platform;
 mod platform_cmd;
 #[cfg(feature = "target-wasi")]
 mod primitive_program;
@@ -77,14 +78,15 @@ mod windows_link;
 mod winui_assets;
 
 use archive_cache::{PreparedArchiveInputs, prepare_well_known_archives};
-pub(super) use build_and_run::build_and_run_link;
+pub(super) use build_and_run::{LinkInvocation, build_and_run_link};
 pub(super) use elf_linker::debug_build_linker;
 use link_cache::prepare_link_cache_status;
 pub(super) use link_cache::{
-    ByStamp, LinkCacheStatus, file_stamp, input_file_digest, write_link_cache_manifest,
+    ByStamp, LinkCacheStatus, file_stamp, input_file_digest, is_archive, write_link_cache_manifest,
 };
 pub(super) use link_inputs::{LinkInputState, LinkInputs};
 pub(super) use linux_dylib_libs::push_unix_dylib_output;
+pub(crate) use platform::LinkPlatform;
 pub use platform_cmd::select_linker_command;
 pub(super) use staticlib::staticlib_link_args;
 #[cfg(test)]
@@ -293,7 +295,7 @@ mod node_api_symbol_inventory_tests {
         ]
         .join("\n");
         let export_re = perry_perex::tooling::Regex::new(
-            r#"(?s)#\[unsafe\(no_mangle\)\]\s*pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+((?:napi|node_api)_[A-Za-z0-9_]+)"#,
+            r#"(?s)#\[unsafe\(no_mangle\)\]\s*pub(?:\([^)]*\))?\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+((?:napi|node_api)_[A-Za-z0-9_]+)"#,
         )
         .unwrap();
         let source_exports = export_re
@@ -310,7 +312,7 @@ mod node_api_symbol_inventory_tests {
     fn perry_c_inventory_matches_exported_runtime_functions() {
         let source = include_str!("../../../../../perry-runtime/src/embedded.rs");
         let export_re = perry_perex::tooling::Regex::new(
-            r#"(?s)#\[unsafe\(no_mangle\)\]\s*pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+(perry_[A-Za-z0-9_]+)"#,
+            r#"(?s)#\[unsafe\(no_mangle\)\]\s*pub(?:\([^)]*\))?\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+(perry_[A-Za-z0-9_]+)"#,
         )
         .unwrap();
         let source_exports = export_re

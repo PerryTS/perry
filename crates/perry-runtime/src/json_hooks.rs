@@ -7,7 +7,7 @@ static FORCE: Hook<unsafe fn(*mut LazyArrayHeader) -> *mut crate::array::ArrayHe
     Hook::empty();
 static COLD_GET: Hook<unsafe fn(*mut LazyArrayHeader, u32) -> JSValue> = Hook::empty();
 
-pub unsafe fn force_materialize_lazy(
+pub(crate) unsafe fn force_materialize_lazy(
     array: *mut LazyArrayHeader,
 ) -> *mut crate::array::ArrayHeader {
     FORCE
@@ -22,7 +22,8 @@ pub(crate) unsafe fn lazy_get_rooted(array: *mut LazyArrayHeader, index: u32) ->
 // Only the JSON parser creates lazy arrays. An uninstalled program cannot
 // enter these arms; their empty behavior keeps generic array dispatch inert.
 static LAZY_GET: Hook<unsafe fn(*mut LazyArrayHeader, u32) -> JSValue> = Hook::empty();
-static LAZY_SET: Hook<unsafe fn(*mut LazyArrayHeader, f64, f64, i32) -> f64> = Hook::empty();
+type LazySetFn = unsafe fn(*mut LazyArrayHeader, f64, f64, i32) -> f64;
+static LAZY_SET: Hook<LazySetFn> = Hook::empty();
 
 pub(crate) unsafe fn lazy_get(array: *mut LazyArrayHeader, index: u32) -> JSValue {
     LAZY_GET
@@ -39,9 +40,8 @@ pub(crate) unsafe fn set_lazy_index(
         .get()
         .map_or(value, |set| set(array, index, value, strict))
 }
-static PARSE_RESULT: Hook<
-    unsafe fn(*const StringHeader) -> Result<JSValue, crate::error::CoreError>,
-> = Hook::empty();
+type ParseResultFn = unsafe fn(*const StringHeader) -> Result<JSValue, crate::error::CoreError>;
+static PARSE_RESULT: Hook<ParseResultFn> = Hook::empty();
 static PARSE: Hook<unsafe extern "C" fn(*const StringHeader) -> JSValue> = Hook::empty();
 static SCAN_PARSE: Hook<fn(&mut crate::gc::RuntimeRootVisitor<'_>)> = Hook::empty();
 static NOTE_CARRIERS: Hook<fn()> = Hook::empty();
@@ -95,8 +95,19 @@ pub(crate) fn install() {
     NOTE_CARRIERS.set(crate::json::note_parse_shape_cache_carriers);
     AFTER_COLD_READ.set(crate::json::traversal_feedback::after_cold_read);
 }
-pub(crate) fn register_roots() {
-    // Scanner registration is per thread and this runs from every installer: register each scanner once.
+static REGISTER_ROOTS: Hook<fn()> = Hook::empty();
+pub(crate) fn register_installed_roots() {
+    if let Some(register) = REGISTER_ROOTS.peek() {
+        register();
+    }
+}
+/// The caches these scanners cover exist once per thread, so the slot is for
+/// `gc_init` of every later thread and the call for this one.
+pub(crate) fn install_roots() {
+    REGISTER_ROOTS.set(register_roots);
+    register_roots();
+}
+fn register_roots() {
     crate::gc::gc_register_mutable_root_scanner_named_once(
         "json_parse_mutable_root_scanner",
         crate::gc::json_parse_mutable_root_scanner,

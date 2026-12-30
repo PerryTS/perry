@@ -5,6 +5,7 @@ use super::fixtures::*;
 use super::*;
 use crate::codegen_abi::LayoutWord;
 use crate::object::shapes::{STATIC_SHAPE_ID_END, is_layout_word};
+use crate::object::static_shapes::ConstFnEntries;
 
 fn seed(requested: u32, names: &[&str]) -> u32 {
     seed_with_rep(requested, names, 0)
@@ -77,8 +78,10 @@ fn metadata_12015_seeded_constfn_uses_shape_facts_without_bootstrap_or_native_pr
             1,
             1,
             3,
-            entries.as_ptr(),
-            1
+            ConstFnEntries {
+                entries: entries.as_ptr(),
+                entry_count: 1
+            }
         ),
         requested
     );
@@ -169,8 +172,10 @@ fn metadata_12015_seeded_constfn_refuses_a_different_shape_key_prefix() {
             1,
             1,
             3,
-            entries.as_ptr(),
-            1
+            ConstFnEntries {
+                entries: entries.as_ptr(),
+                entry_count: 1
+            }
         ),
         requested
     );
@@ -236,8 +241,10 @@ fn constfn_static_seed_and_module_init_mint_have_identical_facts() {
         1,
         1,
         rep,
-        a.as_ptr(),
-        1,
+        ConstFnEntries {
+            entries: a.as_ptr(),
+            entry_count: 1,
+        },
     );
     assert_eq!(seeded, requested);
     let keys = unsafe { canonical_keys_for_names(&[b"lt5cf_method"]) };
@@ -249,8 +256,10 @@ fn constfn_static_seed_and_module_init_mint_have_identical_facts() {
             0,
             requested,
             rep,
-            a.as_ptr(),
-            1,
+            ConstFnEntries {
+                entries: a.as_ptr(),
+                entry_count: 1
+            },
         ),
         seeded,
         "literal seed and module init must find one shape"
@@ -266,8 +275,10 @@ fn constfn_static_seed_and_module_init_mint_have_identical_facts() {
         0,
         fixture_word(0x7861),
         rep,
-        b.as_ptr(),
-        1,
+        ConstFnEntries {
+            entries: b.as_ptr(),
+            entry_count: 1,
+        },
     );
     assert_ne!(other, seeded, "another body is another shape identity");
 }
@@ -485,7 +496,7 @@ fn a_requested_id_outside_the_static_band_aborts() {
     const BAD: [u32; 3] = [0x7000_0000, STATIC_SHAPE_ID_END, STATIC_SHAPE_ID_END + 5];
     match std::env::var(SABOTAGE_ENV) {
         Err(_) => {
-            for i in 0..BAD.len() {
+            for (i, bad) in BAD.iter().enumerate() {
                 let out = std::process::Command::new(std::env::current_exe().expect("test binary"))
                     .arg("object::static_shapes::tests::a_requested_id_outside_the_static_band_aborts")
                     .arg("--exact")
@@ -498,7 +509,7 @@ fn a_requested_id_outside_the_static_band_aborts() {
                 assert!(
                     !out.status.success(),
                     "out-of-band {:#x} did not abort",
-                    BAD[i]
+                    bad
                 );
                 assert!(
                     (stderr.contains("static layout publication mismatch")
@@ -666,8 +677,10 @@ fn constfn_finalizer_waits_for_stores_and_preserves_fresh_closures() {
         2,
         2,
         3,
-        entries.as_ptr(),
-        1,
+        ConstFnEntries {
+            entries: entries.as_ptr(),
+            entry_count: 1,
+        },
     );
     assert_eq!(final_id, requested);
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -782,8 +795,10 @@ fn constfn_finalizer_refuses_wrong_body_layout_and_rebindable_this() {
             1,
             1,
             3,
-            entries.as_ptr(),
-            1
+            ConstFnEntries {
+                entries: entries.as_ptr(),
+                entry_count: 1
+            }
         ),
         fixture_word(0x7871)
     );
@@ -923,8 +938,10 @@ fn declared_class_final_mint_keeps_birth_ordinary_and_uses_each_current_closure(
             cid,
             fixture_word(0x7881),
             3,
-            entries.as_ptr(),
-            1,
+            ConstFnEntries {
+                entries: entries.as_ptr(),
+                entry_count: 1,
+            },
         )
     });
     assert_ne!(ordinary, final_id);
@@ -1114,8 +1131,10 @@ fn constfn_finalizer_refuses_equal_names_in_a_different_keys_array() {
         1,
         1,
         3,
-        entries.as_ptr(),
-        1,
+        ConstFnEntries {
+            entries: entries.as_ptr(),
+            entry_count: 1,
+        },
     );
     assert_eq!(seeded, requested);
     let scope = crate::gc::RuntimeHandleScope::new();

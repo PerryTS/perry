@@ -590,8 +590,10 @@ fn product_past_the_prefix_limit_keeps_the_common_head() {
 
     // The control: no head kept, the bare (E, ":") entries, which no
     // longer start with `C:`.
-    let mut control = Model::default();
-    control.pfx_head_sabotage = true;
+    let mut control = Model {
+        pfx_head_sabotage: true,
+        ..Model::default()
+    };
     let lost = head_product(&mut control, &["C:"], &[]);
     assert_eq!(lost.len(), entries.len());
     assert_eq!(lost.iter().filter(|e| e.0.is_none()).count(), 136);
@@ -607,8 +609,10 @@ fn product_past_the_prefix_limit_keeps_the_common_head() {
 fn product_of_no_common_head_is_unchanged() {
     for (heads, with_infix) in [(&["Ca:", "Db:"][..], false), (&["C:"][..], true)] {
         let run = |sabotage: bool| {
-            let mut m = Model::default();
-            m.pfx_head_sabotage = sabotage;
+            let mut m = Model {
+                pfx_head_sabotage: sabotage,
+                ..Model::default()
+            };
             let extra = if with_infix {
                 vec![m.infix_atom('#')]
             } else {
@@ -674,8 +678,10 @@ fn product_of_a_partial_common_head_keeps_the_shared_part() {
 #[test]
 fn headed_product_key_never_meets_a_read_of_another_head() {
     let meets = |sabotage: bool| {
-        let mut m = Model::default();
-        m.pfx_head_sabotage = sabotage;
+        let mut m = Model {
+            pfx_head_sabotage: sabotage,
+            ..Model::default()
+        };
         let entries = head_product(&mut m, &["ClonedMaterial:"], &[]);
         let exact = m.atom("node:0");
         let glob = m.prefix_atom("node:");
@@ -805,8 +811,10 @@ fn maximal(m: &Model, set: StrSet) -> Vec<(String, u128, String)> {
 
 /// `C: X 1..1` for each mask (every entry its own suffix), plus ':'.
 fn masks_product(masks: &[u128], sabotage: bool) -> Vec<(String, u128, String)> {
-    let mut m = Model::default();
-    m.one_mask_sabotage = sabotage;
+    let mut m = Model {
+        one_mask_sabotage: sabotage,
+        ..Model::default()
+    };
     let atoms = masks
         .iter()
         .enumerate()

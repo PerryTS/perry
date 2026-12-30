@@ -170,6 +170,7 @@ fn empty_opts() -> CompileOptions {
         process_stdio_unlinked: false.into(),
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
+        is_import_call_target: false,
         namespace_adopts_cjs_exports: false,
         debug_locations: false,
         module_source: None,
@@ -3009,6 +3010,8 @@ fn artifact_records_native_module_handle_and_promise_boundary_boxing() {
     );
 }
 
+#[path = "native_proof_regressions/dead_continuation.rs"]
+mod dead_continuation;
 #[path = "native_proof_regressions/native_library.rs"]
 mod native_library;
 
@@ -7800,50 +7803,17 @@ fn abrupt_captured_local_assignment_does_not_emit_orphan_write_barrier() {
         throwing_body.contains("\n  unreachable"),
         "fixture should terminate the assignment before its store:\n{throwing_body}"
     );
-    // #11450: the store after the throw is lowered into a predecessor-less
-    // block (dead code), so whatever it emits must be well-formed IR rather
+    // #11450: the store after the throw is lowered into blocks that no path
+    // from the entry reaches, so whatever it emits must be well-formed IR rather
     // than a barrier naming registers dropped from the terminated block.
-    assert_code_after_abrupt_operand_is_dead(throwing_body);
+    let function_start = ir[..throw]
+        .rfind("\ndefine ")
+        .expect("the throwing function");
+    dead_continuation::assert_code_after_abrupt_operand_is_dead(
+        &ir[function_start + 1..throw + function_end],
+    );
     perry_codegen::testing::verify_ir(&ir, "abrupt_captured_local_set_barrier")
         .unwrap_or_else(|e| panic!("LLVM verifier rejected the module: {e}\n{ir}"));
-}
-
-/// Everything lowered after an abrupt operand's `unreachable` sits in a
-/// predecessor-less continuation block (`ctor.return.after*` for the inlined
-/// no-`super()` constructor used here), which no branch targets (#11450).
-///
-/// #10812's entry-level stack-guard check creates its `stack_guard.ok` block
-/// *before* the function body (including the throw) is lowered into it, and
-/// creates the paired `stack_guard.overflow` block right after — so that
-/// live, unrelated block can now render, by block-creation order, textually
-/// between the throw's `unreachable` and the dead `ctor.return.after`
-/// block below it. That is harmless (it is reached from the guard's
-/// fast-path branch, not from anything after the throw), so the check below
-/// only looks at the throw's *own* block — the text up to the next block
-/// label, whatever that label turns out to be — rather than assuming the
-/// dead block is textually adjacent.
-fn assert_code_after_abrupt_operand_is_dead(after_throw: &str) {
-    let throw_block_tail: String = after_throw
-        .lines()
-        .skip(1) // the `call double @js_throw_reference_error_this_before_super()` line itself
-        .take_while(|l| !(l.ends_with(':') && !l.starts_with(' ')))
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(
-        throw_block_tail.trim_end().ends_with("unreachable"),
-        "the throw's own block must terminate in `unreachable`:\n{after_throw}"
-    );
-    let dead_label = after_throw
-        .lines()
-        .find_map(|l| {
-            l.strip_suffix(':')
-                .filter(|l| l.starts_with("ctor.return.after"))
-        })
-        .unwrap_or_else(|| panic!("no dead continuation block after the throw:\n{after_throw}"));
-    assert!(
-        !after_throw.contains(&format!("label %{dead_label}")),
-        "the dead continuation block must have no predecessors:\n{after_throw}"
-    );
 }
 
 #[test]
@@ -7932,10 +7902,10 @@ fn abrupt_constructor_argument_stops_anonymous_object_construction() {
         "the dynamic Worker fallback must terminate the path:\n{after_throw}"
     );
     // #11450: the later field, allocation and constructor diamond are lowered
-    // into a predecessor-less block after the throw. They are dead, and the
-    // module must verify: none of them may name a register dropped from the
+    // into blocks after the throw that no path from the entry reaches. The
+    // module must still verify: none of them may name a register dropped from the
     // terminated block.
-    assert_code_after_abrupt_operand_is_dead(after_throw);
+    dead_continuation::assert_code_after_abrupt_operand_is_dead(body);
     perry_codegen::testing::verify_ir(&ir, "abrupt_anonymous_object_constructor_arg")
         .unwrap_or_else(|e| panic!("LLVM verifier rejected the module: {e}\n{ir}"));
 }
@@ -8241,7 +8211,7 @@ fn boxed_param_home_preserves_jsvalue_before_cell_pointer() {
     );
     let home = ir[..box_alloc]
         .lines()
-        .find_map(|line| line.trim().strip_prefix("store double %arg20, ptr "))
+        .find_map(|line| line.trim().strip_prefix("store double %arg0, ptr "))
         .expect("the incoming parameter must retain its JSValue encoding in the root home");
     let reload = ir[..box_alloc]
         .lines()
@@ -12460,16 +12430,16 @@ fn typed_string_function_clone_emits_internal_clone_and_guarded_wrapper() {
     let caller_ir = body_ir_section(&ir, caller);
 
     assert!(
-        ir.contains(&format!("define internal i64 @{typed}(i64 %arg1)")),
+        ir.contains(&format!("define internal i64 @{typed}(i64 %arg0)")),
         "typed string clone should use raw i64 StringHeader handles:\n{ir}"
     );
     assert!(
-        ir.contains(&format!("define double @{public}(double %arg1)")),
+        ir.contains(&format!("define double @{public}(double %arg0)")),
         "public JSValue ABI wrapper must remain emitted:\n{ir}"
     );
     assert!(
         ir.contains(&format!(
-            "define internal double @{generic_body}(double %arg1)"
+            "define internal double @{generic_body}(double %arg0)"
         )),
         "generic JSValue ABI body must remain emitted separately:\n{ir}"
     );
@@ -12584,18 +12554,18 @@ fn typed_f64_function_clone_accepts_mixed_raw_signature_and_direct_call() {
 
     assert!(
         ir.contains(&format!(
-            "define internal double @{typed}(double %arg1, i32 %arg2, i1 %arg6)"
+            "define internal double @{typed}(double %arg0, i32 %arg1, i1 %arg2)"
         )),
         "typed f64 clone should carry mixed raw params internally:\n{ir}"
     );
     assert!(
         ir.contains(&format!(
-            "define double @{public}(double %arg1, double %arg2, double %arg6)"
+            "define double @{public}(double %arg0, double %arg1, double %arg2)"
         )),
         "public wrapper must preserve the JSValue ABI:\n{ir}"
     );
     assert!(
-        typed_ir.contains("sitofp i32 %arg2 to double")
+        typed_ir.contains("sitofp i32 %arg1 to double")
             && typed_ir.contains("fadd double")
             && !tests_int32_tag(typed_ir)
             && !typed_ir.contains("js_nanbox"),
@@ -12657,12 +12627,12 @@ fn typed_f64_function_clone_keeps_i32_locals_raw_until_f64_use() {
 
     assert!(
         ir.contains(&format!(
-            "define internal double @{typed}(double %arg1, i32 %arg2)"
+            "define internal double @{typed}(double %arg0, i32 %arg1)"
         )),
         "typed f64 clone should accept the raw i32 parameter:\n{ir}"
     );
     assert!(
-        typed_ir.contains(" or i32 %arg2, 1")
+        typed_ir.contains(" or i32 %arg1, 1")
             && typed_ir.contains("sitofp i32 ")
             && typed_ir.contains(" fadd double")
             && !unboxes_i32_arg(typed_ir)
@@ -12898,18 +12868,18 @@ fn typed_i1_function_clone_emits_internal_clone_and_guarded_call() {
     let typed = "perry_fn_typed_i1_function_abi_ts__both$typed_i1";
     let generic_body = "perry_fn_typed_i1_function_abi_ts__both$generic";
     assert!(
-        ir.contains(&format!("define internal i1 @{typed}(i1 %arg1, i1 %arg2)")),
+        ir.contains(&format!("define internal i1 @{typed}(i1 %arg0, i1 %arg1)")),
         "typed bool clone should use i1 formal params and i1 return:\n{ir}"
     );
     assert!(
         ir.contains(&format!(
-            "define double @{generic}(double %arg1, double %arg2)"
+            "define double @{generic}(double %arg0, double %arg1)"
         )),
         "public JSValue ABI wrapper must remain emitted:\n{ir}"
     );
     assert!(
         ir.contains(&format!(
-            "define internal double @{generic_body}(double %arg1, double %arg2)"
+            "define internal double @{generic_body}(double %arg0, double %arg1)"
         )),
         "generic JSValue ABI body must remain emitted separately:\n{ir}"
     );
@@ -13084,7 +13054,7 @@ fn typed_i1_numeric_predicate_function_uses_f64_params_and_public_wrapper() {
 
     assert!(
         ir.contains(&format!(
-            "define internal i1 @{typed}(double %arg1, double %arg2)"
+            "define internal i1 @{typed}(double %arg0, double %arg1)"
         )),
         "numeric predicate clone should use f64 params and i1 return:\n{ir}"
     );
@@ -13156,12 +13126,12 @@ fn typed_i1_i32_predicate_function_uses_i32_params_and_public_wrapper() {
 
     assert!(
         ir.contains(&format!(
-            "define internal i1 @{typed}(i32 %arg1, i32 %arg2)"
+            "define internal i1 @{typed}(i32 %arg0, i32 %arg1)"
         )),
         "Int32 predicate clone should use raw i32 params and i1 return:\n{ir}"
     );
     assert!(
-        typed_ir.contains("icmp sgt i32 %arg1, %arg2") && !typed_ir.contains("fcmp "),
+        typed_ir.contains("icmp sgt i32 %arg0, %arg1") && !typed_ir.contains("fcmp "),
         "Int32 predicate body should stay in native i32/i1 SSA:\n{typed_ir}"
     );
     assert!(
@@ -13225,12 +13195,12 @@ fn typed_i32_return_function_uses_i32_params_return_and_public_wrapper() {
 
     assert!(
         ir.contains(&format!(
-            "define internal i32 @{typed}(i32 %arg1, i32 %arg2)"
+            "define internal i32 @{typed}(i32 %arg0, i32 %arg1)"
         )),
         "typed-i32 clone should use raw i32 params and i32 return:\n{ir}"
     );
     assert!(
-        typed_ir.contains(" xor i32 %arg1, %arg2")
+        typed_ir.contains(" xor i32 %arg0, %arg1")
             && typed_ir.contains(" or i32 ")
             && !typed_ir.contains(" fadd ")
             && !typed_ir.contains(" sitofp "),
@@ -13358,12 +13328,12 @@ fn typed_i32_method_clone_emits_internal_clone_and_guarded_direct_call() {
 
     assert!(
         ir.contains(&format!(
-            "define internal i32 @{typed}(i32 %arg21, i32 %arg22)"
+            "define internal i32 @{typed}(i32 %arg0, i32 %arg1)"
         )),
         "typed-i32 method clone should use raw i32 params and i32 return:\n{ir}"
     );
     assert!(
-        typed_ir.contains(" xor i32 %arg21, %arg22")
+        typed_ir.contains(" xor i32 %arg0, %arg1")
             && typed_ir.contains(" or i32 ")
             && !typed_ir.contains(" fadd ")
             && !typed_ir.contains(" sitofp "),
@@ -13371,9 +13341,9 @@ fn typed_i32_method_clone_emits_internal_clone_and_guarded_direct_call() {
     );
     assert!(
         ir.contains(&format!(
-            "define double @{public}(double %this_arg, double %arg21, double %arg22)"
+            "define double @{public}(double %this_arg, double %arg0, double %arg1)"
         )) && ir.contains(&format!(
-            "define internal double @{generic_body}(double %this_arg, double %arg21, double %arg22)"
+            "define internal double @{generic_body}(double %this_arg, double %arg0, double %arg1)"
         )),
         "typed-i32 method should expose a public JSValue wrapper and keep an internal generic body:\n{ir}"
     );
@@ -13508,12 +13478,12 @@ fn typed_f64_method_clone_keeps_i32_locals_raw_until_f64_use() {
 
     assert!(
         ir.contains(&format!(
-            "define internal double @{typed}(double %arg21, i32 %arg22)"
+            "define internal double @{typed}(double %arg0, i32 %arg1)"
         )),
         "typed f64 method clone should accept the raw i32 parameter:\n{ir}"
     );
     assert!(
-        typed_ir.contains(" or i32 %arg22, 1")
+        typed_ir.contains(" or i32 %arg1, 1")
             && typed_ir.contains("sitofp i32 ")
             && typed_ir.contains(" fadd double")
             && !unboxes_i32_arg(typed_ir)
@@ -13552,14 +13522,14 @@ fn typed_string_method_clone_emits_internal_clone_and_guarded_direct_call() {
     let caller_ir = body_ir_section(&ir, caller);
 
     assert!(
-        ir.contains(&format!("define internal i64 @{typed}(i64 %arg21)")),
+        ir.contains(&format!("define internal i64 @{typed}(i64 %arg0)")),
         "typed-string method clone should use raw i64 StringHeader handles:\n{ir}"
     );
     assert!(
         ir.contains(&format!(
-            "define double @{public}(double %this_arg, double %arg21)"
+            "define double @{public}(double %this_arg, double %arg0)"
         )) && ir.contains(&format!(
-            "define internal double @{generic_body}(double %this_arg, double %arg21)"
+            "define internal double @{generic_body}(double %this_arg, double %arg0)"
         )),
         "typed-string method should expose a public JSValue wrapper and keep an internal generic body:\n{ir}"
     );
@@ -13693,7 +13663,7 @@ fn typed_string_method_clone_rejects_dynamic_receiver_direct_call_site() {
     );
 
     assert!(
-        ir.contains(&format!("define internal i64 @{typed}(i64 %arg21)"))
+        ir.contains(&format!("define internal i64 @{typed}(i64 %arg0)"))
             && ir.contains(&format!("define double @{public}(")),
         "eligible method should still expose its public wrapper even when this call site is dynamic:\n{ir}"
     );
@@ -13714,20 +13684,18 @@ fn typed_i1_method_clone_emits_internal_clone_and_guarded_direct_call() {
     let generic_body = "perry_method_typed_i1_method_eligible_ts__Switch__check$generic";
     let typed = "perry_method_typed_i1_method_eligible_ts__Switch__check$typed_i1";
     assert!(
-        ir.contains(&format!(
-            "define internal i1 @{typed}(i1 %arg21, i1 %arg22)"
-        )),
+        ir.contains(&format!("define internal i1 @{typed}(i1 %arg0, i1 %arg1)")),
         "typed method clone should use i1 formal params and i1 return:\n{ir}"
     );
     assert!(
         ir.contains(&format!(
-            "define double @{public}(double %this_arg, double %arg21, double %arg22)"
+            "define double @{public}(double %this_arg, double %arg0, double %arg1)"
         )),
         "public method ABI wrapper must remain emitted:\n{ir}"
     );
     assert!(
         ir.contains(&format!(
-            "define internal double @{generic_body}(double %this_arg, double %arg21, double %arg22)"
+            "define internal double @{generic_body}(double %this_arg, double %arg0, double %arg1)"
         )),
         "generic method ABI body must remain emitted separately:\n{ir}"
     );
@@ -13856,7 +13824,7 @@ fn typed_i1_numeric_predicate_method_uses_f64_params_and_guarded_direct_call() {
 
     assert!(
         ir.contains(&format!(
-            "define internal i1 @{typed}(double %arg21, double %arg22)"
+            "define internal i1 @{typed}(double %arg0, double %arg1)"
         )),
         "numeric predicate method clone should use f64 params and i1 return:\n{ir}"
     );
@@ -13972,19 +13940,19 @@ fn typed_f64_method_clone_emits_internal_clone_and_guarded_direct_call() {
     let typed = "perry_method_typed_f64_method_abi_ts__Calc__mix$typed_f64";
     assert!(
         ir.contains(&format!(
-            "define internal double @{typed}(double %arg21, double %arg22)"
+            "define internal double @{typed}(double %arg0, double %arg1)"
         )),
         "typed method clone should use only f64 formal params and f64 return:\n{ir}"
     );
     assert!(
         ir.contains(&format!(
-            "define double @{public}(double %this_arg, double %arg21, double %arg22)"
+            "define double @{public}(double %this_arg, double %arg0, double %arg1)"
         )),
         "public method ABI wrapper must remain emitted:\n{ir}"
     );
     assert!(
         ir.contains(&format!(
-            "define internal double @{generic_body}(double %this_arg, double %arg21, double %arg22)"
+            "define internal double @{generic_body}(double %this_arg, double %arg0, double %arg1)"
         )),
         "generic method ABI body must remain emitted separately:\n{ir}"
     );
@@ -14113,13 +14081,13 @@ fn typed_f64_receiver_method_clone_raw_loads_after_composed_guards() {
 
     assert!(
         ir.contains(&format!(
-            "define internal double @{typed}(i64 %this_obj, double %arg21)"
+            "define internal double @{typed}(i64 %this_obj, double %arg0)"
         )),
         "receiver method clone should take a raw receiver handle plus raw f64 args:\n{ir}"
     );
     assert!(
         ir.contains(&format!(
-            "define double @{public}(double %this_arg, double %arg21)"
+            "define double @{public}(double %this_arg, double %arg0)"
         )),
         "public method ABI must stay boxed:\n{ir}"
     );
@@ -14369,7 +14337,7 @@ fn typed_f64_closure_clone_emits_internal_clone_and_guarded_direct_call() {
     let wrapper_ir = function_ir_section(&ir, public);
     assert!(
         ir.contains(&format!(
-            "define internal double @{typed}(i64 %this_closure, double %arg31, double %arg32)"
+            "define internal double @{typed}(i64 %this_closure, double %arg0, double %arg1)"
         )),
         "typed closure clone should carry the closure handle plus f64 formal params and f64 return:\n{ir}"
     );
@@ -14522,7 +14490,7 @@ fn typed_i32_closure_clone_emits_internal_clone_and_guarded_direct_call() {
     let wrapper_ir = function_ir_section(&ir, public);
     assert!(
         ir.contains(&format!(
-            "define internal i32 @{typed}(i64 %this_closure, i32 %arg31, i32 %arg32)"
+            "define internal i32 @{typed}(i64 %this_closure, i32 %arg0, i32 %arg1)"
         )),
         "typed-i32 closure clone should carry the closure handle plus i32 params and i32 return:\n{ir}"
     );
@@ -14717,7 +14685,7 @@ fn typed_i1_closure_clone_emits_internal_clone_and_guarded_direct_call() {
     let wrapper_ir = function_ir_section(&ir, public);
     assert!(
         ir.contains(&format!(
-            "define internal i1 @{typed}(i64 %this_closure, i1 %arg31, i1 %arg32)"
+            "define internal i1 @{typed}(i64 %this_closure, i1 %arg0, i1 %arg1)"
         )),
         "typed closure clone should carry the closure handle plus i1 formal params and i1 return:\n{ir}"
     );
@@ -14815,7 +14783,7 @@ fn typed_i1_numeric_predicate_closure_uses_f64_params_and_guarded_direct_call() 
     let wrapper_ir = function_ir_section(&ir, public);
     assert!(
         ir.contains(&format!(
-            "define internal i1 @{typed}(i64 %this_closure, double %arg31, double %arg32)"
+            "define internal i1 @{typed}(i64 %this_closure, double %arg0, double %arg1)"
         )),
         "numeric-predicate typed closure clone should use f64 params and i1 return:\n{ir}"
     );
@@ -14965,7 +14933,7 @@ fn typed_string_closure_clone_emits_internal_clone_and_guarded_direct_call() {
     let wrapper_ir = function_ir_section(&ir, public);
     assert!(
         ir.contains(&format!(
-            "define internal i64 @{typed}(i64 %this_closure, i64 %arg31)"
+            "define internal i64 @{typed}(i64 %this_closure, i64 %arg0)"
         )),
         "typed string closure clone should carry the closure handle plus raw string handles:\n{ir}"
     );
@@ -17467,7 +17435,7 @@ fn sloppy_class_field_pointer_store_takes_the_inline_boxed_store() {
             .find(|line| line.contains("call double @perry_store_or_put("))
             .unwrap();
         assert!(
-            probe.ends_with(", double %arg2)") || probe.contains(", double %"),
+            probe.ends_with(", double %arg1)") || probe.contains(", double %"),
             "strict={strict}: the stored value must be passed to the probe:\n  {probe}"
         );
         assert!(

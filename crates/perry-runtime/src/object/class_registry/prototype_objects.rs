@@ -463,9 +463,7 @@ unsafe fn evaluated_parent_instance_field(
             0 if crate::value::addr_class::is_above_handle_band(bits as usize) => bits as usize,
             _ => return None,
         };
-        let Some(header) = crate::value::addr_class::try_read_gc_header(addr) else {
-            return None;
-        };
+        let header = crate::value::addr_class::try_read_gc_header(addr)?;
         if crate::gc_type_is_not_object!(header.obj_type) {
             return None;
         }
