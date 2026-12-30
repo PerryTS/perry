@@ -119,13 +119,10 @@ pub const S2_BANDOFALL: u8 = 4;
 pub const S2_DUEHELD: u8 = 8;
 /// `plainrows`: the plain word loop takes every shape row for given.
 pub const S2_PLAINROWS: u8 = 16;
-/// `stayread`: a full and a start tell nothing of the survivors before them (R-STAY-READ).
-pub const S2_STAYREAD: u8 = 32;
-pub const WORDS2: [(&str, u8); 6] = [
+pub const WORDS2: [(&str, u8); 5] = [
     ("runslices", S2_RUNSLICES),
     ("hookslast", S2_HOOKSLAST),
     ("bandofall", S2_BANDOFALL),
     ("dueheld", S2_DUEHELD),
     ("plainrows", S2_PLAINROWS),
-    ("stayread", S2_STAYREAD),
 ];

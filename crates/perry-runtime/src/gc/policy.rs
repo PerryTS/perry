@@ -715,7 +715,19 @@ pub(super) fn gc_check_trigger_inlined() {
         super::trigger_watermark::verify_nothing_due();
         return;
     }
-    gc_check_trigger_evaluate_from();
+    gc_check_trigger_evaluate_from(crate::pheap::scan::from_entry);
+}
+
+/// [`gc_check_trigger`] for an entry only compiled code calls: `origin` is what it saw
+/// there (`pheap::scan::from_compiled`).
+#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+#[cold]
+#[inline(never)]
+pub(crate) fn gc_check_trigger_of(origin: &crate::pheap::scan::ScanOrigin) {
+    if super::trigger_watermark::nothing_due() {
+        return;
+    }
+    gc_check_trigger_evaluate_from(|f| crate::pheap::scan::from_compiled(origin, f));
 }
 
 #[cfg(test)]
@@ -774,8 +786,8 @@ fn allocation_point_may_collect() -> bool {
 /// trigger, the idle hint). The frames of the trigger evaluation and of the
 /// collection lie below the scan origin.
 #[inline(always)]
-fn gc_check_trigger_evaluate_from() {
-    let evaluated = crate::pheap::scan::from_entry(gc_check_trigger_evaluate);
+fn gc_check_trigger_evaluate_from(enter: impl FnOnce(fn() -> bool) -> bool) {
+    let evaluated = enter(gc_check_trigger_evaluate);
     // Scan targets: this slow path is where the runtime serves what is owed to
     // the precise safepoint (no compiled poll will), after and outside the
     // evaluation's own collection.

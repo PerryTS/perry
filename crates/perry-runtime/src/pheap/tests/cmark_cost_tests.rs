@@ -1,8 +1,6 @@
 //! What a marking cycle may cost: when a slice runs, what the sweep gives back first, and
 //! what the window before a full may hold.
-use super::super::cmark::{
-    self, Phase, S2_DUEHELD, S2_HOOKSLAST, S2_RUNSLICES, S2_STAYREAD, sabotaged2,
-};
+use super::super::cmark::{self, Phase, S2_DUEHELD, S2_HOOKSLAST, S2_RUNSLICES, sabotaged2};
 use super::*;
 
 const CELL: usize = 64;
@@ -89,50 +87,12 @@ fn dead_owners_of_external_bytes_are_swept_first() {
     assert_eq!(hooks_run_early(S2_HOOKSLAST), 0, "the sabotage word");
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum End {
-    Young,
-    Full,
-    Start,
-}
-/// 80 survivors, of which 20 are still held at the next collection: what it reads.
-fn stayed(end: End, sab2: u8) -> Option<f64> {
-    marker(sab2);
-    test_rule_on();
-    let aged: Vec<usize> = (0..80).map(|_| young(CELL, false)).collect();
-    let mut h = Roots(aged.clone());
-    collect_young(&mut h);
-    let window: Vec<usize> = (0..300).map(|_| young(CELL, false)).collect();
-    let old = born_old(CELL, false);
-    h.0 = [&aged[..20], &window[..100], &[old][..]].concat();
-    match end {
-        End::Young => collect_young(&mut h),
-        End::Full => collect_full(&mut h),
-        End::Start => {
-            assert!(cmark::request_start());
-            collect_young(&mut h);
-        }
-    }
-    let read = heap().stay_again[0];
-    thread_exit();
-    read
-}
-
-/// R-STAY-READ: the share of the survivors that stayed, by each kind of collection.
-#[test]
-fn every_collection_reads_what_became_of_the_survivors() {
-    for end in [End::Young, End::Full, End::Start] {
-        assert_eq!(stayed(end, 0), Some(0.25), "{end:?}");
-    }
-    assert_eq!(stayed(End::Full, S2_STAYREAD), None, "the sabotage word");
-    assert_eq!(stayed(End::Start, S2_STAYREAD), None, "the sabotage word");
-}
-
 /// R-DUE-WINDOW.
 #[test]
 fn a_window_before_a_full_that_is_due_takes_no_new_memory() {
     const HELD: usize = 64 << 20;
     test_rule_on();
+    marker(0);
     test_set_reads(usize::MAX >> 20);
     heap().free_at_window = 3 * REGION;
     test_set_bytes(HELD, PAGE);
@@ -143,6 +103,9 @@ fn a_window_before_a_full_that_is_due_takes_no_new_memory() {
     let held = young_window_bytes().unwrap();
     assert!(held >= HELD, "the sabotage word: the heap doubles, {held}");
     heap().cm.sab2 = 0;
+    heap().cm.on = false;
+    assert!(young_window_bytes().unwrap() >= HELD, "the marker is off");
+    heap().cm.on = true;
     // No survivors, or not due: the rule as it was.
     test_set_bytes(HELD, 0);
     assert!(young_window_bytes().unwrap() >= HELD);

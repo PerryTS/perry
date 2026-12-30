@@ -1,0 +1,103 @@
+//! R-ENTRY-ORIGIN (`pheap::scan::from_compiled`): a collection run by a birth of compiled
+//! code reads that code's frame and the registers it left, and no frame of the birth.
+//! A word an earlier call left in such a frame kept the first buffer of a growing array,
+//! and through it every later one.
+
+use super::super::*;
+use crate::pheap::scan::{self, OWNFRAMES, REGS};
+
+const MASK: usize = 0xA5A5_0000_0000_0000;
+const TOTAL: usize = 512;
+
+/// Compiled code at a birth: `disguised ^ mask` in r12 and in no stack word, and its stack
+/// pointer at the call in `*sp`.
+#[unsafe(naked)]
+extern "C" fn birth_holding(
+    disguised: usize,
+    mask: usize,
+    state: *mut crate::arena::InlineArenaState,
+    total: usize,
+    sp: *mut usize,
+) -> *mut u8 {
+    core::arch::naked_asm!(
+        "push r12",
+        "xor rdi, rsi",
+        "mov r12, rdi",
+        "mov qword ptr [r8], rsp",
+        "mov rdi, rdx",
+        "mov rsi, rcx",
+        "mov edx, 8",
+        "call {entry}",
+        "xor r12d, r12d",
+        "pop r12",
+        "ret",
+        entry = sym crate::arena::js_inline_arena_slow_alloc,
+    )
+}
+
+#[inline(never)]
+fn string_cell() -> usize {
+    let cell = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_STRING);
+    unsafe { std::ptr::write_bytes(cell, 0, 64) };
+    cell as usize ^ MASK
+}
+
+/// Overwrite the dead stack below the caller.
+#[inline(never)]
+fn wipe() {
+    let mut pad = [0usize; 4096];
+    for word in pad.iter_mut() {
+        unsafe { core::ptr::write_volatile(word, 0) };
+    }
+    std::hint::black_box(&pad);
+}
+
+/// One birth that collects: did a cell named by r12 alone (`held`), or by nothing, outlive
+/// it, and how many words did the scan read beyond the caller's stack and the registers?
+fn birth(held: bool, sabotage: u16) -> (bool, u64) {
+    let run = move || {
+        gc_init();
+        scan::test_force_scan();
+        scan::set_sabotage(scan::sabotage() | sabotage);
+        let d = string_cell();
+        let state = crate::pheap::class_state(crate::pheap::class_of(TOTAL)).cast();
+        let before = (scan::stats().collections, scan::stats().words_sum);
+        scan::test_every_birth_collects(true);
+        wipe();
+        let mut sp = 0;
+        let word = if held { d } else { MASK };
+        let raw = birth_holding(word, MASK, state, TOTAL, &mut sp);
+        scan::test_every_birth_collects(false);
+        unsafe {
+            std::ptr::write_bytes(raw, 0, TOTAL);
+            raw.cast::<GcHeader>().write(GcHeader {
+                obj_type: GC_TYPE_STRING,
+                gc_flags: GC_FLAG_ARENA,
+                _reserved: 0,
+                size: TOTAL as u32,
+            });
+        }
+        let stats = scan::stats();
+        assert_eq!(stats.collections, before.0 + 1, "premise: one collection");
+        let own = scan::test_words_from(sp) + REGS as u64;
+        let kept = cell_generation(d ^ MASK).is_some();
+        (kept, stats.words_sum - before.1 - own)
+    };
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(run)
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+#[test]
+fn a_birth_of_compiled_code_scans_none_of_its_own_frames() {
+    assert_eq!(birth(true, 0), (true, 0), "r12 of compiled code is a root");
+    assert_eq!(birth(false, 0), (false, 0), "nothing names the cell");
+    let (_, beyond) = birth(false, OWNFRAMES);
+    assert!(
+        beyond > 0,
+        "the sabotage word reads the frames of the birth"
+    );
+}

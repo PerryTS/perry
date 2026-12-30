@@ -215,8 +215,6 @@ struct Heap {
     stay_new: [Option<f64>; 2],
     stay_again: [Option<f64>; 2],
     window_at_full: usize,
-    /// Bytes of the last survivors when the full now running began, and what of them it reached.
-    survivors_at_full: usize,
     /// Bytes of the resident free pages when the open window began ([`due_window_bound`]).
     free_at_window: usize,
     /// `PHEAP_SABOTAGE` words of R-ONE-TRACE: `stay` (every young byte is expected to stay),
@@ -449,10 +447,16 @@ pub fn held_bound_bytes(held: usize, ceiling: usize) -> usize {
 /// of the last collection alone make the next one a full. A window is sized by the young
 /// collection at its end; that full comes whatever the window holds, and until it runs
 /// what died old is held beside it. So such a window takes no new memory.
+/// With the marker only: without it the rule was measured to save no memory in any
+/// program, and the server paid 0.6 % for it.
 fn due_window_bound(h: &Heap) -> Option<usize> {
     let survivors = h.outcome.new_live_bytes;
     // In an open cycle the full is under way, and ends by its own pace.
-    if survivors == 0 || h.cm.phase != cmark::Phase::Idle || cmark::sabotaged2(cmark::S2_DUEHELD) {
+    if !h.cm.on
+        || survivors == 0
+        || h.cm.phase != cmark::Phase::Idle
+        || cmark::sabotaged2(cmark::S2_DUEHELD)
+    {
         return None;
     }
     let again = survivors as f64 * smaller_reading(h.stay_again).unwrap_or(1.0);
@@ -631,7 +635,6 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     stay_new: [None; 2],
     stay_again: [None; 2],
     window_at_full: 0,
-    survivors_at_full: 0,
     free_at_window: 0,
     sabotage_stay: false,
     sabotage_fullread: false,

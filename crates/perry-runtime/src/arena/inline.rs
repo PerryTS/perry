@@ -100,14 +100,17 @@ pub extern "C" fn js_inline_arena_slow_alloc(
     align: usize,
 ) -> *mut u8 {
     crate::gc::compiled_allocation_point();
-    js_inline_arena_slow_alloc_body(state, size, align)
+    let _ = align;
+    slow_alloc_body(state, size, crate::gc::gc_check_trigger)
 }
 
 crate::cteval!(pure);
-/// x86-64 Linux: an allocation slow path JS calls directly, entered through a
-/// shim that hands its caller's frame to the collections it can run
-/// (`gc::roots::walk_origin`). Allocation runs no JS, which is what lets it
-/// offer.
+/// x86-64 Linux: an allocation slow path JS calls directly. The birth from the open page
+/// ([`slow_alloc_open_page`]) cannot collect and answers first. Otherwise the entry records
+/// its caller's stack pointer and callee-saved registers as a `ScanOrigin` before any frame
+/// of the runtime's exists, for the collection the birth may run
+/// (`pheap::scan::from_compiled`), and hands on its return address
+/// (`gc::roots::walk_origin`). Allocation runs no JS, which is what lets it offer.
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
@@ -116,46 +119,98 @@ pub extern "C" fn js_inline_arena_slow_alloc(
     size: usize,
     align: usize,
 ) -> *mut u8 {
-    crate::gc::offering_entry_asm!(3, js_inline_arena_slow_alloc_from)
+    core::arch::naked_asm!(
+        // Naked functions get no CFI region from rustc. The registers pushed below keep
+        // their values, so their rules stay as they are.
+        ".cfi_startproc",
+        "push rdi",
+        ".cfi_adjust_cfa_offset 8",
+        "push rsi",
+        ".cfi_adjust_cfa_offset 8",
+        "sub rsp, 8",
+        ".cfi_adjust_cfa_offset 8",
+        "call {open}",
+        "add rsp, 8",
+        ".cfi_adjust_cfa_offset -8",
+        "pop rsi",
+        ".cfi_adjust_cfa_offset -8",
+        "pop rdi",
+        ".cfi_adjust_cfa_offset -8",
+        "test rax, rax",
+        "je 2f",
+        "ret",
+        "2:",
+        // `ScanOrigin`: rsp, then rbx, rbp, r12..r15.
+        "push r15",
+        ".cfi_adjust_cfa_offset 8",
+        "push r14",
+        ".cfi_adjust_cfa_offset 8",
+        "push r13",
+        ".cfi_adjust_cfa_offset 8",
+        "push r12",
+        ".cfi_adjust_cfa_offset 8",
+        "push rbp",
+        ".cfi_adjust_cfa_offset 8",
+        "push rbx",
+        ".cfi_adjust_cfa_offset 8",
+        "lea rax, [rsp + 56]",
+        "push rax",
+        ".cfi_adjust_cfa_offset 8",
+        "mov rdx, rsp",
+        "mov rcx, qword ptr [rsp + 56]",
+        "call {birth}",
+        "add rsp, 56",
+        ".cfi_adjust_cfa_offset -56",
+        "ret",
+        ".cfi_endproc",
+        open = sym slow_alloc_open_page,
+        birth = sym slow_alloc_of_compiled,
+    )
+}
+
+/// A birth from the open page of `state`, or null. It cannot collect: it needs no origin.
+#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+extern "C" fn slow_alloc_open_page(state: *mut InlineArenaState, size: usize) -> *mut u8 {
+    let Some(id) = crate::pheap::state_index(state as *const u8) else {
+        return std::ptr::null_mut();
+    };
+    if !crate::pheap::next_run_of_page(id) {
+        return std::ptr::null_mut();
+    }
+    let raw = crate::pheap::alloc_small(id as u8, false);
+    super::alloc_sample::inline_birth(raw, size);
+    crate::snap_census::birth(raw, (size + 7) & !7);
+    raw
 }
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
-extern "C" fn js_inline_arena_slow_alloc_from(
+extern "C" fn slow_alloc_of_compiled(
     state: *mut InlineArenaState,
     size: usize,
-    align: usize,
+    origin: &crate::pheap::scan::ScanOrigin,
     pc: usize,
-    sp: usize,
-    fp: usize,
 ) -> *mut u8 {
-    // A birth from the open page cannot collect: it needs no origin.
-    if let Some(id) = crate::pheap::state_index(state as *const u8) {
-        if crate::pheap::next_run_of_page(id) {
-            let raw = crate::pheap::alloc_small(id as u8, false);
-            super::alloc_sample::inline_birth(raw, size);
-            crate::snap_census::birth(raw, (size + 7) & !7);
-            return raw;
-        }
-    }
-    let origin = crate::gc::WalkOrigin { pc, sp, fp };
-    let _origin = crate::gc::EntryWalkOrigin::enter(&origin);
+    // regs[1] is rbp.
+    let (sp, fp) = (origin.rsp, origin.regs[1] as usize);
+    let walk = crate::gc::WalkOrigin { pc, sp, fp };
+    let _walk = crate::gc::EntryWalkOrigin::enter(&walk);
     crate::gc::compiled_allocation_point();
-    js_inline_arena_slow_alloc_body(state, size, align)
+    slow_alloc_body(state, size, || crate::gc::gc_check_trigger_of(origin))
 }
 
-fn js_inline_arena_slow_alloc_body(
-    state: *mut InlineArenaState,
-    size: usize,
-    align: usize,
-) -> *mut u8 {
-    let _ = align;
+/// `trigger` asks for the collection that is due before new memory is taken.
+#[inline(always)]
+fn slow_alloc_body(state: *mut InlineArenaState, size: usize, trigger: impl FnOnce()) -> *mut u8 {
     // Generated code passes the state it bumps: a class state of the page
     // heap, or the shared state (sizes without a class).
     let raw = if let Some(id) = crate::pheap::state_index(state as *const u8) {
         debug_assert_eq!(id, crate::pheap::state_of((size + 7) & !7, false));
-        super::allocators::small_collecting(id as u8, false)
+        super::allocators::small_collecting_with(id as u8, false, || {
+            crate::pheap::trigger_asked();
+            trigger();
+        })
     } else {
-        crate::gc::gc_check_trigger();
+        trigger();
         super::allocators::paged_raw(size)
     };
     super::alloc_sample::inline_birth(raw, size);
