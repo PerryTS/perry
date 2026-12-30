@@ -53,3 +53,16 @@ Object.setPrototypeOf(C, Hook); row("inherited hook", {}); Object.setPrototypeOf
 const bound = (A as any).bind(null); console.log(ask(c, bound), ask({}, bound), ask(c, new Proxy(A, {})), ask({}, new Proxy(A, {})));
 console.log(Function.prototype[Symbol.hasInstance].call(A, c), Function.prototype[Symbol.hasInstance].call(A, {}));
 console.log(ask({}, () => 1), ask({}, { m() { } }.m), ask({}, async function () { }), ask({}, function* () { }), ask({}, {}), ask({}, undefined));
+
+// A Proxy whose trap answers otherwise each time, on a chain that comes back to the same object.
+for (const at of [1, 2, 3, 5, 9]) for (const depth of [0, 1, 5]) {
+  let asked = 0, back: any;
+  const proxy = new Proxy({}, { getPrototypeOf() { return ++asked <= at ? back : A.prototype; } });
+  back = Object.create(proxy);
+  let root = back; for (let i = 0; i < depth; i++) root = Object.create(root);
+  console.log(at, depth, ask(root, A), asked, A.prototype.isPrototypeOf(back));
+}
+let endless = 0, loop: any;
+const circle = new Proxy({}, { getPrototypeOf() { endless++; return loop; } });
+loop = Object.create(circle);
+console.log(ask(loop, A), endless);

@@ -433,6 +433,11 @@ fn prototype_chain_has(
     // Brent's cycle test keeps one rooted "tortoise" that is re-seated at
     // each power of two; comparing identities (not addresses held across a
     // call) stays correct when a collection moves the objects.
+    // A Proxy's trap can answer otherwise the next time, so a link through one
+    // closes no cycle: the test starts again there, and as in V8 an endless
+    // chain of them throws.
+    const MAX_PROXIES: usize = 100 * 1024;
+    let mut proxies = 0usize;
     let tortoise = scope.root_nanbox_f64(value.get_nanbox_f64());
     let mut power = 1usize;
     let mut lap = 0usize;
@@ -455,9 +460,21 @@ fn prototype_chain_has(
         if let Some(matches) = terminal_prototype_matches(current, target_value) {
             return matches;
         }
+        let through_proxy = crate::proxy_hooks::proxy_is_proxy(current) != 0;
+        if through_proxy {
+            proxies += 1;
+            if proxies >= MAX_PROXIES {
+                let message = "Maximum call stack size exceeded";
+                let message =
+                    crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
+                crate::exception::throw_core(crate::error::CoreError::range_error(message));
+            }
+            tortoise.set_nanbox_f64(f64::from_bits(crate::value::TAG_NULL));
+            (power, lap, depth) = (1, 0, 0);
+        }
         // Revisiting the tortoise closes a cycle (its first stop is `value`
         // itself, so a self link is caught on the first hop).
-        if cur_addr == proto_identity_addr(tortoise.get_nanbox_f64()) {
+        else if cur_addr == proto_identity_addr(tortoise.get_nanbox_f64()) {
             return false;
         }
         if lap == power {
@@ -468,7 +485,8 @@ fn prototype_chain_has(
         let next = unsafe { js_object_get_prototype_of(current) };
         lap += 1;
         // `current` may have moved during the call; the roots are current.
-        if proto_identity_addr(next) == proto_identity_addr(cur.get_nanbox_f64()) {
+        if !through_proxy && proto_identity_addr(next) == proto_identity_addr(cur.get_nanbox_f64())
+        {
             return false;
         }
         cur.set_nanbox_f64(next);
