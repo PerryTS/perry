@@ -801,7 +801,7 @@ fn generate<'a>(
     g.m.copy_len_sabotage = cfg.sabotage.as_deref() == Some("copylen");
     g.m.rest_len_sabotage = cfg.sabotage.as_deref() == Some("restlen");
     g.m.str_finite_sabotage = cfg.sabotage.as_deref() == Some("strfinite");
-    g.m.replace_sabotage = ["replrecv"]
+    g.m.replace_sabotage = ["replrecv", "replentry"]
         .into_iter()
         .find(|s| cfg.sabotage.as_deref() == Some(*s));
     g.m.split_const_sabotage = cfg.sabotage.as_deref() == Some("splitconst");
