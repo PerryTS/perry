@@ -823,6 +823,9 @@ pub(crate) unsafe fn byte_view_copy_within(view: f64, target: f64, start: f64, e
 
 /// [`byte_view_copy_within`] on rooted operands; the caller roots `view`.
 unsafe fn byte_view_copy_within_rooted(view: f64, args: crate::gc::RootedArgs<'_>) -> f64 {
+    // Converting an argument runs its `valueOf`.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let _view = scope.root_nanbox_f64(view);
     let addr = (view.to_bits() & crate::value::POINTER_MASK) as usize;
     let len = crate::buffer::store::validated_length(addr) as i64;
     let rel = |v: f64| -> i64 {

@@ -75,13 +75,14 @@ CONTAINER = re.compile(r"\b(?:Vec|VecDeque|Box)<\[?\(?(?:\w+, )?(?:f64|(?:[\w:]+
 WORD = re.compile(r"^(u64|i64|usize|isize|\*(mut|const) (u8|\(\)))$")
 LOCAL = re.compile(r"_\d+")
 CLOSURE = re.compile(r"\{closure@([^{}]*)\}")
-ITEM = re.compile(r"\{([\w:]+(?:::<[^{}]*>)?)\}")
+ITEM = re.compile(r"\{([\w:]+(?:::<[^{}]*>)?(?:::\w+)*)\}")
 FN_POINTER = re.compile(r"^(?:for<[^>]*> )?(?:unsafe )?(?:extern \"[\w-]+\" )?fn\(")
 RUNTIME_ONLY = re.compile(r"\b(?:bool|usize|u8|i8)\b|\*(?:mut|const) (?!ClosureHeader|f64)\w*Header\b")
 GENERIC = re.compile(r"\b(?:[A-Z][A-Z0-9]*|Self)\b(?!::)|\bimpl ")
 FN_CALL = re.compile(r"^<(.*) as (?:std::ops::)?Fn(?:Mut|Once)?<.*>>::call(?:_mut|_once)?$")
 COERCED = re.compile(r"= (.*) as (.*) \(PointerCoercion\((ReifyFnPointer|ClosureFnPointer|Unsize)")
 OUTSIDE = re.compile(r"^<?(?:std|core|alloc|perry_abi|serde_json)::")
+STATIC_KEY = re.compile(r", (?:\w+::)*[A-Z][A-Z0-9_]{2,}>$")
 IMPL_AT = re.compile(r"<impl at ([^<>]*?):(\d+):(\d+): \d+:\d+>")
 
 
@@ -119,6 +120,18 @@ def angle(text, at):
             if not depth:
                 return i
     return len(text)
+
+
+def without_impls(path):
+    """`m::<impl T<u8, KEY>>::f` names a method of `T<u8, KEY>`, where KEY is the type of a thread-local's static:
+    nothing generic, unlike `f::<impl Fn()>`."""
+    out, at = [], 0
+    for m in re.finditer(r"(?:^|(?<=[a-z0-9_]::))<impl ", path):
+        end = angle(path, m.start())
+        if m.start() >= at and re.match(r">::\w", path[end:]):
+            out.append(path[at : m.start()] + "<" + STATIC_KEY.sub(">", path[m.end() : end]))
+            at = end
+    return "".join(out) + path[at:]
 
 
 def base(text):
@@ -453,11 +466,12 @@ class Program:
         return self.objects
 
     def given(self, i, call):
-        """(bodies, open, unknown): the callables a direct call hands over; open if one is generic here."""
+        """(bodies, open, unknown): the callables a direct call hands over, LIBRARY for another crate's; open if one is
+        generic here."""
         types = [self.fns[i].types.get(l[0], "") if (l := LOCAL.search(a)) else a for a in call.args]
         text = " ".join([call.path] + types)
         bodies = {self.closures[c] for c in CLOSURE.findall(text) if c in self.closures}
-        bodies |= {v for m in ITEM.findall(text) if (v := self.value("{" + m + "}")) not in (None, LIBRARY)}
+        bodies |= {v for m in ITEM.findall(text) if (v := self.value("{" + m + "}")) is not None}
         unknown = False
         for t in types:
             t = re.sub(r"^(?:&(?:'\w+ )?(?:mut )?)+", "", t)
@@ -465,8 +479,8 @@ class Program:
             if FN_POINTER.match(t) and 'extern "' not in t:
                 more = self.pointer(plain(t))
                 unknown |= not more or None in more
-                bodies |= more - {None, LIBRARY}
-        return bodies, bool(GENERIC.search(call.path) or any(GENERIC.search(t) for t in types)), unknown
+                bodies |= more - {None}
+        return bodies, bool(GENERIC.search(without_impls(call.path)) or any(GENERIC.search(STATIC_KEY.sub(">", t)) for t in types)), unknown
 
     def look(self, i, call):
         """(bodies, given, open, unknown) of any call: what it runs, what that may run in turn."""
@@ -483,7 +497,7 @@ class Program:
                 given, open_, unknown = self.given(i, call)
                 if not bodies:
                     # Library code runs what it is handed.
-                    bodies, given = given, set()
+                    bodies, given = given - {LIBRARY}, set()
                     unknown |= call.key.startswith("js_")  # a body of another crate
                     self.stats["library"] += 1
                 else:
@@ -938,6 +952,22 @@ fn with(_1: F) -> () {
         return;
     }
 }
+fn m::<impl at src/a.rs:5:1: 5:9>::keep(_1: F) -> () {
+    bb0: {
+        _0 = with::<F>(move _1) -> [return: bb1, unwind unreachable];
+    }
+    bb1: {
+        return;
+    }
+}
+fn m::<impl at src/a.rs:5:1: 5:9>::hold(_1: &Slot<T, S>, _2: F) -> () {
+    bb0: {
+        _0 = with::<F>(move _2) -> [return: bb1, unwind unreachable];
+    }
+    bb1: {
+        return;
+    }
+}
 fn user() -> f64 {
     let _1: {closure@src/a.rs:2:1: 2:2};
     bb0: {
@@ -972,6 +1002,12 @@ AROUNDS = [
     ("quiet_c_pointer", 'extern "C" fn(usize) -> bool', "copy _2(const 1_usize)"),
     ("quiet_generic", "u8", "with::<{closure@src/a.rs:1:1: 1:2}>(const ZeroSized: {closure@src/a.rs:1:1: 1:2})"),
     ("loud_generic", "u8", "with::<{closure@src/a.rs:2:1: 2:2}>(const ZeroSized: {closure@src/a.rs:2:1: 2:2})"),
+    ("quiet_impl", "u8", "m::<impl Slot<u8>>::keep::<{closure@src/a.rs:1:1: 1:2}>(const ZeroSized: {closure@src/a.rs:1:1: 1:2})"),
+    ("loud_impl", "u8", "m::<impl Slot<u8>>::keep::<{closure@src/a.rs:2:1: 2:2}>(const ZeroSized: {closure@src/a.rs:2:1: 2:2})"),
+    ("quiet_static", "u8", "m::<impl Slot<u8, KEY>>::keep::<{closure@src/a.rs:1:1: 1:2}>(const ZeroSized: {closure@src/a.rs:1:1: 1:2})"),
+    ("quiet_static_self", "&m::Slot<u8, m::KEY>", "m::<impl Slot<u8, KEY>>::hold::<{closure@src/a.rs:1:1: 1:2}>(copy _2, const ZeroSized: {closure@src/a.rs:1:1: 1:2})"),
+    ("quiet_item", "u8", "with::<fn(&Cell<u8>) -> u8 {std::cell::Cell::<u8>::get}>(std::cell::Cell::<u8>::get)"),
+    ("loud_nothing_handed", "u8", "with::<u8>(copy _2)"),
     ("quiet_object", "&dyn std::ops::Fn(u8)", "<dyn std::ops::Fn(u8) as std::ops::Fn<(u8,)>>::call(copy _2, const (1_u8,))"),
     ("quiet_method", "&Calm", "m::Calm::go(copy _2)"),
     ("loud_method", "&Wild", "m::Wild::go(copy _2)"),
@@ -1011,7 +1047,7 @@ def self_test():
     )
     with tempfile.TemporaryDirectory() as src:
         (Path(src) / "src").mkdir()
-        (Path(src) / "src/a.rs").write_text("|| 1\n|| 2\nimpl Go for Calm {\nimpl<'a> Go for m::Wild<'a> {\n")
+        (Path(src) / "src/a.rs").write_text("|| 1\n|| 2\nimpl Go for Calm {\nimpl<'a> Go for m::Wild<'a> {\nimpl<T> Slot<T> {\n")
         got = {n for _, n, *_ in program(text, src=Path(src)).run()}
     expected = {n for n, *_ in AROUNDS if n.startswith("loud")} | {"apply"}
     if got != expected:
