@@ -78,7 +78,7 @@ enum KeyResolution {
     Static(String),
     /// A computed key whose value is only known at runtime
     /// (`[symLocal]:`, `[TypeId]:`, `[expr]:`).
-    Dynamic(Expr),
+    Dynamic(Box<Expr>),
     /// Key shape we don't model — skip the property.
     Skip,
 }
@@ -90,7 +90,7 @@ fn resolve_keyvalue_key(ctx: &mut LoweringContext, key: &ast::PropName) -> KeyRe
     match key {
         ast::PropName::Ident(ident) => KeyResolution::Static(ident.sym.to_string()),
         ast::PropName::Str(s) => match wtf8_string_key(s) {
-            Some(key) => KeyResolution::Dynamic(key),
+            Some(key) => KeyResolution::Dynamic(Box::new(key)),
             None => KeyResolution::Static(s.value.as_str().unwrap_or("").to_string()),
         },
         ast::PropName::Num(n) => KeyResolution::Static(super::number_to_js_key(n.value)),
@@ -112,7 +112,7 @@ fn resolve_keyvalue_key(ctx: &mut LoweringContext, key: &ast::PropName) -> KeyRe
                                 }
                                 EnumValue::Computed => {
                                     match lower_expr(ctx, computed.expr.as_ref()) {
-                                        Ok(e) => KeyResolution::Dynamic(e),
+                                        Ok(e) => KeyResolution::Dynamic(Box::new(e)),
                                         Err(_) => KeyResolution::Skip,
                                     }
                                 }
@@ -120,13 +120,13 @@ fn resolve_keyvalue_key(ctx: &mut LoweringContext, key: &ast::PropName) -> KeyRe
                         } else {
                             // Non-enum member access: lower as a dynamic expression.
                             match lower_expr(ctx, computed.expr.as_ref()) {
-                                Ok(e) => KeyResolution::Dynamic(e),
+                                Ok(e) => KeyResolution::Dynamic(Box::new(e)),
                                 Err(_) => KeyResolution::Skip,
                             }
                         }
                     } else {
                         match lower_expr(ctx, computed.expr.as_ref()) {
-                            Ok(e) => KeyResolution::Dynamic(e),
+                            Ok(e) => KeyResolution::Dynamic(Box::new(e)),
                             Err(_) => KeyResolution::Skip,
                         }
                     }
@@ -135,7 +135,7 @@ fn resolve_keyvalue_key(ctx: &mut LoweringContext, key: &ast::PropName) -> KeyRe
                 // `[1e55]` is `"1e+55"` in JS, not Rust's default decimal
                 // spelling, and symbols must survive without stringification.
                 _ => match lower_expr(ctx, computed.expr.as_ref()) {
-                    Ok(e) => KeyResolution::Dynamic(e),
+                    Ok(e) => KeyResolution::Dynamic(Box::new(e)),
                     Err(_) => KeyResolution::Skip,
                 },
             }
@@ -155,7 +155,7 @@ fn is_noncomputed_proto_key(key: &ast::PropName) -> bool {
 /// Resolution of an object-literal `Method` property key.
 enum MethodKeyKind {
     Static(String),
-    Computed(Expr),
+    Computed(Box<Expr>),
 }
 
 /// Lower an object-literal method (`m() {}`, `[Symbol.x]() {}`) into its
@@ -173,7 +173,7 @@ fn lower_method_prop(
     let method_key = match &method.key {
         ast::PropName::Ident(ident) => MethodKeyKind::Static(ident.sym.to_string()),
         ast::PropName::Str(s) => match wtf8_string_key(s) {
-            Some(key) => MethodKeyKind::Computed(key),
+            Some(key) => MethodKeyKind::Computed(Box::new(key)),
             None => MethodKeyKind::Static(s.value.as_str().unwrap_or("").to_string()),
         },
         // A numeric-keyed method shorthand (`{ 900(e,t,r){} }`) — its key is the
@@ -186,7 +186,7 @@ fn lower_method_prop(
         // and closed-shape numeric-key handling (`number_to_js_key`).
         ast::PropName::Num(n) => MethodKeyKind::Static(super::number_to_js_key(n.value)),
         ast::PropName::Computed(computed) => match lower_expr(ctx, computed.expr.as_ref()) {
-            Ok(e) => MethodKeyKind::Computed(e),
+            Ok(e) => MethodKeyKind::Computed(Box::new(e)),
             Err(_) => return Ok(None),
         },
         _ => return Ok(None),
@@ -433,12 +433,7 @@ fn lower_method_prop(
         // 15.4.5), and a `FuncRef` value is one object: only a literal that is
         // evaluated once may name its method as a standalone Function.
         ctx.register_func(func_name.clone(), func_id);
-        let defaults: Vec<Option<Expr>> = params.iter().map(|p| p.default.clone()).collect();
-        let param_ids: Vec<LocalId> = params.iter().map(|p| p.id).collect();
-        let rest_idx = params.iter().position(|p| p.is_rest);
-        let has_synth_args = params.last().is_some_and(|p| p.arguments_object.is_some());
-        ctx.func_defaults
-            .push((func_id, defaults, param_ids, rest_idx, has_synth_args));
+        ctx.record_func_defaults(func_id, &params);
         ctx.note_in_class_bodies(&func_id.to_string());
         ctx.pending_functions.push(Function {
             byte_offset: method.function.span.lo.0,
@@ -514,12 +509,12 @@ fn lower_accessor_prop(
     let accessor_key = match key {
         ast::PropName::Ident(ident) => MethodKeyKind::Static(ident.sym.to_string()),
         ast::PropName::Str(s) => match wtf8_string_key(s) {
-            Some(key) => MethodKeyKind::Computed(key),
+            Some(key) => MethodKeyKind::Computed(Box::new(key)),
             None => MethodKeyKind::Static(s.value.as_str().unwrap_or("").to_string()),
         },
         ast::PropName::Num(n) => MethodKeyKind::Static(super::number_to_js_key(n.value)),
         ast::PropName::Computed(computed) => match lower_expr(ctx, computed.expr.as_ref()) {
-            Ok(e) => MethodKeyKind::Computed(e),
+            Ok(e) => MethodKeyKind::Computed(Box::new(e)),
             Err(_) => return Ok(None),
         },
         _ => return Ok(None),
@@ -700,7 +695,7 @@ fn lower_accessor_prop(
 fn accessor_key_expr(key: MethodKeyKind) -> Expr {
     match key {
         MethodKeyKind::Static(s) => Expr::String(s),
-        MethodKeyKind::Computed(e) => e,
+        MethodKeyKind::Computed(e) => *e,
     }
 }
 
@@ -1016,7 +1011,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
             /// is either the lowered closure or `Expr::Undefined`; the runtime
             /// merges a separate get/set for the same key.
             DefineAccessor {
-                key: Expr,
+                key: Box<Expr>,
                 getter: Expr,
                 setter: Expr,
             },
@@ -1080,7 +1075,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                             }
                             let value = lower_expr(ctx, &kv.value)?;
                             ops.push(SpreadOp::Set {
-                                key: key_expr,
+                                key: *key_expr,
                                 value,
                                 infer_name: true,
                             });
@@ -1114,7 +1109,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                             MethodKeyKind::Computed(ke) => {
                                 computed_names_value = true;
                                 SpreadOp::Set {
-                                    key: ke,
+                                    key: *ke,
                                     value: value_expr,
                                     infer_name: true,
                                 }
@@ -1135,7 +1130,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                         ctx.object_super_home_stack.pop();
                         if let Some((gkey, closure)) = lowered_getter? {
                             ops.push(SpreadOp::DefineAccessor {
-                                key: accessor_key_expr(gkey),
+                                key: Box::new(accessor_key_expr(gkey)),
                                 getter: closure,
                                 setter: Expr::Undefined,
                             });
@@ -1153,7 +1148,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                         ctx.object_super_home_stack.pop();
                         if let Some((skey, closure)) = lowered_setter? {
                             ops.push(SpreadOp::DefineAccessor {
-                                key: accessor_key_expr(skey),
+                                key: Box::new(accessor_key_expr(skey)),
                                 getter: Expr::Undefined,
                                 setter: closure,
                             });
@@ -1419,7 +1414,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                 } => {
                     body.push(Stmt::Expr(extern_call(
                         "js_object_define_accessor",
-                        vec![Expr::LocalGet(param_id), key, getter, setter],
+                        vec![Expr::LocalGet(param_id), *key, getter, setter],
                     )));
                 }
                 SpreadOp::SetPrototype { value } => {
@@ -1490,7 +1485,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                     KeyResolution::Dynamic(key_expr) => {
                         let value = lower_expr(ctx, &kv.value)?;
                         computed_post_init.push(PostInit::SetValue {
-                            key: key_expr,
+                            key: *key_expr,
                             value,
                         });
                     }
@@ -1513,7 +1508,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                         }
                         MethodKeyKind::Computed(key_expr) => {
                             computed_post_init.push(PostInit::SetValue {
-                                key: key_expr,
+                                key: *key_expr,
                                 value: value_expr,
                             });
                         }

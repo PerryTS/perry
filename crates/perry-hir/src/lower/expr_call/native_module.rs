@@ -779,28 +779,25 @@ pub(super) fn try_native_module_methods(
             let is_net_module = ctx.is_builtin_module_namespace(&obj_name, "net");
             if is_net_module && let ast::MemberProp::Ident(method_ident) = &member.prop {
                 let method_name = method_ident.sym.as_ref();
-                match method_name {
-                    "createServer" => {
-                        let (options, connection_listener) = match args.as_slice() {
-                            [Expr::Closure { .. }] => (None, args.first().cloned().map(Box::new)),
-                            _ => (
-                                args.first().cloned().map(Box::new),
-                                args.get(1).cloned().map(Box::new),
-                            ),
-                        };
-                        return Ok(Ok(Expr::NetCreateServer {
-                            options,
-                            connection_listener,
-                        }));
-                    }
-                    // createConnection/connect fall through to generic NativeMethodCall
-                    // so they dispatch via NATIVE_MODULE_TABLE to the new
-                    // event-driven `js_net_socket_connect` in perry-stdlib (A1/A1.5).
-                    // The dedicated `Expr::NetCreateConnection` variant was never
-                    // lowered by the LLVM backend and remained as vestigial HIR;
-                    // the generic path gives us working codegen for free.
-                    _ => {} // Fall through to generic handling
+                if method_name == "createServer" {
+                    let (options, connection_listener) = match args.as_slice() {
+                        [Expr::Closure { .. }] => (None, args.first().cloned().map(Box::new)),
+                        _ => (
+                            args.first().cloned().map(Box::new),
+                            args.get(1).cloned().map(Box::new),
+                        ),
+                    };
+                    return Ok(Ok(Expr::NetCreateServer {
+                        options,
+                        connection_listener,
+                    }));
                 }
+                // createConnection/connect fall through to generic NativeMethodCall
+                // so they dispatch via NATIVE_MODULE_TABLE to the new
+                // event-driven `js_net_socket_connect` in perry-stdlib (A1/A1.5).
+                // The dedicated `Expr::NetCreateConnection` variant was never
+                // lowered by the LLVM backend and remained as vestigial HIR;
+                // the generic path gives us working codegen for free.
             }
 
             args = match imported_module_dispatch::try_imported_module_dispatch(

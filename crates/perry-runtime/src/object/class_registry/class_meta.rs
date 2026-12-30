@@ -360,10 +360,10 @@ pub(crate) fn text_decoder_bool_option(options: f64, name: &str) -> f64 {
     f64::from_bits(crate::value::JSValue::bool(crate::value::js_is_truthy(value_f64) != 0).bits())
 }
 
-pub(crate) const CLASS_ID_TEXT_ENCODER_STREAM: u32 = 0x7FFF_FF30;
-pub(crate) const CLASS_ID_TEXT_DECODER_STREAM: u32 = 0x7FFF_FF31;
-pub(crate) const CLASS_ID_COMPRESSION_STREAM: u32 = 0x7FFF_FF32;
-pub(crate) const CLASS_ID_DECOMPRESSION_STREAM: u32 = 0x7FFF_FF33;
+pub const CLASS_ID_TEXT_ENCODER_STREAM: u32 = 0x7FFF_FF30;
+pub const CLASS_ID_TEXT_DECODER_STREAM: u32 = 0x7FFF_FF31;
+pub const CLASS_ID_COMPRESSION_STREAM: u32 = 0x7FFF_FF32;
+pub const CLASS_ID_DECOMPRESSION_STREAM: u32 = 0x7FFF_FF33;
 
 pub(crate) unsafe fn text_encoding_stream_new_with_constructor(
     constructor: f64,

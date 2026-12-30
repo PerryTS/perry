@@ -62,9 +62,17 @@ fn external_require_value_uses_its_defining_module_filename() {
     ] {
         let source = "export const read = require;";
         let ast = perry_parser::parse_typescript(source, path).unwrap();
-        let (hir, _) =
-            crate::lower::lower_module_full(&ast, "pkg", path, 0, None, None, None, false, true)
-                .unwrap();
+        let (hir, _) = crate::lower::lower_module_full(
+            &ast,
+            "pkg",
+            path,
+            0,
+            crate::LowerOptions {
+                is_external_module: true,
+                ..crate::LowerOptions::default()
+            },
+        )
+        .unwrap();
         crate::ir::clear_current_module_source();
         let initializer = hir
             .init

@@ -853,10 +853,10 @@ fn rewrite_return_record_stmts(
         }
 
         match &mut stmts[index] {
-            Stmt::Let { init, .. } => {
-                if let Some(expr) = init {
-                    rewrite_return_record_expr(expr, record_id, field_locals);
-                }
+            Stmt::Let {
+                init: Some(expr), ..
+            } => {
+                rewrite_return_record_expr(expr, record_id, field_locals);
             }
             Stmt::Expr(expr) | Stmt::Throw(expr) | Stmt::Return(Some(expr), _) => {
                 rewrite_return_record_expr(expr, record_id, field_locals)

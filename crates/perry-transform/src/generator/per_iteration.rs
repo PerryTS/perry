@@ -470,16 +470,12 @@ fn expr_contains_suspend(expr: &Expr) -> bool {
 /// nested statement lists — `each_child_stmt_list` covers those).
 fn each_expr<F: FnMut(&Expr)>(stmt: &Stmt, f: &mut F) {
     match stmt {
-        Stmt::Let { init, .. } => {
-            if let Some(e) = init {
-                f(e);
-            }
+        Stmt::Let { init: Some(e), .. } => {
+            f(e);
         }
         Stmt::Expr(e) | Stmt::Throw(e) => f(e),
-        Stmt::Return(opt, _) => {
-            if let Some(e) = opt {
-                f(e);
-            }
+        Stmt::Return(Some(e), _) => {
+            f(e);
         }
         Stmt::If { condition, .. } => f(condition),
         Stmt::While { condition, .. } | Stmt::DoWhile { condition, .. } => f(condition),
@@ -838,16 +834,12 @@ fn rename_in_stmt(stmt: &mut Stmt, map: &HashMap<LocalId, LocalId>) {
 
 fn each_expr_mut<F: FnMut(&mut Expr)>(stmt: &mut Stmt, f: &mut F) {
     match stmt {
-        Stmt::Let { init, .. } => {
-            if let Some(e) = init {
-                f(e);
-            }
+        Stmt::Let { init: Some(e), .. } => {
+            f(e);
         }
         Stmt::Expr(e) | Stmt::Throw(e) => f(e),
-        Stmt::Return(opt, _) => {
-            if let Some(e) = opt {
-                f(e);
-            }
+        Stmt::Return(Some(e), _) => {
+            f(e);
         }
         Stmt::If { condition, .. } => f(condition),
         Stmt::While { condition, .. } | Stmt::DoWhile { condition, .. } => f(condition),

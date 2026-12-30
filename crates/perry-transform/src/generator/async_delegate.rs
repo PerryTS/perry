@@ -32,21 +32,14 @@ pub(crate) struct AsyncDelegation {
 pub(super) fn emit(
     inner: &Expr,
     byte_offset: u32,
-    states: &mut Vec<State>,
-    current: &mut Vec<Stmt>,
-    state_num: &mut u32,
-    state_id: LocalId,
-    next_local_id: &mut u32,
-    sent_id: LocalId,
-    catches: &mut Vec<CatchRoute>,
-    finallys: &mut Vec<FinallyRoute>,
+    m: &mut Linearizer<'_>,
 ) -> (LocalId, AsyncDelegation) {
-    let iter_id = alloc_local(next_local_id);
-    let next_id = alloc_local(next_local_id);
-    let kind_id = alloc_local(next_local_id);
-    let received_id = alloc_local(next_local_id);
-    let method_id = alloc_local(next_local_id);
-    let result_id = alloc_local(next_local_id);
+    let iter_id = alloc_local(m.next_local_id);
+    let next_id = alloc_local(m.next_local_id);
+    let kind_id = alloc_local(m.next_local_id);
+    let received_id = alloc_local(m.next_local_id);
+    let method_id = alloc_local(m.next_local_id);
+    let result_id = alloc_local(m.next_local_id);
 
     let get = |object: LocalId, property: &str| Expr::PropertyGet {
         byte_end: 0,
@@ -161,48 +154,41 @@ pub(super) fn emit(
             value: Some(Box::new(get(result_id, "value"))),
             delegate: false,
         }),
-        set(received_id, Expr::LocalGet(sent_id)),
+        set(received_id, Expr::LocalGet(m.sent_id)),
     ];
 
-    current.push(set(
+    m.current.push(set(
         iter_id,
         Expr::GetAsyncIterator(Box::new(inner.clone())),
     ));
-    current.push(set(next_id, get(iter_id, "next")));
-    current.push(set_kind(NEXT));
-    current.push(set(received_id, Expr::Undefined));
-    let first = states.len();
+    m.current.push(set(next_id, get(iter_id, "next")));
+    m.current.push(set_kind(NEXT));
+    m.current.push(set(received_id, Expr::Undefined));
+    let first = m.states.len();
     linearize_body(
         &[Stmt::While {
             condition: Expr::Bool(true),
             body: loop_body,
         }],
-        states,
-        current,
-        state_num,
-        state_id,
-        next_local_id,
-        sent_id,
-        catches,
-        finallys,
+        m,
     );
-    let resume_state = states[first..]
+    let resume_state = m.states[first..]
         .iter()
         .find_map(|state| match state.exit {
             StateExit::Yield { next_state, .. } => Some(next_state),
             _ => None,
         })
         .expect("the delegation loop yields");
-    let end_state = *state_num;
-    *state_num += 1;
-    states.push(State {
+    let end_state = m.state_num;
+    m.state_num += 1;
+    m.states.push(State {
         num: end_state,
-        body: std::mem::take(current),
-        exit: StateExit::Goto(*state_num),
+        body: std::mem::take(&mut m.current),
+        exit: StateExit::Goto(m.state_num),
     });
 
-    let value_id = alloc_local(next_local_id);
-    current.push(set(value_id, get(result_id, "value")));
+    let value_id = alloc_local(m.next_local_id);
+    m.current.push(set(value_id, get(result_id, "value")));
     let delegation = AsyncDelegation {
         resume_state,
         end_state,
@@ -260,15 +246,7 @@ impl AsyncDelegation {
     }
 
     /// Leave the generator from the end state with the value `return()` gave.
-    pub(super) fn finish_return(
-        &self,
-        states: &mut [State],
-        pending: &[lower::PendingCompletion],
-        done_id: LocalId,
-        state_id: LocalId,
-        finallys: &[FinallyRoute],
-        hoisted_ids: &std::collections::HashSet<LocalId>,
-    ) {
+    pub(super) fn finish_return(&self, states: &mut [State], handlers: &lower::Handlers<'_>) {
         let state = states
             .iter_mut()
             .find(|state| state.num == self.end_state)
@@ -278,11 +256,7 @@ impl AsyncDelegation {
             then_branch: lower::build_return_resume_stmts(
                 self.received_id,
                 self.end_state,
-                pending,
-                done_id,
-                state_id,
-                finallys,
-                hoisted_ids,
+                handlers,
                 self.byte_offset,
             ),
             else_branch: None,

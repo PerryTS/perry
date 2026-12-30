@@ -1042,6 +1042,8 @@ pub struct CompilationContext {
     /// [`Self::checks_stdlib_uses`].
     pub stdlib_uses:
         BTreeMap<PathBuf, std::collections::BTreeSet<perry_hir::stdlib_reach::StdlibUse>>,
+    /// The constant program texts of those modules that need no permission.
+    pub free_texts: std::collections::BTreeSet<String>,
     /// A module uses the global object as a value (`globalThis[k]`, `show(
     /// globalThis)`), which reaches every global by a run-time key. Like a
     /// dynamic-code site, this is reach the source never names:
@@ -1659,6 +1661,7 @@ impl CompilationContext {
             uses_get_builtin_module: false,
             possible_events_loads: Default::default(),
             stdlib_uses: Default::default(),
+            free_texts: Default::default(),
             global_object_escapes: false,
             reached_by_run_time_key: Default::default(),
             reaches_node_module_by_value: false,

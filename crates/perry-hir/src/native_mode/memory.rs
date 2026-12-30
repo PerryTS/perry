@@ -244,7 +244,7 @@ impl Body<'_> {
             (Some("thread"), [run, job]) => self.start_thread(run, job)?,
             (Some("addressOf"), [memory]) => self.address_of(memory)?,
             (Some("crc32c"), [crc, bytes, from, to]) => self.crc32c(crc, bytes, from, to)?,
-            (Some("fromAddress"), [ty, rest @ ..]) => self.from_address(ty, rest)?,
+            (Some("fromAddress"), [ty, rest @ ..]) => self.lower_from_address(ty, rest)?,
             (None, [value]) => match self.type_argument(callee) {
                 // Only numbers can be the elements of an array of numbers.
                 Some(ty) if matches!(array_of(ty), Some(Scalar::Numbers(_))) => {
@@ -286,7 +286,7 @@ impl Body<'_> {
         let from = long(self.keep(u32(from), &mut out).value);
         let to = long(self.keep(u32(to), &mut out).value);
         let count = long(length(array.clone()));
-        let double = |value: Value| Typed::int(value, Range::EXACT).to_double();
+        let double = |value: Value| Typed::int(value, Range::EXACT).into_double();
         let is_inside = number::compare(Compare::SLe, to.clone(), count.clone());
         let problem = Problem::Index(double(to.clone()), double(count));
         self.require(is_inside, problem, &mut out);
@@ -441,7 +441,7 @@ impl Body<'_> {
         Ok(Typed::big(address, Range::new(0, Range::I64.hi)))
     }
 
-    fn from_address(&mut self, ty: &Expr, args: &[Expr]) -> Result<Typed> {
+    fn lower_from_address(&mut self, ty: &Expr, args: &[Expr]) -> Result<Typed> {
         let Some(ty) = self.type_argument(ty) else {
             lower_bail!(
                 self.span(),
@@ -505,7 +505,7 @@ impl Body<'_> {
                 if is_wide && matches!(value.kind, Kind::Int(_)) {
                     allowed = allowed.meet(SAFE);
                 }
-                let problem = || Problem::Fits(value.clone().to_double(), ty);
+                let problem = || Problem::Fits(value.clone().into_double(), ty);
                 let literal = |limit: i128| match value.kind {
                     Kind::Big(_) => Typed::big_literal(limit),
                     _ => Typed::whole(limit),
@@ -550,7 +550,7 @@ impl Body<'_> {
                     false => Kind::Int(allowed),
                 };
                 Typed {
-                    value: value.as_kind(kind),
+                    value: value.into_kind(kind),
                     kind,
                 }
             }
@@ -588,7 +588,7 @@ impl Body<'_> {
         };
         match index.kind {
             Kind::Int(_) | Kind::Big(_) => Ok(index.to(Machine::I64)),
-            Kind::Float => Ok(index.as_kind(Kind::Int(Range::new(-1, number::EXACT)))),
+            Kind::Float => Ok(index.into_kind(Kind::Int(Range::new(-1, number::EXACT)))),
             kind => lower_bail!(self.span(), "a {} is not an index", self.name(kind)),
         }
     }
@@ -896,7 +896,7 @@ impl Body<'_> {
                     true => {
                         let offset = self.keep_wide(offset, &mut out);
                         let end = number::binary(Op::Add, offset.clone(), count.clone());
-                        let double = |value: Value| Typed::int(value, Range::EXACT).to_double();
+                        let double = |value: Value| Typed::int(value, Range::EXACT).into_double();
                         let problem = Problem::Index(double(end.clone()), double(room.clone()));
                         let fits = number::compare(Compare::SLe, end, room.clone());
                         self.require(fits, problem, &mut out);

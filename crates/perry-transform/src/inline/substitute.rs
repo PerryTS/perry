@@ -187,7 +187,7 @@ pub fn substitute_this(expr: &mut Expr, obj_id: LocalId) {
 }
 
 /// Substitute Expr::This with a LocalGet reference in statements
-pub fn substitute_this_in_stmts(stmts: &mut Vec<Stmt>, obj_id: LocalId) {
+pub fn substitute_this_in_stmts(stmts: &mut [Stmt], obj_id: LocalId) {
     for stmt in stmts.iter_mut() {
         match stmt {
             Stmt::Let {
@@ -267,7 +267,7 @@ pub fn collect_body_local_ids(stmts: &[Stmt]) -> Vec<LocalId> {
 }
 
 pub fn substitute_locals_in_stmts(
-    stmts: &mut Vec<Stmt>,
+    stmts: &mut [Stmt],
     param_map: &HashMap<LocalId, Expr>,
     next_local_id: &mut LocalId,
 ) {
@@ -276,7 +276,7 @@ pub fn substitute_locals_in_stmts(
 }
 
 fn substitute_locals_in_stmts_inner(
-    stmts: &mut Vec<Stmt>,
+    stmts: &mut [Stmt],
     param_map: &HashMap<LocalId, Expr>,
     next_local_id: &mut LocalId,
 ) {

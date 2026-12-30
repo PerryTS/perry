@@ -20,7 +20,10 @@ fn returned(module: &Module) -> &Expr {
     }
 }
 
-const ALIASES: [(&str, &str, fn(&Expr) -> bool); 3] = [
+/// The builtin, a use of its alias, and the check of the lowered use.
+type AliasCase = (&'static str, &'static str, fn(&Expr) -> bool);
+
+const ALIASES: [AliasCase; 3] = [
     ("globalThis.URL", "new alias(p)", |e| {
         matches!(e, Expr::UrlNew { .. })
     }),

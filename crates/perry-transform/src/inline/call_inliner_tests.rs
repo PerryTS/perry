@@ -36,15 +36,14 @@ fn inline_expr_skips_extremely_deep_closure_trees() {
 
             let hoisted = inline_calls_in_expr(
                 &mut expr,
-                &HashMap::new(),
-                &HashMap::new(),
-                &HashMap::new(),
+                InlineScope {
+                    func_candidates: &HashMap::new(),
+                    method_candidates: &HashMap::new(),
+                    census: &WriteCensus::unwritten(),
+                    preserve_loop_closures: false,
+                },
                 &mut exact_receiver_facts,
                 &mut next_local_id,
-                &WriteCensus::unwritten(),
-                None,
-                &HashMap::new(),
-                false,
             );
 
             assert!(hoisted.is_empty());
@@ -129,15 +128,14 @@ fn inline_in(expr: &mut Expr, candidates: &HashMap<FuncId, Function>) -> Vec<Stm
     let mut next_local_id = 1000;
     inline_calls_in_expr(
         expr,
-        candidates,
-        &HashMap::new(),
-        &HashMap::new(),
+        InlineScope {
+            func_candidates: candidates,
+            method_candidates: &HashMap::new(),
+            census: &WriteCensus::unwritten(),
+            preserve_loop_closures: false,
+        },
         &mut ExactReceiverFacts::new(),
         &mut next_local_id,
-        &WriteCensus::unwritten(),
-        None,
-        &HashMap::new(),
-        false,
     )
 }
 
@@ -238,22 +236,19 @@ fn inline_stmts_skips_extremely_deep_branching_stmt_trees() {
         .stack_size(32 * 1024 * 1024)
         .spawn(|| {
             let mut stmts = nested_if_else_chain(DEPTH);
-            let mut local_types = HashMap::new();
             let mut exact_receiver_facts = ExactReceiverFacts::new();
             let mut next_local_id = 1;
 
             inline_calls_in_stmts(
                 &mut stmts,
-                &HashMap::new(),
-                &HashMap::new(),
-                &HashMap::new(),
-                &mut local_types,
+                InlineScope {
+                    func_candidates: &HashMap::new(),
+                    method_candidates: &HashMap::new(),
+                    census: &WriteCensus::unwritten(),
+                    preserve_loop_closures: false,
+                },
                 &mut exact_receiver_facts,
                 &mut next_local_id,
-                &WriteCensus::unwritten(),
-                None,
-                &HashMap::new(),
-                false,
             );
 
             assert_eq!(stmts.len(), 1);

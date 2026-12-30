@@ -239,9 +239,7 @@ pub(super) fn lower_class_decl_stmt(
             decl_self_binding,
             &class.name,
             &captured_exprs,
-            &named_statics,
-            &computed_keys,
-            &computed_statics,
+            &[&named_statics, &computed_keys, &computed_statics],
             class_decl.class.span.lo.0,
         );
         let template_name = class.name.clone();

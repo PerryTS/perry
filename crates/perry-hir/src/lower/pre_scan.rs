@@ -61,11 +61,8 @@ pub(crate) fn pre_scan_mixin_functions(ast_module: &ast::Module, ctx: &mut Lower
             _ => return,
         };
         let mut e = return_arg;
-        loop {
-            match e {
-                ast::Expr::Paren(p) => e = &p.expr,
-                _ => break,
-            }
+        while let ast::Expr::Paren(p) = e {
+            e = &p.expr;
         }
         let class_expr = match e {
             ast::Expr::Class(ce) => ce,

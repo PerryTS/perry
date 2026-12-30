@@ -857,6 +857,24 @@ pub(super) fn enforce_capability_policy(ctx: &CompilationContext) -> Result<()> 
     Ok(())
 }
 
+/// What the runtime needs to judge a text that reaches `eval` or `Function`
+/// through a value, when `perry.permissions` limits a linked package.
+fn text_rule(ctx: &CompilationContext) -> Option<String> {
+    let host = ctx.host_package_name.as_deref();
+    let limited =
+        |path: &PathBuf| perry_hir::is_limited(&path.to_string_lossy(), &ctx.permissions, host);
+    if ctx.permissions.is_empty() || !ctx.native_modules.keys().any(limited) {
+        return None;
+    }
+    let texts = ctx.free_texts.iter().map(String::as_str);
+    Some(
+        texts
+            .filter(|text| !text.contains('\0'))
+            .collect::<Vec<_>>()
+            .join("\0"),
+    )
+}
+
 /// #502: compile-time URL/host egress allowlist. When the host
 /// has opted in via `perry.allowedHosts`, walk every HIR module
 /// and refuse any literal URL/host that doesn't match a pattern
@@ -1296,6 +1314,7 @@ pub(super) fn run_post_collect_preflight(
     }
 
     enforce_capability_policy(ctx)?;
+    ctx.app_metadata.text_rule = text_rule(ctx);
     enforce_egress_policy(ctx)?;
     enforce_lockdown_policy(ctx)?;
 

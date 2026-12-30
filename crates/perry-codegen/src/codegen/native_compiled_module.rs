@@ -285,7 +285,11 @@ mod tests {
     fn native_facts_and_class_image_share_one_token_through_real_partitioning() {
         let ast = perry_parser::parse_typescript("class A {}", "facts.ts").unwrap();
         let mut hir = perry_hir::lower_module_full(
-            &ast, "facts", "facts.ts", 41, None, None, None, false, false,
+            &ast,
+            "facts",
+            "facts.ts",
+            41,
+            perry_hir::LowerOptions::default(),
         )
         .unwrap()
         .0;
@@ -326,7 +330,11 @@ mod tests {
         )
         .unwrap();
         let hir = perry_hir::lower_module_full(
-            &ast, "facts", "facts.ts", 41, None, None, None, false, false,
+            &ast,
+            "facts",
+            "facts.ts",
+            41,
+            perry_hir::LowerOptions::default(),
         )
         .unwrap()
         .0;

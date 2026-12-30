@@ -350,6 +350,32 @@ pub(crate) fn is_bound(env: f64, name: &str) -> bool {
     }
 }
 
+/// Does `name` mean the property of `global`, bound by no scope of the text?
+pub(crate) fn is_global(env: f64, name: &str, global: f64) -> bool {
+    let global_idx = root_push(global);
+    let cur_idx = root_push(env);
+    let found = loop {
+        if env_has_own(root_get(cur_idx), name) {
+            break false;
+        }
+        if let Some(bindings) = env_object_bindings(root_get(cur_idx)) {
+            let same = bindings.to_bits() == root_get(global_idx).to_bits();
+            if same && !is_with_env(root_get(cur_idx)) {
+                break true;
+            }
+            if object_env_has_binding(root_get(cur_idx), bindings, name) {
+                break false;
+            }
+        }
+        match env_parent(root_get(cur_idx)) {
+            Some(parent) => root_set(cur_idx, parent),
+            None => break true,
+        }
+    };
+    roots_truncate(global_idx);
+    found
+}
+
 /// Assign `name = value`: writes the nearest binding scope, or — sloppy-mode
 /// semantics, which `new Function` bodies get in Node and which find-my-way's
 /// generated matcher relies on (`value = derivedConstraints.version` with

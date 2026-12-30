@@ -261,29 +261,17 @@ fn async_generator_header_yield_awaits_its_operand() {
             condition: comma_yield(1.0),
             body: vec![],
         }];
-        let mut states = Vec::new();
-        let mut current = Vec::new();
-        let mut state_num = 0;
         let mut next_id = 100;
-        let mut catches = Vec::new();
-        let mut finallys = Vec::new();
-        linearize_body(
-            &body,
-            &mut states,
-            &mut current,
-            &mut state_num,
-            90,
-            &mut next_id,
-            91,
-            &mut catches,
-            &mut finallys,
-        );
+        let mut m = Linearizer::new(90, 91, &mut next_id);
+        linearize_body(&body, &mut m);
         super::linearize::set_linearize_async_generator(false);
-        let await_state = states
+        let await_state = m
+            .states
             .iter()
             .find(|s| matches!(s.exit, StateExit::Await { .. }))
             .map(|s| s.num);
-        let yield_state = states
+        let yield_state = m
+            .states
             .iter()
             .find(|s| matches!(s.exit, StateExit::Yield { .. }))
             .map(|s| s.num)
@@ -312,31 +300,18 @@ fn async_generator_yield_star_pulls_are_await_states() {
         value: Some(Box::new(Expr::GlobalGet(0))),
         delegate: true,
     })];
-    let mut states = Vec::new();
-    let mut current = Vec::new();
-    let mut state_num = 0;
     let mut next_id = 100;
-    let mut catches = Vec::new();
-    let mut finallys = Vec::new();
-    linearize_body(
-        &body,
-        &mut states,
-        &mut current,
-        &mut state_num,
-        90,
-        &mut next_id,
-        91,
-        &mut catches,
-        &mut finallys,
-    );
+    let mut m = Linearizer::new(90, 91, &mut next_id);
+    linearize_body(&body, &mut m);
     super::linearize::set_linearize_async_generator(false);
-    let awaits = states
+    let awaits = m
+        .states
         .iter()
         .filter(|s| matches!(s.exit, StateExit::Await { .. }))
         .count();
     assert_eq!(awaits, 1, "one state awaits every inner result");
-    let inline = format!("{:?}", states.iter().map(|s| &s.body).collect::<Vec<_>>())
-        + &format!("{current:?}");
+    let inline = format!("{:?}", m.states.iter().map(|s| &s.body).collect::<Vec<_>>())
+        + &format!("{:?}", m.current);
     assert!(
         !inline.contains("Await("),
         "no delegated pull may remain an inline await"
@@ -422,22 +397,11 @@ fn a_finally_with_an_enclosing_handler_is_linearized() {
             delegate: false,
         });
         let inner = guarded(vec![suspend], forof);
-        let (mut states, mut current) = (Vec::new(), Vec::new());
-        let (mut state_num, mut next_id) = (0, 100);
-        let (mut catches, mut finallys) = (Vec::new(), Vec::new());
-        linearize_body(
-            &[guarded(vec![inner], None)],
-            &mut states,
-            &mut current,
-            &mut state_num,
-            90,
-            &mut next_id,
-            91,
-            &mut catches,
-            &mut finallys,
-        );
+        let mut next_id = 100;
+        let mut m = Linearizer::new(90, 91, &mut next_id);
+        linearize_body(&[guarded(vec![inner], None)], &mut m);
         super::linearize::set_linearize_plain_async(false);
-        finallys.iter().map(|f| f.linearized).collect::<Vec<_>>()
+        m.finallys.iter().map(|f| f.linearized).collect::<Vec<_>>()
     };
     // Innermost first.
     assert_eq!(linearized(false, None), [true, false]);
@@ -464,24 +428,16 @@ fn a_nested_suspending_finally_has_its_own_record() {
         finally: Some(finally),
         forof_completion: None,
     };
-    let (mut states, mut current) = (Vec::new(), Vec::new());
-    let (mut state_num, mut next_id) = (0, 100);
-    let (mut catches, mut finallys) = (Vec::new(), Vec::new());
+    let mut next_id = 100;
+    let mut m = Linearizer::new(90, 91, &mut next_id);
     linearize_body(
         &[
             guarded(vec![guarded(vec![suspend()])]),
             guarded(vec![suspend()]),
         ],
-        &mut states,
-        &mut current,
-        &mut state_num,
-        90,
-        &mut next_id,
-        91,
-        &mut catches,
-        &mut finallys,
+        &mut m,
     );
     // Innermost first.
-    let depths: Vec<_> = finallys.iter().map(|f| f.depth).collect();
+    let depths: Vec<_> = m.finallys.iter().map(|f| f.depth).collect();
     assert_eq!(depths, [1, 0, 0]);
 }
