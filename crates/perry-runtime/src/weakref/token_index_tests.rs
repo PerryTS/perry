@@ -92,6 +92,13 @@ fn a_token_keeps_all_its_records_across_moves_and_rebuilds() {
     assert!(!has_index(registry.get_nanbox_f64()), "too small for one");
 }
 
+/// Overwrites what returned frames left below this one: the scan reads stack
+/// words, and a frame that reuses the space without writing it would show them.
+#[inline(never)]
+fn erase_dead_stack() {
+    std::hint::black_box(&mut [0u64; 4096]);
+}
+
 #[test]
 fn a_dead_token_leaves_the_index() {
     crate::pheap::scan::test_force_scan();
@@ -99,20 +106,26 @@ fn a_dead_token_leaves_the_index() {
     let registry = scope.root_nanbox_f64(registry());
     let targets: crate::gc::RootedSlice<'_> =
         (0..100).map(|_| scope.root_nanbox_f64(object())).collect();
-    for target in &targets {
-        js_finreg_register(
-            registry.get_nanbox_f64(),
-            target.get_nanbox_f64(),
-            1.0,
-            object(),
-        );
+    // The tokens are born, used and forgotten in a frame that has returned.
+    #[inline(never)]
+    fn register(registry: &crate::gc::RuntimeHandle<'_>, targets: &crate::gc::RootedSlice<'_>) {
+        for target in targets {
+            js_finreg_register(
+                registry.get_nanbox_f64(),
+                target.get_nanbox_f64(),
+                1.0,
+                object(),
+            );
+        }
+        js_finreg_unregister(registry.get_nanbox_f64(), object());
     }
-    js_finreg_unregister(registry.get_nanbox_f64(), object());
+    register(&registry, &targets);
     let entries = || {
         let index = index_of(object_ptr(registry.get_nanbox_f64()));
         test_support::weak_occupied_entries(js_array_get_f64(index, MAP))
     };
     assert_eq!(entries(), 100);
+    erase_dead_stack();
     crate::gc::js_gc_collect();
     assert_eq!(entries(), 0);
     assert_eq!(cells(registry.get_nanbox_f64()), 100, "the targets live on");

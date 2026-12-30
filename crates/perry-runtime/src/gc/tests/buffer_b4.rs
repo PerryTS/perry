@@ -691,7 +691,8 @@ fn persistent_symbols_have_a_leaf_header_at_p_minus_eight() {
 /// A receiver, source or callback of these entries is a word of the running
 /// frame, handle or not: what keeps it is the stack scan, and that is what the
 /// fault takes away (a `PHEAP_SABOTAGE` word).
-const NO_STACK_SCAN: &str = "nostack";
+/// The registers too: which of them still names a source is the compiler's choice.
+const NO_STACK_SCAN: &str = "nostack,noregs";
 
 #[test]
 fn each_compatible_b4_sabotage_turns_its_witness_red() {
