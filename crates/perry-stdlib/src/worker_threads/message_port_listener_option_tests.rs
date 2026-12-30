@@ -20,9 +20,16 @@ extern "C" fn once(
     _closure: *const perry_runtime::closure::ClosureHeader,
     _this: perry_runtime::closure::JsThis,
 ) -> f64 {
+    // The first call reads it for the "message" listener, which is not added
+    // yet; that listener has started the port when the "close" call reads it.
+    let message_listener = CALLS.get() > 0;
     CALLS.set(CALLS.get() + 1);
     perry_runtime::gc::js_gc_collect();
-    assert!(!message_port::port_is_refed(PORT.get()));
+    assert_eq!(
+        message_port::port_is_refed(PORT.get()),
+        message_listener,
+        "the listener is added after its options are read"
+    );
     f64::from_bits(JSValue::bool(true).bits())
 }
 
