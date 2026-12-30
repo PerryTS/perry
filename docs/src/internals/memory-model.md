@@ -74,6 +74,18 @@ string. `value/string_word.rs` says which form a word has, and `string/growing.r
 buffer has an eighth more room than the text (up to a quarter below 1 KiB). A reader that closes a
 buffer before the next append makes the string wait for thirty more.
 
+A program that takes a text apart from the front (`s = s.slice(n)`, also with `substring` or
+`substr`) gets the form as well. The first 63 rests in a row are copies; the next one is a cell that
+starts inside the buffer of the string before it. `trimStart` on a flat string copies and counts. A
+rest under 4 KiB is a copy, and so is one shorter than half of the buffer. So a string keeps at most
+about twice its own bytes alive, and all copies of a text together stay below a small multiple of it.
+
+A cell of this kind ends where its buffer ends, so `indexOf`, `startsWith`, `charAt` and the like
+read it in place. Emitted code reads a character of a flat string without a call, but not one of a
+cell. A cell that is read by index more often than once for each 64 bytes therefore gives a flat rest,
+which starts to count again. A reader that needs a header, such as a regular expression, copies the
+rest.
+
 A program that links a native library or can load a plugin never uses the form
 (`js_growing_strings_off`), because a library built with an older `perry-ffi` does not know it.
 

@@ -78,12 +78,33 @@ pub(super) fn count_work(_n: usize) {
 /// heap string `copy_utf16_range` builds. Only the boxed (`f64`) builtin entries
 /// use this: the `*mut StringHeader` entries always hand back a heap string.
 pub(super) fn copy_utf16_range_value(s: *const StringHeader, start: u32, end: u32) -> f64 {
+    range_value(s, start, end, None)
+}
+
+/// Units `start..end` of a growing string, a nonempty range within its length.
+pub(super) fn growing_range_value(value: f64, start: u32, end: u32) -> f64 {
+    let bits = value.to_bits();
+    if start == 0 && end == super::growing::utf16_len(bits) {
+        return value;
+    }
+    let read_by_units = super::growing::read::mostly_by_units(bits);
+    let (s, skip) = super::growing::lend_from(bits);
+    if read_by_units && end - start > crate::value::SHORT_STRING_MAX_LEN as u32 {
+        return crate::value::js_nanbox_string(copy_utf16_range(s, skip + start, skip + end) as i64);
+    }
+    range_value(s, skip + start, skip + end, Some(skip))
+}
+
+#[inline(always)]
+fn range_value(s: *const StringHeader, start: u32, end: u32, cell_skip: Option<u32>) -> f64 {
     let len = (end - start) as usize;
     if len <= crate::value::SHORT_STRING_MAX_LEN && is_ascii_string(s) {
         let bytes = unsafe { slice::from_raw_parts(string_data(s).add(start as usize), len) };
         return f64::from_bits(crate::value::JSValue::short_string_unchecked(bytes).bits());
     }
-    if let Some(rest) = super::growing::switched_suffix(s, start, end) {
+    if end == unsafe { (*s).utf16_len }
+        && let Some(rest) = super::growing::rest(s, start, cell_skip)
+    {
         return rest;
     }
     super::growing::switched(crate::value::js_nanbox_string(

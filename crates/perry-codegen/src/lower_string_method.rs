@@ -216,11 +216,17 @@ fn certified_string_proof(ctx: &FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Opti
         return None;
     }
     debug_assert!(ctx.wpfacts.native_member_calls.contains(byte_offset));
-    Some(if matches!(property.as_str(), "charAt" | "charCodeAt") {
-        StringProof::CertifiedEntry
-    } else {
-        StringProof::Proven
-    })
+    // The entries of these read a growing string where it is.
+    Some(
+        if matches!(
+            property.as_str(),
+            "charAt" | "charCodeAt" | "indexOf" | "trim"
+        ) {
+            StringProof::CertifiedEntry
+        } else {
+            StringProof::Proven
+        },
+    )
 }
 
 fn lower_string_method_with_proof(
