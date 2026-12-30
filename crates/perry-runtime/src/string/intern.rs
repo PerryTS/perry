@@ -1520,6 +1520,9 @@ pub unsafe extern "C" fn js_string_register_property_atom(key: *const StringHead
 
 /// Dynamic names are weak metadata. Host program names keep their canonical
 /// address alive for aliases in the agent's immutable layout probes.
+// Never inlined: the scanner table knows a scanner by its address, and a body this
+// small would get one copy, with its own address, in every codegen unit.
+#[inline(never)]
 pub(crate) fn scan_property_atoms(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     #[cfg(feature = "external-gc")]
     if crate::gc::host_active() {
