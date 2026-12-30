@@ -1305,6 +1305,9 @@ pub(crate) fn typed_array_own_set_descriptor(
 /// `Some(primitive)` when a patched method produced a non-object; `None` when
 /// no own patch applies (caller falls back to its default coercion).
 pub(crate) unsafe fn typed_array_own_to_primitive_number(owner: usize, value: f64) -> Option<f64> {
+    // `valueOf` can drop the last reference to the array `toString` is read from.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
     let mut non_primitive_calls = 0u8;
     for name in ["valueOf", "toString"] {
         let Some(m) = typed_array_get_property_value_by_name(owner, name) else {
@@ -1316,7 +1319,7 @@ pub(crate) unsafe fn typed_array_own_to_primitive_number(owner: usize, value: f6
         {
             continue;
         }
-        let bound = crate::closure::clone_closure_rebind_this(mbits, value);
+        let bound = crate::closure::clone_closure_rebind_this(mbits, value.get_nanbox_f64());
         let r = crate::closure::js_native_call_value(
             f64::from_bits(bound),
             crate::closure::plain_call_receiver(),
