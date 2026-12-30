@@ -1463,8 +1463,9 @@ pub fn thread_exit() {
     h.mode = Mode::Idle;
     h.judge = false;
     (h.sweep_plain, h.sweep_hooks) = (Vec::new(), Vec::new());
-    h.names_unjudged = false;
-    crate::string::forget_name_judging();
+    if std::mem::take(&mut h.names_unjudged) {
+        crate::string::forget_name_judging();
+    }
     cmark::thread_exit(h);
     h.pool_hint = 0;
     (h.run_starts, h.freed_from) = (Vec::new(), 0);

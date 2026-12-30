@@ -293,8 +293,10 @@ pub fn pending() -> bool {
 /// (what they own is given back by that walk).
 pub fn forget_pending() {
     let h = heap();
-    h.names_unjudged = false;
-    crate::string::forget_name_judging();
+    // A thread that never used the name table must not create it in order to end.
+    if std::mem::take(&mut h.names_unjudged) {
+        crate::string::forget_name_judging();
+    }
     h.sweep_hooks.append(&mut h.sweep_plain);
     for base in std::mem::take(&mut h.sweep_hooks) {
         if h.regions.binary_search_by_key(&base, |s| s.base).is_ok() {
