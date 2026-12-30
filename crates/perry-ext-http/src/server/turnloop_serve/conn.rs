@@ -912,14 +912,14 @@ fn takes_over(c: &Conn, building: &Building) -> bool {
 
 /// The decoder's own limits count every byte of a line or a head, so they
 /// leave room for what [`counted_bytes`] does not count. They end a head that
-/// grows past `max_header_size` before it is whole. The line limit also holds
-/// for the size line of a chunk, which a small `max_header_size` does not limit.
+/// grows past `max_header_size` before it is whole. A small `max_header_size`
+/// lowers neither: the blanks ahead of a value do not count, and the line limit
+/// also holds for the size line of a chunk.
 fn request_decoder(max_header_size: usize) -> http1::Decoder {
+    let counted = max_header_size.max(limits::MAX_HEADER_SIZE);
     let limits = http1::Limits {
-        head_bytes: max_header_size.saturating_add(16 * 1024),
-        line_bytes: max_header_size
-            .max(limits::MAX_HEADER_SIZE)
-            .saturating_add(64),
+        head_bytes: counted.saturating_add(16 * 1024),
+        line_bytes: counted.saturating_add(64),
         ..Default::default()
     };
     http1::Decoder::new(http1::Mode::Request, limits)

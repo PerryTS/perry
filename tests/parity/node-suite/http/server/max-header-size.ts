@@ -67,6 +67,8 @@ await run("default", {}, {
 });
 await run("small", { maxHeaderSize: 1000 }, {
   ...limits(1000),
+  // The blanks ahead of a value do not count.
+  "blanks ahead of the values": `GET / HTTP/1.1\r\nHost: x\r\n${Array.from({ length: 8 }, (_, i) => `X-${i}:${" ".repeat(2500)}a\r\n`).join("")}\r\n`,
   // The extension of a chunk is no part of the head.
   "long chunk extension": `POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n3;e=${"e".repeat(2000)}\r\nabc\r\n0\r\n\r\n`,
 });

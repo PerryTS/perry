@@ -76,6 +76,10 @@ Fastify:
 **Servers**
 
 - `createServer` takes the option `ServerResponse`, but not `IncomingMessage`.
+- `maxHeaderSize` counts the same bytes as in Node.js: the request target and the names and values of
+  the fields, 16 KiB by default, as the server has it when a connection starts. A request also takes at
+  most 128 fields, 16 KiB of bytes that do not count, such as blanks, and 64 of those in one line. An
+  `http2` server with `allowHTTP1` always uses the default.
 - `tls` and `http2` servers do not take `ipv6Only`, and cannot listen on a file descriptor or on the
   handle of another server.
 - `http2`: an `'error'` of a session that nobody listens to does not end the program, and
