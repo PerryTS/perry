@@ -340,7 +340,7 @@
     "claim": "A lexical name collision, not a reader. This SEEN is the agent_state test module's Mutex<Vec<String>>, read through take_seen() and polled by signal_once_ready(), never named by an assert. The asserted SEEN is the per_test_global! AtomicU64 inside ffi_retire_hooks_share_the_existing_once_per_agent_cleanup_list in agent.rs, a different item. Under panic-abort-tests (.cargo/config.toml) each test runs in its own process. Re-audited 2026-12-29 against #18828: tests.rs changed only for the tests on Windows; the asserted static and its readers are unchanged.",
     "source_sha256": {
       "crates/perry-runtime/src/agent_state/tests.rs": "3b4e7a058a0d07f6e1d2db34870b1679eb68881f3faf04c7c9dfd41605a3d781",
-      "crates/perry-runtime/src/agent.rs": "1490e3d2a8f37f48cf00bbf1d4aa0a00c32256c065e592be9305b7cff80d7c1b"
+      "crates/perry-runtime/src/agent.rs": "c16baa3e7fa18ffebcc91929f749d6262487c0f3db0f1ebcb45d92d952fa554e"
     }
   },
   "crates/perry-runtime/src/buffer/wasm_memory.rs::RELEASES": {

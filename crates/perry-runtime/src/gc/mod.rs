@@ -1105,8 +1105,22 @@ pub unsafe extern "C" fn js_gc_init_with_layouts(
 /// every exit callback (`codegen/entry.rs`), which is the one point in a
 /// compiled program where "what did this run actually exercise" is answerable.
 /// See `emit_schedule_liveness_verdict`.
+///
+/// Generated code calls it at the natural end of the program, where the thread
+/// goes on to its destructors: the foreign native releases it owes run here,
+/// while its state is whole. The exits that end the process at once call
+/// [`release_collection_side_allocations`] and run none.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_gc_release_current_thread_collection_side_allocations() {
+    release_collection_side_allocations();
+    if !crate::event_pump::host_keeps_thread_after_main() {
+        crate::native_handle::release_thread_handles();
+    }
+}
+
+/// The part of [`js_gc_release_current_thread_collection_side_allocations`]
+/// every exit path shares.
+pub(crate) fn release_collection_side_allocations() {
     crate::pheap::report_at_exit();
 
     // A UI host that runs `main()` on its UI thread and keeps dispatching

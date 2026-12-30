@@ -323,7 +323,8 @@ fn l8_worker_discards_queued_items_before_finalization_without_dispatch() {
             queue.clear();
         }
         assert_eq!(CALLS.load(Ordering::SeqCst), 0);
-        // TLS heap teardown finalizes even though the queue's ref pin remains.
+        // The thread's end point finalizes even though the queue's ref pin remains.
+        crate::native_handle::release_thread_handles();
         dispatches
     })
     .join()

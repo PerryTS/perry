@@ -382,7 +382,8 @@ fn t6_t11_finalization_callbacks_stay_out_of_js() {
         unsafe {
             np::payload_mut::<Probe>(value, &FAMILY).unwrap().link = Some(link);
         }
-        // Leave the payload open: the worker's malloc TLS destructor owns cleanup.
+        // Leave the payload open: the thread's end point owns cleanup.
+        crate::native_handle::release_thread_handles();
     })
     .join()
     .unwrap();
