@@ -104,8 +104,8 @@ pub extern "C" fn js_tls_process_pending() -> i32 {
                     notify(id, &"error".into(), &[build_error_object(&msg)]);
                 }
                 PendingTlsEvent::SocketError(id, failure) => flow::on_error(id, &failure),
-                PendingTlsEvent::ServerAsksName(server_id, socket_id, name) => {
-                    callbacks::ask_name(server_id, socket_id, &name);
+                PendingTlsEvent::ServerAsks(server_id, socket_id, question) => {
+                    callbacks::ask(server_id, socket_id, question);
                 }
                 PendingTlsEvent::ServerTlsClientError(server_id, socket_id, msg, code) => {
                     let err = flow::refusal(socket_id)

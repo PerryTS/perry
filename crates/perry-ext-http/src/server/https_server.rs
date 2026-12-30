@@ -125,15 +125,15 @@ fn undefined() -> f64 {
     f64::from_bits(JsValue::UNDEFINED.bits())
 }
 
-unsafe fn is_truthy(value: f64) -> bool {
+pub(super) unsafe fn is_truthy(value: f64) -> bool {
     unsafe extern "C" {
         fn js_is_truthy(value: f64) -> i32;
     }
     unsafe { js_is_truthy(value) != 0 }
 }
 
-/// The second value is the `SNICallback`, not rooted.
-pub(super) fn configure(options: f64, set: impl Fn(&str, f64)) -> (HttpsTls, f64) {
+/// The second value is the `SNICallback` and the `ALPNCallback`, not rooted.
+pub(super) fn configure(options: f64, set: impl Fn(&str, f64)) -> (HttpsTls, [f64; 2]) {
     let scope = TransientRootScope::enter();
     // SAFETY: the copy is rooted at once, and lives as long as `get`.
     let options = scope.root_nanbox(unsafe { own_options(options) });
@@ -148,8 +148,8 @@ pub(super) fn configure(options: f64, set: impl Fn(&str, f64)) -> (HttpsTls, f64
     // SAFETY: it is a live value.
     let given = unsafe { is_truthy(protocols.get()) }
         .then(|| unsafe { perry_ext_net::parse_alpn(protocols.get()) });
-    let has_callback =
-        crate::client_outgoing::callback_from_bits(callback.get().to_bits() as i64) != 0;
+    // SAFETY: it is a live value.
+    let has_callback = unsafe { perry_ext_net::is_function(callback.get()) };
     if has_callback && given.is_some() {
         perry_ffi::throw_with_code(
             "The ALPNCallback and ALPNProtocols TLS options are mutually exclusive",
@@ -179,7 +179,7 @@ pub(super) fn configure(options: f64, set: impl Fn(&str, f64)) -> (HttpsTls, f64
         certificate_cn: perry_ext_net::certificate_common_name(&config.certificate()),
         config,
     };
-    (tls, sni_callback.get())
+    (tls, [sni_callback.get(), callback.get()])
 }
 
 /// The wire format, which `server.ALPNProtocols` shows.
@@ -215,7 +215,7 @@ pub(super) unsafe extern "C" fn handshake(
     let on_secure = perry_ffi::alloc_closure(perry_ffi::js_function_info!(secure, 0), 0);
     net::once(socket.get(), "secure", object::value(on_secure as i64));
     if config.asks() {
-        net::set_sni_callback(socket.get(), object::sni_callback(server.get()));
+        net::set_server_callbacks(socket.get(), object::tls_callbacks(server.get()));
         // A callback can destroy its socket, which tells no `'error'`.
         let on_close =
             perry_ffi::alloc_closure(perry_ffi::js_function_info!(handshake_closed, 1), 0);
@@ -240,7 +240,8 @@ unsafe extern "C" fn handshake_closed(
     this: JsThis,
     had_error: f64,
 ) -> f64 {
-    if had_error.to_bits() == JsValue::TRUE.bits() {
+    let is_told = had_error.to_bits() == JsValue::TRUE.bits();
+    if is_told || !net::handshake_failed(net::state(this.as_f64())) {
         return undefined();
     }
     let scope = TransientRootScope::enter();

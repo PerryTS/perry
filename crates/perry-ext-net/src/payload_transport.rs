@@ -137,7 +137,7 @@ pub(crate) struct TlsLayer {
     /// When a server gives up on a client that is still handshaking. Its own
     /// clock: neither a received byte nor `socket.setTimeout` moves it.
     pub handshake_deadline: Option<std::time::Instant>,
-    /// Holds what the client sends until the server's `SNICallback` answered.
+    /// Holds what the client sends until the server's callbacks answered.
     pub asking: Option<Box<crate::Asking>>,
 }
 /// The session operations the socket's TLS layer drives. Only the TLS install
@@ -155,7 +155,9 @@ pub(crate) trait TlsSessionOps {
     fn take_plaintext(&mut self) -> Vec<u8>;
     fn failure(&self) -> Option<&str>;
     /// The server's side of the connection.
-    fn accepted(&self) -> Option<&crate::Accepted>;
+    fn accepted(&self) -> Option<&std::sync::Arc<crate::Accepted>>;
+    /// The callbacks of the server answered: the handshake can begin.
+    fn start(&mut self) -> Result<(), String>;
     fn export_keying_material(
         &self,
         length: usize,

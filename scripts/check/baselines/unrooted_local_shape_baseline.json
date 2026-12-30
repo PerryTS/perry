@@ -11,11 +11,10 @@
     "crates/perry-stdlib/src/streams/pipe.rs": 3,
     "crates/perry-stdlib/src/streams/strategy.rs": 9,
     "crates/perry-stdlib/src/string_decoder.rs": 3,
-    "crates/perry-stdlib/src/tls.rs": 4,
     "crates/perry-stdlib/src/worker_threads.rs": 8,
     "crates/perry-stdlib/src/worker_threads/direct_message.rs": 2,
     "crates/perry-stdlib/src/worker_threads/worker_surface.rs": 1
   },
   "schema_version": 3,
-  "total": 49
+  "total": 45
 }
