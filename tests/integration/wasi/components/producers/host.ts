@@ -150,6 +150,10 @@ async function unobservedWrite(component: any, item: any): Promise<{ reader: any
   const pair = await component.asyncTypes()[0].create<any>();
   if (pair.kind !== "stream") throw new Error("wrong resource stream");
   pair.writer.write([item]);
+  // The writer may be collected from here on. A write that has not begun leaves
+  // `item` with the caller, whose frame still holds it. A synchronous call drains
+  // the driver queue in order, so the component owns it before the writer can go.
+  component.exports["test:producer/data"].drops();
   return { reader: pair.value };
 }
 async function resourceStreamGc(): Promise<void> {
@@ -175,10 +179,30 @@ async function resourceStreamGc(): Promise<void> {
   check((await next.read()).done && data.drops() === 2, "component stays reusable after writer GC");
   component.dispose();
 }
+// The other side of that rule: a write closed before it began took nothing.
+async function closedBeforeWrite(): Promise<void> {
+  const component = loadResourceStream(readFileSync(process.argv[4]), {});
+  const data = component.exports["test:producer/data"];
+  const chunk = await (await data.make()).read(1);
+  if (chunk.done) throw new Error("empty source");
+  const item = chunk.value[0];
+  const pair = await component.asyncTypes()[0].create<any>();
+  if (pair.kind !== "stream") throw new Error("wrong resource stream");
+  let refused = false;
+  const writing = pair.writer.write([item]).catch(() => { refused = true; });
+  pair.writer.dispose();
+  await writing;
+  check(refused && data.drops() === 0, "a write closed before it began leaves its payload with the caller");
+  item.dispose();
+  check(data.drops() === 1, "the caller disposes the payload of a write that never began");
+  check((await pair.value.read()).done, "closing the writer ends the stream");
+  component.dispose();
+}
 async function main(): Promise<void> {
   await scalarCases();
   await resources();
   await resourceStreamGc();
+  await closedBeforeWrite();
   console.log("PASS component producers: factories, ownership, partial writes, cancellation, GC");
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
