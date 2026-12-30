@@ -428,15 +428,11 @@ pub fn check_array_escapes_in_stmts(
     for s in stmts {
         match s {
             Stmt::Expr(e) | Stmt::Throw(e) => check_array_escapes_in_expr(e, candidates, escaped),
-            Stmt::Return(opt, _) => {
-                if let Some(e) = opt {
-                    check_array_escapes_in_expr(e, candidates, escaped);
-                }
+            Stmt::Return(Some(e), _) => {
+                check_array_escapes_in_expr(e, candidates, escaped);
             }
-            Stmt::Let { init, .. } => {
-                if let Some(e) = init {
-                    check_array_escapes_in_expr(e, candidates, escaped);
-                }
+            Stmt::Let { init: Some(e), .. } => {
+                check_array_escapes_in_expr(e, candidates, escaped);
             }
             Stmt::If {
                 condition,

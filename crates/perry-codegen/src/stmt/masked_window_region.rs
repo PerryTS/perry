@@ -39,6 +39,7 @@
 //! so a GC triggered by an allocating scalar op (string concat) cannot leave
 //! a stale pointer behind.
 
+use crate::collectors::i32_locals::StrictI32Facts;
 use anyhow::Result;
 use perry_hir::{Expr, Stmt};
 
@@ -271,17 +272,19 @@ fn region_i32_bounded_write_locals(stmts: &[Stmt]) -> std::collections::HashSet<
                 written.insert(*id);
                 let strict = crate::collectors::is_strictly_i32_bounded_expr(
                     value,
-                    &empty,
-                    &empty,
-                    &empty,
-                    &empty,
-                    &empty_views,
-                    // #7700: this region walker deliberately consults none of
-                    // the function-wide oracles (see the doc comment), so it
-                    // has no numeric-local evidence either — a `u8[k]` write
-                    // source keyed on a bare local drops out, exactly like the
-                    // copy-shaped writes it already drops.
-                    &empty,
+                    StrictI32Facts {
+                        known_i32_ranged_locals: &empty,
+                        flat_const_ids: &empty,
+                        flat_row_alias_ids: &empty,
+                        clamp_fn_ids: &empty,
+                        int_ta_views: &empty_views,
+                        // #7700: this region walker deliberately consults none of
+                        // the function-wide oracles (see the doc comment), so it
+                        // has no numeric-local evidence either — a `u8[k]` write
+                        // source keyed on a bare local drops out, exactly like the
+                        // copy-shaped writes it already drops.
+                        numeric_locals: &empty,
+                    },
                     &mut |_| {},
                 );
                 if !strict {
@@ -705,6 +708,14 @@ pub(super) fn try_match_masked_window_region(
     })
 }
 
+/// Which copy of the region is lowered.
+#[derive(Clone, Copy)]
+pub(crate) struct RegionCopy {
+    pub(crate) scope_id: u32,
+    pub(crate) privatize: bool,
+    pub(crate) enable_i32: bool,
+}
+
 /// Lower one copy of the region, mirroring `lower_stmts_inner`'s per-statement
 /// bookkeeping (shadow-slot clears at the original statement indices). Fast
 /// copies pass the region's flow-ordered type `refinements`; each lands
@@ -718,9 +729,11 @@ fn lower_region_copy(
     base_idx: usize,
     emit_shadow_clears: bool,
     refinements: &[RegionRefinement],
-    scope_id: u32,
-    privatize: bool,
-    enable_i32: bool,
+    RegionCopy {
+        scope_id,
+        privatize,
+        enable_i32,
+    }: RegionCopy,
 ) -> Result<()> {
     // Locals refined to Number and never un-refined for the rest of the
     // region. When `privatize` holds (no enclosing `try` — an exception
@@ -757,12 +770,12 @@ fn lower_region_copy(
                 break 'stmts;
             }
         }
-        for r in 0..refinements.len() {
-            if refinements[r].stmt_offset != offset {
+        for refinement in refinements {
+            if refinement.stmt_offset != offset {
                 continue;
             }
-            let id = refinements[r].local_id;
-            let set_number = refinements[r].set_number;
+            let id = refinement.local_id;
+            let set_number = refinement.set_number;
             if saved_ids.insert(id) {
                 // Save the map entry itself. The active masked-window guard is
                 // the value proof; the whole-region reassignment set would
@@ -819,7 +832,7 @@ fn lower_region_copy(
                 // the double shadow on every later write, so the double slot the
                 // slot is dropped back to at copy end stays correct.
                 if enable_i32
-                    && refinements[r].as_i32
+                    && refinement.as_i32
                     && !ctx.i32_counter_slots.contains_key(&id)
                     && let Some(slot) = ctx.locals.get(&id).cloned()
                 {
@@ -955,9 +968,11 @@ pub(super) fn lower_masked_window_region(
             base_idx,
             emit_shadow_clears,
             &region.refinements,
-            ta_scope_id,
-            privatize,
-            true,
+            RegionCopy {
+                scope_id: ta_scope_id,
+                privatize,
+                enable_i32: true,
+            },
         );
         ctx.receiver_descriptors.dematerialize_scope(ta_scope_id);
         return result;
@@ -1075,12 +1090,14 @@ pub(super) fn lower_masked_window_region(
             base_idx,
             emit_shadow_clears,
             &region.refinements,
-            ta_scope_id,
-            privatize,
-            // ta_i32 copy: masked reads are native i32, so bind region-scoped i32
-            // shadow slots and keep the whole bit-mixing chain out of the ToInt32
-            // towers (#6794 follow-up (a)).
-            true,
+            RegionCopy {
+                scope_id: ta_scope_id,
+                privatize,
+                // ta_i32 copy: masked reads are native i32, so bind region-scoped i32
+                // shadow slots and keep the whole bit-mixing chain out of the ToInt32
+                // towers (#6794 follow-up (a)).
+                enable_i32: true,
+            },
         )
     })?;
     super::loops::enter_only_if_leaf(ctx, copy, "region_ta", base_idx as u32, &slow_pre_label);
@@ -1114,11 +1131,13 @@ pub(super) fn lower_masked_window_region(
             base_idx,
             emit_shadow_clears,
             &region.refinements,
-            plain_scope_id,
-            privatize,
-            // plain_f64 copy: masked reads are f64, so an i32 shadow slot would be
-            // maintained by no write — keep the ordinary Number lowering here.
-            false,
+            RegionCopy {
+                scope_id: plain_scope_id,
+                privatize,
+                // plain_f64 copy: masked reads are f64, so an i32 shadow slot would be
+                // maintained by no write — keep the ordinary Number lowering here.
+                enable_i32: false,
+            },
         )
     })?;
     super::loops::enter_only_if_leaf(ctx, copy, "region", base_idx as u32, &slow_pre_label);
@@ -1137,9 +1156,11 @@ pub(super) fn lower_masked_window_region(
         base_idx,
         emit_shadow_clears,
         &[],
-        slow_scope_id,
-        false,
-        false,
+        RegionCopy {
+            scope_id: slow_scope_id,
+            privatize: false,
+            enable_i32: false,
+        },
     )?;
     if !ctx.block().is_terminated() {
         ctx.block().br(&merge_label);

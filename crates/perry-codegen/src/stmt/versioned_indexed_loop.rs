@@ -8,6 +8,7 @@
 //! fingerprints before any effect; failure resumes the unchanged generic loop
 //! at the current counter.
 
+use crate::lower_call::direct_method_guard::ExpectedShape;
 use std::collections::{BTreeSet, HashMap};
 
 use anyhow::Result;
@@ -597,9 +598,11 @@ pub(super) fn lower(
     crate::lower_call::emit_inline_direct_method_shape_guard(
         ctx,
         &this_box,
-        &expected_class_id,
-        &expected_shape_id,
-        &holder_ok,
+        ExpectedShape {
+            expected_class_id: &expected_class_id,
+            expected_shape_id: &expected_shape_id,
+            holder_ok: &holder_ok,
+        },
         &fast_pre_label,
         &slow_pre_label,
         true,

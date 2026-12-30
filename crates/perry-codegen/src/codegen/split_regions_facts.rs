@@ -302,10 +302,11 @@ fn written_expr(e: &Expr, out: &mut HashSet<u32>) {
         } => {
             out.insert(*id);
         }
-        Expr::WithSet { fallback, .. } => {
-            if let perry_hir::WithSetFallback::Local(id) = fallback {
-                out.insert(*id);
-            }
+        Expr::WithSet {
+            fallback: perry_hir::WithSetFallback::Local(id),
+            ..
+        } => {
+            out.insert(*id);
         }
         _ => {}
     }
@@ -495,7 +496,6 @@ pub(super) fn max_local_id(hir: &HirModule) -> u32 {
     for body in all_module_bodies(hir) {
         note(body);
     }
-    let mut max = max;
     for e in module_field_exprs(hir) {
         let mut refs = Vec::new();
         perry_hir::collect_local_refs_expr(e, &mut refs, &mut HashSet::new());

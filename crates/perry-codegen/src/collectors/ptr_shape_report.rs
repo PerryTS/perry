@@ -749,10 +749,8 @@ fn scan_stmts(
                     scan_expr(a, depth, ctx, out);
                 }
             }
-            Stmt::Let { init, .. } => {
-                if let Some(e) = init {
-                    scan_expr(e, depth, "initializer", out);
-                }
+            Stmt::Let { init: Some(e), .. } => {
+                scan_expr(e, depth, "initializer", out);
             }
             Stmt::Expr(e) => scan_expr(e, depth, ctx, out),
             Stmt::Throw(e) => scan_expr(e, depth, "throw", out),

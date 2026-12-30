@@ -476,6 +476,7 @@ def function_bodies(text: str) -> dict[str, str]:
             continue
         name = match.group(1)
         depth = 0
+        parens = 0
         started = False
         chunk: list[str] = []
         declaration_only = False
@@ -494,7 +495,9 @@ def function_bodies(text: str) -> dict[str, str]:
                 break
             chunk.append(line)
             depth += line.count("{") - line.count("}")
-            if "{" in line:
+            # A struct pattern in the parameter list has braces of its own.
+            parens += line.count("(") - line.count(")")
+            if "{" in line and parens <= 0:
                 started = True
             index += 1
             if started and depth <= 0:
@@ -1636,6 +1639,9 @@ def _scan_tree(extra: dict[str, str] | None = None) -> list[dict]:
 
 def self_test() -> int:
     failures: list[str] = []
+    destructured = "fn f(\n    S {\n        a,\n    }: S,\n) {\n    g(a);\n}\n"
+    if "g(a)" not in function_bodies(destructured)["f"]:
+        failures.append("a struct pattern in the parameters ends the function")
     windows_root = PureWindowsPath(r"C:\perry")
     if repo_relative(windows_root / "crates" / "runtime.rs", windows_root) != "crates/runtime.rs":
         failures.append("repository-relative keys are not normalized on Windows")

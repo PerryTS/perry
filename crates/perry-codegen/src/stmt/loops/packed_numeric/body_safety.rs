@@ -97,7 +97,7 @@ pub(super) fn stmt_is_packed_f64_loop_safe(
         // The accumulator writeback this needs is emitted at the throw site by
         // `flush_packed_accumulator_locals`; without it this admission is the
         // #9185 wrong answer.
-        Stmt::Throw(value) => throw_operand_cannot_unwind(ctx, value, arr_id, counter_id),
+        Stmt::Throw(value) => throw_operand_cannot_unwind(value, arr_id, counter_id),
         Stmt::LabeledBreak(_)
         | Stmt::LabeledContinue(_)
         | Stmt::While { .. }
@@ -120,12 +120,7 @@ pub(super) fn stmt_is_packed_f64_loop_safe(
 /// Throwing a value coerces nothing, so a bare local is fine. Anything that
 /// COERCES — arithmetic, concatenation, an Error message being stringified —
 /// must be provably free of user dispatch.
-fn throw_operand_cannot_unwind(
-    ctx: &FnCtx<'_>,
-    expr: &perry_hir::Expr,
-    arr_id: u32,
-    counter_id: u32,
-) -> bool {
+fn throw_operand_cannot_unwind(expr: &perry_hir::Expr, arr_id: u32, counter_id: u32) -> bool {
     use perry_hir::Expr;
     match expr {
         // Thrown as-is: no conversion, so no user code, whatever it holds.
@@ -138,20 +133,18 @@ fn throw_operand_cannot_unwind(
         | Expr::Undefined => true,
         Expr::ErrorNew(message, _) => message
             .as_ref()
-            .is_none_or(|m| expr_is_coercion_free_primitive(ctx, m, arr_id, counter_id)),
+            .is_none_or(|m| expr_is_coercion_free_primitive(m, arr_id, counter_id)),
         Expr::TypeErrorNew(message, _)
         | Expr::RangeErrorNew(message, _)
         | Expr::ReferenceErrorNew(message, _)
         | Expr::SyntaxErrorNew(message, _) => {
-            expr_is_coercion_free_primitive(ctx, message, arr_id, counter_id)
+            expr_is_coercion_free_primitive(message, arr_id, counter_id)
         }
         Expr::Binary { left, right, .. } | Expr::Compare { left, right, .. } => {
-            expr_is_coercion_free_primitive(ctx, left, arr_id, counter_id)
-                && expr_is_coercion_free_primitive(ctx, right, arr_id, counter_id)
+            expr_is_coercion_free_primitive(left, arr_id, counter_id)
+                && expr_is_coercion_free_primitive(right, arr_id, counter_id)
         }
-        Expr::Unary { operand, .. } => {
-            expr_is_coercion_free_primitive(ctx, operand, arr_id, counter_id)
-        }
+        Expr::Unary { operand, .. } => expr_is_coercion_free_primitive(operand, arr_id, counter_id),
         _ => false,
     }
 }
@@ -168,12 +161,7 @@ fn throw_operand_cannot_unwind(
 /// iterated (both are numbers by the loop's own guards), and arithmetic or
 /// concatenation over those. Anything else — including any other local — is
 /// rejected, because proving it is not an object is not this predicate's job.
-fn expr_is_coercion_free_primitive(
-    ctx: &FnCtx<'_>,
-    expr: &perry_hir::Expr,
-    arr_id: u32,
-    counter_id: u32,
-) -> bool {
+fn expr_is_coercion_free_primitive(expr: &perry_hir::Expr, arr_id: u32, counter_id: u32) -> bool {
     use perry_hir::Expr;
     match expr {
         Expr::String(_)
@@ -188,14 +176,14 @@ fn expr_is_coercion_free_primitive(
         // loop only entered the fast clone after proving that layout.
         Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
             matches!(object.as_ref(), Expr::LocalGet(id) if *id == arr_id)
-                && expr_is_coercion_free_primitive(ctx, index, arr_id, counter_id)
+                && expr_is_coercion_free_primitive(index, arr_id, counter_id)
         }
         Expr::Binary { left, right, .. } | Expr::Compare { left, right, .. } => {
-            expr_is_coercion_free_primitive(ctx, left, arr_id, counter_id)
-                && expr_is_coercion_free_primitive(ctx, right, arr_id, counter_id)
+            expr_is_coercion_free_primitive(left, arr_id, counter_id)
+                && expr_is_coercion_free_primitive(right, arr_id, counter_id)
         }
         Expr::Unary { operand, .. } | Expr::NumberCoerce(operand) => {
-            expr_is_coercion_free_primitive(ctx, operand, arr_id, counter_id)
+            expr_is_coercion_free_primitive(operand, arr_id, counter_id)
         }
         _ => false,
     }
@@ -427,10 +415,8 @@ pub(super) fn exit_reads_precede_carried_writes(
                         w.written = true;
                     }
                 }
-                Stmt::Return(value, _) => {
-                    if let Some(e) = value {
-                        expr(w, e);
-                    }
+                Stmt::Return(Some(e), _) => {
+                    expr(w, e);
                 }
                 Stmt::If {
                     condition,

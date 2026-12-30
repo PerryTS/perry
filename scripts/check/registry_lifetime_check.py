@@ -251,6 +251,7 @@ def function_spans(code: str) -> list[tuple[str, int, int, str, str]]:
         opened = False
         signature: list[str] = []
         end = start
+        parens = 0
         body_only = False
         while end < len(lines):
             current = lines[end]
@@ -260,7 +261,9 @@ def function_spans(code: str) -> list[tuple[str, int, int, str, str]]:
                     break
                 signature.append(current.split("{", 1)[0])
             depth += current.count("{") - current.count("}")
-            if "{" in current:
+            # A struct pattern in the parameter list has braces of its own.
+            parens += current.count("(") - current.count(")")
+            if "{" in current and parens <= 0:
                 opened = True
             if opened and depth <= 0:
                 break

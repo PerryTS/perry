@@ -627,7 +627,6 @@ fn coerce_concat_arg_to_box(ctx: &mut FnCtx<'_>, arg: &Expr, raw_box: &str) -> S
     crate::expr::nanbox_string_result(ctx.block(), &handle)
 }
 
-#[allow(clippy::too_many_lines)]
 fn lower_string_method_dispatch(
     ctx: &mut FnCtx<'_>,
     object: &Expr,

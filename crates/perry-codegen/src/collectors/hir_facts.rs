@@ -1,10 +1,16 @@
+use crate::collectors::int_valued_ta_locals::IntTaInputs;
+use crate::collectors::integer_locals::IntegerInputs;
+use crate::collectors::number_by_construction::NumberInputs;
+use crate::collectors::ptr_shape::ShapeInputs;
 use perry_hir::{ArrayElement, Expr, ObjectPart, Stmt};
 use std::collections::{HashMap, HashSet};
 mod array_kind;
+mod inputs;
 use array_kind::{
     array_kind_from_declared_initializer, array_kind_from_declared_type, expr_is_i32_shaped,
     expr_is_numeric_shaped, meet_array_kind,
 };
+pub(crate) use inputs::{RegionFactInputs, TypeFactInputs, collect_native_region_fact_graph};
 
 /// Native specialization facts collected once per lowered HIR region.
 ///
@@ -548,22 +554,24 @@ impl TypeFacts {
 pub(crate) fn collect_type_facts(
     stmts: &[Stmt],
     params: &[perry_hir::Param],
-    flat_const_ids: &HashSet<u32>,
-    clamp_fn_ids: &HashSet<u32>,
-    arg_dependent_clamp_fn_ids: &HashSet<u32>,
-    boxed_vars: &HashSet<u32>,
-    module_globals: &HashMap<u32, String>,
-    binding_types: &HashMap<u32, perry_hir::types::Type>,
-    classes: &HashMap<String, &perry_hir::Class>,
-    compile_time_constants: &HashMap<u32, f64>,
-    module_dispatch: &super::ModuleDispatchFacts,
-    spec_ta_lens: &HashMap<u32, i64>,
-    spec_ta_params: &HashSet<u32>,
-    spec_i32_params: &HashSet<u32>,
-    spec_numeric_params: &HashSet<u32>,
-    spec_number_array_params: &HashSet<u32>,
-    module_global_proven_types: &HashMap<u32, perry_hir::types::Type>,
-    proven_int32: &HashSet<u32>,
+    TypeFactInputs {
+        flat_const_ids,
+        clamp_fn_ids,
+        arg_dependent_clamp_fn_ids,
+        boxed_vars,
+        module_globals,
+        binding_types,
+        classes,
+        compile_time_constants,
+        module_dispatch,
+        spec_ta_lens,
+        spec_ta_params,
+        spec_i32_params,
+        spec_numeric_params,
+        spec_number_array_params,
+        module_global_proven_types,
+        proven_int32,
+    }: TypeFactInputs<'_>,
 ) -> TypeFacts {
     // Module bindings whose writes `stmts` does not show in full.
     let written_elsewhere = module_dispatch.globals_written_by_functions(module_globals);
@@ -584,13 +592,14 @@ pub(crate) fn collect_type_facts(
     let (mut integer_locals, overflow_exit_counters) =
         super::integer_locals::collect_integer_locals_and_exits(
             stmts,
-            flat_const_ids,
-            clamp_fn_ids,
-            arg_dependent_clamp_fn_ids,
-            &numeric_locals,
-            spec_i32_params,
-            &not_bigint,
-            written_elsewhere,
+            IntegerInputs {
+                flat_const_ids,
+                clamp_fn_ids,
+                arg_dependent_clamp_fn_ids,
+                seed_locals: spec_i32_params,
+                not_bigint: &not_bigint,
+                written_elsewhere,
+            },
         );
     // Native-i32 residency for integer-valued locals whose init/writes include a
     // possibly-out-of-bounds INT typed-array element read or a numeric-array
@@ -606,14 +615,16 @@ pub(crate) fn collect_type_facts(
             stmts,
             params,
             binding_types,
-            spec_ta_lens,
-            spec_number_array_params,
-            &module_dispatch.numeric_ta_store_keys,
-            spec_ta_params,
-            module_global_proven_types,
-            written_elsewhere,
-            &module_dispatch.ta_site_kinds,
-            &not_bigint,
+            IntTaInputs {
+                extra_ta_lens: spec_ta_lens,
+                guarded_number_arrays: spec_number_array_params,
+                numeric_store_keys: &module_dispatch.numeric_ta_store_keys,
+                spec_ta_params,
+                module_global_proven_types,
+                written_elsewhere,
+                ta_site_kinds: &module_dispatch.ta_site_kinds,
+                not_bigint: &not_bigint,
+            },
         );
         // `--opt-report` (#6952) / promotion census (#7106): the win column
         // for this analysis, recorded at the ONE site where a candidate
@@ -802,13 +813,15 @@ pub(crate) fn collect_type_facts(
         lineage: shape_lineage_locals,
     } = super::ptr_shape::collect_shape_proven_ptr_locals_and_element_fields(
         stmts,
-        boxed_vars,
-        module_globals,
-        classes,
-        module_dispatch,
-        &not_bigint_locals,
-        &element_shape_facts,
-        spec_numeric_params,
+        ShapeInputs {
+            boxed_vars,
+            module_globals,
+            classes,
+            module_dispatch,
+            not_bigint_locals: &not_bigint_locals,
+            element_facts: &element_shape_facts,
+            numeric_param_seeds: spec_numeric_params,
+        },
     );
     array_facts.exact_numeric_element_fields = exact_numeric_element_fields;
 
@@ -850,17 +863,19 @@ pub(crate) fn collect_type_facts(
     let number_by_construction_locals = super::collect_number_by_construction_locals(
         stmts,
         params,
-        boxed_vars,
-        module_globals,
-        binding_types,
-        spec_ta_lens,
-        spec_ta_params,
-        spec_numeric_params,
-        &not_bigint_locals,
-        module_global_proven_types,
-        &nbc_shape_members,
-        &nbc_shape_numeric_fields,
-        written_elsewhere,
+        NumberInputs {
+            boxed_vars,
+            module_globals,
+            binding_types,
+            spec_ta_lens,
+            spec_ta_params,
+            spec_numeric_params,
+            not_bigint_locals: &not_bigint_locals,
+            module_global_proven_types,
+            shape_members: &nbc_shape_members,
+            shape_numeric_fields: &nbc_shape_numeric_fields,
+            written_elsewhere,
+        },
     );
     // A constructor argument that is never an Object is a LENGTH: the
     // buffer, typed-array and array-like forms of `new TA(x)` all need an
@@ -950,13 +965,15 @@ pub(crate) fn collect_type_facts(
     let guarded_argument_route_locals = if module_dispatch.has_argument_shape_routes() {
         super::ptr_shape::collect_guarded_argument_route_locals(
             stmts,
-            boxed_vars,
-            module_globals,
-            classes,
-            module_dispatch,
-            &not_bigint_locals,
-            &element_shape_facts,
-            spec_numeric_params,
+            ShapeInputs {
+                boxed_vars,
+                module_globals,
+                classes,
+                module_dispatch,
+                not_bigint_locals: &not_bigint_locals,
+                element_facts: &element_shape_facts,
+                numeric_param_seeds: spec_numeric_params,
+            },
         )
     } else {
         HashMap::new()
@@ -1051,69 +1068,13 @@ pub(crate) fn collect_type_facts(
     graph
 }
 
-pub(crate) fn collect_native_region_fact_graph(
-    stmts: &[Stmt],
-    params: &[perry_hir::Param],
-    flat_const_ids: &HashSet<u32>,
-    clamp_fn_ids: &HashSet<u32>,
-    arg_dependent_clamp_fn_ids: &HashSet<u32>,
-    boxed_vars: &HashSet<u32>,
-    module_globals: &HashMap<u32, String>,
-    binding_types: &HashMap<u32, perry_hir::types::Type>,
-    classes: &HashMap<String, &perry_hir::Class>,
-    compile_time_constants: &HashMap<u32, f64>,
-    module_dispatch: &super::ModuleDispatchFacts,
-    module_global_proven_types: &HashMap<u32, perry_hir::types::Type>,
-    proven_int32: &HashSet<u32>,
-) -> NativeRegionFactGraph {
-    collect_native_region_fact_graph_with_spec_params(
-        stmts,
-        params,
-        flat_const_ids,
-        clamp_fn_ids,
-        arg_dependent_clamp_fn_ids,
-        boxed_vars,
-        module_globals,
-        binding_types,
-        classes,
-        compile_time_constants,
-        module_dispatch,
-        &HashMap::new(),
-        &HashSet::new(),
-        &HashSet::new(),
-        &HashSet::new(),
-        &HashSet::new(),
-        module_global_proven_types,
-        proven_int32,
-    )
-}
-
 /// Variant carrying spec-ABI parameter facts (representation-selection Phase
 /// 2): `TaPtr` lengths unlock in-bounds proofs, while raw-i32 params seed the
 /// ordinary integer-local fixed point so derived index temps stay native.
 pub(crate) fn collect_native_region_fact_graph_with_spec_params(
     stmts: &[Stmt],
     params: &[perry_hir::Param],
-    flat_const_ids: &HashSet<u32>,
-    clamp_fn_ids: &HashSet<u32>,
-    arg_dependent_clamp_fn_ids: &HashSet<u32>,
-    boxed_vars: &HashSet<u32>,
-    module_globals: &HashMap<u32, String>,
-    binding_types: &HashMap<u32, perry_hir::types::Type>,
-    classes: &HashMap<String, &perry_hir::Class>,
-    compile_time_constants: &HashMap<u32, f64>,
-    module_dispatch: &super::ModuleDispatchFacts,
-    spec_ta_lens: &HashMap<u32, i64>,
-    spec_ta_params: &HashSet<u32>,
-    spec_i32_params: &HashSet<u32>,
-    spec_numeric_params: &HashSet<u32>,
-    spec_number_array_params: &HashSet<u32>,
-    module_global_proven_types: &HashMap<u32, perry_hir::types::Type>,
-    proven_int32: &HashSet<u32>,
-) -> NativeRegionFactGraph {
-    collect_type_facts(
-        stmts,
-        params,
+    TypeFactInputs {
         flat_const_ids,
         clamp_fn_ids,
         arg_dependent_clamp_fn_ids,
@@ -1130,6 +1091,29 @@ pub(crate) fn collect_native_region_fact_graph_with_spec_params(
         spec_number_array_params,
         module_global_proven_types,
         proven_int32,
+    }: TypeFactInputs<'_>,
+) -> NativeRegionFactGraph {
+    collect_type_facts(
+        stmts,
+        params,
+        TypeFactInputs {
+            flat_const_ids,
+            clamp_fn_ids,
+            arg_dependent_clamp_fn_ids,
+            boxed_vars,
+            module_globals,
+            binding_types,
+            classes,
+            compile_time_constants,
+            module_dispatch,
+            spec_ta_lens,
+            spec_ta_params,
+            spec_i32_params,
+            spec_numeric_params,
+            spec_number_array_params,
+            module_global_proven_types,
+            proven_int32,
+        },
     )
 }
 
@@ -1144,24 +1128,26 @@ pub(crate) fn collect_hir_facts(
     collect_type_facts(
         stmts,
         &[],
-        flat_const_ids,
-        clamp_fn_ids,
-        &HashSet::new(),
-        &HashSet::new(),
-        &HashMap::new(),
-        &HashMap::new(),
-        &HashMap::new(),
-        &HashMap::new(),
-        // No class table here, so no scalar-method summary can apply; the
-        // conservative default keeps it that way if one ever could.
-        &super::ModuleDispatchFacts::default(),
-        &HashMap::new(),
-        &HashSet::new(),
-        &HashSet::new(),
-        &HashSet::new(),
-        &HashSet::new(),
-        &HashMap::new(),
-        &HashSet::new(),
+        TypeFactInputs {
+            flat_const_ids,
+            clamp_fn_ids,
+            arg_dependent_clamp_fn_ids: &HashSet::new(),
+            boxed_vars: &HashSet::new(),
+            module_globals: &HashMap::new(),
+            binding_types: &HashMap::new(),
+            classes: &HashMap::new(),
+            compile_time_constants: &HashMap::new(),
+            // No class table here, so no scalar-method summary can apply; the
+            // conservative default keeps it that way if one ever could.
+            module_dispatch: &super::ModuleDispatchFacts::default(),
+            spec_ta_lens: &HashMap::new(),
+            spec_ta_params: &HashSet::new(),
+            spec_i32_params: &HashSet::new(),
+            spec_numeric_params: &HashSet::new(),
+            spec_number_array_params: &HashSet::new(),
+            module_global_proven_types: &HashMap::new(),
+            proven_int32: &HashSet::new(),
+        },
     )
 }
 
@@ -2403,22 +2389,24 @@ mod tests {
         collect_type_facts(
             stmts,
             &params,
-            &HashSet::new(),
-            &HashSet::new(),
-            &HashSet::new(),
-            &HashSet::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            &sealed_dispatch(stmts),
-            &HashMap::new(),
-            &HashSet::new(),
-            &HashSet::new(),
-            &[1].into_iter().collect(),
-            &HashSet::new(),
-            &HashMap::new(),
-            &HashSet::new(),
+            TypeFactInputs {
+                flat_const_ids: &HashSet::new(),
+                clamp_fn_ids: &HashSet::new(),
+                arg_dependent_clamp_fn_ids: &HashSet::new(),
+                boxed_vars: &HashSet::new(),
+                module_globals: &HashMap::new(),
+                binding_types: &HashMap::new(),
+                classes: &HashMap::new(),
+                compile_time_constants: &HashMap::new(),
+                module_dispatch: &sealed_dispatch(stmts),
+                spec_ta_lens: &HashMap::new(),
+                spec_ta_params: &HashSet::new(),
+                spec_i32_params: &HashSet::new(),
+                spec_numeric_params: &[1].into_iter().collect(),
+                spec_number_array_params: &HashSet::new(),
+                module_global_proven_types: &HashMap::new(),
+                proven_int32: &HashSet::new(),
+            },
         )
     }
 
@@ -2580,20 +2568,22 @@ mod tests {
                 Expr::Uint8ArrayNew(Some(Box::new(Expr::Integer(8)))),
             )],
             &[],
-            &HashSet::new(),
-            &pure_helpers,
-            &HashSet::new(),
-            &HashSet::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            &constants,
-            &sealed_dispatch(&[const_let(
-                1,
-                Expr::Uint8ArrayNew(Some(Box::new(Expr::Integer(8)))),
-            )]),
-            &HashMap::new(),
-            &HashSet::new(),
+            RegionFactInputs {
+                flat_const_ids: &HashSet::new(),
+                clamp_fn_ids: &pure_helpers,
+                arg_dependent_clamp_fn_ids: &HashSet::new(),
+                boxed_vars: &HashSet::new(),
+                module_globals: &HashMap::new(),
+                binding_types: &HashMap::new(),
+                classes: &HashMap::new(),
+                compile_time_constants: &constants,
+                module_dispatch: &sealed_dispatch(&[const_let(
+                    1,
+                    Expr::Uint8ArrayNew(Some(Box::new(Expr::Integer(8)))),
+                )]),
+                module_global_proven_types: &HashMap::new(),
+                proven_int32: &HashSet::new(),
+            },
         );
 
         assert!(graph.known_noalias_buffer_locals().contains(&1));
@@ -2683,17 +2673,19 @@ mod tests {
         let graph = collect_native_region_fact_graph(
             &stmts,
             &[],
-            &HashSet::new(),
-            &HashSet::new(),
-            &HashSet::new(),
-            &HashSet::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            &crate::collectors::ModuleDispatchFacts::default(),
-            &HashMap::new(),
-            &HashSet::new(),
+            RegionFactInputs {
+                flat_const_ids: &HashSet::new(),
+                clamp_fn_ids: &HashSet::new(),
+                arg_dependent_clamp_fn_ids: &HashSet::new(),
+                boxed_vars: &HashSet::new(),
+                module_globals: &HashMap::new(),
+                binding_types: &HashMap::new(),
+                classes: &HashMap::new(),
+                compile_time_constants: &HashMap::new(),
+                module_dispatch: &crate::collectors::ModuleDispatchFacts::default(),
+                module_global_proven_types: &HashMap::new(),
+                proven_int32: &HashSet::new(),
+            },
         );
 
         assert!(graph.integer_locals().contains(&1));
@@ -2904,7 +2896,6 @@ mod tests {
             &HashSet::new(),
             &HashSet::new(),
             &HashSet::new(),
-            &HashSet::new(),
         );
 
         assert!(
@@ -2941,7 +2932,6 @@ mod tests {
 
         let ints = super::super::integer_locals::collect_integer_locals(
             &stmts,
-            &HashSet::new(),
             &HashSet::new(),
             &HashSet::new(),
             &HashSet::new(),
@@ -2982,7 +2972,6 @@ mod tests {
 
         let ints = super::super::integer_locals::collect_integer_locals(
             &stmts,
-            &HashSet::new(),
             &HashSet::new(),
             &HashSet::new(),
             &HashSet::new(),
@@ -3040,7 +3029,6 @@ mod tests {
             &HashSet::new(),
             &clamp_ids,
             &clamp_ids,
-            &HashSet::new(),
         );
         assert!(!ints.contains(&1), "non-int-written seed must be pruned");
         assert!(
@@ -3063,7 +3051,6 @@ mod tests {
             &HashSet::new(),
             &clamp_ids,
             &clamp_ids,
-            &HashSet::new(),
         );
         assert!(ints.contains(&2), "int-arg clamp3 result must stay integer");
         assert!(ints.contains(&3), "copy of live clamp3 result must stay");
@@ -3075,7 +3062,6 @@ mod tests {
             &coercing_stmts,
             &HashSet::new(),
             &clamp_ids,
-            &HashSet::new(),
             &HashSet::new(),
         );
         assert!(
@@ -3110,7 +3096,6 @@ mod tests {
 
         let ints = super::super::integer_locals::collect_integer_locals(
             &stmts,
-            &HashSet::new(),
             &HashSet::new(),
             &HashSet::new(),
             &HashSet::new(),
@@ -3149,7 +3134,6 @@ mod tests {
 
         let ints = super::super::integer_locals::collect_integer_locals(
             &stmts,
-            &HashSet::new(),
             &HashSet::new(),
             &HashSet::new(),
             &HashSet::new(),
@@ -3214,13 +3198,14 @@ mod tests {
         let empty = HashSet::new();
         let ints = super::super::integer_locals::collect_integer_locals_with_seeds(
             &stmts,
-            &empty,
-            &empty,
-            &empty,
-            &empty,
-            &empty,
-            &not_bigint,
-            &HashSet::new(),
+            IntegerInputs {
+                flat_const_ids: &empty,
+                clamp_fn_ids: &empty,
+                arg_dependent_clamp_fn_ids: &empty,
+                seed_locals: &empty,
+                not_bigint: &not_bigint,
+                written_elsewhere: &HashSet::new(),
+            },
         );
         assert!(!ints.contains(&1), "`a & b` may be a BigInt: {ints:?}");
         assert!(ints.contains(&2), "`a & 255` is a Number: {ints:?}");
@@ -3235,13 +3220,14 @@ mod tests {
         let seeds: HashSet<u32> = [A].into_iter().collect();
         let ints = super::super::integer_locals::collect_integer_locals_with_seeds(
             &stmts,
-            &empty,
-            &empty,
-            &empty,
-            &empty,
-            &seeds,
-            &not_bigint,
-            &HashSet::new(),
+            IntegerInputs {
+                flat_const_ids: &empty,
+                clamp_fn_ids: &empty,
+                arg_dependent_clamp_fn_ids: &empty,
+                seed_locals: &seeds,
+                not_bigint: &not_bigint,
+                written_elsewhere: &HashSet::new(),
+            },
         );
         assert!(ints.contains(&1), "an i32 operand proves `a & b`: {ints:?}");
         assert!(ints.contains(&4), "`x ^ b` inherits `x`'s proof: {ints:?}");

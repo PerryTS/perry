@@ -9,6 +9,7 @@
 //! dispatcher for source-level `util.types.isPromise(x)` and friends after HIR
 //! normalizes them to the `util/types` / `util.types` module keys.
 
+use crate::expr::method_site::MethodSiteIds;
 use anyhow::Result;
 use perry_hir::Expr;
 use perry_hir::types::Type as HirType;
@@ -771,6 +772,14 @@ pub(crate) fn emit_method_args_buffer(
     (buf_reg, n.to_string())
 }
 
+/// The lowered operands of the call.
+#[derive(Clone, Copy)]
+pub(crate) struct SplitCallOperands<'a> {
+    pub(crate) recv_box: &'a str,
+    pub(crate) value: &'a str,
+    pub(crate) lowered_args: &'a [String],
+}
+
 /// The split method site's call half below the arguments: the typed-feedback
 /// site the by-name dispatch hands the dispatcher and
 /// [`crate::expr::method_site::emit_method_site_call`], whose dispatcher path
@@ -779,9 +788,11 @@ pub(crate) fn emit_method_args_buffer(
 pub(crate) fn emit_split_call_half(
     ctx: &mut FnCtx<'_>,
     lookup: &crate::expr::method_site::SiteLookup,
-    recv_box: &str,
-    value: &str,
-    lowered_args: &[String],
+    SplitCallOperands {
+        recv_box,
+        value,
+        lowered_args,
+    }: SplitCallOperands<'_>,
     property: &str,
     call_byte_offset: u32,
     method_id: &str,
@@ -799,8 +810,10 @@ pub(crate) fn emit_split_call_half(
         recv_box,
         value,
         lowered_args,
-        &site_id,
-        method_id,
+        MethodSiteIds {
+            feedback_site: &site_id,
+            method_id,
+        },
         |ctx| emit_method_args_buffer(ctx, lowered_args),
     )
 }
@@ -811,7 +824,25 @@ pub(super) fn lower_arguments_apply_site(
     args: &[Expr],
     offset: u32,
 ) -> Result<String> {
-    lower_split_method_call(ctx, object, "apply", args, offset, &[], None, None)
+    lower_split_method_call(
+        ctx,
+        object,
+        "apply",
+        args,
+        offset,
+        &[],
+        SplitCallTail {
+            optional: None,
+            continuation: None,
+        },
+    )
+}
+
+/// What follows the call.
+#[derive(Clone, Copy)]
+pub(crate) struct SplitCallTail<'a> {
+    pub(crate) optional: Option<&'a Expr>,
+    pub(crate) continuation: Option<(perry_hir::types::LocalId, &'a Expr)>,
 }
 
 /// `recv.m(args)` whose arguments can run code (#11910): the method site's
@@ -829,8 +860,10 @@ pub(crate) fn lower_split_method_call(
     args: &[Expr],
     call_byte_offset: u32,
     lanes: &[crate::codegen::static_constfn::StaticMethodLane],
-    optional: Option<&Expr>,
-    continuation: Option<(perry_hir::types::LocalId, &Expr)>,
+    SplitCallTail {
+        optional,
+        continuation,
+    }: SplitCallTail<'_>,
 ) -> Result<String> {
     // MAPMIXED: taken before the receiver or an argument lowers a call.
     let map_arm = std::mem::take(&mut ctx.map_kind_arm);
@@ -960,9 +993,11 @@ pub(crate) fn lower_split_method_call(
             let value = emit_split_call_half(
                 ctx,
                 &lookup,
-                &recv_box,
-                &value,
-                &lowered_args,
+                SplitCallOperands {
+                    recv_box: &recv_box,
+                    value: &value,
+                    lowered_args: &lowered_args,
+                },
                 property,
                 call_byte_offset,
                 &method_id,
@@ -979,9 +1014,11 @@ pub(crate) fn lower_split_method_call(
                 emit_split_call_half(
                     ctx,
                     &lookup,
-                    &recv_box,
-                    &value,
-                    &lowered_args,
+                    SplitCallOperands {
+                        recv_box: &recv_box,
+                        value: &value,
+                        lowered_args: &lowered_args,
+                    },
                     property,
                     call_byte_offset,
                     &method_id,
@@ -1085,8 +1122,10 @@ pub(crate) fn try_lower_optional_method_call(
         args,
         *byte_offset,
         &lanes,
-        Some(condition),
-        continuation,
+        SplitCallTail {
+            optional: Some(condition),
+            continuation,
+        },
     );
     ctx.strings.replace_pending_callee_text(enclosing);
     result.map(Some)
@@ -1396,8 +1435,10 @@ pub fn try_lower_native_method_str_dispatch(
                     args,
                     call_byte_offset,
                     &lanes,
-                    None,
-                    None,
+                    SplitCallTail {
+                        optional: None,
+                        continuation: None,
+                    },
                 )
                 .map(Some);
             }

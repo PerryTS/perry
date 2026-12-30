@@ -350,10 +350,12 @@ pub(super) fn emit(
         ctx.current_block = add_idx;
         emit_add(
             ctx,
-            &handle,
-            idx_i32,
-            val_double,
-            &slot,
+            AddOperands {
+                handle: &handle,
+                idx_i32,
+                val_double,
+                slot: &slot,
+            },
             floor_key,
             reserved_word.as_deref(),
             &cold_label,
@@ -415,6 +417,15 @@ pub(super) fn emit(
     Ok(ctx.block().phi(DOUBLE, &incoming))
 }
 
+/// The lowered operands of an add.
+#[derive(Clone, Copy)]
+pub(crate) struct AddOperands<'a> {
+    pub(crate) handle: &'a str,
+    pub(crate) idx_i32: &'a str,
+    pub(crate) val_double: &'a str,
+    pub(crate) slot: &'a str,
+}
+
 /// R-ELEM-ADD: the store of a plain double into the hole `slot` at
 /// `idx <u capacity`, a hole fill below the length or an append at it.
 /// An absent own index makes [[Set]] walk the prototype chain
@@ -433,10 +444,12 @@ pub(super) fn emit(
 /// (past the length, an index on the default chain) takes `cold_label`.
 fn emit_add(
     ctx: &mut FnCtx<'_>,
-    handle: &str,
-    idx_i32: &str,
-    val_double: &str,
-    slot: &str,
+    AddOperands {
+        handle,
+        idx_i32,
+        val_double,
+        slot,
+    }: AddOperands<'_>,
     floor_key: bool,
     reserved: Option<&str>,
     cold_label: &str,

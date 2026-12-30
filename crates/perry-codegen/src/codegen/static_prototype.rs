@@ -3,6 +3,9 @@ use super::{BirthProto, BirthShape, ConstFnBirth, ModuleBirth};
 use crate::layout_ordinals::StaticWord;
 use std::collections::{HashMap, HashSet};
 
+/// Function id, the method itself, and its attribute bits.
+type SymbolMember<'a> = (u32, Option<&'a perry_hir::ClassComputedMember>, u8);
+
 pub(crate) fn collect(
     module: &perry_hir::Module,
     prefix: &str,
@@ -129,8 +132,7 @@ pub(crate) fn collect(
                 // Known-symbol members follow the string members (the
                 // runtime's born-final order: OrdinaryOwnPropertyKeys lists
                 // symbols after strings), each by its first definition.
-                let mut symbols: Vec<(String, (u32, Option<&perry_hir::ClassComputedMember>, u8))> =
-                    Vec::new();
+                let mut symbols: Vec<(String, SymbolMember<'_>)> = Vec::new();
                 for m in &c.computed_members {
                     let key = m.known_symbol().ok_or("computed-members")?;
                     let spelling = symbol_key_spelling(&key).ok_or("member-content")?;

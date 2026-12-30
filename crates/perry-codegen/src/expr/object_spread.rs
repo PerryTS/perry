@@ -14,6 +14,7 @@
 //! source's layout and the literal's keys: where the spread is for the common
 //! source ([`emit_known`]), in [`COPY`] for the others. Neither calls nor
 //! collects: they decline where the runtime has to allocate or to look.
+use crate::expr::write_barrier::TestedSlot;
 use anyhow::Result;
 use perry_hir::{Expr, ObjectPart};
 
@@ -259,10 +260,12 @@ fn store_after(
                 ctx,
                 &address,
                 &value,
-                &handle,
-                &handle,
-                &word,
-                true,
+                TestedSlot {
+                    layout_parent_bits: &handle,
+                    barrier_parent_bits: &handle,
+                    slot_addr: &word,
+                    write_barrier_needed: true,
+                },
                 "spread.after",
             );
         }

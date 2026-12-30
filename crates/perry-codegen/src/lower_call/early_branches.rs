@@ -10,6 +10,7 @@
 //! Each `try_lower_*` returns `Ok(Some(s))` when it handled the call,
 //! `Ok(None)` to let the caller try the next branch.
 
+use crate::expr::record_value::ValueRecord;
 use anyhow::Result;
 use perry_hir::Expr;
 use perry_hir::types::Type as HirType;
@@ -967,17 +968,19 @@ pub(crate) fn emit_known_closure_body_call(
             None,
             "typed_f64_closure_direct_call",
             &LoweredValue::f64(result.clone()),
-            None,
-            None,
-            None,
-            false,
-            false,
-            vec![
-                format!("typed_clone={typed_fn}"),
-                format!("generic_closure={generic_closure_fn}"),
-                format!("closure_func_id={func_id}"),
-                typed_closure_signature_note("f64", &typed_param_reps),
-            ],
+            ValueRecord {
+                bounds_state: None,
+                alias_state: None,
+                materialization_reason: None,
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec![
+                    format!("typed_clone={typed_fn}"),
+                    format!("generic_closure={generic_closure_fn}"),
+                    format!("closure_func_id={func_id}"),
+                    typed_closure_signature_note("f64", &typed_param_reps),
+                ],
+            },
         );
         result
     } else if let Some(typed_param_reps) = typed_i32_param_reps {
@@ -1066,18 +1069,20 @@ pub(crate) fn emit_known_closure_body_call(
             None,
             "typed_i32_closure_direct_call",
             &LoweredValue::js_value(result.clone()),
-            None,
-            None,
-            None,
-            false,
-            false,
-            vec![
-                format!("typed_clone={typed_fn}"),
-                format!("generic_closure={generic_closure_fn}"),
-                format!("closure_func_id={func_id}"),
-                typed_closure_signature_note("i32", &typed_param_reps),
-                "boxed_result_at=direct_call_boundary".to_string(),
-            ],
+            ValueRecord {
+                bounds_state: None,
+                alias_state: None,
+                materialization_reason: None,
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec![
+                    format!("typed_clone={typed_fn}"),
+                    format!("generic_closure={generic_closure_fn}"),
+                    format!("closure_func_id={func_id}"),
+                    typed_closure_signature_note("i32", &typed_param_reps),
+                    "boxed_result_at=direct_call_boundary".to_string(),
+                ],
+            },
         );
         result
     } else if let Some(typed_param_reps) = typed_string_param_reps {
@@ -1168,18 +1173,20 @@ pub(crate) fn emit_known_closure_body_call(
             None,
             "typed_string_closure_direct_call",
             &LoweredValue::js_value(result.clone()),
-            None,
-            None,
-            None,
-            false,
-            false,
-            vec![
-                format!("typed_clone={typed_fn}"),
-                format!("generic_closure={generic_closure_fn}"),
-                format!("closure_func_id={func_id}"),
-                typed_closure_signature_note("string", &typed_param_reps),
-                "boxed_result_at=direct_call_boundary".to_string(),
-            ],
+            ValueRecord {
+                bounds_state: None,
+                alias_state: None,
+                materialization_reason: None,
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec![
+                    format!("typed_clone={typed_fn}"),
+                    format!("generic_closure={generic_closure_fn}"),
+                    format!("closure_func_id={func_id}"),
+                    typed_closure_signature_note("string", &typed_param_reps),
+                    "boxed_result_at=direct_call_boundary".to_string(),
+                ],
+            },
         );
         result
     } else if let Some(typed_param_reps) = typed_i1_param_reps {
@@ -1269,18 +1276,20 @@ pub(crate) fn emit_known_closure_body_call(
             None,
             "typed_i1_closure_direct_call",
             &LoweredValue::js_value(result.clone()),
-            None,
-            None,
-            None,
-            false,
-            false,
-            vec![
-                format!("typed_clone={typed_fn}"),
-                format!("generic_closure={generic_closure_fn}"),
-                format!("closure_func_id={func_id}"),
-                typed_i1_closure_signature_note(&typed_param_reps),
-                "boxed_result_at=direct_call_boundary".to_string(),
-            ],
+            ValueRecord {
+                bounds_state: None,
+                alias_state: None,
+                materialization_reason: None,
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec![
+                    format!("typed_clone={typed_fn}"),
+                    format!("generic_closure={generic_closure_fn}"),
+                    format!("closure_func_id={func_id}"),
+                    typed_i1_closure_signature_note(&typed_param_reps),
+                    "boxed_result_at=direct_call_boundary".to_string(),
+                ],
+            },
         );
         result
     } else if let Some(value) = crate::codegen::signature_entry::try_emit_typed_closure_call(

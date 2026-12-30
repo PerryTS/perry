@@ -5,7 +5,7 @@ use crate::types::{DOUBLE, I32, I64};
 
 #[derive(Clone)]
 enum NumericRangeAddBound {
-    Explicit(perry_hir::Expr),
+    Explicit(Box<perry_hir::Expr>),
     ArrayLength,
 }
 
@@ -117,7 +117,9 @@ pub(in crate::stmt::loops) fn match_numeric_range_add_loop(
         {
             NumericRangeAddBound::ArrayLength
         }
-        Expr::Integer(_) | Expr::Number(_) => NumericRangeAddBound::Explicit(bound_expr.clone()),
+        Expr::Integer(_) | Expr::Number(_) => {
+            NumericRangeAddBound::Explicit(Box::new(bound_expr.clone()))
+        }
         Expr::LocalGet(bound_id)
             if *bound_id != counter_id
                 && (ctx.locals.contains_key(bound_id)
@@ -127,7 +129,7 @@ pub(in crate::stmt::loops) fn match_numeric_range_add_loop(
                     && !ctx.module_globals.contains_key(bound_id))
                 && local_bound_is_loop_invariant(condition?, update, body, *bound_id) =>
         {
-            NumericRangeAddBound::Explicit(bound_expr.clone())
+            NumericRangeAddBound::Explicit(Box::new(bound_expr.clone()))
         }
         _ => return None,
     };

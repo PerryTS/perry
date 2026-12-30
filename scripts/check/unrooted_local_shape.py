@@ -268,11 +268,14 @@ def split_functions(lines: list[str]):
             i += 1
             continue
         depth = 0
+        parens = 0
         seen_open = False
         j = i
         while j < len(lines):
             depth += lines[j].count("{") - lines[j].count("}")
-            if "{" in lines[j]:
+            # A struct pattern in the parameter list has braces of its own.
+            parens += lines[j].count("(") - lines[j].count(")")
+            if "{" in lines[j] and parens <= 0:
                 seen_open = True
             if seen_open and depth <= 0:
                 break

@@ -200,10 +200,12 @@ pub fn assign_slots(
         .collect()
 }
 
+pub(super) type CreationVariants = HashMap<u32, (u32, Vec<(f64, Vec<FamilyKey>)>)>;
+
 /// Build the program's layouts from the families' keys and the colouring.
 pub(super) fn layouts_of(
     raw: Vec<(u32, u32, Vec<FamilyKey>, usize)>,
-    mut variants: HashMap<u32, (u32, Vec<(f64, Vec<FamilyKey>)>)>,
+    mut variants: CreationVariants,
     mut layouts: ProgramLayouts,
 ) -> ProgramLayouts {
     let slots = assign_slots(&raw, layouts.colored.unnoted());

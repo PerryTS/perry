@@ -11,6 +11,7 @@
 //! then re-reads them below the collecting slow arm. It owns release across
 //! outlined, inline and large-array exits, including lowering errors.
 
+use crate::expr::write_barrier::SlotUpkeep;
 use anyhow::Result;
 use perry_hir::Expr;
 
@@ -430,12 +431,14 @@ pub(crate) fn emit_array_birth<'f>(
                         blk,
                         &elem_ptr,
                         v,
-                        &user_ptr_as_i64,
-                        &slot_index,
-                        layout_notes_needed[i],
-                        &user_ptr_as_i64,
-                        "0",
-                        false,
+                        SlotUpkeep {
+                            layout_parent_bits: &user_ptr_as_i64,
+                            slot_index: &slot_index,
+                            layout_note_needed: layout_notes_needed[i],
+                            barrier_parent_bits: &user_ptr_as_i64,
+                            slot_addr: "0",
+                            write_barrier_needed: false,
+                        },
                     );
                 }
                 blk.br(&done_label);
@@ -487,12 +490,14 @@ pub(crate) fn emit_array_birth<'f>(
                 blk,
                 &elem_ptr,
                 v,
-                &user_ptr_as_i64,
-                &slot_index,
-                layout_notes_needed[i],
-                &user_ptr_as_i64,
-                "0",
-                false,
+                SlotUpkeep {
+                    layout_parent_bits: &user_ptr_as_i64,
+                    slot_index: &slot_index,
+                    layout_note_needed: layout_notes_needed[i],
+                    barrier_parent_bits: &user_ptr_as_i64,
+                    slot_addr: "0",
+                    write_barrier_needed: false,
+                },
             );
         }
 
@@ -522,12 +527,14 @@ pub(crate) fn emit_array_birth<'f>(
             ctx.block(),
             &elem_ptr,
             v,
-            &arr,
-            &slot_index,
-            layout_notes_needed[i],
-            &arr,
-            &elem_addr,
-            layout_notes_needed[i],
+            SlotUpkeep {
+                layout_parent_bits: &arr,
+                slot_index: &slot_index,
+                layout_note_needed: layout_notes_needed[i],
+                barrier_parent_bits: &arr,
+                slot_addr: &elem_addr,
+                write_barrier_needed: layout_notes_needed[i],
+            },
         );
     }
 

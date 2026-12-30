@@ -252,6 +252,15 @@ pub(super) fn emit_packed_f64_range_guards(
     ))
 }
 
+/// What is proven of the reads and stores.
+#[derive(Clone, Copy)]
+pub(crate) struct RangeProofs<'a> {
+    pub(crate) values_i32: bool,
+    pub(crate) allow_masked_stores: bool,
+    pub(crate) numeric_accumulators: &'a [u32],
+    pub(crate) affine_window_proven: &'a std::collections::BTreeSet<u32>,
+}
+
 /// Push the per-array facts for one fast-loop copy: counter accesses get a
 /// `PackedF64LoopFact` (hole-tolerant only in the classic non-dense mode),
 /// masked accesses get a `MaskedWindowArrayFact` (`values_i32` selects the
@@ -262,10 +271,12 @@ pub(super) fn push_packed_f64_range_facts(
     scope_id: u32,
     guard_id: &str,
     slow_pre_label: &str,
-    values_i32: bool,
-    allow_masked_stores: bool,
-    numeric_accumulators: &[u32],
-    affine_window_proven: &std::collections::BTreeSet<u32>,
+    RangeProofs {
+        values_i32,
+        allow_masked_stores,
+        numeric_accumulators,
+        affine_window_proven,
+    }: RangeProofs<'_>,
 ) {
     // The range guard tag-tested every admitted accumulator; the scope ends
     // with the caller's `dematerialize_scope(scope_id)`.

@@ -32,19 +32,28 @@ pub(super) struct MethodAbiRoutes {
     pub(super) pshape_tower_routable: std::collections::HashSet<(String, String)>,
 }
 
+/// The methods that may get an entry of their own.
+pub(crate) struct MethodAbiCandidates<'a> {
+    pub(crate) nonnegative_index_methods: &'a std::collections::HashMap<(String, String), Vec<u32>>,
+    pub(crate) guarded_undefined_method_candidates: Vec<(usize, (String, String), usize)>,
+    pub(crate) guarded_falsy_field_default_candidates: Vec<(
+        usize,
+        (String, String),
+        param_guard::GuardedFalsyFieldDefaultMethodCandidate,
+    )>,
+}
+
 pub(super) fn classify_method_abis(
     hir: &HirModule,
     opts: &CompileOptions,
     class_table: &HashMap<String, &perry_hir::Class>,
     module_dispatch_facts: &mut ModuleDispatchFacts,
     typed_clone_rejection_records: &mut Vec<crate::native_value::NativeRepRecord>,
-    nonnegative_index_methods: &std::collections::HashMap<(String, String), Vec<u32>>,
-    mut guarded_undefined_method_candidates: Vec<(usize, (String, String), usize)>,
-    mut guarded_falsy_field_default_candidates: Vec<(
-        usize,
-        (String, String),
-        param_guard::GuardedFalsyFieldDefaultMethodCandidate,
-    )>,
+    MethodAbiCandidates {
+        nonnegative_index_methods,
+        mut guarded_undefined_method_candidates,
+        mut guarded_falsy_field_default_candidates,
+    }: MethodAbiCandidates<'_>,
 ) -> MethodAbiRoutes {
     let mut typed_f64_methods = std::collections::HashSet::new();
     let mut typed_i32_methods = std::collections::HashSet::new();

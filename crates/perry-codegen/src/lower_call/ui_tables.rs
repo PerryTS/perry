@@ -92,7 +92,6 @@ pub fn perry_ui_instance_method_lookup(method: &str) -> Option<&'static UiSig> {
 /// Maps JS import names from `perry/system` to their `perry_system_*` / `perry_*`
 /// runtime C symbols. Uses the same UiSig + lower_perry_ui_table_call machinery
 /// since the calling convention is identical.
-
 pub fn perry_system_table_lookup(method: &str) -> Option<&'static UiSig> {
     PERRY_SYSTEM_TABLE.iter().find(|s| s.method == method)
 }
@@ -131,7 +130,6 @@ pub fn perry_ios_table_lookup(method: &str) -> Option<&'static UiSig> {
 /// `t()` is handled separately at the top of `lower_native_method_call`
 /// because the perry-transform i18n pass replaces its first arg with an
 /// `Expr::I18nString` — there's no runtime call involved.
-
 pub fn perry_i18n_table_lookup(method: &str) -> Option<&'static UiSig> {
     PERRY_I18N_TABLE.iter().find(|s| s.method == method)
 }

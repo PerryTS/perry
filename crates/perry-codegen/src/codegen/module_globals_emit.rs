@@ -285,6 +285,14 @@ fn emit_slot_getter(llmod: &mut LlModule, name: &str, slot: &ExportedSlot<'_>, m
     }
 }
 
+/// What decides the storage of a module global.
+pub(crate) struct GlobalTraits<'a> {
+    pub(crate) cjs_property_exports: &'a super::cjs_exports::PropertyExports,
+    pub(crate) string_appends: &'a crate::collectors::StringAppendLocals,
+    pub(crate) thread_transfer: bool,
+    pub(crate) cteval_weak: bool,
+}
+
 pub(crate) fn emit_module_globals(
     llmod: &mut LlModule,
     hir: &HirModule,
@@ -292,10 +300,12 @@ pub(crate) fn emit_module_globals(
     class_ids: &HashMap<String, u32>,
     compile_time_constants: &HashMap<u32, f64>,
     module_prefix: &str,
-    cjs_property_exports: &super::cjs_exports::PropertyExports,
-    string_appends: &crate::collectors::StringAppendLocals,
-    thread_transfer: bool,
-    cteval_weak: bool,
+    GlobalTraits {
+        cjs_property_exports,
+        string_appends,
+        thread_transfer,
+        cteval_weak,
+    }: GlobalTraits<'_>,
 ) -> ModuleGlobals {
     // Module-level globals registry. Pre-walk:
     //   1. Collect every LocalId referenced from any function or method

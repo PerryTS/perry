@@ -1,6 +1,7 @@
 //! Step 4b regions: bare accesses and fact trees inside an F-body.
 
 use super::*;
+use crate::expr::put_value_store_ic::IcStore;
 
 // ------------------------------------------------------- bare accesses
 
@@ -344,9 +345,11 @@ pub(crate) fn try_lower_bare_put(
             &val_double,
             &val_bits,
             "put.pic",
-            true,
-            None,
-            crate::expr::SlotStore::Overwrite,
+            IcStore {
+                value_is_scalar: true,
+                site: None,
+                store: crate::expr::SlotStore::Overwrite,
+            },
         );
         // GC_STORE_AUDIT(POINTER_FREE): a proven canonical raw double carries no pointer.
         ctx.block().store(DOUBLE, &val_double, &p);
@@ -361,9 +364,11 @@ pub(crate) fn try_lower_bare_put(
         &val_double,
         &val_bits,
         "put.pic",
-        false,
-        None,
-        crate::expr::SlotStore::Overwrite,
+        IcStore {
+            value_is_scalar: false,
+            site: None,
+            store: crate::expr::SlotStore::Overwrite,
+        },
     );
     // GC_STORE_AUDIT(BARRIERED): the obligations above ran before the store, from its bits.
     ctx.block().store(DOUBLE, &val_double, &p);

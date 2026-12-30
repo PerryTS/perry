@@ -4,6 +4,11 @@
 //! Pure mechanical move — match arm bodies are verbatim copies, called from
 //! `lower_expr`'s outer dispatch.
 
+use crate::expr::NumberKeyFallback;
+use crate::expr::NumberKeySelected;
+use crate::expr::TypedValueFallback;
+use crate::expr::TypedValueSelected;
+use crate::expr::i32_fast_path::I32LoweringFacts;
 use anyhow::Result;
 use perry_hir::types::Type as HirType;
 use perry_hir::{BinaryOp, Expr};
@@ -102,16 +107,18 @@ fn is_static_string_string_map(ctx: &FnCtx<'_>, map: &Expr) -> bool {
 pub(super) fn can_lower_i32_for_collection_value(ctx: &FnCtx<'_>, value: &Expr) -> bool {
     can_lower_expr_as_i32(
         value,
-        &ctx.i32_counter_slots,
-        ctx.flat_const_arrays,
-        &ctx.array_row_aliases,
-        ctx.integer_locals,
-        &ctx.const_number_locals,
-        ctx.clamp3_functions,
-        ctx.clamp_u8_functions,
-        ctx.integer_returning_functions,
-        ctx.i32_identity_functions,
-        ctx.unsigned_i32_locals,
+        I32LoweringFacts {
+            i32_slots: &ctx.i32_counter_slots,
+            flat_const_arrays: ctx.flat_const_arrays,
+            array_row_aliases: &ctx.array_row_aliases,
+            integer_locals: ctx.integer_locals,
+            const_number_locals: &ctx.const_number_locals,
+            clamp3_fns: ctx.clamp3_functions,
+            clamp_u8_fns: ctx.clamp_u8_functions,
+            integer_returning_fns: ctx.integer_returning_functions,
+            i32_identity_fns: ctx.i32_identity_functions,
+            unsigned_locals: ctx.unsigned_i32_locals,
+        },
     )
 }
 
@@ -226,10 +233,12 @@ fn guarded_map_number_key_set(
         "MapSet",
         "collection_number_key.map_set",
         &key_raw,
-        "map",
-        "number_key_helper",
-        "js_map_set_number_key",
-        "key",
+        NumberKeySelected {
+            receiver_kind: "map",
+            fact_suffix: "number_key_helper",
+            helper: "js_map_set_number_key",
+            key_label: "key",
+        },
     );
     let after_fast = ctx.block().label.clone();
     if !ctx.block().is_terminated() {
@@ -247,11 +256,13 @@ fn guarded_map_number_key_set(
         "MapSet",
         "collection_number_key.map_set_generic",
         key_box,
-        "map",
-        "number_key_helper",
-        "js_map_set",
-        "runtime_key_guard_failed",
-        "key",
+        NumberKeyFallback {
+            receiver_kind: "map",
+            fact_suffix: "number_key_helper",
+            helper: "js_map_set",
+            reason: "runtime_key_guard_failed",
+            key_label: "key",
+        },
     );
     let after_fallback = ctx.block().label.clone();
     if !ctx.block().is_terminated() {
@@ -321,10 +332,12 @@ fn guarded_map_number_key_get(ctx: &mut FnCtx<'_>, map_handle: &str, key_box: &s
         "MapGet",
         "collection_number_key.map_get",
         &key_raw,
-        "map",
-        "number_key_helper",
-        "js_map_get_number_key",
-        "key",
+        NumberKeySelected {
+            receiver_kind: "map",
+            fact_suffix: "number_key_helper",
+            helper: "js_map_get_number_key",
+            key_label: "key",
+        },
     );
     let after_fast = ctx.block().label.clone();
     if !ctx.block().is_terminated() {
@@ -342,11 +355,13 @@ fn guarded_map_number_key_get(ctx: &mut FnCtx<'_>, map_handle: &str, key_box: &s
         "MapGet",
         "collection_number_key.map_get_generic",
         key_box,
-        "map",
-        "number_key_helper",
-        "js_map_get",
-        "runtime_key_guard_failed",
-        "key",
+        NumberKeyFallback {
+            receiver_kind: "map",
+            fact_suffix: "number_key_helper",
+            helper: "js_map_get",
+            reason: "runtime_key_guard_failed",
+            key_label: "key",
+        },
     );
     let after_fallback = ctx.block().label.clone();
     if !ctx.block().is_terminated() {
@@ -390,10 +405,12 @@ fn guarded_map_number_key_has(ctx: &mut FnCtx<'_>, map_handle: &str, key_box: &s
         "MapHas",
         "collection_number_key.map_has",
         &key_raw,
-        "map",
-        "number_key_helper",
-        "js_map_has_number_key",
-        "key",
+        NumberKeySelected {
+            receiver_kind: "map",
+            fact_suffix: "number_key_helper",
+            helper: "js_map_has_number_key",
+            key_label: "key",
+        },
     );
     let after_fast = ctx.block().label.clone();
     if !ctx.block().is_terminated() {
@@ -409,11 +426,13 @@ fn guarded_map_number_key_has(ctx: &mut FnCtx<'_>, map_handle: &str, key_box: &s
         "MapHas",
         "collection_number_key.map_has_generic",
         key_box,
-        "map",
-        "number_key_helper",
-        "js_map_has",
-        "runtime_key_guard_failed",
-        "key",
+        NumberKeyFallback {
+            receiver_kind: "map",
+            fact_suffix: "number_key_helper",
+            helper: "js_map_has",
+            reason: "runtime_key_guard_failed",
+            key_label: "key",
+        },
     );
     let after_fallback = ctx.block().label.clone();
     if !ctx.block().is_terminated() {
@@ -835,10 +854,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             "MapSet",
                             "collection_typed_value.map_set_string_bool_generic",
                             &v_box,
-                            "map",
-                            "boolean_value_helper",
-                            "js_map_set_string_key",
-                            "value_expr_not_native_i1",
+                            TypedValueFallback {
+                                receiver_kind: "map",
+                                fact_suffix: "boolean_value_helper",
+                                helper: "js_map_set_string_key",
+                                reason: "value_expr_not_native_i1",
+                            },
                         );
                     }
                     new_handle
@@ -858,10 +879,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         "MapSet",
                         "collection_typed_value.map_set_number_string",
                         &lowered_value,
-                        "map",
-                        "string_value_helper",
-                        "js_map_set_number_key",
-                        "map_slot",
+                        TypedValueSelected {
+                            receiver_kind: "map",
+                            fact_suffix: "string_value_helper",
+                            helper: "js_map_set_number_key",
+                            slot_boundary: "map_slot",
+                        },
                     );
                     guarded_map_number_key_set(ctx, &m_handle, &k_box, &v_slot_box)
                 } else if use_number_key_map {
@@ -874,10 +897,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             "MapSet",
                             "collection_typed_value.map_set_number_string_generic",
                             &v_box,
-                            "map",
-                            "string_value_helper",
-                            "js_map_set_number_key",
-                            "value_expr_not_definitely_string",
+                            TypedValueFallback {
+                                receiver_kind: "map",
+                                fact_suffix: "string_value_helper",
+                                helper: "js_map_set_number_key",
+                                reason: "value_expr_not_definitely_string",
+                            },
                         );
                     }
                     guarded_map_number_key_set(ctx, &m_handle, &k_box, &v_box)

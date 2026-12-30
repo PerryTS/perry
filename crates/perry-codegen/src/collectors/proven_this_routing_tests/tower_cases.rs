@@ -28,8 +28,10 @@ fn tower_selects_by_prototype_constant() {
 /// and its receivers take the generic site.
 #[test]
 fn a_dynamic_write_cases_behind_the_holder_shadow_bits() {
-    let mut census = perry_hir::ProtoCensus::default();
-    census.dynamic_write = true;
+    let census = perry_hir::ProtoCensus {
+        dynamic_write: true,
+        ..Default::default()
+    };
     let ir = crate::proto_constants::with_test_census(census, || {
         emit_static(&tower_site_module(), false)
     });
@@ -85,8 +87,10 @@ fn inherited_bodies_share_one_switch_arm() {
         (arms, calls, values)
     };
     let constant = emit_static(&inherited_tower_module(), false);
-    let mut census = perry_hir::ProtoCensus::default();
-    census.dynamic_write = true;
+    let census = perry_hir::ProtoCensus {
+        dynamic_write: true,
+        ..Default::default()
+    };
     let shadowed = crate::proto_constants::with_test_census(census, || {
         emit_static(&inherited_tower_module(), false)
     });

@@ -2,6 +2,7 @@
 //! whose write can exceed i32 in exact arithmetic is not an int32 local, and
 //! the bounded loop and index shapes the i32 slots exist for still are.
 
+use crate::collectors::integer_locals::IntegerInputs;
 use std::collections::{HashMap, HashSet};
 
 use perry_hir::Stmt;
@@ -36,13 +37,14 @@ fn int32_and_exit_names(source: &str, name: &str) -> (HashSet<String>, HashSet<S
             );
             let (ids, exits) = super::integer_locals::collect_integer_locals_and_exits(
                 &f.body,
-                &empty,
-                &empty,
-                &empty,
-                &empty,
-                &empty,
-                &not_bigint,
-                &empty,
+                IntegerInputs {
+                    flat_const_ids: &empty,
+                    clamp_fn_ids: &empty,
+                    arg_dependent_clamp_fn_ids: &empty,
+                    seed_locals: &empty,
+                    not_bigint: &not_bigint,
+                    written_elsewhere: &empty,
+                },
             );
             let mut names = HashMap::new();
             collect_let_names(&f.body, &mut names);
