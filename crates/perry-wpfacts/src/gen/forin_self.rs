@@ -219,7 +219,7 @@ impl Gen<'_> {
         let again = self.own_value("forin-self-again");
         self.m.edge(full, again);
         let met = SameKey {
-            path_gate: Some(part),
+            part: Some(part),
             ..p.copy
         };
         for (src, subj, copy) in [

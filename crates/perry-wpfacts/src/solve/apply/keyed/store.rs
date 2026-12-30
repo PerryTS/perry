@@ -144,7 +144,6 @@ impl Model {
                             // same ordinary read as the RHS when F-A opens.
                             if let Some(mut key) = copy
                                 && let Some(gate) = key.path_gate
-                                && !self.enum_self_sites.contains(&site)
                             {
                                 key.enumerable = false;
                                 self.cons(gate, store(Some(key)));

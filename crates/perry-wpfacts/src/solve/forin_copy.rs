@@ -62,7 +62,7 @@ impl Model {
             }
             if !self
                 .forin_copy_done
-                .insert((s, t, o, site, c.key.path_gate, self.forin_run_key(c)))
+                .insert((s, t, o, site, c.key.part, self.forin_run_key(c)))
             {
                 continue;
             }
@@ -109,7 +109,7 @@ impl Model {
 
     /// The copy on `site` stores `v`, a read of any key, under any key of `o`.
     pub(super) fn forin_copy_any(&mut self, o: NodeId, v: NodeId, site: SiteId, c: SameCopy) {
-        let v = self.forin_self_part(v, site, c);
+        let v = self.forin_self_part(v, c);
         let Some(&key) = self.key_nodes.get(&c.idx) else {
             return self.enum_key_any(o, v, site);
         };
@@ -199,15 +199,12 @@ impl Model {
         k
     }
 
-    /// Rule R-FORIN-SELF: what the copy on `site` stores of `v`, the read of
-    /// a key: all of it, or the part a callee's narrowed return holds too.
-    fn forin_self_part(&mut self, v: NodeId, site: SiteId, c: SameCopy) -> NodeId {
-        let Some(part) = c.key.path_gate else {
+    /// Rule R-FORIN-SELF: what copy `c` stores of `v`, the read of a key:
+    /// all of it, or the part a callee's narrowed return holds too.
+    fn forin_self_part(&mut self, v: NodeId, c: SameCopy) -> NodeId {
+        let Some(part) = c.key.part else {
             return v;
         };
-        if !self.enum_self_sites.contains(&site) {
-            return v;
-        }
         self.forin_self_meet(v, part)
     }
 
@@ -312,7 +309,7 @@ impl Model {
                     v
                 }
             };
-            let v = self.forin_self_part(v, site, c);
+            let v = self.forin_self_part(v, c);
             if self.enum_named_stores.insert((o, v, site, a)) {
                 self.cons(
                     o,
@@ -335,7 +332,7 @@ impl Model {
                 v
             }
         };
-        let v = self.forin_self_part(v, site, c);
+        let v = self.forin_self_part(v, c);
         if !self.enum_named_stores.insert((o, v, site, a)) {
             return;
         }
