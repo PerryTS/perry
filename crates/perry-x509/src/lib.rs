@@ -199,7 +199,7 @@ impl<'a> Decode<'a> for ProxyCertInfo {
         reader.sequence(|info| {
             Option::<IntRef<'_>>::decode(info)?;
             info.sequence(|policy| {
-                ObjectIdentifier::decode(policy)?;
+                <ObjectIdentifier>::decode(policy)?;
                 Option::<&OctetStringRef>::decode(policy)?;
                 Ok::<_, Self::Error>(Self)
             })
