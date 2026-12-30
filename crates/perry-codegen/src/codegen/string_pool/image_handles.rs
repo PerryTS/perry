@@ -1,7 +1,7 @@
 use crate::block::LlBlock;
 use crate::module::LlModule;
 use crate::strings::StringEntry;
-use crate::types::{DOUBLE, I8, I64, VOID};
+use crate::types::{DOUBLE, I8, I32, I64, VOID};
 
 pub(super) fn target_uses_runtime_boxed_images(triple: &str) -> bool {
     // wasm32 cannot encode a tagged i64 pointer relocation in static data.
@@ -62,6 +62,13 @@ pub(super) fn emit_prepare_agent_strings(
         format!("@{state}")
     });
 
+    // A wasm32 module may have no C library, and its waiters have no other
+    // agent to give the processor to.
+    let yields = written_once.is_some() && !llmod.target_triple.starts_with("wasm32-");
+    if yields {
+        llmod.declare_function("sched_yield", I32, &[]);
+    }
+
     let ready = format!("__perry_agent_strings_ready_{}", module_prefix);
     if agent_strings_tls {
         llmod.add_internal_thread_local_global(&ready, I8, "0");
@@ -76,7 +83,11 @@ pub(super) fn emit_prepare_agent_strings(
         for name in ["store", "wait", "prepared"] {
             prepare_strings.create_block(name);
         }
+        if yields {
+            prepare_strings.create_block("yield");
+        }
     }
+    let yield_label = yields.then(|| prepare_strings.block_mut(6).unwrap().label.clone());
     let prepare_label = prepare_strings.block_mut(1).unwrap().label.clone();
     let done_label = prepare_strings.block_mut(2).unwrap().label.clone();
     let blk = prepare_strings.block_mut(0).unwrap();
@@ -105,7 +116,15 @@ pub(super) fn emit_prepare_agent_strings(
         let blk = prepare_strings.block_mut(4).unwrap();
         let now = blk.load_atomic_acquire(I8, &state, 1);
         let stored = blk.icmp_eq(I8, &now, "2");
-        blk.cond_br(&stored, &prepared_label, &wait_label);
+        if let Some(yield_label) = yield_label {
+            // The storing agent may have no processor: let it run.
+            blk.cond_br(&stored, &prepared_label, &yield_label);
+            let blk = prepare_strings.block_mut(6).unwrap();
+            blk.call(I32, "sched_yield", &[]);
+            blk.br(&wait_label);
+        } else {
+            blk.cond_br(&stored, &prepared_label, &wait_label);
+        }
         5
     } else {
         let blk = prepare_strings.block_mut(1).unwrap();

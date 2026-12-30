@@ -76,8 +76,9 @@ fn callback<'a>(ir: &'a str, prefix: &str) -> &'a str {
         .unwrap()
 }
 
-/// The handles are one per process, since the literals lie in the image; the
-/// guard is each agent's own, so every agent stores them before it reads them.
+/// The handles are one per process, since the literals lie in the image, and
+/// the first agent stores them. The guard is each agent's own, so every agent
+/// makes sure that they are stored before it reads them.
 fn assert_agent_pool(ir: &str, prefix: &str) {
     assert!(
         ir.lines()

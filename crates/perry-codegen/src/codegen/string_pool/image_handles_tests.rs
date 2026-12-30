@@ -158,6 +158,7 @@ fn runtime_boxed_image_handles_are_shared_and_the_ready_guard_follows_agent_tls_
     let publish = at(&format!("store atomic i8 2, {state} release"));
     assert!(claim < store && store < publish, "{prepare}");
     at(&format!("load atomic i8, {state} acquire"));
+    at("call i32 @sched_yield()");
     assert!(
         !emitted("aarch64-unknown-linux-gnu", true).contains("__perry_shared_strings_state_probe"),
         "a link-time constant is stored by nobody"
