@@ -915,7 +915,7 @@ fn locale_compare_default(a_str: Wtf8Str<'_>, b_str: Wtf8Str<'_>) -> f64 {
 /// `String.prototype.localeCompare(other)` — returns a negative number, zero,
 /// or a positive number.
 ///
-/// The root collation (CLDR, as ICU orders it), from the `string-collation`
+/// The root collation (CLDR, as ICU orders it), from the `intl-collation`
 /// install. The compiler selects it for a program that names `localeCompare`;
 /// one that reaches the method by a name it cannot see gets the order below,
 /// without tables:
