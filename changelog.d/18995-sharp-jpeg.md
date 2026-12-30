@@ -1,0 +1,1 @@
+**sharp**: JPEG output is as small as that of the npm package (4:2:0, optimised code tables), transparent pixels lie on black, and CMYK files get the colours of their profile. `chromaSubsampling`, `progressive` and `optimiseCoding` are used. JPEG files with separate scans are read with the right colours.

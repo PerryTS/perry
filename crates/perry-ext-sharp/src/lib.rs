@@ -20,8 +20,10 @@ use perry_ffi::{
 };
 use std::io::Cursor;
 
+mod cmyk;
 mod dispatch;
 mod exports;
+mod jpeg;
 mod metadata;
 mod output;
 mod resize;
@@ -109,18 +111,19 @@ unsafe fn decode_image_from_value(input_bits: i64) -> Option<DynamicImage> {
         if js_buffer_is_buffer(ptr) != 0 {
             perry_ffi::bytes::no_gc(|scope| {
                 let bytes = read_buffer_bytes(ptr as *const BufferHeader, scope)?;
-                image::load_from_memory(bytes).ok()
+                decode_pixels(bytes, image::guess_format(bytes).ok()?)
             })
         } else if JsValue::from_bits(input_bits as u64).is_pointer() {
             None // object/array — not a valid input
         } else {
             let path = read_string(JsString::from_raw(ptr as *mut StringHeader))?;
             let bytes = std::fs::read(path).ok()?;
-            image::load_from_memory(&bytes).ok()
+            decode_pixels(&bytes, image::guess_format(&bytes).ok()?)
         }
     }
 }
 
+pub use jpeg::JpegOptions;
 pub use metadata::{InputFacts, js_sharp_metadata};
 pub use output::{
     js_sharp_avif, js_sharp_jpeg, js_sharp_to_buffer, js_sharp_to_file, js_sharp_webp,
@@ -131,6 +134,7 @@ pub struct SharpHandle {
     pub image: DynamicImage,
     pub format: ImageFormat,
     pub quality: u8,
+    pub jpeg: JpegOptions,
     /// EXIF orientation (1–8) read at load; 1 once consumed by autoOrient.
     pub orientation: u8,
     /// What `.metadata()` reports.
@@ -145,6 +149,7 @@ impl SharpHandle {
             image,
             format: self.format,
             quality: self.quality,
+            jpeg: self.jpeg,
             orientation: self.orientation,
             input: self.input,
         }
@@ -253,15 +258,23 @@ fn decode_image_bytes(bytes: &[u8]) -> Handle {
     }
 }
 
+fn decode_pixels(bytes: &[u8], format: ImageFormat) -> Option<DynamicImage> {
+    if format == ImageFormat::Jpeg && cmyk::has_four_inks(bytes) {
+        return cmyk::decode(bytes);
+    }
+    image::load_from_memory_with_format(bytes, format).ok()
+}
+
 /// The content decides the format; a file name may be wrong about it.
 fn decode_image(bytes: &[u8]) -> Option<SharpHandle> {
     let format = image::guess_format(bytes).ok()?;
-    let image = image::load_from_memory_with_format(bytes, format).ok()?;
+    let image = decode_pixels(bytes, format)?;
     let input = InputFacts::of(&image, Some((format, bytes)));
     Some(SharpHandle {
         image,
         format,
         quality: 80,
+        jpeg: JpegOptions::default(),
         orientation: read_exif_orientation(bytes).unwrap_or(1),
         input,
     })
@@ -368,6 +381,7 @@ pub unsafe extern "C" fn js_sharp_from_input(input_bits: i64) -> Handle {
                     image,
                     format: ImageFormat::Png,
                     quality: 80,
+                    jpeg: JpegOptions::default(),
                     orientation: 1,
                 }),
                 None => -1,
@@ -621,13 +635,11 @@ fn encode_to_vec(
     image: &DynamicImage,
     format: ImageFormat,
     quality: u8,
+    jpeg: JpegOptions,
 ) -> image::ImageResult<Vec<u8>> {
     let mut buf = Cursor::new(Vec::new());
     match format {
-        ImageFormat::Jpeg => {
-            let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, quality);
-            image.write_with_encoder(enc)?;
-        }
+        ImageFormat::Jpeg => return jpeg::encode(image, quality, jpeg),
         ImageFormat::Avif => {
             // speed 6 is a reasonable encode-time/quality balance.
             let enc =
@@ -721,6 +733,7 @@ mod tests {
             image: img,
             format: ImageFormat::Png,
             quality: 80,
+            jpeg: JpegOptions::default(),
             orientation: 1,
         })
     }

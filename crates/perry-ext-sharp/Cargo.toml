@@ -17,6 +17,12 @@ perry-ffi.workspace = true
 # NOT enable `avif-native` (C dav1d decoder), so AVIF is encode-only.
 image = { version = "0.25", features = ["avif"] }
 fast_image_resize = "6"
+# The JPEG encoder of `image` has neither chroma subsampling nor code tables
+# made for the image. `simd` stays off: without it the crate has no `unsafe`.
+jpeg-encoder = "0.7.1"
+# Both are what `image` itself uses: the inks of a CMYK JPEG, and its profile.
+moxcms = "0.8"
+zune-jpeg = "0.5.17"
 kamadak-exif = "0.6"
 
 [dev-dependencies]

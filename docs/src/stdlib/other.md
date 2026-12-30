@@ -52,12 +52,22 @@ keep and return their settings; Perry has no operation cache and works on each i
 `metadata()` tells about the input: `format`, `mediaType`, `size` (of a buffer), `width`, `height`, `space`,
 `channels`, `depth`, `hasAlpha`, `orientation` (EXIF), `autoOrient` and, for GIF and animated WebP, `pages`.
 
+`jpeg` also takes `chromaSubsampling`, `progressive` and `optimiseCoding`; as in the package, it stores one colour
+sample for four pixels unless `chromaSubsampling` is `"4:4:4"`, and puts transparent pixels on black. Its other options
+(`mozjpeg`, `trellisQuantisation`, …) have no effect.
+
+A JPEG with four inks (CMYK) is shown by its own colour profile. Without one, Perry comes close to the colours of the
+package, but not to the digit. A profile in any other image is not used.
+
 `jpeg`, `webp` and `avif` take `quality`, and `toBuffer({ resolveWithObject: true })` gives `{ data, info }`.
 **WebP output is always lossless**, so its `quality` does not make a file smaller; use `jpeg` or `avif` for that.
 
 `resize` takes all options of the package. The crop strategies `entropy` and `attention` throw, and so does
 a `background` as `rgb(…)` or by a colour name outside the 16 basic ones; write those as `#rrggbb` or `{ r, g, b, alpha }`. Steps run in the order
 of the calls, where the package turns an image first and merges two `resize` calls: call `rotate()` before `resize()`.
+
+The licence of the JPEG encoder asks for a credit: programs that use `sharp` must carry this sentence in their
+documentation: "This software is based in part on the work of the Independent JPEG Group."
 
 ## Pseudo-terminals (`node-pty`)
 

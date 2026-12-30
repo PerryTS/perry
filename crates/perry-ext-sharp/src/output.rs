@@ -11,7 +11,7 @@ use perry_ffi::{
 };
 
 use crate::exports::{Failure, abi, integer, invalid_parameter, object, set};
-use crate::{SharpHandle, encode_to_vec, fmt_name, publish, read_str};
+use crate::{JpegOptions, SharpHandle, encode_to_vec, fmt_name, publish, read_str};
 
 fn js(value: f64) -> JsValue {
     JsValue::from_bits(value.to_bits())
@@ -32,6 +32,47 @@ fn read_quality(options: f64, default: u8) -> Result<u8, Failure> {
     }
 }
 
+fn read_flag(options: f64, field: &str, name: &str) -> Result<Option<bool>, Failure> {
+    let flag = object_field_by_name(js(options), field);
+    if flag.is_undefined() || flag.is_null() {
+        return Ok(None);
+    }
+    if flag.is_bool() {
+        return Ok(Some(flag.to_bool()));
+    }
+    Err(invalid_parameter(name, "boolean", flag))
+}
+
+/// The options that the package reads and the encoder has. What the program
+/// does not name stays as an earlier call set it.
+fn read_jpeg_options(options: f64, before: JpegOptions) -> Result<JpegOptions, Failure> {
+    let scope = TransientRootScope::enter();
+    let options = scope.root_nanbox(options);
+    let mut read = before;
+    if let Some(progressive) = read_flag(options.get(), "progressive", "jpegProgressive")? {
+        read.progressive = progressive;
+    }
+    let sampling = object_field_by_name(js(options.get()), "chromaSubsampling");
+    if !sampling.is_undefined() && !sampling.is_null() {
+        read.subsample = match sampling.to_owned_string().as_deref() {
+            Some("4:2:0") => true,
+            Some("4:4:4") => false,
+            _ => {
+                let expected = "one of: 4:2:0, 4:4:4";
+                return Err(invalid_parameter("chromaSubsampling", expected, sampling));
+            }
+        };
+    }
+    let american = object_field_by_name(js(options.get()), "optimizeCoding");
+    if american.is_bool() {
+        read.optimise = american.to_bool();
+    } else if let Some(optimise) = read_flag(options.get(), "optimiseCoding", "jpegOptimiseCoding")?
+    {
+        read.optimise = optimise;
+    }
+    Ok(read)
+}
+
 fn select(handle: Handle, format: ImageFormat, options: f64, default: u8) -> Handle {
     let quality = match read_quality(options, default) {
         Ok(quality) => quality,
@@ -49,7 +90,29 @@ fn select(handle: Handle, format: ImageFormat, options: f64, default: u8) -> Han
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_jpeg(handle: Handle, options: f64) -> Handle {
-    select(handle, ImageFormat::Jpeg, options, 80)
+    let scope = TransientRootScope::enter();
+    let rooted = scope.root_nanbox(options);
+    let quality = read_quality(rooted.get(), 80);
+    let before = get_handle::<SharpHandle>(handle).map(|sharp| sharp.jpeg);
+    let read = quality.and_then(|quality| {
+        let jpeg = read_jpeg_options(rooted.get(), before.unwrap_or_default())?;
+        Ok((quality, jpeg))
+    });
+    // A throw runs no destructors.
+    drop(scope);
+    let (quality, jpeg) = match read {
+        Ok(read) => read,
+        Err(failure) => failure.throw(),
+    };
+    let Some(sharp) = get_handle::<SharpHandle>(handle) else {
+        return -1;
+    };
+    publish(SharpHandle {
+        format: ImageFormat::Jpeg,
+        quality,
+        jpeg,
+        ..sharp.with_image(sharp.image.clone())
+    })
 }
 
 /// The encoder of the `image` crate writes lossless WebP only: `quality` is
@@ -145,10 +208,11 @@ pub unsafe extern "C" fn js_sharp_to_file(
         };
         // The extension decides the format, else the pipeline.
         let format = ImageFormat::from_path(&path).unwrap_or(sharp.format);
-        let written = encode_to_vec(&sharp.image, format, sharp.quality).and_then(|bytes| {
-            std::fs::write(&path, &bytes)?;
-            Ok(Info::of(&sharp.image, format, &bytes))
-        });
+        let written =
+            encode_to_vec(&sharp.image, format, sharp.quality, sharp.jpeg).and_then(|bytes| {
+                std::fs::write(&path, &bytes)?;
+                Ok(Info::of(&sharp.image, format, &bytes))
+            });
         match written {
             Ok(info) => promise.resolve_with(move || js(info.to_js())),
             Err(e) => promise.reject_string(&format!("Failed to save image: {e}")),
@@ -180,7 +244,7 @@ pub extern "C" fn js_sharp_to_buffer(handle: Handle, options: f64) -> *mut Promi
         let Some(sharp) = get_handle::<SharpHandle>(handle) else {
             return promise.reject_string("Invalid sharp handle");
         };
-        match encode_to_vec(&sharp.image, sharp.format, sharp.quality) {
+        match encode_to_vec(&sharp.image, sharp.format, sharp.quality, sharp.jpeg) {
             Ok(bytes) => {
                 let info = Info::of(&sharp.image, sharp.format, &bytes);
                 // The heap belongs to the main thread: the Buffer is made there.
@@ -215,7 +279,7 @@ mod tests {
             let rgb = DynamicImage::ImageRgb8(rgba.to_rgb8());
             for image in [rgba.grayscale(), rgb.grayscale(), rgba, rgb] {
                 for format in [ImageFormat::Jpeg, ImageFormat::Png, ImageFormat::WebP] {
-                    let bytes = encode_to_vec(&image, format, 80).unwrap();
+                    let bytes = encode_to_vec(&image, format, 80, JpegOptions::default()).unwrap();
                     let file = image::load_from_memory(&bytes).unwrap().color();
                     let info = Info::of(&image, format, &bytes);
                     let case = format!("{:?} as {format:?}", image.color());
@@ -223,7 +287,8 @@ mod tests {
                     assert_eq!(info.has_alpha, file.has_alpha(), "{case}");
                 }
                 // The alpha of an AVIF is an auxiliary image.
-                let bytes = encode_to_vec(&image, ImageFormat::Avif, 80).unwrap();
+                let bytes =
+                    encode_to_vec(&image, ImageFormat::Avif, 80, JpegOptions::default()).unwrap();
                 let auxiliary = bytes.windows(4).any(|w| w == b"auxC");
                 let info = Info::of(&image, ImageFormat::Avif, &bytes);
                 assert_eq!(info.has_alpha, auxiliary, "{:?} as AVIF", image.color());

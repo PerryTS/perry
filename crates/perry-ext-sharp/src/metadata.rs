@@ -7,7 +7,7 @@ use perry_ffi::{
 };
 
 use crate::exports::{abi, numbers, set, text};
-use crate::{SharpHandle, fmt_name, read_exif_orientation};
+use crate::{SharpHandle, cmyk, fmt_name, read_exif_orientation};
 
 #[derive(Clone, Copy, Debug)]
 pub struct InputFacts {
@@ -29,14 +29,21 @@ pub struct InputFacts {
 impl InputFacts {
     pub(crate) fn of(image: &DynamicImage, encoded: Option<(ImageFormat, &[u8])>) -> Self {
         let color = image.color();
+        let inks = encoded.is_some_and(|(format, bytes)| {
+            format == ImageFormat::Jpeg && cmyk::has_four_inks(bytes)
+        });
         InputFacts {
             format: encoded.map(|(format, _)| format),
             size: None,
             width: image.width(),
             height: image.height(),
-            channels: color.channel_count(),
+            channels: if inks { 4 } else { color.channel_count() },
             has_alpha: color.has_alpha(),
-            space: if color.has_color() { "srgb" } else { "b-w" },
+            space: match color.has_color() {
+                _ if inks => "cmyk",
+                true => "srgb",
+                false => "b-w",
+            },
             depth: match color.bytes_per_pixel() / color.channel_count() {
                 1 => "uchar",
                 2 => "ushort",

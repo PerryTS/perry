@@ -38,6 +38,13 @@ private = { ignore = true }
 allow = ["AGPL-3.0"]
 crate = "dssim-core"
 
+[[licenses.exceptions]]
+# jpeg-encoder (perry-ext-sharp): its DCT is ported from the Independent JPEG
+# Group's code. IJG is permissive and asks for a credit, which
+# docs/src/stdlib/other.md gives. (cargo-deny knows it as the SPDX id "IJG".)
+allow = ["IJG"]
+crate = "jpeg-encoder"
+
 [[licenses.clarify]]
 # ring's license file is a concatenation cargo-deny can't classify on its own.
 crate = "ring"
