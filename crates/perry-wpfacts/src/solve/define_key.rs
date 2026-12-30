@@ -78,10 +78,16 @@ impl Model {
                 let k = self.node_l("define-key");
                 self.nodes[k as usize].frame = self.nodes[n as usize].frame;
                 self.define_key_node.insert(n, k);
-                self.cons(k, *c);
                 k
             }
         };
+        // Two defines may share the key node: each reads the converted key
+        // again when it grows on its own (`objkey_widen`). A rule the node
+        // has is not added twice. `PERRY_FACTS_SABOTAGE=defkey-onerule`:
+        // the first define's rule only.
+        if self.define_key_sabotage != 7 || self.nodes[k as usize].cons.is_empty() {
+            self.cons(k, *c);
+        }
         for t in texts {
             if self.define_key_texts.insert((k, t)) {
                 self.objkey_watch.entry(t).or_default().push((k, t));

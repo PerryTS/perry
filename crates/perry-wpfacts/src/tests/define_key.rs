@@ -279,3 +279,72 @@ fn the_nodes_of_a_define_arrive_in_any_order() {
         never(&string_at(&body, "other"));
     }
 }
+
+/// Two defines under one key node (a parameter), whose key converts to
+/// another name later: `(defines, later change)`.
+fn shared_key_programs() -> Vec<String> {
+    let forms = [
+        r#"o.__defineGetter__(k, () => "s");"#,
+        r#"o.__defineSetter__(k, (v: any) => {}); Object.defineProperty(o, k, { value: "s" });"#,
+        r#"Object.defineProperty(o, k, { value: "s" });"#,
+        r#"Object.defineProperty(o, k, { get: () => "s" });"#,
+    ];
+    let later = [
+        r#"rj.toString = () => "other";"#,
+        r#"Object.setPrototypeOf(rj, { toString() { return "other"; } });"#,
+    ];
+    let mut out = Vec::new();
+    for (i, a) in forms.iter().enumerate() {
+        for b in [a, &forms[(i + 1) % forms.len()]] {
+            for l in later {
+                out.push(format!(
+                    "const m: any = new N();\nfunction def(k: any) {{ {} {} }}\n\
+                     def(process.argv.length > 5 ? \"x\" : rj);\n\
+                     function change() {{ {l} }}\nchange();\n\
+                     def(process.argv.length > 6 ? \"x\" : rj);",
+                    a.replace("o.", "n.").replace("(o,", "(n,"),
+                    b.replace("o.", "m.").replace("(o,", "(m,"),
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// `string_at` for the second object.
+fn string_at_m(body: &str, name: &str) -> String {
+    string_at(body, name).replace("typeof n[", "typeof m[")
+}
+
+#[test]
+fn a_shared_key_that_converts_anew_reaches_every_define() {
+    for body in shared_key_programs() {
+        for name in ["other", "x", NATIVE] {
+            runs(&string_at(&body, name));
+            runs(&string_at_m(&body, name));
+        }
+        // Without the change neither object has the other name.
+        let body: Vec<&str> = body.lines().filter(|l| !l.contains("change()")).collect();
+        let body = body.join("\n");
+        // An accessor installed under a function as key may still be any name.
+        if !body.contains("__define") && !body.contains("get:") {
+            never(&string_at(&body, "other"));
+            never(&string_at_m(&body, "other"));
+        }
+    }
+}
+
+#[test]
+fn a_shared_key_with_one_rule_misses_a_define() {
+    if super::key_replay::one_at_a_time() {
+        return;
+    }
+    let missed = shared_key_programs()
+        .iter()
+        .filter(|b| {
+            !hit_under(&string_at(b, "other"), "defkey-onerule")
+                || !hit_under(&string_at_m(b, "other"), "defkey-onerule")
+        })
+        .count();
+    assert!(missed > 0, "the control misses nothing");
+}
