@@ -3725,24 +3725,23 @@ pub struct Model {
     pub descs_done: crate::pts::FxHashSet<(Tok, Atom)>,
     /// The value, getter and setter nodes of (object, key).
     pub descs_read: crate::pts::FxHashMap<(Tok, Atom), [NodeId; 3]>,
-    /// FORIN1: (key node, stored value, constant) of a for-in keyed store
-    /// made per String constant of its key (`Cons::StoreKeyed`).
-    pub keyed_named: crate::pts::FxHashSet<(NodeId, NodeId, Atom)>,
+    /// FORIN1: (key node, rule, constant) of a for-in keyed store made per
+    /// String constant of its key (`Cons::StoreKeyed`).
+    pub keyed_named: crate::pts::FxHashSet<(NodeId, KeyedRule, Atom)>,
     /// FORIN1: (call, body token) -> (the shared run's call, its key node).
     pub for_in_named_call: crate::pts::FxHashMap<(CallId, Tok), (CallId, NodeId)>,
     /// (object node, body token, call) whose `ForInKeys` is attached.
     pub for_in_on: crate::pts::FxHashSet<(NodeId, Tok, CallId)>,
-    /// (key node, operand, kind) a keyed rule (`DefineKeyed`, `StoreKeyed`,
-    /// `AccessorKeyed`) has applied once.
-    pub keyed_done: crate::pts::FxHashSet<(NodeId, NodeId, u8)>,
+    /// (key node, rule) a keyed rule (`DefineKeyed`, `StoreKeyed`,
+    /// `AccessorKeyed`, `DeleteKeyed`) has applied once.
+    pub keyed_done: crate::pts::FxHashSet<(NodeId, KeyedRule)>,
     /// DEL-KEY: (key node, receiver node, constant) of a computed-key delete
     /// made by name per String constant of its key (`Cons::DeleteKeyed`).
     pub delete_keyed: crate::pts::FxHashSet<(NodeId, NodeId, Atom)>,
-    /// DEF-KEY: (key node, receiver or accessor node, constant, kind: 0 the
-    /// define, 2 / 3 the getter / setter install) of a computed-key define
-    /// made by name per String constant of its key (`Cons::DefineKeyed`,
+    /// DEF-KEY: (key node, rule, constant) of a computed-key define made by
+    /// name per String constant of its key (`Cons::DefineKeyed`,
     /// `Cons::AccessorKeyed`).
-    pub define_keyed: crate::pts::FxHashSet<(NodeId, NodeId, Atom, u8)>,
+    pub define_keyed: crate::pts::FxHashSet<(NodeId, KeyedRule, Atom)>,
     /// (key node, receiver node, value node, store site, index) a
     /// `StoreIndexed` store has been added for: `true` the index store,
     /// `false` the computed-key one. A shared body's replay has its own key

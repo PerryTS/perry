@@ -380,7 +380,7 @@ impl Model {
                 }
             }
             Cons::AccessorKeyed { holder, f, setter } => {
-                for k in self.keyed_names(n, f, 2 + setter as u8) {
+                for k in self.keyed_names(n, KeyedRule::Accessor { holder, f, setter }) {
                     let key = k.unwrap_or_else(|| self.atom(crate::STAR_KEY));
                     self.cons(
                         f,
