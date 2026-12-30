@@ -1,0 +1,1 @@
+- Faster `perry dev` rebuilds: parameter registers are named by position, so a new local no longer changes the code of every function behind it.
