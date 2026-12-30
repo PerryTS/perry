@@ -5,18 +5,22 @@ crates/perry-runtime/src/value/addr_class.rs | tracked_gc_header_admitting | gc_
 crates/perry-runtime/src/value/addr_class.rs | tracked_gc_type_matches | gc_malloc_header_is_tracked | 1 | The canonical one-kind brand classifier (Symbol) owns its malloc admission; it separates another kind from outside the tracked heap.
 crates/perry-runtime/src/native_handle.rs | handle_from_value | gc_malloc_header_is_tracked | 1 | Native payload-handle admission; not a string receiver.
 crates/perry-runtime/src/timer.rs | raw_closure_pointer | gc_malloc_header_is_tracked | 1 | Closure callback admission; not a string receiver.
-crates/perry-runtime/src/closure/dynamic_props.rs | is_closure_ptr | classify_heap_generation | 1 | Closure branding and test teardown; no string admission.
+crates/perry-runtime/src/closure/dynamic_props.rs | is_closure_ptr | heap_range_base | 1 | Closure branding and test teardown; no string admission.
 crates/perry-runtime/src/closure/dynamic_props.rs | drop | classify_heap_generation | 1 | Closure branding and test teardown; no string admission.
-crates/perry-runtime/src/array/header.rs | clean_arr_ptr | classify_heap_generation | 1 | Array forwarding resolution; no string admission.
-crates/perry-runtime/src/array/honest_word.rs | arena_object_of_word | classify_heap_generation | 1 | Raw array-entry word admission; a POINTER_TAG word is honest. No string admission.
+crates/perry-runtime/src/array/header.rs | clean_arr_ptr | heap_range_base | 1 | Array forwarding resolution; no string admission.
+crates/perry-runtime/src/array/honest_word.rs | arena_object_of_word | heap_range_base | 1 | Raw array-entry word admission; a POINTER_TAG word is honest. No string admission.
 crates/perry-runtime/src/array/forwarding_tests.rs | growth_of_old_array_keeps_forwarding_target_out_of_copying_nursery | classify_heap_generation | 1 | Test of array-generation preservation.
-crates/perry-runtime/src/array/indexing.rs | array_length_fast_lane | classify_heap_generation | 1 | Array representation and forwarding guards; no string admission.
-crates/perry-runtime/src/array/indexing.rs | try_strict_dense_number_store | classify_heap_generation | 1 | Array forwarding target guard; no string admission.
+crates/perry-runtime/src/array/indexing.rs | array_length_fast_lane | heap_range_base | 1 | Array representation and forwarding guards; no string admission.
+crates/perry-runtime/src/array/indexing.rs | try_strict_dense_number_store | heap_range_base | 1 | Array forwarding target guard; no string admission.
 crates/perry-runtime/src/array/push_pop.rs | young_growth_source | classify_heap_generation | 1 | Choose the generation for replacement array storage.
-crates/perry-runtime/src/json/mod.rs | scan_parse_roots_mut | classify_heap_generation | 1 | GC parse-root scanner generation admission, not string validation.
+crates/perry-runtime/src/json/mod.rs | scan_parse_roots_mut | heap_range_base | 1 | GC parse-root scanner generation admission, not string validation.
 crates/perry-runtime/src/json/parser_scan_tests.rs | large_unescaped_parsed_strings_are_individually_tracked_leaves | gc_malloc_header_is_tracked | 1 | Test of parser malloc-leaf ownership.
-crates/perry-runtime/src/object/field_set_by_name.rs | js_object_set_field_by_name | classify_heap_generation | 1 | Array forwarding before a property write; no string admission.
-crates/perry-runtime/src/object/method_site.rs | address_is_prime_stable | classify_heap_generation | 1 | Object method memo publication requires a stable heap generation.
-crates/perry-runtime/src/promise/then_probe.rs | prove_no_then | classify_heap_generation | 1 | Ordinary-object thenable shape proof; no string admission.
+crates/perry-runtime/src/object/field_set_by_name.rs | js_object_set_field_by_name | heap_range_base | 1 | Array forwarding before a property write; no string admission.
+crates/perry-runtime/src/object/method_site.rs | address_is_prime_stable | heap_range_base | 1 | Object method memo publication requires a stable heap generation.
+crates/perry-runtime/src/promise/then_probe.rs | prove_no_then | heap_range_base | 1 | Ordinary-object thenable shape proof; no string admission.
 crates/perry-runtime/src/object/class_registry/construct.rs | drop | classify_heap_generation | 1 | Test fixture teardown of constructor-owned objects.
-crates/perry-runtime/src/object/field_get_set/get_field_by_name.rs | get_field_by_name_past_data_probe | classify_heap_generation | 1 | Array forwarding before a property read; no string admission.
+crates/perry-runtime/src/object/field_get_set/get_field_by_name.rs | get_field_by_name_past_data_probe | heap_range_base | 1 | Array forwarding before a property read; no string admission.
+crates/perry-runtime/src/array/push_pop/growth.rs | growth_stub_source | heap_range_base | 1 | Growth source ownership: collected arena storage or a foreign cell; no string admission.
+crates/perry-runtime/src/pheap/tests.rs | the_page_proof_without_a_generation_is_the_same_proof | heap_range_base | 4 | Test that the two page proofs agree.
+crates/perry-runtime/src/value/addr_class.rs | tracked_gc_header_admitting | heap_range_base | 1 | The canonical classifier owns arena admission and the string extent check.
+crates/perry-runtime/src/value/addr_class.rs | try_read_string_header | heap_range_base | 3 | The canonical classifier owns arena admission and the string extent check.

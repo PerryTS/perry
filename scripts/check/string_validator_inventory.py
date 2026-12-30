@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[2]
-CALL = re.compile(r'\b(classify_heap_generation|gc_malloc_header_is_tracked)\b')
+CALL = re.compile(r'\b(classify_heap_generation|heap_range_base|gc_malloc_header_is_tracked)\b')
 
 def inventory(root):
     hits = []
@@ -37,7 +37,7 @@ def check(root):
         if not line.strip() or line.startswith('#'):
             continue
         path, function, symbol, count, reason = [part.strip() for part in line.split('|', 4)]
-        assert reason and symbol in ('*', 'classify_heap_generation', 'gc_malloc_header_is_tracked')
+        assert reason and symbol in ('*', 'classify_heap_generation', 'heap_range_base', 'gc_malloc_header_is_tracked')
         assert count == '*' or int(count) > 0
         # Wildcards belong only to the metadata owners, never native validators.
         if count == '*':
