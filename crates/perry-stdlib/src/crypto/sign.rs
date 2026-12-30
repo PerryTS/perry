@@ -181,7 +181,7 @@ impl NamedDigest {
     fn prehash(&self) -> Result<RsaDigestKind, OneShotError> {
         match &self.0 {
             None => Ok(RsaDigestKind::Sha256),
-            Some(name) => normalize_sign_algorithm(name).ok_or_else(|| self.invalid()),
+            Some(name) => RsaDigestKind::named(name).ok_or_else(|| self.invalid()),
         }
     }
 
@@ -314,6 +314,17 @@ unsafe fn verify_one_shot(
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let [algorithm, data, key, signature] =
         [algorithm, data, key_val, signature].map(|v| scope.root_nanbox_f64(v));
+    let key_argument = JSValue::from_bits(key_val.to_bits());
+    if key_argument.is_null() || key_argument.is_undefined() {
+        let kind = if key_argument.is_null() {
+            "null"
+        } else {
+            "undefined"
+        };
+        throw_type_error(&format!(
+            "Cannot read properties of {kind} (reading 'padding')"
+        ));
+    }
     let options = KeyOptions::read(&key);
     let context = scope.root_nanbox_f64(ml_dsa_context(&key));
     check_bytes_argument(signature.get_nanbox_f64(), "signature");
@@ -492,7 +503,7 @@ pub(crate) unsafe extern "C-unwind" fn js_crypto_create_public_key_value(key_bit
     // A public key that Perry cannot use, or cannot even read, gives a KeyObject
     // that every use refuses.
     let key = {
-        let pem = key_input_pem(key_bits, KeyArg::PUBLIC, false);
+        let pem = key_input_pem(key_bits, KeyArg::CREATE_PUBLIC, false);
         if let Some(public) = public_pem_from_text(&pem) {
             let asym_type = classify_public_key_surrogate(&public);
             Ok((public, asym_type.unwrap_or(ASYM_UNSUPPORTED)))

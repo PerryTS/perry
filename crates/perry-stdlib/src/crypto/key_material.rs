@@ -127,7 +127,16 @@ impl PublicKeyMaterial {
     /// [`PrivateKeyMaterial::from_argument`] for the public key, which a
     /// private one also names.
     pub(super) unsafe fn from_argument(value: f64, arg: KeyArg) -> Self {
-        let key = Self::parse(&crypto_key_input_to_public_pem(value, arg));
+        Self::from_argument_after(value, arg, || ())
+    }
+
+    /// [`Self::from_argument`] with the `check` of [`key_input_pem_after`].
+    pub(super) unsafe fn from_argument_after(
+        value: f64,
+        arg: KeyArg,
+        check: impl FnOnce(),
+    ) -> Self {
+        let key = Self::parse(&crypto_key_input_to_public_pem_after(value, arg, check));
         key.unwrap_or_else(|| throw_key_refusal(UNSUPPORTED_KEY))
     }
 
