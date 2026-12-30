@@ -26,7 +26,8 @@ pub const K_SMALL: u8 = 1;
 pub const K_LHEAD: u8 = 2;
 pub const K_LTAIL: u8 = 3;
 pub const K_HEADER: u8 = 4;
-/// `PHEAP_POISON`: a freed page that is never used again; its memory is inaccessible.
+/// `PHEAP_POISON`: a freed page, not used again (where the system cannot make
+/// it inaccessible: not before `poison::release_oldest` gives it back).
 pub const K_QUAR: u8 = 5;
 
 const OFF_KIND: usize = 8;
@@ -280,7 +281,8 @@ impl Heap {
         self.take_free_page().expect("a new region has free pages")
     }
 
-    /// The `n` pages at `a` leave the heap for good (`which`: the count they were in).
+    /// The `n` pages at `a` leave the heap (`which`: the count they were in), for
+    /// good or until [`Heap::end_quarantine`].
     fn quarantine(&mut self, a: usize, n: usize, which: usize) {
         let r = Region::of(a);
         let p = Region::page_index(a);
@@ -294,6 +296,30 @@ impl Heap {
         unsafe { *r.count(which) -= n as u32 };
         let (lo, hi) = Self::quarantined_range(r, p, n);
         super::poison::quarantine(a, n, lo, hi - lo, which == C_LARGE);
+    }
+
+    /// The `n` zeroed pages at `a`, quarantined before, are free again; `n` at a
+    /// zombie are its whole mapping, which goes.
+    pub(super) fn end_quarantine(&mut self, a: usize, n: usize) {
+        let s = self.span_of(a).expect("quarantined memory is owned");
+        if s.n > 1 {
+            return self.drop_span(s);
+        }
+        let r = Region(s.base);
+        let p = Region::page_index(a);
+        for q in p..p + n {
+            r.set_kind(q, K_FREE);
+        }
+        unsafe { *r.count(C_FREE) += n as u32 };
+        self.pool_hint = self.pool_hint.min(a);
+    }
+
+    /// Unmap the mapping of a large run that has one of its own.
+    fn drop_span(&mut self, s: Span) {
+        let i = self.regions.partition_point(|x| x.base < s.base);
+        self.regions.remove(i);
+        self.committed -= s.n * REGION;
+        unmap(s.base, s.n);
     }
 
     /// The bytes to make inaccessible now that pages `p..p + n` of `r` are
@@ -403,11 +429,7 @@ impl Heap {
             return;
         }
         if s.n > 1 {
-            let i = self.regions.partition_point(|x| x.base < s.base);
-            self.regions.remove(i);
-            self.committed -= s.n * REGION;
-            unmap(s.base, s.n);
-            return;
+            return self.drop_span(s);
         }
         let r = Region(s.base);
         let p = Region::page_index(run);

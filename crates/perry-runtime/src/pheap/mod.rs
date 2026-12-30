@@ -207,7 +207,12 @@ struct Heap {
     stress_runs: u64,
     stress_runs_since: u64,
     zombies: Vec<usize>,
-    poison_stats: [u64; 6],
+    /// Quarantined memory in the order it was freed, `(first page, pages, large)`,
+    /// and how many pages of it are kept (`poison::release_oldest`).
+    quarantined: std::collections::VecDeque<(usize, usize, bool)>,
+    quarantined_pages: usize,
+    quarantine_limit: usize,
+    poison_stats: [u64; 7],
     /// Bytes `PHEAP_POISON` made inaccessible (whole OS pages).
     poison_protected: u64,
 }
@@ -544,7 +549,10 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     stress_runs: 0,
     stress_runs_since: 0,
     zombies: Vec::new(),
-    poison_stats: [0; 6],
+    quarantined: std::collections::VecDeque::new(),
+    quarantined_pages: 0,
+    quarantine_limit: poison::QUARANTINE_PAGES,
+    poison_stats: [0; 7],
     poison_protected: 0,
 }));
 
@@ -1270,6 +1278,12 @@ pub fn set_poison(on: bool) {
     heap().poison = on;
 }
 
+/// Tests: keep at most `pages` quarantined pages.
+#[cfg(any(test, all(feature = "wasm-image-selftest", target_family = "wasm")))]
+pub fn set_quarantine_limit(pages: usize) {
+    heap().quarantine_limit = pages;
+}
+
 /// Run the verifier after every collection and at every refill; a failure
 /// panics. Also set by `PHEAP_VERIFY`.
 pub fn set_verify(on: bool) {
@@ -1363,6 +1377,8 @@ pub fn thread_exit() {
     }
     h.young_large = Vec::new();
     h.zombies = Vec::new();
+    h.quarantined.clear();
+    h.quarantined_pages = 0;
     h.remset = Vec::new();
     h.mode = Mode::Idle;
     h.pool_hint = 0;
