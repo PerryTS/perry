@@ -29,7 +29,7 @@ set -euo pipefail
 WORKSPACE_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$WORKSPACE_ROOT"
 
-VERSION="$(grep -E '^version = "0\.5\.' Cargo.toml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')"
+VERSION="$(sed -n '/^\[workspace\.package\]/,/^\[/p' Cargo.toml | grep -m1 '^version' | sed -E 's/.*"([^"]+)".*/\1/')"
 echo "Workspace version: ${VERSION}"
 echo "Prerequisites: publish perry-native-registration and perry-abi, then perry-runtime, before perry-ffi."
 echo "The dependency versions required by Cargo.toml must already resolve on crates.io."

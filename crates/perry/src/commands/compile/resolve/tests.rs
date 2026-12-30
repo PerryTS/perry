@@ -114,10 +114,11 @@ mod abi_validation_tests {
 
     #[test]
     fn the_check_is_not_the_compiler_version() {
-        // The compiler's own package version (0.5.x) is not the manifest
-        // ABI: a 0.6 package loads although the compiler is 0.5.x.
-        assert!(env!("CARGO_PKG_VERSION").starts_with("0.5."));
-        assert!(validate_abi_version(&manifest_with_abi(Some("0.6"))).is_ok());
+        // `abiVersion` names the native ABI: a 0.5 package loads although the
+        // compiler's own version is outside that range.
+        let compiler = semver::Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
+        assert!(!semver::VersionReq::parse("0.5").unwrap().matches(&compiler));
+        assert!(validate_abi_version(&manifest_with_abi(Some("0.5"))).is_ok());
     }
 
     #[test]
