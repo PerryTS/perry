@@ -6,7 +6,7 @@
 //! A read of a written local is still substituted when every read of the
 //! parameter comes before anything in the body, or in a later argument,
 //! that could run code (`WriteCensus::substitutes_arg`, `arg_read_order`).
-use super::call_inliner::{inline_calls_in_stmts, try_inline_call, try_inline_simple_call};
+use super::call_inliner::{try_inline_call, try_inline_simple_call};
 use super::*;
 use perry_hir::{BinaryOp, CompareOp, Module, Param, UpdateOp};
 
@@ -108,15 +108,14 @@ fn g_expr_body() -> HashMap<FuncId, Function> {
 fn inline_expr(arg: Expr, census: &WriteCensus) -> (Vec<Stmt>, Expr) {
     try_inline_simple_call(
         &call(Expr::FuncRef(G), vec![arg]),
-        &g_expr_body(),
-        &HashMap::new(),
-        &HashMap::new(),
+        InlineScope {
+            func_candidates: &g_expr_body(),
+            method_candidates: &HashMap::new(),
+            census,
+            preserve_loop_closures: false,
+        },
         &ExactReceiverFacts::new(),
         &mut 1000,
-        census,
-        None,
-        &HashMap::new(),
-        false,
     )
     .expect("g inlines")
 }
@@ -165,15 +164,14 @@ fn the_statement_path_reads_a_written_argument_before_the_body() {
     let funcs = HashMap::from([(G, function(G, vec![param(A)], body))]);
     let (setup, _) = try_inline_call(
         &call(Expr::FuncRef(G), vec![Expr::LocalGet(M)]),
-        &funcs,
-        &HashMap::new(),
-        &HashMap::new(),
+        InlineScope {
+            func_candidates: &funcs,
+            method_candidates: &HashMap::new(),
+            census: &census(true),
+            preserve_loop_closures: false,
+        },
         &ExactReceiverFacts::new(),
         &mut 1000,
-        &census(true),
-        None,
-        &HashMap::new(),
-        false,
     )
     .expect("f inlines");
     assert_bound_first(&setup, &Expr::LocalGet(M));
@@ -217,15 +215,14 @@ fn the_method_path_reads_a_written_argument_before_the_body() {
     let inline = |census: &WriteCensus| {
         try_inline_call(
             &call(callee.clone(), vec![Expr::LocalGet(M)]),
-            &HashMap::new(),
-            &methods,
-            &HashMap::new(),
+            InlineScope {
+                func_candidates: &HashMap::new(),
+                method_candidates: &methods,
+                census,
+                preserve_loop_closures: false,
+            },
             &facts,
             &mut 1000,
-            census,
-            None,
-            &HashMap::new(),
-            false,
         )
         .expect("add inlines")
         .0
@@ -281,15 +278,14 @@ fn inline_simple_in(callee: Function, args: Vec<Expr>, census: &WriteCensus) -> 
     let id = callee.id;
     try_inline_simple_call(
         &call(Expr::FuncRef(id), args),
-        &HashMap::from([(id, callee)]),
-        &HashMap::new(),
-        &HashMap::new(),
+        InlineScope {
+            func_candidates: &HashMap::from([(id, callee)]),
+            method_candidates: &HashMap::new(),
+            census,
+            preserve_loop_closures: false,
+        },
         &ExactReceiverFacts::new(),
         &mut 1000,
-        census,
-        None,
-        &HashMap::new(),
-        false,
     )
     .expect("the callee inlines")
 }
@@ -375,16 +371,14 @@ fn a_loop_condition_over_a_written_local_is_inlined() {
     }];
     inline_calls_in_stmts(
         &mut stmts,
-        &HashMap::from([(ON_BOARD, in_range())]),
-        &HashMap::new(),
-        &HashMap::new(),
-        &mut HashMap::new(),
+        InlineScope {
+            func_candidates: &HashMap::from([(ON_BOARD, in_range())]),
+            method_candidates: &HashMap::new(),
+            census: &census(true),
+            preserve_loop_closures: false,
+        },
         &mut ExactReceiverFacts::new(),
         &mut 1000,
-        &census(true),
-        None,
-        &HashMap::new(),
-        false,
     );
     let [Stmt::While { condition, .. }] = stmts.as_slice() else {
         panic!("the loop stays one statement: {stmts:?}");
@@ -408,16 +402,14 @@ fn a_loop_update_keeps_a_call_that_needs_setup() {
     let before = format!("{stmts:?}");
     inline_calls_in_stmts(
         &mut stmts,
-        &g_expr_body(),
-        &HashMap::new(),
-        &HashMap::new(),
-        &mut HashMap::new(),
+        InlineScope {
+            func_candidates: &g_expr_body(),
+            method_candidates: &HashMap::new(),
+            census: &census(true),
+            preserve_loop_closures: false,
+        },
         &mut ExactReceiverFacts::new(),
         &mut 1000,
-        &census(true),
-        None,
-        &HashMap::new(),
-        false,
     );
     assert_eq!(format!("{stmts:?}"), before);
 }
@@ -604,15 +596,14 @@ fn the_statement_and_method_paths_substitute_an_early_read() {
     );
     let (setup, result) = try_inline_call(
         &call(Expr::FuncRef(G), vec![Expr::LocalGet(M)]),
-        &HashMap::from([(G, f)]),
-        &HashMap::new(),
-        &HashMap::new(),
+        InlineScope {
+            func_candidates: &HashMap::from([(G, f)]),
+            method_candidates: &HashMap::new(),
+            census: &census(true),
+            preserve_loop_closures: false,
+        },
         &ExactReceiverFacts::new(),
         &mut 1000,
-        &census(true),
-        None,
-        &HashMap::new(),
-        false,
     )
     .expect("f inlines");
     let all = format!("{setup:?} {result:?}");
@@ -652,15 +643,14 @@ fn the_statement_and_method_paths_substitute_an_early_read() {
     let inline = |body: Expr| {
         try_inline_simple_call(
             &call(callee.clone(), vec![Expr::LocalGet(M)]),
-            &HashMap::new(),
-            &method(body),
-            &HashMap::new(),
+            InlineScope {
+                func_candidates: &HashMap::new(),
+                method_candidates: &method(body),
+                census: &census(true),
+                preserve_loop_closures: false,
+            },
             &facts,
             &mut 1000,
-            &census(true),
-            None,
-            &HashMap::new(),
-            false,
         )
         .expect("is inlines")
     };

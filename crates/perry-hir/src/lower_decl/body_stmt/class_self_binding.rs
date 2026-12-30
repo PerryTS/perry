@@ -5,7 +5,7 @@ use anyhow::Result;
 use swc_ecma_ast as ast;
 
 use crate::ir::{Class, Expr};
-use crate::lower::LoweringContext;
+use crate::lower::{ClassExprCaptures, LoweringContext};
 use crate::types::LocalId;
 
 /// Lower a function-body class declaration, asking `lower_class_decl` for a
@@ -25,7 +25,8 @@ pub(super) fn lower_body_class_decl(
 }
 
 /// The `ClassExprFresh` evaluation owner for a declaration: its self-binding,
-/// when anything the evaluation runs reads it. The owner local is registered
+/// when anything the evaluation runs reads it: the captured expressions, or a
+/// static value or computed key of `members`. The owner local is registered
 /// with the enclosing body so it is declared (and shadow-rooted) at body
 /// entry, before codegen stores the evaluated class object in it — the same
 /// contract a named class expression's self-binding has (`arm_class.rs`).
@@ -34,9 +35,7 @@ pub(super) fn decl_self_binding_owner(
     self_binding: Option<LocalId>,
     class_name: &str,
     captured_exprs: &[Expr],
-    named_statics: &[(String, Expr)],
-    computed_keys: &[(String, Expr)],
-    computed_statics: &[(String, Expr)],
+    members: &[&[(String, Expr)]],
     byte_offset: u32,
 ) -> Option<LocalId> {
     let self_id = self_binding?;
@@ -47,9 +46,9 @@ pub(super) fn decl_self_binding_owner(
         refs.contains(&self_id)
     };
     let used = captured_exprs.iter().any(&uses_self)
-        || named_statics.iter().any(|(_, value)| uses_self(value))
-        || computed_keys.iter().any(|(_, key)| uses_self(key))
-        || computed_statics.iter().any(|(_, value)| uses_self(value));
+        || members
+            .iter()
+            .any(|exprs| exprs.iter().any(|(_, expr)| uses_self(expr)));
     if !used {
         return None;
     }
@@ -58,13 +57,13 @@ pub(super) fn decl_self_binding_owner(
         .map(<[_]>::to_vec)
         .unwrap_or_default();
     let env_class = ctx.is_class_env(class_name).then(|| class_name.to_string());
-    ctx.body_class_expr_captures.push((
-        self_id,
-        ids,
-        class_name.to_string(),
+    ctx.body_class_expr_captures.push(ClassExprCaptures {
+        owner: self_id,
+        captured: ids,
+        template: class_name.to_string(),
         env_class,
         byte_offset,
-    ));
+    });
     Some(self_id)
 }
 

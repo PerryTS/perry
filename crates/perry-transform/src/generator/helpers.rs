@@ -209,7 +209,7 @@ pub fn wrap_in_promise_resolve(value: Expr, byte_offset: u32) -> Expr {
 /// bodies so nested returns inside the state-machine's if-chain are
 /// all covered. Used on `.next()` / `.return()` / `.throw()` closure
 /// bodies of async generators.
-pub fn wrap_returns_in_promise(stmts: &mut Vec<Stmt>) {
+pub fn wrap_returns_in_promise(stmts: &mut [Stmt]) {
     for stmt in stmts.iter_mut() {
         match stmt {
             Stmt::Return(Some(expr), ret_offset) => {

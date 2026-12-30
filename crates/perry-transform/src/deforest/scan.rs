@@ -30,22 +30,20 @@ fn scan_stmt_call_sites(
     out: &mut HashSet<FuncId>,
 ) {
     match stmt {
-        Stmt::Let { init, .. } => {
-            if let Some(e) = init {
-                // Allowed shape: top-level Call { callee: FuncRef(prod) }
-                if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = e
-                    && matches!(callee.as_ref(), Expr::FuncRef(id) if candidates.contains_key(id))
-                {
-                    // The CALL ITSELF is fine. But its args may
-                    // themselves contain producer calls in unsafe
-                    // positions; recurse into args only.
-                    for a in args {
-                        scan_expr_call_sites(a, candidates, out);
-                    }
-                    return;
+        Stmt::Let { init: Some(e), .. } => {
+            // Allowed shape: top-level Call { callee: FuncRef(prod) }
+            if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = e
+                && matches!(callee.as_ref(), Expr::FuncRef(id) if candidates.contains_key(id))
+            {
+                // The CALL ITSELF is fine. But its args may
+                // themselves contain producer calls in unsafe
+                // positions; recurse into args only.
+                for a in args {
+                    scan_expr_call_sites(a, candidates, out);
                 }
-                scan_expr_call_sites(e, candidates, out);
+                return;
             }
+            scan_expr_call_sites(e, candidates, out);
         }
         Stmt::Expr(e) => {
             // Allowed shape: top-level Stmt::Expr(Call { callee: FuncRef(prod) })
@@ -60,10 +58,8 @@ fn scan_stmt_call_sites(
             scan_expr_call_sites(e, candidates, out);
         }
         Stmt::Throw(e) => scan_expr_call_sites(e, candidates, out),
-        Stmt::Return(opt, _) => {
-            if let Some(e) = opt {
-                scan_expr_call_sites(e, candidates, out);
-            }
+        Stmt::Return(Some(e), _) => {
+            scan_expr_call_sites(e, candidates, out);
         }
         Stmt::If {
             condition,
@@ -479,16 +475,12 @@ fn scan_stmt_funcrefs(
     out: &mut HashSet<FuncId>,
 ) {
     match stmt {
-        Stmt::Let { init, .. } => {
-            if let Some(e) = init {
-                scan_expr_funcrefs(e, candidates, out);
-            }
+        Stmt::Let { init: Some(e), .. } => {
+            scan_expr_funcrefs(e, candidates, out);
         }
         Stmt::Expr(e) | Stmt::Throw(e) => scan_expr_funcrefs(e, candidates, out),
-        Stmt::Return(opt, _) => {
-            if let Some(e) = opt {
-                scan_expr_funcrefs(e, candidates, out);
-            }
+        Stmt::Return(Some(e), _) => {
+            scan_expr_funcrefs(e, candidates, out);
         }
         Stmt::If {
             condition,

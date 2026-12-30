@@ -209,14 +209,13 @@ impl Shallow for Vec<Param> {
 }
 
 /// The copy of `e` with a hole (counted in `n`) at each sub-expression.
-#[allow(clippy::clone_on_copy)]
 fn shallow(e: &Expr, n: &mut usize) -> Expr {
     match e {
         Expr::Undefined => Expr::Undefined,
         Expr::Null => Expr::Null,
-        Expr::Bool(a0) => Expr::Bool(a0.clone()),
-        Expr::Number(a0) => Expr::Number(a0.clone()),
-        Expr::Integer(a0) => Expr::Integer(a0.clone()),
+        Expr::Bool(a0) => Expr::Bool(*a0),
+        Expr::Number(a0) => Expr::Number(*a0),
+        Expr::Integer(a0) => Expr::Integer(*a0),
         Expr::BigInt(a0) => Expr::BigInt(a0.clone()),
         Expr::String(a0) => Expr::String(a0.clone()),
         Expr::WtfString(a0) => Expr::WtfString(a0.clone()),
@@ -228,20 +227,20 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             plural_param,
         } => Expr::I18nString {
             key: key.clone(),
-            string_idx: string_idx.clone(),
+            string_idx: *string_idx,
             params: Shallow::shallow(params, n),
             plural_forms: plural_forms.clone(),
             plural_param: plural_param.clone(),
         },
-        Expr::LocalGet(a0) => Expr::LocalGet(a0.clone()),
-        Expr::LocalSet(a0, a1) => Expr::LocalSet(a0.clone(), Shallow::shallow(a1, n)),
+        Expr::LocalGet(a0) => Expr::LocalGet(*a0),
+        Expr::LocalSet(a0, a1) => Expr::LocalSet(*a0, Shallow::shallow(a1, n)),
         Expr::ScopedTemp { id, value, body } => Expr::ScopedTemp {
-            id: id.clone(),
+            id: *id,
             value: Shallow::shallow(value, n),
             body: Shallow::shallow(body, n),
         },
-        Expr::GlobalGet(a0) => Expr::GlobalGet(a0.clone()),
-        Expr::GlobalSet(a0, a1) => Expr::GlobalSet(a0.clone(), Shallow::shallow(a1, n)),
+        Expr::GlobalGet(a0) => Expr::GlobalGet(*a0),
+        Expr::GlobalSet(a0, a1) => Expr::GlobalSet(*a0, Shallow::shallow(a1, n)),
         Expr::WithGet {
             object,
             property,
@@ -261,13 +260,13 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             object: Shallow::shallow(object, n),
             property: property.clone(),
             value: Shallow::shallow(value, n),
-            fallback: fallback.clone(),
-            strict: strict.clone(),
+            fallback: *fallback,
+            strict: *strict,
         },
         Expr::Update { id, op, prefix } => Expr::Update {
-            id: id.clone(),
-            op: op.clone(),
-            prefix: prefix.clone(),
+            id: *id,
+            op: *op,
+            prefix: *prefix,
         },
         Expr::Binary {
             op,
@@ -276,12 +275,12 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             byte_offset,
         } => Expr::Binary {
             byte_offset: *byte_offset,
-            op: op.clone(),
+            op: *op,
             left: Shallow::shallow(left, n),
             right: Shallow::shallow(right, n),
         },
         Expr::Unary { op, operand } => Expr::Unary {
-            op: op.clone(),
+            op: *op,
             operand: Shallow::shallow(operand, n),
         },
         Expr::Compare {
@@ -291,7 +290,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             byte_offset,
         } => Expr::Compare {
             byte_offset: *byte_offset,
-            op: op.clone(),
+            op: *op,
             left: Shallow::shallow(left, n),
             right: Shallow::shallow(right, n),
         },
@@ -302,7 +301,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             byte_offset,
         } => Expr::Logical {
             byte_offset: *byte_offset,
-            op: op.clone(),
+            op: *op,
             left: Shallow::shallow(left, n),
             right: Shallow::shallow(right, n),
         },
@@ -317,8 +316,8 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             callee: Shallow::shallow(callee, n),
             args: Shallow::shallow(args, n),
             type_args: type_args.clone(),
-            byte_offset: byte_offset.clone(),
-            byte_end: byte_end.clone(),
+            byte_offset: *byte_offset,
+            byte_end: *byte_end,
             callee_text: callee_text.clone(),
         },
         Expr::CallSpread {
@@ -332,12 +331,12 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             callee: Shallow::shallow(callee, n),
             args: Shallow::shallow(args, n),
             type_args: type_args.clone(),
-            byte_offset: byte_offset.clone(),
-            byte_end: byte_end.clone(),
+            byte_offset: *byte_offset,
+            byte_end: *byte_end,
             callee_text: callee_text.clone(),
         },
         Expr::SuperCallSpread(a0) => Expr::SuperCallSpread(Shallow::shallow(a0, n)),
-        Expr::FuncRef(a0) => Expr::FuncRef(a0.clone()),
+        Expr::FuncRef(a0) => Expr::FuncRef(*a0),
         Expr::ExternFuncRef {
             name,
             param_types,
@@ -371,8 +370,8 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         } => Expr::PropertyGet {
             object: Shallow::shallow(object, n),
             property: property.clone(),
-            byte_offset: byte_offset.clone(),
-            byte_end: byte_end.clone(),
+            byte_offset: *byte_offset,
+            byte_end: *byte_end,
         },
         Expr::PropertySet {
             object,
@@ -384,8 +383,8 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             object: Shallow::shallow(object, n),
             property: property.clone(),
             value: Shallow::shallow(value, n),
-            byte_offset: byte_offset.clone(),
-            byte_end: byte_end.clone(),
+            byte_offset: *byte_offset,
+            byte_end: *byte_end,
         },
         Expr::PropertyUpdate {
             object,
@@ -398,11 +397,11 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         } => Expr::PropertyUpdate {
             object: Shallow::shallow(object, n),
             property: property.clone(),
-            op: op.clone(),
-            prefix: prefix.clone(),
-            strict: strict.clone(),
-            byte_offset: byte_offset.clone(),
-            byte_end: byte_end.clone(),
+            op: *op,
+            prefix: *prefix,
+            strict: *strict,
+            byte_offset: *byte_offset,
+            byte_end: *byte_end,
         },
         Expr::IndexGet {
             object,
@@ -413,9 +412,9 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         } => Expr::IndexGet {
             object: Shallow::shallow(object, n),
             index: Shallow::shallow(index, n),
-            element_offset: element_offset.clone(),
-            byte_offset: byte_offset.clone(),
-            byte_end: byte_end.clone(),
+            element_offset: *element_offset,
+            byte_offset: *byte_offset,
+            byte_end: *byte_end,
         },
         Expr::RegionCall { callee, args } => Expr::RegionCall {
             callee: Shallow::shallow(callee, n),
@@ -436,9 +435,9 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             object: Shallow::shallow(object, n),
             index: Shallow::shallow(index, n),
             value: Shallow::shallow(value, n),
-            element_offset: element_offset.clone(),
-            byte_offset: byte_offset.clone(),
-            byte_end: byte_end.clone(),
+            element_offset: *element_offset,
+            byte_offset: *byte_offset,
+            byte_end: *byte_end,
         },
         Expr::IndexUpdate {
             object,
@@ -452,12 +451,12 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         } => Expr::IndexUpdate {
             object: Shallow::shallow(object, n),
             index: Shallow::shallow(index, n),
-            op: op.clone(),
-            prefix: prefix.clone(),
-            strict: strict.clone(),
-            element_offset: element_offset.clone(),
-            byte_offset: byte_offset.clone(),
-            byte_end: byte_end.clone(),
+            op: *op,
+            prefix: *prefix,
+            strict: *strict,
+            element_offset: *element_offset,
+            byte_offset: *byte_offset,
+            byte_end: *byte_end,
         },
         Expr::Object(a0) => Expr::Object(Shallow::shallow(a0, n)),
         Expr::LiteralChunks(a0) => Expr::LiteralChunks(Shallow::shallow(a0, n)),
@@ -470,7 +469,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         } => Expr::LiteralSlotInit {
             object: Shallow::shallow(object, n),
             key: key.clone(),
-            slot: slot.clone(),
+            slot: *slot,
             value: Shallow::shallow(value, n),
         },
         Expr::ObjectSpread { parts } => Expr::ObjectSpread {
@@ -518,11 +517,11 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             object,
         } => Expr::PrivateBrandCheck {
             class_name: class_name.clone(),
-            class_id: class_id.clone(),
+            class_id: *class_id,
             field_name: field_name.clone(),
-            kind: kind.clone(),
-            is_static: is_static.clone(),
-            receiver_is_brand_owner: receiver_is_brand_owner.clone(),
+            kind: *kind,
+            is_static: *is_static,
+            receiver_is_brand_owner: *receiver_is_brand_owner,
             object: Shallow::shallow(object, n),
         },
         Expr::PrivateGuard {
@@ -535,11 +534,11 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             object,
         } => Expr::PrivateGuard {
             class_name: class_name.clone(),
-            class_id: class_id.clone(),
+            class_id: *class_id,
             field_name: field_name.clone(),
-            kind: kind.clone(),
-            op: op.clone(),
-            receiver_is_brand_owner: receiver_is_brand_owner.clone(),
+            kind: *kind,
+            op: *op,
+            receiver_is_brand_owner: *receiver_is_brand_owner,
             object: Shallow::shallow(object, n),
         },
         Expr::Await(a0, off) => Expr::Await(Shallow::shallow(a0, n), *off),
@@ -550,7 +549,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         } => Expr::Yield {
             byte_offset: *byte_offset,
             value: Shallow::shallow(value, n),
-            delegate: delegate.clone(),
+            delegate: *delegate,
         },
         Expr::New {
             class_name,
@@ -563,9 +562,9 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             class_name: class_name.clone(),
             args: Shallow::shallow(args, n),
             type_args: type_args.clone(),
-            byte_offset: byte_offset.clone(),
-            cap_args_appended: cap_args_appended.clone(),
-            byte_end: byte_end.clone(),
+            byte_offset: *byte_offset,
+            cap_args_appended: *cap_args_appended,
+            byte_end: *byte_end,
         },
         Expr::NewDynamic {
             callee,
@@ -577,8 +576,8 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         } => Expr::NewDynamic {
             callee: Shallow::shallow(callee, n),
             args: Shallow::shallow(args, n),
-            byte_offset: byte_offset.clone(),
-            byte_end: byte_end.clone(),
+            byte_offset: *byte_offset,
+            byte_end: *byte_end,
             callee_text: callee_text.clone(),
             cjs_class_ref: cjs_class_ref.clone(),
         },
@@ -591,8 +590,8 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         } => Expr::NewDynamicSpread {
             callee: Shallow::shallow(callee, n),
             args: Shallow::shallow(args, n),
-            byte_offset: byte_offset.clone(),
-            byte_end: byte_end.clone(),
+            byte_offset: *byte_offset,
+            byte_end: *byte_end,
             callee_text: callee_text.clone(),
         },
         Expr::NewTarget => Expr::NewTarget,
@@ -602,7 +601,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             is_static,
         } => Expr::ClassMethodHome {
             class_name: class_name.clone(),
-            is_static: is_static.clone(),
+            is_static: *is_static,
         },
         Expr::EnumMember {
             enum_name,
@@ -618,7 +617,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         } => Expr::EnumImage {
             class_name: class_name.clone(),
             stores: stores.clone(),
-            strict: strict.clone(),
+            strict: *strict,
         },
         Expr::StaticFieldGet {
             class_name,
@@ -680,8 +679,8 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             guarded,
         } => Expr::ClassEnvGet {
             class_name: class_name.clone(),
-            index: index.clone(),
-            guarded: guarded.clone(),
+            index: *index,
+            guarded: *guarded,
         },
         Expr::ClassEnvSet {
             class_name,
@@ -691,10 +690,10 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             publish,
         } => Expr::ClassEnvSet {
             class_name: class_name.clone(),
-            index: index.clone(),
+            index: *index,
             value: Shallow::shallow(value, n),
-            guarded: guarded.clone(),
-            publish: publish.clone(),
+            guarded: *guarded,
+            publish: *publish,
         },
         Expr::ClassEnvStamp {
             class_name,
@@ -715,9 +714,9 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             prefer_fallback,
         } => Expr::ClassCaptureValue {
             class_name: class_name.clone(),
-            index: index.clone(),
+            index: *index,
             fallback: Shallow::shallow(fallback, n),
-            prefer_fallback: prefer_fallback.clone(),
+            prefer_fallback: *prefer_fallback,
         },
         Expr::RegisterClassStaticSymbol {
             class_name,
@@ -740,10 +739,10 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             class_name: class_name.clone(),
             key_expr: Shallow::shallow(key_expr, n),
             method_name: method_name.clone(),
-            is_static: is_static.clone(),
-            param_count: param_count.clone(),
-            has_rest: has_rest.clone(),
-            definition_order: definition_order.clone(),
+            is_static: *is_static,
+            param_count: *param_count,
+            has_rest: *has_rest,
+            definition_order: *definition_order,
         },
         Expr::RegisterClassComputedAccessor {
             class_name,
@@ -757,8 +756,8 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             key_expr: Shallow::shallow(key_expr, n),
             getter_name: getter_name.clone(),
             setter_name: setter_name.clone(),
-            is_static: is_static.clone(),
-            definition_order: definition_order.clone(),
+            is_static: *is_static,
+            definition_order: *definition_order,
         },
         Expr::ClassExprFresh {
             template,
@@ -773,7 +772,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             definition_steps,
         } => Expr::ClassExprFresh {
             template: template.clone(),
-            evaluation_owner: evaluation_owner.clone(),
+            evaluation_owner: *evaluation_owner,
             named_statics: Shallow::shallow(named_statics, n),
             computed_keys: Shallow::shallow(computed_keys, n),
             computed_statics: Shallow::shallow(computed_statics, n),
@@ -794,7 +793,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         } => Expr::SetFunctionPrototype {
             func: Shallow::shallow(func, n),
             proto: Shallow::shallow(proto, n),
-            strict: strict.clone(),
+            strict: *strict,
         },
         Expr::RegisterPrototypeMethod {
             class_name,
@@ -852,7 +851,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             key,
             value,
         } => Expr::SuperPropertySet {
-            parent_class_id: parent_class_id.clone(),
+            parent_class_id: *parent_class_id,
             parent_class_name: parent_class_name.clone(),
             key: Shallow::shallow(key, n),
             value: Shallow::shallow(value, n),

@@ -63,7 +63,7 @@ pub(super) fn introduces_closure(function: &Function) -> bool {
 mod tests {
     use super::*;
     use crate::inline::ExactReceiverFacts;
-    use crate::inline::call_inliner::inline_calls_in_stmts;
+    use crate::inline::call_inliner::{InlineScope, inline_calls_in_stmts};
     use crate::local_occurrences::WriteCensus;
     use perry_hir::BinaryOp;
     use perry_hir::types::Type;
@@ -172,16 +172,14 @@ mod tests {
         ]);
         inline_calls_in_stmts(
             stmts,
-            &functions,
-            &HashMap::new(),
-            &HashMap::new(),
-            &mut HashMap::new(),
+            InlineScope {
+                func_candidates: &functions,
+                method_candidates: &HashMap::new(),
+                census: &WriteCensus::unwritten(),
+                preserve_loop_closures: false,
+            },
             &mut ExactReceiverFacts::new(),
             &mut 100,
-            &WriteCensus::unwritten(),
-            None,
-            &HashMap::new(),
-            false,
         );
     }
 

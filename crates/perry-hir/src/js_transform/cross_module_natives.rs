@@ -243,38 +243,40 @@ pub fn scan_for_native_func_returns(
     local_id_native_instances: &mut HashMap<crate::types::LocalId, (String, String)>,
 ) {
     match stmt {
-        Stmt::Let { id, init, .. } => {
-            if let Some(init_expr) = init {
-                // Unwrap Await if present
-                let call_expr = match init_expr {
-                    Expr::Await(inner, _) => inner.as_ref(),
-                    other => other,
+        Stmt::Let {
+            id,
+            init: Some(init_expr),
+            ..
+        } => {
+            // Unwrap Await if present
+            let call_expr = match init_expr {
+                Expr::Await(inner, _) => inner.as_ref(),
+                other => other,
+            };
+            // Check if it's a call to a function that returns a native instance
+            if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = call_expr {
+                let func_name = match callee.as_ref() {
+                    Expr::ExternFuncRef { name, .. } => Some(name.as_str()),
+                    Expr::FuncRef(_) => None, // local funcs already handled by lower.rs
+                    _ => None,
                 };
-                // Check if it's a call to a function that returns a native instance
-                if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = call_expr {
-                    let func_name = match callee.as_ref() {
-                        Expr::ExternFuncRef { name, .. } => Some(name.as_str()),
-                        Expr::FuncRef(_) => None, // local funcs already handled by lower.rs
-                        _ => None,
-                    };
-                    // The binding is keyed by its id only: the name map holds
-                    // imported bindings, which an `ExternFuncRef` names, and a
-                    // local of the same spelling is another binding (#17231).
-                    if let Some(fname) = func_name
-                        && let Some((module, class)) = func_return_instances.get(fname)
-                    {
-                        local_id_native_instances.insert(*id, (module.clone(), class.clone()));
-                    }
+                // The binding is keyed by its id only: the name map holds
+                // imported bindings, which an `ExternFuncRef` names, and a
+                // local of the same spelling is another binding (#17231).
+                if let Some(fname) = func_name
+                    && let Some((module, class)) = func_return_instances.get(fname)
+                {
+                    local_id_native_instances.insert(*id, (module.clone(), class.clone()));
                 }
-                // Recurse into any closures embedded in the init expression
-                // (e.g. `new Promise((resolve, reject) => { const sock = openSocket(...) })`).
-                scan_expr_for_closure_returns(
-                    init_expr,
-                    func_return_instances,
-                    local_native_instances,
-                    local_id_native_instances,
-                );
             }
+            // Recurse into any closures embedded in the init expression
+            // (e.g. `new Promise((resolve, reject) => { const sock = openSocket(...) })`).
+            scan_expr_for_closure_returns(
+                init_expr,
+                func_return_instances,
+                local_native_instances,
+                local_id_native_instances,
+            );
         }
         Stmt::Expr(e) | Stmt::Throw(e) => {
             scan_expr_for_closure_returns(

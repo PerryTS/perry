@@ -1861,8 +1861,8 @@ fn split_static_path_prefix(path: &str) -> (&str, &str) {
         let trimmed = path.trim_start_matches('/');
         return ("//", trimmed);
     }
-    if path.starts_with('/') {
-        return ("/", &path[1..]);
+    if let Some(rest) = path.strip_prefix('/') {
+        return ("/", rest);
     }
     if path.as_bytes().get(1).is_some_and(|b| *b == b':') {
         return (&path[..2], &path[2..]);

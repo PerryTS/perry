@@ -1273,27 +1273,24 @@ pub(super) fn try_module_static_methods(
             let is_net_module = ctx.is_builtin_module_namespace(obj_name, "net");
             if is_net_module && let ast::MemberProp::Ident(method_ident) = &member.prop {
                 let method_name = method_ident.sym.as_ref();
-                match method_name {
-                    "createServer" => {
-                        let (options, connection_listener) = match args.as_slice() {
-                            [Expr::Closure { .. }] => (None, args.into_iter().next().map(Box::new)),
-                            _ => {
-                                let mut args_iter = args.into_iter();
-                                let options = args_iter.next().map(Box::new);
-                                let connection_listener = args_iter.next().map(Box::new);
-                                (options, connection_listener)
-                            }
-                        };
-                        return Ok(Ok(Expr::NetCreateServer {
-                            options,
-                            connection_listener,
-                        }));
-                    }
-                    // createConnection/connect: see sibling site above —
-                    // falls through to generic NativeMethodCall so the LLVM
-                    // backend's NATIVE_MODULE_TABLE dispatch can handle it.
-                    _ => {} // Fall through to generic handling
+                if method_name == "createServer" {
+                    let (options, connection_listener) = match args.as_slice() {
+                        [Expr::Closure { .. }] => (None, args.into_iter().next().map(Box::new)),
+                        _ => {
+                            let mut args_iter = args.into_iter();
+                            let options = args_iter.next().map(Box::new);
+                            let connection_listener = args_iter.next().map(Box::new);
+                            (options, connection_listener)
+                        }
+                    };
+                    return Ok(Ok(Expr::NetCreateServer {
+                        options,
+                        connection_listener,
+                    }));
                 }
+                // createConnection/connect: see sibling site above —
+                // falls through to generic NativeMethodCall so the LLVM
+                // backend's NATIVE_MODULE_TABLE dispatch can handle it.
             }
 
             // Check for AbortSignal static helpers: timeout / abort / any (#2582).
