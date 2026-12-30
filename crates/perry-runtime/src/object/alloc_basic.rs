@@ -526,6 +526,9 @@ pub(crate) fn object_alloc_unpublished(class_id: u32, field_count: u32) -> *mut 
 /// (`object_inline_capacity`), not only those `shape` traces. That is the rule
 /// for all births: a slot holds a word its object wrote from birth on, so a
 /// store may read the word it replaces without asking whether there is one.
+/// A birth that fills its slots itself instead makes each first store a raw
+/// one or `gc::runtime_store_newborn_jsvalue_slot`, before anything else can
+/// store into the object.
 #[inline(always)]
 pub(super) unsafe fn init_unpublished(
     ptr: *mut ObjectHeader,

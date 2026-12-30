@@ -105,6 +105,8 @@ unsafe fn fields(object: *const ObjectHeader) -> *const u64 {
         .cast()
 }
 
+/// The first store into slot `slot` of the newborn `object`, whose birth
+/// (`born_on`) left it unwritten.
 #[inline]
 unsafe fn copy_value(object: *mut ObjectHeader, slot: usize, bits: u64) {
     let address = fields(object).cast_mut().add(slot);
@@ -115,12 +117,7 @@ unsafe fn copy_value(object: *mut ObjectHeader, slot: usize, bits: u64) {
     }
     if crate::value::is_heap_ref_bits(bits) {
         // Allocate-black and old births still shade/remember their edges.
-        crate::gc::runtime_store_jsvalue_slot_layout_deferred(
-            object as usize,
-            address as usize,
-            slot,
-            bits,
-        );
+        crate::gc::runtime_store_newborn_jsvalue_slot(object as usize, address as usize, bits);
     } else {
         // GC_STORE_AUDIT(INIT): pointer-free value in fresh object storage.
         address.write(bits);

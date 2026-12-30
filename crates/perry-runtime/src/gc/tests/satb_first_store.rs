@@ -96,3 +96,24 @@ fn the_first_store_of_a_fast_birth_logs_no_old_word() {
         crate::object::js_object_alloc_fast_with_parent(0, 0, 0)
     });
 }
+
+/// The copy of `{ ...source }` is born with its slots unwritten; the copied
+/// values are their first words.
+#[test]
+fn the_copy_of_a_spread_logs_no_old_word() {
+    first_store_logs_no_old_word("spread", &|| unsafe {
+        let (child, _) = alloc_old_test_object(0);
+        let child = f64::from_bits(ptr_bits(child as usize));
+        let source = crate::object::js_object_alloc_plain(2);
+        for name in [b"copied_a", b"copied_b"] {
+            let key = crate::string::intern_ascii_literal(name);
+            crate::object::js_object_set_field_by_name(source, key, child);
+        }
+        let made = crate::object::js_object_spread_fresh(
+            f64::from_bits(crate::value::TAG_UNDEFINED),
+            crate::value::js_nanbox_pointer(source as i64),
+            0,
+        );
+        (made.to_bits() & POINTER_MASK) as *mut ObjectHeader
+    });
+}

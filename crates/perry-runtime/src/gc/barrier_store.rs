@@ -96,6 +96,23 @@ pub(crate) fn runtime_store_jsvalue_slot_layout_deferred(
     super::layout::layout_pointer_bearing_bits(value_bits)
 }
 
+/// The first store into slot `slot_addr` of a newborn: the caller's birth left
+/// the slot unwritten and writes it once, so there is no old word to log
+/// ([`runtime_store_jsvalue_slot_layout_deferred`] reads one). The child is
+/// recorded as for any store.
+#[inline]
+pub(crate) fn runtime_store_newborn_jsvalue_slot(
+    parent_user: usize,
+    slot_addr: usize,
+    value_bits: u64,
+) {
+    unsafe {
+        // GC_STORE_AUDIT(BARRIERED): the newborn's slot barrier follows.
+        std::ptr::write(slot_addr as *mut u64, value_bits);
+        runtime_write_barrier_resolved_slot(parent_user, slot_addr, value_bits);
+    }
+}
+
 /// Object-inline owner store. Retire the numeric-prefix proof before
 /// writing any bits, then perform string alias demotion and the generational
 /// barrier. Object tracing reads the ShapeId rep, so it needs no layout note.
