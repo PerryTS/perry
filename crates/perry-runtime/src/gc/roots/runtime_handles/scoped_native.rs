@@ -32,7 +32,7 @@ pub struct RuntimeHandleScope {
 
 #[inline(always)]
 fn value_handle<'scope>(word: u64) -> RuntimeHandle<'scope> {
-    #[cfg(any(test, feature = "gc-test-hooks"))]
+    #[cfg(any(test, feature = "gc-test-hooks", feature = "pheap-audit"))]
     live_words::add(word);
     RuntimeHandle {
         word: Cell::new(word),
@@ -430,6 +430,8 @@ pub(super) fn visit_rooted_cells(address: usize, visitor: &mut RuntimeRootVisito
     // SAFETY: the entry is retired before its buffer's owner is freed.
     let cells = unsafe { &*(address as *const Vec<RuntimeHandle<'static>>) };
     for cell in cells.iter() {
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::held::slot(cell.word.as_ptr() as usize, cell.word.get());
         visitor.visit_held_word(cell.word.get());
     }
 }
@@ -438,7 +440,10 @@ pub(super) fn visit_rooted_cells(address: usize, visitor: &mut RuntimeRootVisito
 pub(super) fn visit_held_cells(address: usize, len: u32, visitor: &mut RuntimeRootVisitor<'_>) {
     for index in 0..len as usize {
         // SAFETY: the entry is retired before the buffer is freed.
-        visitor.visit_held_word(unsafe { (address as *const u64).add(index).read() });
+        let word = unsafe { (address as *const u64).add(index).read() };
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::held::slot(address + 8 * index, word);
+        visitor.visit_held_word(word);
     }
 }
 
@@ -452,7 +457,7 @@ pub struct RuntimeHandle<'scope> {
 impl Drop for RuntimeHandle<'_> {
     #[inline(always)]
     fn drop(&mut self) {
-        #[cfg(any(test, feature = "gc-test-hooks"))]
+        #[cfg(any(test, feature = "gc-test-hooks", feature = "pheap-audit"))]
         live_words::remove(self.word.get());
         // SAFETY: no instruction; the operand only keeps the word live.
         unsafe {
@@ -474,7 +479,7 @@ impl<'scope> RuntimeHandle<'scope> {
 
     #[inline(always)]
     fn store(&self, word: u64) {
-        #[cfg(any(test, feature = "gc-test-hooks"))]
+        #[cfg(any(test, feature = "gc-test-hooks", feature = "pheap-audit"))]
         {
             live_words::remove(self.word.get());
             live_words::add(word);
@@ -592,7 +597,7 @@ impl<'scope> RuntimeHandle<'scope> {
 /// handle roots its value from its creation to its drop, wherever it lies. A
 /// test that must show a handle is found where the program keeps it calls
 /// `test_force_scan`.
-#[cfg(any(test, feature = "gc-test-hooks"))]
+#[cfg(any(test, feature = "gc-test-hooks", feature = "pheap-audit"))]
 pub(super) mod live_words {
     use super::RuntimeRootVisitor;
     use std::cell::RefCell;
@@ -616,6 +621,16 @@ pub(super) mod live_words {
         }
     }
 
+    /// The words of the live handles, for `pheap::audit::held`.
+    #[cfg(feature = "pheap-audit")]
+    pub(in crate::gc::roots::runtime_handles) fn each(f: &mut dyn FnMut(u64)) {
+        for index in 0..WORDS.borrow().len() {
+            let word = WORDS.borrow()[index];
+            f(word);
+        }
+    }
+
+    #[cfg(any(test, feature = "gc-test-hooks"))]
     pub(in crate::gc::roots::runtime_handles) fn visit(visitor: &mut RuntimeRootVisitor<'_>) {
         if !crate::pheap::scan::test_visits_handles() || crate::pheap::scan::handles_dropped() {
             return;

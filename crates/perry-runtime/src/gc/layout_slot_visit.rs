@@ -763,6 +763,14 @@ pub(crate) unsafe fn visit_traced_slots(header: *mut GcHeader, mut visit: impl F
     visit_gc_rewrite_slots::<false>(header, |slot| visit(slot.slot as usize));
 }
 
+/// The address of every slot the trace reads for the cell at `header`, for
+/// `pheap::audit::held`.
+#[cfg(feature = "pheap-audit")]
+pub(crate) fn audit_visit_cell_slots(header: *mut u8, visit: &mut dyn FnMut(usize)) {
+    // SAFETY: the caller names an allocated, initialized cell.
+    unsafe { visit_gc_rewrite_slots::<false>(header.cast(), |slot| visit(slot.slot as usize)) };
+}
+
 /// [`visit_gc_rewrite_slots`] through the ONE shared, out-of-line copy of the
 /// rewrite-descriptor and layout decoder. The walker's slot action is a
 /// separate function either way (it was never inlined into the decoder), so

@@ -221,6 +221,8 @@ macro_rules! define_direct_call_site {
                 this: crate::closure::JsThis,
                 $($arg: f64),+
             ) -> f64 {
+                #[cfg(feature = "pheap-audit")]
+                crate::pheap::audit::held::entering();
                 // SAFETY: `self.0` is the resolved body of `closure` at this
                 // arity, or the dispatcher fallback.
                 unsafe { (self.0)(closure, this, $($arg),+) }

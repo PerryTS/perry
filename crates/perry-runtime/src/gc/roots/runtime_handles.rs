@@ -335,6 +335,12 @@ pub(crate) fn scan_runtime_handle_roots_mut(visitor: &mut RuntimeRootVisitor<'_>
     scoped::live_words::visit(visitor);
 }
 
+/// Every word a live handle of this thread holds, for `pheap::audit::held`.
+#[cfg(feature = "pheap-audit")]
+pub(crate) fn audit_visit_live_handles(f: &mut dyn FnMut(u64)) {
+    scoped::live_words::each(f);
+}
+
 #[derive(Default)]
 pub(crate) struct RuntimeHandleRootScanState {
     cursor: usize,

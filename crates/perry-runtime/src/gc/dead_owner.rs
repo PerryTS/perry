@@ -460,6 +460,20 @@ fn fan_out(
     }
 }
 
+/// Every address the prunes ask about, each answered with "alive", for
+/// `pheap::audit::held`.
+#[cfg(feature = "pheap-audit")]
+pub(crate) fn audit_ask_prunes(asked: &mut dyn FnMut(usize)) {
+    let asked = RefCell::new(asked);
+    let ask = |addr: usize| {
+        (asked.borrow_mut())(addr);
+        false
+    };
+    crate::string::prune_property_atoms(&ask);
+    fan_out(&ask, false, true, None);
+    crate::weakref::prune_dead_weak_holders(&ask);
+}
+
 /// Host-owned post-trace cleanup uses the same inventory and ordering as the
 /// standalone collector, but only exact host Dead answers prove owner death.
 /// Native Vec/HashMap scratch uses the Rust allocator; these prunes must never
