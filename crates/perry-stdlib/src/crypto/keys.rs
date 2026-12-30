@@ -21,22 +21,16 @@ pub(crate) unsafe extern "C-unwind" fn js_crypto_create_secret_key(
     key: f64,
     encoding: f64,
 ) -> *mut ObjectHeader {
-    if !is_byte_source(key) {
+    if !is_byte_source(key) || perry_runtime::validators::is_key(key) {
         perry_runtime::validators::throw_invalid_arg_type(
             "key",
             "an instance of ArrayBuffer, Buffer, TypedArray, or DataView",
             key,
         );
     }
-    let bytes = if JSValue::from_bits(key.to_bits()).is_any_string() {
-        // Resolved before the key is copied: an unknown name throws.
-        let named = name_bytes(encoding).is_some_and(|name| !name.is_empty());
-        let tag = encoding_tag_from_arg(named.then_some(encoding)).unwrap_or(EncodingTag::Utf8);
-        encoded_argument_bytes(key, Some(tag))
-    } else {
-        Zeroizing::new(argument_bytes(key))
-    };
-    new_secret_key(bytes)
+    // Resolved before the key is copied: an unknown name throws.
+    let tag = string_encoding(key, encoding);
+    new_secret_key(encoded_argument_bytes(key, tag))
 }
 
 /// `crypto.generateKeySync("aes"|"hmac", { length })` -> secret KeyObject.

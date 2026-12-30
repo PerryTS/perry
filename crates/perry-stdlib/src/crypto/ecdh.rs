@@ -10,8 +10,8 @@ pub(super) fn register_key_agreement<T: Send + Sync + 'static>(state: T) -> f64 
 /// refused as an unknown one.
 unsafe fn stream_digest(algorithm: f64) -> RsaDigestKind {
     perry_runtime::validators::validate_string(algorithm, "algorithm");
-    let digest = js_string_bytes(algorithm.to_bits())
-        .and_then(|algorithm| normalize_sign_algorithm(&algorithm));
+    let digest =
+        js_string_bytes(algorithm.to_bits()).and_then(|algorithm| RsaDigestKind::named(&algorithm));
     digest.unwrap_or_else(|| {
         perry_runtime::fs::validate::throw_type_error_with_code(
             "Invalid digest",
@@ -152,10 +152,13 @@ impl EcdhError {
                 &format!("Invalid ECDH format: {}", format_argument(value)),
                 "ERR_CRYPTO_ECDH_INVALID_FORMAT",
             ),
-            Self::Encoding(value) => throw_type_error_with_code(
-                &format!("Unknown encoding: {}", format_argument(value)),
-                "ERR_UNKNOWN_ENCODING",
-            ),
+            Self::Encoding(value) => match name_bytes(value) {
+                Some(name) => throw_unknown_encoding(&name),
+                None => throw_type_error_with_code(
+                    &format!("Unknown encoding: {}", format_argument(value)),
+                    "ERR_UNKNOWN_ENCODING",
+                ),
+            },
             Self::Thrown(error) => perry_runtime::exception::rethrow_caught(error),
             Self::KeyType(value) => perry_runtime::validators::throw_invalid_arg_type(
                 "key",
@@ -346,8 +349,7 @@ pub unsafe fn dispatch_sign(handle: i64, method: &str, args: &[f64]) -> f64 {
             // Converting the encoding can run program code, which can collect.
             let scope = perry_runtime::gc::RuntimeHandleScope::new();
             let key = scope.root_nanbox_f64(ecdh_arg(args, 0));
-            let output_encoding =
-                ecdh_output_encoding(ecdh_arg(args, 1)).unwrap_or_else(|error| error.throw());
+            let output_encoding = scope.root_nanbox_f64(ecdh_arg(args, 1));
             let options = KeyOptions::read(&key);
             let arg = KeyArg::PRIVATE.named("privateKey");
             let key = PrivateKeyMaterial::from_argument(key.get_nanbox_f64(), arg);
@@ -356,7 +358,16 @@ pub unsafe fn dispatch_sign(handle: i64, method: &str, args: &[f64]) -> f64 {
                 .store(true, std::sync::atomic::Ordering::Relaxed);
             let signature = key.sign_digest(h.alg, &h.data.lock().unwrap(), &options);
             match signature {
-                Ok(signature) => signature_output(&signature, output_encoding),
+                Ok(signature) => {
+                    match ecdh_output_encoding(output_encoding.get_nanbox_f64()) {
+                        Ok(encoding) => signature_output(&signature, encoding),
+                        Err(error) => {
+                            // A throw runs no destructor.
+                            drop(signature);
+                            error.throw()
+                        }
+                    }
+                }
                 Err(refusal) => throw_key_refusal(refusal),
             }
         }
@@ -524,19 +535,17 @@ pub unsafe fn dispatch_verify(handle: i64, method: &str, args: &[f64]) -> f64 {
                 perry_runtime::value::js_nanbox_pointer(handle)
             }
         }
-        "verify" if args.len() >= 2 => {
+        "verify" => {
             // Reading a key option can run a getter, which can collect.
             let scope = perry_runtime::gc::RuntimeHandleScope::new();
-            let key = scope.root_nanbox_f64(args[0]);
-            let signature = scope.root_nanbox_f64(args[1]);
+            let key = scope.root_nanbox_f64(ecdh_arg(args, 0));
+            let signature = scope.root_nanbox_f64(ecdh_arg(args, 1));
             let encoding = scope.root_nanbox_f64(ecdh_arg(args, 2));
             let options = KeyOptions::read(&key);
-            let key = PublicKeyMaterial::from_argument(key.get_nanbox_f64(), KeyArg::PUBLIC);
+            let check = || check_bytes_argument(signature.get_nanbox_f64(), "signature");
+            let key = key.get_nanbox_f64();
+            let key = PublicKeyMaterial::from_argument_after(key, KeyArg::PUBLIC, check);
             let signature = signature.get_nanbox_f64();
-            if !is_byte_source(signature) || perry_runtime::validators::is_key(signature) {
-                drop(key);
-                throw_not_bytes(signature, "signature");
-            }
             // Node applies `signatureEncoding` only to string signatures.
             // Buffer inputs keep their bytes and ignore even an invalid third
             // argument. A string with no encoding defaults to UTF-8.
