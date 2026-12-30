@@ -144,6 +144,73 @@ fn a_reassigned_prototype_leaves_earlier_constructions_alone() {
 }
 
 #[test]
+fn shapes_state_an_ordinary_chain_to_its_end() {
+    let _global = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let (base, derived, other) = (
+        compiled_function(),
+        compiled_function(),
+        compiled_function(),
+    );
+    construct(base);
+    construct(other);
+    let link = crate::value::js_nanbox_pointer(construct(base) as i64);
+    crate::object::js_set_function_prototype(derived, link);
+    let obj = crate::value::js_nanbox_pointer(construct(derived) as i64);
+    let asked = |func| ordinary_compiled_function_has_instance(obj, func);
+    assert_eq!(asked(derived), Some(OrdinaryInstanceof::Instance));
+    assert_eq!(asked(base), Some(OrdinaryInstanceof::Instance));
+    assert_eq!(asked(other), Some(OrdinaryInstanceof::NotInstance));
+    // Length is no reason to leave the shapes.
+    let mut deep = obj;
+    for _ in 0..45 {
+        let func = compiled_function();
+        crate::object::js_set_function_prototype(func, deep);
+        deep = crate::value::js_nanbox_pointer(construct(func) as i64);
+    }
+    let asked = |func| ordinary_compiled_function_has_instance(deep, func);
+    assert_eq!(asked(base), Some(OrdinaryInstanceof::Instance));
+    assert_eq!(asked(other), Some(OrdinaryInstanceof::NotInstance));
+}
+
+/// A literal's birth can stamp a compiled class id on an object that is linked
+/// to %Object.prototype%, not to that class's prototype.
+#[test]
+fn a_default_link_answers_for_an_object_with_a_class_id() {
+    let _global = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    crate::object::builtin_prototype_value("Object");
+    let func = compiled_function();
+    construct(func);
+    let literal = crate::object::js_object_alloc(0, 0);
+    unsafe { (*literal).class_id = 7 };
+    assert_eq!(
+        ordinary_compiled_function_has_instance(
+            crate::value::js_nanbox_pointer(literal as i64),
+            func
+        ),
+        Some(OrdinaryInstanceof::NotInstance)
+    );
+}
+
+/// The complete walk goes on from the cell whose shape does not state the next link.
+#[test]
+fn a_chain_leaves_the_shapes_below_its_first_exotic_link() {
+    let _global = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let other = compiled_function();
+    construct(other);
+    let array = crate::array::js_array_alloc(0);
+    let over_array = crate::object::js_object_create(crate::value::js_nanbox_pointer(array as i64));
+    let stop = (over_array.to_bits() & crate::value::POINTER_MASK) as usize;
+    let value = crate::object::js_object_create(crate::object::js_object_create(over_array));
+    assert_eq!(
+        ordinary_compiled_function_has_instance(value, other),
+        Some(OrdinaryInstanceof::PrototypeWalk(stop))
+    );
+}
+
+#[test]
 fn an_own_has_instance_is_never_answered_from_the_shape() {
     let _global = crate::gc::global_side_table_test_lock();
     let _no_move = crate::gc::GcSuppressScope::new();
