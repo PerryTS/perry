@@ -780,9 +780,16 @@ pub unsafe fn dispatch_x509_method(handle: i64, method: &str, args: &[f64]) -> f
             let Some(other_handle) = x509_handle_arg(value) else {
                 x509_throw_certificate_arg(value);
             };
-            let issued = get_handle_mut::<X509Handle>(other_handle)
-                .map(|other| x509_check_issued_value(&h.der, &other.der));
-            js_bool(issued.unwrap_or_else(|| x509_throw_certificate_arg(value)))
+            let Some(other) =
+                get_handle_mut::<X509Handle>(other_handle).map(|other| other.der.clone())
+            else {
+                x509_throw_certificate_arg(value);
+            };
+            // Read again: both arguments can be the same certificate.
+            let Some(h) = get_handle_mut::<X509Handle>(handle) else {
+                return nanbox_undefined();
+            };
+            js_bool(x509_check_issued_value(&h.der, &other))
         }
         _ => nanbox_undefined(),
     }
