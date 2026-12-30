@@ -230,7 +230,12 @@ mod c3c_tests {
         assert_eq!(descriptor.keys, keys as u64);
         assert_eq!(descriptor.logical_key_count, 0);
         assert_eq!(descriptor.live_inline_slot_count, 1);
-        unsafe { debug_assert_object_shape_parity(obj) };
+        unsafe {
+            debug_assert_object_shape_parity(obj);
+            // The key is still in its slot: a later collection of this thread
+            // must not find it past the length.
+            (*keys).length = 1;
+        }
     }
 
     /// #6759 C3c stamp invariant on a REAL object through the real

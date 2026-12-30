@@ -191,7 +191,7 @@ fn test_array_named_property_store_into_old_array_records_the_old_to_young_edge(
     let (old_arr, _) = unsafe { alloc_old_test_array(1) };
     // One slot of spare capacity, so the reserve is taken in place and the
     // array stays in the old generation (a full array uses the fallback table).
-    unsafe { (*old_arr).length = 0 };
+    unsafe { crate::array::array_truncate_length(old_arr, 0) };
     let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
     let old_arr =
         unsafe { set_array_named_property(old_arr, "young", f64::from_bits(ptr_bits(young))) };

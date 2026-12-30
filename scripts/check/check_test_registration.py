@@ -41,7 +41,7 @@ A numeric threshold cannot tell a new dark file from an old one: fix one, add
 one, and the tally is unchanged. Every non-registered candidate is named here
 with a reason. A stale exclusion — one that no longer matches a file on disk —
 is itself a FAILURE, so an exclusion cannot outlive the file it excuses (the
-same rule `scripts/gc/gc_root_dominance_allowlist.json` uses).
+same rule the allowlist of `scripts/gc/gc_root_dominance_check.py` has).
 
 Usage:
     python3 scripts/check/check_test_registration.py             # check the repo
@@ -417,14 +417,6 @@ GLOB_DRIVEN = (
      "(is_case; tests/tooling/parity/test_parity_runner.py pins it)"),
     ("scripts/gc/gc_repsel_matrix.py", "every case in a gc/ or representation/ "
      "folder (scripts/gc/gc_corpus_sources.py); an empty folder list is an error"),
-    ("scripts/gc/gc_root_dominance_corpus.sh", "the same folders, plus the paths of "
-     "scripts/gc/gc_root_dominance_corpus.txt; a listed path that is gone is an error"),
-    ("scripts/gc/gc_root_dominance_dep_corpus.sh", "ONE fixed entry point; the "
-     "rest of tests/fixtures/programs/gc-dep-corpus/ reaches the compiler only by being "
-     "imported from it, so the registry is the import graph. The script "
-     "itself asserts that every .ts in that directory produced a module — "
-     "which is the check a size floor could NOT be, since ~90 modules of "
-     "`zod` swamp any count a missing 40-line source would cross"),
     ("benchmarks/bench.py", "glob over benchmarks/<subject>/*.ts"),
     ("cargo test", "crates/<c>/tests/*.rs suite roots are auto-discovered "
      "targets; the deeper files are mechanism `rust-test-modules` above"),
