@@ -451,7 +451,7 @@ fn fork_launch(
         });
     }
 
-    match command.spawn() {
+    match super::default_signals::spawn(&mut command) {
         Ok(child) => {
             // The child now holds fd 3; the parent keeps `parent_sock`.
             drop(child_sock);

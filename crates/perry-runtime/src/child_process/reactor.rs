@@ -1252,7 +1252,7 @@ pub extern "C" fn js_child_process_spawn_streams(cmd_ptr: i64, args: f64, option
             let launch = crate::agent_state::spawn::refuse_unclaimed_self(
                 &command.get_program().to_string_lossy(),
             )
-            .and_then(|()| command.spawn());
+            .and_then(|()| super::default_signals::spawn(&mut command));
             #[cfg(windows)]
             let launch = super::windows_child::spawn(
                 &mut command,
