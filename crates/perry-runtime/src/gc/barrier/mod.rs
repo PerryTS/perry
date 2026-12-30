@@ -1200,9 +1200,9 @@ pub(super) fn replay_old_parent_slot_range(parent_addr: usize, slots: *mut u64, 
 }
 
 /// [`replay_old_parent_slot_range`] for an old page-heap parent. Its record is
-/// one per page of a large run and one per small cell, so after a young child,
-/// or on a page that has its record, the walk goes on at the next page, and a
-/// small parent is done. False: not such a parent, or the replay is counted.
+/// one per slot of a large run and one per small cell, so a large run records
+/// every slot that names a young cell, and a small parent is done after the
+/// first. False: not such a parent, or the replay is counted.
 fn replay_paged_parent(parent_addr: usize, slots: usize, count: usize) -> bool {
     let probe = crate::arena::PagedProbe::read();
     let header = parent_addr - GC_HEADER_SIZE;
@@ -1220,40 +1220,33 @@ fn replay_paged_parent(parent_addr: usize, slots: usize, count: usize) -> bool {
         return true;
     }
     let parent = header as *mut u8;
-    let end = slots + count * std::mem::size_of::<u64>();
     let large = crate::pheap::is_large_cell(parent);
-    let mut slot = slots;
-    while slot < end {
-        let next_page = (slot & !(crate::pheap::PAGE - 1)) + crate::pheap::PAGE;
-        let stop = if large { next_page.min(end) } else { end };
-        if crate::pheap::reads_slot(parent, slot) {
-            slot = stop;
-            continue;
-        }
-        while slot < stop {
-            let child = decode_heap_addr(unsafe { *(slot as *const u64) });
-            let young = child != 0
-                && if probe
-                    .paged_base(child.wrapping_sub(GC_HEADER_SIZE))
-                    .is_some()
-                {
-                    let flags =
-                        unsafe { (*((child - GC_HEADER_SIZE) as *const GcHeader)).gc_flags };
-                    flags & GC_FLAG_TENURED == 0
-                } else {
-                    remembered_child_needs_tracking(child)
-                };
-            if young {
-                crate::pheap::remember(parent, slot);
+    if !large && crate::pheap::reads_slot(parent, slots) {
+        return true;
+    }
+    for i in 0..count {
+        let slot = slots + i * std::mem::size_of::<u64>();
+        let child = decode_heap_addr(unsafe { *(slot as *const u64) });
+        let young = child != 0
+            && if probe
+                .paged_base(child.wrapping_sub(GC_HEADER_SIZE))
+                .is_some()
+            {
+                let flags = unsafe { (*((child - GC_HEADER_SIZE) as *const GcHeader)).gc_flags };
+                flags & GC_FLAG_TENURED == 0
+            } else {
+                remembered_child_needs_tracking(child)
+            };
+        if young {
+            crate::pheap::remember(parent, slot);
+            if !large {
                 break;
             }
-            slot += std::mem::size_of::<u64>();
+            #[cfg(test)]
+            if crate::arena::sabotage::skipping(crate::arena::sabotage::REPLAY_FIRST) {
+                break;
+            }
         }
-        #[cfg(test)]
-        if slot < stop && crate::arena::sabotage::skipping(crate::arena::sabotage::REPLAY_PAGES) {
-            break;
-        }
-        slot = stop;
     }
     true
 }
@@ -1605,7 +1598,7 @@ pub(super) fn remember_old_to_young_slot(parent_addr: usize, slot_addr: usize) -
 /// has decided "this parent owes an entry for this child" ends in one of the
 /// three functions around this one; on the page heap they record the PARENT
 /// in the page heap's list (`pheap::remember`: deduplicated by the REMEMBERED
-/// header bit; a large run also gets the slot's page dirty). The old
+/// header bit; a large run also gets the slot's bit). The old
 /// structures (slot bitmaps of old blocks, `EXTERNAL_DIRTY_SLOT_PAGES`) take
 /// no entry. `None`: an image parent, which keeps its own record.
 #[inline]

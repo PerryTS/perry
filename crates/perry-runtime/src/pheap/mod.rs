@@ -173,6 +173,11 @@ struct Heap {
     /// `PHEAP_SABOTAGE=dirtybit`: a store into a large run lists the run and
     /// leaves the page of the slot clean (`PHEAP_VERIFY` must report it).
     sabotage_dirty: bool,
+    /// `PHEAP_SABOTAGE=slotbit`: such a store dirties the page and leaves the
+    /// slot's own bit unset (`PHEAP_VERIFY` must report it). `pageslots`: it
+    /// makes every slot of the page due (the pause checks must fail).
+    sabotage_slotbit: bool,
+    sabotage_pageslots: bool,
     /// `PHEAP_SABOTAGE=freerow`: a large run is taken and its pages stay in the free row
     /// (`PHEAP_VERIFY` must report it). `unsampled`: the pacer's bound reads no bytes handed out.
     sabotage_freerow: bool,
@@ -548,6 +553,8 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     births_in_gc: 0,
     sabotage_births: false,
     sabotage_dirty: false,
+    sabotage_slotbit: false,
+    sabotage_pageslots: false,
     sabotage_freerow: false,
     sabotage_unsampled: false,
     sabotage_runstart: false,
@@ -638,6 +645,8 @@ impl Heap {
             self.sabotage_births |= sabotage.contains(&"births");
             self.sabotage_edge |= sabotage.contains(&"edge");
             self.sabotage_dirty |= sabotage.contains(&"dirtybit");
+            self.sabotage_slotbit |= sabotage.contains(&"slotbit");
+            self.sabotage_pageslots |= sabotage.contains(&"pageslots");
             self.sabotage_freerow |= sabotage.contains(&"freerow");
             self.sabotage_unsampled |= sabotage.contains(&"unsampled");
             self.sabotage_runstart |= sabotage.contains(&"runstart");
@@ -1331,6 +1340,14 @@ pub fn set_sabotage_births(on: bool) {
 /// (`PHEAP_SABOTAGE=dirtybit`).
 pub fn set_sabotage_dirty(on: bool) {
     heap().sabotage_dirty = on;
+}
+
+/// Tests: stores leave a due slot's bit unset (`PHEAP_SABOTAGE=slotbit`), or
+/// make every slot of its page due (`PHEAP_SABOTAGE=pageslots`).
+#[cfg(test)]
+pub fn set_sabotage_slots(slotbit: bool, pageslots: bool) {
+    let h = heap();
+    (h.sabotage_slotbit, h.sabotage_pageslots) = (slotbit, pageslots);
 }
 
 /// Tests: `PHEAP_POISON`.

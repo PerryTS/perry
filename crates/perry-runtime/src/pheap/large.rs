@@ -28,7 +28,7 @@ pub fn run_state(run: usize) -> *mut u8 {
 /// The dirty bits of `run` (`remset`): one per page of the run, bit `i` for
 /// page `i`, as `(first word, words)`. A run of at most 64 pages keeps them
 /// in the second word of its run header; a longer run keeps them in its last
-/// bytes, behind the cell ([`alloc_large`] sizes the run for them).
+/// bytes, behind the slot bits ([`slot_words`]).
 #[inline]
 pub fn dirty_words(run: usize) -> (*mut u64, usize) {
     let n = run_pages(run);
@@ -40,14 +40,41 @@ pub fn dirty_words(run: usize) -> (*mut u64, usize) {
     }
 }
 
+/// The words of slot bits of one page: one bit per 8 bytes.
+pub const SLOT_WORDS: usize = PAGE / 8 / 64;
+
+/// The bytes a run of `n` pages keeps behind its cell: the slot bits, and
+/// above 64 pages the dirty bits.
+#[inline]
+const fn tail_bytes(n: usize) -> usize {
+    let dirty = if n > 64 { n.div_ceil(64) } else { 0 };
+    (n * SLOT_WORDS + dirty) * 8
+}
+
+/// The largest cell (header included) that a run of `n` pages holds.
+#[inline]
+pub(super) const fn room(n: usize) -> usize {
+    n * PAGE - LARGE_HDR - tail_bytes(n)
+}
+
+/// The slot bits of page `page` of `run` (`remset`): bit `i` for the 8 bytes
+/// at `i * 8` of the page. They hold a value only while the page's dirty bit
+/// is set: a page that never took a store never has them written.
+#[inline]
+pub fn slot_words(run: usize, page: usize) -> *mut [u64; SLOT_WORDS] {
+    let n = run_pages(run);
+    let first = run + n * PAGE - tail_bytes(n);
+    (first + page * SLOT_WORDS * 8) as *mut [u64; SLOT_WORDS]
+}
+
 /// A cell of `total` bytes (header included) in a page run of its own,
 /// uninitialised. `old`: old from birth (the caller writes the header with
 /// `GC_FLAG_TENURED`). Never collects.
 pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
     let h = heap();
     let mut n = (LARGE_HDR + total).div_ceil(PAGE);
-    // A run above 64 pages ends with its dirty bits (`dirty_words`).
-    while n > 64 && LARGE_HDR + total + n.div_ceil(64) * 8 > n * PAGE {
+    // The run ends with its slot bits and dirty bits.
+    while total > room(n) {
         n += 1;
     }
     let run = h.take_run(n);

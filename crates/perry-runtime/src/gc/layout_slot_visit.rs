@@ -327,7 +327,7 @@ pub(super) unsafe fn visit_gc_rewrite_slot_descriptors<const DIAGNOSTICS: bool>(
 }
 
 /// [`visit_gc_rewrite_slot_descriptors`] for the reference slots with an
-/// address in `[lo, hi)`: a range of dirty pages of a large run. The work is
+/// address in `[lo, hi)`: a range of due slots of a large run. The work is
 /// the slots of the range plus the descriptors of the object, so the two kinds
 /// that hand out one descriptor per entry of a table without bound are walked
 /// by entry number here. A masked object payload and a scope hand out one per
